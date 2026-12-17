@@ -728,7 +728,7 @@ fn every_duration_key_is_bounded_and_the_schema_says_so() {
         durations += 1;
         assert!(0 < min && min <= max && max <= 3650 * DAY, "{path}");
     }
-    assert_eq!(durations, 5);
+    assert_eq!(durations, 8);
     let probe = schema.find("\"provider_probe_interval\"").unwrap();
     let probe = &schema[probe..schema[probe..].find('}').unwrap() + probe];
     assert!(probe.contains("\"x-botd-minimum\": \"10s\""), "{probe}");
