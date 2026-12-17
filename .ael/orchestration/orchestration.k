@@ -28,6 +28,24 @@ ael.Requirement("central_decision_queue") {
     rationale = "With several bots running, the user's attention is the bottleneck. They need one place that says what is blocked on them."
 }
 
+ael.Requirement("capture_from_anywhere") {
+    title = "Capture a thought from anywhere"
+    statement = "`bot capture <thought>` in any terminal, or a key bound in the terminal, hands a loose thought to the named bot or the default one and returns as soon as the server has durably accepted it. The bot files it as a note on an existing task, a subtask, or a new task, and the capture records where it went."
+    rationale = "The user has ideas while doing something else. Deciding which task a thought belongs to is work the coordinator can do, and stopping to do it breaks the user's focus."
+}
+
+ael.Requirement("tasks_hold_their_work") {
+    title = "A task holds its work"
+    statement = "A task describes itself with a title and a brief that says what to do and how to tell it is done. It can be split into subtasks to any depth. It carries the artifacts that show its progress: files such as Markdown plans and reports, pull and merge requests, branches, commits and links."
+    rationale = "The user wants to see what a piece of work produced from the task itself, and any agent must be able to pick a task up cold from its record."
+}
+
+ael.Requirement("finished_work_stays_searchable") {
+    title = "Finished work stays searchable"
+    statement = "A task that has finished is archived: it leaves the active views but keeps its subtasks, journal, artifacts, outcome and threads, read-only. The user, any front end and the bot's own agents can search the archive and read any archived task."
+    rationale = "Context that dies with a finished task has to be explained again. A coordinator that can research past tasks can answer what was decided and why."
+}
+
 ael.Requirement("ordinary_threads_stay_first_class") {
     title = "Plain sessions stay first-class"
     statement = "The user can open a plain session on a project and work with one agent directly, with no bot or task involved, from the TUI or with `bot new`, and a session's requests enter the same decision queue."
@@ -46,7 +64,7 @@ ael.Invariant("handoff_is_durable_before_acknowledged") {
 
 ael.Invariant("decision_queue_is_complete") {
     title = "The decision queue is complete"
-    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command awaiting approval, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, and a task still open after its bot went idle with no worker running and no decision open, and a memory server that cannot be reached)."
+    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command awaiting approval, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, a task still open after its bot went idle with no worker running and no decision open, a capture still unfiled after its bot went idle, and a memory server that cannot be reached)."
     rationale = "A request that is visible only inside its thread is a thread silently stuck. The queue is only useful if an empty queue means nothing is waiting."
     category = "liveness"
     scope = [ref.component("engine"), ref.component("store")]
@@ -70,17 +88,41 @@ ael.Invariant("bot_has_one_standing_thread") {
 
 ael.Invariant("work_is_traceable_to_a_task") {
     title = "Every bot thread belongs to a task"
-    statement = "Every thread a bot works in, other than its standing thread, belongs to exactly one task, and that task names the bot as its coordinator. Every thread an agent starts records the thread that started it and the task it was started for, and a task lists its threads, its open decisions and its outcome."
+    statement = "Every thread a bot works in, other than its standing thread, belongs to exactly one task, and that task names the bot as its coordinator. Every thread an agent starts records the thread that started it and the task it was started for, which is the most specific subtask it serves. A task lists its subtasks, its threads, its open decisions, its artifacts and its outcome."
     rationale = "The user must be able to answer what is this agent doing and who asked for it, for any running agent."
     category = "consistency"
     scope = [ref.component("engine"), ref.component("domain")]
+}
+
+ael.Invariant("parent_finishes_after_subtasks") {
+    title = "A parent task finishes after its subtasks"
+    statement = "A task can be reported done only when every subtask is done, failed or cancelled. Cancelling or failing a task cancels its open subtasks. A subtask belongs to the same bot as its parent, and its parent can never be one of its own subtasks."
+    rationale = "A parent marked done with live subtasks under it would tell the user the work is over while agents still work on it."
+    category = "consistency"
+    scope = [ref.component("engine"), ref.component("domain")]
+}
+
+ael.Invariant("archive_keeps_everything") {
+    title = "Archiving keeps everything"
+    statement = "Archiving a task changes only where it is shown. Its events stay in the log, its subtasks, journal, artifacts, outcome and threads stay readable, and nothing new can be written to it except to unarchive it. A search finds every archived task whose text matches."
+    rationale = "The archive is the bot's long-term record of what was done. An archive that dropped or let anyone rewrite anything would not be worth searching."
+    category = "consistency"
+    scope = [ref.component("engine"), ref.component("store")]
+}
+
+ael.Invariant("every_capture_is_filed") {
+    title = "Every capture is filed"
+    statement = "A capture is in its bot's set of unfiled captures from the commit that stores it until the bot files it as a note on a task, a subtask or a new task, whether or not the inbox item that carried it was delivered. A capture still unfiled after the bot went idle is an attention item in the decision queue."
+    rationale = "A thought the user handed off and that silently went nowhere is worse than one they never sent."
+    category = "liveness"
+    scope = [ref.component("engine")]
 }
 
 # ---- State ------------------------------------------------------------------
 
 ael.State(ref.component("engine"), "bot") {
     title = "Bot stream"
-    statement = "Each bot is its own event stream with its own single writer. It owns the bot's tasks: their creation, cancellation and reported outcome are decided here and nowhere else."
+    statement = "Each bot is its own event stream with its own single writer. It owns the bot's tasks and its unfiled captures: their creation, cancellation, filing and reported outcome are decided here and nowhere else."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -91,13 +133,13 @@ ael.State(ref.component("engine"), "bot") {
 
 ael.State(ref.component("engine"), "task") {
     title = "Task lifecycle"
-    statement = "One piece of work handed to a bot: the prompt, the project, where it came from, the bot that owns it and its outcome. Its phase is decided on the bot's stream. Its worker threads, its count of open decisions and whether it needs the user are a read model folded from the log across streams, never written by a command."
+    statement = "One piece of work handed to a bot: a title, a brief (what to do and how to tell it is done), an optional project, where it came from, the bot that owns it, an optional parent task, a journal of status reports, its artifacts and its outcome. A project is any directory, and need not be a repository. Its phase is decided on the bot's stream. A task handed off starts queued; a subtask, or a task a bot made when it filed a capture, starts working, since the bot has already taken it. Its subtasks, worker threads, count of open decisions and whether it needs the user are a read model folded from the log across streams, never written by a command."
     form = "model"
     persistence = "disk"
     access = "owner_only"
     concurrency = "single_owner"
     derived_from = ref.component("store").state("event_log")
-    phases = ["queued", "working", "done", "failed", "cancelled"]
+    phases = ["queued", "working", "done", "failed", "cancelled", "archived"]
     transitions = [
         ael.Transition {
             from = "queued"
@@ -126,22 +168,86 @@ ael.State(ref.component("engine"), "task") {
         ael.Transition {
             from = "queued"
             to = "cancelled"
-            via = [ref.component("engine").operation("submit_task")]
-            condition = "The user cancelled it."
+            via = [ref.component("engine").operation("submit_task"), ref.component("engine").operation("report_task")]
+            condition = "The user cancelled it, or its parent was cancelled or failed."
         }
         ael.Transition {
             from = "working"
             to = "cancelled"
-            via = [ref.component("engine").operation("submit_task")]
-            condition = "The user cancelled it. Interrupting its workers and withdrawing its open decisions are pending effects."
+            via = [ref.component("engine").operation("submit_task"), ref.component("engine").operation("report_task")]
+            condition = "The user cancelled it, or its parent was cancelled or failed. Interrupting its workers and withdrawing its open decisions are pending effects."
+        }
+        ael.Transition {
+            from = "done"
+            to = "archived"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The archive delay passed, or the user archived it. A subtask is archived with its parent."
+        }
+        ael.Transition {
+            from = "failed"
+            to = "archived"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The archive delay passed, or the user archived it."
+        }
+        ael.Transition {
+            from = "cancelled"
+            to = "archived"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The archive delay passed, or the user archived it."
+        }
+        ael.Transition {
+            from = "archived"
+            to = "done"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The user unarchived a task that had finished done."
+        }
+        ael.Transition {
+            from = "archived"
+            to = "failed"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The user unarchived a task that had failed."
+        }
+        ael.Transition {
+            from = "archived"
+            to = "cancelled"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The user unarchived a task that had been cancelled."
         }
     ]
-    preserves = [ref.invariant("work_is_traceable_to_a_task"), ref.invariant("single_writer_per_stream")]
+    preserves = [
+        ref.invariant("work_is_traceable_to_a_task")
+        ref.invariant("single_writer_per_stream")
+        ref.invariant("parent_finishes_after_subtasks")
+        ref.invariant("archive_keeps_everything")
+    ]
+}
+
+ael.State(ref.component("engine"), "artifact") {
+    title = "Task artifact"
+    statement = "A typed record on a task of something its work produced or used: a file (its path in the task's project, and a copy stored by content hash in the attachments directory when it was attached or updated, so the record does not change when the project does), a pull or merge request (forge, URL and number), a branch, a commit, or a link. Each has a title and who attached it. A pull request's state is refreshed only from a forge the user configured."
+    form = "model"
+    persistence = "disk"
+    access = "owner_only"
+    concurrency = "single_owner"
+    derived_from = ref.component("store").state("event_log")
+    preserves = [ref.invariant("archive_keeps_everything")]
+}
+
+ael.State(ref.component("store"), "task_index") {
+    title = "Task search index"
+    statement = "A full-text index over every task, active or archived: its title, brief, journal, outcome, artifact titles, the text of the stored copies of its Markdown file artifacts, and the messages of its threads. It is updated in the same transaction as the events that change it, and rebuilt from the log and the attachments directory, never from project files, when it is missing or its version changes."
+    form = "store"
+    persistence = "disk"
+    access = "owner_only"
+    concurrency = "single_owner"
+    derived_from = ref.component("store").state("event_log")
+    consistency = "A task is searchable once the commit that changed it is visible to readers."
+    preserves = [ref.invariant("read_models_are_rebuildable"), ref.invariant("archive_keeps_everything")]
 }
 
 ael.State(ref.component("engine"), "inbox") {
     title = "Thread inbox"
-    statement = "For each thread, the ordered items waiting to be given to its agent: a new task, a decision answer, a worker's result, a scheduled wake, a restart notice or a message from another agent. An item is delivered when the turn that carries it reached running and the provider did not drop the prompt. Until then it is pending."
+    statement = "For each thread, the ordered items waiting to be given to its agent: a new task, a capture to file, a decision answer, a worker's result, a scheduled wake, a restart notice or a message from another agent. An item is delivered when the turn that carries it reached running and the provider did not drop the prompt. Until then it is pending."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -233,6 +339,95 @@ ael.Operation(ref.component("engine"), "submit_task") {
     satisfies = [ref.requirement("one_command_handoff")]
 }
 
+ael.Operation(ref.component("engine"), "capture") {
+    title = "Capture a thought"
+    statement = "Commits a loose thought from the user, with an optional project and origin, to a bot's inbox on the bot's stream, for the bot to file."
+    calls = [ref.component("store").operation("commit"), ref.component("engine").operation("deliver_to_thread")]
+    writes = [ref.component("engine").state("bot"), ref.component("engine").state("inbox")]
+    pre = ["The command carries a unique command id, so a retried capture is stored once."]
+    post = ["The capture and its inbox item are durable, in one commit, before the caller is answered."]
+    errors = {
+        NoSuchBot = "The named bot is not configured. Nothing is stored and the reply lists the configured names."
+        NoDefaultBot = "None was named and no default is configured. Nothing is stored."
+        ProjectNotFound = "The project name is unknown, or the path does not exist on the server. Nothing is stored and the reply lists known projects."
+    }
+    preserves = [ref.invariant("handoff_is_durable_before_acknowledged"), ref.invariant("commands_are_idempotent"), ref.invariant("every_capture_is_filed")]
+    satisfies = [ref.requirement("capture_from_anywhere")]
+}
+
+ael.Operation(ref.component("engine"), "file_capture") {
+    title = "File a capture"
+    statement = "Records where a bot filed a capture, through the agent tool endpoint: as a note in an existing task's journal, as a new subtask of a task, or as a new task. Creating the task or subtask happens in the same commit."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit")]
+    writes = [ref.component("engine").state("task"), ref.component("engine").state("bot")]
+    pre = ["The caller is the standing thread of the bot that owns the capture."]
+    post = ["The capture names the task it went to, and leaves the bot's unfiled captures."]
+    errors = {
+        AlreadyFiled = "The capture was filed before. The reply names where it went."
+        NoSuchTask = "The task is not one of this bot's, or it is archived."
+    }
+    preserves = [ref.invariant("every_capture_is_filed"), ref.invariant("work_is_traceable_to_a_task")]
+    satisfies = [ref.requirement("capture_from_anywhere")]
+}
+
+ael.Operation(ref.component("engine"), "create_subtask") {
+    title = "Create a subtask"
+    statement = "Creates a task under an open task of the same bot, with its own title and brief, through the agent tool endpoint."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit")]
+    writes = [ref.component("engine").state("task"), ref.component("engine").state("bot")]
+    pre = ["The caller is the standing thread of the bot that owns the parent."]
+    post = ["The subtask starts working at once: it is part of work the bot already took."]
+    errors = {
+        NoSuchTask = "The parent is not one of this bot's tasks."
+        TaskFinished = "The parent is done, failed, cancelled or archived."
+    }
+    preserves = [ref.invariant("parent_finishes_after_subtasks"), ref.invariant("work_is_traceable_to_a_task")]
+    satisfies = [ref.requirement("tasks_hold_their_work")]
+}
+
+ael.Operation(ref.component("engine"), "attach_artifact") {
+    title = "Attach or remove an artifact"
+    statement = "Adds an artifact to a task, or removes one, for an agent through the agent tool endpoint or for the user through the wire protocol."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit")]
+    writes = [ref.component("engine").state("artifact")]
+    pre = ["An agent may attach only to tasks it serves: a worker to its own task, a standing thread to any of its bot's open tasks."]
+    post = ["A removed artifact stays in the log and the task's history shows who removed it."]
+    errors = {
+        NoSuchTask = "The task does not exist or the caller does not serve it."
+        TaskArchived = "The task is archived and read-only."
+    }
+    preserves = [ref.invariant("archive_keeps_everything")]
+    satisfies = [ref.requirement("tasks_hold_their_work")]
+}
+
+ael.Operation(ref.component("engine"), "archive_task") {
+    title = "Archive or unarchive a task"
+    statement = "Moves a finished top-level task and all its subtasks to the archive, when the archive delay passes or the user asks, or brings it back."
+    calls = [ref.component("store").operation("commit")]
+    writes = [ref.component("engine").state("task")]
+    pre = ["The task is done, failed or cancelled, and is not a subtask: subtasks go with their parent."]
+    post = ["Unarchiving returns the task and its subtasks to the phases they finished in."]
+    errors = {
+        TaskNotFinished = "The task is still queued or working."
+    }
+    preserves = [ref.invariant("archive_keeps_everything")]
+    satisfies = [ref.requirement("finished_work_stays_searchable")]
+}
+
+ael.Operation(ref.component("engine"), "search_tasks") {
+    title = "Search and read tasks"
+    statement = "Answers a full-text query over tasks, active and archived, with the matching tasks ranked and a short excerpt each, and reads one task whole. Agents call it as the `search_tasks` and `read_task` tools; front ends call it through the wire protocol."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("read")]
+    reads = [ref.component("engine").state("task"), ref.component("engine").state("artifact")]
+    post = ["An agent finds only the tasks of its own bot. An operator finds every task."]
+    preserves = [ref.invariant("archive_keeps_everything")]
+    satisfies = [ref.requirement("finished_work_stays_searchable")]
+}
+
 ael.Operation(ref.component("engine"), "deliver_to_thread") {
     title = "Deliver into a thread's inbox"
     statement = "Gives a thread's agent its next pending inbox item, as a new turn when the thread is idle or as a steer when it is running and the provider supports steering. It serves any thread: a bot's standing thread, or a worker that raised a decision or was sent a message."
@@ -301,7 +496,7 @@ ael.Operation(ref.component("engine"), "start_worker") {
     post = [
         "The new thread records the thread that started it and the task it serves."
         "The worker's permission mode is never higher than its caller's, whatever the preset says."
-        "A worker gets its own worktree unless the caller asks to share one, so reverting one worker cannot undo another's edits."
+        "In a Git repository a worker gets its own worktree unless the caller asks to share one, so reverting one worker cannot undo another's edits. Elsewhere workers share the project directory."
         "When the worker's turn ends, by settling or by being cancelled, its outcome becomes an inbox item for the thread that started it."
     ]
     errors = {
@@ -317,8 +512,14 @@ ael.Operation(ref.component("engine"), "report_task") {
     interface = ref.interface("agent_tools")
     calls = [ref.component("store").operation("commit")]
     writes = [ref.component("engine").state("task"), ref.component("engine").state("bot")]
-    post = ["Withdrawing a finished task's open decisions is a pending effect, so a task can finish while decisions are open."]
-    preserves = [ref.invariant("work_is_traceable_to_a_task"), ref.invariant("decision_queue_is_complete")]
+    post = [
+        "A status line is added to the task's journal."
+        "Withdrawing a finished task's open decisions is a pending effect, so a task can finish while decisions are open."
+    ]
+    errors = {
+        OpenSubtasks = "The task cannot be reported done while a subtask is queued or working. The reply lists them."
+    }
+    preserves = [ref.invariant("work_is_traceable_to_a_task"), ref.invariant("decision_queue_is_complete"), ref.invariant("parent_finishes_after_subtasks")]
 }
 
 ael.Operation(ref.component("cli"), "run") {
@@ -337,6 +538,34 @@ ael.Operation(ref.component("cli"), "run") {
     }
     preserves = [ref.invariant("handoff_is_durable_before_acknowledged"), ref.invariant("clients_see_only_the_wire")]
     satisfies = [ref.requirement("one_command_handoff")]
+}
+
+ael.Operation(ref.component("cli"), "capture") {
+    title = "bot capture"
+    statement = "Connects to the default or named host, hands a thought from the arguments or standard input to the named bot or the default one, and exits. It prints the capture's id. `--project` names a project when the thought belongs to one."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = [
+        "It exits with success only after the server acknowledged the capture."
+        "It starts a local server when none is running and auto-start is enabled."
+        "It never opens the full-screen interface."
+    ]
+    errors = {
+        Unreachable = "No route to the host worked. Nothing was sent and the exit status is a failure."
+        OutcomeUnknown = "The connection dropped after sending. Running the command again with the printed command id cannot store a second capture."
+    }
+    preserves = [ref.invariant("handoff_is_durable_before_acknowledged"), ref.invariant("clients_see_only_the_wire")]
+    satisfies = [ref.requirement("capture_from_anywhere")]
+}
+
+ael.Operation(ref.component("cli"), "tasks") {
+    title = "bot tasks and bot task"
+    statement = "Lists a bot's tasks as a tree, searches tasks with `bot tasks search <query>` (`--archived` to include the archive), shows one task with its subtasks, journal, artifacts and threads, attaches an artifact with `bot task attach`, and archives or unarchives a task."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = ["`--json` prints machine-readable output for scripts and terminal pickers."]
+    preserves = [ref.invariant("clients_see_only_the_wire")]
+    satisfies = [ref.requirement("tasks_hold_their_work"), ref.requirement("finished_work_stays_searchable")]
 }
 
 ael.Operation(ref.component("cli"), "decide") {
@@ -371,6 +600,13 @@ ael.Operation(ref.component("cli"), "new") {
     }
     preserves = [ref.invariant("clients_see_only_the_wire"), ref.invariant("commands_are_idempotent")]
     satisfies = [ref.requirement("ordinary_threads_stay_first_class")]
+}
+
+ael.Config(ref.component("engine"), "archive_after") {
+    title = "tasks.archive_after"
+    statement = "How long a finished task stays in the active views before it is archived, as a duration such as `7d`. `never` keeps finished tasks until the user archives them."
+    set_at = "dynamic"
+    default = "7d"
 }
 
 ael.Config(ref.component("engine"), "default_bot") {
@@ -446,6 +682,32 @@ ael.Decision("tasks_are_first_class") {
     }
     motivated_by = [ref.requirement("one_command_handoff")]
     governs = [ref.component("engine"), ref.component("domain")]
+}
+
+ael.Decision("tasks_form_a_tree") {
+    title = "Tasks form a tree with a brief and artifacts"
+    statement = "A task has a brief that describes the work on its own, can have subtasks under it, and carries typed artifacts. Threads belong to the most specific task they serve. Finished trees are archived together, never deleted, and indexed for full-text search."
+    rationale = "The user wants tasks to be the backbone of the protocol: self-describing, nested, holding the work they produced, and still there to research when they are done."
+    rejected_alternatives = {
+        flat_tasks_with_tags = "Cannot say that one piece of work is part of another, or wait for the parts before the whole."
+        artifacts_as_free_text_in_the_outcome = "A front end could not list, open or refresh them, and a pull request's state would be frozen at the moment it was written."
+        delete_finished_tasks = "Loses the context that lets a coordinator answer what was done and why."
+        search_through_the_memory_server_only = "Memory holds what a bot chose to remember. The archive holds what happened, and must not depend on which memory server is configured."
+    }
+    motivated_by = [ref.requirement("tasks_hold_their_work"), ref.requirement("finished_work_stays_searchable")]
+    governs = [ref.component("engine"), ref.component("domain"), ref.component("store")]
+}
+
+ael.Decision("captures_are_filed_by_the_bot") {
+    title = "The bot files captures"
+    statement = "A capture is an inbox item, not a task. The bot that receives it decides whether it is a note on a task, a subtask or a new task, and records that with a tool."
+    rationale = "The user wants to hand off a thought without choosing where it goes. Making every capture a task would fill the task list with fragments that belong to work already under way."
+    rejected_alternatives = {
+        every_capture_is_a_task = "Splits one piece of work into many tasks the user then has to merge."
+        user_picks_the_task = "Makes the user stop and decide, which is what capture exists to avoid."
+    }
+    motivated_by = [ref.requirement("capture_from_anywhere")]
+    governs = [ref.component("engine"), ref.interface("agent_tools")]
 }
 
 ael.Decision("decisions_are_asynchronous_and_durable") {

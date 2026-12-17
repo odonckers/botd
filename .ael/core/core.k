@@ -108,6 +108,7 @@ ael.Operation(ref.component("store"), "commit") {
     writes = [
         ref.component("store").state("event_log")
         ref.component("store").state("read_models")
+        ref.component("store").state("task_index")
         ref.component("store").state("command_receipts")
         ref.component("store").state("pending_effects")
     ]
@@ -115,7 +116,7 @@ ael.Operation(ref.component("store"), "commit") {
     pre = ["The caller holds the single-writer role for the stream and passes the stream version it decided against."]
     post = [
         "All events of the batch are durable with consecutive sequence numbers, or none are."
-        "The read models reflect the batch."
+        "The read models and the task index reflect the batch."
         "A command id that already has a receipt writes nothing and returns the stored first outcome as a success, whether that outcome was an acceptance or a rejection."
     ]
     errors = {
@@ -136,8 +137,8 @@ ael.Operation(ref.component("store"), "commit") {
 
 ael.Operation(ref.component("store"), "read") {
     title = "Read snapshots and event ranges"
-    statement = "Returns a read-model snapshot with the sequence it reflects, a bounded page of transcript history, or the events after a given sequence."
-    reads = [ref.component("store").state("event_log"), ref.component("store").state("read_models")]
+    statement = "Returns a read-model snapshot with the sequence it reflects, a bounded page of transcript history, the events after a given sequence, or the ranked results of a task search."
+    reads = [ref.component("store").state("event_log"), ref.component("store").state("read_models"), ref.component("store").state("task_index")]
     effects = ["io", "blocking"]
     post = [
         "A snapshot and its sequence number come from one read transaction."

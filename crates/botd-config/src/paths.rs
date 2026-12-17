@@ -133,7 +133,7 @@ locations! {
     ProcessLedger: State, "processes.toml", "processes.toml",
         "The provider processes the server started, so a later start can stop any left behind.",
         "Not while the server runs.";
-    TuiState: State, "tui.toml", "tui.toml", "The last open thread and panel sizes.", "Yes. The TUI opens at the home view.";
+    TuiState: State, "tui.toml", "tui.toml", "Panel sizes.", "Yes. Panels go back to their default sizes.";
     Cache: Cache, "", "", "Provider probe results and model catalogs.", "Yes. They are rebuilt.";
     Socket: Runtime, "server.sock", "server.sock",
         "The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.", "Not while the server runs.";

@@ -45,14 +45,22 @@ ael.Invariant("optional_terminal_features_degrade") {
     scope = [ref.component("tui")]
 }
 
+ael.Invariant("view_is_fixed_by_its_command") {
+    title = "What an instance shows is fixed by its command"
+    statement = "Each `bot` instance shows the bot, session or thread named by the command that started it, or the default bot when none was named. It never changes what it shows because of its working directory, another instance, or state saved by another instance. The user changes it only from its own picker."
+    rationale = "With a tab per bot, a tab that follows another tab's choice or the folder it was opened in is the annoyance the user wants gone."
+    category = "consistency"
+    scope = [ref.component("tui")]
+}
+
 ael.State(ref.component("tui"), "app_model") {
     title = "Application model"
-    statement = "Focus (the main pane, the task pane, or an overlay such as the picker), per-pane cursor and scroll, the vim input state (count and pending motion), composer drafts per thread, the layout class for the current size, and detected terminal features."
+    statement = "The bot, session or thread this instance is attached to, focus (the main pane, the task pane, or an overlay such as the picker), per-pane cursor and scroll, the vim input state (count and pending motion), composer drafts per thread, the layout class for the current size, and detected terminal features."
     form = "model"
     persistence = "memory"
     access = "owner_only"
     concurrency = "single_owner"
-    preserves = [ref.invariant("ui_state_changes_only_in_update")]
+    preserves = [ref.invariant("ui_state_changes_only_in_update"), ref.invariant("view_is_fixed_by_its_command")]
 }
 
 ael.Operation(ref.component("tui"), "update") {
@@ -70,6 +78,45 @@ ael.Operation(ref.component("tui"), "update") {
         ref.invariant("every_action_is_in_the_action_table")
         ref.invariant("clients_see_only_the_wire")
     ]
+}
+
+ael.Operation(ref.component("tui"), "attach") {
+    title = "bot attach"
+    statement = "Opens the TUI attached to the named bot, session or thread (`bot attach <bot>`, `--session <id>`, `--thread <id>`), or to the default bot when none is named. Plain `bot` is `bot attach` with no target."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = [
+        "Under Rex, the tab takes the name of what it shows, and `bot attach` with the same target is registered as the block's resume command, so the tab comes back after a restart."
+        "The picker's open in new tab action runs `bot attach --thread <id>` in a new Rex tab. Without Rex it opens the thread in this instance."
+    ]
+    preserves = [
+        ref.invariant("view_is_fixed_by_its_command")
+        ref.invariant("optional_terminal_features_degrade")
+        ref.invariant("clients_see_only_the_wire")
+    ]
+    satisfies = [ref.requirement("lives_beside_terminal_tools"), ref.requirement("any_terminal_rex_first")]
+}
+
+ael.Operation(ref.component("tui"), "open_tool") {
+    title = "Open an external tool"
+    statement = "Runs the command the user configured for a kind of tool (diff, Git, Markdown, files or editor) in the directory of the thread on screen, its worktree when it has one, with `{file}` and `{base}` filled in. Under Rex it opens in a split on the right of the current block. Elsewhere the TUI hands the terminal to the tool and takes it back when the tool exits."
+    effects = ["io"]
+    post = [
+        "An action whose tool is not configured, that needs Git where the directory is not a repository, or whose directory is on a server on another machine, is not shown."
+        "The terminal is restored to the TUI's modes after a tool that took the screen exits, however it exits."
+    ]
+    preserves = [
+        ref.invariant("terminal_is_restored")
+        ref.invariant("optional_terminal_features_degrade")
+        ref.invariant("every_action_is_in_the_action_table")
+    ]
+    satisfies = [ref.requirement("lives_beside_terminal_tools"), ref.requirement("any_work_not_only_code")]
+}
+
+ael.Config(ref.component("tui"), "tools") {
+    title = "tools.diff, tools.git, tools.markdown, tools.files"
+    statement = "The command line for each kind of external tool, such as `ydiff -s`, `lazygit` or `leaf --watch {file}`. Each is unset by default. The editor is `$VISUAL` or `$EDITOR`."
+    set_at = "dynamic"
 }
 
 ael.Operation(ref.component("tui"), "render") {
@@ -92,6 +139,7 @@ ael.Operation(ref.component("tui"), "drive_terminal") {
     post = [
         "Under Rex, the pane's status shows idle, working, done, blocked on an approval or a question, or error, for the thread on screen, with a child record for each open item in the decision queue."
         "A link is opened with the rex executable under Rex, so it opens on the device that is viewing, and with the platform opener elsewhere."
+        "Under Rex, tab names, resume commands, new tabs and splits go through the rex executable and the resume sequence, never through Rex code linked into botd."
     ]
     preserves = [ref.invariant("terminal_is_restored"), ref.invariant("optional_terminal_features_degrade")]
     satisfies = [ref.requirement("any_terminal_rex_first")]
@@ -133,6 +181,18 @@ ael.Decision("focused_layout") {
         ref.requirement("central_decision_queue")
         ref.requirement("ordinary_threads_stay_first_class")
     ]
+    governs = [ref.component("tui")]
+}
+
+ael.Decision("tools_are_the_users_own") {
+    title = "External tools are the user's own"
+    statement = "The TUI draws no diff viewer, Git client, Markdown reader or file manager. It opens the commands the user configured, in a Rex split or by handing over the screen, and the docs suggest tools for each kind."
+    rationale = "The user wants botd to live within the terminal ecosystem. Good tools exist for each job, and the user has chosen theirs."
+    rejected_alternatives = {
+        built_in_diff_view = "Rebuilds what ydiff, delta and difftastic do well, and is one more viewer to learn."
+        embed_tools_in_a_pane = "Running another full-screen program inside the TUI needs a terminal emulator inside botd. Rex splits already do that."
+    }
+    motivated_by = [ref.requirement("lives_beside_terminal_tools")]
     governs = [ref.component("tui")]
 }
 
