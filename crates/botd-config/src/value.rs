@@ -697,6 +697,9 @@ choice! {
         TurnFailed = "turn_failed",
     }
     MissedFire { RunOnce = "run_once", Skip = "skip" }
+    ToolClass { Web = "web", Read = "read", Edit = "edit", Shell = "shell" }
+    AskMode { Once = "once", Continue = "continue", Tui = "tui" }
+    AskIn { Scratch = "scratch", Here = "here" }
 }
 
 /// One model option's value.

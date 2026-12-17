@@ -125,6 +125,11 @@ locations! {
     BotHomes: Data, "bots", "bots/<name>/",
         "Each bot's home directory, where it keeps its own notes.",
         "Only if you want the bot to lose its notes.";
+    /// The scratch folders of asks that run outside a project. An ask's
+    /// folder is `<this>/<session id>/`.
+    Asks: Data, "asks", "asks/<session>/",
+        "The folder of each `bot ask` session that runs outside a project.",
+        "Yes. The sessions stay in the history, but files an ask left there are gone.";
     ServerTls: Data, "server", "server/", "The server's TLS certificate and private key.", "Every paired device must pair again.";
     ClientCredentials: Data, "client/credentials.toml", "client/credentials.toml",
         "Device tokens and pinned certificates for the hosts this client paired with.",

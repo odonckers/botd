@@ -39,6 +39,17 @@ botd lives in the terminal next to the tools you already use, and leaves your te
 - **Your tools on the right.** Diffs, Git and Markdown open in the tools you configured, such as ydiff, lazygit and leaf. Under Rex they open in a split on the right of the tab, in the directory of the thread on screen. Elsewhere `bot` hands the screen to the tool and takes it back when the tool exits. botd draws no diff viewer of its own. See [Tools that work well with botd](./docs/tools.md).
 - **Capture from anywhere.** `bot capture "<thought>"` sends a thought to a bot, by default chief, and returns at once. The bot adds it to the task it belongs to, or makes a new task. A Rex action in `init.lua` puts the same thing behind one key: a text prompt, then `bot capture`.
 
+## Quick questions
+
+Not every question is work for a bot. `bot ask` answers in the terminal and gets out of the way, and every question stays a session you can come back to.
+
+- **One command, one answer.** `bot ask "how do I undo a rebase?"` prints the answer and exits. The question can come from standard input, and when the output is not a terminal only the finished answer is printed, so a launcher such as fuzzel, rofi or KRunner can ask and show the reply.
+- **Keep going when you want.** `bot ask -c` continues your last ask, `-r <id>` continues any session, and `-i` opens the session in the TUI. `[ask] mode` picks whether plain `bot ask` exits after the answer (`once`), waits for the next question (`continue`), or opens the TUI (`tui`).
+- **Every ask is a session.** There is no separate kind of conversation. An ask is a plain session, kept, logged and resumed like any other, and `bot sessions` lists and searches them all, asks included. `bot attach --session <id>` opens any of them.
+- **No bot involved.** An ask goes to no bot, so it costs no priming, leaves nothing in a bot's memory and files no task.
+- **You choose what it can touch.** By default an ask runs in a scratch folder of its own under `$XDG_DATA_HOME/botd/asks/` and can only search the web. `--here` runs it in the project you are in and lets it read files. `[ask]` sets the model, instructions, tools and where asks run, or names a profile to use instead.
+- **Tool limits in botd's terms.** Profiles and `[ask]` list the kinds of tool an agent may use: `web`, `read`, `edit` and `shell`. Each provider adapter maps the list to its own controls, and a session whose provider cannot keep to the list does not start. botd never pretends to enforce a limit it cannot.
+
 ## Tasks
 
 Tasks are the backbone of the protocol. Everything a bot does is recorded against a task, and a finished task stays searchable.
@@ -171,6 +182,7 @@ You start with chief, set up more bots by talking to it, and hand them work from
 - Agents using `bot`: requests checked against `[access]`, the `configure` key, the built-in botd skill, and `bot help --agent`.
 - chief: the bot file botd writes on first start, `[bots] default = "chief"`, and plain `bot` opening it.
 - `bot run`, `bot capture`, and the inbox that holds captures until the bot files them.
+- `bot ask` and `bot sessions`: quick questions as plain sessions, the `[ask]` settings, the `asks` project, resuming any session by id, and `tools` in profiles, mapped by each provider adapter.
 - The agent tool endpoint: start a thread, message a thread, raise a decision, create a subtask, report a task, file a capture.
 - The decision queue in the TUI and on the command line.
 - Bot access in bot files: `reports_to`, `talk_to`, `delegate_to`, `escalate`, `sessions`, `oversee`, `create_bots`, and the `message_bot`, `hand_off_task`, `escalate` and `create_bot` tools, with `max_hops`.

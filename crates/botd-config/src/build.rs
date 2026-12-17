@@ -46,6 +46,7 @@ pub struct Config {
     pub notifications: Notifications,
     pub schedule: Schedule,
     pub bots: Bots,
+    pub ask: Ask,
     pub memory: Memory,
     pub botmemd: Botmemd,
 }
@@ -241,6 +242,7 @@ pub(crate) fn build_config(entries: &Entries) -> Result<Config, Vec<Diagnostic>>
         notifications: fixed(entries, "notifications", Notifications::build)?,
         schedule: fixed(entries, "schedule", Schedule::build)?,
         bots: fixed(entries, "bots", Bots::build)?,
+        ask: fixed(entries, "ask", Ask::build)?,
         memory: fixed(entries, "memory", Memory::build)?,
         botmemd: fixed(entries, "botmemd", Botmemd::build)?,
     };

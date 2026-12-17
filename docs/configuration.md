@@ -13,31 +13,32 @@ botd uses the XDG base directories on Linux and macOS alike. When a variable is 
 
 <!-- generated from the schema: layout -->
 
-| Path                                              | Contents                                                                              | Safe to delete?                                                 |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `$XDG_CONFIG_HOME/botd/config.toml` (`~/.config`) | Settings. See [config.toml](#configtoml).                                             | Yes. Every key has a default.                                   |
-| `$XDG_CONFIG_HOME/botd/.config.toml.lock`         | The lock `bot config set` and `unset` hold while they edit `config.toml`.             | Yes, when no edit is running.                                   |
-| `$XDG_CONFIG_HOME/botd/bots/*.toml`               | One file per bot. See [Bot files](#bot-files).                                        | Yes. The bot stops existing.                                    |
-| `$XDG_CONFIG_HOME/botd/profiles/*.toml`           | One file per profile. See [Profile files](#profile-files).                            | Yes. The profile stops existing.                                |
-| `$XDG_CONFIG_HOME/botd/workflows/*.toml`          | One file per workflow.                                                                | Yes. The workflow stops existing.                               |
-| `$XDG_DATA_HOME/botd/botd.db` (`~/.local/share`)  | Every thread, turn, task and decision, as an event log.                               | No. This is your history.                                       |
-| `$XDG_DATA_HOME/botd/server.lock`                 | The lock that keeps a second server from opening the database.                        | Not while the server runs.                                      |
-| `$XDG_DATA_HOME/botd/attachments/`                | Files and images you attached, stored by content hash.                                | No. Threads refer to them.                                      |
-| `$XDG_DATA_HOME/botd/worktrees/`                  | Git worktrees botd created for threads.                                               | No. Remove worktrees from botd instead.                         |
-| `$XDG_DATA_HOME/botd/bots/<name>/`                | Each bot's home directory, where it keeps its own notes.                              | Only if you want the bot to lose its notes.                     |
-| `$XDG_DATA_HOME/botd/server/`                     | The server's TLS certificate and private key.                                         | Every paired device must pair again.                            |
-| `$XDG_DATA_HOME/botd/client/credentials.toml`     | Device tokens and pinned certificates for the hosts this client paired with.          | You must pair with those hosts again.                           |
-| `$XDG_DATA_HOME/botd/client/memory-tokens.toml`   | Tokens for a memory server reached over TCP, one per bot.                             | You must run `bot memory login` again.                          |
-| `$XDG_DATA_HOME/botd/memory/minds/<mind>/`        | botmemd's memories, one Markdown file each, and `forgotten/` in each mind.            | No. These are the memories.                                     |
-| `$XDG_STATE_HOME/botd/memory/` (`~/.local/state`) | botmemd's log of primings, one line each.                                             | Yes. Citations in later turns no longer match earlier primings. |
-| `$XDG_STATE_HOME/botd/log/`                       | Logs.                                                                                 | Yes.                                                            |
-| `$XDG_STATE_HOME/botd/processes.toml`             | The provider processes the server started, so a later start can stop any left behind. | Not while the server runs.                                      |
-| `$XDG_STATE_HOME/botd/tui.toml`                   | Panel sizes.                                                                          | Yes. Panels go back to their default sizes.                     |
-| `$XDG_CACHE_HOME/botd/` (`~/.cache`)              | Provider probe results and model catalogs.                                            | Yes. They are rebuilt.                                          |
-| `$XDG_CACHE_HOME/botd/memory/`                    | botmemd's search index and citation counts.                                           | Yes. They are rebuilt from the files.                           |
-| `$XDG_RUNTIME_DIR/botd/server.sock`               | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.       | Not while the server runs.                                      |
-| `$XDG_RUNTIME_DIR/botd/server.json`               | The running server's process id, socket path and TCP address.                         | Not while the server runs.                                      |
-| `$XDG_RUNTIME_DIR/botd/memory.sock`               | botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.                          | Not while botmemd runs.                                         |
+| Path                                              | Contents                                                                              | Safe to delete?                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `$XDG_CONFIG_HOME/botd/config.toml` (`~/.config`) | Settings. See [config.toml](#configtoml).                                             | Yes. Every key has a default.                                                |
+| `$XDG_CONFIG_HOME/botd/.config.toml.lock`         | The lock `bot config set` and `unset` hold while they edit `config.toml`.             | Yes, when no edit is running.                                                |
+| `$XDG_CONFIG_HOME/botd/bots/*.toml`               | One file per bot. See [Bot files](#bot-files).                                        | Yes. The bot stops existing.                                                 |
+| `$XDG_CONFIG_HOME/botd/profiles/*.toml`           | One file per profile. See [Profile files](#profile-files).                            | Yes. The profile stops existing.                                             |
+| `$XDG_CONFIG_HOME/botd/workflows/*.toml`          | One file per workflow.                                                                | Yes. The workflow stops existing.                                            |
+| `$XDG_DATA_HOME/botd/botd.db` (`~/.local/share`)  | Every thread, turn, task and decision, as an event log.                               | No. This is your history.                                                    |
+| `$XDG_DATA_HOME/botd/server.lock`                 | The lock that keeps a second server from opening the database.                        | Not while the server runs.                                                   |
+| `$XDG_DATA_HOME/botd/attachments/`                | Files and images you attached, stored by content hash.                                | No. Threads refer to them.                                                   |
+| `$XDG_DATA_HOME/botd/worktrees/`                  | Git worktrees botd created for threads.                                               | No. Remove worktrees from botd instead.                                      |
+| `$XDG_DATA_HOME/botd/bots/<name>/`                | Each bot's home directory, where it keeps its own notes.                              | Only if you want the bot to lose its notes.                                  |
+| `$XDG_DATA_HOME/botd/asks/<session>/`             | The folder of each `bot ask` session that runs outside a project.                     | Yes. The sessions stay in the history, but files an ask left there are gone. |
+| `$XDG_DATA_HOME/botd/server/`                     | The server's TLS certificate and private key.                                         | Every paired device must pair again.                                         |
+| `$XDG_DATA_HOME/botd/client/credentials.toml`     | Device tokens and pinned certificates for the hosts this client paired with.          | You must pair with those hosts again.                                        |
+| `$XDG_DATA_HOME/botd/client/memory-tokens.toml`   | Tokens for a memory server reached over TCP, one per bot.                             | You must run `bot memory login` again.                                       |
+| `$XDG_DATA_HOME/botd/memory/minds/<mind>/`        | botmemd's memories, one Markdown file each, and `forgotten/` in each mind.            | No. These are the memories.                                                  |
+| `$XDG_STATE_HOME/botd/memory/` (`~/.local/state`) | botmemd's log of primings, one line each.                                             | Yes. Citations in later turns no longer match earlier primings.              |
+| `$XDG_STATE_HOME/botd/log/`                       | Logs.                                                                                 | Yes.                                                                         |
+| `$XDG_STATE_HOME/botd/processes.toml`             | The provider processes the server started, so a later start can stop any left behind. | Not while the server runs.                                                   |
+| `$XDG_STATE_HOME/botd/tui.toml`                   | Panel sizes.                                                                          | Yes. Panels go back to their default sizes.                                  |
+| `$XDG_CACHE_HOME/botd/` (`~/.cache`)              | Provider probe results and model catalogs.                                            | Yes. They are rebuilt.                                                       |
+| `$XDG_CACHE_HOME/botd/memory/`                    | botmemd's search index and citation counts.                                           | Yes. They are rebuilt from the files.                                        |
+| `$XDG_RUNTIME_DIR/botd/server.sock`               | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.       | Not while the server runs.                                                   |
+| `$XDG_RUNTIME_DIR/botd/server.json`               | The running server's process id, socket path and TCP address.                         | Not while the server runs.                                                   |
+| `$XDG_RUNTIME_DIR/botd/memory.sock`               | botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.                          | Not while botmemd runs.                                                      |
 
 <!-- end of generated table -->
 
@@ -53,7 +54,7 @@ Each process reads these layers in order. A later layer overrides an earlier one
 4. `BOTD_*` environment variables. See [Environment variables](#environment-variables).
 5. Command-line flags, including `-c table.key=value`, which you can repeat.
 
-**Each machine's file configures that machine.** A server reads its own `config.toml`. A client reads `[hosts]`, `[tui]`, `[keys]` and `[notifications]` from its own file. When the client and the server run on the same machine, one file holds both. A client changes a remote server's settings only by asking that server to edit its own file.
+**Each machine's file configures that machine.** A server reads its own `config.toml`. A client reads `[hosts]`, `[tui]`, `[keys]`, `[notifications]` and `[ask]` from its own file. When the client and the server run on the same machine, one file holds both. A client changes a remote server's settings only by asking that server to edit its own file.
 
 **Unknown keys are errors.** A key the schema does not define, or a value of the wrong type, is reported with its file, line and the nearest valid key. A server does not start with an invalid file. A running server that sees an invalid edit keeps its last valid configuration and shows the error in connected clients. A project file that sets a key that is not project-scoped, or whose overrides break a rule between keys, is ignored as a whole, and the client shows why. So is a project file that is a symbolic link, is not a regular file, is larger than 1 MiB or is not UTF-8. botd reads no configuration file larger than 1 MiB, and `config.toml` must also be a regular file or a link to one.
 
@@ -445,6 +446,33 @@ default = "writer"
 
 **Not yet available:** `max_hops` (integer, default `6`, live) is the most bot-to-bot steps (messages, hand-offs and escalations) that may follow one action of yours, a routine or a schedule. A step past it is refused and shown to you.
 
+### `[ask]`
+
+Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [Quick questions](./ask.md).
+
+**Not yet available:** `bot ask` comes in milestone 3. The keys are checked today, and nothing reads them yet.
+
+<!-- generated from the schema: config.ask -->
+
+| Key             | Type             | Default                                                          | Applies | Project-scoped | Meaning                                                                                                                                                     |
+| --------------- | ---------------- | ---------------------------------------------------------------- | ------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`          | string           | `"once"`                                                         | live    | no             | After the first reply: `once` prints it and exits, `continue` waits in the terminal for another question, `tui` opens the session in the TUI.               |
+| `run_in`        | string           | `"scratch"`                                                      | live    | no             | Where an ask runs: `scratch` (a folder of its own under botd's data directory) or `here` (the project around the current directory, as `bot new` finds it). |
+| `profile`       | string           | `""`                                                             | live    | no             | A profile whose model, options, instructions, permission mode and tools an ask uses instead of the keys below. Empty means the keys below.                  |
+| `model`         | string           | `threads.default_model`                                          | live    | no             | `instance/model`.                                                                                                                                           |
+| `model_options` | table            | `threads.default_model_options`                                  | live    | no             | Model options by id.                                                                                                                                        |
+| `tools`         | array of strings | `["web"]`                                                        | live    | no             | The kinds of tool an ask may use, as in a profile. `bot ask --here` adds `read`.                                                                            |
+| `instructions`  | string           | `"Answer briefly, in plain text that reads well in a terminal."` | live    | no             | Given to the agent ahead of the first question.                                                                                                             |
+
+<!-- end of generated table -->
+
+```toml
+[ask]
+mode = "continue"
+model = "claude/haiku"
+tools = ["web", "read"]
+```
+
 ### `[memory]`
 
 Read by the server at start. Which memory server bots use. See [Memory](./memory/index.md).
@@ -570,15 +598,16 @@ ask_before = ["send"]
 
 <!-- generated from the schema: profile -->
 
-| Key               | Type    | Default                         | Meaning                                                                                               |
-| ----------------- | ------- | ------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `description`     | string  | `""`                            | Shown in the profile picker and to bots choosing a profile.                                           |
-| `instructions`    | string  | required                        | Given to the agent ahead of the prompt.                                                               |
-| `model`           | string  | `threads.default_model`         | `instance/model`.                                                                                     |
-| `model_options`   | table   | `threads.default_model_options` | Model options by id.                                                                                  |
-| `permission_mode` | string  | `threads.permission_mode`       | As in `[threads]`.                                                                                    |
-| `plan`            | boolean | `false`                         | Start in plan mode, where the agent proposes a plan before it edits. Needs a provider with plan mode. |
-| `run_in`          | string  | `threads.run_in`                | `project` or `worktree`.                                                                              |
+| Key               | Type             | Default                            | Meaning                                                                                                                                                                                                                                             |
+| ----------------- | ---------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`     | string           | `""`                               | Shown in the profile picker and to bots choosing a profile.                                                                                                                                                                                         |
+| `instructions`    | string           | required                           | Given to the agent ahead of the prompt.                                                                                                                                                                                                             |
+| `model`           | string           | `threads.default_model`            | `instance/model`.                                                                                                                                                                                                                                   |
+| `model_options`   | table            | `threads.default_model_options`    | Model options by id.                                                                                                                                                                                                                                |
+| `permission_mode` | string           | `threads.permission_mode`          | As in `[threads]`.                                                                                                                                                                                                                                  |
+| `plan`            | boolean          | `false`                            | Start in plan mode, where the agent proposes a plan before it edits. Needs a provider with plan mode.                                                                                                                                               |
+| `run_in`          | string           | `threads.run_in`                   | `project` or `worktree`.                                                                                                                                                                                                                            |
+| `tools`           | array of strings | `["read", "edit", "shell", "web"]` | The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read files), `edit` (change files) and `shell` (run commands). botd never emulates a limit: a thread whose provider cannot hold the agent to this list does not start. |
 
 <!-- end of generated table -->
 

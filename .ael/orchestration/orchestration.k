@@ -1285,3 +1285,77 @@ ael.Decision("chief_is_a_plain_bot_file") {
     motivated_by = [ref.requirement("a_bot_from_the_start"), ref.requirement("agents_use_bot")]
     governs = [ref.component("server"), ref.component("config")]
 }
+
+# ---------------------------------------------------------------------------
+# Quick questions.
+# A question that needs no bot gets an answer in the terminal, and stays a
+# session the user can come back to.
+# ---------------------------------------------------------------------------
+
+ael.Requirement("quick_questions") {
+    title = "Quick questions without a bot"
+    statement = "The user can ask a question from a terminal or a launcher with one command and get the answer printed, without handing anything to a bot. They choose, in config or per question, whether the command exits after the answer, waits for another question, or opens the TUI, where the question runs, and which kinds of tool it may use. Every question is kept as a session that can be listed, searched and continued later, from the command line or the TUI."
+    rationale = "Many questions are not work for a bot: how a tool works, what an error means, what a project does. They should cost one command and no ceremony, and still be on record."
+}
+
+ael.Requirement("any_session_can_be_resumed") {
+    title = "Any session can be resumed"
+    statement = "The user can list the plain sessions on a host, newest first, filter them and search what was said in them, and continue any one by its id or a unique prefix of it, from `bot ask` or in the TUI."
+    rationale = "A session that cannot be found again from the command line is lost to anyone who does not keep its id."
+}
+
+ael.Operation(ref.component("cli"), "ask") {
+    title = "bot ask"
+    statement = "Starts a plain session from `[ask]` (or the profile `[ask] profile` names), sends the question from the arguments or standard input, and prints the reply as it arrives. `[ask] mode`, or `--mode`, says what follows the first reply: `once` exits, `continue` reads another question from the terminal until an empty line or end of input, `tui` opens the TUI on the session (`-i` is `--mode tui`). `-c` continues the newest session `bot ask` started, and `-r <id>` continues any plain session. With `[ask] run_in = \"scratch\"` the session belongs to the `asks` project and runs in its own folder under `asks/`; with `here`, or `--here`, it runs in the project around the current directory, found as `bot new` finds it, and `--here` adds `read` to its tools. Tool calls, the session id and how to continue go to standard error."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = [
+        "When standard output is not a terminal, it prints only the finished reply, as plain text, once the turn settles."
+        "In `once` mode it exits with success when the turn completes and with failure when the turn fails or is interrupted."
+        "In `once` mode a provider approval or question is declined, and the reply says what was declined. In `continue` and `tui` modes it enters the decision queue like any other."
+        "It starts a local server when none is running and auto-start is enabled."
+    ]
+    errors = {
+        Unreachable = "No route to the host worked. Nothing was started and the exit status is a failure."
+        UnknownSession = "`-r` named no plain session, or a prefix that matches more than one."
+        ToolsNotHeld = "The provider cannot hold the agent to the ask's tools. Nothing was started, and the message names the tools and the provider."
+    }
+    preserves = [ref.invariant("clients_see_only_the_wire"), ref.invariant("commands_are_idempotent")]
+    satisfies = [ref.requirement("quick_questions"), ref.requirement("any_session_can_be_resumed")]
+}
+
+ael.Operation(ref.component("cli"), "sessions") {
+    title = "bot sessions"
+    statement = "Lists the plain sessions on the default or named host, newest activity first, with each one's id, title, project and last activity: `--asks` for only those `bot ask` started, `--project <dir>` for one project, `--grep <text>` to search what was said through the activity log, and `--json` for scripts."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = ["Run by an agent, it lists only the sessions its bot's `sessions` and `oversee` keys cover."]
+    preserves = [ref.invariant("clients_see_only_the_wire")]
+    satisfies = [ref.requirement("any_session_can_be_resumed")]
+}
+
+ael.Decision("asks_are_sessions") {
+    title = "An ask is a plain session"
+    statement = "`bot ask` starts an ordinary plain session with settings from `[ask]`, marked as started by `bot ask` so it can be found again. There is no separate kind of conversation for asks: they are stored, logged, listed, resumed and shown like any session. An ask goes to no bot, so it gets no priming, records nothing in memory and files no task. Asks with no project belong to one project, `asks`, rooted at `$XDG_DATA_HOME/botd/asks/`, and each runs in its own folder there, so one ask never sees another's files."
+    rationale = "The user wants every question on record and resumable like any session. One kind of conversation keeps the store, the wire protocol and every front end as they are."
+    rejected_alternatives = {
+        separate_ask_kind = "A second kind of conversation would need its own storage, listing and resume, and front ends would have to learn it."
+        ask_through_chief = "A question that goes through a bot costs a priming and a turn of the bot's thread, and lands in the bot's memory and tasks, which the user said quick questions should not."
+        call_the_provider_directly = "Running the provider CLI from `bot` without the daemon would leave the question out of the history and the activity log, and could not be resumed from another front end."
+        ephemeral_asks = "Throwing asks away saves little and breaks the promise that every session can be found again."
+    }
+    motivated_by = [ref.requirement("quick_questions"), ref.requirement("any_session_can_be_resumed"), ref.requirement("ordinary_threads_stay_first_class")]
+    governs = [ref.component("cli"), ref.component("engine")]
+}
+
+ael.Decision("tool_kinds_are_provider_neutral") {
+    title = "Tool limits are named in botd's terms"
+    statement = "A profile and `[ask]` list the kinds of tool an agent may use: `web`, `read`, `edit` and `shell`. Each provider adapter maps the list to its CLI's own controls when it opens a session. A thread whose provider cannot hold the agent to the list does not start, and the refusal names the kinds it could not hold. botd never emulates a limit by watching tool calls."
+    rationale = "The same profile must mean the same thing on Claude Code and on Codex, and a limit botd only pretends to keep is worse than none."
+    rejected_alternatives = {
+        provider_tool_names = "Lists of a provider's own tool names would tie each profile to one provider and break when the provider renames a tool."
+        emulated_limits = "Denying tool calls after the fact leaves the agent trying tools it was never meant to have, and fails open when a new tool appears."
+    }
+    motivated_by = [ref.requirement("quick_questions")]
+    governs = [ref.component("config"), ref.component("cli"), ref.component("provider_api")]
+}
