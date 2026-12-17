@@ -2,6 +2,3 @@
 # the gate prints them. The owner approves each one. A line for a change the
 # pull request does not make fails the gate, so empty this list in the next
 # pull request.
-field_changed operation.provider_api::drive_session post
-field_changed operation.provider_claude::run_cli post
-field_changed operation.server::manage_devices post
