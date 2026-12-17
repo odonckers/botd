@@ -997,7 +997,7 @@ ael.Invariant("handed_off_work_returns") {
 
 ael.Config(ref.component("engine"), "bot_access") {
     title = "The `[access]` table of a bot file"
-    statement = "`reports_to` (a bot name, empty for the user), `talk_to` and `delegate_to` (lists of bot names and groups: `manager`, `reports`, `team`, `peers`, `all`), `escalate` (boolean), `oversee` (`none`, `reports` or `team`), `sessions` (`none`, `start` or `manage`), `create_bots` (`no`, `ask` or `yes`), and `ask_before` (a list of steps: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`). Groups are resolved from the bot files at each request. Defaults: no manager, no one to talk to, `delegate_to = [\"reports\"]`, `escalate = true`, `oversee = \"none\"`, `sessions = \"none\"`, `create_bots = \"no\"`, `ask_before = []`. Profiles and `[threads]` take `ask_before` too."
+    statement = "`reports_to` (a bot name, empty for the user), `talk_to` and `delegate_to` (lists of bot names and groups: `manager`, `reports`, `team`, `peers`, `all`), `escalate` (boolean), `oversee` (`none`, `reports` or `team`), `sessions` (`none`, `start` or `manage`), `create_bots` (`no`, `ask` or `yes`), `configure` (what the bot may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`), and `ask_before` (a list of steps: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`). Groups are resolved from the bot files at each request. Defaults: no manager, no one to talk to, `delegate_to = [\"reports\"]`, `escalate = true`, `oversee = \"none\"`, `sessions = \"none\"`, `create_bots = \"no\"`, `configure = []`, `ask_before = []`. Profiles and `[threads]` take `ask_before` too."
     set_at = "dynamic"
 }
 
@@ -1183,4 +1183,58 @@ ael.Decision("the_daemon_routes_notifications") {
     }
     motivated_by = [ref.requirement("asks_find_the_user"), ref.requirement("approval_gates")]
     governs = [ref.component("server"), ref.interface("wire_protocol")]
+}
+
+# ---------------------------------------------------------------------------
+# Agents use `bot`.
+# Everything a person can do with `bot`, a bot can do as far as its access
+# allows, so one bot can set up the others.
+# ---------------------------------------------------------------------------
+
+ael.Requirement("agents_use_bot") {
+    title = "Bots can do what `bot` does"
+    statement = "A bot's agent runs the same `bot` command as the user, and botd answers each request as that bot, within its access. Every bot and session starts with a built-in botd skill that says what botd is, which bot it is, what its access allows, and that `bot log` holds its history, and that points to `bot help --agent` for the full command reference."
+    rationale = "The user wants to talk to one bot and have it configure the rest of the system, and wants every bot to know it can search its own record."
+}
+
+ael.Invariant("access_changes_need_the_user") {
+    title = "Only the user widens access"
+    statement = "A change an agent asks for to any bot's `[access]` table, to any `ask_before` list, or to a permission mode waits in the decision queue for the user's answer, whatever the asking bot's file says, and is refused if it would give any bot more access than the asking bot has. A config change from an agent is checked against the schema before it is written, and every change and refusal is recorded with its diff."
+    rationale = "A bot allowed to configure others could otherwise grant itself, or a bot it controls, any power the user withheld."
+    category = "security"
+    scope = [ref.component("engine"), ref.component("server"), ref.component("config")]
+}
+
+ael.Operation(ref.component("engine"), "configure") {
+    title = "Change config for a caller"
+    statement = "Applies a `bot config`, `bot bots`, `bot routines` or `bot script` change from the user or an agent: checks it against the caller's `configure` access and the config schema, writes the same TOML file the user edits, and records a `config.changed` step with the diff. A change that touches access waits for the user first."
+    effects = ["io"]
+    errors = {
+        NotAllowed = "The caller's `configure` does not reach the target. The reply names the key that would allow it."
+        Invalid = "The change does not fit the schema. Nothing is written, and the reply names the key and the reason."
+    }
+    preserves = [ref.invariant("access_changes_need_the_user"), ref.invariant("created_bots_never_exceed_their_maker")]
+    satisfies = [ref.requirement("agents_use_bot")]
+}
+
+ael.Operation(ref.component("cli"), "log") {
+    title = "bot log"
+    statement = "Prints the activity log the caller may read, oldest of the selection first: filtered by `--bot`, `--session`, `--thread`, `--task` (with its subtasks), `--kind` (with `*` patterns), `--since` and `--until` (a duration or a date), and `--grep` (full text); `--spans` for one row per span with its duration, `--open` for spans still running, `-f` to follow new rows through a subscription, `show <id>` for one row in full, and `--json` for scripts. `bot log sql <statement>` runs read-only SQL. `bot log prune --before <date>` deletes steps, never domain events, and only an operator can run it."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = ["Run by an agent, it shows only rows of its own bot and the bots it oversees, or of its own session."]
+    preserves = [ref.invariant("clients_see_only_the_wire"), ref.invariant("activity_reads_are_scoped")]
+    satisfies = [ref.requirement("everything_is_on_the_record"), ref.requirement("agents_use_bot")]
+}
+
+ael.Decision("agents_use_the_same_bot") {
+    title = "Agents use the same `bot` as people"
+    statement = "Agents reach the whole of botd through the `bot` command on the local socket, identified by their provider process, instead of through a second set of agent tools that mirrors it. The agent tool endpoint keeps the tools that only make sense inside a turn. The built-in skill points to `bot help --agent`, which is generated from the CLI's own definitions."
+    rationale = "One surface means nothing a person can do is missing for a bot, and nothing is built twice or drifts. Claude Code and Codex both have a shell."
+    rejected_alternatives = {
+        mirrored_agent_tools = "Every `bot` command would need a matching tool, and the two would drift. A generated mirror can come later for a provider with no shell."
+        hand_written_skill_reference = "A skill that lists every command goes stale the first time a command changes."
+    }
+    motivated_by = [ref.requirement("agents_use_bot")]
+    governs = [ref.component("server"), ref.component("cli")]
 }

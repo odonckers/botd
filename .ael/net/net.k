@@ -52,7 +52,7 @@ ael.Invariant("remote_connections_are_authenticated_and_encrypted") {
 
 ael.Invariant("local_socket_is_owner_only") {
     title = "The local socket is owner-only"
-    statement = "The Unix socket and its directory are accessible only to the user who runs the server. A connection on it needs no token. The server reads the peer's process id from the socket: a peer that belongs to a provider process group the server started is treated as that thread's agent, with the agent tool endpoint's rights and no operator rights. Any other peer is an operator."
+    statement = "The Unix socket and its directory are accessible only to the user who runs the server. A connection on it needs no token. The server reads the peer's process id from the socket: a peer that belongs to a provider process group the server started is treated as that thread's agent, with no operator rights: each of its wire requests is checked against the access of its bot, or of its session for a plain session, it reads only its own record, and it can never answer a decision. Any other peer is an operator."
     rationale = "Other local users must not reach the socket. Agents run as the same user and can run `bot`, so without the peer check an agent could answer its own approvals and empty the decision queue. An agent in full-access mode can still act as the user in other ways, and the docs must say so."
     category = "security"
     scope = [ref.component("server")]
@@ -105,7 +105,7 @@ ael.Operation(ref.component("server"), "accept") {
     writes = [ref.component("server").state("connections")]
     effects = ["io"]
     post = [
-        "A connection on the local socket or a bridge needs no token, because the operating system already authenticated the user. It is an operator unless its peer process belongs to a provider session, in which case it is that thread's agent."
+        "A connection on the local socket or a bridge needs no token, because the operating system already authenticated the user. It is an operator unless its peer process belongs to a provider session, in which case it is that thread's agent and its requests are checked against its bot's access."
         "The hello reply carries the log id and the highest committed sequence."
         "A TCP connection is registered only after its device token verified."
     ]
