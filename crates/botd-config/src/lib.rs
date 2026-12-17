@@ -6,6 +6,7 @@
 //! [`describe`] renders the schema as JSON Schema and as the docs page's tables.
 
 mod build;
+mod database_url;
 pub mod describe;
 mod edit;
 mod effective;

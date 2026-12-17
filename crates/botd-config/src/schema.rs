@@ -163,9 +163,10 @@ table! {
     /// `[store]`. Read by the server.
     Store {
         /// `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix
-        /// socket only. A `postgres://` URL uses your own server instead. The URL holds no
-        /// password: it comes from the `PGPASSWORD` environment variable, or from the password
-        /// file `PGPASSFILE` names (`~/.pgpass` when unset).
+        /// socket only. A `postgres://user@host/database` URL uses your own server instead. It
+        /// names the user, and holds no password: that comes from the `PGPASSWORD` environment
+        /// variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset).
+        /// Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`.
         database: StoreDatabase = r#""managed""#, Boot, Machine;
         /// The directory with `initdb` and `postgres` for the managed database. Empty means
         /// the first found on `PATH`.

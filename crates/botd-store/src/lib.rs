@@ -33,6 +33,7 @@ mod stream;
 mod target;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod url;
 
 pub use attachments::Attachments;
 pub use batch::{

@@ -935,7 +935,7 @@ fn the_store_database_is_managed_or_a_url_with_no_password() {
     for url in [
         "postgres://botd@db.example:5432/botd",
         "postgresql://botd@%2Fvar%2Frun%2Fpostgresql/botd",
-        "postgres://db.example/botd?sslmode=disable",
+        "postgres://botd@db.example/botd?sslmode=disable",
     ] {
         write_config(&paths, &format!("[store]\ndatabase = \"{url}\"\n"));
         let store = load(&paths).unwrap().config.store;
@@ -946,7 +946,7 @@ fn the_store_database_is_managed_or_a_url_with_no_password() {
     for url in [
         "postgres://botd:hunter2@db.example/botd",
         "postgres://botd@db.example/botd?password=hunter2",
-        "postgres:///botd",
+        "postgres://db.example/botd",
         "mysql://botd@db.example/botd",
         "managed ",
     ] {

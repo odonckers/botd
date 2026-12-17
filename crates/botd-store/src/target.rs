@@ -41,20 +41,16 @@ impl std::error::Error for TargetError {}
 impl Target {
     /// Parses a `postgres://` or `postgresql://` URL, such as
     /// `postgres://botd@db.example/botd` or, for a socket directory,
-    /// `postgres://botd@%2Fvar%2Frun%2Fpostgresql/botd`. It must name a host
-    /// and a user.
+    /// `postgres://botd@%2Fvar%2Frun%2Fpostgresql/botd`. It must name a user
+    /// and a host and hold no password: see the grammar in `url.rs`, which
+    /// `store.database` in `botd-config` shares.
     ///
     /// Connections are not encrypted: botd links no TLS library yet.
     pub fn from_url(url: &str) -> Result<Self, TargetError> {
+        crate::url::check(url).map_err(|reason| TargetError(reason.to_owned()))?;
         let mut config: Config = url
             .parse()
             .map_err(|e: postgres::Error| TargetError(e.to_string()))?;
-        if config.get_hosts().is_empty() {
-            return Err(TargetError("the URL names no host".to_owned()));
-        }
-        if config.get_user().is_none() {
-            return Err(TargetError("the URL names no user".to_owned()));
-        }
         if config.get_connect_timeout().is_none() {
             config.connect_timeout(CONNECT_TIMEOUT);
         }
@@ -239,14 +235,6 @@ mod tests {
         assert_eq!(again.url(), target.url());
         assert_eq!(again.to_string(), "botd@/run/user/1000/botd/botd");
         assert_eq!(again.with_database("other").database(), "other");
-    }
-
-    #[test]
-    fn a_url_needs_a_host_and_a_user() {
-        assert!(Target::from_url("postgres://botd@db.example/botd").is_ok());
-        assert!(Target::from_url("postgres://db.example/botd").is_err());
-        assert!(Target::from_url("postgres:///botd?user=botd").is_err());
-        assert!(Target::from_url("mysql://botd@db.example/botd").is_err());
     }
 
     #[test]
