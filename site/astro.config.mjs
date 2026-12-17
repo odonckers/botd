@@ -22,6 +22,7 @@ export default defineConfig({
         'about',
         'install',
         'configuration',
+        'tools',
         {
           label: 'Wire protocol',
           items: [{ label: 'Overview', slug: 'protocol' }, 'protocol/framing', 'protocol/frames'],
