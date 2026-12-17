@@ -23,6 +23,15 @@ jobs:
       # Installs the toolchain and components pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      # The tests start a PostgreSQL of their own, and so does the server's
+      # managed-database test. The runner image has PostgreSQL installed but
+      # keeps `initdb` and `postgres` off PATH, in a directory named for the
+      # version. Use the newest, which is 16 or later.
+      - name: put PostgreSQL on PATH
+        run: |
+          bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1)
+          "$bin/postgres" --version
+          echo "$bin" >> "$GITHUB_PATH"
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
