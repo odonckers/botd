@@ -50,7 +50,7 @@ ael.Invariant("events_and_read_models_commit_together") {
 
 ael.State(ref.component("store"), "event_log") {
     title = "Event log"
-    statement = "Append-only table of domain events, each with a global sequence, a stream (project, thread, bot or routine) id, a per-stream version, a type, a schema version and a JSON payload."
+    statement = "Append-only table of domain events, each with a global sequence, a stream (project, thread, bot or routine) id, a per-stream version, a type, a schema version, the origin (the author's address, how it came in, and the chain of addresses it acts for, as `origins_are_set_by_the_daemon` defines) and a JSON payload."
     form = "log"
     persistence = "disk"
     access = "owner_only"
@@ -590,7 +590,7 @@ ael.Requirement("everything_is_on_the_record") {
 
 ael.State(ref.component("store"), "steps") {
     title = "Steps"
-    statement = "Append-only table of the finer steps that are not domain events: one row per step with a UUIDv7 id, the time it happened, the bot (none for plain sessions and the daemon), the session, thread, task and turn, a kind such as `prompt.sent`, `tool.call` or `config.changed`, the actor, a one-line summary and a JSON body. A step that takes time is a `start` row and an `end` row sharing a span id. A body over `store.inline_limit` is stored as an attachment and linked. The `activity` view joins steps with domain events as `event.<type>` rows, and the `spans` view pairs starts with ends."
+    statement = "Append-only table of the finer steps that are not domain events: one row per step with a UUIDv7 id, the time it happened, the bot (none for plain sessions and the daemon), the session, thread, task and turn, a kind such as `prompt.sent`, `tool.call` or `config.changed`, the origin, as on an event, a one-line summary and a JSON body. A step that takes time is a `start` row and an `end` row sharing a span id. A body over `store.inline_limit` is stored as an attachment and linked. The `activity` view joins steps with domain events as `event.<type>` rows, and the `spans` view pairs starts with ends."
     form = "log"
     persistence = "disk"
     access = "owner_only"
