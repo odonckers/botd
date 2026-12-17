@@ -145,6 +145,14 @@ ael.Operation(ref.component("tui"), "drive_terminal") {
     satisfies = [ref.requirement("any_terminal_rex_first")]
 }
 
+ael.Config(ref.component("tui"), "border") {
+    title = "tui.border"
+    statement = "The lines drawn around the conversation, the composer, the task pane and the overlays. `none` draws no lines but keeps the same layout, so titles stay on each pane's top edge."
+    set_at = "dynamic"
+    values = ["rounded", "plain", "thick", "double", "none"]
+    default = "rounded"
+}
+
 ael.Config(ref.component("tui"), "rex") {
     title = "tui.rex"
     statement = "Whether Rex integration is used: detected from the environment and a status query (`auto`), or never (`off`)."
@@ -167,7 +175,7 @@ ael.Decision("model_update_view") {
 
 ael.Decision("focused_layout") {
     title = "One conversation, its tasks, and a floating picker"
-    statement = "The screen shows one bot or session at a time. The main pane holds its conversation and composer. A pane on the right lists the bot's tasks with their status and threads, or for a session the files it changed, with the decisions waiting on the user at the top. There is no list on the left. A picker floats over the middle of the screen to switch between bots and sessions, start a session, or jump to a decision, and a decision can be answered there without opening its thread. The last line is a context options bar. Movement inside any pane uses vim motions with counts. Text entry in the composer is plain insert-style editing with a normal mode for motions."
+    statement = "The screen shows one bot or session at a time. The main pane holds its conversation and composer. A pane on the right lists the bot's tasks with their status and threads, or for a session the files it changed, with the decisions waiting on the user at the top. There is no list on the left. A picker floats over the middle of the screen to switch between bots and sessions, start a session, or jump to a decision, and a decision can be answered there without opening its thread. The last line is a context options bar. Movement inside any pane uses vim motions with counts. The composer edits as vim does, with insert, normal and visual modes, operators, text objects, a register and undo. A prefix key, ^x by default, as tmux's prefix, moves focus between panes by direction from anywhere, typing included, and the focused pane is drawn in the accent color."
     rationale = "The user wants a focused client: what they are talking to and the work it is doing, with nothing else on screen. A picker reaches everything else in two keys without a sidebar that takes width at every size, which matters most at phone width."
     rejected_alternatives = {
         left_sidebar_of_threads = "Takes width from the conversation at every size and grows with every bot and session."
