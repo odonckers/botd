@@ -105,6 +105,7 @@ dependencies = [
  "botd-server",
  "botd-store",
  "botd-tui",
+ "botmemd",
  "clap",
  "rustix",
  "serde_json",

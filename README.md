@@ -30,7 +30,7 @@ Install [rustup](https://rustup.rs). The toolchain is pinned in `rust-toolchain.
 cargo build --workspace
 ```
 
-The `botd` package installs both commands: `botd`, the daemon, and `bot`, the client.
+The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./docs/memory/botmemd.md) bots remember with.
 
 ```sh
 cargo install --locked --path crates/botd
@@ -39,7 +39,7 @@ bot
 
 `bot` with no command opens the TUI. Pick **New session** in the picker, write a message and press enter. Press `?` for every key. To start a session from a script, run `bot new "explain this repository"`.
 
-`bot` starts `botd` in the background when none is running. To run it as a user service instead, run `botd service install`. With [Claude Code](https://code.claude.com) installed and signed in, no config file is needed.
+`bot` starts `botd` in the background when none is running. To run it as a user service instead, run `botd service install`, which installs botmemd's service too. With [Claude Code](https://code.claude.com) installed and signed in, no config file is needed.
 
 ## Works well with
 

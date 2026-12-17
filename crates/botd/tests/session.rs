@@ -403,25 +403,102 @@ fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
 }
 
 #[test]
-fn service_install_writes_a_user_unit() {
+fn service_install_writes_a_user_unit_for_botd_and_botmemd() {
     let home = Home::new();
+    let unit = |name: &str| {
+        if cfg!(target_os = "macos") {
+            home.path()
+                .join(format!("Library/LaunchAgents/dev.usetty3.{name}.plist"))
+        } else {
+            home.path()
+                .join(format!("config/systemd/user/{name}.service"))
+        }
+    };
     let installed = home.botd(&["service", "install"]);
     let (out, err) = text(&installed);
     assert!(installed.status.success(), "{err}");
-    let unit = if cfg!(target_os = "macos") {
-        home.path()
-            .join("Library/LaunchAgents/dev.usetty3.botd.plist")
-    } else {
-        home.path().join("config/systemd/user/botd.service")
-    };
-    let text = std::fs::read_to_string(&unit).unwrap();
-    assert!(text.contains(env!("CARGO_BIN_EXE_botd")), "{text}");
-    assert!(out.contains(&unit.display().to_string()), "{out}");
-    if !cfg!(target_os = "macos") {
-        // A server already running is not a failure to restart from.
-        assert!(text.contains("SuccessExitStatus=4"), "{text}");
-        assert!(out.contains("loginctl enable-linger"), "{out}");
+    for (name, exe) in [
+        ("botd", env!("CARGO_BIN_EXE_botd")),
+        ("botmemd", env!("CARGO_BIN_EXE_botmemd")),
+    ] {
+        let text = std::fs::read_to_string(unit(name)).unwrap();
+        assert!(text.contains(exe), "{text}");
+        assert!(out.contains(&unit(name).display().to_string()), "{out}");
+        if !cfg!(target_os = "macos") {
+            // One already running is not a failure to restart from.
+            assert!(text.contains("SuccessExitStatus=4"), "{text}");
+        }
     }
+    if !cfg!(target_os = "macos") {
+        assert_eq!(out.matches("loginctl enable-linger").count(), 1, "{out}");
+    }
+
+    // With another memory server, botmemd's unit is left alone.
+    let other = Home::new();
+    let installed = other.botd(&["-c", "memory.server=off", "service", "install"]);
+    assert!(installed.status.success(), "{}", text(&installed).1);
+    let units: Vec<_> = std::fs::read_dir(if cfg!(target_os = "macos") {
+        other.path().join("Library/LaunchAgents")
+    } else {
+        other.path().join("config/systemd/user")
+    })
+    .unwrap()
+    .map(|e| e.unwrap().file_name().into_string().unwrap())
+    .collect();
+    assert_eq!(units.len(), 1, "{units:?}");
+    assert!(units[0].contains("botd"), "{units:?}");
+}
+
+#[test]
+fn botd_status_shows_botmemd_running_on_its_socket() {
+    let home = Home::new();
+    let paths = home.paths();
+    let status = home.botd(&["status"]);
+    let (out, err) = text(&status);
+    assert!(status.status.success(), "{err}");
+    let socket = paths.path(Location::MemorySocket);
+    assert!(
+        out.contains(&format!(
+            "botmemd\n  service  not installed\n  running  no\n  socket   {}\n  data     {}\n  used     yes\n",
+            socket.display(),
+            paths.path(Location::MemoryMinds).display()
+        )),
+        "{out}"
+    );
+    assert!(
+        out.starts_with("botd\n  service  not installed\n  running  no\n"),
+        "{out}"
+    );
+
+    let mut botmemd = Command::new(env!("CARGO_BIN_EXE_botmemd"))
+        .env_clear()
+        .envs(home.vars())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while !botmemd::answers(&socket) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "botmemd did not start"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let second = home.run(env!("CARGO_BIN_EXE_botmemd"), &[]);
+    assert_eq!(second.status.code(), Some(4), "{}", text(&second).1);
+
+    let installed = home.run(env!("CARGO_BIN_EXE_botmemd"), &["service", "install"]);
+    assert!(installed.status.success(), "{}", text(&installed).1);
+    let (out, _) = text(&home.botd(&["-c", "memory.server=off", "status"]));
+    assert!(out.contains("botmemd\n  service  installed, "), "{out}");
+    assert!(out.contains("  running  yes\n  socket   "), "{out}");
+    assert!(
+        out.ends_with("  used     no: memory.server names another memory server\n"),
+        "{out}"
+    );
+
+    botmemd.kill().unwrap();
+    botmemd.wait().unwrap();
 }
 
 /// The item of the first command in a thread mirror, with its result.
