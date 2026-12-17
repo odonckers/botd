@@ -426,7 +426,7 @@ pub fn command_rows(query: &str) -> Vec<PickerRow> {
     for context in PALETTE {
         for spec in ACTIONS.iter().filter(|s| s.context == context) {
             let Some(label) = spec.bar else { continue };
-            if spec.action == Action::Panes
+            if matches!(spec.action, Action::Panes | Action::Cancel)
                 || rows
                     .iter()
                     .any(|r| matches!(r.pick, Pick::Run(_, a) if a == spec.action))
@@ -438,7 +438,7 @@ pub fn command_rows(query: &str) -> Vec<PickerRow> {
                 continue;
             }
             rows.push(PickerRow {
-                label: format!("{label:<10} {}", action::key_label(spec.keys)),
+                label: format!("{label:<10} {:<10}", action::key_label(spec.keys)),
                 detail: spec.description.to_owned(),
                 pick: Pick::Run(context, spec.action),
             });
@@ -916,7 +916,7 @@ fn picker_box(
         }
         let text = clip(&text, rows_area.width);
         let style = if n == picker.selected {
-            theme::selection()
+            theme::chosen()
         } else if row.label.starts_with('!') {
             theme::attention()
         } else {
