@@ -51,6 +51,16 @@ Memory comes first, because a bot is only worth handing work to if it remembers.
 - **Simple, stated retrieval.** botmemd fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting. Mordant goes further, and botmemd does not try to match it.
 - **One person.** botmemd serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it, such as Mordant.
 
+## Routines, webhooks and scripts
+
+Tokens are for thinking. Work that is the same every time should run as a script, and wake a model only when there is something to think about.
+
+- **Scripts are capabilities.** A script is an executable file, in any language, with a short header that gives its name, what it does and its arguments. botd finds scripts in `$XDG_CONFIG_HOME/botd/scripts/` and in a project's `.botd/scripts/`. Every bot can call them as tools, you can run them with `bot script run`, and routines can run them. A script runs with no model, so it costs no tokens.
+- **Bots write scripts.** When a bot notices it does the same steps again, it proposes a script with the `propose_script` tool. A proposed script waits in the decision queue, showing its full text, until you approve it, since it will run as you. The coordinator also looks for repeated work across tasks.
+- **Routines.** A routine is a trigger and an action, one TOML file each in `$XDG_CONFIG_HOME/botd/routines/`. Triggers are a schedule, a webhook, or a botd event such as a task finishing. The action is a script, a prompt to a bot, or both: the script runs first, and the bot wakes only when the script says so. A routine that checks something every hour then spends tokens only on the hours when something changed.
+- **Webhooks.** botd can listen for webhooks from GitHub, GitLab or anything else that posts JSON, each at its own path with its own secret. It is off until you turn it on, and each hook names the routine it starts. A webhook that only feeds a script never wakes a model.
+- **Every run is recorded.** Each routine run and script call is an event with its output and exit status, attached to a task when it serves one. `bot routines` lists them with their last runs.
+
 ## Milestones
 
 Each milestone has a tracking issue. Each one ends with something you can run.
@@ -96,7 +106,7 @@ You keep a tab per bot, and your own tools open beside it.
 
 - `bot attach` for a bot, a session or a thread, with what a tab shows fixed by the command that opened it.
 - Under Rex: tab names, resume commands, open a thread in a new tab, and tools in a split on the right.
-- The `[tools]` settings for diff, Git, Markdown and files, with a plain-terminal fallback that hands over the screen.
+- The `[tools]` settings for diff, Git, Markdown, files and a terminal browser, with a plain-terminal fallback that hands over the screen.
 - A Rex `init.lua` action for `bot capture`, shipped in the docs.
 - The suggested tools page on the docs site.
 - `botd status`, `bot paths` and `bot log`, so you can see what the daemon runs, where its files are, and what it did.
@@ -110,7 +120,16 @@ Work stays attached to its task, and finished tasks stay searchable.
 - Archiving finished tasks after a delay, and `bot tasks archive`.
 - The task search index, the `search_tasks` and `read_task` tools, `bot tasks search`, and the wire request.
 
-### 6. Open protocol specifications
+### 6. Routines, webhooks and scripts
+
+Repeated work runs as scripts, and bots wake only when needed.
+
+- Script discovery, the script header, the `run_script` and `propose_script` tools, and `bot script`.
+- Routines with schedule, webhook and event triggers, and the script-first gate.
+- The webhook listener, off by default, with a secret per hook.
+- `bot routines`, and run history on tasks.
+
+### 7. Open protocol specifications
 
 Anyone can write a front end or a server from the docs alone.
 
@@ -118,13 +137,13 @@ Anyone can write a front end or a server from the docs alone.
 - The conformance suite, runnable against any server.
 - Remote attach: `bot bridge` over SSH, and paired TCP with TLS.
 
-### 7. Breadth
+### 8. Breadth
 
 - The Codex adapter.
 - Git checkpoints, worktrees, diffs and revert.
-- Scheduled tasks, profiles (presets for threads) and workflows.
+- Profiles (presets for threads) and workflows.
 
-### 8. First release
+### 9. First release
 
 - User documentation in `docs/` for the Rust daemon and the protocol specifications.
 - A Homebrew formula in `odonckers/tap`.
