@@ -5,7 +5,7 @@ description: "How a botd server and its front ends talk: the open wire protocol,
 
 > **Draft specification.** Protocol version 1. botd is still being built, and this protocol can change before the first release. The reference implementation is the `botd-protocol` crate, and its published JSON Schema is [`crates/botd-protocol/schema/`](https://github.com/odonckers/botd/tree/main/crates/botd-protocol/schema).
 
-The wire protocol connects a botd server to its front ends: the TUI, the command line, and any client you write. A client can show and drive everything the server holds without reading its code. Another server can speak the same protocol to the same front ends.
+The wire protocol connects a botd server to its front ends: the TUI, the command line, and any client you write. A client can show and drive everything the server holds without reading its code. Another server can speak the same protocol to the same front ends. [How botd fits together](../architecture.md) shows where it sits among botd's other protocols.
 
 ## Shape of a connection
 

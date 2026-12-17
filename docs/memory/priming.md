@@ -36,7 +36,27 @@ What it builds on, and does not change:
 
 ## Why it works this way
 
-![Two flows side by side. On the left, memory as a tool: an event goes straight to the model, which may call memory and gets back all its hits; the harness filters the draft after the model has read it, and the reply goes out. On the right, the priming: the event reaches the harness, which asks the memory server every turn; the memory server checks who reads the channel and passes only what they may see; the model reads memory, then the event, and replies citing refs. Marker 1 shows when memory is asked. Marker 2 shows who filters.](./priming/why.svg)
+```mermaid
+flowchart TB
+  subgraph tool["Memory as a tool"]
+    direction TB
+    e1["event: a message"] -- "straight in" --> m1["model"]
+    m1 -. "may call" .-> mem1[("memory")]
+    mem1 -. "all hits" .-> m1
+    m1 -- "draft" --> h1["harness filters, after the model has read it"]
+    h1 -- "filtered" --> r1["reply"]
+  end
+  subgraph priming["With the priming"]
+    direction TB
+    e2["event: a message"] --> h2["harness"]
+    h2 -- "every turn" --> mem2[("memory server")]
+    mem2 -- "only what every reader may see" --> h2
+    h2 -- "memory first, then the event" --> m2["model"]
+    m2 -- "reply, citing refs" --> r2["reply"]
+  end
+```
+
+Two ways to give a model memory. As a tool, the model may or may not ask, gets every hit, and the harness filters after the model has read them. With the priming, the harness asks before every turn, and the memory server passes only what every reader of the channel may see.
 
 - **A model should not have to decide to remember.** When memory is a tool, the model must stop and choose to look, and must guess the words to look with. Often it does not, and it answers as if it knew nothing. People do not recall that way: a face or a word brings a memory up unasked. So the harness asks every turn, before the model sees anything.
 - **Not a whole file either.** The usual alternative is a MEMORY.md that the harness puts in every prompt. A file cannot know who will read the reply, so it shows every reader everything in it. And it grows with the store until it no longer fits the model's window, while a priming stays within its budget. For one person in one channel with a few hundred memories, a file is the simpler choice.
@@ -62,7 +82,21 @@ What it builds on, and does not change:
 
 ## One turn
 
-![A sequence over four lifelines: Person, Harness, Memory server and Model. The person's event reaches the harness. The harness sends a priming request to the memory server. The memory server checks who reads the channel and answers with three layers: standing, cued and recent. The harness builds the prompt, memory first and the event last, and sends it to the model. The model replies and names the refs it used. The harness records the turn in the memory server with the decision id and the refs cited, and sends the reply to the person.](./priming/turn.svg)
+```mermaid
+sequenceDiagram
+  participant P as Person
+  participant H as Harness
+  participant M as Memory server
+  participant L as Model
+  P->>H: event
+  H->>M: prime: channel, event, budgets
+  Note over M: checks who reads the channel
+  M-->>H: standing, cued and recent layers
+  H->>L: prompt: memory first, the event last
+  L-->>H: reply, naming the refs it used
+  H->>M: remember: the turn, decision_id, refs cited
+  H-->>P: reply
+```
 
 1. **Ask.** The event reaches the harness. The harness sends the memory server the channel, the event and a budget for each layer. It may send the hash of the standing text it already holds.
 2. **Answer.** The memory server works out who reads the channel, from its own records. It picks memories for the three layers from those every reader may see, fits each layer to its budget, renders the text, and writes the priming to its log.

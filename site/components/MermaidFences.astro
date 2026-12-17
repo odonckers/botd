@@ -1,0 +1,29 @@
+---
+// Blume draws a ```mermaid fence as a diagram only in .mdx pages. The docs
+// are plain .md, so they read the same on GitHub, which draws the fences
+// itself. This turns each mermaid code block into the <blume-mermaid>
+// element Blume's .mdx pages get, with the same classes, so the diagrams
+// render with Blume's own renderer and follow the site's theme.
+//
+// It sits in the PageFooter slot because that slot renders on every page
+// built from docs/ and has no built-in content to replace.
+---
+
+<script>
+  const classes =
+    "not-prose my-6 flex overflow-x-auto [&>div]:w-full [&>div>svg]:mx-auto [&>div>svg]:block";
+
+  const upgrade = () => {
+    for (const pre of document.querySelectorAll<HTMLPreElement>('pre[data-language="mermaid"]')) {
+      const diagram = document.createElement("blume-mermaid");
+      diagram.className = classes;
+      diagram.dataset.source = pre.querySelector("code")?.textContent ?? pre.textContent ?? "";
+      pre.replaceWith(diagram);
+    }
+  };
+
+  // Blume swaps pages with Astro's client router, so run on each page load,
+  // not only the first.
+  document.addEventListener("astro:page-load", upgrade);
+  upgrade();
+</script>
