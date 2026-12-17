@@ -27,6 +27,8 @@ An agent name is 1 to 64 characters of lowercase ASCII letters, digits and `-`. 
 
 A request with no agent, or with a name that breaks this rule, is answered `400`. Over TCP, a missing or unknown token is answered `401`.
 
+On the socket, `Memory-Agent` names an agent; it does not prove who is calling. Anyone who can open the socket, an agent running as the same user among them, can act as any agent and on every mind, just as it could edit the server's files.
+
 ## Errors
 
 Every error answer has this body:
