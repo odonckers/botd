@@ -1,10 +1,10 @@
 #!/bin/sh
-# Prepares a release PR: sets the version in Cargo.toml and Cargo.lock, and
+# Prepares a release: sets the version in Cargo.toml and Cargo.lock, and
 # writes CHANGELOG.md from the commits. With no version, git-cliff picks the
 # next one from the commits since the last tag (cliff.toml, [bump]).
 #   .github/scripts/version.sh [0.2.0]
-# Commit the result as "chore: version 0.2.0". Merging that PR releases it,
-# see .github/workflows/release.yml.
+# The release workflow runs it, then commits the result straight to main and
+# tags it. See .github/workflows/release.yml.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
@@ -28,4 +28,4 @@ sed -i.bak \
 rm Cargo.toml.bak
 cargo update --workspace
 git-cliff --tag "v$version" --output CHANGELOG.md
-echo "Set botd to $version. Commit it as: chore: version $version"
+echo "Set botd to $version."
