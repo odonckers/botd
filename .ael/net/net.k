@@ -131,6 +131,7 @@ ael.Operation(ref.component("server"), "serve_requests") {
         ref.component("engine").operation("attach_artifact")
         ref.component("engine").operation("archive_task")
         ref.component("engine").operation("search_tasks")
+        ref.component("engine").operation("curate_memory")
     ]
     reads = [ref.component("server").state("connections")]
     post = [
