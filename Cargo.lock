@@ -261,6 +261,7 @@ name = "botd-tui"
 version = "0.1.0"
 dependencies = [
  "botd-client",
+ "botd-config",
  "ratatui",
  "serde_json",
  "tokio",

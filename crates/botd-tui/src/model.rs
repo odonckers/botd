@@ -10,6 +10,8 @@ use botd_client::domain::{RequestAnswer, RequestId, ThreadId, TurnId};
 use botd_client::{ShellMirror, Status, ThreadMirror, View};
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 
+use crate::theme::Look;
+
 /// Where the main pane is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -30,8 +32,21 @@ pub enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
     Transcript,
-    Composer { insert: bool },
+    Composer(Mode),
     Side,
+}
+
+/// The composer's vim mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Insert,
+    Normal,
+    /// Selecting from `anchor`, a byte offset, to the cursor: characters,
+    /// or whole lines when `lines`.
+    Visual {
+        anchor: usize,
+        lines: bool,
+    },
 }
 
 /// What floats over the panes, taking keys first.
@@ -48,11 +63,22 @@ pub struct Picker {
     pub selected: usize,
 }
 
-/// A composer's text and cursor, a byte offset on a char boundary.
+/// A composer's text and cursor, a byte offset on a char boundary, with
+/// its undo history.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Draft {
     pub text: String,
     pub cursor: usize,
+    pub undo: Vec<(String, usize)>,
+    pub redo: Vec<(String, usize)>,
+}
+
+/// What `y`, `d` and `c` last took, for `p` to put back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Register {
+    pub text: String,
+    /// Whole lines, which paste on their own lines.
+    pub lines: bool,
 }
 
 /// Which draft the composer edits.
@@ -62,11 +88,13 @@ pub enum DraftKey {
     New(String),
 }
 
-/// The vim input state: a count being typed and a pending prefix key.
+/// The vim input state: a count being typed, a pending prefix key, and an
+/// operator waiting for its motion with the count typed before it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Vim {
     pub count: Option<u32>,
     pub pending: Option<char>,
+    pub operator: Option<(crate::action::Operator, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -85,6 +113,11 @@ pub struct Model {
     pub side_toggled: bool,
     pub drafts: HashMap<DraftKey, Draft>,
     pub vim: Vim,
+    /// The pane prefix was pressed: the next key is looked up among the
+    /// pane keys.
+    pub panes: bool,
+    pub register: Register,
+    pub look: Look,
     pub size: (u16, u16),
     /// The open request last seen, so a new one can take focus once.
     pub seen_request: Option<RequestId>,
@@ -106,6 +139,9 @@ impl Model {
             side_toggled: false,
             drafts: HashMap::new(),
             vim: Vim::default(),
+            panes: false,
+            register: Register::default(),
+            look: Look::default(),
             size,
             seen_request: None,
             notice: None,

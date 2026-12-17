@@ -6,17 +6,26 @@ use ratatui::crossterm::event::{
 };
 use ratatui::layout::{Position, Rect};
 
-use crate::action::{self, Action, Context, Match};
-use crate::model::{Command, Data, Draft, DraftKey, Effect, Event, Focus, Model, Overlay, Screen};
+use crate::action::{self, Action, Context, Match, Motion};
+use crate::edit;
+use crate::model::{
+    Command, Data, Draft, DraftKey, Effect, Event, Focus, Mode, Model, Overlay, Screen,
+};
 use crate::transcript;
 use crate::view::{self, Pick};
+use crate::vim;
 
 /// Lines a wheel notch scrolls.
 const WHEEL: u16 = 3;
 
-/// The contexts keys are looked up in, in order.
+/// The layers keys are looked up in, in order. The pane prefix stands
+/// alone; otherwise the focused pane's layers come first and the layers
+/// that work everywhere last.
 pub fn contexts(model: &Model, data: &Data) -> Vec<Context> {
-    match &model.overlay {
+    if model.panes {
+        return vec![Context::Panes];
+    }
+    let mut contexts = match &model.overlay {
         Some(Overlay::Picker(_)) => vec![Context::Picker],
         Some(Overlay::Help { .. }) => vec![Context::Help],
         None => match model.focus {
@@ -28,11 +37,19 @@ pub fn contexts(model: &Model, data: &Data) -> Vec<Context> {
                 contexts.extend([Context::Transcript, Context::Global]);
                 contexts
             }
-            Focus::Composer { insert: true } => vec![Context::ComposerInsert],
-            Focus::Composer { insert: false } => vec![Context::ComposerNormal, Context::Global],
+            Focus::Composer(Mode::Insert) => vec![Context::ComposerInsert],
+            Focus::Composer(Mode::Normal) if model.vim.operator.is_some() => {
+                vec![Context::Operator, Context::Motion]
+            }
+            Focus::Composer(Mode::Normal) => vec![Context::ComposerNormal, Context::Motion],
+            Focus::Composer(Mode::Visual { .. }) => {
+                vec![Context::ComposerVisual, Context::Motion]
+            }
             Focus::Side => vec![Context::Side, Context::Global],
         },
-    }
+    };
+    contexts.push(Context::Always);
+    contexts
 }
 
 fn open_request<'a>(model: &Model, data: &Data<'a>) -> Option<&'a botd_client::domain::Request> {
@@ -59,7 +76,7 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
             if matches!(&model.screen, Screen::Draft { root: r, .. } if *r == root) {
                 model.drafts.remove(&DraftKey::New(root));
                 model.screen = Screen::Thread(thread);
-                model.focus = Focus::Composer { insert: true };
+                model.focus = Focus::Composer(Mode::Insert);
                 model.scroll = 0;
             }
             Vec::new()
@@ -111,8 +128,15 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
 /// notes the request the next frame draws.
 fn settle(model: &mut Model, data: &Data) {
     see_request(model, data);
-    if matches!(model.focus, Focus::Composer { .. }) && model.draft_key().is_none() {
+    if matches!(model.focus, Focus::Composer(_)) && model.draft_key().is_none() {
         model.focus = Focus::Transcript;
+    }
+    if !matches!(model.focus, Focus::Composer(Mode::Normal)) {
+        model.vim.operator = None;
+    }
+    let len = model.draft().map_or(0, |d| d.text.len());
+    if let Focus::Composer(Mode::Visual { anchor, .. }) = &mut model.focus {
+        *anchor = (*anchor).min(len);
     }
     if model.focus == Focus::Side && !view::side_visible(model) {
         model.focus = Focus::Transcript;
@@ -131,7 +155,7 @@ fn see_request(model: &mut Model, data: &Data) {
     let open = open_request(model, data).map(botd_client::domain::Request::id);
     if open.is_some() && open != model.seen_request {
         let empty = model.draft().is_none_or(|d| d.text.is_empty());
-        if matches!(model.focus, Focus::Composer { .. }) && empty {
+        if matches!(model.focus, Focus::Composer(_)) && empty {
             model.focus = Focus::Transcript;
         }
         model.scroll = 0;
@@ -141,9 +165,17 @@ fn see_request(model: &mut Model, data: &Data) {
 
 fn key_event(model: &mut Model, key: KeyEvent, data: &Data) -> Vec<Effect> {
     let pending = model.vim.pending.take();
+    if pending.is_none() && counting(model, key) {
+        return Vec::new();
+    }
     for context in contexts(model, data) {
         match action::lookup(context, key, pending) {
-            Match::Action(action) => return run(model, context, action, data),
+            Match::Action(action) => {
+                if context == Context::Panes {
+                    model.panes = false;
+                }
+                return run(model, context, action, data);
+            }
             Match::Pending(c) => {
                 model.vim.pending = Some(c);
                 return Vec::new();
@@ -151,8 +183,39 @@ fn key_event(model: &mut Model, key: KeyEvent, data: &Data) -> Vec<Effect> {
             Match::None => {}
         }
     }
+    if model.panes {
+        // A key the prefix does not bind only leaves it.
+        model.panes = false;
+        return Vec::new();
+    }
+    if model.vim.operator.take().is_some() || pending.is_some() {
+        model.vim.count = None;
+        return Vec::new();
+    }
     text_input(model, key);
     Vec::new()
+}
+
+/// A digit that adds to a count in the composer's normal and visual
+/// modes. `0` starts no count: it is a motion.
+fn counting(model: &mut Model, key: KeyEvent) -> bool {
+    let composer = matches!(model.focus, Focus::Composer(m) if m != Mode::Insert);
+    let plain = key.modifiers - KeyModifiers::SHIFT == KeyModifiers::NONE;
+    match key.code {
+        KeyCode::Char(d @ '0'..='9')
+            if composer
+                && plain
+                && !model.panes
+                && model.overlay.is_none()
+                && (d != '0' || model.vim.count.is_some()) =>
+        {
+            let digit = d.to_digit(10).unwrap_or(0);
+            let count = model.vim.count.unwrap_or(0);
+            model.vim.count = Some(count.saturating_mul(10).saturating_add(digit).min(9999));
+            true
+        }
+        _ => false,
+    }
 }
 
 /// A key no action binds: typing, or a count.
@@ -171,19 +234,34 @@ fn text_input(model: &mut Model, key: KeyEvent) {
             _ => {}
         },
         (Some(_), _) => {}
-        (None, Focus::Composer { insert: true }) => {
+        (None, Focus::Composer(Mode::Insert)) => {
             let Some(draft) = draft_mut(model) else {
                 return;
             };
-            match key.code {
-                KeyCode::Char(c) if plain => draft.insert(&c.to_string()),
-                KeyCode::Backspace => draft.backspace(),
-                KeyCode::Delete => draft.delete(),
-                KeyCode::Left => draft.left(),
-                KeyCode::Right => draft.right_past_end(),
-                KeyCode::Home => draft.cursor = 0,
-                KeyCode::End => draft.cursor = draft.text.len(),
-                _ => {}
+            let line = |motion| edit::motion(&draft.text, draft.cursor, motion, 1);
+            let to = match key.code {
+                KeyCode::Char(c) if plain => {
+                    draft.insert(&c.to_string());
+                    None
+                }
+                KeyCode::Backspace => {
+                    draft.backspace();
+                    None
+                }
+                KeyCode::Delete => {
+                    draft.delete();
+                    None
+                }
+                KeyCode::Left if draft.cursor > 0 => Some(edit::prev(&draft.text, draft.cursor)),
+                KeyCode::Right => Some(edit::next(&draft.text, draft.cursor)),
+                KeyCode::Up => line(Motion::Up).map(|(to, _)| to),
+                KeyCode::Down => line(Motion::Down).map(|(to, _)| to),
+                KeyCode::Home => Some(edit::line_start(&draft.text, draft.cursor)),
+                KeyCode::End => Some(edit::line_end(&draft.text, draft.cursor)),
+                _ => None,
+            };
+            if let Some(to) = to {
+                draft.cursor = to;
             }
         }
         (None, _) => match key.code {
@@ -208,7 +286,7 @@ fn paste(model: &mut Model, text: &str) {
         Some(_) => {}
         None => {
             if model.draft_key().is_some() {
-                model.focus = Focus::Composer { insert: true };
+                insert_mode(model);
                 if let Some(draft) = draft_mut(model) {
                     draft.insert(&text.replace("\r\n", "\n"));
                 }
@@ -222,11 +300,30 @@ fn draft_mut(model: &mut Model) -> Option<&mut Draft> {
     Some(model.drafts.entry(key).or_default())
 }
 
+/// Focuses the composer in insert mode. What is typed until insert mode
+/// ends is one change to undo.
+fn insert_mode(model: &mut Model) {
+    if model.focus == Focus::Composer(Mode::Insert) || model.draft_key().is_none() {
+        return;
+    }
+    if let Some(draft) = draft_mut(model) {
+        draft.snapshot();
+    }
+    model.focus = Focus::Composer(Mode::Insert);
+}
+
 fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<Effect> {
     let count = model.vim.count.take().unwrap_or(1);
     let count16 = u16::try_from(count).unwrap_or(u16::MAX);
     let layout = view::layout(model, data);
     match action {
+        Action::Panes => {
+            model.vim = crate::model::Vim::default();
+            model.panes = true;
+        }
+        Action::FocusLeft | Action::FocusDown | Action::FocusUp | Action::FocusRight => {
+            focus_toward(model, action);
+        }
         Action::OpenPicker => {
             model.overlay = Some(Overlay::Picker(crate::model::Picker::default()));
         }
@@ -243,8 +340,11 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
             let side = view::side_visible(model);
             let composer = model.draft_key().is_some();
             model.focus = match model.focus {
-                Focus::Transcript if composer => Focus::Composer { insert: true },
-                Focus::Transcript | Focus::Composer { .. } if side => Focus::Side,
+                Focus::Transcript if composer => {
+                    insert_mode(model);
+                    model.focus
+                }
+                Focus::Transcript | Focus::Composer(_) if side => Focus::Side,
                 _ => Focus::Transcript,
             };
             if !view::is_wide(model) && model.focus != Focus::Side {
@@ -267,40 +367,47 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
                 .saturating_add(half.saturating_mul(count16))
                 .min(max);
         }
-        Action::Compose => {
-            if model.draft_key().is_some() {
-                model.focus = Focus::Composer { insert: true };
-            }
-        }
+        Action::Compose => insert_mode(model),
         Action::Send => return send(model, data),
-        Action::Newline => {
-            if let Some(draft) = draft_mut(model) {
-                draft.insert("\n");
-            }
-        }
-        Action::NormalMode => {
-            model.focus = Focus::Composer { insert: false };
-            if let Some(draft) = draft_mut(model) {
-                draft.left();
-            }
-        }
         Action::Leave => {
             model.focus = Focus::Transcript;
             if context == Context::Side && !view::is_wide(model) {
                 model.side_toggled = false;
             }
         }
-        Action::Insert
+        Action::Cancel if context == Context::Panes => {}
+        Action::Newline
+        | Action::DeleteWordBack
+        | Action::DeleteLineBack
+        | Action::NormalMode
+        | Action::Cancel
+        | Action::Insert
         | Action::Append
         | Action::InsertStart
         | Action::AppendEnd
-        | Action::Left
-        | Action::Right
-        | Action::WordForward
-        | Action::WordBack
-        | Action::LineStart
-        | Action::LineEnd
-        | Action::DeleteChar => edit(model, action, count),
+        | Action::OpenBelow
+        | Action::OpenAbove
+        | Action::Move(_)
+        | Action::Operator(_)
+        | Action::Lines(_)
+        | Action::Object { .. }
+        | Action::DeleteChar
+        | Action::DeleteCharBack
+        | Action::DeleteToEnd
+        | Action::ChangeToEnd
+        | Action::Substitute
+        | Action::SubstituteLine
+        | Action::YankLine
+        | Action::Replace(_)
+        | Action::Join
+        | Action::ToggleCase
+        | Action::PasteAfter
+        | Action::PasteBefore
+        | Action::Undo
+        | Action::Redo
+        | Action::Visual
+        | Action::VisualLine
+        | Action::SwapEnds => vim::vim(model, action, count),
         Action::Choose => choose(model, context, data),
     }
     Vec::new()
@@ -430,44 +537,28 @@ pub fn title_from(prompt: &str) -> String {
     }
 }
 
-fn edit(model: &mut Model, action: Action, count: u32) {
-    let Some(draft) = draft_mut(model) else {
-        return;
-    };
-    let mut insert = false;
-    for _ in 0..count.max(1) {
-        match action {
-            Action::Insert => insert = true,
-            Action::Append => {
-                draft.right_past_end();
-                insert = true;
+/// Moves focus one pane in the direction of a pane key. The task pane is
+/// on the right; the conversation is above the composer.
+fn focus_toward(model: &mut Model, action: Action) {
+    let composer = model.draft_key().is_some();
+    match (action, model.focus) {
+        (Action::FocusLeft, Focus::Side) => {
+            model.focus = Focus::Transcript;
+            if !view::is_wide(model) {
+                model.side_toggled = false;
             }
-            Action::InsertStart => {
-                draft.cursor = 0;
-                insert = true;
-            }
-            Action::AppendEnd => {
-                draft.cursor = draft.text.len();
-                insert = true;
-            }
-            Action::Left => draft.left(),
-            Action::Right => draft.right(),
-            Action::WordForward => draft.word_forward(),
-            Action::WordBack => draft.word_back(),
-            Action::LineStart => draft.cursor = 0,
-            Action::LineEnd => draft.cursor = draft.last_char(),
-            Action::DeleteChar => {
-                draft.delete();
-                draft.cursor = draft.cursor.min(draft.last_char());
-            }
-            _ => {}
         }
-        if insert {
-            break;
+        (Action::FocusRight, Focus::Transcript | Focus::Composer(_))
+            if model.screen != Screen::Empty =>
+        {
+            if !view::side_visible(model) {
+                model.side_toggled = !model.side_toggled;
+            }
+            model.focus = Focus::Side;
         }
-    }
-    if insert {
-        model.focus = Focus::Composer { insert: true };
+        (Action::FocusUp, Focus::Composer(_)) => model.focus = Focus::Transcript,
+        (Action::FocusDown, Focus::Transcript) if composer => insert_mode(model),
+        _ => {}
     }
 }
 
@@ -514,7 +605,8 @@ fn open(model: &mut Model, pick: Pick) {
                 root,
                 starting: None,
             };
-            model.focus = Focus::Composer { insert: true };
+            model.focus = Focus::Transcript;
+            insert_mode(model);
         }
     }
 }
@@ -568,16 +660,16 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
             if let Some(side) = layout.side.filter(|r| hit(*r, x, y)) {
                 model.focus = Focus::Side;
                 // Decision rows follow the heading line.
-                let top = view::side_rows(side, layout.side_overlay).y;
+                let top = view::side_rows(model, side).y;
                 let row = usize::from(y.saturating_sub(top));
                 let decisions = data.shell().map_or(0, |s| s.decisions.len());
                 if (1..=decisions).contains(&row) {
                     model.side_selected = row - 1;
                     choose(model, Context::Side, data);
                 }
-            } else if hit(layout.composer, x, y) {
-                model.focus = Focus::Composer { insert: true };
-            } else if hit(layout.transcript, x, y) {
+            } else if hit(layout.composer_box, x, y) {
+                insert_mode(model);
+            } else if hit(layout.transcript_box, x, y) {
                 model.focus = Focus::Transcript;
             }
         }
@@ -613,67 +705,4 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
 /// The same action, whatever option an answer carries.
 fn same(a: Action, b: Action) -> bool {
     std::mem::discriminant(&a) == std::mem::discriminant(&b)
-}
-
-impl Draft {
-    fn insert(&mut self, text: &str) {
-        self.text.insert_str(self.cursor, text);
-        self.cursor += text.len();
-    }
-
-    fn backspace(&mut self) {
-        if let Some((at, _)) = self.text[..self.cursor].char_indices().next_back() {
-            self.text.replace_range(at..self.cursor, "");
-            self.cursor = at;
-        }
-    }
-
-    fn delete(&mut self) {
-        if let Some(c) = self.text[self.cursor..].chars().next() {
-            self.text
-                .replace_range(self.cursor..self.cursor + c.len_utf8(), "");
-        }
-    }
-
-    fn left(&mut self) {
-        if let Some((at, _)) = self.text[..self.cursor].char_indices().next_back() {
-            self.cursor = at;
-        }
-    }
-
-    /// Right, stopping on the last character as vim's normal mode does.
-    fn right(&mut self) {
-        if let Some(c) = self.text[self.cursor..].chars().next()
-            && self.cursor + c.len_utf8() < self.text.len()
-        {
-            self.cursor += c.len_utf8();
-        }
-    }
-
-    fn right_past_end(&mut self) {
-        if let Some(c) = self.text[self.cursor..].chars().next() {
-            self.cursor += c.len_utf8();
-        }
-    }
-
-    fn last_char(&self) -> usize {
-        self.text.char_indices().next_back().map_or(0, |(at, _)| at)
-    }
-
-    fn word_forward(&mut self) {
-        let rest = &self.text[self.cursor..];
-        let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let next = rest[word_end..]
-            .find(|c: char| !c.is_whitespace())
-            .map_or(rest.len(), |n| word_end + n);
-        self.cursor = (self.cursor + next).min(self.last_char());
-    }
-
-    fn word_back(&mut self) {
-        let before = self.text[..self.cursor].trim_end();
-        self.cursor = before
-            .char_indices()
-            .rfind(|(_, c)| c.is_whitespace())
-            .map_or(0, |(at, c)| at + c.len_utf8());
-    }
 }

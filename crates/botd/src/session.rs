@@ -257,8 +257,8 @@ pub fn tui(flags: &[String]) -> ExitCode {
         Ok(home) => home.to_string_lossy().into_owned(),
         Err(e) => return fail(e).0,
     };
-    run(flags, async move |client| {
-        botd_tui::run(client, home)
+    run_configured(flags, async move |client, _, config| {
+        botd_tui::run(client, home, botd_tui::Look::from_env(config.tui.border))
             .await
             .map_err(|e| fail(format!("the terminal failed: {e}")))
     })

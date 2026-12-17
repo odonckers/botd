@@ -2,6 +2,7 @@
 
 use std::io::{self, Stdout};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use botd_client::domain::{
     ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
@@ -12,24 +13,36 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
 };
 use tokio::sync::mpsc;
 
 use crate::model::{Command, Data, Effect, Event, Model};
+use crate::theme::Look;
+
+/// Whether the terminal took the keyboard protocol that reports
+/// shift-enter, so it is undone on the way out.
+static ENHANCED_KEYS: AtomicBool = AtomicBool::new(false);
 
 /// Runs the TUI on `client` until the user quits. `home` is the project
 /// folder offered first for a new session.
-pub async fn run(client: Client, home: String) -> io::Result<()> {
-    run_on(client, home, None).await
+pub async fn run(client: Client, home: String, look: Look) -> io::Result<()> {
+    run_on(client, home, None, look).await
 }
 
 /// Runs the TUI with `thread` on screen, or with the picker open when
 /// there is none.
-pub async fn run_on(client: Client, home: String, thread: Option<ThreadId>) -> io::Result<()> {
+pub async fn run_on(
+    client: Client,
+    home: String,
+    thread: Option<ThreadId>,
+    look: Look,
+) -> io::Result<()> {
     let mut terminal = Screen::enter()?;
     let (events, mut inbox) = mpsc::unbounded_channel();
     read_input(events.clone());
@@ -39,6 +52,7 @@ pub async fn run_on(client: Client, home: String, thread: Option<ThreadId>) -> i
     let mut followed: Option<(ThreadId, Subscription<ThreadMirror>)> = None;
     let size = terminal.0.size()?;
     let mut model = Model::new(home, (size.width, size.height));
+    model.look = look;
     if let Some(thread) = thread {
         model.screen = crate::Screen::Thread(thread);
         model.overlay = None;
@@ -139,6 +153,18 @@ impl Screen {
         // Optional: without them keys still reach every action.
         let _ = execute!(io::stdout(), EnableMouseCapture);
         let _ = execute!(io::stdout(), EnableBracketedPaste);
+        // Shift-enter reaches the TUI only through the keyboard protocol
+        // kitty, Ghostty, WezTerm, foot and Rex share. Without it, alt-enter
+        // and ^j still start a new line.
+        if supports_keyboard_enhancement().unwrap_or(false)
+            && execute!(
+                io::stdout(),
+                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+            )
+            .is_ok()
+        {
+            ENHANCED_KEYS.store(true, Ordering::SeqCst);
+        }
         match Terminal::new(CrosstermBackend::new(io::stdout())) {
             Ok(terminal) => Ok(Self(terminal)),
             Err(e) => {
@@ -157,6 +183,9 @@ impl Drop for Screen {
 }
 
 fn restore() {
+    if ENHANCED_KEYS.swap(false, Ordering::SeqCst) {
+        let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+    }
     let _ = execute!(
         io::stdout(),
         DisableBracketedPaste,
