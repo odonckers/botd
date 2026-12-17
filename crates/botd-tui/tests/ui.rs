@@ -94,6 +94,8 @@ impl Ui {
                     "tab" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
                     "bs" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
                     "down" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                    "s-enter" => KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT),
+                    "a-enter" => KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
                     _ => {
                         let c = name.strip_prefix("c-").expect("known key name");
                         KeyEvent::new(
@@ -381,7 +383,10 @@ fn a_permission_prompt_is_answered_in_place_by_key_or_tap() {
     let mut ui = Ui::new(120, 30);
     ui.with_session(&running("list files"));
     ui.keys("<down><enter>i");
-    assert_eq!(ui.model.focus, botd_tui::Focus::Composer { insert: true });
+    assert_eq!(
+        ui.model.focus,
+        botd_tui::Focus::Composer(botd_tui::Mode::Insert)
+    );
 
     let mut events = running("list files");
     events.push(approval());
@@ -482,7 +487,13 @@ fn the_composer_has_a_normal_mode_with_motions() {
     assert!(ui.shows("› ello world"), "{}", ui.screen());
     ui.keys("A!<esc>");
     assert!(ui.shows("› ello world!"), "{}", ui.screen());
+    // Esc in normal mode stays in the composer; the pane prefix leaves it.
     ui.keys("<esc>");
+    assert_eq!(
+        ui.model.focus,
+        botd_tui::Focus::Composer(botd_tui::Mode::Normal)
+    );
+    ui.keys("<c-x>k");
     assert_eq!(ui.model.focus, botd_tui::Focus::Transcript);
 }
 
@@ -503,13 +514,38 @@ fn nothing_is_drawn_in_a_color_of_its_own() {
             _ => unreachable!(),
         },
     });
-    for keys in ["", "<down><enter>", "?", "<esc>p"] {
+    let mut colored = false;
+    for keys in [
+        "",
+        "<down><enter>",
+        "?",
+        "<esc>p",
+        "<esc>iabc<esc>v",
+        "<c-x>",
+    ] {
         ui.keys(keys);
         let terminal = ui.terminal();
         for cell in terminal.backend().buffer().content() {
-            assert_eq!(cell.fg, Color::Reset, "after {keys:?}");
-            assert_eq!(cell.bg, Color::Reset, "after {keys:?}");
+            for color in [cell.fg, cell.bg] {
+                assert!(
+                    !matches!(color, Color::Rgb(..) | Color::Indexed(_)),
+                    "{color:?} after {keys:?}"
+                );
+                colored |= color != Color::Reset;
+            }
         }
+    }
+    assert!(colored, "the terminal's palette is used");
+}
+
+#[test]
+fn no_color_draws_with_attributes_alone() {
+    let mut ui = Ui::new(80, 20);
+    ui.model.look.color = false;
+    ui.with_session(&running("list files"));
+    ui.keys("<down><enter>iabc<esc>v");
+    for cell in ui.terminal().backend().buffer().content() {
+        assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
     }
 }
 
@@ -731,4 +767,246 @@ fn a_composer_squeezed_to_one_row_still_draws() {
             let _ = ui.screen();
         }
     }
+}
+
+/// A new session's composer holding `text` in normal mode, the cursor on
+/// its first character, after `keys`.
+fn edited(text: &str, keys: &str) -> (String, usize) {
+    let mut ui = Ui::new(80, 20);
+    ui.keys("<enter>");
+    ui.send(Event::Paste(text.to_owned()));
+    ui.keys("<esc>gg0");
+    ui.keys(keys);
+    let draft = ui.model.draft().unwrap();
+    (draft.text.clone(), draft.cursor)
+}
+
+#[test]
+fn the_composer_speaks_vim() {
+    let text = |keys| edited("one two three\nfour five\nsix", keys).0;
+    assert_eq!(text("dd"), "four five\nsix");
+    assert_eq!(text("2dd"), "six");
+    assert_eq!(text("jdd"), "one two three\nsix");
+    assert_eq!(text("dw"), "two three\nfour five\nsix");
+    assert_eq!(text("2dw"), "three\nfour five\nsix");
+    assert_eq!(
+        text("wwdw"),
+        "one two \nfour five\nsix",
+        "dw stops at the line's end"
+    );
+    assert_eq!(text("cwuno<esc>"), "uno two three\nfour five\nsix");
+    assert_eq!(text("wciwdos<esc>"), "one dos three\nfour five\nsix");
+    assert_eq!(text("daw"), "two three\nfour five\nsix");
+    assert_eq!(text("D"), "\nfour five\nsix");
+    assert_eq!(text("wC2<esc>"), "one 2\nfour five\nsix");
+    assert_eq!(text("x"), "ne two three\nfour five\nsix");
+    assert_eq!(text("3x"), " two three\nfour five\nsix");
+    assert_eq!(text("$X"), "one two thre\nfour five\nsix");
+    assert_eq!(text("fwx"), "one to three\nfour five\nsix");
+    assert_eq!(text("dtt"), "two three\nfour five\nsix");
+    assert_eq!(text("J"), "one two three four five\nsix");
+    assert_eq!(text("~~"), "ONe two three\nfour five\nsix");
+    assert_eq!(text("rX"), "Xne two three\nfour five\nsix");
+    assert_eq!(text("Szero<esc>"), "zero\nfour five\nsix");
+    assert_eq!(text("ccnew<esc>"), "new\nfour five\nsix");
+    assert_eq!(text("onext<esc>"), "one two three\nnext\nfour five\nsix");
+    assert_eq!(text("Oprev<esc>"), "prev\none two three\nfour five\nsix");
+    assert_eq!(text("yyjp"), "one two three\nfour five\none two three\nsix");
+    assert_eq!(text("ywP"), "one one two three\nfour five\nsix");
+    assert_eq!(text("ddGp"), "four five\nsix\none two three");
+    assert_eq!(text("G$a!<esc>"), "one two three\nfour five\nsix!");
+    assert_eq!(text("ddu"), "one two three\nfour five\nsix");
+    assert_eq!(text("ddu<c-r>"), "four five\nsix");
+    assert_eq!(
+        text("Afoo<esc>u"),
+        "one two three\nfour five\nsix",
+        "an insert is one change"
+    );
+}
+
+#[test]
+fn visual_mode_selects_then_acts() {
+    let text = |keys| edited("one two three\nfour five\nsix", keys).0;
+    assert_eq!(text("vwd"), "wo three\nfour five\nsix");
+    assert_eq!(text("veyP"), "oneone two three\nfour five\nsix");
+    assert_eq!(text("Vjd"), "six");
+    assert_eq!(text("wviwcX<esc>"), "one X three\nfour five\nsix");
+    assert_eq!(text("v$~"), "ONE TWO THREE\nfour five\nsix");
+    assert_eq!(
+        text("lvlo<esc>"),
+        "one two three\nfour five\nsix",
+        "o and esc change nothing"
+    );
+    assert_eq!(text("VjJ"), "one two three four five\nsix");
+}
+
+#[test]
+fn text_objects_reach_brackets_and_quotes() {
+    let text = |keys| edited("say(\"hi there\", (1, 2))", keys).0;
+    assert_eq!(text("fhdi\""), "say(\"\", (1, 2))");
+    assert_eq!(text("fhda\""), "say(, (1, 2))");
+    assert_eq!(text("f1di("), "say(\"hi there\", ())");
+    assert_eq!(text("fhdib"), "say()");
+    assert_eq!(text("f1va(d"), "say(\"hi there\", )");
+}
+
+#[test]
+fn shift_enter_and_alt_enter_start_a_new_line() {
+    let mut ui = Ui::new(80, 20);
+    ui.keys("<enter>one<s-enter>two<a-enter>three<c-j>four");
+    assert_eq!(ui.model.draft().unwrap().text, "one\ntwo\nthree\nfour");
+    assert!(ui.effects.is_empty(), "nothing was sent");
+    ui.keys("<enter>");
+    assert!(
+        matches!(&ui.effects[..], [Effect::Start { prompt, .. }] if prompt == "one\ntwo\nthree\nfour")
+    );
+}
+
+#[test]
+fn the_pane_prefix_moves_focus_by_direction() {
+    use botd_tui::{Focus, Mode};
+    let mut ui = Ui::new(120, 30);
+    ui.with_session(&running("list files"));
+    ui.keys("<down><enter>");
+    assert_eq!(ui.model.focus, Focus::Transcript);
+    ui.keys("<c-x>");
+    assert!(
+        ui.shows("^X PANES"),
+        "the armed prefix shows:\n{}",
+        ui.screen()
+    );
+    assert!(
+        ui.shows("l right"),
+        "the bar lists the pane keys:\n{}",
+        ui.screen()
+    );
+    ui.keys("l");
+    assert_eq!(ui.model.focus, Focus::Side);
+    assert!(!ui.shows("^X PANES"), "the prefix is one key long");
+    ui.keys("<c-x>h");
+    assert_eq!(ui.model.focus, Focus::Transcript);
+    ui.keys("<c-x>j");
+    assert_eq!(ui.model.focus, Focus::Composer(Mode::Insert));
+    ui.keys("hi<c-x>k");
+    assert_eq!(ui.model.focus, Focus::Transcript);
+    assert_eq!(ui.model.draft().unwrap().text, "hi", "the draft stays");
+    ui.keys("<c-x>z");
+    assert!(!ui.model.panes, "a key the prefix does not bind leaves it");
+    assert_eq!(ui.model.focus, Focus::Transcript);
+    ui.keys("<c-x>p");
+    assert!(ui.shows("Sessions"), "{}", ui.screen());
+    ui.keys("<esc><c-x>q");
+    assert!(ui.model.quit);
+}
+
+#[test]
+fn at_forty_columns_the_pane_prefix_opens_the_task_pane() {
+    use botd_tui::Focus;
+    let mut ui = Ui::new(40, 30);
+    ui.with_session(&running("list files"));
+    ui.keys("<down><enter><c-x>l");
+    assert_eq!(ui.model.focus, Focus::Side);
+    assert!(ui.shows("Changed files"), "{}", ui.screen());
+    ui.keys("<c-x>h");
+    assert_eq!(ui.model.focus, Focus::Transcript);
+    assert!(!ui.shows("Changed files"), "{}", ui.screen());
+}
+
+#[test]
+fn the_focused_pane_is_drawn_in_the_accent_color() {
+    let mut ui = Ui::new(100, 20);
+    ui.with_session(&running("list files"));
+    ui.keys("<down><enter>");
+    let corner = |ui: &Ui, x: u16, y: u16| ui.terminal().backend().buffer()[(x, y)].fg;
+    assert_eq!(corner(&ui, 0, 0), Color::Cyan, "the conversation has focus");
+    let composer_top = ui.find("press i to write").unwrap().1 - 1;
+    assert_ne!(corner(&ui, 0, composer_top), Color::Cyan);
+    ui.keys("i");
+    assert_eq!(corner(&ui, 0, 0), Color::DarkGray);
+    assert_eq!(
+        corner(&ui, 0, composer_top),
+        Color::Cyan,
+        "the composer has focus"
+    );
+    assert!(ui.shows("INSERT"));
+}
+
+#[test]
+fn the_border_style_comes_from_the_look() {
+    use botd_config::value::Border;
+    for (border, corner) in [
+        (Border::Rounded, "╭"),
+        (Border::Plain, "┌"),
+        (Border::Thick, "┏"),
+        (Border::Double, "╔"),
+        (Border::None, " "),
+    ] {
+        let mut ui = Ui::new(80, 20);
+        ui.model.look.border = border;
+        ui.with_session(&running("list files"));
+        ui.keys("<down><enter>");
+        assert_eq!(
+            ui.rows()[0].chars().next().unwrap().to_string(),
+            corner,
+            "{border:?}"
+        );
+        assert!(
+            ui.shows("say hi"),
+            "the title stays on the edge:\n{}",
+            ui.screen()
+        );
+        if border == Border::None {
+            let lines = ["─", "│", "╭", "┌"];
+            assert!(
+                !lines.iter().any(|l| ui.shows(l)),
+                "no lines:\n{}",
+                ui.screen()
+            );
+        }
+    }
+}
+
+#[test]
+fn review_findings_behave_as_vim() {
+    let text = |t: &str, keys| edited(t, keys).0;
+    let cursor = |t: &str, keys| edited(t, keys).1;
+    // ~ on a letter whose other case is shorter keeps the cursor on a character.
+    assert_eq!(text("\u{2126}é", "~"), "ωé");
+    assert_eq!(cursor("\u{212A}éé", "~"), 1);
+    // cw on a word's last character changes only that character.
+    assert_eq!(text("foo bar", "llcwX<esc>"), "foX bar");
+    assert_eq!(text("a b c", "cwX<esc>"), "X b c");
+    // d$ and y$ on an empty line take nothing.
+    assert_eq!(text("a\n\nb", "jd$"), "a\n\nb");
+    assert_eq!(text("a\n\nb", "jy$P"), "a\n\nb");
+    // j and k remember the column, and $ sticks to line ends.
+    assert_eq!(cursor("hello\nhi\nworld", "4ljj"), 13);
+    assert_eq!(cursor("hello\nhi\nworld wide", "$jj"), 18);
+    // 1G is the first line.
+    assert_eq!(cursor("a\nb\nc", "G1G"), 0);
+    // A count of lines past the end takes the lines that are there.
+    assert_eq!(text("a\nb\nc", "j5dd"), "a");
+    // J after trailing space adds no second space.
+    assert_eq!(text("a \nb", "J"), "a b");
+}
+
+#[test]
+fn the_pane_prefix_works_after_a_half_typed_command() {
+    let mut ui = Ui::new(80, 20);
+    ui.keys("<enter>abc<esc>g<c-x>");
+    assert!(ui.model.panes);
+}
+
+#[test]
+fn a_selection_survives_a_message_put_back() {
+    let mut ui = Ui::new(80, 20);
+    ui.with_session(&running("list files"));
+    ui.keys("<down><enter>iabc<esc>0lv");
+    ui.send(Event::Unsent {
+        thread: THREAD,
+        text: "é".to_owned(),
+        reason: "offline".to_owned(),
+    });
+    ui.keys("y");
+    assert_eq!(ui.model.register.text, "b");
 }

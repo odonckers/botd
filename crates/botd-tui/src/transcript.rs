@@ -13,18 +13,12 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthChar;
 
+use crate::theme::{self, bold, dim};
+
 /// Lines of command or tool output shown under the item.
 const OUTPUT_LINES: usize = 4;
 /// Lines of reasoning shown before it is cut.
 const REASONING_LINES: usize = 3;
-
-fn dim() -> Style {
-    Style::new().add_modifier(Modifier::DIM)
-}
-
-fn bold() -> Style {
-    Style::new().add_modifier(Modifier::BOLD)
-}
 
 /// The first open request of the thread: the one answer keys go to.
 pub fn open_request(thread: &Thread) -> Option<&Request> {
@@ -160,6 +154,34 @@ impl Out {
         }
     }
 
+    /// A tool-like item: its status mark in color, then `name` in the tool
+    /// style and `text` wrapped under it.
+    fn marked(&mut self, status: ItemStatus, name: &str, text: &str, style: Style) {
+        let (mark, mark_style) = mark(status);
+        let first = format!("{mark} {name}");
+        let indent = first
+            .chars()
+            .filter_map(UnicodeWidthChar::width)
+            .sum::<usize>();
+        let rest = " ".repeat(indent);
+        for (n, line) in wrap(text, self.width.saturating_sub(indent))
+            .into_iter()
+            .enumerate()
+        {
+            let prefix = if n == 0 {
+                vec![
+                    Span::styled(format!("{mark} "), mark_style),
+                    Span::styled(name.to_owned(), theme::tool()),
+                ]
+            } else {
+                vec![Span::raw(rest.clone())]
+            };
+            let mut spans = prefix;
+            spans.push(Span::styled(line, style));
+            self.lines.push(Line::from(spans));
+        }
+    }
+
     /// At most `max` lines of `text`, the last ones if `tail`, with a note
     /// of how many were left out.
     fn clipped(&mut self, first: &str, text: &str, max: usize, tail: bool) {
@@ -250,7 +272,7 @@ pub fn lines(mirror: &ThreadMirror, width: u16) -> Vec<Line<'static>> {
             }
             TurnPhase::Starting | TurnPhase::Running | TurnPhase::Finishing => {
                 out.blank();
-                out.text("", "working…", dim());
+                out.text("", "working…", theme::working());
             }
             TurnPhase::Failed => {
                 let why = match turn.outcome() {
@@ -258,7 +280,12 @@ pub fn lines(mirror: &ThreadMirror, width: u16) -> Vec<Line<'static>> {
                     _ => "",
                 };
                 out.blank();
-                out.text("✗ ", &format!("the turn failed: {why}"), bold());
+                out.text_styled(
+                    "✗ ",
+                    theme::error(),
+                    &format!("the turn failed: {why}"),
+                    theme::error().add_modifier(Modifier::BOLD),
+                );
             }
             TurnPhase::Interrupted => {
                 out.blank();
@@ -282,7 +309,7 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
     match item.content() {
         ItemContent::UserMessage(message) => {
             out.blank();
-            out.text_styled("› ", bold(), &message.text, bold());
+            out.text_styled("› ", theme::user(), &message.text, bold());
         }
         ItemContent::Provider(content) => match content {
             ProviderContent::AssistantMessage { text } => {
@@ -295,11 +322,11 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
             }
             ProviderContent::Plan { text } => {
                 out.blank();
-                out.text_styled("plan ", bold(), text, Style::new());
+                out.text_styled("plan ", theme::tool(), text, Style::new());
             }
             ProviderContent::Command { command } => {
                 out.blank();
-                out.text_styled(&format!("{} $ ", mark(status)), bold(), command, bold());
+                out.marked(status, "$ ", command, bold());
                 match item.result() {
                     Some(ItemResult::Command { output, exit_code }) => {
                         out.clipped("  ⎿ ", output, OUTPUT_LINES, true);
@@ -317,12 +344,7 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
             ProviderContent::Tool { name, input } => {
                 out.blank();
                 let summary = input_summary(input);
-                out.text_styled(
-                    &format!("{} {name} ", mark(status)),
-                    bold(),
-                    &summary,
-                    Style::new(),
-                );
+                out.marked(status, &format!("{name} "), &summary, Style::new());
                 if let Some(ItemResult::Tool { output, is_error }) = item.result() {
                     let text = output_text(output);
                     let first = if *is_error { "  ⎿ error: " } else { "  ⎿ " };
@@ -333,29 +355,24 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
                 out.blank();
                 for file in files {
                     let verb = match file.change {
-                        FileChangeKind::Add => "added",
-                        FileChangeKind::Modify => "edited",
-                        FileChangeKind::Delete => "deleted",
+                        FileChangeKind::Add => "added ",
+                        FileChangeKind::Modify => "edited ",
+                        FileChangeKind::Delete => "deleted ",
                     };
-                    out.text_styled(
-                        &format!("{} {verb} ", mark(status)),
-                        bold(),
-                        &file.path,
-                        Style::new(),
-                    );
+                    out.marked(status, verb, &file.path, Style::new());
                 }
             }
         },
     }
 }
 
-/// The mark before a tool-like item: running, done or failed.
-const fn mark(status: ItemStatus) -> &'static str {
+/// The mark before a tool-like item, running, done or failed, in its color.
+fn mark(status: ItemStatus) -> (&'static str, Style) {
     match status {
-        ItemStatus::InProgress => "…",
-        ItemStatus::Completed => "●",
-        ItemStatus::Failed => "✗",
-        ItemStatus::Interrupted => "○",
+        ItemStatus::InProgress => ("…", theme::working()),
+        ItemStatus::Completed => ("●", theme::ok()),
+        ItemStatus::Failed => ("✗", theme::error()),
+        ItemStatus::Interrupted => ("○", dim()),
     }
 }
 
@@ -373,7 +390,7 @@ fn request_lines(out: &mut Out, request: &Request, keys: bool) {
                     let what = format!("{action:?}").to_lowercase();
                     out.text_styled(
                         "? ",
-                        bold().add_modifier(Modifier::REVERSED),
+                        theme::attention().add_modifier(Modifier::REVERSED),
                         &format!("Allow this {what}?"),
                         bold(),
                     );
@@ -395,7 +412,12 @@ fn request_lines(out: &mut Out, request: &Request, keys: bool) {
                 return;
             }
             for (n, label) in choices(details).iter().enumerate() {
-                out.text_styled(&format!("  {} ", n + 1), bold(), label, Style::new());
+                out.text_styled(
+                    &format!("  {} ", n + 1),
+                    theme::accent().add_modifier(Modifier::BOLD),
+                    label,
+                    Style::new(),
+                );
             }
             let hint = match details {
                 RequestDetails::Question { questions }
