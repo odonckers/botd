@@ -348,7 +348,7 @@
         "crates::botmemd::tests::block::the_priming_example_renders_byte_for_byte": {
           "file": "crates/botmemd/tests/block.rs",
           "signature_hash": "c542a385f82e9d58becaa3e4a6849fa4d365fc387824cad3f45b5ddf98a20711",
-          "body_hash": "1881a798fe729cae45622dfbab7ac2fe01911b17a780aebe1d3babf3651b2f9b"
+          "body_hash": "bae7e545817cfe902f8c520fd6eb9e197cd7a717fd268fca72d39ee55f3427fb"
         },
         "crates::botmemd::tests::daemon::a_cited_memory_outranks_an_equal_uncited_one": {
           "file": "crates/botmemd/tests/daemon.rs",
@@ -386,7 +386,7 @@
         "crates::botd::tests::session::botd_status_shows_botmemd_running_on_its_socket": {
           "file": "crates/botd/tests/session.rs",
           "signature_hash": "dcf3d660e59af0828f649f3bbbc2d85642969e85e64e73cf84df3e384006d99f",
-          "body_hash": "81ed66c27a2b54e3f97fa9161e1ca781525f489f858c15748484f3a4c07703d1"
+          "body_hash": "bd7d1458c8f0030302f02e77ad0b2fb491290180fac241cd5860ca0656d14c0b"
         },
         "crates::botd::tests::session::service_install_writes_a_user_unit_for_botd_and_botmemd": {
           "file": "crates/botd/tests/session.rs",
