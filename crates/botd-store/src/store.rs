@@ -94,7 +94,11 @@ impl Store {
             Some(path) => import::run(&mut tx, path)?,
             None => None,
         };
-        if meta_version(&mut tx, META_READ_MODEL_VERSION)? < READ_MODEL_VERSION {
+        // An import brings events the read models have never seen, even into
+        // a database whose read models are already of the current version.
+        if imported.is_some()
+            || meta_version(&mut tx, META_READ_MODEL_VERSION)? < READ_MODEL_VERSION
+        {
             rebuild_in(&mut tx)?;
         }
         let log_id = read_log_id(&mut tx)?;

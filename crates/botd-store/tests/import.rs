@@ -289,6 +289,22 @@ fn the_log_in_botd_db_is_imported_with_everything_it_held() {
     );
 }
 
+/// A database that was opened before has read models of the current version,
+/// and an import into it still has to fill them.
+#[test]
+fn an_import_into_a_database_with_current_read_models_rebuilds_them() {
+    let (source, _store, _dir, path) = legacy();
+    let db = TestDatabase::new();
+    drop(open(&db));
+    assert!(dump_read_models(&db).values().all(Vec::is_empty));
+
+    let store = Store::open_importing(db.target(), Durability::Full, &path).unwrap();
+    assert!(store.imported().is_some());
+    assert!(dump_read_models(&db).values().any(|rows| !rows.is_empty()));
+    assert_eq!(dump_read_models(&db), dump_read_models(&source));
+    assert_rebuild_equal(&db);
+}
+
 #[test]
 fn a_second_start_imports_nothing() {
     let (_source, _store, _dir, path) = legacy();
