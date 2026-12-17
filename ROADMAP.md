@@ -57,9 +57,9 @@ botd records everything it does, as it does it, in a PostgreSQL database you can
 
 - **Every step, with a time.** Each prompt sent, reply received, tool call, wait for the model, decision, message, memory call, script run, routine run, webhook and setting change is a row with a timestamp. Steps that take time, such as a tool call or a wait for a reply, have a start row and an end row, so `bot log` shows how long each took. Text is recorded when a message settles, not token by token.
 - **Keyed to the bot.** Every row names the bot it belongs to, and the session, thread, task and turn when there is one. A bot reads only its own rows, and the rows of the bots it oversees. PostgreSQL enforces this with a database role per bot and row-level security, so a mistake in a query cannot show a bot another bot's history.
-- **Beside the event store, not instead of it.** The SQLite event store stays the source of truth for tasks, threads and turns. botd copies each of its events into the activity log after it commits, and adds the finer steps that are not events, such as a tool call's output or the time spent waiting. Queries go to one place.
-- **A database you can see.** By default botd runs its own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only, as a process `botd status` shows. You need PostgreSQL installed, and the Homebrew formula brings it. `[log] database` can name your own server instead. If the database is down, botd keeps working, holds new rows in a spool file, and writes them when it is back.
-- **Kept until you say.** Nothing is pruned by default. Large bodies, such as a long tool output, are stored as attachment files and linked from the row. Secrets, tokens and keys marked secret are never written. `bot log prune --before <date>` deletes rows, and only you can run it.
+- **One database for everything.** The event store moves from SQLite to the same PostgreSQL database. Domain events, read models and the finer steps that are not events, such as a tool call's output or the time spent waiting, live side by side, so one query can join a task to every tool call made for it.
+- **A database you can see.** By default botd runs its own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only, as a process `botd status` shows. botd starts it before anything else and stops it last. You need PostgreSQL installed, and the Homebrew formula brings it. `[store] database` can name your own server instead. While the database is unreachable, botd accepts no new work and says why in `botd status` and in every front end.
+- **Kept until you say.** Nothing is pruned by default. Large bodies, such as a long tool output, are stored as attachment files and linked from the row. Secrets, tokens and keys marked secret are never written. `bot log prune --before <date>` deletes old steps, and only you can run it. Domain events are kept, as they always have been.
 - **`bot log` to find things.** Filter by bot, task, thread, session, kind and time, search the text, follow new rows as they arrive, open one row in full, or print JSON. `bot log sql` runs a read-only query for anything the filters miss.
 - **Bots query it too.** A bot's agent runs the same `bot log` from its shell, and botd answers it as that bot, with that bot's rows only. A bot can check what it actually ran last week instead of trusting its memory. Memory stays the bot's curated notes, and the log is the full record behind them.
 
@@ -88,7 +88,7 @@ Each milestone has a tracking issue. Each one ends with something you can run.
 
 ### Done: the foundation
 
-Domain types and reducers, configuration, the SQLite event store, the provider interface and the engine, proven against a scripted fake provider. These are PRs 1 to 3.
+Domain types and reducers, configuration, the event store (in SQLite until milestone 3 moves it to PostgreSQL), the provider interface and the engine, proven against a scripted fake provider. These are PRs 1 to 3.
 
 ### 1. A first build you can try
 
@@ -115,9 +115,10 @@ botmemd runs beside botd, and any front end can see what a bot remembers.
 
 You can configure a bot, chat with it, and hand it work from the command line. The bot files the work as tasks, starts threads for them, and asks you for decisions.
 
+- The event store in PostgreSQL: the same events, read models, receipts and pending effects in one Postgres transaction per command, the managed database process, `[store] database`, and a one-time import of an existing `botd.db`.
 - Bot files, the bot's stream and its standing thread, with a priming before and a record after each of its turns.
 - The task record: brief, subtasks, journal, outcome, and its wire messages.
-- The activity log: the PostgreSQL schema with a role and row-level security per bot, the managed database process, the spool, copying committed events, and recording prompts, replies, tool calls and waits.
+- The activity log: the PostgreSQL schema with a role and row-level security per bot, and recording prompts, replies, tool calls and waits.
 - `bot log` with filters, search, follow, JSON and read-only SQL, answered as the calling bot when an agent runs it.
 - Agents using `bot`: requests checked against `[access]`, the `configure` key, the built-in botd skill, and `bot help --agent`.
 - `bot run`, `bot capture`, and the inbox that holds captures until the bot files them.
