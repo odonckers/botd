@@ -258,9 +258,13 @@ pub fn tui(flags: &[String]) -> ExitCode {
         Err(e) => return fail(e).0,
     };
     run_configured(flags, async move |client, _, config| {
-        botd_tui::run(client, home, botd_tui::Look::from_env(config.tui.border, config.tui.panes))
-            .await
-            .map_err(|e| fail(format!("the terminal failed: {e}")))
+        botd_tui::run(
+            client,
+            home,
+            botd_tui::Look::from_env(config.tui.border, config.tui.panes),
+        )
+        .await
+        .map_err(|e| fail(format!("the terminal failed: {e}")))
     })
 }
 
