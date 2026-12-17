@@ -464,7 +464,8 @@ default = "writer"
 
 The first time botd starts and finds no `bots/` directory, it writes one bot file, `chief.toml`, and `[bots] default` already names it. chief is an ordinary bot. Edit it, rename it or delete it, and botd leaves your change alone: it never writes the file again. To get the original back, delete the whole `bots/` directory while botd is stopped.
 
-```toml ~/.config/botd/bots/chief.toml
+```text
+# ~/.config/botd/bots/chief.toml
 description = "Your first bot. Takes any task, and sets botd up with you."
 instructions = """
 You are chief, the first bot on this machine. Take any task I hand you,
