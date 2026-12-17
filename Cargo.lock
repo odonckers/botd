@@ -275,6 +275,7 @@ dependencies = [
  "botd-store",
  "postgres",
  "proptest",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",

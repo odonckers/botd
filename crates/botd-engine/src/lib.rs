@@ -74,6 +74,10 @@ const DELTA_BUFFER: usize = 1024;
 pub struct EngineConfig {
     /// The PostgreSQL database that holds the log.
     pub database: Target,
+    /// The SQLite `botd.db` that botd wrote before 0.2. If the file is there
+    /// and the database holds no log yet, the log in it is imported, once,
+    /// and the file is kept. `None` imports nothing.
+    pub legacy_database: Option<PathBuf>,
     pub durability: Durability,
     /// This server's process ledger. Entries other servers left are reaped
     /// at start.
@@ -353,10 +357,13 @@ impl Engine {
             tracing::warn!(path = %path.display(), "the process ledger held an unreadable entry");
         }
         let (database, durability) = (config.database.clone(), config.durability);
-        let store = tokio::task::spawn_blocking(move || StoreHandle::open(&database, durability))
-            .await
-            .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
-            .map_err(EngineError::Open)?;
+        let legacy = config.legacy_database.clone();
+        let store = tokio::task::spawn_blocking(move || {
+            StoreHandle::open(&database, durability, legacy.as_deref())
+        })
+        .await
+        .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
+        .map_err(EngineError::Open)?;
         let log_id = store
             .run(|s| s.log_id())
             .await

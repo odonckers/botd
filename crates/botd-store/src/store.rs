@@ -1,5 +1,7 @@
 //! Opening the database, committing batches and rebuilding read models.
 
+use std::path::Path;
+
 use botd_domain::{
     CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence, StreamId,
     StreamVersion, ThreadStream, Timestamp,
@@ -11,6 +13,7 @@ use crate::batch::{Batch, Committed, Decision, NewEffect, Outcome};
 use crate::codec::{int, int4, json, params};
 use crate::connection::{self, Connection, Durability, begin_write};
 use crate::error::{CommitError, OpenError, StoreError};
+use crate::import::{self, Imported};
 use crate::meta::{check_not_newer, meta_version, read_log_id, schema_version, set_meta};
 use crate::read::{self, Reader, fold_stream};
 use crate::schema::{
@@ -52,6 +55,7 @@ pub struct RebuildReport {
 /// stream cannot both succeed. Nothing is cached between transactions.
 pub struct Store {
     conn: Connection,
+    imported: Option<Imported>,
 }
 
 impl Store {
@@ -61,17 +65,50 @@ impl Store {
     ///
     /// The caller holds the server lock while migrations may run.
     pub fn open(target: &Target, durability: Durability) -> Result<Self, OpenError> {
+        Self::open_inner(target, durability, None)
+    }
+
+    /// Does what [`open`](Self::open) does, and first imports the SQLite
+    /// `botd.db` of botd before 0.2, if the file is at `legacy` and the
+    /// database holds no log yet. The import and the rebuild after it are
+    /// one transaction, so a failure leaves the database as it was. A
+    /// database that holds a log is never imported into, and the file is
+    /// never changed. See [`imported`](Self::imported) for what happened.
+    pub fn open_importing(
+        target: &Target,
+        durability: Durability,
+        legacy: &Path,
+    ) -> Result<Self, OpenError> {
+        Self::open_inner(target, durability, Some(legacy))
+    }
+
+    fn open_inner(
+        target: &Target,
+        durability: Durability,
+        legacy: Option<&Path>,
+    ) -> Result<Self, OpenError> {
         let mut client = connection::open(target, Some(durability))?;
         migrate(&mut client)?;
-        let log_id = read_log_id(&mut client)?;
         let mut tx = begin_write(&mut client)?;
+        let imported = match legacy {
+            Some(path) => import::run(&mut tx, path)?,
+            None => None,
+        };
         if meta_version(&mut tx, META_READ_MODEL_VERSION)? < READ_MODEL_VERSION {
             rebuild_in(&mut tx)?;
         }
+        let log_id = read_log_id(&mut tx)?;
         tx.commit().map_err(StoreError::from)?;
         Ok(Self {
             conn: Connection::new(client, target.clone(), Some(durability), log_id),
+            imported,
         })
+    }
+
+    /// What [`open_importing`](Self::open_importing) copied from `botd.db`
+    /// when it opened this store, or `None` if it copied nothing.
+    pub const fn imported(&self) -> Option<&Imported> {
+        self.imported.as_ref()
     }
 
     pub const fn log_id(&self) -> LogId {

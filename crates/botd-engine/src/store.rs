@@ -7,6 +7,7 @@
 //! again, so a group never holds two batches of one stream and a stream's
 //! batches commit in the order its actor decided them.
 
+use std::path::Path;
 use std::sync::mpsc as std_mpsc;
 
 use botd_domain::{ThreadEvent, ThreadStream};
@@ -44,19 +45,38 @@ pub(crate) struct StoreHandle {
 pub(crate) struct Stopped;
 
 impl StoreHandle {
-    pub(crate) fn open(target: &Target, durability: Durability) -> Result<Self, OpenError> {
+    pub(crate) fn open(
+        target: &Target,
+        durability: Durability,
+        legacy: Option<&Path>,
+    ) -> Result<Self, OpenError> {
         let (jobs, inbox) = std_mpsc::channel();
         let (opened_tx, opened) = std_mpsc::channel();
         let target = target.clone();
+        let legacy = legacy.map(Path::to_owned);
         std::thread::Builder::new()
             .name("botd-store".to_owned())
-            .spawn(move || match Store::open(&target, durability) {
-                Ok(store) => {
-                    let _ = opened_tx.send(Ok(()));
-                    serve(store, &inbox);
-                }
-                Err(e) => {
-                    let _ = opened_tx.send(Err(e));
+            .spawn(move || {
+                let store = match &legacy {
+                    Some(path) => Store::open_importing(&target, durability, path),
+                    None => Store::open(&target, durability),
+                };
+                match store {
+                    Ok(store) => {
+                        if let Some(imported) = store.imported() {
+                            tracing::info!(
+                                events = imported.events,
+                                receipts = imported.receipts,
+                                pending_effects = imported.pending_effects,
+                                "imported the old botd.db into PostgreSQL"
+                            );
+                        }
+                        let _ = opened_tx.send(Ok(()));
+                        serve(store, &inbox);
+                    }
+                    Err(e) => {
+                        let _ = opened_tx.send(Err(e));
+                    }
                 }
             })
             .map_err(StoreError::from)?;

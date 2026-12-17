@@ -234,6 +234,7 @@ impl Server {
         let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
         let (engine, boot) = match Engine::start(EngineConfig {
             database,
+            legacy_database: Some(paths.path(Location::LegacyDatabase)),
             durability: match config.store.durability {
                 botd_config::value::Durability::Full => Durability::Full,
                 botd_config::value::Durability::Normal => Durability::Normal,

@@ -25,6 +25,7 @@ async fn start(
     let ledger = ProcessLedger::open(&dir.join("processes"), ServerInstanceId::random()).unwrap();
     let (engine, _) = Engine::start(EngineConfig {
         database: db.target().clone(),
+        legacy_database: None,
         durability: Durability::Normal,
         ledger,
         drivers: Vec::new(),

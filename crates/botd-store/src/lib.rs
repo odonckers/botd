@@ -21,6 +21,7 @@ mod cluster;
 mod codec;
 mod connection;
 mod error;
+mod import;
 mod meta;
 mod read;
 mod schema;
@@ -39,6 +40,7 @@ pub use batch::{
 pub use cluster::{Cluster, ClusterError, ClusterSpec};
 pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
+pub use import::Imported;
 pub use read::{
     ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView, TurnView,
 };

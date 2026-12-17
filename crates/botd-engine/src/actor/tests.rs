@@ -152,6 +152,7 @@ impl Harness {
         let drivers = drivers(&ledger);
         let (engine, boot) = Engine::start(EngineConfig {
             database: db.target().clone(),
+            legacy_database: None,
             durability: Durability::Normal,
             ledger,
             drivers,

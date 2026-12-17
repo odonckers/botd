@@ -204,6 +204,7 @@ impl Env {
         }
         Engine::start(EngineConfig {
             database: self.database(),
+            legacy_database: None,
             durability: Durability::Normal,
             ledger,
             drivers: vec![Arc::new(driver)],

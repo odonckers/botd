@@ -168,8 +168,10 @@ table! {
         /// variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset).
         /// Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`.
         database: StoreDatabase = r#""managed""#, Boot, Machine;
-        /// The directory with `initdb` and `postgres` for the managed database. Empty means
-        /// the first found on `PATH`.
+        /// The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which
+        /// must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config
+        /// --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`,
+        /// and uses the first that has all three, the newest version first.
         postgres_bin: MaybePath = r#""""#, Boot, Machine;
         /// `full` flushes each commit to disk before it is acknowledged, so an accepted task
         /// survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit =

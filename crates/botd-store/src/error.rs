@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 
 use botd_domain::{CommandId, Ignored, StreamId, StreamVersion};
 use postgres::error::SqlState;
@@ -190,6 +191,13 @@ pub enum OpenError {
         found: u32,
         supported: u32,
     },
+    /// The SQLite `botd.db` of an older botd could not be imported: it is
+    /// damaged, or not what that botd wrote. Nothing was written to
+    /// PostgreSQL, and the file was not changed.
+    Import {
+        path: PathBuf,
+        error: Box<dyn std::error::Error + Send + Sync>,
+    },
     Storage(StoreError),
 }
 
@@ -204,6 +212,9 @@ impl fmt::Display for OpenError {
                 f,
                 "the database was written by a newer botd ({part:?} version {found}, this build reads up to {supported})"
             ),
+            Self::Import { path, error } => {
+                write!(f, "importing {} failed: {error}", path.display())
+            }
             Self::Storage(e) => e.fmt(f),
         }
     }
@@ -213,6 +224,7 @@ impl std::error::Error for OpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NewerDatabase { .. } => None,
+            Self::Import { error, .. } => Some(error.as_ref()),
             Self::Storage(e) => Some(e),
         }
     }
