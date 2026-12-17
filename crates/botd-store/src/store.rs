@@ -17,8 +17,8 @@ use crate::schema::{
     META_EVENT_SCHEMA_VERSION, META_LOG_ID, META_READ_MODEL_VERSION, META_SCHEMA_VERSION,
     MIGRATIONS, READ_MODEL_TABLES, READ_MODEL_VERSION, SCHEMA_VERSION,
 };
-use crate::stream::Stream;
 use crate::stream::sealed::StreamState as _;
+use crate::stream::{self, Stream};
 use crate::target::Target;
 
 /// The settings a store's connection is running with, read back from
@@ -351,9 +351,8 @@ fn commit_batch<S: Stream>(
                 .enumerate()
                 .map(|(index, event)| encode(&state.wrap(event), index))
                 .collect::<Result<Vec<_>, _>>()?;
-            state
-                .write_changed(db, actual)
-                .map_err(|e| refuse_bad_value(e.into()))?;
+            check_effects(&effects)?;
+            state.write_changed(db, actual)?;
             let end = append_events(
                 db,
                 stream,
@@ -362,9 +361,8 @@ fn commit_batch<S: Stream>(
                 &command,
                 batch.recorded_at,
                 encoded,
-            )
-            .map_err(refuse_bad_value)?;
-            add_effects(db, &command, batch.recorded_at, effects).map_err(refuse_bad_value)?;
+            )?;
+            add_effects(db, &command, batch.recorded_at, effects)?;
             Outcome::Accepted {
                 events: Sequence(start)..Sequence(end),
             }
@@ -381,26 +379,38 @@ fn commit_batch<S: Stream>(
     })
 }
 
-/// PostgreSQL refuses some values as data: text with a NUL in it, which no
-/// text column holds. That is the batch's fault, not the storage's, and a
-/// retry fails the same way.
-fn refuse_bad_value(error: CommitError) -> CommitError {
-    match error {
-        CommitError::Storage(e) if e.is_bad_value() => CommitError::Unencodable {
-            index: 0,
-            reason: e.to_string(),
-        },
-        other => other,
-    }
-}
-
 /// An event's `type` and payload text, or why it cannot be stored.
 fn encode(event: &Event, index: usize) -> Result<(String, String), CommitError> {
     let unencodable = |reason: String| CommitError::Unencodable { index, reason };
+    if let Some((field, _)) = stream::column_text(event)
+        .into_iter()
+        .find(|(_, text)| text.contains('\0'))
+    {
+        return Err(unencodable(nul_in(field)));
+    }
     let payload = event.encode().map_err(|e| unencodable(e.to_string()))?;
     let kind = event_type(&payload).map_err(unencodable)?;
     let text = serde_json::to_string(&payload).map_err(|e| unencodable(e.to_string()))?;
     Ok((kind, text))
+}
+
+/// Refuses an effect whose text PostgreSQL could not keep. Its payload is
+/// JSON text, which escapes a NUL; its kind is a column of its own.
+fn check_effects(effects: &[NewEffect]) -> Result<(), CommitError> {
+    match effects
+        .iter()
+        .position(|effect| effect.kind.0.contains('\0'))
+    {
+        Some(index) => Err(CommitError::UnencodableEffect {
+            index,
+            reason: nul_in("kind"),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn nul_in(field: &str) -> String {
+    format!("the {field} holds a NUL character, which PostgreSQL cannot store in text")
 }
 
 /// The payload's `type`, which every stored event must name.

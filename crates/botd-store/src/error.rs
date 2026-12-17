@@ -65,13 +65,6 @@ impl StoreError {
         }
     }
 
-    /// PostgreSQL refused a value as data, such as text with a NUL in it,
-    /// which no text column holds. A retry fails the same way.
-    pub(crate) fn is_bad_value(&self) -> bool {
-        matches!(&self.0, Repr::Postgres(e)
-            if e.code().is_some_and(|code| code.code().starts_with("22")))
-    }
-
     /// A query named a table the database does not have.
     pub(crate) fn is_undefined_table(&self) -> bool {
         matches!(&self.0, Repr::Postgres(e) if e.code() == Some(&SqlState::UNDEFINED_TABLE))
@@ -252,8 +245,12 @@ pub enum CommitError {
         command: CommandId,
         stream: StreamId,
     },
-    /// The event at `index` did not encode to a payload with a `type`.
+    /// The event at `index` did not encode to a payload with a `type`, or
+    /// holds text that PostgreSQL cannot keep in a column, which is a NUL.
     Unencodable { index: usize, reason: String },
+    /// The pending effect at `index` of the batch's effects holds text that
+    /// PostgreSQL cannot keep in a column, which is a NUL.
+    UnencodableEffect { index: usize, reason: String },
     /// PostgreSQL or the file system failed. The outcome is unknown: a commit
     /// that fails late can still be found committed after a restart. Retry
     /// with the same command id, which returns the stored outcome if the
@@ -278,6 +275,9 @@ impl fmt::Display for CommitError {
             }
             Self::Unencodable { index, reason } => {
                 write!(f, "event {index} of the batch cannot be stored: {reason}")
+            }
+            Self::UnencodableEffect { index, reason } => {
+                write!(f, "effect {index} of the batch cannot be stored: {reason}")
             }
             Self::Storage(e) => e.fmt(f),
         }

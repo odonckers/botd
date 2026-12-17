@@ -7,8 +7,9 @@
 //! batch was decided against.
 
 use botd_domain::{
-    Event, Ignored, Item, ItemContent, ItemResult, ProjectId, ProjectStream, Request, StreamId,
-    StreamVersion, Thread, ThreadEvent, ThreadId, ThreadStream, Timestamp, Turn, TurnPhase,
+    Event, Ignored, Item, ItemContent, ItemResult, ProjectEvent, ProjectId, ProjectStream, Request,
+    StreamId, StreamVersion, Thread, ThreadEvent, ThreadId, ThreadStream, Timestamp, Turn,
+    TurnPhase,
 };
 use postgres::Transaction;
 use serde::Serialize;
@@ -45,6 +46,34 @@ pub(crate) mod sealed {
         ) -> Result<(), StoreError>;
         /// Writes every row of the stream.
         fn write_all(&self, db: &mut Transaction<'_>) -> Result<(), StoreError>;
+    }
+}
+
+/// The strings of `event` that a read model keeps in a `text` column as
+/// they are, which PostgreSQL refuses when one holds a NUL. Everything else
+/// in an event is stored as JSON text, which escapes a NUL, so a transcript
+/// may hold one.
+pub(crate) fn column_text(event: &Event) -> Vec<(&'static str, &str)> {
+    match event {
+        Event::Project {
+            event: ProjectEvent::ProjectCreated { title, root },
+            ..
+        } => vec![("title", title), ("root", root)],
+        Event::Project {
+            event: ProjectEvent::ProjectRenamed { title },
+            ..
+        }
+        | Event::Thread {
+            event: ThreadEvent::ThreadRenamed { title },
+            ..
+        } => vec![("title", title)],
+        Event::Thread {
+            event: ThreadEvent::ThreadCreated {
+                title, provider, ..
+            },
+            ..
+        } => vec![("title", title), ("provider", &provider.0)],
+        _ => Vec::new(),
     }
 }
 
