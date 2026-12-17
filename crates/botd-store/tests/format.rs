@@ -47,7 +47,10 @@ fn schema_text(session: &Session) -> String {
             true,
             "SELECT 'constraint ' || conrelid::regclass || ' ' || conname || ' '
                  || pg_get_constraintdef(oid)
-             FROM pg_constraint WHERE connamespace = 'public'::regnamespace",
+             FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+             -- PostgreSQL 18 also lists NOT NULL as constraints; the columns
+             -- section already pins them, so the file is the same on 16 and 18.
+             AND contype <> 'n'",
         ),
         (
             true,
