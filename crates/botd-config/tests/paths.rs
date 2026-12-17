@@ -21,6 +21,7 @@ const LAYOUT: &[(Location, &str, &str)] = &[
     (Location::ServerLock, "XDG_DATA_HOME", "server.lock"),
     (Location::Attachments, "XDG_DATA_HOME", "attachments"),
     (Location::Worktrees, "XDG_DATA_HOME", "worktrees"),
+    (Location::Asks, "XDG_DATA_HOME", "asks"),
     (Location::BotHomes, "XDG_DATA_HOME", "bots"),
     (Location::ServerTls, "XDG_DATA_HOME", "server"),
     (

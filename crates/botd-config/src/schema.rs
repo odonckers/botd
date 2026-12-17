@@ -368,6 +368,29 @@ table! {
 }
 
 table! {
+    /// `[ask]`. Read by the client. How `bot ask` starts a session.
+    Ask {
+        /// After the first reply: `once` prints it and exits, `continue` waits in the terminal for
+        /// another question, `tui` opens the session in the TUI.
+        mode: AskMode = r#""once""#, Live, Machine;
+        /// Where an ask runs: `scratch` (a folder of its own under botd's data directory) or
+        /// `here` (the project around the current directory, as `bot new` finds it).
+        run_in: AskIn = r#""scratch""#, Live, Machine;
+        /// A profile whose model, options, instructions, permission mode and tools an ask uses
+        /// instead of the keys below. Empty means the keys below.
+        profile: NameRef = r#""""#, Live, Machine;
+        /// `instance/model`.
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine;
+        /// Model options by id.
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
+        /// The kinds of tool an ask may use, as in a profile. `bot ask --here` adds `read`.
+        tools: Vec<ToolClass> = r#"["web"]"#, Live, Machine;
+        /// Given to the agent ahead of the first question.
+        instructions: String = r#""Answer briefly, in plain text that reads well in a terminal.""#, Live, Machine;
+    }
+}
+
+table! {
     /// `[memory]`. Read by the server.
     Memory {
         /// Where the memory server is: `botmemd` (its socket in this machine's runtime
@@ -431,6 +454,10 @@ table! {
         plan: bool = "false", Live, Machine;
         /// `project` or `worktree`.
         run_in: RunIn = (? "`threads.run_in`"), Live, Machine;
+        /// The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read
+        /// files), `edit` (change files) and `shell` (run commands). botd never emulates a
+        /// limit: a thread whose provider cannot hold the agent to this list does not start.
+        tools: Vec<ToolClass> = r#"["read", "edit", "shell", "web"]"#, Live, Machine;
     }
 }
 
@@ -554,6 +581,7 @@ pub const CONFIG: Node = Node::Table {
         ("notifications", keys(Notifications::KEYS)),
         ("schedule", keys(Schedule::KEYS)),
         ("bots", keys(Bots::KEYS)),
+        ("ask", keys(Ask::KEYS)),
         ("memory", keys(Memory::KEYS)),
         ("botmemd", keys(Botmemd::KEYS)),
     ],

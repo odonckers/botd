@@ -253,7 +253,7 @@
       "signatures": {
         "crates::botd-config::src::schema::CONFIG": {
           "file": "crates/botd-config/src/schema.rs",
-          "signature_hash": "0ef79543efd78d733d5526450f881008e07fb4cfbbd3522a836c16df849733cc"
+          "signature_hash": "3daac6da8fdddb55356816deb1aed437aefa8a3bf6bac8735d7889af1879913d"
         }
       }
     },

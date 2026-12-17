@@ -38,7 +38,7 @@ export default defineConfig({
   navigation: {
     sidebar: [
       { label: "Get started", items: ["/about", "/install", "/setup"] },
-      { label: "Guides", items: ["/tools"] },
+      { label: "Guides", items: ["/ask", "/tools"] },
       {
         label: "Reference",
         items: [
