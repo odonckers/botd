@@ -922,3 +922,57 @@ fn a_flag_without_an_equals_sign_is_not_echoed() {
     assert!(!shown.contains("sk-ant"), "{shown}");
     assert_eq!(shown, "-c: expected `key=value`");
 }
+
+#[test]
+fn the_store_database_is_managed_or_a_url_with_no_password() {
+    use botd_config::value::StoreDatabase;
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    let defaults = load(&paths).unwrap().config.store;
+    assert_eq!(defaults.database, StoreDatabase::Managed);
+    assert_eq!(defaults.postgres_bin.get(), None);
+
+    for url in [
+        "postgres://botd@db.example:5432/botd",
+        "postgresql://botd@%2Fvar%2Frun%2Fpostgresql/botd",
+        "postgres://db.example/botd?sslmode=disable",
+    ] {
+        write_config(&paths, &format!("[store]\ndatabase = \"{url}\"\n"));
+        let store = load(&paths).unwrap().config.store;
+        assert_eq!(store.database, StoreDatabase::Url(url.to_owned()), "{url}");
+    }
+
+    // A rejected value is never printed: it may be a password typed in the wrong place.
+    for url in [
+        "postgres://botd:hunter2@db.example/botd",
+        "postgres://botd@db.example/botd?password=hunter2",
+        "postgres:///botd",
+        "mysql://botd@db.example/botd",
+        "managed ",
+    ] {
+        write_config(&paths, &format!("[store]\ndatabase = \"{url}\"\n"));
+        let diagnostics = invalid(load(&paths));
+        assert_eq!(diagnostics.len(), 1, "{url}");
+        assert!(
+            matches!(diagnostics[0].problem, Problem::Invalid(_)),
+            "{url}"
+        );
+        assert!(!diagnostics[0].to_string().contains("hunter2"), "{url}");
+        assert!(!diagnostics[0].to_string().contains("mysql"), "{url}");
+    }
+
+    write_config(
+        &paths,
+        "[store]\npostgres_bin = \"/usr/lib/postgresql/16/bin\"\n",
+    );
+    let store = load(&paths).unwrap().config.store;
+    assert_eq!(
+        store
+            .postgres_bin
+            .get()
+            .map(botd_config::value::CredentialPath::as_str),
+        Some("/usr/lib/postgresql/16/bin")
+    );
+    write_config(&paths, "[store]\npostgres_bin = \"bin\"\n");
+    invalid(load(&paths));
+}

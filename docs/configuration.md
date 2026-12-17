@@ -13,32 +13,32 @@ botd uses the XDG base directories on Linux and macOS alike. When a variable is 
 
 <!-- generated from the schema: layout -->
 
-| Path                                              | Contents                                                                              | Safe to delete?                                                              |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `$XDG_CONFIG_HOME/botd/config.toml` (`~/.config`) | Settings. See [config.toml](#configtoml).                                             | Yes. Every key has a default.                                                |
-| `$XDG_CONFIG_HOME/botd/.config.toml.lock`         | The lock `bot config set` and `unset` hold while they edit `config.toml`.             | Yes, when no edit is running.                                                |
-| `$XDG_CONFIG_HOME/botd/bots/*.toml`               | One file per bot, and its soul as `<name>.soul.md`. See [Bot files](#bot-files).      | Yes. The bot stops existing.                                                 |
-| `$XDG_CONFIG_HOME/botd/profiles/*.toml`           | One file per profile. See [Profile files](#profile-files).                            | Yes. The profile stops existing.                                             |
-| `$XDG_CONFIG_HOME/botd/workflows/*.toml`          | One file per workflow.                                                                | Yes. The workflow stops existing.                                            |
-| `$XDG_DATA_HOME/botd/botd.db` (`~/.local/share`)  | Every thread, turn, task and decision, as an event log.                               | No. This is your history.                                                    |
-| `$XDG_DATA_HOME/botd/server.lock`                 | The lock that keeps a second server from opening the database.                        | Not while the server runs.                                                   |
-| `$XDG_DATA_HOME/botd/attachments/`                | Files and images you attached, stored by content hash.                                | No. Threads refer to them.                                                   |
-| `$XDG_DATA_HOME/botd/worktrees/`                  | Git worktrees botd created for threads.                                               | No. Remove worktrees from botd instead.                                      |
-| `$XDG_DATA_HOME/botd/bots/<name>/`                | Each bot's home directory, where it keeps its own notes.                              | Only if you want the bot to lose its notes.                                  |
-| `$XDG_DATA_HOME/botd/asks/<session>/`             | The folder of each `bot ask` session that runs outside a project.                     | Yes. The sessions stay in the history, but files an ask left there are gone. |
-| `$XDG_DATA_HOME/botd/server/`                     | The server's TLS certificate and private key.                                         | Every paired device must pair again.                                         |
-| `$XDG_DATA_HOME/botd/client/credentials.toml`     | Device tokens and pinned certificates for the hosts this client paired with.          | You must pair with those hosts again.                                        |
-| `$XDG_DATA_HOME/botd/client/memory-tokens.toml`   | Tokens for a memory server reached over TCP, one per bot.                             | You must run `bot memory login` again.                                       |
-| `$XDG_DATA_HOME/botd/memory/minds/<mind>/`        | botmemd's memories, one Markdown file each, and `forgotten/` in each mind.            | No. These are the memories.                                                  |
-| `$XDG_STATE_HOME/botd/memory/` (`~/.local/state`) | botmemd's log of primings, one line each.                                             | Yes. Citations in later turns no longer match earlier primings.              |
-| `$XDG_STATE_HOME/botd/log/`                       | Logs.                                                                                 | Yes.                                                                         |
-| `$XDG_STATE_HOME/botd/processes.toml`             | The provider processes the server started, so a later start can stop any left behind. | Not while the server runs.                                                   |
-| `$XDG_STATE_HOME/botd/tui.toml`                   | Panel sizes.                                                                          | Yes. Panels go back to their default sizes.                                  |
-| `$XDG_CACHE_HOME/botd/` (`~/.cache`)              | Provider probe results and model catalogs.                                            | Yes. They are rebuilt.                                                       |
-| `$XDG_CACHE_HOME/botd/memory/`                    | botmemd's search index and citation counts.                                           | Yes. They are rebuilt from the files.                                        |
-| `$XDG_RUNTIME_DIR/botd/server.sock`               | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.       | Not while the server runs.                                                   |
-| `$XDG_RUNTIME_DIR/botd/server.json`               | The running server's process id, socket path and TCP address.                         | Not while the server runs.                                                   |
-| `$XDG_RUNTIME_DIR/botd/memory.sock`               | botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.                          | Not while botmemd runs.                                                      |
+| Path                                               | Contents                                                                              | Safe to delete?                                                              |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `$XDG_CONFIG_HOME/botd/config.toml` (`~/.config`)  | Settings. See [config.toml](#configtoml).                                             | Yes. Every key has a default.                                                |
+| `$XDG_CONFIG_HOME/botd/.config.toml.lock`          | The lock `bot config set` and `unset` hold while they edit `config.toml`.             | Yes, when no edit is running.                                                |
+| `$XDG_CONFIG_HOME/botd/bots/*.toml`                | One file per bot, and its soul as `<name>.soul.md`. See [Bot files](#bot-files).      | Yes. The bot stops existing.                                                 |
+| `$XDG_CONFIG_HOME/botd/profiles/*.toml`            | One file per profile. See [Profile files](#profile-files).                            | Yes. The profile stops existing.                                             |
+| `$XDG_CONFIG_HOME/botd/workflows/*.toml`           | One file per workflow.                                                                | Yes. The workflow stops existing.                                            |
+| `$XDG_DATA_HOME/botd/postgres/` (`~/.local/share`) | The managed PostgreSQL: every thread, turn, task and decision, as an event log.       | No. This is your history.                                                    |
+| `$XDG_DATA_HOME/botd/server.lock`                  | The lock that keeps a second server from opening the database.                        | Not while the server runs.                                                   |
+| `$XDG_DATA_HOME/botd/attachments/`                 | Files and images you attached, stored by content hash.                                | No. Threads refer to them.                                                   |
+| `$XDG_DATA_HOME/botd/worktrees/`                   | Git worktrees botd created for threads.                                               | No. Remove worktrees from botd instead.                                      |
+| `$XDG_DATA_HOME/botd/bots/<name>/`                 | Each bot's home directory, where it keeps its own notes.                              | Only if you want the bot to lose its notes.                                  |
+| `$XDG_DATA_HOME/botd/asks/<session>/`              | The folder of each `bot ask` session that runs outside a project.                     | Yes. The sessions stay in the history, but files an ask left there are gone. |
+| `$XDG_DATA_HOME/botd/server/`                      | The server's TLS certificate and private key.                                         | Every paired device must pair again.                                         |
+| `$XDG_DATA_HOME/botd/client/credentials.toml`      | Device tokens and pinned certificates for the hosts this client paired with.          | You must pair with those hosts again.                                        |
+| `$XDG_DATA_HOME/botd/client/memory-tokens.toml`    | Tokens for a memory server reached over TCP, one per bot.                             | You must run `bot memory login` again.                                       |
+| `$XDG_DATA_HOME/botd/memory/minds/<mind>/`         | botmemd's memories, one Markdown file each, and `forgotten/` in each mind.            | No. These are the memories.                                                  |
+| `$XDG_STATE_HOME/botd/memory/` (`~/.local/state`)  | botmemd's log of primings, one line each.                                             | Yes. Citations in later turns no longer match earlier primings.              |
+| `$XDG_STATE_HOME/botd/log/`                        | Logs.                                                                                 | Yes.                                                                         |
+| `$XDG_STATE_HOME/botd/processes.toml`              | The provider processes the server started, so a later start can stop any left behind. | Not while the server runs.                                                   |
+| `$XDG_STATE_HOME/botd/tui.toml`                    | Panel sizes.                                                                          | Yes. Panels go back to their default sizes.                                  |
+| `$XDG_CACHE_HOME/botd/` (`~/.cache`)               | Provider probe results and model catalogs.                                            | Yes. They are rebuilt.                                                       |
+| `$XDG_CACHE_HOME/botd/memory/`                     | botmemd's search index and citation counts.                                           | Yes. They are rebuilt from the files.                                        |
+| `$XDG_RUNTIME_DIR/botd/server.sock`                | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.       | Not while the server runs.                                                   |
+| `$XDG_RUNTIME_DIR/botd/server.json`                | The running server's process id, socket path and TCP address.                         | Not while the server runs.                                                   |
+| `$XDG_RUNTIME_DIR/botd/memory.sock`                | botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.                          | Not while botmemd runs.                                                      |
 
 <!-- end of generated table -->
 
@@ -112,9 +112,11 @@ Read by the server.
 
 <!-- generated from the schema: config.store -->
 
-| Key          | Type   | Default  | Applies | Project-scoped | Meaning                                                                                                                                                                                                                       |
-| ------------ | ------ | -------- | ------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `durability` | string | `"full"` | boot    | no             | `full` flushes each commit to disk before it is acknowledged, so an accepted task survives a power cut. `normal` leaves it to SQLite's write-ahead log, which is faster and can lose the last moments of work on a power cut. |
+| Key            | Type   | Default     | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                  |
+| -------------- | ------ | ----------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `database`     | string | `"managed"` | boot    | no             | `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only. A `postgres://` URL uses your own server instead. The URL holds no password: it comes from the `PGPASSWORD` environment variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset). |
+| `postgres_bin` | string | `""`        | boot    | no             | The directory with `initdb` and `postgres` for the managed database. Empty means the first found on `PATH`.                                                                                                                                                                                              |
+| `durability`   | string | `"full"`    | boot    | no             | `full` flushes each commit to disk before it is acknowledged, so an accepted task survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit = off`, which is faster and can lose the last moments of work on a power cut.                                                         |
 
 <!-- end of generated table -->
 
@@ -123,15 +125,17 @@ Read by the server.
 durability = "normal"
 ```
 
-> **Not yet available.** The store still uses SQLite. Milestone 3 moves it, and the activity log, to PostgreSQL, and adds these keys. Until then the server rejects them as unknown.
+With the default `database = "managed"`, the server runs `initdb` once to create the cluster in `$XDG_DATA_HOME/botd/postgres/`, then starts `postgres` as its own child process before the engine and stops it after the engine. The cluster listens on no network port. It has a Unix socket in the runtime directory, `$XDG_RUNTIME_DIR/botd/.s.PGSQL.5432`, in a folder and with permissions only you can use, and it needs PostgreSQL 16 or newer installed. If a server was killed and left its `postgres` running, the next start stops it and starts a fresh one. The cluster shuts down by itself when the server's process ends, however it ends.
 
-| Key            | Type   | Default     | Meaning                                                                                                                                                                                                                  |
-| -------------- | ------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `database`     | string | `"managed"` | `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only, started before anything else and shown in `botd status`. A `postgres://` URL uses your own server; its password comes from a file or an environment variable, never this file. |
-| `postgres_bin` | string | `""`        | The directory with `initdb` and `postgres` for the managed database. Empty means the first found on `PATH`.                                                                                                             |
-| `inline_limit` | size   | `"64KiB"`   | The largest step body kept in the activity log's row. Larger bodies are stored as attachment files and linked.                                                                                                          |
+With a URL, botd connects to your server and starts nothing. It creates its tables in the `public` schema of the database the URL names, so create that database first. Connections are not encrypted yet, so use a socket (`postgres://you@%2Fvar%2Frun%2Fpostgresql/botd`) or a network you trust.
 
-With PostgreSQL, `durability = "full"` is `synchronous_commit = on` and `"normal"` is `synchronous_commit = off`.
+`durability = "full"` is `synchronous_commit = on` and `"normal"` is `synchronous_commit = off`.
+
+> **Not yet available.** The activity log, the import of an existing `botd.db`, and `bot backup` come later in milestone 3. Until then the server rejects `store.inline_limit` as unknown.
+
+| Key            | Type | Default   | Meaning                                                                                                        |
+| -------------- | ---- | --------- | -------------------------------------------------------------------------------------------------------------- |
+| `inline_limit` | size | `"64KiB"` | The largest step body kept in the activity log's row. Larger bodies are stored as attachment files and linked. |
 
 ### `[threads]`
 
@@ -684,7 +688,7 @@ botd also reads the XDG base directory variables:
 | Variable          | Default          | What it moves                                                                                   |
 | ----------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
 | `XDG_CONFIG_HOME` | `~/.config`      | `botd/` with `config.toml` and the preset folders.                                              |
-| `XDG_DATA_HOME`   | `~/.local/share` | `botd/` with the database and worktrees.                                                        |
+| `XDG_DATA_HOME`   | `~/.local/share` | `botd/` with the database cluster and worktrees.                                                |
 | `XDG_STATE_HOME`  | `~/.local/state` | `botd/` with logs and TUI layout.                                                               |
 | `XDG_CACHE_HOME`  | `~/.cache`       | `botd/` with provider caches.                                                                   |
 | `XDG_RUNTIME_DIR` | none             | `botd/` with the socket and the runtime record. Unset, these go to `$XDG_STATE_HOME/botd/run/`. |

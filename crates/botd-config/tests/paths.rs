@@ -17,7 +17,7 @@ const LAYOUT: &[(Location, &str, &str)] = &[
     (Location::Bots, "XDG_CONFIG_HOME", "bots"),
     (Location::Profiles, "XDG_CONFIG_HOME", "profiles"),
     (Location::Workflows, "XDG_CONFIG_HOME", "workflows"),
-    (Location::Database, "XDG_DATA_HOME", "botd.db"),
+    (Location::Database, "XDG_DATA_HOME", "postgres"),
     (Location::ServerLock, "XDG_DATA_HOME", "server.lock"),
     (Location::Attachments, "XDG_DATA_HOME", "attachments"),
     (Location::Worktrees, "XDG_DATA_HOME", "worktrees"),
@@ -153,7 +153,7 @@ fn defaults_apply_on_every_platform() {
     );
     assert_eq!(
         paths.path(Location::Database),
-        Path::new("/home/u/.local/share/botd/botd.db")
+        Path::new("/home/u/.local/share/botd/postgres")
     );
     assert_eq!(
         paths.path(Location::ServerLock),
