@@ -323,6 +323,8 @@ pub fn text_width(text: &str) -> u16 {
 pub enum Pick {
     Thread(ThreadId),
     New(String),
+    /// A command of the palette: an action of the table, in its context.
+    Run(Context, Action),
 }
 
 pub struct PickerRow {
@@ -336,6 +338,7 @@ pub struct PickerRow {
 /// in each other project, and one in a folder typed as the query.
 pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
     let query = match &model.overlay {
+        Some(Overlay::Picker(p)) if p.commands => return command_rows(&p.query),
         Some(Overlay::Picker(p)) => p.query.trim(),
         _ => "",
     };
@@ -401,6 +404,45 @@ pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
             detail: "a folder".to_owned(),
             pick: Pick::New(query.to_owned()),
         });
+    }
+    rows
+}
+
+/// The contexts whose actions the command palette offers: the ones that
+/// work from any pane, and the task pane's.
+const PALETTE: [Context; 4] = [
+    Context::Panes,
+    Context::Global,
+    Context::Always,
+    Context::Side,
+];
+
+/// The command palette's rows for its query: every action of the table
+/// with a label in the options bar, once each, matched on its label, name
+/// and description.
+pub fn command_rows(query: &str) -> Vec<PickerRow> {
+    let lower = query.trim().to_lowercase();
+    let mut rows: Vec<PickerRow> = Vec::new();
+    for context in PALETTE {
+        for spec in ACTIONS.iter().filter(|s| s.context == context) {
+            let Some(label) = spec.bar else { continue };
+            if spec.action == Action::Panes
+                || rows
+                    .iter()
+                    .any(|r| matches!(r.pick, Pick::Run(_, a) if a == spec.action))
+            {
+                continue;
+            }
+            let text = format!("{label} {} {}", spec.name, spec.description).to_lowercase();
+            if !lower.is_empty() && !text.contains(&lower) {
+                continue;
+            }
+            rows.push(PickerRow {
+                label: format!("{label:<10} {}", action::key_label(spec.keys)),
+                detail: spec.description.to_owned(),
+                pick: Pick::Run(context, spec.action),
+            });
+        }
     }
     rows
 }
@@ -842,7 +884,11 @@ fn picker_box(
     let block = pane(model.look)
         .border_style(theme::focused_border())
         .title(Span::styled(
-            " Sessions ",
+            if picker.commands {
+                " Commands "
+            } else {
+                " Sessions "
+            },
             theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
         ));
     frame.render_widget(block, area);

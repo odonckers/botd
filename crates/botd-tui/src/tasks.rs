@@ -208,7 +208,7 @@ fn agents(thread: ThreadId, transcript: &Thread) -> Vec<Node> {
         .collect()
 }
 
-fn agent_input(item: &Item) -> Option<&serde_json::Value> {
+pub fn agent_input(item: &Item) -> Option<&serde_json::Value> {
     match item.content() {
         ItemContent::Provider(ProviderContent::Tool { name, input })
             if AGENT_TOOLS.contains(&name.as_str()) =>
@@ -219,7 +219,7 @@ fn agent_input(item: &Item) -> Option<&serde_json::Value> {
     }
 }
 
-fn agent_title(input: &serde_json::Value) -> String {
+pub fn agent_title(input: &serde_json::Value) -> String {
     ["description", "subagent_type"]
         .iter()
         .find_map(|k| input.get(*k).and_then(|v| v.as_str()))

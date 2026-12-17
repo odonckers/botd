@@ -1208,3 +1208,57 @@ fn review_findings_on_the_task_pane() {
         ui.screen()
     );
 }
+
+#[test]
+fn the_command_palette_finds_and_runs_any_command() {
+    let mut ui = Ui::new(100, 30);
+    ui.with_session(&running("say hi"));
+    ui.keys("<down><enter><c-x>P");
+    assert!(ui.shows("Commands"), "{}", ui.screen());
+    assert!(ui.shows("Show or hide the task pane."), "{}", ui.screen());
+    assert!(ui.shows("Interrupt the running turn."), "{}", ui.screen());
+    ui.keys("keys");
+    assert!(
+        !ui.shows("Interrupt the running turn."),
+        "the query filters: {}",
+        ui.screen()
+    );
+    ui.keys("<enter>");
+    assert!(ui.shows("Keys"), "running a command: {}", ui.screen());
+
+    // p switches; P lists commands.
+    ui.keys("<esc><c-x>p");
+    assert!(ui.shows("Sessions"), "{}", ui.screen());
+    ui.keys("<esc><c-x>P");
+    ui.keys("stop<enter>");
+    assert!(
+        ui.effects.iter().any(|e| matches!(
+            e,
+            Effect::Send {
+                command: Command::Interrupt(_),
+                ..
+            }
+        )),
+        "a palette command's effects run: {:?}",
+        ui.effects
+    );
+}
+
+#[test]
+fn the_conversation_shows_the_threads_its_agent_started_as_a_tree() {
+    let mut ui = Ui::new(110, 24);
+    with_agents(&mut ui);
+    ui.keys("<down><enter>");
+    assert!(ui.shows("⑂ started 2 threads"), "{}", ui.screen());
+    assert!(
+        ui.shows("├ ● Map the auth code  Explore"),
+        "{}",
+        ui.screen()
+    );
+    assert!(
+        ui.shows("│   ⎿ The login form posts to /session."),
+        "{}",
+        ui.screen()
+    );
+    assert!(ui.shows("└ … Review the form  Explore"), "{}", ui.screen());
+}

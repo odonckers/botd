@@ -20,7 +20,8 @@ Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists
 | `h` `j` `k` `l` | Focus the pane to the left, below, above or right.  |
 | arrows          | The same as `h` `j` `k` `l`.                        |
 | `w` or tab      | Focus the next pane.                                |
-| `p` or space    | Open the picker to switch or start a session.       |
+| `p` or space    | Switch to a session or bot, or start a session.     |
+| `P` or `:`      | Open the command palette.                           |
 | `t`             | Show or hide the task pane.                         |
 | `?`             | Show every key.                                     |
 | `q`             | Quit `bot`. The daemon and its sessions keep going. |
@@ -28,7 +29,14 @@ Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists
 
 The task pane is on the right and the composer is below the conversation, so `^x l` goes to the tasks, `^x h` comes back, `^x j` goes to the composer and `^x k` goes up to the conversation. At phone width, `^x l` opens the task pane over the conversation and `^x h` closes it.
 
-Outside the composer, the conversation and task pane also take `p`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
+Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
+
+## Switching and the command palette
+
+Two lists float over the middle of the screen, as in VS Code:
+
+- **`^x p` switches.** It lists the sessions and bots you can switch to, decisions waiting first, and starts a new session in any project or in a folder you type.
+- **`^x P` runs a command.** It lists every command `bot` has, with its keys and what it does. Type to filter, then press enter to run one. Use it to find a command without learning its keys.
 
 ## The task pane
 
@@ -46,6 +54,8 @@ Until bots hand out tasks, a session is its own one task, and the subagents its 
 | esc               | Go back to the conversation.                            |
 
 The task menu lists Details, Chat and every thread in the tree. Pick one with `j` `k` and enter, or press `d` or `c`. A thread botd runs opens in the main pane; a subagent opens its details, with what it was asked and what it reported. Taps work too: tap a task to open its menu, or a thread to open it. When the pane has focus, its bottom edge shows which row you are on, as `1 of 3`.
+
+The conversation shows the same tree where the agent started threads: `⑂ started 2 threads`, then one branch per thread with its state, and the first line of what it reported once it is done. When bots hand out tasks and message threads, those show here too.
 
 The spinner is the only thing that moves on screen, and only while a task you can see is working.
 

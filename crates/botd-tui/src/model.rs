@@ -74,6 +74,8 @@ pub enum Overlay {
 pub struct Picker {
     pub query: String,
     pub selected: usize,
+    /// The command palette, which lists commands, not sessions and bots.
+    pub commands: bool,
 }
 
 /// A composer's text and cursor, a byte offset on a char boundary, with

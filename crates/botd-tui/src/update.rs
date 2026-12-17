@@ -371,8 +371,11 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         Action::FocusLeft | Action::FocusDown | Action::FocusUp | Action::FocusRight => {
             focus_toward(model, action);
         }
-        Action::OpenPicker => {
-            model.overlay = Some(Overlay::Picker(crate::model::Picker::default()));
+        Action::OpenPicker | Action::Palette => {
+            model.overlay = Some(Overlay::Picker(crate::model::Picker {
+                commands: action == Action::Palette,
+                ..crate::model::Picker::default()
+            }));
         }
         Action::Help => model.overlay = Some(Overlay::Help { scroll: 0 }),
         Action::Quit => model.quit = true,
@@ -444,7 +447,7 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         | Action::Visual
         | Action::VisualLine
         | Action::SwapEnds => vim::vim(model, action, typed),
-        Action::Choose => choose(model, context, data),
+        Action::Choose => return choose_and_run(model, context, data),
     }
     Vec::new()
 }
@@ -632,6 +635,23 @@ fn focus_toward(model: &mut Model, action: Action) {
     }
 }
 
+/// Chooses the selected row; a command of the palette runs, with the
+/// effects it asks for.
+fn choose_and_run(model: &mut Model, context: Context, data: &Data) -> Vec<Effect> {
+    if context == Context::Picker
+        && let Some(Overlay::Picker(picker)) = &model.overlay
+        && let Some(Pick::Run(context, action)) = view::picker_rows(model, data)
+            .into_iter()
+            .nth(picker.selected)
+            .map(|r| r.pick)
+    {
+        model.overlay = None;
+        return run(model, context, action, data);
+    }
+    choose(model, context, data);
+    Vec::new()
+}
+
 fn choose(model: &mut Model, context: Context, data: &Data) {
     match context {
         Context::Picker => {
@@ -774,6 +794,7 @@ fn open(model: &mut Model, pick: Pick) {
             model.screen = Screen::Thread(id);
             model.focus = Focus::Transcript;
         }
+        Pick::Run(..) => {}
         Pick::New(root) => {
             model.screen = Screen::Draft {
                 root,
@@ -816,7 +837,7 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
                             if let Some(Overlay::Picker(picker)) = &mut model.overlay {
                                 picker.selected = row;
                             }
-                            choose(model, Context::Picker, data);
+                            return choose_and_run(model, Context::Picker, data);
                         }
                     } else if !hit(area, x, y) {
                         model.overlay = None;
