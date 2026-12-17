@@ -119,6 +119,7 @@ Read by the server.
 | `database`     | string | `"managed"` | boot    | no             | `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only. A `postgres://user@host/database` URL uses your own server instead. It names the user, and holds no password: that comes from the `PGPASSWORD` environment variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset). Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`. |
 | `postgres_bin` | string | `""`        | boot    | no             | The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`, and uses the first that has all three, the newest version first.                                                                                        |
 | `durability`   | string | `"full"`    | boot    | no             | `full` flushes each commit to disk before it is acknowledged, so an accepted task survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit = off`, which is faster and can lose the last moments of work on a power cut.                                                                                                                                                                       |
+| `inline_limit` | size   | `"64KiB"`   | live    | no             | The largest step body the activity log keeps in its row. A larger body, such as a long tool output, is stored as an attachment file by content hash and the row links it. Bodies are redacted before this applies, so a secret is in neither place. From `0B` to `1GiB`.                                                                                                                                               |
 
 <!-- end of generated table -->
 
@@ -139,11 +140,11 @@ With a URL, botd connects to your server and starts nothing. It creates its tabl
 
 `durability = "full"` is `synchronous_commit = on` and `"normal"` is `synchronous_commit = off`.
 
-> **Not yet available.** The activity log and `bot backup` come later in milestone 3. Until then the server rejects `store.inline_limit` as unknown.
+The same database holds the activity log. botd records each prompt it sends, reply it receives, tool call, wait for the model, decision, memory call and refused command as a row of the `steps` table, with the time it happened, and joins them with the domain events in the `activity` view. A step that takes time has a `start` row and an `end` row, which the `spans` view pairs. Recording never makes a turn wait: steps go to a queue that one writer empties in batches, and when the database stays away so long that the queue fills (4096 steps or 64 MiB), the oldest queued steps are dropped and a `log.dropped` step says how many. A step is redacted before it is queued: the database password and the values of config keys marked secret never reach the log.
 
-| Key            | Type | Default   | Meaning                                                                                                        |
-| -------------- | ---- | --------- | -------------------------------------------------------------------------------------------------------------- |
-| `inline_limit` | size | `"64KiB"` | The largest step body kept in the activity log's row. Larger bodies are stored as attachment files and linked. |
+A step body larger than `inline_limit` is stored as a file in `$XDG_DATA_HOME/botd/attachments/`, named by its content hash, and the row links it. The limit applies to bodies written after it changes.
+
+> **Not yet available.** `bot log`, which reads the activity log, and `bot backup` come later in milestone 3.
 
 ### `[threads]`
 

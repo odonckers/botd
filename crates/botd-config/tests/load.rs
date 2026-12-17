@@ -976,3 +976,35 @@ fn the_store_database_is_managed_or_a_url_with_no_password() {
     write_config(&paths, "[store]\npostgres_bin = \"bin\"\n");
     invalid(load(&paths));
 }
+
+#[test]
+fn the_inline_limit_is_a_size_with_a_unit() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    assert_eq!(
+        load(&paths).unwrap().config.store.inline_limit.bytes(),
+        64 * 1024
+    );
+
+    for (written, bytes) in [
+        ("0B", 0),
+        ("512B", 512),
+        ("8KiB", 8 * 1024),
+        ("2MiB", 2 * 1024 * 1024),
+        ("1GiB", 1024 * 1024 * 1024),
+    ] {
+        write_config(&paths, &format!("[store]\ninline_limit = \"{written}\"\n"));
+        let store = load(&paths).unwrap().config.store;
+        assert_eq!(store.inline_limit.bytes(), bytes, "{written}");
+    }
+
+    // A bare number is ambiguous, a unit is spelled exactly, and 2GiB is past the bound.
+    for bad in ["64", "64kb", "64 KiB", "-1KiB", "1.5MiB", "2GiB", "", "KiB"] {
+        write_config(&paths, &format!("[store]\ninline_limit = \"{bad}\"\n"));
+        let diagnostics = invalid(load(&paths));
+        assert!(
+            matches!(diagnostics[0].problem, Problem::Invalid(_)),
+            "{bad}"
+        );
+    }
+}

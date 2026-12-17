@@ -177,6 +177,10 @@ table! {
         /// survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit =
         /// off`, which is faster and can lose the last moments of work on a power cut.
         durability: Durability = r#""full""#, Boot, Machine;
+        /// The largest step body the activity log keeps in its row. A larger body, such as a long
+        /// tool output, is stored as an attachment file by content hash and the row links it.
+        /// Bodies are redacted before this applies, so a secret is in neither place.
+        inline_limit: Size<0, GIB> = r#""64KiB""#, Live, Machine;
     }
 }
 
