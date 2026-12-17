@@ -26,7 +26,9 @@ server = "botmemd"                       # the default: botmemd's socket
 
 botd knows memory only through the protocols, so any server that speaks them can replace botmemd with no other change. Once it does, you can turn botmemd off with `botmemd service uninstall`.
 
-A server reached over TCP needs a token for each bot. `bot memory login <bot>` stores it in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`, readable by you only. Tokens never go in `config.toml`.
+A server reached over TCP needs a token for each bot. `bot memory login <bot>` reads it from standard input and stores it in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`, readable by you only. Tokens never go in `config.toml`.
+
+This build reaches a server over TCP only with `http://` on a loopback address. A server at an `https://` URL cannot be reached until HTTPS support is built, so bots have no memory with one configured.
 
 ## Seeing and fixing what a bot remembers
 

@@ -2,6 +2,7 @@
 //! `botmemd` memory server's entry point, which share the code here.
 
 pub mod config;
+pub mod memory;
 pub mod serve;
 pub mod service;
 pub mod session;
