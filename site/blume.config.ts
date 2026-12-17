@@ -33,16 +33,22 @@ export default defineConfig({
     fonts: { display: inter, body: inter, mono: jetbrainsMono },
   },
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
-  // Readers come to learn what botd is and start it, then to look things
-  // up. The sidebar follows that: start, guides, reference, then the project.
+  // Readers come to learn what botd is and start it, then to see how they
+  // will work with it, then to look things up. The sidebar follows that:
+  // start, workflows, guides, reference, then the project.
   navigation: {
     sidebar: [
-      { label: "Get started", items: ["/about", "/install", "/setup"] },
-      { label: "Guides", items: ["/souls", "/ask", "/keys", "/tools"] },
+      { label: "Get started", items: ["/about", "/architecture", "/install", "/setup"] },
+      {
+        label: "Workflows",
+        items: ["/workflows", "/workflows/rex", "/workflows/terminal", "/workflows/machines"],
+      },
+      { label: "Guides", items: ["/souls", "/ask", "/tools"] },
       {
         label: "Reference",
         items: [
           "/configuration",
+          "/keys",
           { label: "Wire protocol", root: "/protocol", items: ["/protocol/framing", "/protocol/frames"] },
           { label: "Memory", root: "/memory", items: ["/memory/priming", "/memory/protocol", "/memory/botmemd"] },
         ],

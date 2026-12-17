@@ -27,3 +27,4 @@ botd is a backing daemon for bots that anyone, a person or an agent, can attach 
 
 - The architecture spec in `.ael/` defines components, their boundaries and their behavior. `ael check` enforces it, and `ael contract <file>` shows what a file may do. A change to the spec needs the maintainer's approval.
 - Documentation lives in `docs/`, as Markdown that reads the same on GitHub and on the site. Each page starts with a `title` in its front matter, and pages link to each other by file, as `./install.md`. The configuration reference, `docs/configuration.md`, is generated in part from the schema; rewrite its tables with `BOTD_BLESS=1 cargo test -p botd-config --test docs`.
+- Diagrams in `docs/` are Mermaid fences, never images of a flow. The crate map in `docs/architecture.md` is drawn from `.ael/`; redraw it with `.github/scripts/ael-diagram.sh` after a spec change, and CI fails when it is stale.

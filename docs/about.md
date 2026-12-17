@@ -17,6 +17,8 @@ botd is a backing daemon for bots that anyone, a person or an agent, can attach 
 
 ## The parts
 
+[How botd fits together](./architecture.md) draws these parts and the protocols between them.
+
 - **The daemon.** `botd` runs as a user service (launchd or systemd). It owns every bot, task, thread and session.
 - **Bots.** A bot is a named, long-lived agent with a memory of its own. You chat with it in its standing thread, and you hand it tasks. Your first bot, `chief`, comes with botd, and sets up the rest with you. See [Set up botd](./setup.md).
 - **Tasks.** A task is a described chunk of work. The bot it is handed to coordinates it and starts as many threads as it needs.

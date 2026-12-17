@@ -50,6 +50,7 @@ jobs:
           ael --version
       - run: rustup toolchain install
       - run: .github/scripts/crate-edges.sh
+      - run: .github/scripts/ael-diagram.sh --check
       # A pull request is checked as it would merge: checkout gives the merge
       # commit, so the base is the base branch's tip. A push to another
       # branch this workflow runs on checks against its merge base with
