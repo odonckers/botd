@@ -2,7 +2,7 @@
 //! the terminal's sixteen named colors, so the user's terminal theme
 //! decides how each looks, light or dark.
 
-use botd_config::value::Border;
+use botd_config::value::{Border, Panes};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
@@ -11,6 +11,7 @@ use ratatui::symbols::border;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
     pub border: Border,
+    pub panes: Panes,
     /// Colors are drawn. Off when `NO_COLOR` is set: text attributes stay.
     pub color: bool,
 }
@@ -19,17 +20,20 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             border: Border::Rounded,
+            panes: Panes::Boxed,
             color: true,
         }
     }
 }
 
 impl Look {
-    /// `border` from the configuration, with color unless `NO_COLOR` is set
-    /// to anything but the empty string, as no-color.org asks.
-    pub fn from_env(border: Border) -> Self {
+    /// `border` and `panes` from the configuration, with color unless
+    /// `NO_COLOR` is set to anything but the empty string, as no-color.org
+    /// asks.
+    pub fn from_env(border: Border, panes: Panes) -> Self {
         Self {
             border,
+            panes,
             color: std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
         }
     }
@@ -110,18 +114,17 @@ pub fn tool() -> Style {
     Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD)
 }
 
-/// Selected text, and the selected row of a list.
+/// The row the keys act on in a focused list, as lazygit marks it: the
+/// accent and bold, with no background.
+pub fn chosen() -> Style {
+    Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+}
+
+/// Selected text, and the selected row of the picker.
 pub fn selection() -> Style {
     Style::new()
         .fg(Color::Magenta)
         .add_modifier(Modifier::REVERSED)
-}
-
-/// A key in the options bar.
-pub fn key_chip() -> Style {
-    Style::new()
-        .fg(ACCENT)
-        .add_modifier(Modifier::REVERSED | Modifier::BOLD)
 }
 
 /// The label of an editing mode or a key layer, as vim's status line shows

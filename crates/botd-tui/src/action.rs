@@ -26,13 +26,17 @@ pub enum Context {
     /// Motions, shared by normal mode, visual mode and operators.
     Motion,
     Side,
+    /// The menu a task opens: details, chat, threads.
+    Task,
+    /// A task's or a thread's details.
+    Details,
     Picker,
     Help,
 }
 
 impl Context {
     /// Every context, in the order the key help lists them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::Global,
         Self::Always,
         Self::Panes,
@@ -44,6 +48,8 @@ impl Context {
         Self::Operator,
         Self::ComposerVisual,
         Self::Side,
+        Self::Task,
+        Self::Details,
         Self::Picker,
         Self::Help,
     ];
@@ -61,6 +67,8 @@ impl Context {
             Self::Operator => "Composer, after d, c or y",
             Self::Motion => "Composer motions, in normal and visual mode and after an operator",
             Self::Side => "Task pane",
+            Self::Task => "Task menu",
+            Self::Details => "Details",
             Self::Picker => "Picker",
             Self::Help => "Keys",
         }
@@ -80,6 +88,8 @@ impl Context {
             Self::Operator => "operator",
             Self::Motion => "motion",
             Self::Side => "side",
+            Self::Task => "task",
+            Self::Details => "details",
             Self::Picker => "picker",
             Self::Help => "help",
         }
@@ -122,6 +132,8 @@ pub enum Operator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     OpenPicker,
+    /// Opens the command palette.
+    Palette,
     ToggleSide,
     Help,
     Quit,
@@ -186,6 +198,14 @@ pub enum Action {
     Leave,
     Choose,
     Close,
+    /// Shows a task's thread tree.
+    Unfold,
+    /// Folds a task's thread tree away.
+    Fold,
+    /// Opens the details of a task or of the thread selected.
+    Details,
+    /// Opens a task's chat.
+    Chat,
 }
 
 impl Action {
@@ -281,7 +301,8 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Panes, A::FocusUp, "focus_up", Any(&[ch('k'), code(KeyCode::Up), ctrl('k')]), Some("up"), "Focus the pane above."),
     spec(C::Panes, A::FocusRight, "focus_right", Any(&[ch('l'), code(KeyCode::Right), ctrl('l')]), Some("right"), "Focus the task pane, opening it if hidden."),
     spec(C::Panes, A::FocusNext, "focus_next", Any(&[ch('w'), code(KeyCode::Tab), ctrl('w'), ctrl('x')]), None, "Focus the next pane."),
-    spec(C::Panes, A::OpenPicker, "picker", Any(&[ch('p'), ch(' ')]), Some("sessions"), "Switch or start a session."),
+    spec(C::Panes, A::OpenPicker, "picker", Any(&[ch('p'), ch(' ')]), Some("sessions"), "Switch to a session or bot, or start a session."),
+    spec(C::Panes, A::Palette, "palette", Any(&[ch('P'), ch(':')]), Some("commands"), "Find and run any command."),
     spec(C::Panes, A::ToggleSide, "tasks", Any(&[ch('t')]), Some("tasks"), "Show or hide the task pane."),
     spec(C::Panes, A::Help, "help", Any(&[ch('?')]), Some("keys"), "Show every key."),
     spec(C::Panes, A::Quit, "quit", Any(&[ch('q')]), Some("quit"), "Quit bot. The daemon and its sessions keep running."),
@@ -372,20 +393,39 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::ComposerVisual, A::VisualLine, "visual_line", Any(&[ch('V')]), None, "Select whole lines, or leave if already selecting them."),
     spec(C::ComposerVisual, A::Cancel, "cancel", Any(&[code(ESC)]), Some("normal"), "Leave visual mode."),
 
-    spec(C::Side, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Select the next row."),
-    spec(C::Side, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Select the previous row."),
+    spec(C::Side, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Select the next decision or task."),
+    spec(C::Side, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Select the previous decision or task."),
     spec(C::Side, A::Top, "top", Twice('g'), None, "Select the first row."),
     spec(C::Side, A::Bottom, "bottom", Any(&[ch('G')]), None, "Select the last row."),
-    spec(C::Side, A::Choose, "open", Any(&[code(ENTER)]), Some("open"), "Open the selected decision's session."),
+    spec(C::Side, A::Choose, "open", Any(&[code(ENTER)]), Some("open"), "Open a decision's session, or a task's menu."),
+    spec(C::Side, A::Details, "details", Any(&[ch('d')]), Some("details"), "Show what the task is doing."),
+    spec(C::Side, A::Chat, "chat", Any(&[ch('c')]), Some("chat"), "Open the task's chat."),
+    spec(C::Side, A::Unfold, "unfold", Any(&[ch('l'), code(KeyCode::Right)]), None, "Show the task's threads."),
+    spec(C::Side, A::Fold, "fold", Any(&[ch('h'), code(KeyCode::Left)]), None, "Fold the task's threads away."),
     spec(C::Side, A::Leave, "leave", Any(&[code(ESC)]), Some("back"), "Go back to the conversation."),
+    spec(C::Task, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Select the next row."),
+    spec(C::Task, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Select the previous row."),
+    spec(C::Task, A::Top, "top", Twice('g'), None, "Select the first row."),
+    spec(C::Task, A::Bottom, "bottom", Any(&[ch('G')]), None, "Select the last row."),
+    spec(C::Task, A::Choose, "open", Any(&[code(ENTER), ch('l')]), Some("open"), "Open the details, the chat or the thread selected."),
+    spec(C::Task, A::Details, "details", Any(&[ch('d')]), Some("details"), "Show what the task is doing."),
+    spec(C::Task, A::Chat, "chat", Any(&[ch('c')]), Some("chat"), "Open the task's chat."),
+    spec(C::Task, A::Close, "close", Any(&[code(ESC), ch('q'), ch('h')]), Some("close"), "Close the menu."),
+    spec(C::Details, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down."),
+    spec(C::Details, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up."),
+    spec(C::Details, A::Top, "top", Twice('g'), None, "Go to the top."),
+    spec(C::Details, A::Bottom, "bottom", Any(&[ch('G')]), None, "Go to the end."),
+    spec(C::Details, A::Chat, "chat", Any(&[ch('c')]), Some("chat"), "Open the chat these details belong to."),
+    spec(C::Details, A::Close, "close", Any(&[code(ESC), ch('q'), ch('h')]), Some("close"), "Close the details."),
     spec(C::Picker, A::Down, "down", Any(&[code(KeyCode::Down), ctrl('n'), ctrl('j')]), None, "Select the next row."),
     spec(C::Picker, A::Up, "up", Any(&[code(KeyCode::Up), ctrl('p'), ctrl('k')]), None, "Select the previous row."),
-    spec(C::Picker, A::Choose, "choose", Any(&[code(ENTER)]), Some("open"), "Open the selected row."),
+    spec(C::Picker, A::Choose, "choose", Any(&[code(ENTER)]), Some("open"), "Open the selected row, or run the selected command."),
     spec(C::Picker, A::Close, "close", Any(&[code(ESC)]), Some("close"), "Close the picker."),
     spec(C::Help, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down."),
     spec(C::Help, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up."),
     spec(C::Help, A::Close, "close", Any(&[code(ESC), ch('q'), ch('?')]), Some("close"), "Close the key help."),
-    spec(C::Global, A::OpenPicker, "picker", Any(&[ch('p'), ch(' ')]), Some("sessions"), "Switch or start a session."),
+    spec(C::Global, A::OpenPicker, "picker", Any(&[ch('p'), ch(' ')]), Some("sessions"), "Switch to a session or bot, or start a session."),
+    spec(C::Global, A::Palette, "palette", Any(&[ch('P'), ch(':')]), None, "Find and run any command."),
     spec(C::Global, A::ToggleSide, "tasks", Any(&[ch('t')]), Some("tasks"), "Show or hide the task pane."),
     spec(C::Global, A::FocusNext, "focus_next", Any(&[code(KeyCode::Tab)]), None, "Move focus to the next pane."),
     spec(C::Global, A::Help, "help", Any(&[ch('?')]), Some("keys"), "Show every key."),

@@ -25,6 +25,9 @@ use tokio::sync::mpsc;
 use crate::model::{Command, Data, Effect, Event, Model};
 use crate::theme::Look;
 
+/// How often a working task's spinner turns.
+const SPIN: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Whether the terminal took the keyboard protocol that reports
 /// shift-enter, so it is undone on the way out.
 static ENHANCED_KEYS: AtomicBool = AtomicBool::new(false);
@@ -57,6 +60,9 @@ pub async fn run_on(
         model.screen = crate::Screen::Thread(thread);
         model.overlay = None;
     }
+    // One clock for the spinner, so other events do not hold it back.
+    let mut spin = tokio::time::interval(SPIN);
+    spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
 
@@ -65,7 +71,7 @@ pub async fn run_on(
         if followed.as_ref().map(|(id, _)| *id) != model.thread() {
             followed = model.thread().map(|id| (id, client.subscribe_thread(id)));
         }
-        {
+        let spinning = {
             let shell_view = shell.view();
             let thread_view = followed.as_ref().map(|(_, s)| s.view());
             let data = Data {
@@ -76,7 +82,8 @@ pub async fn run_on(
             terminal
                 .0
                 .draw(|frame| crate::view::render(frame, &model, &data))?;
-        }
+            crate::view::animating(&model, &data)
+        };
         let event = tokio::select! {
             event = inbox.recv() => event,
             changed = shell.changed() => changed.ok().map(|()| Event::Changed),
@@ -87,6 +94,7 @@ pub async fn run_on(
                 }
             } => changed.ok().map(|()| Event::Changed),
             changed = status.changed() => changed.ok().map(|()| Event::Changed),
+            _ = spin.tick(), if spinning => Some(Event::Tick),
             _ = hangup.recv() => None,
             _ = terminate.recv() => None,
         };
