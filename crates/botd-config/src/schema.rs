@@ -359,10 +359,11 @@ table! {
 table! {
     /// `[bots]`. Read by the server.
     Bots {
-        /// The bot that receives `bot run` when none is named. Empty means `bot run`
-        /// must name one. The name is checked against `bots/` when it is used, not when
-        /// the file loads.
-        default: NameRef = r#""""#, Live, Machine;
+        /// The bot that plain `bot`, `bot run` and `bot capture` use when none is named.
+        /// `chief` is the bot botd writes on first start. Empty means each command must
+        /// name one. The name is checked against `bots/` when it is used, not when the
+        /// file loads.
+        default: NameRef = r#""chief""#, Live, Machine;
     }
 }
 

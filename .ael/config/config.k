@@ -18,7 +18,7 @@ ael.Interface("xdg_layout") {
 
 ael.Interface("config_file") {
     title = "Configuration file"
-    statement = "`config.toml`, with one table per area: `[server]` (listeners, device defaults, keep-awake), `[store]`, `[threads]` (default model, permission mode, where new threads run, queueing, compaction), `[worktrees]`, `[git]` (fetch, branch naming, commit and pull-request text), `[providers.<instance>]`, `[hosts.<name>]` (routes to servers), `[tui]` (layout, mouse, Rex), `[tools]` (external tools), `[tasks]` (archiving), `[keys]` (key bindings by context), `[notifications]`, `[schedule]`, `[webhooks]` (listener and hooks), `[bots]` (the default bot), `[memory]` and `[botmemd]`. Bots, profiles (presets for worker threads), workflows and routines are one TOML file each in their directories. Scheduled tasks are data that users and agents create at run time, so they live in the event store; `[schedule]` only configures the scheduler. A project may carry `.botd.toml` at its root for project-scoped keys: scripts, worktree setup, and overrides of the keys in `[threads]`, `[worktrees]` and `[git]` that the schema marks project-scoped. The permission mode is never project-scoped. A key marked secret holds a file path or the name of an environment variable, never the secret itself."
+    statement = "`config.toml`, with one table per area: `[server]` (listeners, device defaults, keep-awake), `[store]`, `[threads]` (default model, permission mode, where new threads run, queueing, compaction), `[worktrees]`, `[git]` (fetch, branch naming, commit and pull-request text), `[providers.<instance>]`, `[hosts.<name>]` (routes to servers), `[tui]` (layout, mouse, Rex), `[tools]` (external tools), `[tasks]` (archiving), `[keys]` (key bindings by context), `[notifications]` (how a front end shows a notification), `[notify]` (where the server sends notifications when no front end is in use), `[schedule]`, `[webhooks]` (listener and hooks), `[bots]` (the default bot, the hop limit between bots), `[memory]` and `[botmemd]`. Bots, profiles (presets for worker threads), workflows and routines are one TOML file each in their directories. A bot file's `[access]` table declares its manager, whom it may reach, and which of its steps wait for approval. Scheduled tasks are data that users and agents create at run time, so they live in the event store; `[schedule]` only configures the scheduler. A project may carry `.botd.toml` at its root for project-scoped keys: scripts, worktree setup, and overrides of the keys in `[threads]`, `[worktrees]` and `[git]` that the schema marks project-scoped. The permission mode is never project-scoped. A key marked secret holds a file path or the name of an environment variable, never the secret itself."
     mechanism = "format"
     compatibility = "Keys are only added within a major version. A renamed or removed key keeps loading for one major version with a deprecation warning that names its replacement. Every key has a default, so an empty file is valid."
     preserves = [ref.invariant("unknown_config_is_an_error"), ref.invariant("one_schema_describes_all_config")]
@@ -54,6 +54,14 @@ ael.Invariant("project_commands_need_approval") {
     rationale = "A project file arrives with a clone or a pull. Running its commands unseen, or letting it grant its own agents full access, would let any repository execute code as the user."
     category = "security"
     scope = [ref.component("config"), ref.component("engine")]
+}
+
+ael.Invariant("untrusted_projects_load_no_agent_config") {
+    title = "Untrusted projects load no agent configuration"
+    statement = "A provider session loads a project's own agent configuration (Claude Code's project settings, their hooks and `.mcp.json` servers) only after the user trusted that project on that server. Trust is an event in the log, given by answering a decision or with `bot project trust`, and taken back the same way. Opening the first session in an untrusted project that has such configuration raises a decision in the queue; the session does not wait for it and runs without that configuration."
+    rationale = "A provider CLI run headless shows no trust prompt and runs a repository's hooks and MCP servers at once. A cloned repository must not run code as the user before the user has looked at it."
+    category = "security"
+    scope = [ref.component("config"), ref.component("engine"), ref.component("provider_claude")]
 }
 
 ael.Invariant("config_holds_no_secrets") {

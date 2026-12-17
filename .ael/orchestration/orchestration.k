@@ -64,7 +64,7 @@ ael.Invariant("handoff_is_durable_before_acknowledged") {
 
 ael.Invariant("decision_queue_is_complete") {
     title = "The decision queue is complete"
-    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command or script awaiting approval, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, a routine run that failed, a task still open after its bot went idle with no worker running and no decision open, a capture still unfiled after its bot went idle, and a memory server that cannot be reached)."
+    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command or script awaiting approval, a project whose agent configuration awaits trust, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, a routine run that failed, a task still open after its bot went idle with no worker running and no decision open, a capture still unfiled after its bot went idle, and a memory server that cannot be reached)."
     rationale = "A request that is visible only inside its thread is a thread silently stuck. The queue is only useful if an empty queue means nothing is waiting."
     category = "liveness"
     scope = [ref.component("engine"), ref.component("store")]
@@ -928,4 +928,360 @@ ael.Decision("scripts_before_tokens") {
     }
     motivated_by = [ref.requirement("scripts_save_tokens"), ref.requirement("routines_and_webhooks")]
     governs = [ref.component("engine"), ref.component("server"), ref.interface("agent_tools")]
+}
+
+# ---------------------------------------------------------------------------
+# Bots working together.
+# Bots form a tree read from their files. A bot reaches another bot only as
+# its own file allows: a message, a hand-off, an escalation to its manager,
+# or a new bot. Steps the user gates wait in the decision queue.
+# ---------------------------------------------------------------------------
+
+ael.Requirement("bots_work_together") {
+    title = "Bots work together as a team"
+    statement = "The user can arrange bots in a tree, each reporting to another bot or to the user, and let a bot message another bot, hand it a task, take a question up to the bot it reports to, open or manage sessions, and create bots, each only as far as its own file allows."
+    rationale = "The user wants to organize bots the way a company is organized, with delegation down the tree, ad hoc talk where it is allowed, and escalation up it, while staying in charge of who can reach whom."
+}
+
+ael.Requirement("access_is_declared") {
+    title = "What a bot may do is written in its file"
+    statement = "Everything a bot may do beyond its own tasks is declared in the `[access]` table of its bot file: whom it reports to, whom it may message, hand tasks to and oversee, whether it may escalate, open or manage sessions and create bots, and which steps wait for the user's approval. A bot file with no `[access]` table reaches no other bot and opens no session."
+    rationale = "The user wants every setting open and obvious where it lives. A permission that exists only in a running process or a database cannot be read, reviewed or versioned."
+}
+
+ael.Requirement("approval_gates") {
+    title = "The user chooses which steps wait for them"
+    statement = "A bot file, a profile and `[threads]` can each list steps that wait for the user's approval (`ask_before`): messaging a bot, handing off a task, starting a worker thread, opening a session, creating a bot, running a script, and sending anything off the machine. A gated step is an approval in the decision queue, and the agent that asked is told the outcome as an inbox item."
+    rationale = "The user wants rules and approval gates for bots, threads and sessions, set in config rather than asked about case by case."
+}
+
+ael.Invariant("bot_reach_is_checked") {
+    title = "A bot reaches another bot only as its file allows"
+    statement = "Every message, hand-off, escalation, session action and bot creation an agent asks for is checked against the access of the bot it acts for, as the files say when the request is committed. A refused request changes nothing but its own refusal event, and the refusal names the key that would allow it. A worker thread acts with its bot's access and never more. A bot may always answer a message it received, whatever its `talk_to` says. Nothing in a bot file limits the user, who can message any bot."
+    rationale = "A permission checked anywhere but at the moment of the request could be stale, and an agent that can ask for anything must not be the one to decide what it may have."
+    category = "security"
+    scope = [ref.component("engine"), ref.interface("agent_tools")]
+}
+
+ael.Invariant("bot_tree_has_no_loops") {
+    title = "The reporting tree has no loops"
+    statement = "Following `reports_to` from any bot reaches a bot that reports to the user. A set of bot files that would make a loop, or a `reports_to` that names no configured bot, is a config error that names the bots involved, and those bots keep their last valid access until it is fixed."
+    rationale = "Escalation climbs the tree and groups such as `team` walk down it. A loop would make both run forever."
+    category = "consistency"
+    scope = [ref.component("config"), ref.component("engine")]
+}
+
+ael.Invariant("bot_chains_are_bounded") {
+    title = "Chains between bots are bounded"
+    statement = "Every message, hand-off and escalation carries a hop count: zero when the turn that sent it was started by the user, a routine or a schedule, and one more than the item that started the turn otherwise. A step whose count would pass `bots.max_hops` is refused and raised as an attention item. A task cannot be handed to a bot that coordinates any task it was handed off from."
+    rationale = "Two bots allowed to talk could otherwise answer each other forever and spend the user's tokens with nobody watching."
+    category = "liveness"
+    scope = [ref.component("engine")]
+}
+
+ael.Invariant("created_bots_never_exceed_their_maker") {
+    title = "A bot never creates a bot with more access than its own"
+    statement = "A bot file written by `create_bot` reports to its maker or to a bot below it, names only bots and groups its maker may reach, has a permission mode no higher than its maker's, and allows no session, oversight, bot creation or step free of approval that its maker lacks. Its `create_bots` is never more than its maker's."
+    rationale = "Without this rule, one bot allowed to create bots could grant itself, through a bot it made, any power the user withheld."
+    category = "security"
+    scope = [ref.component("engine")]
+}
+
+ael.Invariant("handed_off_work_returns") {
+    title = "Handed-off work comes back"
+    statement = "A task handed off from another task records the task it came from, and the task it came from lists it. When the handed-off task finishes, its outcome becomes an inbox item for the bot that handed it off. A task cannot be reported done while a task handed off from it is open, and cancelling or failing it cancels them."
+    rationale = "Delegation the delegator never hears back from leaves work half done with nobody responsible for it."
+    category = "consistency"
+    scope = [ref.component("engine"), ref.component("domain")]
+}
+
+ael.Config(ref.component("engine"), "bot_access") {
+    title = "The `[access]` table of a bot file"
+    statement = "`reports_to` (a bot name, empty for the user), `talk_to` and `delegate_to` (lists of bot names and groups: `manager`, `reports`, `team`, `peers`, `all`), `escalate` (boolean), `oversee` (`none`, `reports` or `team`), `sessions` (`none`, `start` or `manage`), `create_bots` (`no`, `ask` or `yes`), `configure` (what the bot may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`), and `ask_before` (a list of steps: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`). Groups are resolved from the bot files at each request. Defaults: no manager, no one to talk to, `delegate_to = [\"reports\"]`, `escalate = true`, `oversee = \"none\"`, `sessions = \"none\"`, `create_bots = \"no\"`, `configure = []`, `ask_before = []`. Profiles and `[threads]` take `ask_before` too."
+    set_at = "dynamic"
+}
+
+ael.Config(ref.component("engine"), "max_hops") {
+    title = "bots.max_hops"
+    statement = "The most bot-to-bot steps that may follow one action of the user, a routine or a schedule before botd stops the chain and asks the user."
+    set_at = "dynamic"
+    default = "6"
+}
+
+ael.Operation(ref.component("engine"), "list_bots") {
+    title = "List the bots an agent may reach"
+    statement = "Answers the `list_bots` tool with the bots the caller's bot may message, hand tasks to, escalate to or oversee, each with its description and which of those it may do, and with the caller's own access."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("read")]
+    reads = [ref.component("engine").state("bot")]
+    post = ["A bot the caller may not reach in any way is not listed."]
+    preserves = [ref.invariant("bot_reach_is_checked")]
+    satisfies = [ref.requirement("bots_work_together")]
+}
+
+ael.Operation(ref.component("engine"), "message_bot") {
+    title = "Message another bot"
+    statement = "Puts a message from one bot into another bot's standing thread inbox, through the `message_bot` tool, with an optional task it is about and, for an answer, the message it answers. The message, its sender and its hop count are committed on the receiving bot's stream."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
+    writes = [ref.component("engine").state("inbox"), ref.component("engine").state("bot")]
+    pre = ["The command carries a unique command id, so a retried message is stored once."]
+    post = [
+        "The message reaches the receiver only when the sender's `talk_to` allows it, it answers a message the sender received, or the receiver is the sender's manager or a bot it oversees and the message is about a task they share."
+        "When `ask_before` gates it, the message waits as an approval in the decision queue and is delivered only once approved."
+    ]
+    errors = {
+        NotAllowed = "The sender's access does not reach the receiver. The reply names the key that would allow it."
+        NoSuchBot = "The named bot is not configured."
+        TooManyHops = "The chain passed `bots.max_hops`. An attention item is raised."
+    }
+    preserves = [ref.invariant("bot_reach_is_checked"), ref.invariant("bot_chains_are_bounded"), ref.invariant("commands_are_idempotent")]
+    satisfies = [ref.requirement("bots_work_together"), ref.requirement("approval_gates")]
+}
+
+ael.Operation(ref.component("engine"), "hand_off_task") {
+    title = "Hand a task to another bot"
+    statement = "Creates a task on another bot's stream, through the `hand_off_task` tool, with its own title and brief, recording the task it was handed off from. The receiving bot coordinates it like any task. Its outcome returns to the bot that handed it off."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
+    writes = [ref.component("engine").state("task"), ref.component("engine").state("bot"), ref.component("engine").state("inbox")]
+    pre = ["The caller serves the task it hands off from. The command carries a unique command id."]
+    post = [
+        "The new task starts queued in the receiver's inbox, and the task it came from lists it, in one commit."
+        "When `ask_before` gates it, nothing is created until the user approves."
+    ]
+    errors = {
+        NotAllowed = "The caller's `delegate_to` does not include the receiver."
+        NoSuchBot = "The named bot is not configured."
+        NoSuchTask = "The task to hand off from is not one the caller serves."
+        WouldLoop = "The receiver already coordinates a task this one was handed off from."
+        TooManyHops = "The chain passed `bots.max_hops`. An attention item is raised."
+    }
+    preserves = [ref.invariant("bot_reach_is_checked"), ref.invariant("bot_chains_are_bounded"), ref.invariant("handed_off_work_returns"), ref.invariant("work_is_traceable_to_a_task")]
+    satisfies = [ref.requirement("bots_work_together"), ref.requirement("approval_gates")]
+}
+
+ael.Operation(ref.component("engine"), "escalate") {
+    title = "Escalate to the bot above"
+    statement = "Takes a question, a blocker or a result up the tree, through the `escalate` tool, as an inbox item for the bot the caller's bot reports to, tied to a task. The manager answers with `message_bot`, escalates further, or raises a decision. A bot that reports to the user escalates as a decision in the user's queue."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
+    writes = [ref.component("engine").state("inbox"), ref.component("engine").state("bot")]
+    post = ["The escalation names the task, the bot it came from and its hop count."]
+    errors = {
+        NotAllowed = "The caller's bot has `escalate = false`."
+        TooManyHops = "The chain passed `bots.max_hops`. An attention item is raised."
+    }
+    preserves = [ref.invariant("bot_reach_is_checked"), ref.invariant("bot_chains_are_bounded"), ref.invariant("decision_queue_is_complete")]
+    satisfies = [ref.requirement("bots_work_together")]
+}
+
+ael.Operation(ref.component("engine"), "create_bot") {
+    title = "Create a bot"
+    statement = "Writes a new bot file under `$XDG_CONFIG_HOME/botd/bots/`, through the `create_bot` tool, from the name, description, instructions, model and access a bot proposes. With `create_bots = \"ask\"`, or `create_bot` in `ask_before`, the whole file waits in the decision queue and is written only once approved. Writing the file is a pending effect, and the new bot loads like any bot file."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
+    writes = [ref.component("engine").state("bot"), ref.component("engine").state("decision")]
+    effects = ["io"]
+    post = [
+        "The file is written only under the XDG config directory, never over an existing bot file, and records in a comment which bot made it and when."
+        "A bot cannot edit or remove a bot file. The user does that."
+    ]
+    errors = {
+        NotAllowed = "The caller's `create_bots` is `no`, or the proposed access is more than the caller's own."
+        NameTaken = "A bot with that name exists."
+    }
+    preserves = [ref.invariant("created_bots_never_exceed_their_maker"), ref.invariant("bot_tree_has_no_loops"), ref.invariant("decision_queue_is_complete")]
+    satisfies = [ref.requirement("bots_work_together"), ref.requirement("access_is_declared")]
+}
+
+ael.Operation(ref.component("engine"), "manage_sessions") {
+    title = "Open, watch and steer sessions and threads"
+    statement = "Lets a bot open a plain session on a project for the user (`start_session`), and read, message, interrupt or stop a session or a thread it did not start (`read_thread`, `message_thread`, `stop_thread`), as its `sessions` and `oversee` keys allow. A session a bot opened shows which bot opened it and why, in the picker and the session's first message."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit"), ref.component("engine").operation("dispatch"), ref.component("engine").operation("raise_decision")]
+    writes = [ref.component("engine").state("inbox")]
+    post = [
+        "`sessions = \"start\"` allows opening sessions. `\"manage\"` also allows reading, messaging and stopping any plain session. `oversee` allows the same for the threads of the tasks of the bots it covers."
+        "A session a bot opens runs with a permission mode no higher than the bot's own."
+    ]
+    errors = {
+        NotAllowed = "The caller's `sessions` or `oversee` does not cover the session or thread."
+    }
+    preserves = [ref.invariant("bot_reach_is_checked")]
+    satisfies = [ref.requirement("bots_work_together")]
+}
+
+ael.Decision("access_lives_in_bot_files") {
+    title = "Bot access lives in each bot's file, closed by default"
+    statement = "Each bot's file declares its own manager and what it may reach. The tree and the groups are derived from all the files. The daemon checks every request against them when it is committed, and the user is above every bot."
+    rationale = "The user wants each bot's powers explicit in its config. Putting them in the bot's own file keeps one file per bot, as everything else in botd is, and makes a bot's reach readable in one place."
+    rejected_alternatives = {
+        one_org_chart_file = "A second file that must agree with every bot file, and a bot's powers would be split across two places."
+        receiver_side_allow_lists = "Two lists to change for every link, and a bot's own file would not say what it can do."
+        open_by_default = "Adding one bot would let it reach every other, which the user must then think to forbid."
+        access_granted_by_agents_at_run_time = "A permission held only in the log cannot be read in config, and an agent could talk another into granting more."
+    }
+    motivated_by = [ref.requirement("bots_work_together"), ref.requirement("access_is_declared")]
+    governs = [ref.component("engine"), ref.component("config"), ref.interface("agent_tools")]
+}
+
+# ---------------------------------------------------------------------------
+# Notifications.
+# The daemon, not a front end, decides who to tell. It prefers the front
+# end the user is using now, then the notifiers in [notify].
+# ---------------------------------------------------------------------------
+
+ael.Requirement("asks_find_the_user") {
+    title = "What waits on the user reaches them"
+    statement = "When something enters the decision queue, or another event the user asked to hear about happens, botd tells the user through a front end they are using now. When none is in use, or none is attached, it uses the notifiers configured in `[notify]`: the operating system's notifications, a script, or a webhook. Any front end can register over the wire protocol to receive notifications and offer answers."
+    rationale = "The user sets approval gates so that they are asked, and an ask that only shows in a TUI nobody is looking at waits forever."
+}
+
+ael.Invariant("notifications_never_answer") {
+    title = "A notifier can never answer"
+    statement = "A notification carries the question, its choices and the decision's id, never a token. Only a paired device or an operator on the local socket can answer, through the wire protocol, whatever notifier delivered the ask. Every notification sent, and every notifier that failed, is written to botd's log files."
+    rationale = "Notifiers include scripts and webhooks the user wires to other services. If a notification could answer, so could anyone who can read it."
+    category = "security"
+    scope = [ref.component("server"), ref.interface("wire_protocol")]
+}
+
+ael.Operation(ref.component("server"), "report_presence") {
+    title = "A front end reports whether it is in use"
+    statement = "A connection tells the server, through a wire request, whether its front end is in use (focused and used in the last `notify.idle_after`), in the background (open but not focused), or idle, and which bot, session or thread it shows. The TUI reports from terminal focus events and key and mouse input, and from Rex's tab state under Rex. A connection can also register as a notifier, naming the events it takes."
+    interface = ref.interface("wire_protocol")
+    post = ["Presence is held in memory per connection and dropped when the connection closes. It is never stored."]
+    satisfies = [ref.requirement("asks_find_the_user")]
+}
+
+ael.Operation(ref.component("server"), "notify") {
+    title = "Notify the user"
+    statement = "For each event the user asked to hear about, sends it to every connection in use, or, when none is, to every connection registered as a notifier. When neither exists, it runs the `[notify]` notifiers in order, each for the events it lists, until one succeeds: `system` (the freedesktop notification service on Linux, Notification Center on macOS), `command` (a script that receives the notification as JSON on standard input), or `webhook` (an HTTPS POST of the same JSON). A front end showing the thread the event came from is not notified about it."
+    effects = ["io"]
+    post = [
+        "Nothing leaves the machine unless the user configured a `command` or `webhook` notifier."
+        "A notification that no notifier delivered is still in the decision queue, and the failure is shown on the next front end that attaches."
+    ]
+    preserves = [ref.invariant("notifications_never_answer"), ref.invariant("decision_queue_is_complete")]
+    satisfies = [ref.requirement("asks_find_the_user")]
+}
+
+ael.Config(ref.component("server"), "notify") {
+    title = "The `[notify]` table"
+    statement = "`events` (which events to notify about, as in `[notifications]`), `idle_after` (how long without input before a focused front end counts as idle, default `5m`), and `notifiers`, an ordered list of tables, each with `kind` (`system`, `command` or `webhook`), `events`, and for `command` its `command` array, for `webhook` its `url` and `secret` (a key marked secret). The default is one `system` notifier. The client's `[notifications]` keys keep deciding how a front end in use shows what it is sent: bell, desktop notification and whether to skip the thread on screen."
+    set_at = "dynamic"
+}
+
+ael.Decision("the_daemon_routes_notifications") {
+    title = "The daemon routes notifications"
+    statement = "The server decides where each notification goes, from what front ends report about their own use and from `[notify]`. Front ends that want notifications register for them through the wire protocol, so a phone app, a menu bar app or another daemon's front end can take them."
+    rationale = "The user wants to be asked when no front end is open, and wants other front ends to be able to take over notifications through an open protocol."
+    rejected_alternatives = {
+        each_client_notifies_on_its_own = "Nothing is told when no client runs, and two clients both ring for the same ask."
+        a_bundled_notification_daemon = "Another process to run and show, for what the operating system and a short script already do."
+        notifications_that_answer_by_link = "A link that answers is a credential in a message the user does not control."
+    }
+    motivated_by = [ref.requirement("asks_find_the_user"), ref.requirement("approval_gates")]
+    governs = [ref.component("server"), ref.interface("wire_protocol")]
+}
+
+# ---------------------------------------------------------------------------
+# Agents use `bot`.
+# Everything a person can do with `bot`, a bot can do as far as its access
+# allows, so one bot can set up the others.
+# ---------------------------------------------------------------------------
+
+ael.Requirement("agents_use_bot") {
+    title = "Bots can do what `bot` does"
+    statement = "A bot's agent runs the same `bot` command as the user, and botd answers each request as that bot, within its access. Every bot and session starts with a built-in botd skill that says what botd is, which bot it is, what its access allows, and that `bot log` holds its history, and that points to `bot help --agent` for the full command reference."
+    rationale = "The user wants to talk to one bot and have it configure the rest of the system, and wants every bot to know it can search its own record."
+}
+
+ael.Invariant("access_changes_need_the_user") {
+    title = "Only the user widens access"
+    statement = "A change an agent asks for to any bot's `[access]` table, to any `ask_before` list, or to a permission mode waits in the decision queue for the user's answer, whatever the asking bot's file says, and is refused if it would give any bot more access than the asking bot has. A config change from an agent is checked against the schema before it is written, and every change and refusal is recorded with its diff."
+    rationale = "A bot allowed to configure others could otherwise grant itself, or a bot it controls, any power the user withheld."
+    category = "security"
+    scope = [ref.component("engine"), ref.component("server"), ref.component("config")]
+}
+
+ael.Operation(ref.component("engine"), "configure") {
+    title = "Change config for a caller"
+    statement = "Applies a `bot config`, `bot bots`, `bot routines` or `bot script` change from the user or an agent: checks it against the caller's `configure` access and the config schema, writes the same TOML file the user edits, and records a `config.changed` step with the diff. A change that touches access waits for the user first."
+    effects = ["io"]
+    errors = {
+        NotAllowed = "The caller's `configure` does not reach the target. The reply names the key that would allow it."
+        Invalid = "The change does not fit the schema. Nothing is written, and the reply names the key and the reason."
+    }
+    preserves = [ref.invariant("access_changes_need_the_user"), ref.invariant("created_bots_never_exceed_their_maker")]
+    satisfies = [ref.requirement("agents_use_bot")]
+}
+
+ael.Operation(ref.component("cli"), "log") {
+    title = "bot log"
+    statement = "Prints the activity log the caller may read, oldest of the selection first: filtered by `--bot`, `--session`, `--thread`, `--task` (with its subtasks), `--kind` (with `*` patterns), `--since` and `--until` (a duration or a date), and `--grep` (full text); `--spans` for one row per span with its duration, `--open` for spans still running, `-f` to follow new rows through a subscription, `show <id>` for one row in full, and `--json` for scripts. `bot log sql <statement>` runs read-only SQL. `bot log prune --before <date>` deletes steps, never domain events, and only an operator can run it."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = ["Run by an agent, it shows only rows of its own bot and the bots it oversees, or of its own session."]
+    preserves = [ref.invariant("clients_see_only_the_wire"), ref.invariant("activity_reads_are_scoped")]
+    satisfies = [ref.requirement("everything_is_on_the_record"), ref.requirement("agents_use_bot")]
+}
+
+ael.Decision("agents_use_the_same_bot") {
+    title = "Agents use the same `bot` as people"
+    statement = "Agents reach the whole of botd through the `bot` command on the local socket, identified by their provider process, instead of through a second set of agent tools that mirrors it. The agent tool endpoint keeps the tools that only make sense inside a turn. The built-in skill points to `bot help --agent`, which is generated from the CLI's own definitions."
+    rationale = "One surface means nothing a person can do is missing for a bot, and nothing is built twice or drifts. Claude Code and Codex both have a shell."
+    rejected_alternatives = {
+        mirrored_agent_tools = "Every `bot` command would need a matching tool, and the two would drift. A generated mirror can come later for a provider with no shell."
+        hand_written_skill_reference = "A skill that lists every command goes stale the first time a command changes."
+    }
+    motivated_by = [ref.requirement("agents_use_bot")]
+    governs = [ref.component("server"), ref.component("cli")]
+}
+
+# ---------------------------------------------------------------------------
+# chief, the first bot.
+# A new install has one bot to talk to, and the rest of botd is set up by
+# talking to it.
+# ---------------------------------------------------------------------------
+
+ael.Requirement("a_bot_from_the_start") {
+    title = "A bot to talk to from the first start"
+    statement = "On a machine where Claude Code or Codex is installed and signed in, the first start of botd leaves the user one bot, `chief`, that is the default for plain `bot`, `bot attach`, `bot run` and `bot capture`. Nothing else is required. More bots, routines, scripts, memory and settings can be set up by asking chief, by having any agent or shell run `bot`, or by editing the TOML files."
+    rationale = "The user wants a bot to work with on the first run, with no file to write first, and wants setting botd up to be a conversation."
+}
+
+ael.Invariant("chief_is_written_once") {
+    title = "chief's file is written once"
+    statement = "botd writes `bots/chief.toml` only at a start that finds no `bots/` directory, and creates the directory in the same step. It never rewrites, restores or recreates the file, so an edit, rename or deletion by the user stands."
+    rationale = "A default that comes back after the user removed it, or overwrites what they changed, is hidden work the user did not ask for."
+    category = "consistency"
+    scope = [ref.component("server"), ref.component("config")]
+}
+
+ael.Operation(ref.component("config"), "write_chief") {
+    title = "Write chief's file"
+    statement = "At server start, before bot files are loaded, writes `bots/chief.toml` when the `bots/` directory does not exist. The file is the one shown in the configuration docs: a description, standing instructions that make chief the place to ask for work and for setup, and its `[access]` table."
+    interface = ref.interface("config_file")
+    effects = ["io"]
+    post = [
+        "With a `bots/` directory present, nothing is written, whatever it holds."
+        "The file is created atomically, so a crash leaves no file or the whole file, and the next start writes it only if the directory is still absent."
+    ]
+    preserves = [ref.invariant("chief_is_written_once")]
+    satisfies = [ref.requirement("a_bot_from_the_start")]
+}
+
+ael.Decision("chief_is_a_plain_bot_file") {
+    title = "chief is an ordinary bot file"
+    statement = "chief is the bot file botd writes on first start, and `[bots] default` is `chief` unless the user sets it. The file names no model, so chief runs on the first enabled provider instance. Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot, oversee the bots below it and manage sessions. No code checks a bot's name: chief has only the access its file gives it, `access_changes_need_the_user` holds for it like any other bot, and the user may edit, rename or delete it."
+    rationale = "A real file keeps the promise that everything is out in the open, gives the user a working example of a bot file, and lets setup run through the same checked `bot` surface as everything else."
+    rejected_alternatives = {
+        built_in_bot = "A bot defined in code could not be read or edited where the other bots are, and its access would be a rule outside the files."
+        no_default_bot = "The user would have to write a bot file before botd did anything a bot does."
+        named_coordinator = "Every bot is the coordinator of the tasks handed to it, so a bot named coordinator makes the word ambiguous in the docs, the TUI and bots' own instructions."
+        setup_wizard = "A fixed list of questions in the CLI repeats what chief can do in conversation, and goes stale as settings grow."
+    }
+    motivated_by = [ref.requirement("a_bot_from_the_start"), ref.requirement("agents_use_bot")]
+    governs = [ref.component("server"), ref.component("config")]
 }

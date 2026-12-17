@@ -230,10 +230,13 @@ ael.Component("config") {
 
 ael.Component("store") {
     title = "Event store"
-    statement = "Durable append-only event log with read-model tables and attachment files, in one SQLite database under the XDG data directory."
+    statement = "Durable append-only event log with read-model tables, the activity log of finer steps, and attachment files, in one PostgreSQL database: a cluster botd manages under the XDG data directory by default, or the user's own server."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
-    uses = [ael.Use(ref.component("domain")) { purpose = "Persists domain events and applies domain reducers to read-model rows." }]
+    uses = [
+        ael.Use(ref.component("domain")) { purpose = "Persists domain events and applies domain reducers to read-model rows." }
+        ael.Use(ref.component("postgres")) { purpose = "Every table, view, role and policy, over the owner-only Unix socket of the managed cluster or the address in `store.database`." }
+    ]
     implements = [ref.interface("event_log_format")]
     satisfies = [ref.requirement("durable_threads")]
     forbids = [
@@ -519,6 +522,13 @@ ael.Component("claude_cli") {
 ael.Component("codex_cli") {
     title = "Codex CLI"
     statement = "OpenAI's Codex executable and its app-server mode, installed and signed in by the user."
+    external = True
+    runtime = "subprocess_cli"
+}
+
+ael.Component("postgres") {
+    title = "PostgreSQL"
+    statement = "PostgreSQL 16 or newer, installed by the user or by the Homebrew formula. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory, shown in `botd status` and `processes.toml`, started before the engine and stopped after it. With `store.database` set to a URL, the user runs the server."
     external = True
     runtime = "subprocess_cli"
 }

@@ -7,7 +7,7 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 ## The shape
 
 - **The daemon.** `botd` runs in the background as a user service (launchd or systemd). It owns every bot, task, thread and session, and keeps working when no front end is attached.
-- **Bots.** A bot is a named, long-lived agent with a memory of its own. You chat with it in its standing thread. You hand it tasks.
+- **Bots.** A bot is a named, long-lived agent with a memory of its own. You chat with it in its standing thread. You hand it tasks. Everyone starts with one, `chief`.
 - **Tasks.** A task is a described chunk of work. The bot it is handed to is its coordinator, and starts as many threads as the task needs. Every thread a bot works in belongs to a task.
 - **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at [Mordant](https://github.com/TextorHQ/mordant) or any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](https://github.com/TextorHQ/mordant/blob/main/docs/priming.md). After each turn, it records what happened.
 - **Sessions.** A plain session is one agent on one project, with no bot or task. It is for ordinary work.
@@ -18,7 +18,17 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 ## Two promises
 
 - **Any work, not only code.** Code is the first use, but a bot takes any project: a folder of notes, a trip, a household budget, a book. A project is a directory, and Git is used when the directory has it. Nothing in a task, its artifacts or the archive assumes code, so features that need Git (checkpoints, diffs, worktrees) are offered only where Git is present.
-- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, profiles and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every task, decision and turn is in the event log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
+- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, profiles and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
+
+## chief, from the first start
+
+You need one thing before botd is useful: Claude Code or Codex, installed and signed in. Everything else is set up by talking to a bot.
+
+- **One bot to start.** The first time botd starts, it writes one bot file, `bots/chief.toml`, and `[bots] default` names it. Plain `bot`, `bot run` and `bot capture` go to chief until you name another bot.
+- **An ordinary file.** chief is a bot file like any you would write, shown in full in the configuration docs. botd writes it only when there is no `bots/` directory, and never again, so your edits, a new name or a deletion stand. No code checks for the name.
+- **It sets botd up with you.** Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot and manage sessions. It does all of it with `bot` and the built-in botd skill, like any bot. Ask it for a writer bot, a morning routine or Mordant as your memory server, and it writes the files and shows you.
+- **It cannot widen access.** chief can never give a bot more access than it has, and any change to `[access]`, `ask_before` or a permission mode waits for your yes in the decision queue.
+- **Two other ways.** Claude Code, Codex or any agent with a shell can run `bot` from outside botd, starting from `bot help --agent`. It acts as you, and its changes are in `bot log`. And every setting is a TOML file you can edit by hand. See [Set up botd](./docs/setup.md).
 
 ## How you work with it
 
@@ -27,7 +37,7 @@ botd lives in the terminal next to the tools you already use, and leaves your te
 - **A tab per bot.** `bot attach <bot>` opens the TUI on one bot and stays there. What a tab shows depends on the command that opened it, not on the directory you ran it in or on what another tab last looked at. Under Rex, the tab takes the bot's name and registers `bot attach <bot>` as its resume command, so your tabs come back after a restart.
 - **Talk to the bot, it runs the work.** Type in the bot's tab and the bot files it as a task, starts threads, and asks you for decisions. The picker in that tab lists the bot's tasks and threads. Pick a thread to read it there, or open it in a new tab with `bot attach --thread <id>`.
 - **Your tools on the right.** Diffs, Git and Markdown open in the tools you configured, such as ydiff, lazygit and leaf. Under Rex they open in a split on the right of the tab, in the directory of the thread on screen. Elsewhere `bot` hands the screen to the tool and takes it back when the tool exits. botd draws no diff viewer of its own. See [Tools that work well with botd](./docs/tools.md).
-- **Capture from anywhere.** `bot capture "<thought>"` sends a thought to a bot, by default the coordinator, and returns at once. The bot adds it to the task it belongs to, or makes a new task. A Rex action in `init.lua` puts the same thing behind one key: a text prompt, then `bot capture`.
+- **Capture from anywhere.** `bot capture "<thought>"` sends a thought to a bot, by default chief, and returns at once. The bot adds it to the task it belongs to, or makes a new task. A Rex action in `init.lua` puts the same thing behind one key: a text prompt, then `bot capture`.
 
 ## Tasks
 
@@ -51,6 +61,27 @@ Memory comes first, because a bot is only worth handing work to if it remembers.
 - **Simple, stated retrieval.** botmemd fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting. Mordant goes further, and botmemd does not try to match it.
 - **One person.** botmemd serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it, such as Mordant.
 
+## The activity log
+
+botd records everything it does, as it does it, in a PostgreSQL database you can query. You can see exactly what a bot did and when, and so can the bot.
+
+- **Every step, with a time.** Each prompt sent, reply received, tool call, wait for the model, decision, message, memory call, script run, routine run, webhook and setting change is a row with a timestamp. Steps that take time, such as a tool call or a wait for a reply, have a start row and an end row, so `bot log` shows how long each took. Text is recorded when a message settles, not token by token.
+- **Keyed to the bot.** Every row names the bot it belongs to, and the session, thread, task and turn when there is one. A bot reads only its own rows, and the rows of the bots it oversees. PostgreSQL enforces this with a database role per bot and row-level security, so a mistake in a query cannot show a bot another bot's history.
+- **One database for everything.** The event store moves from SQLite to the same PostgreSQL database. Domain events, read models and the finer steps that are not events, such as a tool call's output or the time spent waiting, live side by side, so one query can join a task to every tool call made for it.
+- **A database you can see.** By default botd runs its own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only, as a process `botd status` shows. botd starts it before anything else and stops it last. You need PostgreSQL installed, and the Homebrew formula brings it. `[store] database` can name your own server instead. While the database is unreachable, botd accepts no new work and says why in `botd status` and in every front end.
+- **Kept until you say.** Nothing is pruned by default. Large bodies, such as a long tool output, are stored as attachment files and linked from the row. Secrets, tokens and keys marked secret are never written. `bot log prune --before <date>` deletes old steps, and only you can run it. Domain events are kept, as they always have been.
+- **`bot log` to find things.** Filter by bot, task, thread, session, kind and time, search the text, follow new rows as they arrive, open one row in full, or print JSON. `bot log sql` runs a read-only query for anything the filters miss.
+- **Bots query it too.** A bot's agent runs the same `bot log` from its shell, and botd answers it as that bot, with that bot's rows only. A bot can check what it actually ran last week instead of trusting its memory. Memory stays the bot's curated notes, and the log is the full record behind them.
+
+## Bots can do what `bot` does
+
+Everything you can do with `bot`, a bot can do too, as far as its access allows. You can talk to one bot and have it set up the others.
+
+- **One surface.** `bot` is a thin client of the wire protocol. When a bot's agent runs it, the daemon knows from the socket which thread is calling, and checks each request against that bot's `[access]` table instead of refusing it.
+- **Built-in know-how.** Every bot and session starts with a short botd skill: what botd is, which bot it is, and that `bot log` and the rest of `bot` are there for it. The skill points to `bot help --agent`, a full command reference generated from the CLI itself, so it never goes stale. botd hands the skill to each agent in the way its provider supports, and never writes it into your project.
+- **Changing settings.** A bot allowed to with `configure` in its `[access]` table can create and edit bots, routines, scripts and settings through `bot`. botd checks each change against the config schema, writes the same TOML files you edit, and logs the change with its diff.
+- **You stay in charge of access.** A bot can never give any bot, itself included, more access than it has. A change to any `[access]` table or `ask_before` list always waits for your yes in the decision queue, whatever the bot's file says.
+
 ## Routines, webhooks and scripts
 
 Tokens are for thinking. Work that is the same every time should run as a script, and wake a model only when there is something to think about.
@@ -61,13 +92,36 @@ Tokens are for thinking. Work that is the same every time should run as a script
 - **Webhooks.** botd can listen for webhooks from GitHub, GitLab or anything else that posts JSON, each at its own path with its own secret. It is off until you turn it on, and each hook names the routine it starts. A webhook that only feeds a script never wakes a model.
 - **Every run is recorded.** Each routine run and script call is an event with its output and exit status, attached to a task when it serves one. `bot routines` lists them with their last runs.
 
+## Bots working together
+
+You can arrange bots the way a team is arranged: a coordinator at the top, bots that report to it, and bots that report to them. Each bot's file says exactly whom it may reach and what it may do, and nothing is allowed that the file does not say.
+
+- **A tree, written in the bot files.** `reports_to` in a bot's `[access]` table names the bot above it. A bot with no `reports_to` reports to you. The tree is read from the files, so there is no separate org chart to keep in step, and a loop is a config error that names the bots in it.
+- **Four ways to reach another bot.** A bot can send a message to another bot's standing thread (`message_bot`), hand it a task (`hand_off_task`), take a question or a blocker up to the bot it reports to (`escalate`), and, if allowed, write a new bot (`create_bot`). Each one names which keys allow it: `talk_to`, `delegate_to`, `escalate` and `create_bots`. A bot may always answer a message it received.
+- **Groups instead of long lists.** Those lists take bot names or groups: `manager`, `reports` (the bots directly below), `team` (every bot below), `peers` (bots with the same manager) and `all`. Groups are worked out from the files each time, so adding a bot under a manager puts it in that manager's `reports` at once.
+- **Closed by default.** With no `[access]` table a bot reaches no other bot, starts worker threads for its own tasks as it does today, and opens no sessions. A bot that hands off work gets the outcome back in its inbox, and its own task waits for it.
+- **Sessions and threads.** `sessions` says whether a bot may open plain sessions on your projects (`start`), and also message and stop sessions it did not open (`manage`). `oversee` lets a manager read and steer the tasks and threads of the bots below it.
+- **New bots never outrank their maker.** A bot allowed to create bots writes an ordinary file in `bots/`, which you can read and edit. The new bot reports to its maker or below, and can reach nothing and do nothing its maker cannot. `create_bots = "ask"` shows you the whole file in the decision queue before it is written.
+- **No runaway chains.** Each message, hand-off and escalation carries a count of how many bot-to-bot steps led to it since you or a routine last acted. A step past `[bots] max_hops` is refused and shown to you. A task cannot be handed back to a bot that already holds a task it came from.
+- **All of it is in the log.** Every message, hand-off, escalation, new bot and refusal is an event, shown in both bots' tasks and in `bot log`. You can read any conversation between bots, and you can message any bot whatever its file says.
+
+## Approval gates, and asks that find you
+
+Some steps should wait for you. botd lets you say which, and then gets the question to wherever you are.
+
+- **Gates in the files.** `ask_before` lists the steps that wait for your yes: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script` and `send` (anything that leaves the machine through a script or a tool). It goes in a bot file's `[access]` table, in a profile, or in `[threads]` for plain sessions. A gated step is an approval in the decision queue, and the agent keeps working on other things until you answer.
+- **The daemon decides who to tell.** Notifications move from the TUI into the daemon, so they work when no front end is open. When something waits on you, botd tells the front ends you are using now. A front end reports whether it is in use: focused and touched in the last few minutes, open in a background tab, or idle. The TUI learns focus from the terminal's focus events, and Rex reports the tab.
+- **Fallbacks when you are away.** If no front end is in use, botd uses the notifiers you list under `[notify]`, in order: the operating system's own notifications (the freedesktop notification service on Linux, Notification Center on macOS), [ntfy](https://ntfy.sh) or any other service you reach through a script, or a webhook. Each notifier says which events it takes, and none sends anything off the machine until you add it.
+- **Any front end can take over.** A front end can register as a notifier over the wire protocol, for example a phone app or a menu bar app, and botd sends it the same asks the TUI gets, with a way to answer. Notification is part of the open protocol, so another daemon or front end can do the same.
+- **Answering is never automatic.** A notification can offer the answers, but only a person on a paired device or the local socket can give one. A notifier script sees the question, never a token that can answer it.
+
 ## Milestones
 
 Each milestone has a tracking issue. Each one ends with something you can run.
 
 ### Done: the foundation
 
-Domain types and reducers, configuration, the SQLite event store, the provider interface and the engine, proven against a scripted fake provider. These are PRs 1 to 3.
+Domain types and reducers, configuration, the event store (in SQLite until milestone 3 moves it to PostgreSQL), the provider interface and the engine, proven against a scripted fake provider. These are PRs 1 to 3.
 
 ### 1. A first build you can try
 
@@ -92,13 +146,20 @@ botmemd runs beside botd, and any front end can see what a bot remembers.
 
 ### 3. Bots and tasks
 
-You can configure a bot, chat with it, and hand it work from the command line. The bot files the work as tasks, starts threads for them, and asks you for decisions.
+You start with chief, set up more bots by talking to it, and hand them work from the command line. The bot files the work as tasks, starts threads for them, and asks you for decisions.
 
+- The event store in PostgreSQL: the same events, read models, receipts and pending effects in one Postgres transaction per command, the managed database process, `[store] database`, a one-time import of an existing `botd.db`, and `bot backup`.
 - Bot files, the bot's stream and its standing thread, with a priming before and a record after each of its turns.
 - The task record: brief, subtasks, journal, outcome, and its wire messages.
+- The activity log: the PostgreSQL schema with a role and row-level security per bot, and recording prompts, replies, tool calls and waits.
+- `bot log` with filters, search, follow, JSON and read-only SQL, answered as the calling bot when an agent runs it.
+- Agents using `bot`: requests checked against `[access]`, the `configure` key, the built-in botd skill, and `bot help --agent`.
+- chief: the bot file botd writes on first start, `[bots] default = "chief"`, and plain `bot` opening it.
 - `bot run`, `bot capture`, and the inbox that holds captures until the bot files them.
 - The agent tool endpoint: start a thread, message a thread, raise a decision, create a subtask, report a task, file a capture.
 - The decision queue in the TUI and on the command line.
+- Bot access in bot files: `reports_to`, `talk_to`, `delegate_to`, `escalate`, `sessions`, `oversee`, `create_bots`, and the `message_bot`, `hand_off_task`, `escalate` and `create_bot` tools, with `max_hops`.
+- Approval gates with `ask_before`, in bot files, profiles and `[threads]`.
 
 ### 4. Living in the terminal
 
@@ -110,6 +171,7 @@ You keep a tab per bot, and your own tools open beside it.
 - A Rex `init.lua` action for `bot capture`, shipped in the docs.
 - The suggested tools page on the docs site.
 - `botd status`, `bot paths` and `bot log`, so you can see what the daemon runs, where its files are, and what it did.
+- Notifications from the daemon: front ends report whether they are in use, the TUI from terminal focus events and Rex from the tab, and `[notify]` falls back to the system's notifications, ntfy or a webhook. Front ends can register as notifiers over the wire protocol.
 
 ### 5. Artifacts and the archive
 

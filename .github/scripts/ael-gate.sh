@@ -16,7 +16,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 base="${1:-}"
 args=()
 if [ -n "$base" ]; then
-  args=(--yes --base "$base")
+  args=(--allow-spec-edit --base "$base")
 fi
 
 report="$(mktemp)"

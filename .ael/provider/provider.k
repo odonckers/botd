@@ -39,6 +39,15 @@ ael.Invariant("child_processes_are_owned") {
     scope = [ref.component("provider_api")]
 }
 
+ael.Constraint("provider_account_terms") {
+    title = "Provider accounts keep their terms"
+    statement = "botd drives a provider account only through that provider's unmodified CLI, signed in by the one person who runs the server."
+    description = "A plan login (Claude Free, Pro, Max or Ultra, or a ChatGPT plan for Codex) serves only the person who signed in. A paired device is that person's own device, never another person's. Other people attach to their own server or to an instance configured with their own API key. Sign-in happens only through the CLI's own flow, which the user runs; botd never offers a sign-in, and never asks for, reads, copies, stores, logs or forwards an account's session or OAuth token. The configuration reference describes API keys and cloud credentials for an instance, not plan tokens. The adapter runs the CLI as its vendor ships it and keeps the CLI's own system prompt and client identity."
+    rationale = "Anthropic's terms let a person drive their own signed-in, unmodified Claude Code from scripts, but bar routing plan credentials on behalf of other users, handling plan tokens, and sharing a login. Advertised plan limits assume ordinary, individual use. Breaking these terms can get the user's account suspended without notice."
+    category = "policy"
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("server"), ref.component("config")]
+}
+
 ael.State(ref.component("provider_api"), "session") {
     title = "Provider session lifecycle"
     statement = "The lifecycle of one native process or connection, as reported on the session record. The starting sub-phase shown to users is set only from protocol signals, never from timers."
@@ -147,6 +156,7 @@ ael.Operation(ref.component("provider_api"), "drive_session") {
         "A terminal event says whether the native thread is reusable or broken, and whether the provider dropped the prompt without acting on it."
         "An interrupt requested before the provider confirmed the turn started is held until that confirmation, then sent."
         "When the event stream ends, every turn, tool call, request and subagent the session had open has been reported terminal."
+        "Opening a session says whether the user trusts its project. An adapter loads the project's own agent configuration only when the user does."
     ]
     errors = {
         Unsupported = "The provider lacks this operation. Capabilities already said so."
@@ -222,8 +232,9 @@ ael.Operation(ref.component("provider_claude"), "run_cli") {
         "Stop sends an interrupt request and then closes the process if it does not end the turn in time."
         "Plan mode surfaces the model's plan as a proposed-plan item and declines the tool call that would leave plan mode."
         "MCP server credentials are sent over the control channel after start, never on the command line."
+        "In a project the user has not trusted, the CLI runs with `--setting-sources user`, so the project's settings files, their hooks and its `.mcp.json` servers are not loaded. `--bare` is not used for this, because it also drops the plan sign-in."
     ]
-    preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated")]
+    preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated"), ref.invariant("untrusted_projects_load_no_agent_config")]
 }
 
 ael.Operation(ref.component("provider_codex"), "run_app_server") {

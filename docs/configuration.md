@@ -124,6 +124,16 @@ Read by the server.
 durability = "normal"
 ```
 
+> **Not yet available.** The store still uses SQLite. Milestone 3 moves it, and the activity log, to PostgreSQL, and adds these keys. Until then the server rejects them as unknown.
+
+| Key            | Type   | Default     | Meaning                                                                                                                                                                                                                  |
+| -------------- | ------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `database`     | string | `"managed"` | `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only, started before anything else and shown in `botd status`. A `postgres://` URL uses your own server; its password comes from a file or an environment variable, never this file. |
+| `postgres_bin` | string | `""`        | The directory with `initdb` and `postgres` for the managed database. Empty means the first found on `PATH`.                                                                                                             |
+| `inline_limit` | size   | `"64KiB"`   | The largest step body kept in the activity log's row. Larger bodies are stored as attachment files and linked.                                                                                                          |
+
+With PostgreSQL, `durability = "full"` is `synchronous_commit = on` and `"normal"` is `synchronous_commit = off`.
+
 ### `[threads]`
 
 Read by the server. Applies to new threads, including worker threads, unless a profile or bot file sets its own value.
@@ -376,6 +386,28 @@ events = ["decision", "task_failed"]
 desktop = true
 ```
 
+### `[notify]`
+
+> **Not yet available.** The server does not route notifications yet. Until it does, the TUI notifies with the keys above.
+
+Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in a background tab or idle; the TUI learns this from terminal focus events and your input, and from Rex's tab. When no front end is in use, the server tries these notifiers in order until one succeeds. `[notifications]` still decides how a front end in use shows what it is sent.
+
+| Key          | Type             | Default                                        | Meaning                                                                                                                                                  |
+| ------------ | ---------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `events`     | array of strings | `["decision", "task_finished", "task_failed"]` | What to notify about, as in `[notifications]`.                                                                                                           |
+| `idle_after` | duration         | `"5m"`                                         | How long a focused front end may go without input before it counts as idle.                                                                             |
+| `notifiers`  | array of tables  | `[{ kind = "system" }]`                        | Each has `kind` and an optional `events`. `system` uses the operating system's notifications. `command` runs `command` with the notification as JSON on standard input. `webhook` posts the JSON to `url`, signed with `secret` (a file path or environment variable name). |
+
+A notification carries the question, its choices and the decision's id, never a token, so a notifier can show an ask but cannot answer it. Nothing leaves the machine unless you add a `command` or `webhook` notifier. Any front end can also register as a notifier over the wire protocol.
+
+```text
+[notify]
+notifiers = [
+  { kind = "system" },
+  { kind = "command", events = ["decision"], command = ["~/.config/botd/scripts/ntfy-push"] },
+]
+```
+
 ### `[schedule]`
 
 Read by the server. Scheduled tasks themselves are created from the TUI, the command line or a bot, and are stored with your threads.
@@ -402,16 +434,18 @@ Read by the server. Each bot is its own file. See [Bot files](#bot-files).
 
 <!-- generated from the schema: config.bots -->
 
-| Key       | Type   | Default | Applies | Project-scoped | Meaning                                                                                                                                                                |
-| --------- | ------ | ------- | ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default` | string | `""`    | live    | no             | The bot that receives `bot run` when none is named. Empty means `bot run` must name one. The name is checked against `bots/` when it is used, not when the file loads. |
+| Key       | Type   | Default   | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                            |
+| --------- | ------ | --------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default` | string | `"chief"` | live    | no             | The bot that plain `bot`, `bot run` and `bot capture` use when none is named. `chief` is the bot botd writes on first start. Empty means each command must name one. The name is checked against `bots/` when it is used, not when the file loads. |
 
 <!-- end of generated table -->
 
 ```toml
 [bots]
-default = "chief"
+default = "writer"
 ```
+
+**Not yet available:** `max_hops` (integer, default `6`, live) is the most bot-to-bot steps (messages, hand-offs and escalations) that may follow one action of yours, a routine or a schedule. A step past it is refused and shown to you.
 
 ### `[memory]`
 
@@ -468,16 +502,69 @@ recent_window = "30d"
 
 <!-- end of generated table -->
 
-```toml ~/.config/botd/bots/chief.toml
-description = "Takes any coding task, plans it, and runs workers."
-model = "claude/opus"
-model_options = { effort = "high" }
+### chief
+
+> **Not yet available.** chief arrives with bots, in milestone 3.
+
+The first time botd starts and finds no `bots/` directory, it writes one bot file, `chief.toml`, and `[bots] default` already names it. chief is an ordinary bot. Edit it, rename it or delete it, and botd leaves your change alone: it never writes the file again. To get the original back, delete the whole `bots/` directory while botd is stopped.
+
+```text
+# ~/.config/botd/bots/chief.toml
+description = "Your first bot. Takes any task, and sets botd up with you."
 instructions = """
-You coordinate work on my projects. Break each task into steps,
-start a worker thread per step with the profile that fits, and raise
-a decision when you need me. Report the outcome when done.
+You are chief, the first bot on this machine. Take any task I hand you,
+plan it, and start worker threads for it. Raise a decision when you need me.
+
+You also set botd up for me. When I ask for another bot, a routine, a
+script or a change in settings, make it with `bot`, then show me what
+you wrote. Ask when you are not sure what I want. A change to access
+waits for my yes in the decision queue, so tell me when one is there.
 """
+
+[access]
+configure = ["self", "all", "routines", "scripts", "settings"]
+create_bots = "yes"
+talk_to = ["all"]
+delegate_to = ["all"]
+oversee = "team"
+sessions = "manage"
 ```
+
+The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. Its access lets it change any setting through `bot`, but never its own access or another bot's without you. See [Set up botd](./setup.md).
+
+### Access
+
+> **Not yet available.** The `[access]` table is specified but not built yet. The server rejects it as an unknown key until it is.
+
+The `[access]` table says what a bot may do beyond its own tasks. With no table, a bot reaches no other bot, starts worker threads for its own tasks, and opens no session. Nothing here limits you: you can message any bot.
+
+| Key           | Type             | Default       | Meaning                                                                                                                                                                         |
+| ------------- | ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reports_to`  | string           | `""`          | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, is an error that names the bots involved.                                       |
+| `talk_to`     | array of strings | `[]`          | Bots it may message on its own. A bot may always answer a message it received.                                                                                                  |
+| `delegate_to` | array of strings | `["reports"]` | Bots it may hand tasks to. The outcome comes back to it, and its own task waits for it.                                                                                        |
+| `escalate`    | boolean          | `true`        | Whether it may take a question or blocker to the bot it reports to. A bot that reports to you escalates as a decision in your queue.                                           |
+| `oversee`     | string           | `"none"`      | Whose tasks and threads it may read, message and stop: `none`, `reports` or `team`.                                                                                            |
+| `sessions`    | string           | `"none"`      | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open).                                                     |
+| `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker. |
+| `configure`   | array of strings | `[]`          | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
+| `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                           |
+
+`talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager`, `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager) and `all`.
+
+```text
+# ~/.config/botd/bots/writer.toml
+description = "Drafts posts and docs."
+instructions = "You write. Ask the researcher for facts, and take anything you cannot settle to chief."
+
+[access]
+reports_to = "chief"
+talk_to = ["peers"]
+delegate_to = []
+ask_before = ["send"]
+```
+
+`ask_before` is also a key in profile files and in `[threads]`, where it gates the threads those settings start, plain sessions included.
 
 ## Profile files
 

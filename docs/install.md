@@ -39,6 +39,8 @@ bot
 
 `bot` with no command opens the TUI. Pick **New session** in the picker, write a message and press enter. Press `?` for every key.
 
+> **Coming in milestone 3.** The first start also writes your first bot, `chief`, and plain `bot` opens it instead of a session. See [Set up botd](./setup.md).
+
 To start a session from a script:
 
 ```sh

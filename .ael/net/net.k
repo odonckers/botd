@@ -21,7 +21,7 @@ ael.Interface("wire_protocol") {
 
 ael.Interface("agent_tools") {
     title = "Agent tool endpoint"
-    statement = "An MCP endpoint, served over HTTP on a loopback address, through which an agent running in a thread can start, message and watch worker threads, raise and withdraw decisions for the user, report task status, create subtasks, file captures, attach artifacts, search and read tasks (`search_tasks`, `read_task`), run and propose scripts (`run_script`, `propose_script`) and schedule wake-ups. Each thread gets its own bearer token, minted when its provider session opens and void when the session closes. A token acts only as its thread: in that thread's project, and for a bot's standing thread also in the projects of its open tasks."
+    statement = "An MCP endpoint, served over HTTP on a loopback address, through which an agent running in a thread can start, message and watch worker threads, raise and withdraw decisions for the user, report task status, create subtasks, file captures, attach artifacts, search and read tasks (`search_tasks`, `read_task`), run and propose scripts (`run_script`, `propose_script`), reach other bots as their bot's access allows (`list_bots`, `message_bot`, `hand_off_task`, `escalate`, `create_bot`), open and steer sessions and other threads (`start_session`, `read_thread`, `message_thread`, `stop_thread`) and schedule wake-ups. Each thread gets its own bearer token, minted when its provider session opens and void when the session closes. A token acts only as its thread: in that thread's project, and for a bot's standing thread also in the projects of its open tasks."
     mechanism = "wire"
     compatibility = "Tool names and input schemas are only added to. A turn keeps working when the endpoint is unreachable."
 }
@@ -52,7 +52,7 @@ ael.Invariant("remote_connections_are_authenticated_and_encrypted") {
 
 ael.Invariant("local_socket_is_owner_only") {
     title = "The local socket is owner-only"
-    statement = "The Unix socket and its directory are accessible only to the user who runs the server. A connection on it needs no token. The server reads the peer's process id from the socket: a peer that belongs to a provider process group the server started is treated as that thread's agent, with the agent tool endpoint's rights and no operator rights. Any other peer is an operator."
+    statement = "The Unix socket and its directory are accessible only to the user who runs the server. A connection on it needs no token. The server reads the peer's process id from the socket: a peer that belongs to a provider process group the server started is treated as that thread's agent, with no operator rights: each of its wire requests is checked against the access of its bot, or of its session for a plain session, it reads only its own record, and it can never answer a decision. Any other peer is an operator."
     rationale = "Other local users must not reach the socket. Agents run as the same user and can run `bot`, so without the peer check an agent could answer its own approvals and empty the decision queue. An agent in full-access mode can still act as the user in other ways, and the docs must say so."
     category = "security"
     scope = [ref.component("server")]
@@ -105,7 +105,7 @@ ael.Operation(ref.component("server"), "accept") {
     writes = [ref.component("server").state("connections")]
     effects = ["io"]
     post = [
-        "A connection on the local socket or a bridge needs no token, because the operating system already authenticated the user. It is an operator unless its peer process belongs to a provider session, in which case it is that thread's agent."
+        "A connection on the local socket or a bridge needs no token, because the operating system already authenticated the user. It is an operator unless its peer process belongs to a provider session, in which case it is that thread's agent and its requests are checked against its bot's access."
         "The hello reply carries the log id and the highest committed sequence."
         "A TCP connection is registered only after its device token verified."
     ]
@@ -177,6 +177,7 @@ ael.Operation(ref.component("server"), "manage_devices") {
         "A pairing code works once and expires after five minutes."
         "Pairing succeeds only when the client's proof matches the server's own certificate, so the user does not have to compare fingerprints by hand."
         "Revoking a device closes its live connections at once."
+        "Creating a code says that a paired device runs turns on the owner's provider accounts and is for the owner's own use."
     ]
     errors = {
         InvalidCode = "The code is unknown, used or expired. Attempts are rate limited."
