@@ -34,7 +34,6 @@ pub struct MemoryArgs {
 enum Command {
     /// List memories, newest first.
     List {
-        #[arg(value_parser = BotName::new)]
         bot: BotName,
         /// Only memories of this kind: episode, fact, intent or trait. Repeatable.
         #[arg(long)]
@@ -48,60 +47,36 @@ enum Command {
     },
     /// List the memories that match the words, best match first.
     Search {
-        #[arg(value_parser = BotName::new)]
         bot: BotName,
         #[arg(required = true)]
         words: Vec<String>,
     },
     /// Show one memory, by its id or a unique start of it.
-    Show {
-        #[arg(value_parser = BotName::new)]
-        bot: BotName,
-        id: String,
-    },
+    Show(One),
     /// Open a memory's text in $EDITOR, and save it when it changed.
-    Edit {
-        #[arg(value_parser = BotName::new)]
-        bot: BotName,
-        id: String,
-    },
+    Edit(One),
     /// Make a memory stand in every priming.
-    Pin {
-        #[arg(value_parser = BotName::new)]
-        bot: BotName,
-        id: String,
-    },
+    Pin(One),
     /// Let a pinned memory go.
-    Unpin {
-        #[arg(value_parser = BotName::new)]
-        bot: BotName,
-        id: String,
-    },
+    Unpin(One),
     /// Forget a memory.
-    Forget {
-        #[arg(value_parser = BotName::new)]
-        bot: BotName,
-        id: String,
-    },
+    Forget(One),
     /// Write the mind to a folder as Markdown files.
-    Export {
-        #[arg(value_parser = BotName::new)]
-        bot: BotName,
-        dir: PathBuf,
-    },
+    Export { bot: BotName, dir: PathBuf },
     /// Add a folder of Markdown files to the mind. A file whose id the mind
     /// holds replaces that memory.
-    Import {
-        #[arg(value_parser = BotName::new)]
-        bot: BotName,
-        dir: PathBuf,
-    },
+    Import { bot: BotName, dir: PathBuf },
     /// Store the bot's token for a memory server reached over TCP, read
     /// from standard input.
-    Login {
-        #[arg(value_parser = BotName::new)]
-        bot: BotName,
-    },
+    Login { bot: BotName },
+}
+
+/// A bot and one memory of its mind.
+#[derive(Args)]
+struct One {
+    bot: BotName,
+    /// The memory's id, or a start of it that no other memory's id has.
+    id: String,
 }
 
 pub fn memory(args: MemoryArgs, flags: &[String]) -> ExitCode {
@@ -144,29 +119,29 @@ pub fn memory(args: MemoryArgs, flags: &[String]) -> ExitCode {
                 };
                 curator.list(&bot, query).await
             }
-            Command::Show { bot, id } => {
+            Command::Show(One { bot, id }) => {
                 let id = curator.resolve(&bot, &id).await?;
                 let memory = curator.memory(&bot, MemoryCall::Read { id }).await?;
                 print!("{}", shown(&memory));
                 Ok(())
             }
-            Command::Edit { bot, id } => {
+            Command::Edit(One { bot, id }) => {
                 let id = curator.resolve(&bot, &id).await?;
                 curator.edit(&bot, id).await
             }
-            Command::Pin { bot, id } => {
+            Command::Pin(One { bot, id }) => {
                 let id = curator.resolve(&bot, &id).await?;
                 curator.memory(&bot, MemoryCall::Pin { id }).await?;
                 eprintln!("pinned {id}");
                 Ok(())
             }
-            Command::Unpin { bot, id } => {
+            Command::Unpin(One { bot, id }) => {
                 let id = curator.resolve(&bot, &id).await?;
                 curator.memory(&bot, MemoryCall::Unpin { id }).await?;
                 eprintln!("unpinned {id}");
                 Ok(())
             }
-            Command::Forget { bot, id } => {
+            Command::Forget(One { bot, id }) => {
                 let id = curator.resolve(&bot, &id).await?;
                 match curator.call(&bot, MemoryCall::Forget { id }).await? {
                     MemoryAnswer::Forgotten => {}

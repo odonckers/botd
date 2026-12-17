@@ -47,6 +47,14 @@ impl BotName {
     }
 }
 
+impl std::str::FromStr for BotName {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
+        Self::new(name)
+    }
+}
+
 impl TryFrom<String> for BotName {
     type Error = String;
 
