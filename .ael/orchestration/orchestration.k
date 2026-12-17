@@ -64,7 +64,7 @@ ael.Invariant("handoff_is_durable_before_acknowledged") {
 
 ael.Invariant("decision_queue_is_complete") {
     title = "The decision queue is complete"
-    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command awaiting approval, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, a task still open after its bot went idle with no worker running and no decision open, a capture still unfiled after its bot went idle, and a memory server that cannot be reached)."
+    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command awaiting approval, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, a script awaiting approval, a task still open after its bot went idle with no worker running and no decision open, a capture still unfiled after its bot went idle, and a memory server that cannot be reached)."
     rationale = "A request that is visible only inside its thread is a thread silently stuck. The queue is only useful if an empty queue means nothing is waiting."
     category = "liveness"
     scope = [ref.component("engine"), ref.component("store")]
@@ -787,4 +787,142 @@ ael.Decision("decisions_are_asynchronous_and_durable") {
     }
     motivated_by = [ref.requirement("central_decision_queue"), ref.invariant("durable_decisions_outlive_processes")]
     governs = [ref.component("engine"), ref.interface("agent_tools")]
+}
+
+# ---------------------------------------------------------------------------
+# Routines, webhooks and scripts.
+# Work that is the same every time runs as a script, with no model. A
+# routine wakes a bot only when its script says there is something to
+# think about.
+# ---------------------------------------------------------------------------
+
+ael.Requirement("scripts_save_tokens") {
+    title = "Scripts do the repeated work"
+    statement = "A script is an executable file, in any language, whose header names it, says what it does and lists its arguments. Every bot can call the scripts it may see as tools, the user can run them with `bot script run`, and routines can run them. A script runs with no model. A bot that notices repeated work can propose a new script, which runs only once the user approved its text."
+    rationale = "Tokens are for thinking. Work that is the same every time is cheaper, faster and easier to check as a script, in the way Swamp turns agent work into saved automation."
+}
+
+ael.Requirement("routines_and_webhooks") {
+    title = "Routines and webhooks"
+    statement = "A routine pairs a trigger (a schedule, a webhook or a botd event such as a task finishing) with an action (a script, a prompt to a bot, or a script whose result decides whether to prompt the bot). Webhooks are received on a listener the user turns on, each at its own path with its own secret."
+    rationale = "The user wants work to start on a clock or when something happens elsewhere, without paying for a model to check whether there is anything to do."
+}
+
+ael.Invariant("scripts_run_only_when_trusted") {
+    title = "A script runs only when the user trusts its text"
+    statement = "A script in the user's own `$XDG_CONFIG_HOME/botd/scripts/` is trusted as the user's. A script in a project's `.botd/scripts/` runs only under `project_commands_need_approval`. A script a bot proposed runs only after the user approved its exact text from the decision queue, and a changed text needs a new approval. Running a script never raises the permission mode of the thread that called it, and a thread in a read-only mode cannot call one."
+    rationale = "A script runs as the user. A bot or a cloned repository that could add one and run it unseen could do anything the user can."
+    category = "security"
+    scope = [ref.component("engine")]
+}
+
+ael.Invariant("webhooks_are_authenticated") {
+    title = "Webhooks are authenticated and treated as data"
+    statement = "The webhook listener is off until the user configures it. A delivery is accepted only on a configured path and only when its signature, made with that hook's secret, checks out. Its body reaches a routine's script as input and a bot's prompt only as quoted data, never as an instruction."
+    rationale = "A listener reachable from outside is a way in. An unsigned or unknown delivery must not start work, and a payload written by a stranger must not steer a bot."
+    category = "security"
+    scope = [ref.component("server"), ref.component("engine")]
+}
+
+ael.Invariant("every_run_is_recorded") {
+    title = "Every run is recorded"
+    statement = "Each script run and each routine firing is an event with what started it, its arguments, its exit status and its bounded output, attached to a task when it serves one. A run that was in flight when the server stopped is recorded as interrupted and is not started again on its own."
+    rationale = "Automation the user cannot audit is a hidden backing process, which the user rejects. A script is not known to be safe to repeat."
+    category = "consistency"
+    scope = [ref.component("engine")]
+}
+
+ael.State(ref.component("engine"), "routine") {
+    title = "Routines and scripts"
+    statement = "The routines read from `$XDG_CONFIG_HOME/botd/routines/*.toml`, one file each, with their trigger and action, and the scripts found in the user's and projects' script folders with their headers and approval. Each routine's runs are folded from the log."
+    form = "model"
+    persistence = "disk"
+    access = "owner_only"
+    concurrency = "single_owner"
+    derived_from = ref.component("store").state("event_log")
+    preserves = [ref.invariant("every_run_is_recorded"), ref.invariant("scripts_run_only_when_trusted")]
+}
+
+ael.Operation(ref.component("engine"), "run_script") {
+    title = "Run a script"
+    statement = "Runs a script with arguments, in the project of the task it serves or the directory the caller named, with a bounded time and output, and returns its exit status and output. Agents call it as the `run_script` tool, the user with `bot script run`, and routines directly. The script's environment has no botd tokens."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit")]
+    writes = [ref.component("engine").state("routine")]
+    effects = ["io"]
+    post = ["The run's start is committed before the script starts, and its end after it exits."]
+    errors = {
+        NotTrusted = "The script needs an approval it does not have. A pending approval is in the decision queue."
+        NotAllowed = "The calling thread's permission mode does not allow running scripts."
+        Timeout = "The script ran past its limit and was stopped. The partial output is recorded."
+    }
+    preserves = [ref.invariant("scripts_run_only_when_trusted"), ref.invariant("every_run_is_recorded")]
+    satisfies = [ref.requirement("scripts_save_tokens")]
+}
+
+ael.Operation(ref.component("engine"), "propose_script") {
+    title = "Propose a script"
+    statement = "Records a script a bot wrote, with its header and full text and the repeated work it replaces, as an approval in the decision queue. On approval it is written to `$XDG_CONFIG_HOME/botd/scripts/`, or to the project's `.botd/scripts/` when the bot asked for that."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
+    writes = [ref.component("engine").state("routine"), ref.component("engine").state("decision")]
+    post = ["Nothing is written to disk until the user approved the text shown."]
+    preserves = [ref.invariant("scripts_run_only_when_trusted"), ref.invariant("decision_queue_is_complete")]
+    satisfies = [ref.requirement("scripts_save_tokens")]
+}
+
+ael.Operation(ref.component("engine"), "fire_routine") {
+    title = "Fire a routine"
+    statement = "Runs a routine's action when its trigger fires: on its schedule through `run_schedule`, on a webhook delivery, or on a botd event it names. With a script and a bot, the script runs first and the bot is prompted, with the script's output as data, only when the script exits 0 and writes something to standard output. Empty output means nothing to do; a failure is recorded and raised as an attention item."
+    calls = [
+        ref.component("engine").operation("run_script")
+        ref.component("engine").operation("submit_task")
+        ref.component("store").operation("commit")
+    ]
+    writes = [ref.component("engine").state("routine")]
+    pre = ["Each firing carries a command id derived from the routine and the trigger's fire time, delivery id or event sequence, so a repeated trigger fires once."]
+    post = ["A routine whose last run is still in flight records the new trigger as skipped instead of starting a second run."]
+    preserves = [ref.invariant("commands_are_idempotent"), ref.invariant("every_run_is_recorded"), ref.invariant("webhooks_are_authenticated")]
+    satisfies = [ref.requirement("routines_and_webhooks"), ref.requirement("scripts_save_tokens")]
+}
+
+ael.Operation(ref.component("server"), "serve_webhooks") {
+    title = "Serve webhooks"
+    statement = "Listens on the configured webhook address, checks each delivery's path and signature, and hands an accepted delivery to its routine."
+    calls = [ref.component("engine").operation("fire_routine")]
+    effects = ["io"]
+    post = [
+        "An unknown path or a bad signature is refused with no detail and starts nothing."
+        "A delivery is acknowledged once its firing is committed."
+    ]
+    preserves = [ref.invariant("webhooks_are_authenticated")]
+    satisfies = [ref.requirement("routines_and_webhooks")]
+}
+
+ael.Config(ref.component("server"), "webhooks") {
+    title = "webhooks.listen and webhooks.hooks"
+    statement = "The address the webhook listener binds, unset by default so no listener runs, and for each hook its path, the routine it fires, and the name of its secret in the owner-only `$XDG_DATA_HOME/botd/server/webhook-secrets.toml`, never the secret itself."
+    set_at = "boot"
+}
+
+ael.Operation(ref.component("cli"), "script") {
+    title = "bot script and bot routines"
+    statement = "`bot script list` shows every script a bot or the user can run with its trust, `bot script run <name> [args]` runs one, `bot routines` lists routines with their triggers and last runs, and `bot routines run <name>` fires one by hand."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    preserves = [ref.invariant("clients_see_only_the_wire")]
+    satisfies = [ref.requirement("scripts_save_tokens"), ref.requirement("routines_and_webhooks")]
+}
+
+ael.Decision("scripts_before_tokens") {
+    title = "Scripts before tokens"
+    statement = "Capabilities are plain executables with a header, found in folders the user can read. Routines run a script first and wake a model only when the script says so. Bots propose scripts for repeated work, and the user approves each text."
+    rationale = "The user wants to stop spending tokens on work that is the same every time, and wants the automation to be open and obvious: files they can read, run by hand, and audit in the log."
+    rejected_alternatives = {
+        capabilities_as_typescript_modules = "Needs a JavaScript runtime, which botd does not ship, and hides simple commands behind a framework."
+        every_routine_prompts_a_bot = "Spends tokens on every check, including the many where nothing changed."
+        bots_run_scripts_they_wrote_unreviewed = "Lets an agent grant itself any power the user has."
+    }
+    motivated_by = [ref.requirement("scripts_save_tokens"), ref.requirement("routines_and_webhooks")]
+    governs = [ref.component("engine"), ref.component("server"), ref.interface("agent_tools")]
 }

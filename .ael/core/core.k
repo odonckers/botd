@@ -396,8 +396,8 @@ ael.Operation(ref.component("engine"), "recover") {
 
 ael.Operation(ref.component("engine"), "run_schedule") {
     title = "Run scheduled tasks"
-    statement = "Fires each due scheduled task once per fire time by dispatching a start-turn command whose id is derived from the task and the fire time."
-    calls = [ref.component("engine").operation("dispatch")]
+    statement = "Fires each due scheduled task once per fire time by dispatching a start-turn command whose id is derived from the task and the fire time, and each routine with a schedule trigger through `fire_routine`."
+    calls = [ref.component("engine").operation("dispatch"), ref.component("engine").operation("fire_routine")]
     post = [
         "A fire time that was missed while the server was down runs at most once after restart."
         "A task with a run still in flight does not start a second one."
