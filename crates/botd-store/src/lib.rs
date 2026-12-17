@@ -13,8 +13,7 @@
 //! replaying the log.
 //!
 //! The API is synchronous. The client blocks, and the engine owns the store on
-//! one thread. That thread must not be inside a Tokio runtime, because the
-//! client runs its own.
+//! one thread.
 
 // `testing` names this crate by its own name, so that this crate's tests can
 // include its source and the crates that depend on it can use it, alike.
@@ -25,7 +24,9 @@ mod attachments;
 mod batch;
 mod cluster;
 mod codec;
+mod connection;
 mod error;
+mod meta;
 mod read;
 mod schema;
 mod store;
@@ -41,11 +42,12 @@ pub use batch::{
     Receipt,
 };
 pub use cluster::{Cluster, ClusterError, ClusterSpec};
+pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use read::{
     ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView, TurnView,
 };
 pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK};
-pub use store::{Durability, ReadHandle, RebuildReport, Store, StoreSettings};
+pub use store::{ReadHandle, RebuildReport, Store, StoreSettings};
 pub use stream::Stream;
 pub use target::{Target, TargetError};

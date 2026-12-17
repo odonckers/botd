@@ -460,7 +460,7 @@ impl Engine {
     /// Every row of a paged thread query.
     async fn read_all<T: Send + 'static>(
         &self,
-        page: impl Fn(&Reader<'_>, Option<ThreadId>) -> Result<Vec<T>, StoreError>
+        page: impl Fn(&mut Reader<'_>, Option<ThreadId>) -> Result<Vec<T>, StoreError>
         + Send
         + Sync
         + Copy
@@ -569,7 +569,7 @@ impl Engine {
     /// Runs `f` against one consistent snapshot of the store.
     pub async fn read<T: Send + 'static>(
         &self,
-        f: impl FnOnce(&Reader<'_>) -> Result<T, StoreError> + Send + 'static,
+        f: impl FnOnce(&mut Reader<'_>) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, EngineError> {
         self.shared
             .store

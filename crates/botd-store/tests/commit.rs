@@ -43,7 +43,7 @@ fn duplicate_accepted_command_writes_nothing_and_returns_first_outcome() {
     // Other events land after it.
     let rename = state.decide(&ThreadCommand::Rename { title: "x".into() });
     let (state, _) = commit(&mut store, state, batch(cmd(2), 20, rename));
-    assert_eq!(high_water(&store), Some(Sequence(2)));
+    assert_eq!(high_water(&mut store), Some(Sequence(2)));
 
     // Retried with the stale state it was first decided against.
     let again = store
@@ -55,7 +55,7 @@ fn duplicate_accepted_command_writes_nothing_and_returns_first_outcome() {
         again.state, fresh,
         "a duplicate returns the state unchanged"
     );
-    assert_eq!(high_water(&store), Some(Sequence(2)));
+    assert_eq!(high_water(&mut store), Some(Sequence(2)));
 
     // A retry whose decision differs is still the same command.
     let other = Batch {
@@ -69,7 +69,7 @@ fn duplicate_accepted_command_writes_nothing_and_returns_first_outcome() {
     let again = store.commit(state.clone(), other.clone()).unwrap();
     assert!(again.duplicate);
     assert_eq!(again.outcome, first);
-    assert_eq!(high_water(&store), Some(Sequence(2)));
+    assert_eq!(high_water(&mut store), Some(Sequence(2)));
     assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), []);
 
     drop(store);
@@ -77,7 +77,7 @@ fn duplicate_accepted_command_writes_nothing_and_returns_first_outcome() {
     let again = store.commit(state, other).unwrap();
     assert!(again.duplicate);
     assert_eq!(again.outcome, first);
-    assert_eq!(high_water(&store), Some(Sequence(2)));
+    assert_eq!(high_water(&mut store), Some(Sequence(2)));
     assert_eq!(
         store
             .read(|r| r.receipt(cmd(1)))
@@ -100,7 +100,7 @@ fn duplicate_rejected_command_returns_the_same_rejection() {
     assert_eq!(refused, Err(Rejection::NotCreated));
     let (fresh, first) = commit(&mut store, fresh, batch(cmd(1), 10, refused));
     assert_eq!(first, Outcome::Rejected(Rejection::NotCreated));
-    assert_eq!(high_water(&store), None);
+    assert_eq!(high_water(&mut store), None);
 
     // The thread is created, so the same command would now be accepted.
     let created = fresh.decide(&create_thread());
@@ -112,14 +112,14 @@ fn duplicate_rejected_command_returns_the_same_rejection() {
         .unwrap();
     assert!(again.duplicate);
     assert_eq!(again.outcome, first);
-    assert_eq!(high_water(&store), Some(Sequence(1)));
+    assert_eq!(high_water(&mut store), Some(Sequence(1)));
 
     drop(store);
     let mut store = open(&db);
     let again = store.commit(state, batch(cmd(1), 30, now)).unwrap();
     assert!(again.duplicate);
     assert_eq!(again.outcome, Outcome::Rejected(Rejection::NotCreated));
-    assert_eq!(high_water(&store), Some(Sequence(1)));
+    assert_eq!(high_water(&mut store), Some(Sequence(1)));
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn stale_stream_version_is_refused_without_writing() {
         ),
         "{err:?}"
     );
-    assert_eq!(high_water(&store), Some(Sequence(2)));
+    assert_eq!(high_water(&mut store), Some(Sequence(2)));
     assert_eq!(store.read(|r| r.receipt(cmd(3))).unwrap(), None);
     assert_eq!(store.read(|r| r.thread(t)).unwrap().unwrap().title, "a");
 }
@@ -184,8 +184,8 @@ fn two_handles_on_one_file_cannot_both_write_one_stream() {
     let created = ThreadStream::new(t).decide(&create_thread());
     commit(&mut a, ThreadStream::new(t), batch(cmd(1), 1, created));
 
-    let in_a = load_thread(&a, t);
-    let in_b = load_thread(&b, t);
+    let in_a = load_thread(&mut a, t);
+    let in_b = load_thread(&mut b, t);
     let rename_a = in_a.decide(&ThreadCommand::Rename { title: "a".into() });
     let rename_b = in_b.decide(&ThreadCommand::Rename { title: "b".into() });
     commit(&mut a, in_a, batch(cmd(2), 2, rename_a));
@@ -223,8 +223,8 @@ fn concurrent_handles_on_different_streams_wait_for_each_other() {
         w.join().unwrap();
     }
     assert_log_intact(&db);
-    let store = open(&db);
-    assert_eq!(high_water(&store), Some(Sequence(400)));
+    let mut store = open(&db);
+    assert_eq!(high_water(&mut store), Some(Sequence(400)));
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn a_batch_the_reducer_ignores_is_refused_without_writing() {
         ),
         "{err:?}"
     );
-    assert_eq!(high_water(&store), Some(Sequence(1)));
+    assert_eq!(high_water(&mut store), Some(Sequence(1)));
     assert_eq!(store.read(|r| r.receipt(cmd(2))).unwrap(), None);
     assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), []);
     assert_eq!(
@@ -375,7 +375,7 @@ fn an_accepted_no_op_has_an_empty_range_at_the_high_water_mark() {
         }
     );
     assert_eq!(project.version(), StreamVersion(1));
-    assert_eq!(load_project(&store, p), project);
+    assert_eq!(load_project(&mut store, p), project);
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn commit_returns_the_state_a_reload_produces() {
             batch(cmd(n), i64::try_from(n).unwrap(), decided),
         );
     }
-    assert_eq!(load_thread(&store, t), state);
+    assert_eq!(load_thread(&mut store, t), state);
 }
 
 #[test]
@@ -571,7 +571,7 @@ fn a_command_id_used_on_another_stream_is_refused() {
 
     // An accepted and a rejected receipt, each reused on another stream.
     for (id, owner, other) in [(cmd(1), a, b), (cmd(2), b, a)] {
-        let other_state = load_thread(&store, other);
+        let other_state = load_thread(&mut store, other);
         let decided = other_state.decide(&create_thread());
         let err = store
             .commit(other_state, batch(id, 3, decided))
@@ -585,7 +585,7 @@ fn a_command_id_used_on_another_stream_is_refused() {
             "{err:?}"
         );
     }
-    assert_eq!(high_water(&store), Some(Sequence(1)));
+    assert_eq!(high_water(&mut store), Some(Sequence(1)));
     assert_eq!(
         store.read(|r| r.thread(b)).unwrap(),
         None,
@@ -706,10 +706,10 @@ fn a_group_commits_each_batch_on_its_own() {
     let results = store.commit_group(group).unwrap();
     assert_group_outcomes(&results);
     let ok = |n: usize| results[n].as_ref().unwrap();
-    assert_eq!(ok(3).state, load_thread(&store, a));
-    assert_eq!(ok(7).state, load_thread(&store, b));
+    assert_eq!(ok(3).state, load_thread(&mut store, a));
+    assert_eq!(ok(7).state, load_thread(&mut store, b));
 
-    assert_eq!(high_water(&store), Some(Sequence(5)));
+    assert_eq!(high_water(&mut store), Some(Sequence(5)));
     let (ta, tb, tc, td) = store
         .read(|r| Ok((r.thread(a)?, r.thread(b)?, r.thread(c)?, r.thread(d)?)))
         .unwrap();

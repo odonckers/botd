@@ -13,8 +13,7 @@
 //! ends, and takes its directory with it. That needs `postgres` on `PATH`,
 //! and a user that is not root, because `initdb` refuses root.
 //!
-//! Everything here runs its blocking client on a thread of its own, so a
-//! test inside a Tokio runtime can use it.
+//! A test inside a Tokio runtime can use everything here.
 //!
 //! This module is behind the `testing` feature. A crate whose tests open a
 //! store turns it on as a dev-dependency. This crate's own tests include the
@@ -202,8 +201,8 @@ impl Drop for Session {
     }
 }
 
-/// Runs `f` on a thread of its own and waits, so the blocking client never
-/// runs on a thread that is inside a Tokio runtime.
+/// Runs `f` on a thread of its own and waits, which is where
+/// [`Target::connect`] may run.
 fn on_a_thread<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| scope.spawn(f).join().expect("the helper thread panicked"))
 }

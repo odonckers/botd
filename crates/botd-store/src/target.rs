@@ -110,6 +110,11 @@ impl Target {
     /// Opens a connection and logs in, finding the password as the module
     /// docs say. The store and the cluster open theirs this way; a test uses
     /// it to look at what the store left behind or to break it on purpose.
+    ///
+    /// Blocks, because the client does: it runs a runtime of its own inside
+    /// and panics on a thread that is already inside a Tokio runtime. An
+    /// async caller runs this, and everything else in this crate that
+    /// connects, on `spawn_blocking` or a thread of its own.
     pub fn connect(&self) -> Result<Client, postgres::Error> {
         let mut config = self.config.clone();
         if let (None, Some(password)) = (config.get_password(), self.password()) {

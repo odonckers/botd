@@ -122,7 +122,7 @@ impl Bench {
                     .state
             })
             .collect();
-        let events = high_water(&store);
+        let events = high_water(&mut store);
         Self {
             store,
             threads,
@@ -326,7 +326,7 @@ impl Bench {
             total += self.transaction(shape, k * shape.per_transaction());
         }
         assert_eq!(
-            high_water(&self.store),
+            high_water(&mut self.store),
             self.events,
             "the log holds every decided event"
         );
@@ -348,7 +348,7 @@ fn batch(
 
 /// The method path the lint suggests does not satisfy `read`'s higher-ranked bound.
 #[allow(clippy::redundant_closure_for_method_calls)]
-fn high_water(store: &Store) -> u64 {
+fn high_water(store: &mut Store) -> u64 {
     store.read(|r| r.high_water()).unwrap().unwrap().0
 }
 

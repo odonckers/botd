@@ -1,55 +1,25 @@
 //! Opening the database, committing batches and rebuilding read models.
 
-use std::cell::{RefCell, RefMut};
-
 use botd_domain::{
     CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence, StreamId,
     StreamVersion, ThreadStream, Timestamp,
 };
-use postgres::{Client, GenericClient, IsolationLevel, Transaction};
+use postgres::{Client, Transaction};
 use uuid::Uuid;
 
 use crate::batch::{Batch, Committed, Decision, NewEffect, Outcome};
 use crate::codec::{int, int4, json, params};
-use crate::error::{CommitError, FormatPart, OpenError, StoreError};
+use crate::connection::{self, Connection, Durability, begin_write};
+use crate::error::{CommitError, OpenError, StoreError};
+use crate::meta::{check_not_newer, meta_version, read_log_id, schema_version, set_meta};
 use crate::read::{self, Reader, fold_stream};
 use crate::schema::{
     META_EVENT_SCHEMA_VERSION, META_LOG_ID, META_READ_MODEL_VERSION, META_SCHEMA_VERSION,
-    MIGRATIONS, READ_MODEL_TABLES, READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK,
+    MIGRATIONS, READ_MODEL_TABLES, READ_MODEL_VERSION, SCHEMA_VERSION,
 };
 use crate::stream::Stream;
 use crate::stream::sealed::StreamState as _;
 use crate::target::Target;
-
-/// The oldest PostgreSQL server the store runs on, as `server_version_num`.
-const MIN_SERVER_VERSION: u32 = 160_000;
-
-/// How long a statement waits for a lock another connection holds, before
-/// it fails with [`ErrorKind::Busy`](crate::ErrorKind::Busy). Every write waits
-/// for the write lock, so this is how long a writer waits for another writer.
-const LOCK_TIMEOUT: &str = "5s";
-
-/// `store.durability`: when a commit is flushed to disk.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Durability {
-    /// `synchronous_commit = off`: a commit returns before PostgreSQL has
-    /// flushed it. Survives a process crash; an operating system crash or a
-    /// power loss can lose the last commits, but never corrupts the log.
-    Normal,
-    /// `synchronous_commit = on`: flushed before the commit returns.
-    /// Survives power loss.
-    #[default]
-    Full,
-}
-
-impl Durability {
-    const fn synchronous_commit(self) -> &'static str {
-        match self {
-            Self::Normal => "off",
-            Self::Full => "on",
-        }
-    }
-}
 
 /// The settings a store's connection is running with, read back from
 /// PostgreSQL itself.
@@ -75,26 +45,13 @@ pub struct RebuildReport {
 
 /// The event store: one PostgreSQL connection to the database.
 ///
-/// Every method blocks. The engine calls it from one dedicated thread, which
-/// must not be inside a Tokio runtime: the client runs its own. A second
-/// `Store` on the same database is safe: every write takes the same advisory
-/// lock first, so writers take turns, and a commit checks the stream version
-/// inside its write transaction, so two writers of one stream cannot both
-/// succeed. Nothing is cached between transactions.
-///
-/// A connection that PostgreSQL or the network closed is opened again by the
-/// next call, which checks that the database still holds the same log. The
-/// call that found the connection broken fails with its storage error.
+/// Every method blocks. The engine calls it from one dedicated thread. A
+/// second `Store` on the same database is safe: every write takes the same
+/// advisory lock first, so writers take turns, and a commit checks the
+/// stream version inside its write transaction, so two writers of one
+/// stream cannot both succeed. Nothing is cached between transactions.
 pub struct Store {
-    client: RefCell<Client>,
-    link: Link,
-    log_id: LogId,
-}
-
-/// What it takes to open the connection again.
-struct Link {
-    target: Target,
-    synchronous_commit: &'static str,
+    conn: Connection,
 }
 
 impl Store {
@@ -104,11 +61,7 @@ impl Store {
     ///
     /// The caller holds the server lock while migrations may run.
     pub fn open(target: &Target, durability: Durability) -> Result<Self, OpenError> {
-        let link = Link {
-            target: target.clone(),
-            synchronous_commit: durability.synchronous_commit(),
-        };
-        let mut client = link.connect()?;
+        let mut client = connection::open(target, Some(durability))?;
         migrate(&mut client)?;
         let log_id = read_log_id(&mut client)?;
         let mut tx = begin_write(&mut client)?;
@@ -117,28 +70,16 @@ impl Store {
         }
         tx.commit().map_err(StoreError::from)?;
         Ok(Self {
-            client: RefCell::new(client),
-            link,
-            log_id,
+            conn: Connection::new(client, target.clone(), Some(durability), log_id),
         })
     }
 
     pub const fn log_id(&self) -> LogId {
-        self.log_id
+        self.conn.log_id()
     }
 
-    /// The connection, opened again first if it was closed.
-    fn client(&self) -> Result<RefMut<'_, Client>, StoreError> {
-        let mut client = self.client.borrow_mut();
-        if client.is_closed() {
-            *client = self.link.reconnect(self.log_id)?;
-        }
-        Ok(client)
-    }
-
-    pub fn settings(&self) -> Result<StoreSettings, StoreError> {
-        let mut client = self.client()?;
-        let row = client.query_one(
+    pub fn settings(&mut self) -> Result<StoreSettings, StoreError> {
+        let row = self.conn.client()?.query_one(
             "SELECT current_setting('synchronous_commit'),
                  (SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'),
                  current_setting('server_version_num')::integer",
@@ -158,11 +99,10 @@ impl Store {
     /// be short: it must never wait on network I/O, a client or a lock. Read
     /// what is needed, return, and send it afterwards.
     pub fn read<T>(
-        &self,
-        f: impl FnOnce(&Reader<'_>) -> Result<T, StoreError>,
+        &mut self,
+        f: impl FnOnce(&mut Reader<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let mut client = self.client()?;
-        read_snapshot(&mut client, |_| Ok(()), f)
+        self.conn.read(false, f)
     }
 
     /// Commits one command's decision against `state`, the stream state it
@@ -178,8 +118,7 @@ impl Store {
         state: S,
         batch: Batch<S::Event>,
     ) -> Result<Committed<S>, CommitError> {
-        let mut client = self.client()?;
-        let mut tx = begin_write(&mut client)?;
+        let mut tx = self.conn.begin_write()?;
         let committed = commit_batch(&mut tx, state, batch)?;
         tx.commit()?;
         Ok(committed)
@@ -200,8 +139,7 @@ impl Store {
         &mut self,
         batches: Vec<(S, Batch<S::Event>)>,
     ) -> Result<Vec<Result<Committed<S>, CommitError>>, StoreError> {
-        let mut client = self.client()?;
-        let mut tx = begin_write(&mut client)?;
+        let mut tx = self.conn.begin_write()?;
         let mut results = Vec::with_capacity(batches.len());
         for (state, batch) in batches {
             // Dropping a savepoint rolls back what the batch wrote.
@@ -227,7 +165,7 @@ impl Store {
         at: Timestamp,
         error: Option<&str>,
     ) -> Result<bool, StoreError> {
-        let changed = self.client()?.execute(
+        let changed = self.conn.client()?.execute(
             "UPDATE pending_effects
              SET attempts = attempts + 1, last_attempt_at = $2, last_error = $3
              WHERE command_id = $1",
@@ -240,46 +178,10 @@ impl Store {
     /// with the domain reducers, in one transaction: a crash leaves the old
     /// read models. Holds one stream's state in memory at a time.
     pub fn rebuild(&mut self) -> Result<RebuildReport, StoreError> {
-        let mut client = self.client()?;
-        let mut tx = begin_write(&mut client)?;
+        let mut tx = self.conn.begin_write()?;
         let report = rebuild_in(&mut tx)?;
         tx.commit()?;
         Ok(report)
-    }
-}
-
-impl Link {
-    /// Opens a connection and sets the session up: the settings the store
-    /// relies on, and a check that the server is new enough.
-    fn connect(&self) -> Result<Client, StoreError> {
-        let mut client = self.target.connect()?;
-        client.batch_execute(&format!(
-            "SET search_path = public;
-             SET synchronous_commit = {};
-             SET lock_timeout = '{LOCK_TIMEOUT}';
-             SET application_name = 'botd';",
-            self.synchronous_commit
-        ))?;
-        let version: i32 = client
-            .query_one("SELECT current_setting('server_version_num')::integer", &[])?
-            .try_get(0)?;
-        if u32::try_from(version).unwrap_or_default() < MIN_SERVER_VERSION {
-            return Err(StoreError::other(format!(
-                "PostgreSQL 16 or newer is needed, and {} is version {version}",
-                self.target
-            )));
-        }
-        Ok(client)
-    }
-
-    /// Opens the connection again, and checks that the database still holds
-    /// the log the caller opened.
-    fn reconnect(&self, log_id: LogId) -> Result<Client, StoreError> {
-        let mut client = self.connect()?;
-        if !log_is(&mut client, log_id)? {
-            return Err(StoreError::replaced());
-        }
-        Ok(client)
     }
 }
 
@@ -295,23 +197,16 @@ impl Link {
 /// opened, by its log id. If the database was dropped and made again, or
 /// another log now fills it, the read fails with
 /// [`ErrorKind::Replaced`](crate::ErrorKind::Replaced) instead of returning
-/// rows from a log the caller does not know. A connection that was closed is
-/// opened again by the next read.
+/// rows from a log the caller does not know.
 pub struct ReadHandle {
-    client: RefCell<Client>,
-    link: Link,
-    log_id: LogId,
+    conn: Connection,
 }
 
 impl ReadHandle {
     /// Opens the database `target` names. Fails if it has no store, or its
     /// schema or read models are not the versions this build writes.
     pub fn open(target: &Target) -> Result<Self, OpenError> {
-        let link = Link {
-            target: target.clone(),
-            synchronous_commit: Durability::Normal.synchronous_commit(),
-        };
-        let mut client = link.connect()?;
+        let mut client = connection::open(target, None)?;
         check_not_newer(&mut client)?;
         let schema = schema_version(&mut client)?;
         let read_models = if schema == 0 {
@@ -328,73 +223,22 @@ impl ReadHandle {
         }
         let log_id = read_log_id(&mut client)?;
         Ok(Self {
-            client: RefCell::new(client),
-            link,
-            log_id,
+            conn: Connection::new(client, target.clone(), None, log_id),
         })
     }
 
     pub const fn log_id(&self) -> LogId {
-        self.log_id
+        self.conn.log_id()
     }
 
     /// Runs `f` against one consistent snapshot, under the same rules as
     /// [`Store::read`]: `f` must be short and never wait on network I/O.
     pub fn read<T>(
-        &self,
-        f: impl FnOnce(&Reader<'_>) -> Result<T, StoreError>,
+        &mut self,
+        f: impl FnOnce(&mut Reader<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let mut client = self.client.borrow_mut();
-        if client.is_closed() {
-            *client = self.link.reconnect(self.log_id)?;
-        }
-        let log_id = self.log_id;
-        read_snapshot(
-            &mut client,
-            |tx| {
-                if log_is(tx, log_id)? {
-                    Ok(())
-                } else {
-                    Err(StoreError::replaced())
-                }
-            },
-            f,
-        )
+        self.conn.read(true, f)
     }
-}
-
-/// Runs `check`, then `f`, in one read-only transaction on one snapshot.
-fn read_snapshot<T>(
-    client: &mut Client,
-    check: impl FnOnce(&mut Transaction<'_>) -> Result<(), StoreError>,
-    f: impl FnOnce(&Reader<'_>) -> Result<T, StoreError>,
-) -> Result<T, StoreError> {
-    let mut tx = client
-        .build_transaction()
-        .isolation_level(IsolationLevel::RepeatableRead)
-        .read_only(true)
-        .start()?;
-    check(&mut tx)?;
-    let reader = Reader {
-        db: RefCell::new(tx),
-    };
-    let out = f(&reader)?;
-    reader.db.into_inner().commit()?;
-    Ok(out)
-}
-
-/// Starts a write transaction and takes the write lock, the first thing
-/// every write does. Once it holds the lock a writer sees every commit that
-/// came before it, so it can number the next event with `max + 1`, and
-/// sequences have no gaps and follow commit order. The lock lasts until the
-/// transaction ends, and a wait for it gives up after [`LOCK_TIMEOUT`].
-fn begin_write(client: &mut Client) -> Result<Transaction<'_>, StoreError> {
-    let mut tx = client
-        .build_transaction()
-        .isolation_level(IsolationLevel::ReadCommitted)
-        .start()?;
-    tx.execute("SELECT pg_advisory_xact_lock($1)", params![WRITE_LOCK])?;
-    Ok(tx)
 }
 
 /// Drops every read-model table and replays the log into new ones, in the
@@ -671,91 +515,6 @@ fn migrate(client: &mut Client) -> Result<(), OpenError> {
     set_meta(&mut tx, META_SCHEMA_VERSION, &SCHEMA_VERSION.to_string())?;
     tx.commit().map_err(StoreError::from)?;
     Ok(())
-}
-
-/// The version of the durable tables, 0 for a database with none.
-fn schema_version(db: &mut impl GenericClient) -> Result<u32, StoreError> {
-    let has_meta: bool = db
-        .query_one("SELECT to_regclass('public.meta') IS NOT NULL", &[])?
-        .try_get(0)?;
-    if !has_meta {
-        return Ok(0);
-    }
-    let Some(version) = meta(db, META_SCHEMA_VERSION)? else {
-        return Err(StoreError::corrupt("the meta table has no schema version"));
-    };
-    version
-        .parse()
-        .map_err(|e| StoreError::corrupt(format!("schema version `{version}`: {e}")))
-}
-
-fn meta(db: &mut impl GenericClient, key: &str) -> Result<Option<String>, StoreError> {
-    let row = db.query_opt("SELECT value FROM meta WHERE key = $1", params![key])?;
-    Ok(row.map(|row| row.try_get(0)).transpose()?)
-}
-
-fn meta_version(db: &mut impl GenericClient, key: &str) -> Result<u32, StoreError> {
-    meta(db, key)?.map_or(Ok(0), |v| {
-        v.parse()
-            .map_err(|e| StoreError::corrupt(format!("{key} `{v}`: {e}")))
-    })
-}
-
-fn set_meta(db: &mut impl GenericClient, key: &str, value: &str) -> Result<(), StoreError> {
-    db.execute(
-        "INSERT INTO meta (key, value) VALUES ($1, $2)
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-        params![key, value],
-    )?;
-    Ok(())
-}
-
-/// The log id the database holds.
-fn read_log_id(db: &mut impl GenericClient) -> Result<LogId, StoreError> {
-    meta(db, META_LOG_ID)?
-        .ok_or_else(|| StoreError::corrupt("no log id"))?
-        .parse::<LogId>()
-        .map_err(|e| StoreError::corrupt(format!("log id: {e}")))
-}
-
-/// Whether the database holds the log `expected`. A database with no `meta`
-/// table at all, such as one made again empty, does not.
-fn log_is(db: &mut impl GenericClient, expected: LogId) -> Result<bool, StoreError> {
-    match meta(db, META_LOG_ID) {
-        Ok(found) => Ok(found.as_deref() == Some(expected.to_string().as_str())),
-        Err(e) if e.is_undefined_table() => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-/// Refuses a database any of whose versions is newer than this build's.
-fn check_not_newer(db: &mut impl GenericClient) -> Result<(), OpenError> {
-    let newer = |part, found: u32, supported: u32| {
-        if found > supported {
-            Err(OpenError::NewerDatabase {
-                part,
-                found,
-                supported,
-            })
-        } else {
-            Ok(())
-        }
-    };
-    let schema = schema_version(db)?;
-    newer(FormatPart::Schema, schema, SCHEMA_VERSION)?;
-    if schema == 0 {
-        return Ok(());
-    }
-    newer(
-        FormatPart::ReadModels,
-        meta_version(db, META_READ_MODEL_VERSION)?,
-        READ_MODEL_VERSION,
-    )?;
-    newer(
-        FormatPart::Events,
-        meta_version(db, META_EVENT_SCHEMA_VERSION)?,
-        EVENT_SCHEMA_VERSION,
-    )
 }
 
 #[cfg(test)]

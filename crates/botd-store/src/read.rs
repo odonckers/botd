@@ -1,7 +1,5 @@
 //! Reads, all inside one read transaction, all bounded.
 
-use std::cell::RefCell;
-
 use botd_domain::{
     CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection, PermissionMode,
     ProjectId, ProviderInstanceId, RecordedEvent, RequestDetails, RequestId, RequestResolution,
@@ -23,8 +21,7 @@ pub const MAX_PAGE: usize = 1000;
 /// Reads from one consistent snapshot of the database: every value read
 /// through one `Reader` reflects the same committed sequence.
 pub struct Reader<'a> {
-    /// The client takes `&mut` to run a query; a reader's methods take `&self`.
-    pub(crate) db: RefCell<Transaction<'a>>,
+    pub(crate) tx: Transaction<'a>,
 }
 
 fn limit(n: usize) -> i64 {
@@ -110,17 +107,17 @@ pub struct RequestView {
 
 impl Reader<'_> {
     /// The sequence of the last committed event, `None` for an empty log.
-    pub fn high_water(&self) -> Result<Option<Sequence>, StoreError> {
-        high_water(&mut self.db.borrow_mut())
+    pub fn high_water(&mut self) -> Result<Option<Sequence>, StoreError> {
+        high_water(&mut self.tx)
     }
 
     /// Up to `limit` events after `after` (from the start for `None`), in sequence order.
     pub fn events_after(
-        &self,
+        &mut self,
         after: Option<Sequence>,
         limit: usize,
     ) -> Result<Vec<RecordedEvent>, StoreError> {
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             "SELECT sequence, stream, version, command_id, recorded_at, schema_version, payload
              FROM events WHERE sequence > $1 ORDER BY sequence LIMIT $2",
             params![int(after.map_or(0, |s| s.0))?, self::limit(limit)],
@@ -130,12 +127,12 @@ impl Reader<'_> {
 
     /// Up to `limit` events of one stream after version `after`, in version order.
     pub fn stream_events(
-        &self,
+        &mut self,
         stream: StreamId,
         after: StreamVersion,
         limit: usize,
     ) -> Result<Vec<RecordedEvent>, StoreError> {
-        stream_events(&mut self.db.borrow_mut(), stream, after, limit)
+        stream_events(&mut self.tx, stream, after, limit)
     }
 
     /// The current state of a stream, for a writer to decide against. An
@@ -143,21 +140,21 @@ impl Reader<'_> {
     ///
     /// Folds the stream's events page by page with the domain reducer. An
     /// event the reducer ignores still advances the version, as in a rebuild.
-    pub fn load<S: Stream>(&self, id: S::Id) -> Result<S, StoreError> {
-        fold_stream(&mut self.db.borrow_mut(), S::empty(id), |_, _| {})
+    pub fn load<S: Stream>(&mut self, id: S::Id) -> Result<S, StoreError> {
+        fold_stream(&mut self.tx, S::empty(id), |_, _| {})
     }
 
-    pub fn receipt(&self, command: CommandId) -> Result<Option<Receipt>, StoreError> {
-        receipt(&mut self.db.borrow_mut(), command)
+    pub fn receipt(&mut self, command: CommandId) -> Result<Option<Receipt>, StoreError> {
+        receipt(&mut self.tx, command)
     }
 
     /// Up to `limit` pending effects after `after`, oldest first.
     pub fn pending_effects(
-        &self,
+        &mut self,
         after: Option<EffectPosition>,
         limit: usize,
     ) -> Result<Vec<PendingEffect>, StoreError> {
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             "SELECT position, command_id, source_command, target, kind, schema_version, payload,
                  created_at, attempts, last_attempt_at, last_error
              FROM pending_effects WHERE position > $1 ORDER BY position LIMIT $2",
@@ -182,11 +179,11 @@ impl Reader<'_> {
 
     /// Up to `limit` projects with ids after `after`, in id order.
     pub fn projects(
-        &self,
+        &mut self,
         after: Option<ProjectId>,
         limit: usize,
     ) -> Result<Vec<ProjectView>, StoreError> {
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             "SELECT project_id, title, root, removed, created_at FROM rm_projects
              WHERE project_id > $1 ORDER BY project_id LIMIT $2",
             params![
@@ -207,11 +204,11 @@ impl Reader<'_> {
 
     /// Up to `limit` threads with ids after `after`, in id order.
     pub fn threads(
-        &self,
+        &mut self,
         after: Option<ThreadId>,
         limit: usize,
     ) -> Result<Vec<ThreadView>, StoreError> {
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             &format!(
                 "SELECT {THREAD_COLUMNS} FROM rm_threads
                  WHERE thread_id > $1 ORDER BY thread_id LIMIT $2"
@@ -235,12 +232,12 @@ impl Reader<'_> {
     /// or reads the events after its first page's high-water mark, which
     /// name every thread that moved.
     pub fn threads_by_activity(
-        &self,
+        &mut self,
         before: Option<(Timestamp, ThreadId)>,
         limit: usize,
     ) -> Result<Vec<ThreadView>, StoreError> {
         let (at, id) = activity_cursor(before);
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             &format!(
                 "SELECT {THREAD_COLUMNS} FROM rm_threads
                  WHERE (last_activity_at, thread_id) < ($1, $2)
@@ -254,13 +251,13 @@ impl Reader<'_> {
     /// Up to `limit` threads of one project, most recently active first,
     /// paged like [`threads_by_activity`](Self::threads_by_activity).
     pub fn project_threads(
-        &self,
+        &mut self,
         project: ProjectId,
         before: Option<(Timestamp, ThreadId)>,
         limit: usize,
     ) -> Result<Vec<ThreadView>, StoreError> {
         let (at, id) = activity_cursor(before);
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             &format!(
                 "SELECT {THREAD_COLUMNS} FROM rm_threads
                  WHERE project_id = $1 AND (last_activity_at, thread_id) < ($2, $3)
@@ -274,11 +271,11 @@ impl Reader<'_> {
     /// Up to `limit` threads with a turn that started and has not settled,
     /// with ids after `after`, in id order. Recovery settles these at boot.
     pub fn threads_with_active_turn(
-        &self,
+        &mut self,
         after: Option<ThreadId>,
         limit: usize,
     ) -> Result<Vec<ThreadView>, StoreError> {
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             &format!(
                 "SELECT {THREAD_COLUMNS} FROM rm_threads
                  WHERE active_turn IS NOT NULL AND thread_id > $1 ORDER BY thread_id LIMIT $2"
@@ -291,8 +288,8 @@ impl Reader<'_> {
         collect(&rows, thread_view)
     }
 
-    pub fn thread(&self, id: ThreadId) -> Result<Option<ThreadView>, StoreError> {
-        let rows = self.db.borrow_mut().query(
+    pub fn thread(&mut self, id: ThreadId) -> Result<Option<ThreadView>, StoreError> {
+        let rows = self.tx.query(
             &format!("SELECT {THREAD_COLUMNS} FROM rm_threads WHERE thread_id = $1"),
             params![id.to_string()],
         )?;
@@ -302,13 +299,13 @@ impl Reader<'_> {
     /// The last `limit` turns of a thread with ordinals below `before`
     /// (the newest for `None`), oldest first.
     pub fn turns(
-        &self,
+        &mut self,
         thread: ThreadId,
         before: Option<u32>,
         limit: usize,
     ) -> Result<Vec<TurnView>, StoreError> {
         let before = before.map_or(i32::MAX, |n| i32::try_from(n).unwrap_or(i32::MAX));
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             "SELECT ordinal, turn_id, prompt_item, phase, settings, interrupt_requested, usage,
                  outcome, checkpoint
              FROM rm_turns WHERE thread_id = $1 AND ordinal < $2
@@ -337,13 +334,13 @@ impl Reader<'_> {
     /// transcript window; earlier items are fetched by passing the first
     /// position of the window as `before`.
     pub fn items(
-        &self,
+        &mut self,
         thread: ThreadId,
         before: Option<u64>,
         limit: usize,
     ) -> Result<Vec<ItemView>, StoreError> {
         let before = before.map_or(Ok(i64::MAX), int)?;
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             "SELECT position, item_id, turn_id, status, content, result_kind, exit_code, is_error
              FROM rm_items
              WHERE thread_id = $1 AND position < $2 ORDER BY position DESC LIMIT $3",
@@ -366,11 +363,11 @@ impl Reader<'_> {
     /// The result body of one item, `None` if the item does not exist or has
     /// not closed with a result.
     pub fn item_result(
-        &self,
+        &mut self,
         thread: ThreadId,
         item: ItemId,
     ) -> Result<Option<ItemResult>, StoreError> {
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             "SELECT result FROM rm_item_results WHERE thread_id = $1 AND item_id = $2",
             params![thread.to_string(), item.to_string()],
         )?;
@@ -380,13 +377,13 @@ impl Reader<'_> {
     /// The last `limit` requests of a thread with positions below `before`
     /// (the newest for `None`), oldest first.
     pub fn requests(
-        &self,
+        &mut self,
         thread: ThreadId,
         before: Option<u64>,
         limit: usize,
     ) -> Result<Vec<RequestView>, StoreError> {
         let before = before.map_or(Ok(i64::MAX), int)?;
-        let rows = self.db.borrow_mut().query(
+        let rows = self.tx.query(
             "SELECT position, request_id, turn_id, details, resolution FROM rm_requests
              WHERE thread_id = $1 AND position < $2 ORDER BY position DESC LIMIT $3",
             params![thread.to_string(), before, self::limit(limit)],

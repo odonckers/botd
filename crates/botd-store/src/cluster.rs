@@ -172,8 +172,7 @@ impl Cluster {
     /// server left running, starts it, and waits until it accepts
     /// connections and the `botd` database exists.
     ///
-    /// Blocks. The client it connects with cannot run on a thread inside a
-    /// Tokio runtime, so an async caller uses `spawn_blocking`.
+    /// Blocks.
     pub fn start(spec: &ClusterSpec) -> Result<Self, ClusterError> {
         check_paths(spec)?;
         let bins = Binaries::find(spec.bin_dir.as_deref())?;

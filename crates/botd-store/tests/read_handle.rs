@@ -44,7 +44,7 @@ fn it_reads_the_last_commit_while_a_write_transaction_is_open() {
             batch(CommandId::from_u128(1), 1, created),
         )
         .unwrap();
-    let handle = ReadHandle::open(db.target()).unwrap();
+    let mut handle = ReadHandle::open(db.target()).unwrap();
 
     // Another writer is in the middle of a commit, holding the write lock.
     let writer = db.session();
@@ -80,7 +80,7 @@ fn each_read_is_one_snapshot_while_commits_land() {
         )
         .unwrap()
         .state;
-    let handle = ReadHandle::open(db.target()).unwrap();
+    let mut handle = ReadHandle::open(db.target()).unwrap();
     let done = Arc::new(AtomicBool::new(false));
     let writer = {
         let done = Arc::clone(&done);
@@ -136,7 +136,7 @@ fn each_read_is_one_snapshot_while_commits_land() {
 fn a_read_after_the_log_is_replaced_fails_until_reopened() {
     let db = TestDatabase::new();
     drop(open(&db));
-    let handle = ReadHandle::open(db.target()).unwrap();
+    let mut handle = ReadHandle::open(db.target()).unwrap();
     handle.read(|r| r.high_water().map(drop)).unwrap();
 
     // The same database now holds another log.
@@ -146,7 +146,7 @@ fn a_read_after_the_log_is_replaced_fails_until_reopened() {
     );
     let err = handle.read(|r| r.high_water().map(drop)).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Replaced, "{err}");
-    let reopened = ReadHandle::open(db.target()).unwrap();
+    let mut reopened = ReadHandle::open(db.target()).unwrap();
     assert_ne!(reopened.log_id(), handle.log_id());
     reopened.read(|r| r.high_water().map(drop)).unwrap();
 
@@ -160,7 +160,7 @@ fn a_read_after_the_log_is_replaced_fails_until_reopened() {
 fn a_closed_connection_is_opened_again_by_the_next_read() {
     let db = TestDatabase::new();
     let mut store = open(&db);
-    let handle = ReadHandle::open(db.target()).unwrap();
+    let mut handle = ReadHandle::open(db.target()).unwrap();
     handle.read(|r| r.high_water().map(drop)).unwrap();
 
     db.session().execute(

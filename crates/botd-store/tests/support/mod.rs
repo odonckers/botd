@@ -104,15 +104,15 @@ pub fn commit<S: Stream>(store: &mut Store, state: S, batch: Batch<S::Event>) ->
 
 /// The method path the lint suggests does not satisfy `read`'s higher-ranked bound.
 #[allow(clippy::redundant_closure_for_method_calls)]
-pub fn high_water(store: &Store) -> Option<botd_domain::Sequence> {
+pub fn high_water(store: &mut Store) -> Option<botd_domain::Sequence> {
     store.read(|r| r.high_water()).expect("high water")
 }
 
-pub fn load_thread(store: &Store, id: ThreadId) -> ThreadStream {
+pub fn load_thread(store: &mut Store, id: ThreadId) -> ThreadStream {
     store.read(|r| r.load(id)).expect("load thread")
 }
 
-pub fn load_project(store: &Store, id: ProjectId) -> ProjectStream {
+pub fn load_project(store: &mut Store, id: ProjectId) -> ProjectStream {
     store.read(|r| r.load(id)).expect("load project")
 }
 

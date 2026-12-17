@@ -10,8 +10,7 @@ homepage.workspace = true
 
 [dependencies]
 # The synchronous client: the store's API is synchronous and the engine owns
-# it on one thread. It runs its own single-threaded runtime inside the client,
-# so it cannot be called from a thread that is inside a Tokio runtime.
+# it on one thread. See `Target::connect` for where it may run.
 postgres = "0.19.15"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
