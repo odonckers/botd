@@ -430,6 +430,16 @@
           "description": "The answer or snapshot does not fit in one frame.",
           "type": "string",
           "const": "too_large"
+        },
+        {
+          "description": "The memory server does not offer the call, by its capabilities.",
+          "type": "string",
+          "const": "unsupported"
+        },
+        {
+          "description": "No memory server is configured, or it cannot be reached or did not\nanswer in time.",
+          "type": "string",
+          "const": "memory_unavailable"
         }
       ]
     },
@@ -755,6 +765,315 @@
       "type": "string",
       "format": "uuid"
     },
+    "Memory": {
+      "description": "One memory, as the memory server holds it.",
+      "type": "object",
+      "properties": {
+        "channel_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "default": null
+        },
+        "content": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/MemoryId"
+        },
+        "kind": {
+          "description": "`episode`, `fact`, `intent`, `trait`, or another the server knows.",
+          "type": "string"
+        },
+        "mind": {
+          "description": "The bot's name, or `person`.",
+          "type": "string"
+        },
+        "payload": {
+          "default": null
+        },
+        "pinned": {
+          "type": "boolean",
+          "default": false
+        },
+        "recorded_at": {
+          "description": "ISO 8601.",
+          "type": "string",
+          "default": ""
+        },
+        "source_type": {
+          "description": "Where it came from, such as `user_stated` or `conversation`.",
+          "type": "string",
+          "default": ""
+        },
+        "subject_ids": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "updated_at": {
+          "description": "ISO 8601. Changes on every edit, pin and unpin.",
+          "type": "string",
+          "default": ""
+        },
+        "valid_to": {
+          "description": "When it stops holding, ISO 8601.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "written_by": {
+          "description": "`agent` or `person`.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "id",
+        "mind",
+        "kind",
+        "content"
+      ]
+    },
+    "MemoryAnswer": {
+      "description": "What the memory server answered.",
+      "oneOf": [
+        {
+          "description": "Answers `capabilities`.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "capabilities"
+            }
+          },
+          "$ref": "#/$defs/MemoryServerInfo",
+          "required": [
+            "answer"
+          ]
+        },
+        {
+          "description": "Answers `list`. `next` is the cursor of the next page, absent on the\nlast.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "page"
+            },
+            "memories": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Memory"
+              }
+            },
+            "next": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "answer",
+            "memories"
+          ]
+        },
+        {
+          "description": "Answers `read`, `edit`, `pin` and `unpin`.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "memory"
+            },
+            "memory": {
+              "$ref": "#/$defs/Memory"
+            }
+          },
+          "required": [
+            "answer",
+            "memory"
+          ]
+        },
+        {
+          "description": "Answers `forget`.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "forgotten"
+            }
+          },
+          "required": [
+            "answer"
+          ]
+        },
+        {
+          "description": "Answers `export`.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "exported"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/MemoryFile"
+              }
+            }
+          },
+          "required": [
+            "answer",
+            "files"
+          ]
+        },
+        {
+          "description": "Answers `import`: how many files it imported, and the files it\nrefused with why.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "imported"
+            },
+            "imported": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "refused": {
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/RefusedFile"
+              }
+            }
+          },
+          "required": [
+            "answer",
+            "imported"
+          ]
+        },
+        {
+          "description": "The memory server refused the call. `message` is its sentence for a\nperson, to show as it is.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "refused"
+            },
+            "code": {
+              "$ref": "#/$defs/MemoryRefusal"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer",
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "MemoryFile": {
+      "description": "One memory as a Markdown file with TOML front matter, at a relative\npath that uses `/`.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "MemoryId": {
+      "description": "One memory in a memory server's mind, as the memory server named it.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "MemoryRefusal": {
+      "description": "Why the memory server refused a call, by the memory protocol's error\ncodes.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "bad_request",
+            "forbidden",
+            "not_found"
+          ]
+        },
+        {
+          "description": "Over TCP, no token for the bot, or one the server does not know.",
+          "type": "string",
+          "const": "unauthorized"
+        },
+        {
+          "description": "An import holds two files with one id. Nothing was written.",
+          "type": "string",
+          "const": "conflict"
+        }
+      ]
+    },
+    "MemoryServerInfo": {
+      "description": "What a memory server says of itself.",
+      "type": "object",
+      "properties": {
+        "calls": {
+          "description": "The calls it offers. `pin` covers pin and unpin.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "priming": {
+          "description": "The Priming version its `prime` follows.",
+          "type": "string"
+        },
+        "protocol": {
+          "description": "The memory protocol version it follows.",
+          "type": "string"
+        },
+        "server": {
+          "description": "Its name and version, for a person to read. Nothing branches on it.",
+          "$ref": "#/$defs/MemoryServerName"
+        }
+      },
+      "required": [
+        "protocol",
+        "priming",
+        "server",
+        "calls"
+      ]
+    },
+    "MemoryServerName": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
     "ModelId": {
       "description": "A model name as the provider reports it.",
       "type": "string"
@@ -1067,6 +1386,22 @@
           ]
         }
       }
+    },
+    "RefusedFile": {
+      "description": "A file an import left out.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "message"
+      ]
     },
     "Rejection": {
       "description": "Why `decide` refused a command. A rejected command writes no events.\n\nThe store keeps a rejection in the command's receipt, so a retry gets the\nsame answer. Its serialized form is therefore stored, and pinned like the\nevents are.",
@@ -1629,6 +1964,23 @@
           },
           "required": [
             "kind"
+          ]
+        },
+        {
+          "description": "What the memory server answered a `curate_memory` request.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/MemoryAnswer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "memory"
+            }
+          },
+          "required": [
+            "kind",
+            "answer"
           ]
         }
       ]

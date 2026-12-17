@@ -26,8 +26,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use botd_domain::{
-    CommandId, ItemId, ItemResult, LogId, ProjectCommand, ProjectId, Sequence, ThreadCommand,
-    ThreadId,
+    BotName, CommandId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ProjectCommand,
+    ProjectId, Sequence, ThreadCommand, ThreadId,
 };
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
@@ -289,6 +289,23 @@ impl Client {
             .await?
         {
             ResponseBody::ItemOutput { result } => Ok(result),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Passes a curation call to the server's memory server as `bot`. A
+    /// refusal from the memory server is the answer [`MemoryAnswer::Refused`].
+    pub async fn curate_memory(
+        &self,
+        bot: BotName,
+        mind: Mind,
+        call: MemoryCall,
+    ) -> Result<MemoryAnswer, CommandError> {
+        match self
+            .request(RequestBody::CurateMemory { bot, mind, call })
+            .await?
+        {
+            ResponseBody::Memory { answer } => Ok(answer),
             other => Err(unexpected(&other)),
         }
     }

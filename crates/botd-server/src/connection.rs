@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use botd_engine::{Engine, EngineError, Outcome};
+use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
     CallId, ClientFrame, CommandOutcome, ErrorCode, ErrorFrame, PROTOCOL_VERSION, RequestBody,
@@ -53,6 +53,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::ThreadCommand { .. } | RequestBody::ProjectCommand { .. } => {
             role == Role::Operator
         }
+        RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
+        RequestBody::CurateMemory { .. } => role == Role::Operator,
     }
 }
 
@@ -251,6 +253,18 @@ async fn request(
             }
             respond(body)
         }
+        RequestBody::CurateMemory { bot, mind, call } => {
+            match context.engine.curate_memory(&bot, mind, call).await {
+                Ok(answer) => respond(ResponseBody::Memory { answer }),
+                Err(e) => {
+                    let code = match &e {
+                        MemoryError::Unsupported(_) => ErrorCode::Unsupported,
+                        MemoryError::MemoryUnavailable(_) => ErrorCode::MemoryUnavailable,
+                    };
+                    error(id, code, e.to_string())
+                }
+            }
+        }
         RequestBody::ThreadCommand {
             thread,
             command_id,
@@ -421,5 +435,43 @@ mod tests {
         }
         assert!(allowed(Role::Agent, &RequestBody::DescribeServer));
         assert!(!allowed(Role::Unknown, &reads[0]));
+    }
+
+    #[test]
+    fn memory_is_read_by_observers_and_changed_only_by_operators() {
+        use botd_domain::{BotName, MemoryCall, MemoryId, MemoryQuery, Mind};
+        let curate = |call| RequestBody::CurateMemory {
+            bot: BotName::new("scout").unwrap(),
+            mind: Mind::Bot,
+            call,
+        };
+        let id = MemoryId::from_u128(1);
+        let reads = [
+            MemoryCall::Capabilities,
+            MemoryCall::List(MemoryQuery::default()),
+            MemoryCall::Read { id },
+            MemoryCall::Export,
+        ];
+        let changes = [
+            MemoryCall::Edit {
+                id,
+                change: botd_domain::MemoryChange::default(),
+            },
+            MemoryCall::Pin { id },
+            MemoryCall::Unpin { id },
+            MemoryCall::Forget { id },
+            MemoryCall::Import { files: Vec::new() },
+        ];
+        for read in reads.map(curate) {
+            assert!(allowed(Role::Operator, &read), "{read:?}");
+            assert!(allowed(Role::Observer, &read), "{read:?}");
+            assert!(!allowed(Role::Agent, &read), "{read:?}");
+        }
+        for change in changes.map(curate) {
+            assert!(allowed(Role::Operator, &change), "{change:?}");
+            assert!(!allowed(Role::Observer, &change), "{change:?}");
+            assert!(!allowed(Role::Agent, &change), "{change:?}");
+            assert!(!allowed(Role::Unknown, &change), "{change:?}");
+        }
     }
 }

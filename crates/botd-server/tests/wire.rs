@@ -520,3 +520,78 @@ async fn a_project_root_must_be_absolute() {
     }
     server.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_is_curated_through_the_server_as_the_bot() {
+    use botd_domain::{BotName, MemoryAnswer, MemoryCall, MemoryQuery, Mind};
+    use botd_engine::fake_memory::FakeMemoryServer;
+
+    let running = Running::start().await;
+    let curate = |id, call| {
+        request(
+            id,
+            RequestBody::CurateMemory {
+                bot: BotName::new("scout").unwrap(),
+                mind: Mind::Bot,
+                call,
+            },
+        )
+    };
+    let mut stream = running.connect().await;
+
+    // By default `memory.server` names the memory socket in the
+    // runtime directory. Nothing listens there yet.
+    send(&mut stream, &curate(1, MemoryCall::Export)).await;
+    match recv(&mut stream).await {
+        ServerFrame::Error(e) => {
+            assert_eq!(e.id, Some(CallId(1)));
+            assert_eq!(e.code, ErrorCode::MemoryUnavailable);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let socket = running.paths.path(Location::MemorySocket);
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let fake = FakeMemoryServer::start(&socket, &["list", "pin"]);
+    let seed = fake.insert(
+        "scout",
+        "fact",
+        "Owen keeps the seed list in the shared drive.",
+    );
+
+    send(
+        &mut stream,
+        &curate(2, MemoryCall::List(MemoryQuery::default())),
+    )
+    .await;
+    match recv(&mut stream).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Memory {
+                answer: MemoryAnswer::Page { memories, .. },
+            } => assert_eq!(memories, std::slice::from_ref(&seed)),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+
+    send(&mut stream, &curate(3, MemoryCall::Pin { id: seed.id })).await;
+    match recv(&mut stream).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Memory {
+                answer: MemoryAnswer::Memory { memory },
+            } => assert!(memory.pinned),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+    assert!(fake.memories("scout")[0].pinned);
+
+    send(&mut stream, &curate(4, MemoryCall::Forget { id: seed.id })).await;
+    match recv(&mut stream).await {
+        ServerFrame::Error(e) => assert_eq!(e.code, ErrorCode::Unsupported),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fake.memories("scout").len(), 1);
+    assert!(fake.agents().contains(&"scout".to_owned()));
+    running.stop().await;
+}
