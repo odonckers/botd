@@ -120,6 +120,16 @@ locations! {
     Database: Data, "postgres", "postgres/",
         "The managed PostgreSQL: every thread, turn, task and decision, as an event log.",
         "No. This is your history.";
+    /// The password botd logs in to the managed cluster with, next to the
+    /// cluster and readable by its owner only. A secret.
+    DatabasePassword: Data, "postgres.password", "postgres.password",
+        "The password botd logs in to the managed PostgreSQL with. A secret, readable by you only.",
+        "No. botd cannot log in to its database without it.";
+    /// botd's event log before 0.2: a SQLite file that the first start of 0.2
+    /// imports into PostgreSQL, once, and leaves in place.
+    LegacyDatabase: Data, "botd.db", "botd.db",
+        "botd's event log before 0.2, imported once into PostgreSQL and kept.",
+        "Yes, once botd has started and imported it. Until then it holds your history.";
     ServerLock: Data, "server.lock", "server.lock",
         "The lock that keeps a second server from opening the database.", "Not while the server runs.";
     Attachments: Data, "attachments", "attachments/",

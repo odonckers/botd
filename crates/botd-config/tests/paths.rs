@@ -18,6 +18,12 @@ const LAYOUT: &[(Location, &str, &str)] = &[
     (Location::Profiles, "XDG_CONFIG_HOME", "profiles"),
     (Location::Workflows, "XDG_CONFIG_HOME", "workflows"),
     (Location::Database, "XDG_DATA_HOME", "postgres"),
+    (
+        Location::DatabasePassword,
+        "XDG_DATA_HOME",
+        "postgres.password",
+    ),
+    (Location::LegacyDatabase, "XDG_DATA_HOME", "botd.db"),
     (Location::ServerLock, "XDG_DATA_HOME", "server.lock"),
     (Location::Attachments, "XDG_DATA_HOME", "attachments"),
     (Location::Worktrees, "XDG_DATA_HOME", "worktrees"),
