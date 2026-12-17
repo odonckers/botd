@@ -3,11 +3,11 @@ title: Memory
 description: How bots remember through a memory server beside botd, and how to see, fix or replace what a bot remembers, or swap in another server.
 ---
 
-A bot remembers through a memory server. Before each turn of a bot's thread, botd asks the server what the bot should have in mind and puts that ahead of the prompt. After the turn, it records what happened. Plain sessions have no memory.
+A bot remembers through a memory server. What a bot is, its [soul](../souls.md), is set in its bot file instead, and never changes with the server. Before each turn of a bot's thread, botd asks the server what the bot should have in mind and puts that ahead of the prompt. After the turn, it records what happened. Plain sessions have no memory.
 
 botd talks to the server through two open protocols:
 
-- [Priming](https://github.com/TextorHQ/mordant/blob/main/docs/priming.md), the standard for what an agent reads before it thinks.
+- [Priming](./priming.md), the standard for what an agent reads before it thinks.
 - The [memory protocol](./protocol.md), which carries Priming over HTTP and adds the calls to list, read, edit, pin, forget, export and import memories.
 
 ## The server botd uses
@@ -20,7 +20,7 @@ Out of the box, botd uses [botmemd](./botmemd.md), the memory server that ships 
 [memory]
 server = "botmemd"                       # the default: botmemd's socket
 # server = "/run/user/1000/mymemory.sock"  # another server on a Unix socket
-# server = "http://127.0.0.1:4673"         # a server over TCP, such as Mordant
+# server = "http://127.0.0.1:4673"         # a server over TCP
 # server = "off"                           # no memory
 ```
 

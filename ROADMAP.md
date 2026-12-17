@@ -9,7 +9,8 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 - **The daemon.** `botd` runs in the background as a user service (launchd or systemd). It owns every bot, task, thread and session, and keeps working when no front end is attached.
 - **Bots.** A bot is a named, long-lived agent with a memory of its own. You chat with it in its standing thread. You hand it tasks. Everyone starts with one, `chief`.
 - **Tasks.** A task is a described chunk of work. The bot it is handed to is its coordinator, and starts as many threads as the task needs. Every thread a bot works in belongs to a task.
-- **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at [Mordant](https://github.com/TextorHQ/mordant) or any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](https://github.com/TextorHQ/mordant/blob/main/docs/priming.md). After each turn, it records what happened.
+- **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](docs/memory/priming.md), which is specified here. After each turn, it records what happened.
+- **Souls.** A bot can have a soul: a Markdown file beside its bot file that says who it is, how it sounds and what it will not do. botd puts it ahead of everything else in each turn. It is part of the bot's declaration, not its memory, so it stays the same whichever memory server you use. See [Souls](docs/souls.md).
 - **Sessions.** A plain session is one agent on one project, with no bot or task. It is for ordinary work.
 - **The TUI.** It shows one bot or session at a time, with its conversation in the middle and its tasks on the right. A picker floats over the middle to switch. There is no sidebar.
 - **The command line.** `bot new` starts a session. `bot run --bot <name> <prompt>` hands a bot a task. `bot capture <thought>` hands a bot a loose thought to file. All three return as soon as the daemon has the work.
@@ -26,7 +27,7 @@ You need one thing before botd is useful: Claude Code or Codex, installed and si
 
 - **One bot to start.** The first time botd starts, it writes one bot file, `bots/chief.toml`, and `[bots] default` names it. Plain `bot`, `bot run` and `bot capture` go to chief until you name another bot.
 - **An ordinary file.** chief is a bot file like any you would write, shown in full in the configuration docs. botd writes it only when there is no `bots/` directory, and never again, so your edits, a new name or a deletion stand. No code checks for the name.
-- **It sets botd up with you.** Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot and manage sessions. It does all of it with `bot` and the built-in botd skill, like any bot. Ask it for a writer bot, a morning routine or Mordant as your memory server, and it writes the files and shows you.
+- **It sets botd up with you.** Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot and manage sessions. It does all of it with `bot` and the built-in botd skill, like any bot. Ask it for a writer bot, a morning routine or another memory server, and it writes the files and shows you.
 - **It cannot widen access.** chief can never give a bot more access than it has, and any change to `[access]`, `ask_before` or a permission mode waits for your yes in the decision queue.
 - **Two other ways.** Claude Code, Codex or any agent with a shell can run `bot` from outside botd, starting from `bot help --agent`. It acts as you, and its changes are in `bot log`. And every setting is a TOML file you can edit by hand. See [Set up botd](./docs/setup.md).
 
@@ -66,11 +67,12 @@ Tasks are the backbone of the protocol. Everything a bot does is recorded agains
 Memory comes first, because a bot is only worth handing work to if it remembers. It is also the part most likely to improve fast, so it sits behind open protocols and can be swapped whole.
 
 - **botmemd, built in.** `botmemd` is a memory daemon that installs with botd and runs as its own user service, beside `botd`. `botd status` shows it. botd is configured to use it out of the box, so memory works with no setup.
-- **Swap it with one setting.** `[memory] server` names the memory server. Set it to Mordant's address, or any server that speaks the protocols below, and botmemd can be turned off. Nothing in botd depends on botmemd itself.
-- **Open protocols.** botd speaks [Priming](https://github.com/TextorHQ/mordant/blob/main/docs/priming.md) to ask for a priming before each turn of a bot's thread. Priming leaves some things open, so we publish the rest here as the memory protocol: the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin and forget memories and to export and import them. `bot memory` and the TUI use those calls, so you can see and fix what a bot remembers, whichever server holds it. Mordant's routes are the model, so it can implement the protocol with little change.
+- **Swap it with one setting.** `[memory] server` names the memory server. Set it to the address of any server that speaks the protocols below, and botmemd can be turned off. Nothing in botd depends on botmemd itself.
+- **Open protocols, specified here.** botd speaks [Priming](docs/memory/priming.md) to ask for a priming before each turn of a bot's thread. Priming's specification lives in this repository, beside the bot files and the memory server, so everything behind a bot is in one place. Priming leaves some things open, so we publish the rest here as the [memory protocol](docs/memory/protocol.md): the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin and forget memories and to export and import them. `bot memory` and the TUI use those calls, so you can see and fix what a bot remembers, whichever server holds it.
 - **Plain files.** botmemd keeps each memory as a Markdown file with front matter, in one folder per bot under `$XDG_DATA_HOME/botd/memory/`. You can read, edit, grep and back them up. Its search index lives in `$XDG_CACHE_HOME/botd/memory/` and is rebuilt from the files when it is missing.
-- **Simple, stated retrieval.** botmemd fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting. Mordant goes further, and botmemd does not try to match it.
-- **One person.** botmemd serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it, such as Mordant.
+- **Simple, stated retrieval.** botmemd fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting.
+- **One person.** botmemd serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it.
+- **Room to grow.** Plain files are enough today. A later botmemd, or another server, can consolidate episodes into lasting facts and let old memories fade, behind the same protocols, with no change to botd or to the bot files.
 
 ## The activity log
 
@@ -138,7 +140,7 @@ botd is not only one daemon on one laptop. You run one on your own machine for y
 - **A home server is just another daemon.** Today's setup, botd on a Mac and another on a NAS reached over Tailscale, is two daemons with one member, linked to each other. Your front ends attach to either one with remote attach, and your Mac's chief can hand work to a bot on the NAS that never sleeps. Tailscale gives the route and its encryption; botd still pins keys and checks device tokens, so it does not depend on Tailscale being set up right.
 - **The work runs on the daemon that owns the bot.** A bot's turns, memory and activity log stay on its own daemon. Messaging a shared bot never runs your provider account on someone else's machine, and never runs theirs on yours.
 - **Provider accounts keep their terms.** A Claude or ChatGPT plan login serves only the person who signed in, so a daemon with one member can use one. A daemon that more than one person messages runs its bots on an API key or a cloud account the team holds, and botd refuses to start a shared bot on a plan login.
-- **Memory follows the reader.** botmemd serves one person, so a shared daemon points its bots at a memory server built for many readers, such as Mordant. The memory protocol already names who is reading, so a shared bot recalls only what each reader may see.
+- **Memory follows the reader.** botmemd serves one person, so a shared daemon points its bots at a memory server built for many readers. The memory protocol already names who is reading, so a shared bot recalls only what each reader may see.
 - **Open like the rest.** Addresses, message origins, daemon links and membership are part of the published protocols, so another daemon can join a botd team, and any front end can follow any daemon it is allowed into.
 
 ## Milestones
@@ -166,7 +168,7 @@ botmemd runs beside botd, and any front end can see what a bot remembers.
 
 - The memory protocol specification: the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin, forget, export and import.
 - `botmemd`: plain-file storage, the rebuildable search index, the three layers, `botmemd service install`, and `botd status` showing it.
-- The `botd-memory` client, with `[memory] server` set to botmemd by default and Mordant as the documented alternative.
+- The `botd-memory` client, with `[memory] server` set to botmemd by default and any other server as the documented alternative.
 - `bot memory` to list, read, edit, pin and forget.
 - An attention item when the memory server cannot be reached.
 

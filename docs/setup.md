@@ -19,7 +19,7 @@ Ask for what you want in plain words, as you would ask a person:
 
 - "Make me a bot that drafts posts and reports to you."
 - "Every morning at 8, check my open pull requests and tell me which need me."
-- "Use Mordant for memory instead of botmemd."
+- "Give the writer a soul: plain, dry, and short with me."
 - "Show me what you changed yesterday."
 
 chief makes the change with `bot`, the same command you use, and shows you the file it wrote. botd checks every change against the config schema before it is written.

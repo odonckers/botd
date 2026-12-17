@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="640" height="628" viewBox="0 0 640 628" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="turn-title turn-desc" id="turn-root">
+        <title id="turn-title">One turn with the priming</title>
+        <desc id="turn-desc">A person's message reaches the harness; the harness asks the memory server for a priming; the memory server checks who reads the channel and answers in three layers; the harness puts the priming before the event in the prompt; the model replies and names the memories it used; the harness records the turn with the memory server and sends the reply.</desc>
+        <defs>
+      <style>#turn-root { --color-paper: #f5f4f2; --color-ink: #0b0a0a; --color-muted: #45413f; --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; --font-serif: ui-serif, 'Iowan Old Style', 'Palatino Linotype', Georgia, serif; --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+      #turn-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #turn-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#turn-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="turn-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#45413f"/></marker>
+          <marker id="turn-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#161414"/></marker>
+          <marker id="turn-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#161414"/></marker>
+          <marker id="turn-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#45413f" stroke-width="1.2"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f4f2"/>
+<line x1="80" y1="88" x2="80" y2="568" stroke="#0b0a0a" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.20"/>
+<line x1="232" y1="88" x2="232" y2="568" stroke="#0b0a0a" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.20"/>
+<line x1="384" y1="88" x2="384" y2="568" stroke="#0b0a0a" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.20"/>
+<line x1="536" y1="88" x2="536" y2="568" stroke="#0b0a0a" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.20"/>
+<rect x="228" y="136" width="8" height="404" fill="#0b0a0a" stroke="#45413f" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="380" y="180" width="8" height="120" fill="#0b0a0a" stroke="#45413f" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="532" y="388" width="8" height="56" fill="#0b0a0a" stroke="#45413f" stroke-width="0.8" fill-opacity="0.06"/>
+<line x1="80" y1="144" x2="228" y2="144" stroke="#45413f" stroke-width="1.2" marker-end="url(#turn-arrow)"/>
+<line x1="236" y1="188" x2="380" y2="188" stroke="#45413f" stroke-width="1.2" marker-end="url(#turn-arrow)"/>
+<path d="M 388 216 L 420 216 L 420 252 L 390 252" fill="none" stroke="#45413f" stroke-width="1.2" marker-end="url(#turn-arrow)"/>
+<line x1="380" y1="292" x2="238" y2="292" stroke="#161414" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#turn-arrow-accent)"/>
+<path d="M 236 324 L 268 324 L 268 360 L 238 360" fill="none" stroke="#45413f" stroke-width="1.2" marker-end="url(#turn-arrow)"/>
+<line x1="236" y1="396" x2="532" y2="396" stroke="#45413f" stroke-width="1.2" marker-end="url(#turn-arrow)"/>
+<line x1="532" y1="436" x2="238" y2="436" stroke="#45413f" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#turn-arrow)"/>
+<line x1="236" y1="484" x2="382" y2="484" stroke="#45413f" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#turn-arrow-open)"/>
+<line x1="228" y1="532" x2="82" y2="532" stroke="#45413f" stroke-width="1.2" marker-end="url(#turn-arrow)"/>
+<rect x="136" y="124" width="40" height="12" rx="2" fill="#f5f4f2"/>
+<text x="156" y="133" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">EVENT</text>
+<rect x="288" y="168" width="40" height="12" rx="2" fill="#f5f4f2"/>
+<text x="308" y="177" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">PRIME</text>
+<rect x="428" y="228" width="84" height="12" rx="2" fill="#f5f4f2"/>
+<text x="470" y="237" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">CHECK READERS</text>
+<rect x="268" y="272" width="80" height="12" rx="2" fill="#f5f4f2"/>
+<text x="308" y="281" fill="#161414" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">THREE LAYERS</text>
+<rect x="276" y="336" width="80" height="12" rx="2" fill="#f5f4f2"/>
+<text x="316" y="345" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">BUILD PROMPT</text>
+<rect x="436" y="376" width="48" height="12" rx="2" fill="#f5f4f2"/>
+<text x="460" y="385" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">PROMPT</text>
+<rect x="420" y="416" width="80" height="12" rx="2" fill="#f5f4f2"/>
+<text x="460" y="425" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">REPLY + REFS</text>
+<rect x="272" y="464" width="72" height="12" rx="2" fill="#f5f4f2"/>
+<text x="308" y="473" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">RECORD TURN</text>
+<rect x="136" y="512" width="40" height="12" rx="2" fill="#f5f4f2"/>
+<text x="156" y="521" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">REPLY</text>
+<text x="468" y="268" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">standing, cued, recent</text>
+<text x="316" y="376" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">memory, then event</text>
+<text x="308" y="502" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">decision_id, refs</text>
+<rect x="12" y="32" width="136" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="12" y="32" width="136" height="56" rx="6" fill="#0b0a0a" stroke="#0b0a0a" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="80" y="58" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Person</text>
+<text x="80" y="73" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">in the channel</text>
+<rect x="164" y="32" width="136" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="164" y="32" width="136" height="56" rx="6" fill="#f5f4f2" stroke="#0b0a0a" stroke-width="1"/>
+<text x="232" y="58" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Harness</text>
+<text x="232" y="73" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">runs the agent</text>
+<rect x="316" y="32" width="136" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="316" y="32" width="136" height="56" rx="6" fill="#e2dfdb" stroke="#161414" stroke-width="1"/>
+<text x="384" y="58" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Memory server</text>
+<text x="384" y="73" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">answers the priming</text>
+<rect x="468" y="32" width="136" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="468" y="32" width="136" height="56" rx="6" fill="#0b0a0a" stroke="#0b0a0a" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="536" y="58" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Model</text>
+<text x="536" y="73" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">one turn</text>
+<line x1="16" y1="584" x2="624" y2="584" stroke="#d6d2ce" stroke-width="1"/>
+<line x1="16" y1="604" x2="44" y2="604" stroke="#45413f" stroke-width="1.2" marker-end="url(#turn-arrow)"/>
+<text x="56" y="607" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">call</text>
+<line x1="110" y1="604" x2="138" y2="604" stroke="#45413f" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#turn-arrow)"/>
+<text x="150" y="607" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">answer</text>
+<line x1="215" y1="604" x2="243" y2="604" stroke="#45413f" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#turn-arrow-open)"/>
+<text x="255" y="607" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">sent, no answer awaited</text>
+
+      </svg>

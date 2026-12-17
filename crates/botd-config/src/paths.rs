@@ -110,7 +110,7 @@ locations! {
         "The lock `bot config set` and `unset` hold while they edit `config.toml`.", "Yes, when no edit is running.";
     /// The directory of bot files. See [`XdgPaths::bot_file`].
     Bots: Config, "bots", "bots/*.toml",
-        "One file per bot. See [Bot files](#bot-files).", "Yes. The bot stops existing.";
+        "One file per bot, and its soul as `<name>.soul.md`. See [Bot files](#bot-files).", "Yes. The bot stops existing.";
     /// The directory of profile files. See [`XdgPaths::profile_file`].
     Profiles: Config, "profiles", "profiles/*.toml", "One file per profile. See [Profile files](#profile-files).", "Yes. The profile stops existing.";
     /// The directory of workflow files. See [`XdgPaths::workflow_file`].
