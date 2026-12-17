@@ -1,0 +1,18 @@
+# Shared checks from odonckers/conventions: shared files match, and the pull
+# request title and commits are lowercase Conventional Commits.
+name: Conventions
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  conventions:
+    uses: odonckers/conventions/.github/workflows/conventions.yml@ca5e184f7482372c7ca1e65cbbf6cda42904ec9d
+    with:
+      ref: ca5e184f7482372c7ca1e65cbbf6cda42904ec9d
