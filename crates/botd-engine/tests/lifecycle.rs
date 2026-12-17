@@ -11,7 +11,8 @@ use botd_domain::{
 };
 use botd_engine::{Engine, EngineError};
 use botd_provider::fake::{FakeDriver, FakeProgram};
-use botd_store::Outcome;
+use botd_store::testing::Session;
+use botd_store::{Outcome, WRITE_LOCK};
 use support::{
     Env, PATIENCE, Setup, THREAD, command, create_other, create_thread, create_thread_on, outcome,
     send, send_on, settled, still_alive, turn, wait_logged, wait_phase, wait_until, wait_until_on,
@@ -131,12 +132,12 @@ async fn a_thread_whose_actor_stopped_recovers_as_at_boot() {
     // A second connection makes every write to the log fail at once, as a
     // storage fault would, while reads go on. Every commit fails until the
     // trigger is dropped.
-    let fault = rusqlite::Connection::open(env.database()).unwrap();
-    fault
-        .execute_batch(
-            "CREATE TRIGGER fault BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected'); END;",
-        )
-        .unwrap();
+    let fault = env.session();
+    fault.execute(
+        "CREATE FUNCTION fault() RETURNS trigger LANGUAGE plpgsql
+             AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
+         CREATE TRIGGER fault BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION fault()",
+    );
     let failed = tokio::time::timeout(
         Duration::from_secs(120),
         engine.dispatch(
@@ -153,7 +154,7 @@ async fn a_thread_whose_actor_stopped_recovers_as_at_boot() {
         matches!(failed, Err(EngineError::Unavailable)),
         "{failed:?}"
     );
-    fault.execute_batch("DROP TRIGGER fault").unwrap();
+    fault.execute("DROP TRIGGER fault ON events");
     drop(fault);
 
     // The stopped actor closed the session it held.
@@ -318,12 +319,14 @@ fn late_fake() -> FakeProgram {
 async fn bind_while_committing(
     env: &Env,
     engine: &Engine,
-    lock: &rusqlite::Connection,
+    lock: &Session,
 ) -> tokio::task::JoinHandle<Result<Outcome, EngineError>> {
     create_thread(engine).await;
     send(engine, 0, "go").await;
     wait_logged(env, "sent ensure_thread").await;
-    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    lock.execute(&format!(
+        "BEGIN; SELECT pg_advisory_xact_lock({WRITE_LOCK})"
+    ));
     let renaming = tokio::spawn({
         let engine = engine.clone();
         async move {
@@ -355,7 +358,7 @@ async fn shutdown_returns_while_a_binding_waits_unread() {
             ..Setup::new("started\nhang\n")
         })
         .await;
-    let lock = rusqlite::Connection::open(env.database()).unwrap();
+    let lock = env.session();
     let renaming = bind_while_committing(&env, &engine, &lock).await;
 
     let stopping = tokio::spawn({
@@ -363,7 +366,7 @@ async fn shutdown_returns_while_a_binding_waits_unread() {
         async move { engine.shutdown().await }
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
-    lock.execute_batch("ROLLBACK").unwrap();
+    lock.execute("ROLLBACK");
     tokio::time::timeout(Duration::from_secs(15), stopping)
         .await
         .expect("shutdown hung")
@@ -386,15 +389,16 @@ async fn a_store_failure_while_a_binding_waits_unread_restarts_the_thread() {
             ..Setup::new("started\nhang\n")
         })
         .await;
-    let lock = rusqlite::Connection::open(env.database()).unwrap();
+    let lock = env.session();
     let renaming = bind_while_committing(&env, &engine, &lock).await;
 
     // Every write fails from the held-up rename on.
-    lock.execute_batch(
-        "CREATE TRIGGER fault BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected'); END;
-         COMMIT;",
-    )
-    .unwrap();
+    lock.execute(
+        "CREATE FUNCTION fault() RETURNS trigger LANGUAGE plpgsql
+             AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
+         CREATE TRIGGER fault BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION fault();
+         COMMIT",
+    );
     let failed = tokio::time::timeout(Duration::from_secs(30), renaming)
         .await
         .expect("the rename was never answered")
@@ -403,7 +407,7 @@ async fn a_store_failure_while_a_binding_waits_unread_restarts_the_thread() {
         matches!(failed, Err(EngineError::Unavailable)),
         "{failed:?}"
     );
-    lock.execute_batch("DROP TRIGGER fault").unwrap();
+    lock.execute("DROP TRIGGER fault ON events");
     drop(lock);
 
     let until = std::time::Instant::now() + PATIENCE;

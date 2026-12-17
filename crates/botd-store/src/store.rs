@@ -1,60 +1,38 @@
 //! Opening the database, committing batches and rebuilding read models.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
 
 use botd_domain::{
     CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence, StreamId,
     StreamVersion, ThreadStream, Timestamp,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use postgres::{Client, Transaction};
 use uuid::Uuid;
 
 use crate::batch::{Batch, Committed, Decision, NewEffect, Outcome};
-use crate::codec::{U64, json};
-use crate::error::{CommitError, FormatPart, OpenError, StoreError};
+use crate::codec::{int, int4, json, params};
+use crate::connection::{self, Connection, Durability, begin_write};
+use crate::error::{CommitError, OpenError, StoreError};
+use crate::import::{self, Imported};
+use crate::meta::{check_not_newer, meta_version, read_log_id, schema_version, set_meta};
 use crate::read::{self, Reader, fold_stream};
 use crate::schema::{
-    META_EVENT_SCHEMA_VERSION, META_LOG_ID, META_READ_MODEL_VERSION, MIGRATIONS, READ_MODEL_TABLES,
-    READ_MODEL_VERSION, SCHEMA_VERSION,
+    META_EVENT_SCHEMA_VERSION, META_LOG_ID, META_READ_MODEL_VERSION, META_SCHEMA_VERSION,
+    MIGRATIONS, READ_MODEL_TABLES, READ_MODEL_VERSION, SCHEMA_VERSION,
 };
-use crate::stream::Stream;
 use crate::stream::sealed::StreamState as _;
+use crate::stream::{self, Stream};
+use crate::target::Target;
 
-/// How long a write waits for another connection's write to finish.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// The size the WAL file is cut back to when SQLite restarts it. SQLite
-/// checkpoints at about 4 MiB, so in steady use the WAL stays below this
-/// and is never cut; after a long reader let it grow, it shrinks back.
-const JOURNAL_SIZE_LIMIT: i64 = 8 * 1024 * 1024;
-
-/// `store.durability`: when a commit is flushed to disk.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Durability {
-    /// Left to the WAL checkpoint. Survives a process crash; a power loss
-    /// can lose the last commits.
-    Normal,
-    /// Flushed before the commit returns, with `F_FULLFSYNC` on macOS.
-    /// Survives power loss.
-    #[default]
-    Full,
-}
-
-/// The SQLite settings a store's connection is running with, read back from
-/// SQLite itself.
+/// The settings a store's connection is running with, read back from
+/// PostgreSQL itself.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SqliteSettings {
-    pub journal_mode: String,
-    /// 0 off, 1 normal, 2 full, 3 extra.
-    pub synchronous: i64,
-    pub fullfsync: bool,
-    pub checkpoint_fullfsync: bool,
-    pub busy_timeout_ms: i64,
-    /// Bytes the WAL file is cut back to when it restarts.
-    pub journal_size_limit: i64,
-    /// 0 default, 1 file, 2 memory.
-    pub temp_store: i64,
+pub struct StoreSettings {
+    /// `on` or `off`.
+    pub synchronous_commit: String,
+    pub lock_timeout_ms: i64,
+    /// The server's `server_version_num`, such as 160004.
+    pub server_version_num: u32,
 }
 
 /// What [`Store::rebuild`] replayed.
@@ -68,106 +46,107 @@ pub struct RebuildReport {
     pub first_ignored: Option<(Sequence, Ignored)>,
 }
 
-/// The event store: one SQLite connection that owns the database file.
+/// The event store: one PostgreSQL connection to the database.
 ///
 /// Every method blocks. The engine calls it from one dedicated thread. A
-/// second `Store` on the same file is safe: writes wait for each other, and
-/// a commit checks the stream version inside its write transaction, so two
-/// writers of one stream cannot both succeed. Nothing is cached between
-/// transactions.
+/// second `Store` on the same database is safe: every write takes the same
+/// advisory lock first, so writers take turns, and a commit checks the
+/// stream version inside its write transaction, so two writers of one
+/// stream cannot both succeed. Nothing is cached between transactions.
 pub struct Store {
-    db: Connection,
-    log_id: LogId,
+    conn: Connection,
+    imported: Option<Imported>,
 }
 
 impl Store {
-    /// Opens or creates the database at `path` with owner-only permissions,
-    /// migrates its schema, and rebuilds the read models if they are behind.
+    /// Opens the database `target` names, creating its tables if it has
+    /// none, migrates its schema, and rebuilds the read models if they are
+    /// behind. The database must exist.
     ///
-    /// The caller holds the server lock beside the database while migrations
-    /// may run.
-    pub fn open(path: &Path, durability: Durability) -> Result<Self, OpenError> {
-        create_owner_only(path)?;
-        let mut db = Connection::open(path)?;
-        db.busy_timeout(BUSY_TIMEOUT)?;
-        check_not_newer(&db)?;
-        let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
-        if mode != "wal" {
-            return Err(StoreError::corrupt(format!("journal mode is {mode}, not wal")).into());
-        }
-        let (synchronous, fullfsync) = match durability {
-            Durability::Normal => ("NORMAL", "OFF"),
-            Durability::Full => ("FULL", "ON"),
-        };
-        // `temp_store = MEMORY` keeps each savepoint's sub-journal in memory. Every
-        // batch of `commit_group` runs in a savepoint, and with the default the
-        // sub-journal is a temporary file: a group of 4 then committed at a quarter
-        // of the speed. A sub-journal holds the pages one batch changed, and no
-        // query here sorts outside an index, so the memory stays small.
-        db.execute_batch(&format!(
-            "PRAGMA synchronous = {synchronous};
-             PRAGMA fullfsync = {fullfsync};
-             PRAGMA checkpoint_fullfsync = {fullfsync};
-             PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT};
-             PRAGMA temp_store = MEMORY;"
-        ))?;
-        migrate(&mut db)?;
-        let log_id = meta(&db, META_LOG_ID)?
-            .ok_or_else(|| StoreError::corrupt("no log id"))?
-            .parse::<LogId>()
-            .map_err(|e| StoreError::corrupt(format!("log id: {e}")))?;
-        let mut store = Self { db, log_id };
-        if meta_version(&store.db, META_READ_MODEL_VERSION)? < READ_MODEL_VERSION {
-            store.rebuild()?;
-        }
-        // A crash can leave a WAL as large as it ever grew.
-        store.checkpoint_truncate()?;
-        Ok(store)
+    /// The caller holds the server lock while migrations may run.
+    pub fn open(target: &Target, durability: Durability) -> Result<Self, OpenError> {
+        Self::open_inner(target, durability, None)
     }
 
-    pub const fn log_id(&self) -> LogId {
-        self.log_id
+    /// Does what [`open`](Self::open) does, and first imports the SQLite
+    /// `botd.db` of botd before 0.2, if the file is at `legacy` and the
+    /// database holds no log yet. The import and the rebuild after it are
+    /// one transaction, so a failure leaves the database as it was. A
+    /// database that holds a log is never imported into, and the file is
+    /// never changed. See [`imported`](Self::imported) for what happened.
+    pub fn open_importing(
+        target: &Target,
+        durability: Durability,
+        legacy: &Path,
+    ) -> Result<Self, OpenError> {
+        Self::open_inner(target, durability, Some(legacy))
     }
 
-    pub fn settings(&self) -> Result<SqliteSettings, StoreError> {
-        let pragma = |name: &str| -> rusqlite::Result<i64> {
-            self.db
-                .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
+    fn open_inner(
+        target: &Target,
+        durability: Durability,
+        legacy: Option<&Path>,
+    ) -> Result<Self, OpenError> {
+        let mut client = connection::open(target, Some(durability))?;
+        migrate(&mut client)?;
+        let mut tx = begin_write(&mut client)?;
+        let imported = match legacy {
+            Some(path) => import::run(&mut tx, path)?,
+            None => None,
         };
-        Ok(SqliteSettings {
-            journal_mode: self.db.query_row("PRAGMA journal_mode", [], |r| r.get(0))?,
-            synchronous: pragma("synchronous")?,
-            fullfsync: pragma("fullfsync")? != 0,
-            checkpoint_fullfsync: pragma("checkpoint_fullfsync")? != 0,
-            busy_timeout_ms: pragma("busy_timeout")?,
-            journal_size_limit: pragma("journal_size_limit")?,
-            temp_store: pragma("temp_store")?,
+        // An import brings events the read models have never seen, even into
+        // a database whose read models are already of the current version.
+        if imported.is_some()
+            || meta_version(&mut tx, META_READ_MODEL_VERSION)? < READ_MODEL_VERSION
+        {
+            rebuild_in(&mut tx).map_err(|error| match legacy {
+                Some(path) if imported.is_some() => import::after_copy(path, error),
+                _ => error.into(),
+            })?;
+        }
+        let log_id = read_log_id(&mut tx)?;
+        tx.commit().map_err(StoreError::from)?;
+        Ok(Self {
+            conn: Connection::new(client, target.clone(), Some(durability), log_id),
+            imported,
         })
     }
 
-    /// Copies the whole WAL into the database and empties the WAL file.
-    /// Waits up to the busy timeout for readers on older snapshots, and
-    /// leaves what they still need when they outlast it.
-    fn checkpoint_truncate(&self) -> Result<(), StoreError> {
-        self.db
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-        Ok(())
+    /// What [`open_importing`](Self::open_importing) copied from `botd.db`
+    /// when it opened this store, or `None` if it copied nothing.
+    pub const fn imported(&self) -> Option<&Imported> {
+        self.imported.as_ref()
+    }
+
+    pub const fn log_id(&self) -> LogId {
+        self.conn.log_id()
+    }
+
+    pub fn settings(&mut self) -> Result<StoreSettings, StoreError> {
+        let row = self.conn.client()?.query_one(
+            "SELECT current_setting('synchronous_commit'),
+                 (SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'),
+                 current_setting('server_version_num')::integer",
+            &[],
+        )?;
+        Ok(StoreSettings {
+            synchronous_commit: row.try_get(0)?,
+            lock_timeout_ms: row.try_get(1)?,
+            server_version_num: u32::try_from(row.try_get::<_, i32>(2)?).unwrap_or_default(),
+        })
     }
 
     /// Runs `f` against one consistent snapshot of the database.
     ///
-    /// `f` runs inside a read transaction. While it is open the WAL cannot
-    /// be checkpointed past its snapshot and grows with every commit, so `f`
-    /// must be short: it must never wait on network I/O, a client or a lock.
-    /// Read what is needed, return, and send it afterwards.
+    /// `f` runs inside a `REPEATABLE READ` read-only transaction. While it
+    /// is open PostgreSQL cannot clean up rows it can still see, so `f` must
+    /// be short: it must never wait on network I/O, a client or a lock. Read
+    /// what is needed, return, and send it afterwards.
     pub fn read<T>(
-        &self,
-        f: impl FnOnce(&Reader<'_>) -> Result<T, StoreError>,
+        &mut self,
+        f: impl FnOnce(&mut Reader<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let tx = self.db.unchecked_transaction()?;
-        let out = f(&Reader { db: &tx })?;
-        tx.commit()?;
-        Ok(out)
+        self.conn.read(false, f)
     }
 
     /// Commits one command's decision against `state`, the stream state it
@@ -183,10 +162,8 @@ impl Store {
         state: S,
         batch: Batch<S::Event>,
     ) -> Result<Committed<S>, CommitError> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let committed = commit_batch(&tx, state, batch)?;
+        let mut tx = self.conn.begin_write()?;
+        let committed = commit_batch(&mut tx, state, batch)?;
         tx.commit()?;
         Ok(committed)
     }
@@ -206,14 +183,12 @@ impl Store {
         &mut self,
         batches: Vec<(S, Batch<S::Event>)>,
     ) -> Result<Vec<Result<Committed<S>, CommitError>>, StoreError> {
-        let mut tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut tx = self.conn.begin_write()?;
         let mut results = Vec::with_capacity(batches.len());
         for (state, batch) in batches {
             // Dropping a savepoint rolls back what the batch wrote.
-            let savepoint = tx.savepoint()?;
-            match commit_batch(&savepoint, state, batch) {
+            let mut savepoint = tx.transaction()?;
+            match commit_batch(&mut savepoint, state, batch) {
                 Ok(committed) => {
                     savepoint.commit()?;
                     results.push(Ok(committed));
@@ -234,14 +209,12 @@ impl Store {
         at: Timestamp,
         error: Option<&str>,
     ) -> Result<bool, StoreError> {
-        let changed = self
-            .db
-            .prepare_cached(
-                "UPDATE pending_effects
-                 SET attempts = attempts + 1, last_attempt_at = ?2, last_error = ?3
-                 WHERE command_id = ?1",
-            )?
-            .execute(params![command.to_string(), at.0, error])?;
+        let changed = self.conn.client()?.execute(
+            "UPDATE pending_effects
+             SET attempts = attempts + 1, last_attempt_at = $2, last_error = $3
+             WHERE command_id = $1",
+            params![command.to_string(), at.0, error],
+        )?;
         Ok(changed == 1)
     }
 
@@ -249,113 +222,42 @@ impl Store {
     /// with the domain reducers, in one transaction: a crash leaves the old
     /// read models. Holds one stream's state in memory at a time.
     pub fn rebuild(&mut self) -> Result<RebuildReport, StoreError> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let tables: Vec<String> = tx
-            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'rm\\_%' ESCAPE '\\'")?
-            .query_map([], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
-        for table in tables {
-            tx.execute_batch(&format!("DROP TABLE \"{table}\""))?;
-        }
-        tx.execute_batch(READ_MODEL_TABLES)?;
-        let mut report = RebuildReport::default();
-        let mut after = String::new();
-        loop {
-            let streams: Vec<String> = tx
-                .prepare_cached(
-                    "SELECT DISTINCT stream FROM events WHERE stream > ?1 ORDER BY stream LIMIT 256",
-                )?
-                .query_map(params![after], |r| r.get(0))?
-                .collect::<Result<_, _>>()?;
-            let Some(last) = streams.last() else { break };
-            after.clone_from(last);
-            for stream in streams {
-                let id: StreamId = stream
-                    .parse()
-                    .map_err(|e| StoreError::corrupt(format!("stream {stream}: {e}")))?;
-                let mut on_ignored = |sequence, reason| {
-                    report.ignored += 1;
-                    report.first_ignored.get_or_insert((sequence, reason));
-                };
-                let version = match id {
-                    StreamId::Project(p) => {
-                        let s = fold_stream(&tx, ProjectStream::new(p), &mut on_ignored)?;
-                        s.write_all(&tx)?;
-                        s.version()
-                    }
-                    StreamId::Thread(t) => {
-                        let s = fold_stream(&tx, ThreadStream::new(t), &mut on_ignored)?;
-                        s.write_all(&tx)?;
-                        s.version()
-                    }
-                };
-                report.streams += 1;
-                report.events += version.0;
-            }
-        }
-        set_meta(
-            &tx,
-            META_READ_MODEL_VERSION,
-            &READ_MODEL_VERSION.to_string(),
-        )?;
+        let mut tx = self.conn.begin_write()?;
+        let report = rebuild_in(&mut tx)?;
         tx.commit()?;
-        // The rebuild rewrote every read-model page into the WAL.
-        self.checkpoint_truncate()?;
         Ok(report)
     }
 }
 
-/// A read-only connection to a store's database, so snapshot reads do not
-/// queue behind the writer's commits and flushes.
+/// A connection to a store's database that only reads, so snapshot reads do
+/// not wait behind anything the writer holds.
 ///
 /// It opens a database [`Store::open`] has already created and migrated,
-/// runs no migration, and cannot write. WAL mode lets it read while a commit
-/// is in flight: each [`read`](Self::read) sees the last commit that
-/// finished before it started. Open one per reading thread.
+/// runs no migration, and cannot write. PostgreSQL's snapshots let it read
+/// while a commit is in flight: each [`read`](Self::read) sees the last
+/// commit that finished before it started. Open one per reading thread.
 ///
-/// Each read checks that the database is still the one the handle opened:
-/// that the path names the same file and the snapshot carries the same log
-/// id. If another file was moved over the path, or the file now holds
-/// another log, the read fails with [`ErrorKind::Replaced`](crate::ErrorKind::Replaced)
-/// instead of returning rows from a log the caller does not know.
+/// Each read checks that the database still holds the log the handle
+/// opened, by its log id. If the database was dropped and made again, or
+/// another log now fills it, the read fails with
+/// [`ErrorKind::Replaced`](crate::ErrorKind::Replaced) instead of returning
+/// rows from a log the caller does not know.
 pub struct ReadHandle {
-    db: Connection,
-    log_id: LogId,
-    path: PathBuf,
-    file: Option<FileIdentity>,
-}
-
-/// The device and inode a path named when a handle opened it, where the
-/// platform has them.
-type FileIdentity = (u64, u64);
-
-#[cfg(unix)]
-fn file_identity(path: &Path) -> std::io::Result<Option<FileIdentity>> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata(path)?;
-    Ok(Some((meta.dev(), meta.ino())))
-}
-
-#[cfg(not(unix))]
-fn file_identity(_: &Path) -> std::io::Result<Option<FileIdentity>> {
-    Ok(None)
+    conn: Connection,
 }
 
 impl ReadHandle {
-    /// Opens the database at `path` read-only. Fails if it does not exist or
-    /// its schema or read models are not the versions this build writes.
-    pub fn open(path: &Path) -> Result<Self, OpenError> {
-        let db = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        db.busy_timeout(BUSY_TIMEOUT)?;
-        db.pragma_update(None, "query_only", true)?;
-        check_not_newer(&db)?;
-        let schema = user_version(&db)?;
-        let read_models = meta_version(&db, META_READ_MODEL_VERSION)?;
+    /// Opens the database `target` names. Fails if it has no store, or its
+    /// schema or read models are not the versions this build writes.
+    pub fn open(target: &Target) -> Result<Self, OpenError> {
+        let mut client = connection::open(target, None)?;
+        check_not_newer(&mut client)?;
+        let schema = schema_version(&mut client)?;
+        let read_models = if schema == 0 {
+            0
+        } else {
+            meta_version(&mut client, META_READ_MODEL_VERSION)?
+        };
         if schema != SCHEMA_VERSION || read_models != READ_MODEL_VERSION {
             return Err(StoreError::other(format!(
                 "the database has schema {schema} and read models {read_models}, not \
@@ -363,52 +265,84 @@ impl ReadHandle {
             ))
             .into());
         }
-        let log_id = meta(&db, META_LOG_ID)?
-            .ok_or_else(|| StoreError::corrupt("no log id"))?
-            .parse::<LogId>()
-            .map_err(|e| StoreError::corrupt(format!("log id: {e}")))?;
-        let file = file_identity(path).map_err(StoreError::from)?;
+        let log_id = read_log_id(&mut client)?;
         Ok(Self {
-            db,
-            log_id,
-            path: path.to_owned(),
-            file,
+            conn: Connection::new(client, target.clone(), None, log_id),
         })
     }
 
     pub const fn log_id(&self) -> LogId {
-        self.log_id
+        self.conn.log_id()
     }
 
     /// Runs `f` against one consistent snapshot, under the same rules as
     /// [`Store::read`]: `f` must be short and never wait on network I/O.
     pub fn read<T>(
-        &self,
-        f: impl FnOnce(&Reader<'_>) -> Result<T, StoreError>,
+        &mut self,
+        f: impl FnOnce(&mut Reader<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        match file_identity(&self.path) {
-            Ok(file) if file == self.file => {}
-            Ok(_) => return Err(StoreError::replaced()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(StoreError::replaced());
-            }
-            Err(e) => return Err(e.into()),
-        }
-        let tx = self.db.unchecked_transaction()?;
-        let log_id = meta(&tx, META_LOG_ID)?;
-        if log_id.as_deref() != Some(self.log_id.to_string().as_str()) {
-            return Err(StoreError::replaced());
-        }
-        let out = f(&Reader { db: &tx })?;
-        tx.commit()?;
-        Ok(out)
+        self.conn.read(true, f)
     }
+}
+
+/// Drops every read-model table and replays the log into new ones, in the
+/// caller's write transaction.
+fn rebuild_in(tx: &mut Transaction<'_>) -> Result<RebuildReport, StoreError> {
+    let tables = tx.query(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'rm\\_%'",
+        &[],
+    )?;
+    for table in tables {
+        let name: String = table.try_get(0)?;
+        tx.batch_execute(&format!("DROP TABLE \"{name}\""))?;
+    }
+    tx.batch_execute(READ_MODEL_TABLES)?;
+    let mut report = RebuildReport::default();
+    let mut after = String::new();
+    loop {
+        let streams: Vec<String> = tx
+            .query(
+                "SELECT stream FROM events WHERE stream > $1
+                 GROUP BY stream ORDER BY stream LIMIT 256",
+                params![after],
+            )?
+            .iter()
+            .map(|row| row.try_get(0))
+            .collect::<Result<_, _>>()?;
+        let Some(last) = streams.last() else { break };
+        after.clone_from(last);
+        for stream in streams {
+            let id: StreamId = stream
+                .parse()
+                .map_err(|e| StoreError::corrupt(format!("stream {stream}: {e}")))?;
+            let mut on_ignored = |sequence, reason| {
+                report.ignored += 1;
+                report.first_ignored.get_or_insert((sequence, reason));
+            };
+            let version = match id {
+                StreamId::Project(p) => {
+                    let s = fold_stream(tx, ProjectStream::new(p), &mut on_ignored)?;
+                    s.write_all(tx)?;
+                    s.version()
+                }
+                StreamId::Thread(t) => {
+                    let s = fold_stream(tx, ThreadStream::new(t), &mut on_ignored)?;
+                    s.write_all(tx)?;
+                    s.version()
+                }
+            };
+            report.streams += 1;
+            report.events += version.0;
+        }
+    }
+    set_meta(tx, META_READ_MODEL_VERSION, &READ_MODEL_VERSION.to_string())?;
+    Ok(report)
 }
 
 /// Checks and writes one batch inside the caller's transaction or savepoint.
 /// On an error the caller rolls back what it wrote.
 fn commit_batch<S: Stream>(
-    db: &Connection,
+    db: &mut Transaction<'_>,
     mut state: S,
     batch: Batch<S::Event>,
 ) -> Result<Committed<S>, CommitError> {
@@ -438,16 +372,16 @@ fn commit_batch<S: Stream>(
     let command = batch.command.to_string();
     let outcome = match batch.decision {
         Decision::Reject(rejection) => {
-            db.prepare_cached(
+            db.execute(
                 "INSERT INTO command_receipts (command_id, stream, recorded_at, rejection)
-                 VALUES (?1, ?2, ?3, ?4)",
-            )?
-            .execute(params![
-                command,
-                stream.to_string(),
-                batch.recorded_at.0,
-                json(&rejection)?
-            ])?;
+                 VALUES ($1, $2, $3, $4)",
+                params![
+                    command,
+                    stream.to_string(),
+                    batch.recorded_at.0,
+                    json(&rejection)?
+                ],
+            )?;
             Outcome::Rejected(rejection)
         }
         Decision::Accept { events, effects } => {
@@ -461,6 +395,7 @@ fn commit_batch<S: Stream>(
                 .enumerate()
                 .map(|(index, event)| encode(&state.wrap(event), index))
                 .collect::<Result<Vec<_>, _>>()?;
+            check_effects(&effects)?;
             state.write_changed(db, actual)?;
             let end = append_events(
                 db,
@@ -477,8 +412,10 @@ fn commit_batch<S: Stream>(
             }
         }
     };
-    db.prepare_cached("DELETE FROM pending_effects WHERE command_id = ?1")?
-        .execute(params![command])?;
+    db.execute(
+        "DELETE FROM pending_effects WHERE command_id = $1",
+        params![command],
+    )?;
     Ok(Committed {
         state,
         outcome,
@@ -489,10 +426,35 @@ fn commit_batch<S: Stream>(
 /// An event's `type` and payload text, or why it cannot be stored.
 fn encode(event: &Event, index: usize) -> Result<(String, String), CommitError> {
     let unencodable = |reason: String| CommitError::Unencodable { index, reason };
+    if let Some((field, _)) = stream::column_text(event)
+        .into_iter()
+        .find(|(_, text)| text.contains('\0'))
+    {
+        return Err(unencodable(nul_in(field)));
+    }
     let payload = event.encode().map_err(|e| unencodable(e.to_string()))?;
     let kind = event_type(&payload).map_err(unencodable)?;
     let text = serde_json::to_string(&payload).map_err(|e| unencodable(e.to_string()))?;
     Ok((kind, text))
+}
+
+/// Refuses an effect whose text PostgreSQL could not keep. Its payload is
+/// JSON text, which escapes a NUL; its kind is a column of its own.
+fn check_effects(effects: &[NewEffect]) -> Result<(), CommitError> {
+    match effects
+        .iter()
+        .position(|effect| effect.kind.0.contains('\0'))
+    {
+        Some(index) => Err(CommitError::UnencodableEffect {
+            index,
+            reason: nul_in("kind"),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn nul_in(field: &str) -> String {
+    format!("the {field} holds a NUL character, which PostgreSQL cannot store in text")
 }
 
 /// The payload's `type`, which every stored event must name.
@@ -506,7 +468,7 @@ fn event_type(payload: &serde_json::Value) -> Result<String, String> {
 /// Inserts the encoded events of an accepted batch from sequence `start` and
 /// its receipt, and returns the sequence after the last event.
 fn append_events(
-    db: &Connection,
+    db: &mut Transaction<'_>,
     stream: StreamId,
     from: StreamVersion,
     start: u64,
@@ -517,35 +479,35 @@ fn append_events(
     let stream = stream.to_string();
     let mut next = start;
     for (version, (kind, payload)) in (from.0 + 1..).zip(events) {
-        db.prepare_cached(
+        db.execute(
             "INSERT INTO events (sequence, stream, version, command_id, recorded_at,
                  schema_version, type, payload)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        )?
-        .execute(params![
-            U64(next),
-            stream,
-            U64(version),
-            command,
-            at.0,
-            EVENT_SCHEMA_VERSION,
-            kind,
-            payload
-        ])?;
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            params![
+                int(next)?,
+                stream,
+                int(version)?,
+                command,
+                at.0,
+                int4(EVENT_SCHEMA_VERSION)?,
+                kind,
+                payload
+            ],
+        )?;
         next += 1;
     }
-    db.prepare_cached(
+    db.execute(
         "INSERT INTO command_receipts (command_id, stream, recorded_at, first_sequence,
              end_sequence)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-    )?
-    .execute(params![command, stream, at.0, U64(start), U64(next)])?;
+         VALUES ($1, $2, $3, $4, $5)",
+        params![command, stream, at.0, int(start)?, int(next)?],
+    )?;
     Ok(next)
 }
 
 /// Adds the pending effects an accepted batch owes.
 fn add_effects(
-    db: &Connection,
+    db: &mut Transaction<'_>,
     source: &str,
     at: Timestamp,
     effects: Vec<NewEffect>,
@@ -553,138 +515,59 @@ fn add_effects(
     for effect in effects {
         let id = effect.command.to_string();
         let taken: bool = db
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM command_receipts WHERE command_id = ?1)
-                     OR EXISTS (SELECT 1 FROM pending_effects WHERE command_id = ?1)",
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM command_receipts WHERE command_id = $1)
+                     OR EXISTS (SELECT 1 FROM pending_effects WHERE command_id = $1)",
+                params![id],
             )?
-            .query_row(params![id], |r| r.get(0))?;
+            .try_get(0)?;
         if taken || id == source {
             return Err(CommitError::EffectIdTaken(effect.command));
         }
-        db.prepare_cached(
+        db.execute(
             "INSERT INTO pending_effects (command_id, source_command, target, kind,
                  schema_version, payload, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )?
-        .execute(params![
-            id,
-            source,
-            effect.target.to_string(),
-            effect.kind.0,
-            effect.schema_version,
-            json(&effect.payload)?,
-            at.0
-        ])?;
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            params![
+                id,
+                source,
+                effect.target.to_string(),
+                effect.kind.0,
+                int4(effect.schema_version)?,
+                json(&effect.payload)?,
+                at.0
+            ],
+        )?;
     }
     Ok(())
 }
 
 /// Applies the pending migrations in one transaction, stamping the log id
-/// with the first.
-fn migrate(db: &mut Connection) -> Result<(), StoreError> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let from = user_version(&tx)?;
+/// with the first. Refuses a database any of whose versions is newer than
+/// this build's before it changes anything.
+fn migrate(client: &mut Client) -> Result<(), OpenError> {
+    let mut tx = begin_write(client)?;
+    check_not_newer(&mut tx)?;
+    let from = schema_version(&mut tx)?;
     let pending = MIGRATIONS
         .get(usize::try_from(from).unwrap_or(usize::MAX)..)
         .unwrap_or_default();
     for sql in pending {
-        tx.execute_batch(sql)?;
+        tx.batch_execute(sql).map_err(StoreError::from)?;
     }
     if from == 0 {
-        set_meta(&tx, META_LOG_ID, &Uuid::new_v4().to_string())?;
-        set_meta(&tx, META_READ_MODEL_VERSION, "0")?;
+        set_meta(&mut tx, META_LOG_ID, &Uuid::new_v4().to_string())?;
+        set_meta(&mut tx, META_READ_MODEL_VERSION, "0")?;
     }
-    if meta_version(&tx, META_EVENT_SCHEMA_VERSION)? < EVENT_SCHEMA_VERSION {
+    if meta_version(&mut tx, META_EVENT_SCHEMA_VERSION)? < EVENT_SCHEMA_VERSION {
         set_meta(
-            &tx,
+            &mut tx,
             META_EVENT_SCHEMA_VERSION,
             &EVENT_SCHEMA_VERSION.to_string(),
         )?;
     }
-    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    tx.commit()?;
-    Ok(())
-}
-
-fn user_version(db: &Connection) -> rusqlite::Result<u32> {
-    db.query_row("PRAGMA user_version", [], |r| r.get(0))
-}
-
-fn meta(db: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
-    db.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
-        r.get(0)
-    })
-    .optional()
-}
-
-fn meta_version(db: &Connection, key: &str) -> Result<u32, StoreError> {
-    meta(db, key)?.map_or(Ok(0), |v| {
-        v.parse()
-            .map_err(|e| StoreError::corrupt(format!("{key} `{v}`: {e}")))
-    })
-}
-
-fn set_meta(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
-    db.execute(
-        "INSERT INTO meta (key, value) VALUES (?1, ?2)
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        params![key, value],
-    )?;
-    Ok(())
-}
-
-/// Refuses a database any of whose versions is newer than this build's.
-fn check_not_newer(db: &Connection) -> Result<(), OpenError> {
-    let newer = |part, found: u32, supported: u32| {
-        if found > supported {
-            Err(OpenError::NewerDatabase {
-                part,
-                found,
-                supported,
-            })
-        } else {
-            Ok(())
-        }
-    };
-    let schema = user_version(db)?;
-    newer(FormatPart::Schema, schema, SCHEMA_VERSION)?;
-    if schema == 0 {
-        return Ok(());
-    }
-    newer(
-        FormatPart::ReadModels,
-        meta_version(db, META_READ_MODEL_VERSION)?,
-        READ_MODEL_VERSION,
-    )?;
-    newer(
-        FormatPart::Events,
-        meta_version(db, META_EVENT_SCHEMA_VERSION)?,
-        EVENT_SCHEMA_VERSION,
-    )
-}
-
-/// Creates the database file readable and writable by its owner only, or
-/// takes group and other access away from an existing one. SQLite gives the
-/// WAL and shared-memory files the database file's permissions.
-#[cfg(unix)]
-fn create_owner_only(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(path)?;
-    let mut permissions = file.metadata()?.permissions();
-    if permissions.mode() & 0o077 != 0 {
-        permissions.set_mode(permissions.mode() & 0o700);
-        file.set_permissions(permissions)?;
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn create_owner_only(_: &Path) -> std::io::Result<()> {
+    set_meta(&mut tx, META_SCHEMA_VERSION, &SCHEMA_VERSION.to_string())?;
+    tx.commit().map_err(StoreError::from)?;
     Ok(())
 }
 

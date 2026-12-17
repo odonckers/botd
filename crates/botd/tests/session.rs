@@ -2,7 +2,7 @@
 //! `botd` together, on a temporary XDG tree, with the fake provider
 //! as a real child process.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,11 +13,14 @@ use botd_client::domain::{
 };
 use botd_client::protocol::{CommandOutcome, ThreadStatus};
 use botd_client::{Client, ConnectOptions, Status, SyncState, ThreadMirror, View};
-use botd_config::{Location, Sources, XdgPaths};
+use botd_config::{Location, Sources};
 use botd_engine::ProviderDriver;
 use botd_engine::fake::{FakeDriver, FakeProgram};
 use botd_server::Server;
+use support::Home;
 use tokio::sync::oneshot;
+
+mod support;
 
 #[test]
 fn fake_provider() {
@@ -36,44 +39,7 @@ say hi there
 complete
 ";
 
-/// A home folder with every XDG directory under it.
-struct Home {
-    dir: tempfile::TempDir,
-}
-
 impl Home {
-    fn new() -> Self {
-        Self {
-            dir: tempfile::tempdir().unwrap(),
-        }
-    }
-
-    fn path(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn vars(&self) -> Vec<(&'static str, PathBuf)> {
-        let home = self.path();
-        vec![
-            ("HOME", home.to_owned()),
-            ("XDG_CONFIG_HOME", home.join("config")),
-            ("XDG_DATA_HOME", home.join("data")),
-            ("XDG_STATE_HOME", home.join("state")),
-            ("XDG_CACHE_HOME", home.join("cache")),
-            ("XDG_RUNTIME_DIR", home.join("run")),
-        ]
-    }
-
-    fn paths(&self) -> XdgPaths {
-        let vars = self.vars();
-        XdgPaths::resolve(self.path(), |name| {
-            vars.iter()
-                .find(|(k, _)| *k == name)
-                .map(|(_, v)| v.clone().into_os_string())
-        })
-        .unwrap()
-    }
-
     fn bot(&self, args: &[&str]) -> Output {
         self.run(env!("CARGO_BIN_EXE_bot"), args)
     }

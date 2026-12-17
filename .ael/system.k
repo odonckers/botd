@@ -735,8 +735,8 @@ impl.Bind(ref.component("engine").state("thread_run")) {
 
 impl.Bind(ref.interface("event_log_format")) {
     verified_by = [
-        impl.file("crates/botd-domain/tests/stored_format.rs", purpose = "Pins the JSON payload of every event variant, every nested enum variant and every rejection a command receipt keeps, and decodes the golden files. Does not cover the SQLite schema.")
-        impl.symbol("schema_matches_the_golden_file", file = "crates/botd-store/tests/format.rs", purpose = "Pins the SQLite schema, its user_version and the read-model and event schema versions in meta.")
+        impl.file("crates/botd-domain/tests/stored_format.rs", purpose = "Pins the JSON payload of every event variant, every nested enum variant and every rejection a command receipt keeps, and decodes the golden files. Does not cover the PostgreSQL schema.")
+        impl.symbol("schema_matches_the_golden_file", file = "crates/botd-store/tests/format.rs", purpose = "Pins the PostgreSQL schema, as the catalog reports it, and the schema, read-model and event schema versions in meta.")
         impl.symbol("a_newer_database_is_refused_and_left_unchanged", file = "crates/botd-store/tests/format.rs", purpose = "A database with a newer schema, read-model or event version fails to open with NewerDatabase and is not changed.")
     ]
 }
@@ -755,10 +755,10 @@ impl.Bind(ref.component("store")) {
     code = [
         impl.symbol("Store::commit", purpose = "Checks the receipt and the stream version inside one write transaction, folds the batch with the domain reducer and refuses an ignored event, then writes the events, receipt, read-model rows and pending effects, and removes the effect the command carries out.")
         impl.symbol("Store::rebuild", purpose = "Drops every rm_ table and replays the log stream by stream through the domain reducers, in one transaction.")
-        impl.symbol("Store::open", purpose = "Owner-only file, durability pragmas, newer-database refusal, migrations with the log id stamped in the first, and a rebuild when read models are behind.")
+        impl.symbol("Store::open", purpose = "Connects to a PostgreSQL target, sets synchronous_commit from the durability, refuses a newer database, runs migrations under the write lock with the log id stamped in the first, and rebuilds when read models are behind.")
         impl.symbol("Store::commit_group", purpose = "Commits several batches in one transaction and one flush, each in its own savepoint so a refused batch leaves no trace and the others still commit.")
         impl.symbol("Reader", purpose = "Bounded reads from one read transaction: events after a sequence, a stream's events, stream state, receipts, pending effects and the read models.")
-        impl.symbol("ReadHandle", purpose = "A read-only connection that runs no migration, so snapshot reads do not queue behind the writer's flushes. Each read fails with ErrorKind::Replaced once the path names another file or the snapshot another log id.")
+        impl.symbol("ReadHandle", purpose = "A read-only connection that runs no migration, so snapshot reads do not queue behind the writer's flushes. Each read fails with ErrorKind::Replaced once the snapshot holds another log id.")
     ]
 }
 
@@ -788,7 +788,7 @@ impl.Bind(ref.component("store").operation("migrate_and_rebuild")) {
 
 impl.Bind(ref.component("store").config("durability")) {
     code = [impl.symbol("Durability")]
-    verified_by = [impl.symbol("durability_sets_the_pragmas", file = "crates/botd-store/tests/format.rs", purpose = "Reads back synchronous, fullfsync and checkpoint_fullfsync for each value and for the default.")]
+    verified_by = [impl.symbol("durability_sets_synchronous_commit", file = "crates/botd-store/tests/format.rs", purpose = "Reads back synchronous_commit and the lock timeout for each value and for the default.")]
 }
 
 impl.Bind(ref.invariant("events_and_read_models_commit_together")) {
@@ -801,7 +801,7 @@ impl.Bind(ref.invariant("read_models_are_rebuildable")) {
 
 impl.Bind(ref.invariant("log_is_append_only")) {
     verified_by = [
-        impl.symbol("the_log_cannot_be_rewritten", file = "crates/botd-store/tests/format.rs", purpose = "Updating or deleting an event or a receipt aborts.")
+        impl.symbol("the_log_cannot_be_rewritten", file = "crates/botd-store/tests/format.rs", purpose = "Updating, deleting or truncating an event or a receipt aborts.")
         impl.symbol("concurrent_handles_on_different_streams_wait_for_each_other", file = "crates/botd-store/tests/commit.rs", purpose = "Four handles commit at once and the sequences are gap-free.")
         impl.symbol("killing_during_commits_never_leaves_a_partial_batch", file = "crates/botd-store/tests/crash.rs", purpose = "Sequences stay gap-free and stream versions contiguous across crashes.")
     ]

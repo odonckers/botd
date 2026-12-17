@@ -14,8 +14,11 @@ use std::time::Duration;
 
 use botd_client::domain::{ItemContent, ProviderContent, ThreadId, TurnPhase};
 use botd_client::{Client, ConnectOptions, ThreadMirror, View};
-use botd_config::{Location, XdgPaths};
+use botd_config::Location;
 use serde_json::Value;
+use support::Home;
+
+mod support;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const SCRIPT_ENV: &str = "BOTD_STANDIN_SCRIPT";
@@ -82,17 +85,10 @@ fn play(script: &str) -> ! {
     std::process::exit(0);
 }
 
-/// A home folder with every XDG directory under it, and a `bin` folder
-/// holding the stand-in `claude`.
-struct Home {
-    dir: tempfile::TempDir,
-}
-
 impl Home {
-    fn new() -> Self {
-        let home = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
+    /// A home with a `bin` folder holding the stand-in `claude`.
+    fn with_claude() -> Self {
+        let home = Self::new();
         let bin = home.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
         let script = home.path().join("turn.script");
@@ -120,42 +116,16 @@ pwd > '{cwd}'
         home
     }
 
-    fn path(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn vars(&self) -> Vec<(&'static str, PathBuf)> {
-        let home = self.path();
-        vec![
-            ("HOME", home.to_owned()),
-            ("XDG_CONFIG_HOME", home.join("config")),
-            ("XDG_DATA_HOME", home.join("data")),
-            ("XDG_STATE_HOME", home.join("state")),
-            ("XDG_CACHE_HOME", home.join("cache")),
-            ("XDG_RUNTIME_DIR", home.join("run")),
-            (
-                "PATH",
-                format!("{}:/usr/bin:/bin", home.join("bin").display()).into(),
-            ),
-        ]
-    }
-
-    fn paths(&self) -> XdgPaths {
-        let vars = self.vars();
-        XdgPaths::resolve(self.path(), |name| {
-            vars.iter()
-                .find(|(k, _)| *k == name)
-                .map(|(_, v)| v.clone().into_os_string())
-        })
-        .unwrap()
-    }
-
     fn command(&self, program: &str, args: &[&str]) -> Command {
         let mut command = Command::new(program);
         command
             .args(args)
             .env_clear()
             .envs(self.vars())
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.path().join("bin").display()),
+            )
             .current_dir(self.path());
         command
     }
@@ -164,12 +134,6 @@ pwd > '{cwd}'
         self.command(env!("CARGO_BIN_EXE_bot"), args)
             .output()
             .expect("run bot")
-    }
-
-    fn config(&self, text: &str) {
-        let dir = self.path().join("config/botd");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("config.toml"), text).unwrap();
     }
 
     /// Starts `botd`, run from inside a parent Claude Code session
@@ -230,7 +194,7 @@ pwd > '{cwd}'
     /// Serves with `key` as the `claude` instance's API key file, and checks
     /// that the instance does not register, for `why`.
     async fn refuses_key(&self, key: &Path, why: &str) {
-        self.config(&format!(
+        self.write_config(&format!(
             "[providers.claude]\nenv_files = {{ ANTHROPIC_API_KEY = \"{}\" }}\n",
             key.display()
         ));
@@ -340,7 +304,7 @@ fn set(env: &[String], name: &str) -> Option<String> {
 /// session's variables.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_run_with_no_config_runs_a_session_on_claude() {
-    let home = Home::new();
+    let home = Home::with_claude();
     let server = home.serve(&[]).await;
     let thread = home.new_session("say hello");
     assert_eq!(server.settled(thread).await, [REPLY]);
@@ -361,11 +325,11 @@ async fn a_first_run_with_no_config_runs_a_session_on_claude() {
 /// nothing else of the server's.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_child_gets_what_the_instance_configures() {
-    let home = Home::new();
+    let home = Home::with_claude();
     let key = home.path().join("anthropic-key");
     std::fs::write(&key, "sk-test\n").unwrap();
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-    home.config(
+    home.write_config(
         r#"
 [providers.claude]
 home = "~/.claude-work"
@@ -405,7 +369,7 @@ env_files = { ANTHROPIC_API_KEY = "~/anthropic-key" }
 /// with it does not register.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_credential_file_others_can_read_is_refused() {
-    let home = Home::new();
+    let home = Home::with_claude();
     let key = home.key(0o644);
     home.refuses_key(&key, "open to other users").await;
 }
@@ -414,7 +378,7 @@ async fn a_credential_file_others_can_read_is_refused() {
 /// write it chooses what the agent runs with.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_credential_file_others_can_write_is_refused() {
-    let home = Home::new();
+    let home = Home::with_claude();
     let key = home.key(0o620);
     home.refuses_key(&key, "open to other users").await;
 }
@@ -424,7 +388,7 @@ async fn a_credential_file_others_can_write_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_credential_file_another_user_owns_is_refused() {
     use std::os::unix::fs::MetadataExt as _;
-    let home = Home::new();
+    let home = Home::with_claude();
     let key = if home.path().metadata().unwrap().uid() == 0 {
         let key = home.key(0o600);
         std::os::unix::fs::chown(&key, Some(65534), Some(65534)).unwrap();
@@ -439,11 +403,11 @@ async fn a_credential_file_another_user_owns_is_refused() {
 /// user is read, as secret managers deliver them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_credential_file_behind_a_link_is_read() {
-    let home = Home::new();
+    let home = Home::with_claude();
     let key = home.key(0o600);
     let link = home.path().join("key-link");
     std::os::unix::fs::symlink(&key, &link).unwrap();
-    home.config(&format!(
+    home.write_config(&format!(
         "[providers.claude]\nenv_files = {{ ANTHROPIC_API_KEY = \"{}\" }}\n",
         link.display()
     ));
@@ -462,9 +426,9 @@ async fn a_credential_file_behind_a_link_is_read() {
 /// session's own folder.
 #[test]
 fn a_relative_home_is_refused_at_config_check() {
-    let home = Home::new();
+    let home = Home::with_claude();
     for bad in ["claude-work", "~", "./claude-work"] {
-        home.config(&format!("[providers.claude]\nhome = \"{bad}\"\n"));
+        home.write_config(&format!("[providers.claude]\nhome = \"{bad}\"\n"));
         let check = home.bot(&["config", "check"]);
         let (_, err) = text(&check);
         assert!(!check.status.success(), "{bad}: {err}");
@@ -474,7 +438,7 @@ fn a_relative_home_is_refused_at_config_check() {
         );
     }
     for good in ["~/.claude-work", "/srv/claude", ""] {
-        home.config(&format!("[providers.claude]\nhome = \"{good}\"\n"));
+        home.write_config(&format!("[providers.claude]\nhome = \"{good}\"\n"));
         let check = home.bot(&["config", "check"]);
         assert!(check.status.success(), "{good}: {}", text(&check).1);
     }
@@ -485,7 +449,7 @@ fn a_relative_home_is_refused_at_config_check() {
 /// not a terminal, and leaves a session `bot sessions --asks` lists.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quick_ask_prints_the_reply_and_keeps_its_session() {
-    let home = Home::new();
+    let home = Home::with_claude();
     let server = home.serve(&[]).await;
     let ask = home.bot(&["ask", "what", "is", "botd?"]);
     let (out, err) = text(&ask);
@@ -532,7 +496,7 @@ async fn a_quick_ask_prints_the_reply_and_keeps_its_session() {
 /// with read tools beside the web ones.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quick_ask_here_runs_in_this_folder_and_may_read_it() {
-    let home = Home::new();
+    let home = Home::with_claude();
     let server = home.serve(&[]).await;
     let ask = home.bot(&["ask", "--here", "what is this?"]);
     let (out, err) = text(&ask);

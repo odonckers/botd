@@ -162,9 +162,20 @@ table! {
 table! {
     /// `[store]`. Read by the server.
     Store {
+        /// `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix
+        /// socket only. A `postgres://user@host/database` URL uses your own server instead. It
+        /// names the user, and holds no password: that comes from the `PGPASSWORD` environment
+        /// variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset).
+        /// Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`.
+        database: StoreDatabase = r#""managed""#, Boot, Machine;
+        /// The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which
+        /// must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config
+        /// --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`,
+        /// and uses the first that has all three, the newest version first.
+        postgres_bin: MaybePath = r#""""#, Boot, Machine;
         /// `full` flushes each commit to disk before it is acknowledged, so an accepted task
-        /// survives a power cut. `normal` leaves it to SQLite's write-ahead log, which is faster
-        /// and can lose the last moments of work on a power cut.
+        /// survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit =
+        /// off`, which is faster and can lose the last moments of work on a power cut.
         durability: Durability = r#""full""#, Boot, Machine;
     }
 }

@@ -10,16 +10,22 @@ use botd_engine::{
     NoCheckpoints, ProcessLedger, ServerInstanceId,
 };
 use botd_memory::fake::FakeMemoryServer;
+use botd_store::testing::TestDatabase;
 
 const DEADLINES: MemoryDeadlines = MemoryDeadlines {
     call: Duration::from_secs(5),
     bulk: Duration::from_secs(5),
 };
 
-async fn start(dir: &std::path::Path, memory: Result<MemoryClient, String>) -> Engine {
+async fn start(
+    dir: &std::path::Path,
+    memory: Result<MemoryClient, String>,
+) -> (Engine, TestDatabase) {
+    let db = TestDatabase::new();
     let ledger = ProcessLedger::open(&dir.join("processes"), ServerInstanceId::random()).unwrap();
     let (engine, _) = Engine::start(EngineConfig {
-        database: dir.join("botd.db"),
+        database: db.target().clone(),
+        legacy_database: None,
         durability: Durability::Normal,
         ledger,
         drivers: Vec::new(),
@@ -33,7 +39,7 @@ async fn start(dir: &std::path::Path, memory: Result<MemoryClient, String>) -> E
     })
     .await
     .unwrap();
-    engine
+    (engine, db)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -47,7 +53,7 @@ async fn a_curation_call_reaches_the_memory_server_as_the_bot() {
         "Owen keeps the seed list in the shared drive.",
     );
     let client = MemoryClient::new(MemoryTarget::Socket(socket), DEADLINES);
-    let engine = start(dir.path(), client).await;
+    let (engine, _db) = start(dir.path(), client).await;
     let scout = BotName::new("scout").unwrap();
 
     let answer = engine
@@ -73,7 +79,7 @@ async fn a_curation_call_reaches_the_memory_server_as_the_bot() {
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_memory_server_curation_is_unavailable_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
-    let engine = start(dir.path(), Err("memory.server is off".to_owned())).await;
+    let (engine, _db) = start(dir.path(), Err("memory.server is off".to_owned())).await;
     let scout = BotName::new("scout").unwrap();
     assert_eq!(
         engine
@@ -90,7 +96,7 @@ async fn without_a_memory_server_curation_is_unavailable_and_says_why() {
         DEADLINES,
     );
     let engine2_dir = tempfile::tempdir().unwrap();
-    let engine2 = start(engine2_dir.path(), gone).await;
+    let (engine2, _db2) = start(engine2_dir.path(), gone).await;
     let answer = engine2
         .curate_memory(&scout, Mind::Person, MemoryCall::Export)
         .await;

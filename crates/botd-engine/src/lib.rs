@@ -53,7 +53,11 @@ pub use botd_memory::{
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
 pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
-pub use botd_store::{Durability, Outcome};
+#[cfg(feature = "testing")]
+pub use botd_store::testing;
+// What the server needs of the store without depending on it: the managed
+// cluster and the database it opens, and what a commit answers.
+pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
 
 use crate::actor::Msg;
 use crate::store::StoreHandle;
@@ -68,7 +72,12 @@ const DELTA_BUFFER: usize = 1024;
 
 /// What the engine needs to start.
 pub struct EngineConfig {
-    pub database: PathBuf,
+    /// The PostgreSQL database that holds the log.
+    pub database: Target,
+    /// The SQLite `botd.db` that botd wrote before 0.2. If the file is there
+    /// and the database holds no log yet, the log in it is imported, once,
+    /// and the file is kept. `None` imports nothing.
+    pub legacy_database: Option<PathBuf>,
     pub durability: Durability,
     /// This server's process ledger. Entries other servers left are reaped
     /// at start.
@@ -348,10 +357,13 @@ impl Engine {
             tracing::warn!(path = %path.display(), "the process ledger held an unreadable entry");
         }
         let (database, durability) = (config.database.clone(), config.durability);
-        let store = tokio::task::spawn_blocking(move || StoreHandle::open(&database, durability))
-            .await
-            .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
-            .map_err(EngineError::Open)?;
+        let legacy = config.legacy_database.clone();
+        let store = tokio::task::spawn_blocking(move || {
+            StoreHandle::open(&database, durability, legacy.as_deref())
+        })
+        .await
+        .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
+        .map_err(EngineError::Open)?;
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -455,7 +467,7 @@ impl Engine {
     /// Every row of a paged thread query.
     async fn read_all<T: Send + 'static>(
         &self,
-        page: impl Fn(&Reader<'_>, Option<ThreadId>) -> Result<Vec<T>, StoreError>
+        page: impl Fn(&mut Reader<'_>, Option<ThreadId>) -> Result<Vec<T>, StoreError>
         + Send
         + Sync
         + Copy
@@ -564,7 +576,7 @@ impl Engine {
     /// Runs `f` against one consistent snapshot of the store.
     pub async fn read<T: Send + 'static>(
         &self,
-        f: impl FnOnce(&Reader<'_>) -> Result<T, StoreError> + Send + 'static,
+        f: impl FnOnce(&mut Reader<'_>) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, EngineError> {
         self.shared
             .store

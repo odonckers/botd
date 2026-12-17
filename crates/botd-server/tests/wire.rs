@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use botd_config::{Location, Sources, XdgPaths};
 use botd_domain::{CommandId, ProjectCommand, ProjectId};
+use botd_engine::testing::TestDatabase;
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     CallId, ClientFrame, ClientHello, CommandOutcome, ErrorCode, PROTOCOL_VERSION, RequestBody,
@@ -18,6 +19,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Running {
     _dir: tempfile::TempDir,
+    _db: Option<TestDatabase>,
     paths: XdgPaths,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
@@ -25,22 +27,12 @@ struct Running {
 
 impl Running {
     async fn start() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_owned();
-        let paths = XdgPaths::resolve(&root, |name| {
-            name.strip_prefix("XDG_")
-                .map(|n| root.join(n.to_lowercase()).into_os_string())
-        })
-        .unwrap();
-        let config = botd_config::load(&Sources {
-            paths: &paths,
-            project_root: None,
-            env: &[],
-            flags: &["store.durability=normal".to_owned()],
-            key_names: None,
-        })
-        .unwrap()
-        .config;
+        Self::start_on(Some(TestDatabase::new())).await
+    }
+
+    /// A server on `db`, or on the PostgreSQL it runs itself.
+    async fn start_on(db: Option<TestDatabase>) -> Self {
+        let (dir, paths, config) = setup(db.as_ref(), &[]);
         let server = Server::start(&paths, &config, |_| Vec::new())
             .await
             .unwrap();
@@ -50,6 +42,7 @@ impl Running {
         }));
         Self {
             _dir: dir,
+            _db: db,
             paths,
             stop: Some(stop),
             task: Some(task),
@@ -77,6 +70,34 @@ impl Running {
         }
         stream
     }
+}
+
+/// A directory of its own with the XDG layout in it, and the configuration
+/// for a server there, on `db` if there is one. `flags` are settings.
+fn setup(
+    db: Option<&TestDatabase>,
+    flags: &[String],
+) -> (tempfile::TempDir, XdgPaths, botd_config::Config) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_owned();
+    let paths = XdgPaths::resolve(&root, |name| {
+        name.strip_prefix("XDG_")
+            .map(|n| root.join(n.to_lowercase()).into_os_string())
+    })
+    .unwrap();
+    let mut all = vec!["store.durability=normal".to_owned()];
+    all.extend(db.iter().map(|db| format!("store.database={}", db.url())));
+    all.extend(flags.iter().cloned());
+    let config = botd_config::load(&Sources {
+        paths: &paths,
+        project_root: None,
+        env: &[],
+        flags: &all,
+        key_names: None,
+    })
+    .unwrap()
+    .config;
+    (dir, paths, config)
 }
 
 fn hello(protocol: u32) -> ClientFrame {
@@ -594,4 +615,94 @@ async fn memory_is_curated_through_the_server_as_the_bot() {
     assert_eq!(fake.memories("scout").len(), 1);
     assert!(fake.agents().contains(&"scout".to_owned()));
     running.stop().await;
+}
+
+/// With no `store.database` the server runs a PostgreSQL of its own on a
+/// socket in its runtime directory, and stops it with the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_default_database_is_a_postgres_the_server_runs_and_stops() {
+    if !botd_engine::testing::require_postgres() {
+        return;
+    }
+    let server = Running::start_on(None).await;
+    let data = server.paths.path(Location::Database);
+    assert!(
+        data.join("PG_VERSION").is_file(),
+        "no cluster in {}",
+        data.display()
+    );
+    let postgres = server
+        .paths
+        .dir(botd_config::Dir::Runtime)
+        .join(".s.PGSQL.5432");
+    assert!(postgres.exists(), "no PostgreSQL socket");
+
+    let mut stream = server.connect().await;
+    let create = RequestBody::ProjectCommand {
+        project: PROJECT,
+        command_id: command(1),
+        command: ProjectCommand::Create {
+            title: "managed".to_owned(),
+            root: "/src/managed".to_owned(),
+        },
+    };
+    send(&mut stream, &request(1, create)).await;
+    assert!(matches!(recv(&mut stream).await, ServerFrame::Response(_)));
+    drop(stream);
+
+    server.stop().await;
+    assert!(
+        std::os::unix::net::UnixStream::connect(&postgres).is_err(),
+        "PostgreSQL still answers after the server stopped"
+    );
+}
+
+/// A PostgreSQL that cannot be found is an error that names the setting
+/// that points at one, and the server leaves nothing running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_cannot_find_postgresql_names_the_setting() {
+    if !botd_engine::testing::require_postgres() {
+        return;
+    }
+    let empty = tempfile::tempdir().unwrap();
+    let flag = format!("store.postgres_bin={}", empty.path().display());
+    let (_dir, paths, config) = setup(None, &[flag]);
+    let error = Server::start(&paths, &config, |_| Vec::new())
+        .await
+        .err()
+        .expect("no PostgreSQL in an empty directory");
+    assert!(
+        matches!(error, botd_server::ServeError::Database(_)),
+        "{error:?}"
+    );
+    let text = error.to_string();
+    assert!(text.contains("store.postgres_bin"), "{text}");
+    assert!(
+        std::error::Error::source(&error).is_some(),
+        "the cause is kept, not turned into text"
+    );
+}
+
+/// Whatever fails after the PostgreSQL started stops it again: here the
+/// socket cannot be bound because a directory is in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_fails_to_start_stops_the_postgres_it_started() {
+    if !botd_engine::testing::require_postgres() {
+        return;
+    }
+    let (_dir, paths, config) = setup(None, &[]);
+    std::fs::create_dir_all(paths.path(Location::Socket)).unwrap();
+    let error = Server::start(&paths, &config, |_| Vec::new())
+        .await
+        .err()
+        .expect("the socket cannot be bound");
+    assert!(
+        matches!(error, botd_server::ServeError::Io { .. }),
+        "{error:?}"
+    );
+    let postgres = paths.dir(botd_config::Dir::Runtime).join(".s.PGSQL.5432");
+    assert!(
+        std::os::unix::net::UnixStream::connect(&postgres).is_err(),
+        "PostgreSQL still answers after the server failed to start"
+    );
 }

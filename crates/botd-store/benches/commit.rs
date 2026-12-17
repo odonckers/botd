@@ -1,5 +1,10 @@
 //! Commit throughput. Run with `cargo bench -p botd-store --bench commit`.
 //!
+//! It runs on the server the tests use. The cluster a test starts for itself
+//! has `fsync` off, which makes `Durability::Full` as fast as `Normal`, so
+//! set `BOTD_TEST_DATABASE_URL` to a server with its defaults for numbers
+//! that mean anything.
+//!
 //! Each configuration commits the same number of batches. Every batch is one
 //! step of a real turn on one of many threads (queue, start, run, items, end,
 //! settle), owing one pending effect, except where noted:
@@ -24,6 +29,7 @@ use botd_domain::{
     ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId,
     TurnOutcome, TurnPhase, UserMessage,
 };
+use botd_store::testing::TestDatabase;
 use botd_store::{Batch, Decision, Durability, EffectKind, NewEffect, Store};
 
 /// Batches each configuration commits per run.
@@ -80,13 +86,13 @@ struct Bench {
     next_id: u128,
     /// Events committed by the timed batches, checked against the log.
     events: u64,
-    _dir: tempfile::TempDir,
+    _db: TestDatabase,
 }
 
 impl Bench {
     fn new(durability: Durability) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(&dir.path().join("botd.db"), durability).unwrap();
+        let db = TestDatabase::new();
+        let mut store = Store::open(db.target(), durability).unwrap();
         let threads = (0..THREADS)
             .map(|t| {
                 let state = ThreadStream::new(ThreadId::from_u128(t + 1));
@@ -111,13 +117,13 @@ impl Bench {
                     .state
             })
             .collect();
-        let events = high_water(&store);
+        let events = high_water(&mut store);
         Self {
             store,
             threads,
             next_id: 1,
             events,
-            _dir: dir,
+            _db: db,
         }
     }
 
@@ -315,7 +321,7 @@ impl Bench {
             total += self.transaction(shape, k * shape.per_transaction());
         }
         assert_eq!(
-            high_water(&self.store),
+            high_water(&mut self.store),
             self.events,
             "the log holds every decided event"
         );
@@ -337,7 +343,7 @@ fn batch(
 
 /// The method path the lint suggests does not satisfy `read`'s higher-ranked bound.
 #[allow(clippy::redundant_closure_for_method_calls)]
-fn high_water(store: &Store) -> u64 {
+fn high_water(store: &mut Store) -> u64 {
     store.read(|r| r.high_water()).unwrap().unwrap().0
 }
 

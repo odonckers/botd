@@ -58,6 +58,9 @@ pub enum StrRule {
     /// `botmemd`, `off`, an absolute path or a path under `~/` to a Unix
     /// socket, or an `http://` or `https://` URL.
     MemoryServer,
+    /// `managed`, or a `postgres://` or `postgresql://` URL that names a user
+    /// and holds no password. See `database_url`.
+    DatabaseUrl,
     /// A preset name (lowercase letters, digits and `-`), or `""` for none.
     NameOrEmpty,
     /// Any string, and a secret: shown only as [`REDACTED`]. See [`SecretString`].
@@ -190,7 +193,10 @@ impl Kind {
 
 impl StrRule {
     fn hides_rejected_values(self) -> bool {
-        matches!(self, Self::Secret | Self::CredentialPath | Self::EnvName)
+        matches!(
+            self,
+            Self::Secret | Self::CredentialPath | Self::EnvName | Self::DatabaseUrl
+        )
     }
 
     fn check(self, s: &str) -> Result<(), String> {
@@ -233,6 +239,15 @@ impl StrRule {
                         .iter()
                         .any(|scheme| s.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty()))
             }
+            Self::DatabaseUrl => {
+                return if s == "managed" {
+                    Ok(())
+                } else {
+                    // The reasons never quote the value, which may hold a password.
+                    crate::database_url::check(s)
+                        .map_err(|reason| format!("is not {}: {reason}", self.describe()))
+                };
+            }
             Self::NameOrEmpty => s.is_empty() || Name::new(s).is_ok(),
         };
         if ok {
@@ -257,6 +272,9 @@ impl StrRule {
             Self::PathOrEmpty => "an absolute path, a path under `~/`, or empty",
             Self::MemoryServer => {
                 "`botmemd`, `off`, a socket path, or an `http://` or `https://` URL"
+            }
+            Self::DatabaseUrl => {
+                "`managed`, or a `postgres://user@host/database` URL with no password"
             }
             Self::NameOrEmpty => "a name of lowercase letters, digits and `-`, or empty",
         }
@@ -418,6 +436,28 @@ impl Scalar for MemoryServer {
             "off" => Self::Off,
             _ if s.starts_with("http://") || s.starts_with("https://") => Self::Url(s.to_owned()),
             _ => Self::Socket(CredentialPath::parse_str(s)?),
+        })
+    }
+}
+
+/// Where the store's PostgreSQL database is. See `store.database`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreDatabase {
+    /// The cluster botd runs itself, on a Unix socket only.
+    Managed,
+    /// The user's own server, as a `postgres://` or `postgresql://` URL
+    /// that names a user and holds no password.
+    Url(String),
+}
+
+impl Scalar for StoreDatabase {
+    const RULE: StrRule = StrRule::DatabaseUrl;
+    fn parse_str(s: &str) -> Result<Self, String> {
+        Self::RULE.check(s)?;
+        Ok(if s == "managed" {
+            Self::Managed
+        } else {
+            Self::Url(s.to_owned())
         })
     }
 }

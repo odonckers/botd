@@ -19,7 +19,7 @@ use botd_domain::{
 use botd_store::{Batch, Decision, Outcome, Store};
 use proptest::prelude::*;
 use support::{
-    PROJECT, assert_log_intact, assert_rebuild_equal, create_project, create_thread,
+    PROJECT, TestDatabase, assert_log_intact, assert_rebuild_equal, create_project, create_thread,
     dump_read_models, effect, message, model, open, thread_id,
 };
 
@@ -421,23 +421,21 @@ proptest! {
 
     #[test]
     fn rebuilt_read_models_equal_incremental_ones(script in arb_script()) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("botd.db");
-        let mut store = Store::open(&path, botd_store::Durability::Normal).unwrap();
+        let db = TestDatabase::new();
+        let mut store = Store::open(db.target(), botd_store::Durability::Normal).unwrap();
         run(&mut store, &script);
         drop(store);
-        assert_log_intact(&path);
-        let incremental = dump_read_models(&path);
+        assert_log_intact(&db);
+        let incremental = dump_read_models(&db);
         prop_assert!(incremental["rm_threads"].len() == usize::from(THREADS));
-        assert_rebuild_equal(&path);
+        assert_rebuild_equal(&db);
     }
 }
 
 #[test]
 fn opening_with_stale_read_models_rebuilds_them() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let script: Vec<Step> = std::iter::once(Step::Project(create_project()))
         .chain((0..THREADS).map(|thread| Step::Thread {
             thread,
@@ -447,14 +445,11 @@ fn opening_with_stale_read_models_rebuilds_them() {
         .collect();
     run(&mut store, &script);
     drop(store);
-    let expected = dump_read_models(&path);
+    let expected = dump_read_models(&db);
 
-    let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.execute_batch(
+    db.session().execute(
         "DELETE FROM rm_threads; UPDATE meta SET value = '0' WHERE key = 'read_model_version';",
-    )
-    .unwrap();
-    drop(raw);
-    drop(open(&path));
-    assert_eq!(dump_read_models(&path), expected);
+    );
+    drop(open(&db));
+    assert_eq!(dump_read_models(&db), expected);
 }

@@ -10,42 +10,32 @@ use std::time::{Duration, Instant};
 
 use botd_domain::{CommandId, Event, Sequence, ThreadCommand, ThreadEvent, ThreadStream};
 use botd_store::{Durability, ErrorKind, ReadHandle, Store};
-use rusqlite::Connection;
-use support::{batch, create_thread, open, thread_id};
+use support::{TestDatabase, batch, create_thread, open, thread_id};
 
 #[test]
 fn it_opens_only_a_database_the_store_created_and_migrated() {
-    let dir = tempfile::tempdir().unwrap();
-    let missing = dir.path().join("missing.db");
-    assert!(ReadHandle::open(&missing).is_err());
-    assert!(!missing.exists(), "a read handle created a file");
-
-    let empty = dir.path().join("empty.db");
-    Connection::open(&empty)
-        .unwrap()
-        .execute_batch("CREATE TABLE x (y)")
-        .unwrap();
+    let db = TestDatabase::new();
+    let session = db.session();
+    session.execute("CREATE TABLE x (y integer)");
     assert!(
-        ReadHandle::open(&empty).is_err(),
+        ReadHandle::open(db.target()).is_err(),
         "an unmigrated database opened"
     );
-    let version: u32 = Connection::open(&empty)
-        .unwrap()
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(version, 0, "a read handle migrated");
+    assert_eq!(
+        session.scalar("SELECT to_regclass('public.meta') IS NULL"),
+        "t",
+        "a read handle migrated"
+    );
 
-    let path = dir.path().join("botd.db");
-    let store = open(&path);
-    let handle = ReadHandle::open(&path).unwrap();
+    let store = open(&db);
+    let handle = ReadHandle::open(db.target()).unwrap();
     assert_eq!(handle.log_id(), store.log_id());
 }
 
 #[test]
 fn it_reads_the_last_commit_while_a_write_transaction_is_open() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let created = ThreadStream::new(t).decide(&create_thread());
     store
@@ -54,16 +44,14 @@ fn it_reads_the_last_commit_while_a_write_transaction_is_open() {
             batch(CommandId::from_u128(1), 1, created),
         )
         .unwrap();
-    let handle = ReadHandle::open(&path).unwrap();
+    let mut handle = ReadHandle::open(db.target()).unwrap();
 
     // Another writer is in the middle of a commit, holding the write lock.
-    let writer = Connection::open(&path).unwrap();
-    writer
-        .execute_batch(
-            "BEGIN IMMEDIATE; UPDATE rm_threads SET title = 'uncommitted';
-             INSERT INTO meta (key, value) VALUES ('in_flight', '1');",
-        )
-        .unwrap();
+    let writer = db.session();
+    writer.execute(
+        "BEGIN; SELECT pg_advisory_xact_lock(7); UPDATE rm_threads SET title = 'uncommitted';
+         INSERT INTO meta (key, value) VALUES ('in_flight', '1');",
+    );
     let started = Instant::now();
     let (high_water, title) = handle
         .read(|r| Ok((r.high_water()?, r.thread(t)?.unwrap().title)))
@@ -74,17 +62,16 @@ fn it_reads_the_last_commit_while_a_write_transaction_is_open() {
     );
     assert_eq!(high_water, Some(Sequence(1)));
     assert_eq!(title, "fix the parser");
-    writer.execute_batch("ROLLBACK").unwrap();
+    writer.execute("ROLLBACK");
 }
 
 /// A writer renames a thread over and over, one commit per rename; a reader
 /// checks that each snapshot's read model and log agree.
 #[test]
 fn each_read_is_one_snapshot_while_commits_land() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
+    let db = TestDatabase::new();
     let t = thread_id(1);
-    let mut store = Store::open(&path, Durability::Normal).unwrap();
+    let mut store = Store::open(db.target(), Durability::Normal).unwrap();
     let created = ThreadStream::new(t).decide(&create_thread());
     let mut state = store
         .commit(
@@ -93,7 +80,7 @@ fn each_read_is_one_snapshot_while_commits_land() {
         )
         .unwrap()
         .state;
-    let handle = ReadHandle::open(&path).unwrap();
+    let mut handle = ReadHandle::open(db.target()).unwrap();
     let done = Arc::new(AtomicBool::new(false));
     let writer = {
         let done = Arc::clone(&done);
@@ -146,35 +133,65 @@ fn each_read_is_one_snapshot_while_commits_land() {
 }
 
 #[test]
-fn a_read_after_the_database_is_replaced_fails_until_reopened() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    drop(open(&path));
-    let handle = ReadHandle::open(&path).unwrap();
+fn a_read_after_the_log_is_replaced_fails_until_reopened() {
+    let db = TestDatabase::new();
+    drop(open(&db));
+    let mut handle = ReadHandle::open(db.target()).unwrap();
     handle.read(|r| r.high_water().map(drop)).unwrap();
 
-    // A restore moves another database over the path.
-    let other = dir.path().join("restored.db");
-    drop(open(&other));
-    std::fs::rename(&other, &path).unwrap();
+    // The same database now holds another log.
+    let session = db.session();
+    session.execute(
+        "UPDATE meta SET value = '00000000-0000-0000-0000-0000000000ff' WHERE key = 'log_id'",
+    );
     let err = handle.read(|r| r.high_water().map(drop)).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Replaced, "{err}");
-    let reopened = ReadHandle::open(&path).unwrap();
+    let mut reopened = ReadHandle::open(db.target()).unwrap();
     assert_ne!(reopened.log_id(), handle.log_id());
     reopened.read(|r| r.high_water().map(drop)).unwrap();
 
-    // The same file now holds another log.
-    Connection::open(&path)
-        .unwrap()
-        .execute(
-            "UPDATE meta SET value = '00000000-0000-0000-0000-0000000000ff' WHERE key = 'log_id'",
-            [],
-        )
-        .unwrap();
+    // The tables are gone, as in a database made again empty.
+    session.execute("DROP TABLE meta");
     let err = reopened.read(|r| r.high_water().map(drop)).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Replaced, "{err}");
+}
 
-    std::fs::remove_file(&path).unwrap();
-    let err = reopened.read(|r| r.high_water().map(drop)).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Replaced, "{err}");
+#[test]
+fn a_closed_connection_is_opened_again_by_the_next_read() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let mut handle = ReadHandle::open(db.target()).unwrap();
+    handle.read(|r| r.high_water().map(drop)).unwrap();
+
+    db.session().execute(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE application_name = 'botd' AND datname = current_database()",
+    );
+    // The read that finds the connection broken may fail, as a storage error.
+    for handle_read in 0..2 {
+        match handle.read(|r| r.high_water().map(drop)) {
+            Ok(()) => {}
+            Err(e) => {
+                assert_eq!(e.kind(), ErrorKind::Io, "{e}");
+                assert_eq!(handle_read, 0, "the second read failed too: {e}");
+            }
+        }
+    }
+    handle.read(|r| r.high_water().map(drop)).unwrap();
+
+    // The writer's connection was ended too, and commits go on after it.
+    let t = thread_id(1);
+    let created = ThreadStream::new(t).decide(&create_thread());
+    let mut committed = None;
+    for n in 1..=2_u128 {
+        let attempt = store.commit(
+            ThreadStream::new(t),
+            batch(CommandId::from_u128(n), 1, created.clone()),
+        );
+        if let Ok(done) = attempt {
+            committed = Some(done);
+            break;
+        }
+    }
+    assert!(committed.is_some(), "the store did not reconnect");
 }

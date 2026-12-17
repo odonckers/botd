@@ -112,6 +112,7 @@ fn string_schema(rule: StrRule) -> Json {
         StrRule::CredentialPath => Some("^(/|~/)"),
         StrRule::PathOrEmpty => Some("^((/|~/).*)?$"),
         StrRule::MemoryServer => Some("^(botmemd|off|/.*|~/.*|https?://.+)$"),
+        StrRule::DatabaseUrl => Some("^(managed|postgres(ql)?://.+)$"),
         StrRule::NameOrEmpty => Some("^[a-z0-9-]*$"),
     };
     let mut fields = vec![("type", s("string"))];

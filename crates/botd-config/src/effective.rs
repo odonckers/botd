@@ -245,6 +245,8 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
     Some(match parts[..] {
         ["server", "listen"] => format!("{:?}", config.server.listen),
         ["store", "durability"] => format!("{:?}", config.store.durability),
+        ["store", "database"] => format!("{:?}", config.store.database),
+        ["store", "postgres_bin"] => format!("{:?}", config.store.postgres_bin),
         ["tui", "rex"] => format!("{:?}", config.tui.rex),
         ["providers", name, "driver"] => format!("{:?}", config.providers.get(name)?.driver),
         ["hosts", name, "routes"] => format!("{:?}", config.hosts.get(name)?.routes),

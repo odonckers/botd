@@ -1,13 +1,12 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test binary uses part of the support")]
 
 //! Shared by the store's integration tests: fixtures, a dump of the
 //! read-model tables, and a check of the log's integrity.
 //!
-//! The SQLite schema is the store's documented format (`event_log_format`),
-//! so tests read the tables directly to check what a commit left on disk.
+//! The tables are the store's documented format (`event_log_format`), so
+//! tests read them directly to check what a commit left in the database.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use botd_domain::{
     ClosedStatus, CommandId, EngineCommand, ItemId, ItemOutcome, ModelId, ModelSelection,
@@ -18,7 +17,8 @@ use botd_domain::{
 use botd_store::{
     Batch, Committed, Decision, Durability, EffectKind, NewEffect, Outcome, Store, Stream,
 };
-use rusqlite::{Connection, types::Value};
+
+pub use botd_store::testing::{Session, TestDatabase};
 
 pub const PROJECT: ProjectId = ProjectId::from_u128(0x9);
 
@@ -26,8 +26,8 @@ pub fn thread_id(n: u8) -> ThreadId {
     ThreadId::from_u128(0x7000 + u128::from(n))
 }
 
-pub fn open(path: &Path) -> Store {
-    Store::open(path, Durability::Full).expect("open store")
+pub fn open(db: &TestDatabase) -> Store {
+    Store::open(db.target(), Durability::Full).expect("open store")
 }
 
 pub fn model(name: &str) -> ModelSelection {
@@ -100,73 +100,64 @@ pub fn commit<S: Stream>(store: &mut Store, state: S, batch: Batch<S::Event>) ->
 
 /// The method path the lint suggests does not satisfy `read`'s higher-ranked bound.
 #[allow(clippy::redundant_closure_for_method_calls)]
-pub fn high_water(store: &Store) -> Option<botd_domain::Sequence> {
+pub fn high_water(store: &mut Store) -> Option<botd_domain::Sequence> {
     store.read(|r| r.high_water()).expect("high water")
 }
 
-pub fn load_thread(store: &Store, id: ThreadId) -> ThreadStream {
+pub fn load_thread(store: &mut Store, id: ThreadId) -> ThreadStream {
     store.read(|r| r.load(id)).expect("load thread")
 }
 
-pub fn load_project(store: &Store, id: ProjectId) -> ProjectStream {
+pub fn load_project(store: &mut Store, id: ProjectId) -> ProjectStream {
     store.read(|r| r.load(id)).expect("load project")
 }
 
-/// Every row of every read-model table, in key order, keyed by table name.
-pub fn dump_read_models(path: &Path) -> BTreeMap<String, Vec<Vec<Value>>> {
-    let db = Connection::open(path).expect("open raw");
-    let tables: Vec<String> = db
-        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'rm\\_%' ESCAPE '\\' ORDER BY name")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    tables
+/// Every row of every read-model table, as the row's text, in text order,
+/// keyed by table name.
+pub fn dump_read_models(db: &TestDatabase) -> BTreeMap<String, Vec<String>> {
+    let session = db.session();
+    session
+        .column(
+            "SELECT tablename FROM pg_tables
+             WHERE schemaname = 'public' AND tablename LIKE 'rm\\_%' ORDER BY 1",
+        )
         .into_iter()
         .map(|table| {
-            let mut stmt = db
-                .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY 1, 2"))
-                .unwrap();
-            let columns = stmt.column_count();
-            let rows = stmt
-                .query_map([], |row| {
-                    (0..columns).map(|i| row.get::<_, Value>(i)).collect()
-                })
-                .unwrap()
-                .collect::<Result<Vec<Vec<Value>>, _>>()
-                .unwrap();
+            let rows = session.column(&format!("SELECT r::text FROM \"{table}\" r ORDER BY 1"));
             (table, rows)
         })
         .collect()
 }
 
-pub fn count(db: &Connection, sql: &str) -> i64 {
-    db.query_row(sql, [], |r| r.get(0)).unwrap()
+pub fn count(session: &Session, sql: &str) -> i64 {
+    session.scalar(sql).parse().unwrap()
 }
 
-/// Checks that the log on disk is whole: sequences are 1..=n with no gaps,
-/// every stream's versions are 1..=n, every event belongs to the accepted
-/// receipt of its command and inside that receipt's range, every accepted
-/// receipt's range holds exactly its command's events, no pending effect has
-/// a receipt, and every pending effect's source command has one.
-pub fn assert_log_intact(path: &Path) {
-    let db = Connection::open(path).expect("open raw");
-    let (n, min, max): (i64, Option<i64>, Option<i64>) = db
-        .query_row(
-            "SELECT COUNT(*), MIN(sequence), MAX(sequence) FROM events",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
+/// Checks that the log in the database is whole: sequences are 1..=n with no
+/// gaps, every stream's versions are 1..=n, every event belongs to the
+/// accepted receipt of its command and inside that receipt's range, every
+/// accepted receipt's range holds exactly its command's events, no pending
+/// effect has a receipt, and every pending effect's source command has one.
+pub fn assert_log_intact(db: &TestDatabase) {
+    let db = db.session();
+    let n = count(&db, "SELECT count(*) FROM events");
     if n > 0 {
-        assert_eq!((min, max), (Some(1), Some(n)), "sequences have a gap");
+        assert_eq!(
+            count(&db, "SELECT min(sequence) FROM events"),
+            1,
+            "sequences do not start at 1"
+        );
+        assert_eq!(
+            count(&db, "SELECT max(sequence) FROM events"),
+            n,
+            "sequences have a gap"
+        );
     }
     assert_eq!(
         count(
             &db,
-            "SELECT COUNT(*) FROM (SELECT stream FROM events GROUP BY stream
-                 HAVING MIN(version) != 1 OR MAX(version) != COUNT(*))"
+            "SELECT count(*) FROM (SELECT stream FROM events GROUP BY stream
+                 HAVING min(version) != 1 OR max(version) != count(*)) s"
         ),
         0,
         "a stream's versions are not contiguous from 1"
@@ -174,7 +165,7 @@ pub fn assert_log_intact(path: &Path) {
     assert_eq!(
         count(
             &db,
-            "SELECT COUNT(*) FROM events e LEFT JOIN command_receipts r USING (command_id)
+            "SELECT count(*) FROM events e LEFT JOIN command_receipts r USING (command_id)
              WHERE r.command_id IS NULL OR r.rejection IS NOT NULL
                 OR e.sequence < r.first_sequence OR e.sequence >= r.end_sequence
                 OR e.stream != r.stream"
@@ -185,9 +176,9 @@ pub fn assert_log_intact(path: &Path) {
     assert_eq!(
         count(
             &db,
-            "SELECT COUNT(*) FROM command_receipts r WHERE r.rejection IS NULL
+            "SELECT count(*) FROM command_receipts r WHERE r.rejection IS NULL
                AND r.end_sequence - r.first_sequence
-                   != (SELECT COUNT(*) FROM events e WHERE e.command_id = r.command_id)"
+                   != (SELECT count(*) FROM events e WHERE e.command_id = r.command_id)"
         ),
         0,
         "a receipt's range does not hold exactly its events"
@@ -195,7 +186,7 @@ pub fn assert_log_intact(path: &Path) {
     assert_eq!(
         count(
             &db,
-            "SELECT COUNT(*) FROM pending_effects JOIN command_receipts USING (command_id)"
+            "SELECT count(*) FROM pending_effects JOIN command_receipts USING (command_id)"
         ),
         0,
         "a pending effect already has a receipt"
@@ -203,7 +194,7 @@ pub fn assert_log_intact(path: &Path) {
     assert_eq!(
         count(
             &db,
-            "SELECT COUNT(*) FROM pending_effects p LEFT JOIN command_receipts r
+            "SELECT count(*) FROM pending_effects p LEFT JOIN command_receipts r
                  ON r.command_id = p.source_command WHERE r.command_id IS NULL"
         ),
         0,
@@ -211,12 +202,12 @@ pub fn assert_log_intact(path: &Path) {
     );
 }
 
-/// Asserts the read models on disk equal what a rebuild produces, table by
-/// table and value by value.
-pub fn assert_rebuild_equal(path: &Path) {
-    let incremental = dump_read_models(path);
-    open(path).rebuild().expect("rebuild");
-    let rebuilt = dump_read_models(path);
+/// Asserts the read models in the database equal what a rebuild produces,
+/// table by table and row by row.
+pub fn assert_rebuild_equal(db: &TestDatabase) {
+    let incremental = dump_read_models(db);
+    open(db).rebuild().expect("rebuild");
+    let rebuilt = dump_read_models(db);
     assert_eq!(
         incremental.keys().collect::<Vec<_>>(),
         rebuilt.keys().collect::<Vec<_>>()

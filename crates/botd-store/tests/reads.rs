@@ -8,8 +8,7 @@ use botd_domain::{
     ThreadId, ThreadStream, Timestamp, TurnId,
 };
 use botd_store::{Store, ThreadView};
-use rusqlite::Connection;
-use support::{batch, commit, message, model, open, thread_id};
+use support::{TestDatabase, batch, commit, message, model, open, thread_id};
 
 const P1: ProjectId = ProjectId::from_u128(0x91);
 const P2: ProjectId = ProjectId::from_u128(0x92);
@@ -52,8 +51,8 @@ const fn cursor(view: &ThreadView) -> (Timestamp, ThreadId) {
 
 #[test]
 fn threads_page_by_activity_and_by_project() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = open(&dir.path().join("botd.db"));
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     thread(&mut store, 1, P1, 10, false);
     thread(&mut store, 2, P2, 30, true);
     thread(&mut store, 3, P1, 20, true);
@@ -90,8 +89,8 @@ fn threads_page_by_activity_and_by_project() {
 
 #[test]
 fn threads_with_an_unsettled_turn_are_listed_for_recovery() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = open(&dir.path().join("botd.db"));
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     for n in 1..=5 {
         thread(&mut store, n, P1, 1, n % 2 == 1);
     }
@@ -125,13 +124,14 @@ fn threads_with_an_unsettled_turn_are_listed_for_recovery() {
 /// Each read walks an index in order: no full scan of the table and no sort.
 #[test]
 fn the_thread_reads_use_their_indexes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     thread(&mut store, 1, P1, 1, true);
     drop(store);
-    let db = Connection::open(&path).unwrap();
-    db.execute_batch("ANALYZE").unwrap();
+    let session = db.session();
+    // A table of one row is cheaper to scan; the question is which index
+    // the query can walk.
+    session.execute("ANALYZE; SET enable_seqscan = off; SET enable_bitmapscan = off");
     for (sql, index) in [
         (
             "SELECT * FROM rm_threads WHERE (last_activity_at, thread_id) < (5, 'x')
@@ -151,18 +151,11 @@ fn the_thread_reads_use_their_indexes() {
         ),
         (
             "SELECT result FROM rm_item_results WHERE thread_id = 't' AND item_id = 'i'",
-            "sqlite_autoindex_rm_item_results_1",
+            "rm_item_results_pkey",
         ),
     ] {
-        let plan: Vec<String> = db
-            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-            .unwrap()
-            .query_map([], |r| r.get(3))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        let plan = plan.join("; ");
+        let plan = session.column(&format!("EXPLAIN {sql}")).join("\n");
         assert!(plan.contains(index), "{sql}\n{plan}");
-        assert!(!plan.contains("TEMP B-TREE"), "{sql}\n{plan}");
+        assert!(!plan.contains("Sort"), "{sql}\n{plan}");
     }
 }

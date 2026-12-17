@@ -18,7 +18,8 @@ use botd_domain::{
 use botd_engine::{Boot, Checkpointer, Engine, EngineConfig, NoCheckpoints};
 use botd_provider::fake::{FakeDriver, FakeProgram};
 use botd_provider::{BoxFuture, ProcessLedger, ServerInstanceId};
-use botd_store::{Durability, Outcome};
+use botd_store::testing::{Session, TestDatabase};
+use botd_store::{Durability, Outcome, Target};
 
 pub const THREAD: ThreadId = ThreadId::from_u128(0x7);
 pub const PROJECT: ProjectId = ProjectId::from_u128(0x1);
@@ -53,6 +54,10 @@ pub fn command(n: u128) -> CommandId {
 /// that fails leaves no fake running, whatever state the engine was in.
 pub struct Env {
     pub root: PathBuf,
+    /// The database this env made, which goes when it does. A server that
+    /// runs in another process attaches to its parent's instead.
+    db: Option<TestDatabase>,
+    target: Target,
 }
 
 impl Drop for Env {
@@ -106,15 +111,39 @@ impl Setup {
 
 impl Env {
     pub fn new(root: &Path) -> Self {
+        let db = TestDatabase::new();
+        let target = db.target().clone();
+        Self::at(root, Some(db), target)
+    }
+
+    /// The folders at `root` over the database at `url`, which another
+    /// env made.
+    pub fn attach(root: &Path, url: &str) -> Self {
+        Self::at(root, None, Target::from_url(url).unwrap())
+    }
+
+    fn at(root: &Path, db: Option<TestDatabase>, target: Target) -> Self {
         let env = Self {
             root: root.to_owned(),
+            db,
+            target,
         };
         std::fs::create_dir_all(env.workdir()).unwrap();
         env
     }
 
-    pub fn database(&self) -> PathBuf {
-        self.root.join("botd.db")
+    pub fn database(&self) -> Target {
+        self.target.clone()
+    }
+
+    /// The database as a URL another process can open.
+    pub fn database_url(&self) -> String {
+        self.target.url()
+    }
+
+    /// A connection of its own to the database, to look at it or break it.
+    pub fn session(&self) -> Session {
+        Session::open(&self.target)
     }
 
     pub fn ledger_dir(&self) -> PathBuf {
@@ -175,6 +204,7 @@ impl Env {
         }
         Engine::start(EngineConfig {
             database: self.database(),
+            legacy_database: None,
             durability: Durability::Normal,
             ledger,
             drivers: vec![Arc::new(driver)],

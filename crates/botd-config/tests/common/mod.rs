@@ -50,6 +50,7 @@ fn string_sample(rule: StrRule, default: Option<&str>) -> String {
         StrRule::PathOrEmpty => "~/sample",
         StrRule::NameOrEmpty => "chief",
         StrRule::MemoryServer => "http://127.0.0.1:4673",
+        StrRule::DatabaseUrl => "postgres://botd@db.example/botd",
     };
     format!("\"{text}\"")
 }

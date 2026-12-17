@@ -1,0 +1,65 @@
+# Every row is `ok` or `bad`, a tab, and a database URL. `store.database`
+# here and `botd_store::Target::from_url` there must give the same verdict on
+# each: botd-config tests this file in tests/database_urls.rs, and botd-store
+# tests it in tests/database_urls.rs. Add a case to both by adding a row.
+#
+# A URL with a user and a host, and nothing else that matters.
+ok	postgres://botd@db.example/botd
+ok	postgres://botd@db.example:5432/botd
+ok	postgresql://botd@db.example/botd
+ok	postgres://botd@db.example
+ok	postgres://botd@db.example/
+ok	postgres://botd@[::1]:5432/botd
+ok	postgres://botd@127.0.0.1/botd
+# A socket directory, written as the host.
+ok	postgresql://botd@%2Fvar%2Frun%2Fpostgresql/botd
+# A `:` inside a percent-escape is part of the user name, not a password.
+ok	postgres://bo%3Ad@db.example/botd
+ok	postgres://botd@db.example/botd?sslmode=disable
+ok	postgres://botd@db.example/botd?sslmode=require&connect_timeout=5&application_name=a%20b
+ok	postgres://botd@db.example/botd?
+# No user: libpq would take one from the environment, which botd does not.
+bad	postgres://db.example/botd
+bad	postgres://@db.example/botd
+bad	postgres://db.example
+bad	postgres:///botd
+# A password, in every place rust-postgres would take one from.
+bad	postgres://botd:hunter2@db.example/botd
+bad	postgres://botd:@db.example/botd
+bad	postgres://:hunter2@db.example/botd
+bad	postgres://botd:p/w@db.example/botd
+bad	postgres://botd:p?w@db.example/botd
+bad	postgres://botd:p#w@db.example/botd
+bad	postgres://botd/x:y@db.example/botd
+bad	postgres://botd@db.example/botd?password=hunter2
+bad	postgres://botd@db.example/botd?passwor%64=hunter2
+bad	postgres://botd@db.example/botd?%70assword=hunter2
+bad	postgres://botd@db.example/botd?PASSWORD=hunter2
+bad	postgres://botd@db.example/botd?sslmode=disable&password=hunter2
+# Other ways to name a host, a user or a database outside the authority.
+bad	postgres://botd@db.example/botd?user=other
+bad	postgres://botd@db.example/botd?host=other.example
+bad	postgres://botd@db.example/botd?hostaddr=10.0.0.1
+bad	postgres://botd@db.example/botd?port=1
+bad	postgres://botd@db.example/botd?dbname=other
+bad	postgres://botd@/botd?host=%2Ftmp
+# More than one `@`, or an `@` after the user.
+bad	postgres://a@b@db.example/botd
+bad	postgres://botd@db.example/botd?application_name=a@b
+# Anything the rest of botd cannot take.
+bad	mysql://botd@db.example/botd
+bad	postgres:botd@db.example/botd
+bad	postgres://botd@/botd
+bad	postgres://botd@:5432/botd
+bad	postgres://botd@db.example:port/botd
+bad	postgres://botd@db.example:/botd
+bad	postgres://botd@db.example,other.example/botd
+bad	postgres://botd@[::1/botd
+bad	postgres://botd@db.example/botd#frag
+bad	postgres://botd@db.example/botd?foo=1
+bad	postgres://botd@db.example/botd?sslmode
+bad	postgres://botd@db.example/botd?sslmode=bogus
+bad	postgres://botd@db.example/botd?connect_timeout=soon
+bad	postgres://botd@db.example/botd?sslmode=disable&
+bad	postgres://bo%ZZd@db.example/botd
+bad	postgres://botd@db.example/bo%FFtd

@@ -57,4 +57,4 @@ workspace = true
 tempfile = "3"
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
-botd-engine = { workspace = true, features = ["fake"] }
+botd-engine = { workspace = true, features = ["fake", "testing"] }

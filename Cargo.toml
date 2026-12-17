@@ -54,7 +54,8 @@ module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 must_use_candidate = "allow"
 
-# The bundled SQLite is C compiled by the build script. Unoptimized, it made
-# the store's slowest debug-build test take 41 s instead of 28 s.
+# The bundled SQLite that botmemd, and the store's one-time import of an old
+# botd.db, use is C compiled by the build script. Unoptimized it is slow, and
+# it is the part of a debug build that is least worth debugging.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3

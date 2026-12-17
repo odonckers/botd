@@ -4,51 +4,17 @@
 
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use botd_config::{Location, Sources, XdgPaths};
+use botd_config::{Location, Sources};
 use botd_engine::fake_memory::{ALL_CALLS, FakeMemoryServer};
 use botd_server::Server;
+use support::Home;
 use tokio::sync::oneshot;
 
-struct Home {
-    dir: tempfile::TempDir,
-}
+mod support;
 
 impl Home {
-    fn new() -> Self {
-        Self {
-            dir: tempfile::tempdir().unwrap(),
-        }
-    }
-
-    fn path(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn vars(&self) -> Vec<(&'static str, PathBuf)> {
-        let home = self.path();
-        vec![
-            ("HOME", home.to_owned()),
-            ("XDG_CONFIG_HOME", home.join("config")),
-            ("XDG_DATA_HOME", home.join("data")),
-            ("XDG_STATE_HOME", home.join("state")),
-            ("XDG_CACHE_HOME", home.join("cache")),
-            ("XDG_RUNTIME_DIR", home.join("run")),
-        ]
-    }
-
-    fn paths(&self) -> XdgPaths {
-        let vars = self.vars();
-        XdgPaths::resolve(self.path(), |name| {
-            vars.iter()
-                .find(|(k, _)| *k == name)
-                .map(|(_, v)| v.clone().into_os_string())
-        })
-        .unwrap()
-    }
-
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_bot"));
         command

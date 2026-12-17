@@ -52,7 +52,7 @@ impl Dir {
     pub fn holds(self) -> &'static str {
         match self {
             Self::Config => "`botd/` with `config.toml` and the preset folders.",
-            Self::Data => "`botd/` with the database and worktrees.",
+            Self::Data => "`botd/` with the database cluster and worktrees.",
             Self::State => "`botd/` with logs and TUI layout.",
             Self::Cache => "`botd/` with provider caches.",
             Self::Runtime => {
@@ -115,7 +115,21 @@ locations! {
     Profiles: Config, "profiles", "profiles/*.toml", "One file per profile. See [Profile files](#profile-files).", "Yes. The profile stops existing.";
     /// The directory of workflow files. See [`XdgPaths::workflow_file`].
     Workflows: Config, "workflows", "workflows/*.toml", "One file per workflow.", "Yes. The workflow stops existing.";
-    Database: Data, "botd.db", "botd.db", "Every thread, turn, task and decision, as an event log.", "No. This is your history.";
+    /// The managed PostgreSQL cluster. With `store.database` set to a URL it
+    /// stays empty.
+    Database: Data, "postgres", "postgres/",
+        "The managed PostgreSQL: every thread, turn, task and decision, as an event log.",
+        "No. This is your history.";
+    /// The password botd logs in to the managed cluster with, next to the
+    /// cluster and readable by its owner only. A secret.
+    DatabasePassword: Data, "postgres.password", "postgres.password",
+        "The password botd logs in to the managed PostgreSQL with. A secret, readable by you only.",
+        "No. botd cannot log in to its database without it.";
+    /// botd's event log before 0.2: a SQLite file that the first start of 0.2
+    /// imports into PostgreSQL, once, and leaves in place.
+    LegacyDatabase: Data, "botd.db", "botd.db",
+        "botd's event log before 0.2, imported once into PostgreSQL and kept.",
+        "Yes, once botd has started and imported it. Until then it holds your history.";
     ServerLock: Data, "server.lock", "server.lock",
         "The lock that keeps a second server from opening the database.", "Not while the server runs.";
     Attachments: Data, "attachments", "attachments/",

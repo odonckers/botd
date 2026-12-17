@@ -1,6 +1,6 @@
 [package]
 name = "botd-store"
-description = "botd's event log, read models and attachments in one SQLite database"
+description = "botd's event log, read models and attachments in one PostgreSQL database, and the managed PostgreSQL cluster that holds it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,12 +9,26 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+# The synchronous client: the store's API is synchronous and the engine owns
+# it on one thread. See `Target::connect` for where it may run.
+postgres = "0.19.15"
+# Whether the user is root, which `initdb` refuses, without `unsafe`.
+rustix = { version = "1.1.6", features = ["process"] }
+# Reads the SQLite `botd.db` of botd before 0.2, once, to import it.
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10.9"
 botd-domain.workspace = true
 uuid = { version = "1.29.3", default-features = false, features = ["v4", "std"] }
+# The directory of a test cluster, under a name nobody can guess.
+tempfile = { version = "3.27.0", optional = true }
+
+[features]
+# `botd_store::testing`: a fresh database for each test. The tests of the
+# crates that open a store turn it on as a dev-dependency, and so do this
+# crate's own, through the dev-dependency on itself below.
+testing = ["dep:tempfile"]
 
 [lints]
 workspace = true
@@ -22,6 +36,7 @@ workspace = true
 [dev-dependencies]
 proptest = "1.12.0"
 tempfile = "3.27.0"
+botd-store = { path = ".", features = ["testing"] }
 
 [[bench]]
 name = "commit"
