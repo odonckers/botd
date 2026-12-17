@@ -1,6 +1,6 @@
 ---
 title: botmemd
-description: The memory server that ships with botd, its files, and how it fills a priming.
+description: "botmemd, the memory server that ships with botd and runs beside it: where it keeps its files, and how it fills a priming for a bot."
 ---
 
 botmemd is the memory server that comes with botd. It runs as its own process, beside `botd`, and speaks the [memory protocol](./protocol.md). botd uses it unless `memory.server` names another server.

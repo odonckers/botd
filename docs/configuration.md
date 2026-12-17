@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: Where botd keeps its files, how settings are layered, and every key in its config files.
+description: Where botd keeps its files, how its settings are layered and reloaded, and every key in its TOML config files, with types and defaults.
 ---
 
 > **Draft specification.** This page describes software that is still being built. Names, defaults and behavior can change. The reference tables are generated from the schema in `crates/botd-config`, and a test fails when they differ from it.

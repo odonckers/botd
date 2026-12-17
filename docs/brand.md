@@ -1,6 +1,6 @@
 ---
 title: Brand
-description: The botd mark, its type and its colors, and how to use them.
+description: The botd mark, a screen whose eyes are a block cursor and an underline cursor, with its type, its colors and the rules for using them.
 ---
 
 botd looks modern and plain: black, white and grays, the terminal's ANSI colors for meaning, and a bot that winks. Front ends built on the botd protocols are welcome to use the mark to show that they speak to botd.

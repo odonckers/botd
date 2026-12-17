@@ -1,6 +1,6 @@
 ---
 title: Frames
-description: Every frame type, request method and error code in protocol version 1.
+description: Every frame type, request method and error code in version 1 of the botd wire protocol, with the fields each one carries and its rules.
 ---
 
 Each section names one frame by its `type`. Fields marked optional are left out when absent.

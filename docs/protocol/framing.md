@@ -1,6 +1,6 @@
 ---
 title: Framing
-description: Frame encoding, the hello exchange, heartbeats and compatibility rules.
+description: How frames are encoded on the wire, the hello exchange that opens a connection, heartbeats, and the rules that keep versions compatible.
 ---
 
 ## Frames
