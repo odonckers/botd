@@ -1,5 +1,7 @@
 # botd
 
+Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the rules every odonckers repository shares. This file adds only this project's own.
+
 botd is a backing daemon for bots that anyone, a person or an agent, can attach to: a Rust daemon that runs bots, tasks and sessions on top of coding agents (Claude Code and Codex first), and a ratatui terminal client that attaches to it. It is defined by open protocols that other daemons and front ends can implement. See `ROADMAP.md` for the plan.
 
 ## Shape
