@@ -6,11 +6,15 @@ use ratatui::crossterm::event::{
 };
 use ratatui::layout::{Position, Rect};
 
+use botd_client::domain::ThreadId;
+
 use crate::action::{self, Action, Context, Match, Motion};
 use crate::edit;
 use crate::model::{
     Command, Data, Draft, DraftKey, Effect, Event, Focus, Mode, Model, Overlay, Screen,
 };
+use crate::side::{Hit, MenuPick};
+use crate::tasks::{Card, Target};
 use crate::transcript;
 use crate::view::{self, Pick};
 use crate::vim;
@@ -28,6 +32,8 @@ pub fn contexts(model: &Model, data: &Data) -> Vec<Context> {
     let mut contexts = match &model.overlay {
         Some(Overlay::Picker(_)) => vec![Context::Picker],
         Some(Overlay::Help { .. }) => vec![Context::Help],
+        Some(Overlay::Task { .. }) => vec![Context::Task],
+        Some(Overlay::Details { .. }) => vec![Context::Details],
         None => match model.focus {
             Focus::Transcript => {
                 let mut contexts = Vec::new();
@@ -121,6 +127,10 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
             model.notice = None;
             key_event(model, key, data)
         }
+        Event::Tick => {
+            model.spin = model.spin.wrapping_add(1);
+            Vec::new()
+        }
         // A mirror change needs only `settle`, below.
         Event::Changed | Event::Key(_) => Vec::new(),
         Event::Mouse(mouse) => pointer(model, mouse, data),
@@ -154,8 +164,20 @@ fn settle(model: &mut Model, data: &Data) {
     if let Some(Overlay::Picker(picker)) = &mut model.overlay {
         picker.selected = picker.selected.min(rows.saturating_sub(1));
     }
-    let decisions = data.shell().map_or(0, |s| s.decisions.len());
-    model.side_selected = model.side_selected.min(decisions.saturating_sub(1));
+    let choices = crate::side::choices(model, data);
+    model.side_selected = model.side_selected.min(choices.saturating_sub(1));
+    // A task menu closes with its task, and keeps its selection on a row.
+    if let Some(Overlay::Task { card, .. }) = model.overlay {
+        match crate::tasks::card(model, data, card) {
+            Some(card) => {
+                let rows = crate::side::menu(model, &card, 0).len();
+                if let Some(Overlay::Task { selected, .. }) = &mut model.overlay {
+                    *selected = (*selected).min(rows.saturating_sub(1));
+                }
+            }
+            None => model.overlay = None,
+        }
+    }
 }
 
 /// A request that just opened takes the keys from an empty composer, so
@@ -346,27 +368,16 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         Action::Help => model.overlay = Some(Overlay::Help { scroll: 0 }),
         Action::Quit => model.quit = true,
         Action::Close => model.overlay = None,
+        Action::Details | Action::Chat | Action::Fold | Action::Unfold => {
+            task_action(model, action, data);
+        }
         Action::ToggleSide => {
             model.side_toggled = !model.side_toggled;
             if view::side_visible(model) && !view::is_wide(model) {
                 model.focus = Focus::Side;
             }
         }
-        Action::FocusNext => {
-            let side = view::side_visible(model);
-            let composer = model.draft_key().is_some();
-            model.focus = match model.focus {
-                Focus::Transcript if composer => {
-                    insert_mode(model);
-                    model.focus
-                }
-                Focus::Transcript | Focus::Composer(_) if side => Focus::Side,
-                _ => Focus::Transcript,
-            };
-            if !view::is_wide(model) && model.focus != Focus::Side {
-                model.side_toggled = false;
-            }
-        }
+        Action::FocusNext => focus_next(model),
         Action::Interrupt | Action::Answer(_) => return request_action(model, action, data),
         Action::Down | Action::Up | Action::Top | Action::Bottom => {
             movement(model, context, action, count, data, &layout);
@@ -481,8 +492,25 @@ fn movement(
             };
         }
         Context::Side => {
-            let len = data.shell().map_or(0, |s| s.decisions.len());
+            let len = crate::side::choices(model, data);
             model.side_selected = step(model.side_selected, len);
+        }
+        Context::Task => {
+            let len = menu_len(model, data);
+            if let Some(Overlay::Task { selected, .. }) = &mut model.overlay {
+                *selected = step(*selected, len);
+            }
+        }
+        Context::Details => {
+            if let Some(Overlay::Details { target, .. }) = model.overlay {
+                let len = crate::tasks::details(model, data, target, layout.overlay_rows.width)
+                    .1
+                    .len();
+                if let Some(Overlay::Details { scroll, .. }) = &mut model.overlay {
+                    let at = step(usize::from(*scroll), len);
+                    *scroll = u16::try_from(at).unwrap_or(u16::MAX);
+                }
+            }
         }
         Context::Picker => {
             let len = view::picker_rows(model, data).len();
@@ -553,6 +581,23 @@ pub fn title_from(prompt: &str) -> String {
     }
 }
 
+/// Moves focus to the next pane: conversation, composer, task pane.
+fn focus_next(model: &mut Model) {
+    let side = view::side_visible(model);
+    let composer = model.draft_key().is_some();
+    model.focus = match model.focus {
+        Focus::Transcript if composer => {
+            insert_mode(model);
+            model.focus
+        }
+        Focus::Transcript | Focus::Composer(_) if side => Focus::Side,
+        _ => Focus::Transcript,
+    };
+    if !view::is_wide(model) && model.focus != Focus::Side {
+        model.side_toggled = false;
+    }
+}
+
 /// Moves focus one pane in the direction of a pane key. The task pane is
 /// on the right; the conversation is above the composer.
 fn focus_toward(model: &mut Model, action: Action) {
@@ -599,9 +644,113 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
                 .and_then(|s| s.decisions.get(model.side_selected))
             {
                 open(model, Pick::Thread(decision.thread));
+            } else if let Some(card) = crate::side::selected_card(model, data) {
+                model.overlay = Some(Overlay::Task {
+                    card: card.id,
+                    selected: 0,
+                });
+            }
+        }
+        Context::Task => {
+            let Some(Overlay::Task { card, selected }) = model.overlay else {
+                return;
+            };
+            let Some(card) = crate::tasks::card(model, data, card) else {
+                return;
+            };
+            let Some((_, pick)) = crate::side::menu(model, &card, 0).into_iter().nth(selected)
+            else {
+                return;
+            };
+            match pick {
+                MenuPick::Details => {
+                    model.overlay = Some(Overlay::Details {
+                        target: card.root.target,
+                        scroll: 0,
+                    });
+                }
+                MenuPick::Chat => chat(model, card.id.chat()),
+                MenuPick::Open(target) => open_target(model, target),
             }
         }
         _ => {}
+    }
+}
+
+/// The task pane's own actions on the task selected or open.
+fn task_action(model: &mut Model, action: Action, data: &Data) {
+    match action {
+        Action::Details => {
+            if let Some(card) = acted_card(model, data) {
+                model.overlay = Some(Overlay::Details {
+                    target: card.root.target,
+                    scroll: 0,
+                });
+            }
+        }
+        Action::Chat => {
+            let thread = match model.overlay {
+                Some(Overlay::Details { target, .. }) => Some(details_thread(target)),
+                _ => acted_card(model, data).map(|c| c.id.chat()),
+            };
+            if let Some(thread) = thread {
+                chat(model, thread);
+            }
+        }
+        Action::Fold | Action::Unfold => {
+            if let Some(card) = crate::side::selected_card(model, data) {
+                if action == Action::Fold {
+                    model.folded.insert(card.id);
+                } else {
+                    model.folded.remove(&card.id);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn menu_len(model: &Model, data: &Data) -> usize {
+    let Some(Overlay::Task { card, .. }) = model.overlay else {
+        return 0;
+    };
+    crate::tasks::card(model, data, card).map_or(0, |c| crate::side::menu(model, &c, 0).len())
+}
+
+/// The task the keys act on: the one whose menu is open, or the one
+/// selected in the pane.
+fn acted_card(model: &Model, data: &Data) -> Option<Card> {
+    match model.overlay {
+        Some(Overlay::Task { card, .. }) => crate::tasks::card(model, data, card),
+        _ => crate::side::selected_card(model, data),
+    }
+}
+
+/// Opens the conversation `thread` with the composer ready.
+fn chat(model: &mut Model, thread: ThreadId) {
+    model.overlay = None;
+    open(model, Pick::Thread(thread));
+    insert_mode(model);
+}
+
+/// Opens a thread of a task: botd's own in the main pane, a subagent in
+/// its details.
+fn open_target(model: &mut Model, target: Target) {
+    match target {
+        Target::Thread(thread) => {
+            model.overlay = None;
+            open(model, Pick::Thread(thread));
+        }
+        Target::Agent { .. } => {
+            model.overlay = Some(Overlay::Details { target, scroll: 0 });
+        }
+    }
+}
+
+/// The thread a details overlay belongs to.
+const fn details_thread(target: Target) -> ThreadId {
+    match target {
+        Target::Thread(thread) | Target::Agent { thread, .. } => thread,
     }
 }
 
@@ -665,6 +814,20 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
                     }
                     return Vec::new();
                 }
+                (Some(Overlay::Task { selected, .. }), Some(area)) if hit(area, x, y) => {
+                    if hit(layout.overlay_rows, x, y) {
+                        let height = layout.overlay_rows.height;
+                        let first = crate::side::first_row((*selected, *selected), height);
+                        let row = first + usize::from(y - layout.overlay_rows.y);
+                        if row < menu_len(model, data) {
+                            if let Some(Overlay::Task { selected, .. }) = &mut model.overlay {
+                                *selected = row;
+                            }
+                            choose(model, Context::Task, data);
+                        }
+                    }
+                    return Vec::new();
+                }
                 (Some(_), Some(area)) => {
                     if !hit(area, x, y) {
                         model.overlay = None;
@@ -674,15 +837,7 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
                 _ => {}
             }
             if let Some(side) = layout.side.filter(|r| hit(*r, x, y)) {
-                model.focus = Focus::Side;
-                // Decision rows follow the heading line.
-                let top = view::side_rows(model, side).y;
-                let row = usize::from(y.saturating_sub(top));
-                let decisions = data.shell().map_or(0, |s| s.decisions.len());
-                if (1..=decisions).contains(&row) {
-                    model.side_selected = row - 1;
-                    choose(model, Context::Side, data);
-                }
+                tap_side(model, data, side, y);
             } else if hit(layout.composer_box, x, y) {
                 insert_mode(model);
             } else if hit(layout.transcript_box, x, y) {
@@ -696,7 +851,11 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
                     let action = if up { Action::Up } else { Action::Down };
                     movement(model, Context::Picker, action, 1, data, &layout);
                 }
-                Some(Overlay::Help { scroll }) => {
+                Some(Overlay::Task { .. }) => {
+                    let action = if up { Action::Up } else { Action::Down };
+                    movement(model, Context::Task, action, 1, data, &layout);
+                }
+                Some(Overlay::Help { scroll } | Overlay::Details { scroll, .. }) => {
                     *scroll = if up {
                         scroll.saturating_sub(WHEEL)
                     } else {
@@ -716,6 +875,29 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
         _ => {}
     }
     Vec::new()
+}
+
+/// A tap in the task pane: a decision opens its session, a task its menu,
+/// and a thread of the tree opens itself.
+fn tap_side(model: &mut Model, data: &Data, side: Rect, y: u16) {
+    model.focus = Focus::Side;
+    let inner = crate::side::inner(model, data, side);
+    let (rows, span) = crate::side::rows(model, data, inner.width);
+    let first = crate::side::first_row(span, inner.height);
+    let at = first + usize::from(y.saturating_sub(inner.y));
+    let decisions = data.shell().map_or(0, |s| s.decisions.len());
+    match rows.get(at).and_then(|r| r.hit) {
+        Some(Hit::Decision(n)) => {
+            model.side_selected = n;
+            choose(model, Context::Side, data);
+        }
+        Some(Hit::Card(n)) => {
+            model.side_selected = decisions + n;
+            choose(model, Context::Side, data);
+        }
+        Some(Hit::Open(target)) => open_target(model, target),
+        None => {}
+    }
 }
 
 /// The same action, whatever option an answer carries.

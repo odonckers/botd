@@ -2,15 +2,15 @@
 //! the update function hit-tests pointer events against the same layout
 //! the frame is drawn from.
 
-use botd_client::domain::{FileChangeKind, ItemContent, PermissionMode, ProviderContent, ThreadId};
+use botd_client::domain::ThreadId;
 use botd_client::protocol::{ShellSnapshot, ThreadStatus};
 use botd_client::{Status, SyncState};
-use botd_config::value::Border;
+use botd_config::value::{Border, Panes};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Padding, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 use crate::action::{self, ACTIONS, Action, Context};
@@ -61,13 +61,37 @@ pub fn side_visible(model: &Model) -> bool {
 
 /// A pane's box in the configured border style, with a column of room
 /// inside its lines.
-fn pane(look: Look) -> Block<'static> {
+pub fn pane(look: Look) -> Block<'static> {
     let block = Block::bordered().border_set(look.border_set());
     if look.border == Border::None {
         block
     } else {
         block.padding(Padding::horizontal(1))
     }
+}
+
+/// A pane of the screen in the configured style: a box, or under
+/// `compact` only the line above it, and the line on its left when it is
+/// the task pane beside the conversation.
+pub fn panel(look: Look, side: bool) -> Block<'static> {
+    if look.panes != Panes::Compact {
+        return pane(look);
+    }
+    let borders = if side {
+        Borders::TOP | Borders::LEFT
+    } else {
+        Borders::TOP
+    };
+    Block::new()
+        .borders(borders)
+        .border_set(look.border_set())
+        .padding(Padding::horizontal(1))
+}
+
+/// The rows a panel's lines take, above and below its text.
+fn chrome(look: Look) -> u16 {
+    let probe = Rect::new(0, 0, 10, 10);
+    probe.height - panel(look, false).inner(probe).height
 }
 
 pub fn layout(model: &Model, data: &Data) -> Layout {
@@ -79,35 +103,55 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
     let bar_height = n16(bar_lines).clamp(1, (height / 2).max(1)).min(height);
     let bar = Rect::new(0, height - bar_height, width, bar_height);
     let body = Rect::new(0, 0, width, height - bar_height);
+    // `relaxed` leaves a space around every pane.
+    let gap = u16::from(model.look.panes == Panes::Relaxed && width >= WIDE && body.height > 8);
+    let inset = Rect::new(
+        gap,
+        gap,
+        width.saturating_sub(2 * gap),
+        body.height.saturating_sub(2 * gap),
+    );
 
     let wide = is_wide(model);
     let side_open = side_visible(model);
     let (main, side) = if wide && side_open {
         let side_width = SIDE_WIDTH.min(width / 2);
+        let main_width = inset.width.saturating_sub(side_width + gap);
         (
-            Rect::new(0, 0, width - side_width, body.height),
-            Some(Rect::new(width - side_width, 0, side_width, body.height)),
+            Rect::new(inset.x, inset.y, main_width, inset.height),
+            Some(Rect::new(
+                inset.x + main_width + gap,
+                inset.y,
+                inset.width - main_width - gap,
+                inset.height,
+            )),
         )
     } else if side_open {
-        (body, Some(body))
+        (inset, Some(inset))
     } else {
-        (body, None)
+        (inset, None)
     };
 
     // The composer grows with its text, up to a limit, and leaves the
     // conversation at least its edges.
     let composer_height = model.draft_key().map_or(0, |_| {
         let text = model.draft().map_or("", |d| d.text.as_str());
-        let inner = pane(model.look).inner(main).width;
+        let inner = panel(model.look, false).inner(main).width;
         let rows = n16(composer_wrap(text, 0, usize::from(inner.saturating_sub(2)))
             .0
             .len());
-        (rows.min(COMPOSER_MAX_LINES) + 2).min(main.height.saturating_sub(2))
+        (rows.min(COMPOSER_MAX_LINES) + chrome(model.look)).min(main.height.saturating_sub(2 + gap))
     });
-    let transcript_box = Rect::new(main.x, main.y, main.width, main.height - composer_height);
+    let between = if composer_height > 0 { gap } else { 0 };
+    let transcript_box = Rect::new(
+        main.x,
+        main.y,
+        main.width,
+        main.height - composer_height - between,
+    );
     let composer_box = Rect::new(
         main.x,
-        main.y + transcript_box.height,
+        main.y + transcript_box.height + between,
         main.width,
         composer_height,
     );
@@ -125,21 +169,28 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
             );
             (Some(box_), inner)
         }
-        Some(Overlay::Help { .. }) => {
-            let box_ = centered(body, 72, body.height);
-            let inner = Rect::new(
-                box_.x + 1,
-                box_.y + 1,
-                box_.width.saturating_sub(2),
-                box_.height.saturating_sub(2),
-            );
-            (Some(box_), inner)
+        Some(Overlay::Task { card, .. }) => {
+            let rows = crate::tasks::card(model, data, *card)
+                .map_or(2, |c| crate::side::menu(model, &c, 0).len());
+            let (box_, inner) = inside(centered(body, 48, n16(rows) + 2));
+            (
+                box_,
+                Rect::new(
+                    inner.x + 1,
+                    inner.y,
+                    inner.width.saturating_sub(2),
+                    inner.height,
+                ),
+            )
+        }
+        Some(Overlay::Help { .. } | Overlay::Details { .. }) => {
+            inside(centered(body, 72, body.height))
         }
     };
     Layout {
-        transcript: pane(model.look).inner(transcript_box),
+        transcript: panel(model.look, false).inner(transcript_box),
         transcript_box,
-        composer: pane(model.look).inner(composer_box),
+        composer: panel(model.look, false).inner(composer_box),
         composer_box,
         side,
         side_overlay: side.is_some() && !wide,
@@ -152,6 +203,17 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
         overlay,
         overlay_rows,
     }
+}
+
+/// A box and the rows inside its lines.
+fn inside(box_: Rect) -> (Option<Rect>, Rect) {
+    let inner = Rect::new(
+        box_.x + 1,
+        box_.y + 1,
+        box_.width.saturating_sub(2),
+        box_.height.saturating_sub(2),
+    );
+    (Some(box_), inner)
 }
 
 /// A box at most `width` by `height`, centered in `area` with a margin.
@@ -248,7 +310,7 @@ fn n16(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
 }
 
-fn text_width(text: &str) -> u16 {
+pub fn text_width(text: &str) -> u16 {
     text.chars()
         .filter_map(UnicodeWidthChar::width)
         .sum::<usize>()
@@ -455,13 +517,20 @@ pub fn max_scroll(model: &Model, data: &Data, layout: &Layout) -> u16 {
         .saturating_sub(layout.transcript.height)
 }
 
+/// Whether a spinner on screen needs its next frame: a working task in
+/// the task pane or the task menu. Nothing else animates.
+pub fn animating(model: &Model, data: &Data) -> bool {
+    let shown = side_visible(model) || matches!(model.overlay, Some(Overlay::Task { .. }));
+    shown && crate::tasks::working(&crate::tasks::cards(model, data))
+}
+
 pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
     let layout = layout(model, data);
     if !layout.side_overlay {
         conversation(frame, model, data, &layout);
     }
     if let Some(side) = layout.side {
-        side_pane(frame, model, data, side, layout.side_overlay);
+        crate::side::draw(frame, model, data, side);
     }
     bar(frame, model, data, &layout);
     match &model.overlay {
@@ -475,6 +544,28 @@ pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
                 help_box(frame, model.look, *scroll, area, layout.overlay_rows);
             }
         }
+        Some(Overlay::Task { card, selected }) => {
+            if let Some(area) = layout.overlay {
+                crate::side::draw_menu(
+                    frame,
+                    model,
+                    data,
+                    (*card, *selected),
+                    (area, layout.overlay_rows),
+                );
+            }
+        }
+        Some(Overlay::Details { target, scroll }) => {
+            if let Some(area) = layout.overlay {
+                crate::side::draw_details(
+                    frame,
+                    model,
+                    data,
+                    (*target, *scroll),
+                    (area, layout.overlay_rows),
+                );
+            }
+        }
         None => {}
     }
     if !model.look.color {
@@ -483,13 +574,13 @@ pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
 }
 
 /// The pane keys go to, if no overlay covers it.
-fn focused(model: &Model) -> Option<Focus> {
+pub fn focused(model: &Model) -> Option<Focus> {
     model.overlay.is_none().then_some(model.focus)
 }
 
 /// The edge of a pane: the accent when it has focus, quiet otherwise,
 /// and the prefix's color while the pane prefix waits for a key.
-fn edge(model: &Model, has_focus: bool) -> Style {
+pub fn edge(model: &Model, has_focus: bool) -> Style {
     match (has_focus, model.panes) {
         (true, true) => Badge::Pane
             .style()
@@ -558,7 +649,7 @@ fn conversation(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) 
         left.insert(0, Span::styled(Badge::Pane.label(), Badge::Pane.style()));
     }
     let used: u16 = left.iter().map(|s| text_width(&s.content)).sum();
-    let mut block = pane(model.look)
+    let mut block = panel(model.look, false)
         .border_style(edge(model, has_focus))
         .title_top(Line::from(left));
     if model.notice.is_none()
@@ -632,7 +723,7 @@ fn composer(frame: &mut Frame, model: &Model, layout: &Layout) {
         };
         title.push(Span::styled(badge.label(), badge.style()));
     }
-    let mut block = pane(model.look)
+    let mut block = panel(model.look, false)
         .border_style(edge(model, mode.is_some()))
         .title_top(Line::from(title));
     let keys = pending_keys(model);
@@ -706,84 +797,7 @@ fn composer(frame: &mut Frame, model: &Model, layout: &Layout) {
     }
 }
 
-/// The task pane's rows: decisions waiting, then what the session changed,
-/// then the session's settings.
-pub fn side_lines(model: &Model, data: &Data, width: u16) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::styled("Decisions", bold())];
-    let heading = bold;
-    let empty = ShellSnapshot::default();
-    let shell = data.shell().unwrap_or(&empty);
-    if shell.decisions.is_empty() {
-        lines.push(Line::styled("  none waiting", dim()));
-    }
-    let focused = model.focus == Focus::Side && model.overlay.is_none();
-    for (n, decision) in shell.decisions.iter().enumerate() {
-        let thread = shell
-            .thread(decision.thread)
-            .map_or("?", |t| t.title.as_str());
-        let text = clip(&format!("! {thread}"), width);
-        let style = if focused && n == model.side_selected {
-            theme::selection()
-        } else {
-            theme::attention()
-        };
-        lines.push(Line::styled(text, style));
-    }
-    lines.push(Line::default());
-    lines.push(Line::styled("Changed files", heading()));
-    let mut files: Vec<(String, FileChangeKind)> = Vec::new();
-    if let Some(thread) = data.mirror(model).and_then(|m| m.stream.thread()) {
-        for item in thread.items() {
-            if let ItemContent::Provider(ProviderContent::FileChange { files: changed }) =
-                item.content()
-            {
-                for f in changed {
-                    files.retain(|(p, _)| p != &f.path);
-                    files.push((f.path.clone(), f.change));
-                }
-            }
-        }
-    }
-    if files.is_empty() {
-        lines.push(Line::styled("  none yet", dim()));
-    }
-    for (path, kind) in files {
-        let (mark, style) = match kind {
-            FileChangeKind::Add => ("A", theme::ok()),
-            FileChangeKind::Modify => ("M", theme::working()),
-            FileChangeKind::Delete => ("D", theme::error()),
-        };
-        lines.push(Line::from(vec![
-            Span::styled(format!("{mark} "), style),
-            Span::raw(clip(&path, width.saturating_sub(2))),
-        ]));
-    }
-    if let Some(summary) = model.thread().and_then(|id| shell.thread(id)) {
-        lines.push(Line::default());
-        lines.push(Line::styled("Session", heading()));
-        if let Some(project) = shell.project(summary.project) {
-            lines.push(Line::styled(clip(&project.root, width), dim()));
-        }
-        lines.push(Line::styled(
-            clip(
-                &format!("{} · {}", summary.provider.0, summary.model.model.0),
-                width,
-            ),
-            dim(),
-        ));
-        let mode = match summary.permission_mode {
-            PermissionMode::ApprovalRequired => "approval required",
-            PermissionMode::AutoAcceptEdits => "accepts edits",
-            PermissionMode::Auto => "auto",
-            PermissionMode::FullAccess => "full access",
-        };
-        lines.push(Line::styled(clip(mode, width), dim()));
-        lines.push(Line::styled(format!("turns: {}", summary.turns), dim()));
-    }
-    lines
-}
-
-fn clip(text: &str, width: u16) -> String {
+pub fn clip(text: &str, width: u16) -> String {
     let width = usize::from(width);
     let mut out = String::new();
     let mut used = 0;
@@ -800,41 +814,15 @@ fn clip(text: &str, width: u16) -> String {
     out
 }
 
-fn side_block(model: &Model) -> Block<'static> {
-    let has_focus = focused(model) == Some(Focus::Side);
-    let mut title = vec![];
-    if has_focus && model.panes {
-        title.push(Span::styled(Badge::Pane.label(), Badge::Pane.style()));
-    }
-    let title_style = if has_focus {
-        theme::accent().add_modifier(ratatui::style::Modifier::BOLD)
-    } else {
-        bold()
-    };
-    title.push(Span::styled(" Tasks ", title_style));
-    pane(model.look)
-        .border_style(edge(model, has_focus))
-        .title_top(Line::from(title))
-}
-
-/// Where the task pane's rows, [`side_lines`], are drawn inside `area`.
-pub fn side_rows(model: &Model, area: Rect) -> Rect {
-    side_block(model).inner(area)
-}
-
-fn side_pane(frame: &mut Frame, model: &Model, data: &Data, area: Rect, _overlay: bool) {
-    frame.render_widget(Clear, area);
-    frame.render_widget(side_block(model), area);
-    let rows = side_rows(model, area);
-    frame.render_widget(Paragraph::new(side_lines(model, data, rows.width)), rows);
-}
-
 fn bar(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) {
     frame.render_widget(Clear, layout.bar);
     let entries = bar_entries(model, data);
     for ((rect, _), entry) in layout.bar_targets.iter().zip(&entries) {
         let line = Line::from(vec![
-            Span::styled(entry.key.clone(), theme::key_chip()),
+            Span::styled(
+                entry.key.clone(),
+                theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
+            ),
             Span::raw(" "),
             Span::raw(entry.label.clone()),
         ]);

@@ -484,7 +484,7 @@ fn answered_label(details: &RequestDetails, answer: &RequestAnswer) -> String {
 }
 
 /// One line that says what a tool call is about.
-fn input_summary(input: &serde_json::Value) -> String {
+pub fn input_summary(input: &serde_json::Value) -> String {
     const KEYS: &[&str] = &[
         "command",
         "file_path",
@@ -504,7 +504,7 @@ fn input_summary(input: &serde_json::Value) -> String {
     first_line(&input.to_string())
 }
 
-fn output_text(output: &serde_json::Value) -> String {
+pub fn output_text(output: &serde_json::Value) -> String {
     match output {
         serde_json::Value::String(text) => text.clone(),
         serde_json::Value::Array(blocks) => blocks

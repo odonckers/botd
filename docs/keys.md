@@ -1,6 +1,6 @@
 ---
 title: Keys and the look of the TUI
-description: How the TUI's keys are layered, how to move between panes with ^x, the vim keys in the composer, and how to set borders and color.
+description: How the TUI's keys are layered, how to move between panes with ^x, the task pane, the vim keys in the composer, and how to set borders, pane spacing and color.
 ---
 
 The TUI keeps your hands on the keyboard and works the same in every terminal. Its keys come in layers. You only need three ideas to use all of them:
@@ -29,6 +29,25 @@ Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists
 The task pane is on the right and the composer is below the conversation, so `^x l` goes to the tasks, `^x h` comes back, `^x j` goes to the composer and `^x k` goes up to the conversation. At phone width, `^x l` opens the task pane over the conversation and `^x h` closes it.
 
 Outside the composer, the conversation and task pane also take `p`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
+
+## The task pane
+
+The pane on the right shows the decisions waiting on you, then a card for each task. A card's top edge shows the task's state and title: a turning spinner while it works, `!` when it waits on you, `○` when idle. Under it is what the task is doing now, such as the command it runs, and then the tree of threads working on it. A thread can start other threads, so the tree can go several levels deep.
+
+Until bots hand out tasks, a session is its own one task, and the subagents its agent starts are the threads under it.
+
+| In the task pane  | What it does                                            |
+| ----------------- | ------------------------------------------------------- |
+| `j` `k` `gg` `G`  | Select a decision or a task.                            |
+| enter             | Open a decision's session, or the selected task's menu. |
+| `d`               | Show the task's details: state, plan, changed files.    |
+| `c`               | Open the task's chat with the composer ready.           |
+| `l` `h`           | Show or fold away the task's thread tree.               |
+| esc               | Go back to the conversation.                            |
+
+The task menu lists Details, Chat and every thread in the tree. Pick one with `j` `k` and enter, or press `d` or `c`. A thread botd runs opens in the main pane; a subagent opens its details, with what it was asked and what it reported. Taps work too: tap a task to open its menu, or a thread to open it. When the pane has focus, its bottom edge shows which row you are on, as `1 of 3`.
+
+The spinner is the only thing that moves on screen, and only while a task you can see is working.
 
 ## Writing in the composer
 
@@ -59,16 +78,23 @@ The composer's title shows the mode: `INSERT` in green, `NORMAL` in blue, `VISUA
 
 > **Not yet available:** `.` to repeat, search with `/`, marks, macros and named registers. Copy and paste stay inside `bot`; the system clipboard is not used yet.
 
-## Borders and color
+## Borders, spacing and color
 
-Set the border style in `config.toml`:
+Set the border style and how the panes sit together in `config.toml`:
 
 ```toml
 [tui]
 border = "rounded"   # or "plain", "thick", "double", "none"
+panes = "boxed"      # or "relaxed", "compact"
 ```
 
-`none` draws no lines but keeps the same layout, so each pane's title stays on its top edge and the focused pane still shows in color. The setting is read when `bot` starts.
+- `boxed` draws a box around each pane.
+- `relaxed` draws the same boxes with a space around each one. Below 80 columns it falls back to `boxed`.
+- `compact` draws no boxes, only one line between panes, with each title on the line above its pane.
+
+`border = "none"` draws no lines but keeps the same layout, so each pane's title stays on its top edge and the focused pane still shows in color. Both settings are read when `bot` starts.
+
+The options bar shows each key in bold cyan and what it does in your terminal's text color, with no background, as lazygit does.
 
 The TUI draws only with your terminal's sixteen named colors and its own foreground and background, so it follows your terminal's theme, light or dark. It never sets a color of its own. To turn color off and keep only bold, dim and reverse, set `NO_COLOR` to any value, as [no-color.org](https://no-color.org) describes.
 

@@ -295,6 +295,9 @@ table! {
         /// The lines drawn around the conversation, the composer and the task pane: `rounded`,
         /// `plain`, `thick`, `double`, or `none` for no lines at all.
         border: Border = r#""rounded""#, Live, Machine;
+        /// How the panes sit together: `boxed` draws a box around each pane, `relaxed` adds a
+        /// space around each box, and `compact` draws only one line between panes.
+        panes: Panes = r#""boxed""#, Live, Machine;
         /// `wide` (panels side by side), `narrow` (one panel at a time with a tab bar), or `auto`.
         layout: Layout = r#""auto""#, Live, Machine;
         /// With `layout = "auto"`, use the narrow layout when the terminal is narrower than this

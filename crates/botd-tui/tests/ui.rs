@@ -906,10 +906,10 @@ fn at_forty_columns_the_pane_prefix_opens_the_task_pane() {
     ui.with_session(&running("list files"));
     ui.keys("<down><enter><c-x>l");
     assert_eq!(ui.model.focus, Focus::Side);
-    assert!(ui.shows("Changed files"), "{}", ui.screen());
+    assert!(ui.shows("conversation"), "{}", ui.screen());
     ui.keys("<c-x>h");
     assert_eq!(ui.model.focus, Focus::Transcript);
-    assert!(!ui.shows("Changed files"), "{}", ui.screen());
+    assert!(!ui.shows("conversation"), "{}", ui.screen());
 }
 
 #[test]
@@ -1009,4 +1009,160 @@ fn a_selection_survives_a_message_put_back() {
     });
     ui.keys("y");
     assert_eq!(ui.model.register.text, "b");
+}
+
+/// A session at work: two subagents, one done and one running, and a
+/// command in flight.
+fn with_agents(ui: &mut Ui) {
+    let tool = |n: u128, name: &str, description: &str, done: bool| ThreadEvent::ItemRecorded {
+        turn: TURN,
+        item: ItemId::from_u128(n),
+        content: ProviderContent::Tool {
+            name: name.to_owned(),
+            input: serde_json::json!({
+                "description": description,
+                "subagent_type": "Explore",
+                "prompt": format!("Find out: {description}"),
+            }),
+        },
+        outcome: done.then(|| ItemOutcome {
+            status: ClosedStatus::Completed,
+            result: Some(botd_client::domain::ItemResult::Tool {
+                output: serde_json::json!("The login form posts to /session."),
+                is_error: false,
+            }),
+        }),
+    };
+    let mut events = running("fix the login page");
+    events.push(tool(3, "Task", "Map the auth code", true));
+    events.push(tool(4, "Agent", "Review the form", false));
+    events.push(ThreadEvent::ItemRecorded {
+        turn: TURN,
+        item: ItemId::from_u128(5),
+        content: ProviderContent::Command {
+            command: "cargo test -p web".to_owned(),
+        },
+        outcome: None,
+    });
+    ui.with_session(&events);
+}
+
+#[test]
+fn the_task_pane_shows_a_card_with_its_thread_tree() {
+    let mut ui = Ui::new(110, 24);
+    with_agents(&mut ui);
+    ui.keys("<down><enter>");
+    assert!(ui.shows("⠋ say hi"), "{}", ui.screen());
+    assert!(ui.shows("$ cargo test -p web"), "{}", ui.screen());
+    assert!(ui.shows("⠋ conversation"), "{}", ui.screen());
+    assert!(ui.shows("├ ✓ Map the auth code"), "{}", ui.screen());
+    assert!(ui.shows("└ ⠋ Review the form"), "{}", ui.screen());
+    ui.send(Event::Tick);
+    assert!(ui.shows("⠙ say hi"), "the spinner turns: {}", ui.screen());
+    assert!(ui.shows("✓ Map the auth code"), "done stays still");
+}
+
+#[test]
+fn a_task_folds_and_opens_its_menu_details_and_threads() {
+    use botd_tui::{Focus, Overlay};
+    let mut ui = Ui::new(110, 24);
+    with_agents(&mut ui);
+    ui.keys("<down><enter><c-x>lj");
+    assert_eq!(ui.model.focus, Focus::Side);
+    assert!(ui.shows("2 of 2") || ui.shows("1 of 1"), "{}", ui.screen());
+    ui.keys("h");
+    assert!(ui.shows("▸ 3 threads"), "{}", ui.screen());
+    assert!(!ui.shows("├ ✓ Map the auth code"), "{}", ui.screen());
+    ui.keys("l");
+    assert!(ui.shows("├ ✓ Map the auth code"), "{}", ui.screen());
+
+    ui.keys("<enter>");
+    assert!(
+        matches!(ui.model.overlay, Some(Overlay::Task { .. })),
+        "{}",
+        ui.screen()
+    );
+    assert!(ui.shows("d Details"), "{}", ui.screen());
+    assert!(ui.shows("c Chat"), "{}", ui.screen());
+    ui.keys("jjj<enter>");
+    assert!(ui.shows("Find out: Map the auth code"), "{}", ui.screen());
+    assert!(
+        ui.shows("The login form posts to /session."),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("<esc>d");
+    assert!(ui.shows("Changed files"), "{}", ui.screen());
+    assert!(ui.shows("Threads"), "{}", ui.screen());
+    ui.keys("c");
+    assert_eq!(ui.model.overlay, None);
+    assert_eq!(ui.model.focus, Focus::Composer(botd_tui::Mode::Insert));
+}
+
+#[test]
+fn a_tap_on_a_thread_in_the_tree_opens_it() {
+    let mut ui = Ui::new(110, 24);
+    with_agents(&mut ui);
+    ui.keys("<down><enter>");
+    ui.tap_text("Review the form");
+    assert!(ui.shows("Find out: Review the form"), "{}", ui.screen());
+    ui.keys("<esc>");
+    ui.tap_text("say hi");
+    assert!(
+        ui.shows("d Details"),
+        "a tap on a card opens its menu: {}",
+        ui.screen()
+    );
+}
+
+#[test]
+fn the_options_bar_draws_keys_without_a_background() {
+    use ratatui::style::Modifier;
+    let mut ui = Ui::new(100, 24);
+    ui.with_session(&running("say hi"));
+    ui.keys("<down><enter>");
+    let buffer = ui.terminal().backend().buffer().clone();
+    let bar = buffer.area.height - 1;
+    for x in 0..buffer.area.width {
+        let cell = &buffer[(x, bar)];
+        assert!(
+            !cell.modifier.contains(Modifier::REVERSED),
+            "reversed key at {x}"
+        );
+        assert_eq!(cell.bg, Color::Reset, "a background at {x}");
+    }
+}
+
+#[test]
+fn relaxed_spaces_the_panes_and_compact_draws_one_line_between_them() {
+    use botd_config::value::{Border, Panes};
+    let mut ui = Ui::new(100, 24);
+    ui.with_session(&running("say hi"));
+    ui.keys("<down><enter>");
+    ui.model.look = botd_tui::Look {
+        border: Border::Plain,
+        panes: Panes::Relaxed,
+        color: true,
+    };
+    let rows = ui.rows();
+    assert!(
+        rows[0].trim().is_empty(),
+        "a blank row above the panes: {}",
+        ui.screen()
+    );
+    assert!(rows[1].starts_with(" ┌"), "{}", ui.screen());
+    ui.model.look.panes = Panes::Compact;
+    let rows = ui.rows();
+    assert!(rows[0].starts_with(" say hi · demo ──"), "{}", ui.screen());
+    let divider = rows.iter().position(|r| r.contains("› press i")).unwrap() - 1;
+    assert!(
+        rows[divider].starts_with("────"),
+        "one line above the composer: {}",
+        ui.screen()
+    );
+    assert!(
+        rows[1].contains(" │ Decisions"),
+        "one line left of the tasks: {}",
+        ui.screen()
+    );
 }

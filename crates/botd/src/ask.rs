@@ -112,7 +112,7 @@ pub fn ask(args: Ask, flags: &[String]) -> ExitCode {
         };
         if mode == Mode::Tui {
             let home = project_folder(None).map_err(fail)?;
-            let look = botd_tui::Look::from_env(config.tui.border);
+            let look = botd_tui::Look::from_env(config.tui.border, config.tui.panes);
             return botd_tui::run_on(
                 client,
                 home.to_string_lossy().into_owned(),
