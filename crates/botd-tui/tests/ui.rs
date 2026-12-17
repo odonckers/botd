@@ -965,3 +965,48 @@ fn the_border_style_comes_from_the_look() {
         }
     }
 }
+
+#[test]
+fn review_findings_behave_as_vim() {
+    let text = |t: &str, keys| edited(t, keys).0;
+    let cursor = |t: &str, keys| edited(t, keys).1;
+    // ~ on a letter whose other case is shorter keeps the cursor on a character.
+    assert_eq!(text("\u{2126}é", "~"), "ωé");
+    assert_eq!(cursor("\u{212A}éé", "~"), 1);
+    // cw on a word's last character changes only that character.
+    assert_eq!(text("foo bar", "llcwX<esc>"), "foX bar");
+    assert_eq!(text("a b c", "cwX<esc>"), "X b c");
+    // d$ and y$ on an empty line take nothing.
+    assert_eq!(text("a\n\nb", "jd$"), "a\n\nb");
+    assert_eq!(text("a\n\nb", "jy$P"), "a\n\nb");
+    // j and k remember the column, and $ sticks to line ends.
+    assert_eq!(cursor("hello\nhi\nworld", "4ljj"), 13);
+    assert_eq!(cursor("hello\nhi\nworld wide", "$jj"), 18);
+    // 1G is the first line.
+    assert_eq!(cursor("a\nb\nc", "G1G"), 0);
+    // A count of lines past the end takes the lines that are there.
+    assert_eq!(text("a\nb\nc", "j5dd"), "a");
+    // J after trailing space adds no second space.
+    assert_eq!(text("a \nb", "J"), "a b");
+}
+
+#[test]
+fn the_pane_prefix_works_after_a_half_typed_command() {
+    let mut ui = Ui::new(80, 20);
+    ui.keys("<enter>abc<esc>g<c-x>");
+    assert!(ui.model.panes);
+}
+
+#[test]
+fn a_selection_survives_a_message_put_back() {
+    let mut ui = Ui::new(80, 20);
+    ui.with_session(&running("list files"));
+    ui.keys("<down><enter>iabc<esc>0lv");
+    ui.send(Event::Unsent {
+        thread: THREAD,
+        text: "é".to_owned(),
+        reason: "offline".to_owned(),
+    });
+    ui.keys("y");
+    assert_eq!(ui.model.register.text, "b");
+}

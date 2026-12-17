@@ -105,6 +105,11 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
             };
             draft.text.insert_str(0, &restored);
             draft.cursor += restored.len();
+            if model.draft_key() == Some(DraftKey::Thread(thread))
+                && let Focus::Composer(Mode::Visual { anchor, .. }) = &mut model.focus
+            {
+                *anchor += restored.len();
+            }
             model.notice = Some(reason);
             Vec::new()
         }
@@ -134,9 +139,13 @@ fn settle(model: &mut Model, data: &Data) {
     if !matches!(model.focus, Focus::Composer(Mode::Normal)) {
         model.vim.operator = None;
     }
-    let len = model.draft().map_or(0, |d| d.text.len());
+    let text = model.draft().map(|d| d.text.clone()).unwrap_or_default();
     if let Focus::Composer(Mode::Visual { anchor, .. }) = &mut model.focus {
-        *anchor = (*anchor).min(len);
+        let mut at = (*anchor).min(text.len());
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        *anchor = at;
     }
     if model.focus == Focus::Side && !view::side_visible(model) {
         model.focus = Focus::Transcript;
@@ -169,6 +178,12 @@ fn key_event(model: &mut Model, key: KeyEvent, data: &Data) -> Vec<Effect> {
         return Vec::new();
     }
     for context in contexts(model, data) {
+        // ^x and ^c work even after a half-typed command.
+        let pending = if context == Context::Always {
+            None
+        } else {
+            pending
+        };
         match action::lookup(context, key, pending) {
             Match::Action(action) => {
                 if context == Context::Panes {
@@ -313,7 +328,8 @@ fn insert_mode(model: &mut Model) {
 }
 
 fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<Effect> {
-    let count = model.vim.count.take().unwrap_or(1);
+    let typed = model.vim.count.take();
+    let count = typed.unwrap_or(1);
     let count16 = u16::try_from(count).unwrap_or(u16::MAX);
     let layout = view::layout(model, data);
     match action {
@@ -407,7 +423,7 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         | Action::Redo
         | Action::Visual
         | Action::VisualLine
-        | Action::SwapEnds => vim::vim(model, action, count),
+        | Action::SwapEnds => vim::vim(model, action, typed),
         Action::Choose => choose(model, context, data),
     }
     Vec::new()

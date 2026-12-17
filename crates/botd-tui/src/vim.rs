@@ -30,14 +30,14 @@ fn chars_after(text: &str, from: usize, count: usize) -> Span {
     }
 }
 
-/// `count` lines from the cursor's down, or `None` past the last line.
-fn lines_down(text: &str, from: usize, count: usize) -> Option<Span> {
+/// `count` lines from the cursor's down, or to the last line.
+fn lines_down(text: &str, from: usize, count: usize) -> Span {
     let to = if count > 1 {
-        edit::motion(text, from, Motion::Down, count - 1)?.0
+        edit::motion(text, from, Motion::Down, count - 1).map_or(text.len(), |(to, _)| to)
     } else {
         from
     };
-    Some(edit::lines(text, from, to))
+    edit::lines(text, from, to)
 }
 
 /// What an operator does to a span: the mode the composer is in after.
@@ -80,7 +80,7 @@ fn operate(draft: &mut Draft, register: &mut Register, operator: Operator, span:
 
 /// An editing action in the composer. The draft is taken out of the model
 /// while it changes, so the register and focus can change beside it.
-pub fn vim(model: &mut Model, action: Action, count: u32) {
+pub fn vim(model: &mut Model, action: Action, count: Option<u32>) {
     let Focus::Composer(mode) = model.focus else {
         return;
     };
@@ -90,7 +90,22 @@ pub fn vim(model: &mut Model, action: Action, count: u32) {
     };
     let mut draft = model.drafts.remove(&key).unwrap_or_default();
     let mut register = std::mem::take(&mut model.register);
+    // A count before G names a line, as gg does.
+    let action = match (action, count) {
+        (Action::Move(Motion::Bottom), Some(_)) => Action::Move(Motion::Top),
+        _ => action,
+    };
+    let column = draft.column.take();
+    if let Action::Move(Motion::Down | Motion::Up) = action
+        && operator.is_none()
+    {
+        draft.column = Some(column.unwrap_or_else(|| edit::column(&draft.text, draft.cursor)));
+    }
+    let count = count.unwrap_or(1);
     let next = edit_draft(&mut draft, &mut register, mode, operator, action, count);
+    if action == Action::Move(Motion::LineEnd) && operator.is_none() {
+        draft.column = Some(usize::MAX);
+    }
     model.register = register;
     match next {
         Next::Mode(Mode::Insert) if mode != Mode::Insert => {
@@ -177,9 +192,8 @@ fn normal(
         Action::Operator(op) => return Next::Operator(op),
         Action::Lines(op) => {
             let total = operator.map_or(n, |(_, c)| n.saturating_mul(c.max(1) as usize));
-            if operator.map(|(o, _)| o) == Some(op)
-                && let Some(span) = lines_down(&draft.text, cursor, total)
-            {
+            if operator.map(|(o, _)| o) == Some(op) {
+                let span = lines_down(&draft.text, cursor, total);
                 return Next::Mode(operate(draft, register, op, span));
             }
         }
@@ -234,8 +248,8 @@ fn normal(
             let span = chars_after(&draft.text, cursor, n);
             if span.start < span.end {
                 draft.snapshot();
-                draft.toggle_case(span.start, span.end);
-                draft.cursor = edit::rest(&draft.text, span.end);
+                let end = draft.toggle_case(span.start, span.end);
+                draft.cursor = edit::rest(&draft.text, end);
             }
         }
         Action::PasteAfter | Action::PasteBefore => {
@@ -271,7 +285,7 @@ fn visual(
     let span = selection(&draft.text, anchor, cursor, lines);
     match action {
         Action::Move(motion) => {
-            if let Some((to, _)) = edit::motion(&draft.text, cursor, motion, n) {
+            if let Some((to, _)) = step(draft, motion, n) {
                 draft.cursor = edit::rest(&draft.text, to);
             }
         }
@@ -348,7 +362,7 @@ fn moved(
 ) -> Next {
     let cursor = draft.cursor;
     let total = operator.map_or(n, |(_, c)| n.saturating_mul(c.max(1) as usize));
-    let Some((to, reach)) = edit::motion(&draft.text, cursor, motion, total) else {
+    let Some((to, reach)) = step(draft, motion, total) else {
         return Next::Mode(Mode::Normal);
     };
     let Some((op, _)) = operator else {
@@ -367,8 +381,17 @@ fn moved(
         } else {
             Motion::BigWordEnd
         };
-        let (to, _) = edit::motion(&draft.text, cursor, end, total)
-            .unwrap_or((cursor, edit::Reach::Inclusive));
+        // On a word's last character, that character is the first word.
+        let big = motion == Motion::BigWordForward;
+        let (to, _) = if edit::at_word_end(&draft.text, cursor, big) {
+            match total - 1 {
+                0 => Some((cursor, edit::Reach::Inclusive)),
+                more => edit::motion(&draft.text, cursor, end, more),
+            }
+        } else {
+            edit::motion(&draft.text, cursor, end, total)
+        }
+        .unwrap_or((cursor, edit::Reach::Inclusive));
         edit::reach(&draft.text, cursor, to, edit::Reach::Inclusive)
     } else {
         let mut span = edit::reach(&draft.text, cursor, to, reach);
@@ -433,15 +456,29 @@ fn shorthand_span(text: &str, cursor: usize, action: Action, n: usize) -> Option
         }
         Action::DeleteToEnd | Action::ChangeToEnd => Span {
             start: cursor,
-            end: lines_down(text, cursor, n)
-                .map_or_else(|| edit::line_end(text, cursor), |s| s.end),
+            end: lines_down(text, cursor, n).end,
             lines: false,
         },
-        _ => return lines_down(text, cursor, n),
+        _ => return Some(lines_down(text, cursor, n)),
     };
     let deletes = matches!(
         action,
         Action::DeleteChar | Action::DeleteCharBack | Action::DeleteToEnd
     );
     (!deletes || span.start < span.end).then_some(span)
+}
+
+/// Where a motion takes the cursor: `j` and `k` keep the remembered
+/// column across shorter lines.
+fn step(draft: &Draft, motion: Motion, count: usize) -> Option<(usize, edit::Reach)> {
+    let down = match motion {
+        Motion::Down => true,
+        Motion::Up => false,
+        _ => return edit::motion(&draft.text, draft.cursor, motion, count),
+    };
+    match draft.column {
+        Some(column) => edit::vertical_at(&draft.text, draft.cursor, down, count.max(1), column)
+            .map(|to| (to, edit::Reach::Lines)),
+        None => edit::motion(&draft.text, draft.cursor, motion, count),
+    }
 }

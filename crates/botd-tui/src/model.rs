@@ -71,6 +71,9 @@ pub struct Draft {
     pub cursor: usize,
     pub undo: Vec<(String, usize)>,
     pub redo: Vec<(String, usize)>,
+    /// The column `j` and `k` keep across shorter lines, as vim's
+    /// curswant. `usize::MAX` after `$` means the end of each line.
+    pub column: Option<usize>,
 }
 
 /// What `y`, `d` and `c` last took, for `p` to put back.

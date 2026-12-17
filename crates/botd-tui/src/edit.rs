@@ -130,11 +130,36 @@ fn word_back(text: &str, from: usize, big: bool) -> usize {
     i
 }
 
-/// The line `count` lines below (negative: above), at the same column,
-/// or `None` past the first or last line.
+/// The column of `i`, in characters from its line's start.
+pub fn column(text: &str, i: usize) -> usize {
+    text[line_start(text, i)..i].chars().count()
+}
+
+/// Whether `i` is on the last character of a word.
+pub fn at_word_end(text: &str, i: usize, big: bool) -> bool {
+    match at(text, i) {
+        Some(c) if !c.is_whitespace() => {
+            at(text, next(text, i)).is_none_or(|n| class(n, big) != class(c, big))
+        }
+        _ => false,
+    }
+}
+
+/// The line `count` lines below or above, at the same column, or `None`
+/// past the first or last line.
 fn vertical(text: &str, from: usize, down: bool, count: usize) -> Option<usize> {
+    vertical_at(text, from, down, count, column(text, from))
+}
+
+/// As [`vertical`], at `column`, or the line's end where it is shorter.
+pub fn vertical_at(
+    text: &str,
+    from: usize,
+    down: bool,
+    count: usize,
+    column: usize,
+) -> Option<usize> {
     let start = line_start(text, from);
-    let column = text[start..from].chars().count();
     let mut line = start;
     for _ in 0..count {
         line = if down {
@@ -239,12 +264,12 @@ pub fn motion(text: &str, from: usize, motion: Motion, count: usize) -> Option<(
                 from
             };
             let end = line_end(text, line);
-            let last = if end > line_start(text, line) {
-                prev(text, end)
+            if end == line_start(text, line) {
+                // An empty line has nothing to reach through.
+                (end, Reach::Exclusive)
             } else {
-                end
-            };
-            (last, Reach::Inclusive)
+                (prev(text, end), Reach::Inclusive)
+            }
         }
         Motion::Top => (first_non_blank(text, nth_line(text, count)), Reach::Lines),
         Motion::Bottom => {
@@ -564,7 +589,8 @@ impl Draft {
             let rest = &self.text[end + 1..];
             let skipped = rest.len() - rest.trim_start_matches([' ', '\t']).len();
             let next_line = &rest[skipped..];
-            let space = if next_line.is_empty() || next_line.starts_with(['\n', ')']) {
+            let trailing = self.text[..end].ends_with([' ', '\t']);
+            let space = if trailing || next_line.is_empty() || next_line.starts_with(['\n', ')']) {
                 ""
             } else {
                 " "
@@ -574,8 +600,9 @@ impl Draft {
         }
     }
 
-    /// Switches the case of each character in `start..end`.
-    pub fn toggle_case(&mut self, start: usize, end: usize) {
+    /// Switches the case of each character in `start..end`, returning
+    /// where the changed text now ends: some letters change length.
+    pub fn toggle_case(&mut self, start: usize, end: usize) -> usize {
         let flipped: String = self.text[start..end]
             .chars()
             .flat_map(|c| -> Box<dyn Iterator<Item = char>> {
@@ -587,6 +614,7 @@ impl Draft {
             })
             .collect();
         self.text.replace_range(start..end, &flipped);
+        start + flipped.len()
     }
 
     /// Replaces `count` characters from the cursor with `with`, if the
