@@ -1,6 +1,6 @@
 ---
 title: Wire protocol
-description: How a botd server and its front ends talk.
+description: "How a botd server and its front ends talk: the open wire protocol, the shape of a connection, and the pages that define each part of it."
 ---
 
 > **Draft specification.** Protocol version 1. botd is still being built, and this protocol can change before the first release. The reference implementation is the `botd-protocol` crate, and its published JSON Schema is [`crates/botd-protocol/schema/`](https://github.com/odonckers/botd/tree/main/crates/botd-protocol/schema).

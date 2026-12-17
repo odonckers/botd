@@ -1,6 +1,6 @@
 ---
 title: Install
-description: Build botd from source and start your first session.
+description: Build botd from source with Cargo, start the daemon, and open your first session from the bot TUI or the command line, step by step.
 ---
 
 botd has no release yet. Build it from source with Cargo.

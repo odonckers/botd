@@ -1,6 +1,6 @@
 ---
 title: Memory
-description: How bots remember, and how to see, fix or replace their memory.
+description: How bots remember through a memory server beside botd, and how to see, fix or replace what a bot remembers, or swap in another server.
 ---
 
 A bot remembers through a memory server. Before each turn of a bot's thread, botd asks the server what the bot should have in mind and puts that ahead of the prompt. After the turn, it records what happened. Plain sessions have no memory.
