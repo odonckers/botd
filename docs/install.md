@@ -1,9 +1,9 @@
 ---
 title: Install
-description: Install botd with Homebrew or build it from source with Cargo, start the daemon, and open your first session from the bot TUI or the command line.
+description: Install botd with Homebrew or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
 ---
 
-Install botd with Homebrew, or build it from source with Cargo.
+Install botd with Homebrew or Cargo, or build it from source.
 
 ## Install with Homebrew
 
@@ -14,6 +14,22 @@ brew install odonckers/tap/botd
 ```
 
 The formula installs `botd`, `bot` and `botmemd`. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service install` again after an upgrade, so the services start the new version.
+
+## Install with Cargo
+
+From the first release on, botd is on [crates.io](https://crates.io/crates/botd). With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), Cargo downloads the release's binaries:
+
+```sh
+cargo binstall botd
+```
+
+Or build it with Rust 1.99 or later:
+
+```sh
+cargo install --locked botd
+```
+
+Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`.
 
 Until the first release, build botd from source.
 

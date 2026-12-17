@@ -1,10 +1,12 @@
 [package]
 name = "botd-protocol"
+description = "The botd wire protocol: messages, framing and codec"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 # The published JSON Schema of every frame is generated from these types.

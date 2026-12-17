@@ -1,10 +1,12 @@
 [package]
 name = "botd-provider"
+description = "botd's provider adapter interface, shared by every adapter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [features]
 # The scripted fake provider, a test instrument for this crate and the engine.

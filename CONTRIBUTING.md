@@ -72,6 +72,12 @@ Releases need the maintainer's go-ahead. Each one is a version PR, and merging i
 1. Run `.github/scripts/version.sh`, with the version as its argument for the first release. It needs [git-cliff](https://git-cliff.org). It sets the version in `Cargo.toml` and `Cargo.lock` and writes `CHANGELOG.md` from the commits. Without an argument, git-cliff picks the next version: before 1.0, a breaking change bumps the minor version and anything else the patch.
 2. Commit the result as `chore: version X.Y.Z` and open a pull request with that title.
 3. Merge it. `.github/workflows/release.yml` tags `vX.Y.Z`, builds `bot`, `botd` and `botmemd` for macOS and Linux on Intel and Arm, and creates the GitHub release.
-4. Approve the `release` environment in the run. The last job then pushes `Formula/botd.rb` to [odonckers/homebrew-tap](https://github.com/odonckers/homebrew-tap), and `brew install odonckers/tap/botd` installs the new version.
+4. Approve the `release` environment in the run. Its jobs then push `Formula/botd.rb` to [odonckers/homebrew-tap](https://github.com/odonckers/homebrew-tap), and publish every crate to crates.io with `.github/scripts/publish-crates.sh`, through trusted publishing.
+
+crates.io trusts only crates that exist, so the first release reaches it by hand. Once the run has made the `v0.1.0` tag:
+
+1. `git checkout v0.1.0`, then `cargo login` with a token that can publish new crates.
+2. Run `.github/scripts/publish-crates.sh`. crates.io lets an account publish only a few new crates at once, so the script waits and resumes until all 15 are up. That can take about two hours.
+3. On crates.io, add a trusted publisher to each crate: repository `odonckers/botd`, workflow `release.yml`, environment `release`. Then revoke the token.
 
 The `release` environment and its `TAP_DEPLOY_KEY` secret come from [odonckers/infra](https://github.com/odonckers/infra). `CHANGELOG.md` is never edited by hand.

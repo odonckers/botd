@@ -31,6 +31,13 @@ From the first release on, install botd with [Homebrew](https://brew.sh), on mac
 brew install odonckers/tap/botd
 ```
 
+Or with Cargo, from [crates.io](https://crates.io/crates/botd):
+
+```sh
+cargo binstall botd          # downloads the release's binaries
+cargo install --locked botd  # builds them
+```
+
 Until then, build it from source.
 
 ## Build

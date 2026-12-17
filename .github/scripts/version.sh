@@ -19,8 +19,12 @@ if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
   exit 1
 fi
 
-# Only the version line under [workspace.package].
-sed -i.bak "/^\[workspace\.package\]/,/^\[/ s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+# The version line under [workspace.package], and the version each crate
+# asks of the others under [workspace.dependencies], which crates.io needs.
+sed -i.bak \
+  -e "/^\[workspace\.package\]/,/^\[/ s/^version = \".*\"/version = \"$version\"/" \
+  -e "/^\[workspace\.dependencies\]/,/^\[/ s/version = \"[^\"]*\" }$/version = \"$version\" }/" \
+  Cargo.toml
 rm Cargo.toml.bak
 cargo update --workspace
 git-cliff --tag "v$version" --output CHANGELOG.md

@@ -1,12 +1,34 @@
 [package]
 name = "botd"
+description = "A backing daemon for bots that anyone can attach to: the botd daemon, the bot CLI and TUI, and botmemd"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["agents", "daemon", "tui", "claude", "codex"]
+categories = ["command-line-utilities", "development-tools"]
 # `cargo run -p botd` runs the client, which starts the server as needed.
 default-run = "bot"
+
+# `cargo binstall botd` fetches the release archives instead of building.
+[package.metadata.binstall]
+pkg-fmt = "tgz"
+bin-dir = "{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/botd-darwin-arm64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/botd-darwin-x64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-arm64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-x64.tar.gz"
 
 [dependencies]
 # setsid for a server started in the background, opening and checking
