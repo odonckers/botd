@@ -492,6 +492,8 @@ fn botd_status_shows_botmemd_running_on_its_socket() {
     let (out, _) = text(&home.botd(&["-c", "memory.server=off", "status"]));
     assert!(out.contains("botmemd\n  service  installed, "), "{out}");
     assert!(out.contains("  running  yes\n  socket   "), "{out}");
+    assert!(out.ends_with("  used     no: memory is off\n"), "{out}");
+    let (out, _) = text(&home.botd(&["-c", "memory.server=/tmp/other.sock", "status"]));
     assert!(
         out.ends_with("  used     no: memory.server names another memory server\n"),
         "{out}"

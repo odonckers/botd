@@ -36,10 +36,12 @@ pub fn status(flags: &[String]) -> ExitCode {
         &memory_socket,
         &paths.path(Location::MemoryMinds),
     );
-    let used = if effective.config.memory.server == MemoryServer::Botmemd {
-        "yes"
-    } else {
-        "no: memory.server names another memory server"
+    let used = match effective.config.memory.server {
+        MemoryServer::Botmemd => "yes",
+        MemoryServer::Off => "no: memory is off",
+        MemoryServer::Socket(_) | MemoryServer::Url(_) => {
+            "no: memory.server names another memory server"
+        }
     };
     let _ = writeln!(out, "  used     {used}");
     print!("{out}");
