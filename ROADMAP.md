@@ -18,7 +18,7 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 ## Two promises
 
 - **Any work, not only code.** Code is the first use, but a bot takes any project: a folder of notes, a trip, a household budget, a book. A project is a directory, and Git is used when the directory has it. Nothing in a task, its artifacts or the archive assumes code, so features that need Git (checkpoints, diffs, worktrees) are offered only where Git is present.
-- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, profiles and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every task, decision and turn is in the event log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
+- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, profiles and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
 
 ## How you work with it
 
@@ -50,6 +50,27 @@ Memory comes first, because a bot is only worth handing work to if it remembers.
 - **Plain files.** botmemd keeps each memory as a Markdown file with front matter, in one folder per bot under `$XDG_DATA_HOME/botd/memory/`. You can read, edit, grep and back them up. Its search index lives in `$XDG_CACHE_HOME/botd/memory/` and is rebuilt from the files when it is missing.
 - **Simple, stated retrieval.** botmemd fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting. Mordant goes further, and botmemd does not try to match it.
 - **One person.** botmemd serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it, such as Mordant.
+
+## The activity log
+
+botd records everything it does, as it does it, in a PostgreSQL database you can query. You can see exactly what a bot did and when, and so can the bot.
+
+- **Every step, with a time.** Each prompt sent, reply received, tool call, wait for the model, decision, message, memory call, script run, routine run, webhook and setting change is a row with a timestamp. Steps that take time, such as a tool call or a wait for a reply, have a start row and an end row, so `bot log` shows how long each took. Text is recorded when a message settles, not token by token.
+- **Keyed to the bot.** Every row names the bot it belongs to, and the session, thread, task and turn when there is one. A bot reads only its own rows, and the rows of the bots it oversees. PostgreSQL enforces this with a database role per bot and row-level security, so a mistake in a query cannot show a bot another bot's history.
+- **Beside the event store, not instead of it.** The SQLite event store stays the source of truth for tasks, threads and turns. botd copies each of its events into the activity log after it commits, and adds the finer steps that are not events, such as a tool call's output or the time spent waiting. Queries go to one place.
+- **A database you can see.** By default botd runs its own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only, as a process `botd status` shows. You need PostgreSQL installed, and the Homebrew formula brings it. `[log] database` can name your own server instead. If the database is down, botd keeps working, holds new rows in a spool file, and writes them when it is back.
+- **Kept until you say.** Nothing is pruned by default. Large bodies, such as a long tool output, are stored as attachment files and linked from the row. Secrets, tokens and keys marked secret are never written. `bot log prune --before <date>` deletes rows, and only you can run it.
+- **`bot log` to find things.** Filter by bot, task, thread, session, kind and time, search the text, follow new rows as they arrive, open one row in full, or print JSON. `bot log sql` runs a read-only query for anything the filters miss.
+- **Bots query it too.** A bot's agent runs the same `bot log` from its shell, and botd answers it as that bot, with that bot's rows only. A bot can check what it actually ran last week instead of trusting its memory. Memory stays the bot's curated notes, and the log is the full record behind them.
+
+## Bots can do what `bot` does
+
+Everything you can do with `bot`, a bot can do too, as far as its access allows. You can talk to one bot and have it set up the others.
+
+- **One surface.** `bot` is a thin client of the wire protocol. When a bot's agent runs it, the daemon knows from the socket which thread is calling, and checks each request against that bot's `[access]` table instead of refusing it.
+- **Built-in know-how.** Every bot and session starts with a short botd skill: what botd is, which bot it is, and that `bot log` and the rest of `bot` are there for it. The skill points to `bot help --agent`, a full command reference generated from the CLI itself, so it never goes stale. botd hands the skill to each agent in the way its provider supports, and never writes it into your project.
+- **Changing settings.** A bot allowed to with `configure` in its `[access]` table can create and edit bots, routines, scripts and settings through `bot`. botd checks each change against the config schema, writes the same TOML files you edit, and logs the change with its diff.
+- **You stay in charge of access.** A bot can never give any bot, itself included, more access than it has. A change to any `[access]` table or `ask_before` list always waits for your yes in the decision queue, whatever the bot's file says.
 
 ## Routines, webhooks and scripts
 
@@ -96,6 +117,9 @@ You can configure a bot, chat with it, and hand it work from the command line. T
 
 - Bot files, the bot's stream and its standing thread, with a priming before and a record after each of its turns.
 - The task record: brief, subtasks, journal, outcome, and its wire messages.
+- The activity log: the PostgreSQL schema with a role and row-level security per bot, the managed database process, the spool, copying committed events, and recording prompts, replies, tool calls and waits.
+- `bot log` with filters, search, follow, JSON and read-only SQL, answered as the calling bot when an agent runs it.
+- Agents using `bot`: requests checked against `[access]`, the `configure` key, the built-in botd skill, and `bot help --agent`.
 - `bot run`, `bot capture`, and the inbox that holds captures until the bot files them.
 - The agent tool endpoint: start a thread, message a thread, raise a decision, create a subtask, report a task, file a capture.
 - The decision queue in the TUI and on the command line.
