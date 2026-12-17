@@ -12,8 +12,6 @@ default-run = "bot"
 # setsid for a server started in the background, opening and checking
 # credential files, and reading a token with echo off, without `unsafe`.
 rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
-# `bot memory login` edits memory-tokens.toml, keeping the other bots' tokens.
-toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 botd-server.workspace = true
 botd-engine.workspace = true
 botd-provider-claude.workspace = true

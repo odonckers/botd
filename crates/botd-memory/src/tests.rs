@@ -419,7 +419,7 @@ async fn a_tcp_server_needs_the_bots_token_from_an_owner_only_file() {
             Err(Error::Refused {
                 code: MemoryRefusal::Unauthorized,
                 message
-            }) if message.contains("bot memory login scout")
+            }) if message.ends_with("holds no token for scout")
         ),
         "{none:?}"
     );

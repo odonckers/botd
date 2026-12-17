@@ -14,6 +14,7 @@ pub mod fake;
 mod priming;
 #[cfg(test)]
 mod tests;
+mod tokens;
 mod transport;
 
 use std::fmt;
@@ -34,6 +35,7 @@ pub use priming::{
     Budget, EventKind, Item, Layer, LeftOut, PrimeAnswer, PrimeEvent, PrimeRequest, Remember,
     Source, SourceMind, Standing,
 };
+pub use tokens::Tokens;
 
 use crate::transport::{Call, Route};
 
@@ -101,7 +103,7 @@ impl Client {
     pub fn new(target: Target, deadlines: Deadlines) -> Result<Self, String> {
         let route = match target {
             Target::Socket(path) => Route::Socket(path),
-            Target::Http { url, tokens } => Route::http(&url, tokens)?,
+            Target::Http { url, tokens } => Route::http(&url, Tokens::new(tokens))?,
         };
         Ok(Self {
             route,

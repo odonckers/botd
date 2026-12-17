@@ -2,10 +2,8 @@
 //! over TCP to a loopback address, and the token file a TCP server needs.
 
 use std::fmt::Write as _;
-use std::io::Read as _;
 use std::net::IpAddr;
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use botd_domain::BotName;
 use bytes::Bytes;
@@ -14,7 +12,7 @@ use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::Error;
+use crate::{Error, Tokens};
 
 /// How the client reaches the memory server.
 #[derive(Clone, Debug)]
@@ -29,13 +27,13 @@ pub(crate) enum Route {
         port: u16,
         /// The URL's path, without a trailing `/`, put ahead of each route.
         base: String,
-        tokens: PathBuf,
+        tokens: Tokens,
     },
 }
 
 impl Route {
     /// The route to an `http://` URL on a loopback host.
-    pub(crate) fn http(url: &str, tokens: PathBuf) -> Result<Self, String> {
+    pub(crate) fn http(url: &str, tokens: Tokens) -> Result<Self, String> {
         if url.starts_with("https://") {
             return Err(format!(
                 "{url}: this build cannot reach a memory server over HTTPS yet; use a Unix \
@@ -169,7 +167,13 @@ pub(crate) async fn send(
                 .uri(format!("{base}{}", call.path))
                 .header("host", authority.as_str());
             if let Some(agent) = agent {
-                let token = token(tokens, agent)?;
+                let token = tokens
+                    .read(agent)
+                    .map_err(Error::Unavailable)?
+                    .ok_or_else(|| Error::Refused {
+                        code: botd_domain::MemoryRefusal::Unauthorized,
+                        message: format!("{} holds no token for {agent}", tokens.path().display()),
+                    })?;
                 request = request.header("authorization", format!("Bearer {token}"));
             }
             let stream = tokio::net::TcpStream::connect((host.as_str(), *port))
@@ -211,42 +215,6 @@ async fn exchange(
     reply.map_err(|e| unavailable(&e))
 }
 
-/// The bot's token from the token file, which must be the user's own and
-/// readable by nobody else.
-fn token(path: &Path, agent: &BotName) -> Result<String, Error> {
-    let shown = path.display();
-    let login = format!("store one with `bot memory login {agent}`");
-    let missing = || Error::Refused {
-        code: botd_domain::MemoryRefusal::Unauthorized,
-        message: format!("{shown} holds no token for {agent}; {login}"),
-    };
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(missing()),
-        Err(e) => return Err(Error::Unavailable(format!("{shown}: {e}"))),
-    };
-    let meta = file
-        .metadata()
-        .map_err(|e| Error::Unavailable(format!("{shown}: {e}")))?;
-    if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
-        return Err(Error::Unavailable(format!(
-            "{shown} must be yours and readable only by you; fix it with `chmod 600 {shown}`"
-        )));
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text)
-        .map_err(|e| Error::Unavailable(format!("{shown}: {e}")))?;
-    let tokens: toml_edit::Document<String> = text
-        .parse()
-        .map_err(|e| Error::Unavailable(format!("{shown}: {e}")))?;
-    tokens
-        .get(agent.as_str())
-        .and_then(|v| v.as_str())
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(missing)
-}
-
 /// `s` with every byte but the unreserved ones percent-encoded, for a
 /// query value.
 fn encode(s: &str) -> String {
@@ -266,7 +234,7 @@ mod tests {
     use super::*;
 
     fn route(url: &str) -> Result<(String, u16, String), String> {
-        match Route::http(url, PathBuf::new())? {
+        match Route::http(url, Tokens::new(PathBuf::new()))? {
             Route::Tcp {
                 host, port, base, ..
             } => Ok((host, port, base)),

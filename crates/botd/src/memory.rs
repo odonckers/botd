@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -13,6 +13,7 @@ use botd_client::domain::{
     MemoryImport, MemoryPage, MemoryQuery, MemoryRefusal, Mind,
 };
 use botd_config::{Location, XdgPaths};
+use botd_engine::MemoryTokens;
 use clap::{Args, Subcommand};
 
 use crate::session::{Failed, fail, run};
@@ -475,55 +476,13 @@ fn folder(dir: &Path) -> Result<Vec<MemoryFile>, String> {
 }
 
 /// Stores the bot's token, read from standard input, in the token file,
-/// keeping the other bots' tokens. The file is the user's alone.
+/// keeping the other bots' tokens.
 fn login(bot: &BotName) -> Result<(), Failed> {
     let paths = XdgPaths::from_env().map_err(fail)?;
-    let path = paths.path(Location::MemoryTokens);
+    let tokens = MemoryTokens::new(paths.path(Location::MemoryTokens));
     let token = read_token(bot).map_err(|e| fail(format!("reading the token: {e}")))?;
-    if token.is_empty() || token.chars().any(char::is_control) {
-        return Err(fail("the token is empty or holds a control character"));
-    }
-    let mut tokens: toml_edit::DocumentMut = match std::fs::metadata(&path) {
-        Ok(meta) => {
-            if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
-                return Err(fail(format!(
-                    "{} must be yours and readable only by you; fix it with `chmod 600 {}`",
-                    path.display(),
-                    path.display()
-                )));
-            }
-            std::fs::read_to_string(&path)
-                .map_err(|e| fail(format!("{}: {e}", path.display())))?
-                .parse()
-                .map_err(|e| fail(format!("{}: {e}", path.display())))?
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml_edit::DocumentMut::new(),
-        Err(e) => return Err(fail(format!("{}: {e}", path.display()))),
-    };
-    tokens[bot.as_str()] = toml_edit::value(token);
-    let dir = path.parent().expect("the token file is in a folder");
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|e| fail(format!("{}: {e}", dir.display())))?;
-    let temporary = path.with_extension("toml.tmp");
-    let _ = std::fs::remove_file(&temporary);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)
-        .and_then(|mut file| {
-            file.write_all(tokens.to_string().as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&temporary, &path));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(fail(format!("{}: {e}", path.display())));
-    }
-    eprintln!("stored the token for {bot} in {}", path.display());
+    tokens.store(bot, &token).map_err(fail)?;
+    eprintln!("stored the token for {bot} in {}", tokens.path().display());
     Ok(())
 }
 

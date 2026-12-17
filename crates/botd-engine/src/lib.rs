@@ -48,6 +48,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 pub use botd_memory::fake as fake_memory;
 pub use botd_memory::{
     Client as MemoryClient, Deadlines as MemoryDeadlines, Target as MemoryTarget,
+    Tokens as MemoryTokens,
 };
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
