@@ -80,7 +80,7 @@
         "crates::botd-tui::tests::ui::nothing_is_drawn_in_a_color_of_its_own": {
           "file": "crates/botd-tui/tests/ui.rs",
           "signature_hash": "b9b090ef5be8894fa0d5648edcc538be8d898acb49656f3497c0f4495a05cdd4",
-          "body_hash": "8c847087088e38dd890221512d02743f3a6da581a2a3be6983001e626977ca01"
+          "body_hash": "09837966230526fe52ee60c98c0e43c8b213af56e5ad5e7c3341c63155eb839d"
         }
       }
     },
@@ -863,7 +863,7 @@
         "crates::botd-tui::tests::ui::a_permission_prompt_is_answered_in_place_by_key_or_tap": {
           "file": "crates/botd-tui/tests/ui.rs",
           "signature_hash": "8fbf0e55e3068111f59f79c22a62c6520c3a4426f642e19dbcc0a10123bff0e9",
-          "body_hash": "9c2752364c0d3ec9f0c177a4fb829c523ac6f720cb5094ca67e72272a2a8782f"
+          "body_hash": "749fdae426f037e911b9892e254abe0b7e7ba4d9541287792ccb4e5c6b9c6a19"
         },
         "crates::botd-tui::tests::ui::a_session_starts_from_the_picker_and_streams_its_reply": {
           "file": "crates/botd-tui/tests/ui.rs",
