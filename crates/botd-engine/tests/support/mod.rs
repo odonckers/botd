@@ -15,7 +15,7 @@ use botd_domain::{
     ProviderInstanceId, ThreadCommand, ThreadId, ThreadStream, TurnCheckpoint, TurnId, TurnPhase,
     UserMessage,
 };
-use botd_engine::{Boot, Checkpointer, Engine, EngineConfig, NoCheckpoints};
+use botd_engine::{ActivityConfig, Boot, Checkpointer, Engine, EngineConfig, NoCheckpoints};
 use botd_provider::fake::{FakeDriver, FakeProgram};
 use botd_provider::{BoxFuture, ProcessLedger, ServerInstanceId};
 use botd_store::testing::{Session, TestDatabase};
@@ -93,6 +93,8 @@ pub struct Setup {
     pub interrupt_timeout: Duration,
     pub call_timeout: Duration,
     pub session_idle_timeout: Duration,
+    /// The memory server, if the test has one.
+    pub memory: Option<botd_engine::MemoryClient>,
 }
 
 impl Setup {
@@ -105,6 +107,7 @@ impl Setup {
             interrupt_timeout: Duration::from_secs(1),
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
+            memory: None,
         }
     }
 }
@@ -214,7 +217,10 @@ impl Env {
             interrupt_timeout: setup.interrupt_timeout,
             call_timeout: setup.call_timeout,
             session_idle_timeout: setup.session_idle_timeout,
-            memory: Err("no memory in these tests".to_owned()),
+            memory: setup
+                .memory
+                .ok_or_else(|| "no memory in these tests".to_owned()),
+            activity: ActivityConfig::new(self.root.join("attachments")),
         })
         .await
         .unwrap()
@@ -296,7 +302,7 @@ pub async fn create_thread_on(engine: &Engine, n: u128, provider: &str) -> Outco
     create(engine, THREAD, command(n), provider).await
 }
 
-async fn create(engine: &Engine, thread: ThreadId, id: CommandId, provider: &str) -> Outcome {
+pub async fn create(engine: &Engine, thread: ThreadId, id: CommandId, provider: &str) -> Outcome {
     engine
         .dispatch(
             thread,

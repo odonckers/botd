@@ -26,9 +26,9 @@ use std::time::Duration;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
 use botd_engine::{
-    Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
-    MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver,
-    ServerInstanceId, Target,
+    ActivityConfig, Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig,
+    EngineError, MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger,
+    ProviderDriver, ServerInstanceId, Target,
 };
 use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
 use tokio::net::{UnixListener, UnixStream};
@@ -123,6 +123,22 @@ fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
         tracing::warn!(%why, "bots have no memory");
     }
     client
+}
+
+/// How the activity log is kept: where a large body goes, how large is
+/// large, and the secret values that never reach a step.
+fn activity(paths: &XdgPaths, config: &Config) -> ActivityConfig {
+    let secrets = config
+        .providers
+        .values()
+        .flat_map(|provider| provider.settings.env.values())
+        .map(|value| value.expose_secret().to_owned())
+        .collect();
+    ActivityConfig {
+        attachments: paths.path(Location::Attachments),
+        inline_limit: usize::try_from(config.store.inline_limit.bytes()).unwrap_or(usize::MAX),
+        secrets,
+    }
 }
 
 fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
@@ -381,6 +397,7 @@ impl Server {
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
             memory: memory(paths, config),
+            activity: activity(paths, config),
         })
         .await
         .map_err(ServeError::Engine)?;

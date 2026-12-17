@@ -71,6 +71,12 @@ impl SpanId {
         Self(Uuid::new_v5(&SPAN_NAMESPACE, &name))
     }
 
+    /// A span a caller names itself, such as a memory call's id.
+    #[must_use]
+    pub const fn from_uuid(uuid: Uuid) -> Self {
+        Self(uuid)
+    }
+
     #[must_use]
     pub const fn as_uuid(self) -> Uuid {
         self.0

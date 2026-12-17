@@ -35,7 +35,7 @@ use botd_domain::{
     ThreadEvent, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase,
 };
 use botd_provider::{ProviderDriver, ProviderEvent, TurnInput};
-use botd_store::{Batch, CommitError, Decision, Outcome, PendingEffect};
+use botd_store::{Batch, CommitError, Decision, NewStep, Outcome, PendingEffect, Via};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
@@ -43,6 +43,7 @@ use uuid::Uuid;
 
 use crate::effects::{self, Effect, Kind, Subject};
 use crate::runner::{Answered, Done, Interrupt, Job, Report, Runner, RunnerHandle};
+use crate::steps;
 use crate::store::CommitFailure;
 use crate::{EngineError, Shared, now};
 
@@ -392,8 +393,9 @@ impl Actor {
         match msg {
             Msg::Client { id, command, reply } => {
                 let shared = Arc::clone(&self.shared);
+                let described = serde_json::to_value(&command).ok();
                 let result = self
-                    .commit(Id::Client(id), |s| {
+                    .commit_described(Id::Client(id), described.as_ref(), |s| {
                         let events = s.decide(&command)?;
                         allowed(s, &command, &shared)?;
                         Ok(events)
@@ -406,6 +408,20 @@ impl Actor {
                     // The client's mistake, refused before anything was
                     // written: the actor's state is still the log's.
                     Err(CommitFailure::Refused(CommitError::CommandIdTaken { stream, .. })) => {
+                        self.shared.steps.record(
+                            NewStep::point(
+                                "command.refused",
+                                format!("refused: command id {id} was already used on {stream}"),
+                            )
+                            .on_thread(self.id)
+                            .via(Via::User)
+                            .with_body(serde_json::json!({
+                                "command_id": id,
+                                "reason": "command_id_taken",
+                                "stream": stream,
+                                "command": described,
+                            })),
+                        );
                         let _ = reply.send(Err(EngineError::CommandIdTaken { stream }));
                     }
                     // The command owes an effect under the client's own id:
@@ -679,25 +695,51 @@ impl Actor {
         id: Id,
         decide: impl Fn(&ThreadStream) -> Result<Vec<ThreadEvent>, Rejection>,
     ) -> Result<Outcome, CommitFailure> {
+        self.commit_described(id, None, decide).await
+    }
+
+    /// [`commit`](Self::commit) for a client's command, with the command as
+    /// the client sent it, which a refusal's step shows.
+    ///
+    /// The steps the events stand for, and the step of a refusal, commit
+    /// with the batch. A refusal the batch does not keep ([`Id::keeps_refusals`])
+    /// is recorded as a step on its own, since no batch carries it.
+    async fn commit_described(
+        &mut self,
+        id: Id,
+        described: Option<&serde_json::Value>,
+        decide: impl Fn(&ThreadStream) -> Result<Vec<ThreadEvent>, Rejection>,
+    ) -> Result<Outcome, CommitFailure> {
         let command = id.command();
         let mut unknown = false;
         for attempt in 0..=STORAGE_RETRIES {
-            let (decision, owed) = match decide(&self.state) {
+            let (decision, owed, steps) = match decide(&self.state) {
                 Ok(events) => {
                     let owed = effects::owed(self.id, &events);
                     let rows = effects::rows(self.id, &owed);
+                    let steps = self.shared.steps.for_events(self.id, &self.state, &events);
                     (
                         Decision::Accept {
                             events: events.clone(),
                             effects: rows,
                         },
                         Some((events, owed)),
+                        steps,
                     )
                 }
                 Err(rejection) if !id.keeps_refusals() => {
+                    self.shared
+                        .steps
+                        .record(steps::refused_step(self.id, command, described, &rejection));
                     return Ok(Outcome::Rejected(rejection));
                 }
-                Err(rejection) => (Decision::Reject(rejection), None),
+                Err(rejection) => {
+                    let step = self
+                        .shared
+                        .steps
+                        .refusal(self.id, command, described, &rejection);
+                    (Decision::Reject(rejection), None, vec![step])
+                }
             };
             let before = self.state.version();
             let state = std::mem::replace(&mut self.state, ThreadStream::new(self.id));
@@ -705,7 +747,7 @@ impl Actor {
             let batch = Batch {
                 command,
                 recorded_at,
-                steps: vec![],
+                steps,
                 decision,
             };
             let result = self

@@ -163,6 +163,7 @@ impl Harness {
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
             memory: Err("no memory in these tests".to_owned()),
+            activity: crate::ActivityConfig::new(dir.path().join("attachments")),
         })
         .await
         .unwrap();

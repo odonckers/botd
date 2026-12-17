@@ -18,6 +18,13 @@
 //! thread whose batch the store refuses again after that stops until the
 //! server restarts.
 //!
+//! What the engine does is also recorded as steps in the activity log
+//! ([`steps`]). A step that belongs to a command, a turn's start and end, a
+//! reply, a tool call, a decision, a refusal, commits with the command. The
+//! rest, the prompt sent, the waits for the model, sessions opening and
+//! closing, memory calls, go through a bounded queue that never makes a turn
+//! wait.
+//!
 //! The engine knows providers only through `botd-provider`'s traits and
 //! their declared capabilities.
 
@@ -25,6 +32,7 @@ mod actor;
 mod effects;
 mod project;
 mod runner;
+mod steps;
 mod store;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -39,7 +47,7 @@ use botd_domain::{
     TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
-use botd_store::{MAX_PAGE, OpenError, Reader, StoreError};
+use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, StoreError, Via};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
@@ -59,7 +67,10 @@ pub use botd_store::testing;
 // cluster and the database it opens, and what a commit answers.
 pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
 
+pub use crate::steps::ActivityConfig;
+
 use crate::actor::Msg;
+use crate::steps::Steps;
 use crate::store::StoreHandle;
 
 /// How many committed batches a subscriber may fall behind by before it
@@ -100,6 +111,8 @@ pub struct EngineConfig {
     pub session_idle_timeout: Duration,
     /// The memory server bots remember through, or why there is none.
     pub memory: Result<MemoryClient, String>,
+    /// How the activity log is kept.
+    pub activity: ActivityConfig,
 }
 
 /// Captures turn-end checkpoints. The seam for `botd-vcs`: until it is
@@ -240,6 +253,7 @@ pub(crate) struct Shared {
     deltas: broadcast::Sender<Delta>,
     actors: Mutex<Actors>,
     memory: Result<MemoryClient, String>,
+    steps: Steps,
 }
 
 /// The thread actors, by thread.
@@ -358,12 +372,21 @@ impl Engine {
         }
         let (database, durability) = (config.database.clone(), config.durability);
         let legacy = config.legacy_database.clone();
-        let store = tokio::task::spawn_blocking(move || {
-            StoreHandle::open(&database, durability, legacy.as_deref())
-        })
-        .await
-        .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
-        .map_err(EngineError::Open)?;
+        let sink = Steps::sink(&config.activity).map_err(EngineError::Store)?;
+        let store = {
+            let (database, sink) = (database.clone(), sink.clone());
+            tokio::task::spawn_blocking(move || {
+                StoreHandle::open(&database, durability, legacy.as_deref(), sink)
+            })
+            .await
+            .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
+            .map_err(EngineError::Open)?
+        };
+        let steps = Steps::start(&database, durability, sink, &config.activity)
+            .map_err(EngineError::Store)?;
+        let memory = config
+            .memory
+            .map(|client| client.observed(steps.memory_observer()));
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -391,7 +414,8 @@ impl Engine {
                     stopping: false,
                     slots: HashMap::new(),
                 }),
-                memory: config.memory,
+                memory,
+                steps,
             }),
         };
         match engine.recover(reaped).await {
@@ -498,6 +522,19 @@ impl Engine {
         command: ThreadCommand,
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
+            self.shared.steps.record(
+                NewStep::point(
+                    "command.refused",
+                    format!("refused: command id {id} is reserved for the engine"),
+                )
+                .on_thread(thread)
+                .via(Via::User)
+                .with_body(serde_json::json!({
+                    "command_id": id,
+                    "reason": "reserved_command_id",
+                    "command": command,
+                })),
+            );
             return Err(EngineError::ReservedCommandId(id));
         }
         let (reply, rx) = oneshot::channel();
@@ -547,6 +584,30 @@ impl Engine {
             botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),
             other => MemoryError::MemoryUnavailable(other.to_string()),
         })
+    }
+
+    /// Keeps `secret` out of every step recorded from now on, as a thread
+    /// token or a device token must be once it is minted. A value shorter
+    /// than [`botd_store::MIN_SECRET_LEN`] is not kept out, which is
+    /// `false`.
+    pub fn keep_out_of_the_record(&self, secret: &str) -> bool {
+        self.shared.steps.redactor().add(secret)
+    }
+
+    /// Sets `store.inline_limit`: the largest step body kept in its row.
+    /// It applies to bodies written after this returns.
+    pub fn set_inline_limit(&self, bytes: usize) {
+        self.shared.steps.set_inline_limit(bytes);
+    }
+
+    /// Waits until every step recorded so far is in the database, for at
+    /// most `limit`, and says whether it is. For a test, or a status that
+    /// must not lag.
+    pub async fn flush_steps(&self, limit: Duration) -> bool {
+        let steps = self.shared.steps.clone();
+        tokio::task::spawn_blocking(move || steps.flush(limit))
+            .await
+            .unwrap_or(false)
     }
 
     /// The id of the log this engine writes. A new database has a new one.
@@ -616,6 +677,9 @@ impl Engine {
         for rx in stopped {
             let _ = rx.await;
         }
+        // The steps the actors and runners just recorded, so a caller that
+        // stops the database next loses none.
+        self.flush_steps(steps::FLUSH_AT_SHUTDOWN).await;
     }
 }
 

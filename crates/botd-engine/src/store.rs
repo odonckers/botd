@@ -11,7 +11,9 @@ use std::path::Path;
 use std::sync::mpsc as std_mpsc;
 
 use botd_domain::{ThreadEvent, ThreadStream};
-use botd_store::{Batch, CommitError, Committed, Durability, OpenError, Store, StoreError, Target};
+use botd_store::{
+    Batch, CommitError, Committed, Durability, OpenError, StepSink, Store, StoreError, Target,
+};
 use tokio::sync::oneshot;
 
 /// The most commits one transaction takes.
@@ -49,6 +51,7 @@ impl StoreHandle {
         target: &Target,
         durability: Durability,
         legacy: Option<&Path>,
+        sink: StepSink,
     ) -> Result<Self, OpenError> {
         let (jobs, inbox) = std_mpsc::channel();
         let (opened_tx, opened) = std_mpsc::channel();
@@ -62,7 +65,8 @@ impl StoreHandle {
                     None => Store::open(&target, durability),
                 };
                 match store {
-                    Ok(store) => {
+                    Ok(mut store) => {
+                        store.set_step_sink(sink);
                         if let Some(imported) = store.imported() {
                             tracing::info!(
                                 events = imported.events,
