@@ -55,9 +55,9 @@ pub use botd_provider::fake;
 pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
 #[cfg(feature = "testing")]
 pub use botd_store::testing;
-pub use botd_store::{
-    Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target, TargetError,
-};
+// What the server needs of the store without depending on it: the managed
+// cluster and the database it opens, and what a commit answers.
+pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
 
 use crate::actor::Msg;
 use crate::store::StoreHandle;

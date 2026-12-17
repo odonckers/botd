@@ -32,24 +32,7 @@ impl Running {
 
     /// A server on `db`, or on the PostgreSQL it runs itself.
     async fn start_on(db: Option<TestDatabase>) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_owned();
-        let paths = XdgPaths::resolve(&root, |name| {
-            name.strip_prefix("XDG_")
-                .map(|n| root.join(n.to_lowercase()).into_os_string())
-        })
-        .unwrap();
-        let mut flags = vec!["store.durability=normal".to_owned()];
-        flags.extend(db.iter().map(|db| format!("store.database={}", db.url())));
-        let config = botd_config::load(&Sources {
-            paths: &paths,
-            project_root: None,
-            env: &[],
-            flags: &flags,
-            key_names: None,
-        })
-        .unwrap()
-        .config;
+        let (dir, paths, config) = setup(db.as_ref(), &[]);
         let server = Server::start(&paths, &config, |_| Vec::new())
             .await
             .unwrap();
@@ -87,6 +70,34 @@ impl Running {
         }
         stream
     }
+}
+
+/// A directory of its own with the XDG layout in it, and the configuration
+/// for a server there, on `db` if there is one. `flags` are settings.
+fn setup(
+    db: Option<&TestDatabase>,
+    flags: &[String],
+) -> (tempfile::TempDir, XdgPaths, botd_config::Config) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_owned();
+    let paths = XdgPaths::resolve(&root, |name| {
+        name.strip_prefix("XDG_")
+            .map(|n| root.join(n.to_lowercase()).into_os_string())
+    })
+    .unwrap();
+    let mut all = vec!["store.durability=normal".to_owned()];
+    all.extend(db.iter().map(|db| format!("store.database={}", db.url())));
+    all.extend(flags.iter().cloned());
+    let config = botd_config::load(&Sources {
+        paths: &paths,
+        project_root: None,
+        env: &[],
+        flags: &all,
+        key_names: None,
+    })
+    .unwrap()
+    .config;
+    (dir, paths, config)
 }
 
 fn hello(protocol: u32) -> ClientFrame {
@@ -643,5 +654,55 @@ async fn the_default_database_is_a_postgres_the_server_runs_and_stops() {
     assert!(
         std::os::unix::net::UnixStream::connect(&postgres).is_err(),
         "PostgreSQL still answers after the server stopped"
+    );
+}
+
+/// A PostgreSQL that cannot be found is an error that names the setting
+/// that points at one, and the server leaves nothing running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_cannot_find_postgresql_names_the_setting() {
+    if !botd_engine::testing::require_postgres() {
+        return;
+    }
+    let empty = tempfile::tempdir().unwrap();
+    let flag = format!("store.postgres_bin={}", empty.path().display());
+    let (_dir, paths, config) = setup(None, &[flag]);
+    let error = Server::start(&paths, &config, |_| Vec::new())
+        .await
+        .err()
+        .expect("no PostgreSQL in an empty directory");
+    assert!(
+        matches!(error, botd_server::ServeError::Database(_)),
+        "{error:?}"
+    );
+    let text = error.to_string();
+    assert!(text.contains("store.postgres_bin"), "{text}");
+    assert!(
+        std::error::Error::source(&error).is_some(),
+        "the cause is kept, not turned into text"
+    );
+}
+
+/// Whatever fails after the PostgreSQL started stops it again: here the
+/// socket cannot be bound because a directory is in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_fails_to_start_stops_the_postgres_it_started() {
+    if !botd_engine::testing::require_postgres() {
+        return;
+    }
+    let (_dir, paths, config) = setup(None, &[]);
+    std::fs::create_dir_all(paths.path(Location::Socket)).unwrap();
+    let error = Server::start(&paths, &config, |_| Vec::new())
+        .await
+        .err()
+        .expect("the socket cannot be bound");
+    assert!(
+        matches!(error, botd_server::ServeError::Io { .. }),
+        "{error:?}"
+    );
+    let postgres = paths.dir(botd_config::Dir::Runtime).join(".s.PGSQL.5432");
+    assert!(
+        std::os::unix::net::UnixStream::connect(&postgres).is_err(),
+        "PostgreSQL still answers after the server failed to start"
     );
 }

@@ -26,9 +26,9 @@ use std::time::Duration;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
 use botd_engine::{
-    Cluster, ClusterSpec, Durability, Engine, EngineConfig, EngineError, MemoryClient,
-    MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver, ServerInstanceId,
-    Target,
+    Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
+    MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver,
+    ServerInstanceId, Target,
 };
 use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
 use tokio::net::{UnixListener, UnixStream};
@@ -55,8 +55,9 @@ pub enum ServeError {
         error: io::Error,
     },
     Engine(EngineError),
-    /// The managed PostgreSQL did not start, or `store.database` is not usable.
-    Database(String),
+    /// `store.database` is not usable, or the managed PostgreSQL did not
+    /// start. The text says what to change.
+    Database(Box<dyn std::error::Error + Send + Sync>),
 }
 
 impl std::fmt::Display for ServeError {
@@ -76,12 +77,22 @@ impl std::fmt::Display for ServeError {
             ),
             Self::Io { what, error } => write!(f, "{what}: {error}"),
             Self::Engine(e) => write!(f, "starting the engine: {e}"),
-            Self::Database(why) => write!(f, "the database: {why}"),
+            Self::Database(e) => write!(f, "the database: {e}"),
         }
     }
 }
 
-impl std::error::Error for ServeError {}
+/// The binary prints only the display text, which therefore includes the
+/// cause; a caller that walks the chain gets it as the source too.
+impl std::error::Error for ServeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { error, .. } => Some(error),
+            Self::Database(e) => Some(e.as_ref()),
+            Self::AlreadyRunning { .. } | Self::SocketInUse { .. } | Self::Engine(_) => None,
+        }
+    }
+}
 
 /// How long a call to the memory server may take. Export and import
 /// carry a whole mind, up to a frame's 16 MiB, so they may take longer.
@@ -119,54 +130,126 @@ fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
     move |error| ServeError::Io { what, error }
 }
 
-/// The database the engine opens, and the cluster that serves it when botd
-/// runs one. `store.database` says which.
-async fn database(
-    paths: &XdgPaths,
-    config: &Config,
-) -> Result<(Option<Cluster>, Target), ServeError> {
-    use botd_config::value::StoreDatabase;
-    match &config.store.database {
-        StoreDatabase::Url(url) => Target::from_url(url)
-            .map(|target| (None, target))
-            .map_err(|e| ServeError::Database(format!("store.database: {e}"))),
-        StoreDatabase::Managed => {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
-            let bin_dir = match config.store.postgres_bin.get() {
-                None => None,
-                Some(dir) => Some(dir.resolve(home.as_deref()).ok_or_else(|| {
-                    ServeError::Database(format!(
-                        "store.postgres_bin is {}, and HOME is not set",
-                        dir.as_str()
-                    ))
-                })?),
-            };
-            let spec = ClusterSpec::durable(
-                paths.path(Location::Database),
-                paths.path(Location::DatabasePassword),
-                paths.dir(Dir::Runtime).to_owned(),
-                paths.path(Location::Logs).join("postgres.log"),
-            )
-            .with_bin_dir(bin_dir);
-            // The cluster's client runs its own runtime, which a thread of
-            // this one cannot host.
-            let cluster = tokio::task::spawn_blocking(move || Cluster::start(&spec))
-                .await
-                .map_err(|e| ServeError::Database(e.to_string()))?
-                .map_err(|e| ServeError::Database(e.to_string()))?;
-            let target = cluster.target().clone();
-            Ok((Some(cluster), target))
+/// The database the engine opens: the PostgreSQL cluster botd runs, or the
+/// server of a URL. `store.database` says which.
+enum Database {
+    Managed(Cluster),
+    External(Target),
+}
+
+impl Database {
+    /// Starts the managed cluster or reads the URL.
+    async fn open(paths: &XdgPaths, config: &Config) -> Result<Self, ServeError> {
+        use botd_config::value::StoreDatabase;
+        match &config.store.database {
+            StoreDatabase::Url(url) => Target::from_url(url).map(Self::External).map_err(|e| {
+                ServeError::Database(
+                    BadSetting {
+                        key: "store.database",
+                        source: Box::new(e),
+                    }
+                    .into(),
+                )
+            }),
+            StoreDatabase::Managed => {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let bin_dir = match config.store.postgres_bin.get() {
+                    None => None,
+                    Some(dir) => Some(dir.resolve(home.as_deref()).ok_or_else(|| {
+                        ServeError::Database(
+                            format!(
+                                "store.postgres_bin is {}, and HOME is not set",
+                                dir.as_str()
+                            )
+                            .into(),
+                        )
+                    })?),
+                };
+                let spec = ClusterSpec::durable(
+                    paths.path(Location::Database),
+                    paths.path(Location::DatabasePassword),
+                    paths.dir(Dir::Runtime).to_owned(),
+                    paths.path(Location::Logs).join("postgres.log"),
+                )
+                .with_bin_dir(bin_dir);
+                // The cluster's client runs its own runtime, which a thread
+                // of this one cannot host.
+                tokio::task::spawn_blocking(move || Cluster::start(&spec))
+                    .await
+                    .map_err(|e| ServeError::Database(e.into()))?
+                    .map(Self::Managed)
+                    .map_err(|e| ServeError::Database(ClusterFailure(e).into()))
+            }
+        }
+    }
+
+    fn target(&self) -> &Target {
+        match self {
+            Self::Managed(cluster) => cluster.target(),
+            Self::External(target) => target,
+        }
+    }
+
+    /// Shuts the managed cluster down, if there is one, and waits for it.
+    /// There is nobody left to tell about a failure but the log.
+    async fn stop(self) {
+        let Self::Managed(cluster) = self else { return };
+        match tokio::task::spawn_blocking(move || cluster.stop()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "stopping the managed PostgreSQL failed"),
+            Err(error) => tracing::warn!(%error, "stopping the managed PostgreSQL failed"),
         }
     }
 }
 
-/// Shuts the managed cluster down, if there is one, and waits.
-async fn stop_database(cluster: Option<Cluster>) {
-    let Some(cluster) = cluster else { return };
-    match tokio::task::spawn_blocking(move || cluster.stop()).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(%error, "stopping the managed PostgreSQL failed"),
-        Err(error) => tracing::warn!(%error, "stopping the managed PostgreSQL failed"),
+/// A setting that is not usable, and why.
+#[derive(Debug)]
+struct BadSetting {
+    key: &'static str,
+    source: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl std::fmt::Display for BadSetting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.key, self.source)
+    }
+}
+
+impl std::error::Error for BadSetting {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+/// A managed cluster that did not start, with the setting to change.
+#[derive(Debug)]
+struct ClusterFailure(ClusterError);
+
+impl std::fmt::Display for ClusterFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)?;
+        f.write_str(match &self.0 {
+            ClusterError::NotInstalled(_) => {
+                ". Install PostgreSQL 16 or newer, or set store.postgres_bin to the directory \
+                 with its initdb, postgres and pg_ctl, or set store.database to a postgres:// \
+                 URL for a server you run"
+            }
+            ClusterError::Root => {
+                ". Run botd as a user other than root, or set store.database to a postgres:// \
+                 URL for a server you run"
+            }
+            ClusterError::WrongVersion { .. } => {
+                ". To run the version that made it, set store.postgres_bin to that version's \
+                 directory"
+            }
+            ClusterError::Io { .. } | ClusterError::Failed(_) => "",
+        })
+    }
+}
+
+impl std::error::Error for ClusterFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
     }
 }
 
@@ -178,13 +261,25 @@ pub struct Server {
     /// The hub's task, which holds the engine until it ends.
     hub: tokio::task::JoinHandle<()>,
     ledger: Arc<ProcessLedger>,
-    /// The managed PostgreSQL, stopped after the engine has.
-    cluster: Option<Cluster>,
+    /// The database, stopped after the engine has.
+    database: Database,
     socket: PathBuf,
     record: PathBuf,
     // Held for the life of the server; the OS releases it on exit.
     _lock: File,
 }
+
+/// What booting a server makes, before the lock and the database go in.
+struct Booted {
+    engine: Engine,
+    info: ServerInfo,
+    hub: HubSender,
+    hub_task: tokio::task::JoinHandle<()>,
+    listener: UnixListener,
+    record: PathBuf,
+}
+
+type HubSender = tokio::sync::mpsc::UnboundedSender<hub::Msg>;
 
 impl Server {
     /// Takes the instance lock, boots the engine with the drivers
@@ -228,18 +323,56 @@ impl Server {
             ProcessLedger::open(&ledger_dir, ServerInstanceId::random()).map_err(io_error(
                 format!("opening the process ledger {}", ledger_dir.display()),
             ))?;
-        let (cluster, database) = database(paths, config).await?;
-        let drivers = register(&ledger);
+        let database = Database::open(paths, config).await?;
+        // Whatever fails from here on, the database stops after everything
+        // that used it.
+        match Self::boot(paths, config, register, &ledger, &database, &socket).await {
+            Ok(booted) => Ok(Self {
+                context: connection::Context {
+                    engine: booted.engine.clone(),
+                    hub: booted.hub,
+                    info: booted.info,
+                    next: AtomicU64::new(0),
+                    heartbeat: HEARTBEAT,
+                },
+                hub: booted.hub_task,
+                engine: booted.engine,
+                listener: booted.listener,
+                ledger,
+                database,
+                socket,
+                record: booted.record,
+                _lock: lock,
+            }),
+            Err(e) => {
+                database.stop().await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Boots the engine on `database` and binds the socket. On an error the
+    /// engine is stopped before it returns; the database is the caller's.
+    async fn boot(
+        paths: &XdgPaths,
+        config: &Config,
+        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        ledger: &Arc<ProcessLedger>,
+        database: &Database,
+        socket: &Path,
+    ) -> Result<Booted, ServeError> {
+        let drivers = register(ledger);
         let info = server_info(config, &drivers, &paths.path(Location::Asks));
+        let data = paths.dir(Dir::Data);
         let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
-        let (engine, boot) = match Engine::start(EngineConfig {
-            database,
+        let (engine, boot) = Engine::start(EngineConfig {
+            database: database.target().clone(),
             legacy_database: Some(paths.path(Location::LegacyDatabase)),
             durability: match config.store.durability {
                 botd_config::value::Durability::Full => Durability::Full,
                 botd_config::value::Durability::Normal => Durability::Normal,
             },
-            ledger: Arc::clone(&ledger),
+            ledger: Arc::clone(ledger),
             drivers,
             checkpoints: Arc::new(NoCheckpoints),
             workdir,
@@ -250,49 +383,43 @@ impl Server {
             memory: memory(paths, config),
         })
         .await
-        {
-            Ok(started) => started,
-            Err(e) => {
-                stop_database(cluster).await;
-                return Err(ServeError::Engine(e));
-            }
-        };
+        .map_err(ServeError::Engine)?;
         tracing::info!(?boot, "the engine started");
-        let (hub, hub_task) = match hub::start(engine.clone()).await {
-            Ok(hub) => hub,
-            Err(e) => {
-                engine.shutdown().await;
-                stop_database(cluster).await;
-                return Err(ServeError::Engine(e));
-            }
-        };
-
-        let (listener, record) = match bind(paths, &socket) {
-            Ok(bound) => bound,
-            Err(e) => {
-                engine.shutdown().await;
-                stop_database(cluster).await;
-                return Err(e);
-            }
-        };
-
-        Ok(Self {
-            context: connection::Context {
-                engine: engine.clone(),
-                hub,
+        match Self::attach(paths, &engine, socket).await {
+            Ok((hub, hub_task, listener, record)) => Ok(Booted {
+                engine,
                 info,
-                next: AtomicU64::new(0),
-                heartbeat: HEARTBEAT,
-            },
-            hub: hub_task,
-            engine,
-            listener,
-            ledger,
-            cluster,
-            socket,
-            record,
-            _lock: lock,
-        })
+                hub,
+                hub_task,
+                listener,
+                record,
+            }),
+            Err(e) => {
+                engine.shutdown().await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Starts the hub and binds the socket.
+    async fn attach(
+        paths: &XdgPaths,
+        engine: &Engine,
+        socket: &Path,
+    ) -> Result<
+        (
+            HubSender,
+            tokio::task::JoinHandle<()>,
+            UnixListener,
+            PathBuf,
+        ),
+        ServeError,
+    > {
+        let (hub, hub_task) = hub::start(engine.clone())
+            .await
+            .map_err(ServeError::Engine)?;
+        let (listener, record) = bind(paths, socket)?;
+        Ok((hub, hub_task, listener, record))
     }
 
     /// Sets the heartbeat interval the hello announces, for tests that
@@ -339,7 +466,7 @@ impl Server {
         let _ = std::fs::remove_file(&self.socket);
         let _ = std::fs::remove_file(&self.record);
         self.engine.shutdown().await;
-        stop_database(self.cluster).await;
+        self.database.stop().await;
     }
 }
 
@@ -520,6 +647,37 @@ fn server_info(config: &Config, drivers: &[Arc<dyn ProviderDriver>], asks: &Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cluster_that_did_not_start_says_which_setting_to_change() {
+        let failure = |error| ServeError::Database(ClusterFailure(error).into()).to_string();
+        let not_installed = failure(ClusterError::NotInstalled("none found".to_owned()));
+        assert!(not_installed.contains("none found"), "{not_installed}");
+        assert!(
+            not_installed.contains("store.postgres_bin"),
+            "{not_installed}"
+        );
+        assert!(not_installed.contains("store.database"), "{not_installed}");
+        let root = failure(ClusterError::Root);
+        assert!(
+            root.contains("root") && root.contains("store.database"),
+            "{root}"
+        );
+        assert!(!root.contains("store.postgres_bin"), "{root}");
+        let version = failure(ClusterError::WrongVersion {
+            data_dir: "/data".into(),
+            cluster: 15,
+            binaries: 16,
+            bin_dir: "/bin".into(),
+        });
+        assert!(
+            version.contains("15") && version.contains("store.postgres_bin"),
+            "{version}"
+        );
+        // Anything else is said as it is.
+        let other = failure(ClusterError::Failed("it broke".to_owned()));
+        assert_eq!(other, "the database: it broke");
+    }
 
     fn peer(group: i32, ancestors: &[i32]) -> Peer {
         Peer {
