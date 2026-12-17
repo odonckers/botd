@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::{ApiError, Code};
-use crate::file::{MemoryFile, import_id};
+use crate::file::{MemoryFile, import_id, toml_holds};
 use crate::index::Index;
 use crate::log::PrimingLog;
 use crate::memory::{Kind, Memory, Mind, SourceType, WrittenBy};
@@ -168,6 +168,11 @@ impl Store {
                 .cloned()
                 .ok_or_else(|| bad("`payload` must be an object."))?,
         };
+        if !payload.values().all(toml_holds) {
+            return Err(bad(
+                "`payload` cannot hold null or an integer outside the signed 64-bit range.",
+            ));
+        }
         let cited_ids = match (kind, payload.get("prime").and_then(Value::as_str)) {
             (Kind::Episode, Some(decision)) => {
                 let cited: Vec<String> = payload

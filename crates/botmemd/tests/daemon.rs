@@ -875,3 +875,35 @@ fn an_id_in_both_minds_is_cued_by_the_agents_copy_alone() {
     let priming = botmemd.prime("scout", &event("orchard"));
     assert_eq!(ids(&priming["cued"]), Vec::<String>::new(), "{priming}");
 }
+
+#[test]
+fn a_payload_toml_cannot_hold_is_refused() {
+    let botmemd = Botmemd::start();
+    for payload in [
+        json!({"gone": null}),
+        json!({"list": [1, null]}),
+        json!({"deep": {"gone": null}}),
+        json!({"big": 18_446_744_073_709_551_615_u64}),
+    ] {
+        let (status, answer) = botmemd.call(
+            "POST",
+            "/v1/memories",
+            Some("scout"),
+            Some(&json!({"content": "x", "kind": "fact", "payload": payload})),
+        );
+        assert_eq!(
+            (status, answer["error"]["code"].as_str()),
+            (400, Some("bad_request")),
+            "{payload}"
+        );
+    }
+    let id = botmemd.remember(
+        "scout",
+        &json!({"content": "x", "kind": "fact", "payload": {"n": -9_223_372_036_854_775_808_i64, "f": 1.5}}),
+    );
+    let read = botmemd.ok("GET", &format!("/v1/memories/{id}"), "scout", None);
+    assert_eq!(
+        read["payload"],
+        json!({"n": -9_223_372_036_854_775_808_i64, "f": 1.5})
+    );
+}

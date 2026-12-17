@@ -90,7 +90,7 @@ Priming's `remember`. It stores a memory in the calling agent's mind and answers
 | `subject_ids` | up to 50 UUIDs, optional | The people it is about. |
 | `valid_to` | ISO 8601 time, optional | When it stops holding. For an `intent`, when it falls due. |
 | `source_type` | string, optional | Where it came from. See [Sources](#sources). Default `inferred`. |
-| `payload` | object, optional | Free JSON. A turn's record puts the priming's `decision_id` in `prime` and the refs its reply cited in `cited`. |
+| `payload` | object, optional | Free JSON that TOML can hold exactly: no `null` anywhere, and no integer outside the signed 64-bit range. A payload that breaks this is refused with `400`. A turn's record puts the priming's `decision_id` in `prime` and the refs its reply cited in `cited`. |
 
 A server may take more fields. A client must not send fields a server did not say it takes.
 

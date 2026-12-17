@@ -243,23 +243,34 @@ fn time(front: &DocumentMut, key: &str) -> Result<Option<OffsetDateTime>, Unread
         .ok_or_else(|| unreadable(format!("`{key}` is not a date and time with an offset.")))
 }
 
-/// JSON as a TOML value. `null` has no TOML form and is left out.
+/// Whether TOML holds `json` exactly: it has no `null`, and its integers
+/// fit in 64 signed bits.
+pub fn toml_holds(json: &Json) -> bool {
+    match json {
+        Json::Null => false,
+        Json::Bool(_) | Json::String(_) => true,
+        Json::Number(n) => n.is_i64() || n.is_f64(),
+        Json::Array(items) => items.iter().all(toml_holds),
+        Json::Object(map) => map.values().all(toml_holds),
+    }
+}
+
+/// JSON as a TOML value, or `None` when TOML cannot hold it exactly.
 fn to_toml(json: &Json) -> Option<Value> {
     Some(match json {
         Json::Null => return None,
         Json::Bool(b) => Value::from(*b),
         Json::Number(n) => match n.as_i64() {
             Some(i) => Value::from(i),
-            None => Value::from(n.as_f64()?),
+            None if n.is_f64() => Value::from(n.as_f64()?),
+            None => return None,
         },
         Json::String(s) => Value::from(s.as_str()),
-        Json::Array(items) => Value::Array(items.iter().filter_map(to_toml).collect()),
+        Json::Array(items) => Value::Array(items.iter().map(to_toml).collect::<Option<_>>()?),
         Json::Object(map) => {
             let mut table = InlineTable::new();
             for (key, value) in map {
-                if let Some(value) = to_toml(value) {
-                    table.insert(key, value);
-                }
+                table.insert(key, to_toml(value)?);
             }
             Value::InlineTable(table)
         }
