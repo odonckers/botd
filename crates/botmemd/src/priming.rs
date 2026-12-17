@@ -56,13 +56,7 @@ pub struct Item {
     pub content: String,
     pub why: &'static str,
     pub source_type: SourceType,
-    /// `source.source_trust`. botmemd sets the trust that follows from
-    /// `source_type`.
-    pub trust: &'static str,
     pub written_by: WrittenBy,
-    /// Who wrote it, when not the person the agent works for. botmemd
-    /// serves one person, so it never sets one.
-    pub author: Option<String>,
     pub recorded_at: OffsetDateTime,
     pub mind: Mind,
     pub valid_to: Option<OffsetDateTime>,
@@ -70,18 +64,20 @@ pub struct Item {
 }
 
 impl Item {
-    /// The item's block, from `<memory` to `</memory>`.
-    pub fn render(&self) -> String {
+    /// The item's block, from `<memory` to `</memory>`. botmemd shows the
+    /// trust that follows from `source_type`, and no `author`, since it
+    /// serves one person.
+    pub fn render(&self, trust: &str, author: Option<&str>) -> String {
         let mut attrs = vec![
             ("ref", self.reference.clone()),
             ("kind", self.kind.as_str().to_owned()),
             ("why", self.why.to_owned()),
             ("source", self.source_type.as_str().to_owned()),
-            ("trust", self.trust.to_owned()),
+            ("trust", trust.to_owned()),
             ("by", self.written_by.as_str().to_owned()),
         ];
-        if let Some(author) = &self.author {
-            attrs.push(("author", author.clone()));
+        if let Some(author) = author {
+            attrs.push(("author", author.to_owned()));
         }
         attrs.push(("recorded", times::day(self.recorded_at)));
         if self.kind == Kind::Intent
@@ -105,7 +101,7 @@ impl Item {
         } else {
             json!({"kind": "agent", "id": self.mind.as_str()})
         };
-        let mut item = json!({
+        json!({
             "id": self.id.to_string(),
             "ref": self.reference,
             "kind": self.kind.as_str(),
@@ -113,7 +109,7 @@ impl Item {
             "why": self.why,
             "source": {
                 "source_type": self.source_type.as_str(),
-                "source_trust": self.trust,
+                "source_trust": self.source_type.trust(),
                 "recorded_at": times::format(self.recorded_at),
                 "written_by": self.written_by.as_str(),
                 "mind": mind,
@@ -121,11 +117,7 @@ impl Item {
             "valid_to": self.valid_to.map(times::format),
             "overdue": self.overdue,
             "tokens": tokens,
-        });
-        if let Some(author) = &self.author {
-            item["source"]["author"] = json!(author);
-        }
-        item
+        })
     }
 }
 
@@ -253,8 +245,9 @@ pub struct Hit {
 }
 
 /// One layer, filled.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Filled {
+    pub layer: Layer,
     pub items: Vec<(Item, usize)>,
     pub text: String,
     pub left_out: usize,
@@ -265,6 +258,13 @@ pub struct Layers {
     pub standing: Filled,
     pub cued: Filled,
     pub recent: Filled,
+}
+
+impl Layers {
+    /// The layers in their order.
+    pub fn all(&self) -> [&Filled; 3] {
+        [&self.standing, &self.cued, &self.recent]
+    }
 }
 
 /// Fills the three layers from the memories of `agent`'s and the person's
@@ -289,22 +289,16 @@ pub fn fill(
         now,
     };
 
-    let standing = fit(
-        Layer::Standing,
-        pool.standing(),
-        request.budget.standing,
-        true,
-    );
+    let standing = fit(Layer::Standing, pool.standing(), request.budget.standing);
     let mut taken: HashSet<Uuid> = standing.items.iter().map(|(i, _)| i.id).collect();
     let weights = citation_weights(&memories, settings, now);
     let cued_items = pool.cued(matches, &weights, &request.subject_ids, &taken);
-    let cued = fit(Layer::Cued, cued_items, request.budget.cued, false);
+    let cued = fit(Layer::Cued, cued_items, request.budget.cued);
     taken.extend(cued.items.iter().map(|(i, _)| i.id));
     let recent = fit(
         Layer::Recent,
         pool.recent(settings, &taken),
         request.budget.recent,
-        false,
     );
     Layers {
         standing,
@@ -348,9 +342,7 @@ impl Pool<'_> {
             content: m.content.clone(),
             why,
             source_type: m.source_type,
-            trust: m.source_type.trust(),
             written_by: m.written_by,
-            author: None,
             recorded_at: m.recorded_at,
             mind: m.mind.clone(),
             valid_to: m.valid_to,
@@ -474,24 +466,25 @@ fn citation_weights(
 
 /// Fits items to a budget, whole or left out. Standing stops at the first
 /// that does not fit; the other layers skip it and try the next.
-fn fit(layer: Layer, items: Vec<Item>, budget: usize, stop_at_first_misfit: bool) -> Filled {
+fn fit(layer: Layer, items: Vec<Item>, budget: usize) -> Filled {
     let mut used = 0;
     let mut kept = Vec::new();
     let mut left_out = 0;
     let mut stopped = false;
     for item in items {
-        let block = item.render();
+        let block = item.render(item.source_type.trust(), None);
         let cost = tokens(&block);
         if !stopped && used + cost <= budget {
             used += cost;
             kept.push((item, block, cost));
         } else {
             left_out += 1;
-            stopped |= stop_at_first_misfit;
+            stopped |= layer == Layer::Standing;
         }
     }
     let blocks: Vec<String> = kept.iter().map(|(_, block, _)| block.clone()).collect();
     Filled {
+        layer,
         text: render_layer(layer, &blocks),
         items: kept
             .into_iter()

@@ -3,7 +3,7 @@
 //! memory protocol on an owner-only Unix socket. See `docs/memory/`.
 
 mod error;
-pub mod file;
+mod file;
 mod http;
 mod index;
 mod log;

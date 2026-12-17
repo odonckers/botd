@@ -33,12 +33,12 @@ impl PrimingLog {
         context_hash: &str,
         layers: &Layers,
     ) -> io::Result<()> {
-        let items: Vec<Value> = [&layers.standing, &layers.cued, &layers.recent]
+        let items: Vec<Value> = layers
+            .all()
             .into_iter()
-            .zip(["standing", "cued", "recent"])
-            .flat_map(|(filled, layer)| {
-                filled.items.iter().map(move |(item, _)| {
-                    json!({"layer": layer, "id": item.id.to_string(), "ref": item.reference})
+            .flat_map(|filled| {
+                filled.items.iter().map(|(item, _)| {
+                    json!({"layer": filled.layer.as_str(), "id": item.id.to_string(), "ref": item.reference})
                 })
             })
             .collect();
