@@ -1,6 +1,7 @@
 //! The botd package: the `botd` daemon, the `bot` command and the
 //! `botmemd` memory server's entry point, which share the code here.
 
+pub mod ask;
 pub mod config;
 pub mod memory;
 pub mod serve;

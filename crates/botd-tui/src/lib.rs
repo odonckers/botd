@@ -17,6 +17,6 @@ pub use action::{ACTIONS, Action, Context};
 pub use model::{
     Command, Data, Draft, DraftKey, Effect, Event, Focus, Model, Overlay, Picker, Screen,
 };
-pub use runtime::run;
+pub use runtime::{run, run_on};
 pub use update::{title_from, update};
 pub use view::render;
