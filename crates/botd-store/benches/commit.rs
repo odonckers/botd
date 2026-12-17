@@ -1,5 +1,10 @@
 //! Commit throughput. Run with `cargo bench -p botd-store --bench commit`.
 //!
+//! It runs on the server the tests use. The cluster a test starts for itself
+//! has `fsync` off, which makes `Durability::Full` as fast as `Normal`, so
+//! set `BOTD_TEST_DATABASE_URL` to a server with its defaults for numbers
+//! that mean anything.
+//!
 //! Each configuration commits the same number of batches. Every batch is one
 //! step of a real turn on one of many threads (queue, start, run, items, end,
 //! settle), owing one pending effect, except where noted:
@@ -25,6 +30,12 @@ use botd_domain::{
     TurnOutcome, TurnPhase, UserMessage,
 };
 use botd_store::{Batch, Decision, Durability, EffectKind, NewEffect, Store};
+use testing::TestDatabase;
+
+// The crate's own test database, from its source.
+#[allow(dead_code)]
+#[path = "../src/testing.rs"]
+mod testing;
 
 /// Batches each configuration commits per run.
 const BATCHES: usize = 1024;
@@ -80,13 +91,13 @@ struct Bench {
     next_id: u128,
     /// Events committed by the timed batches, checked against the log.
     events: u64,
-    _dir: tempfile::TempDir,
+    _db: TestDatabase,
 }
 
 impl Bench {
     fn new(durability: Durability) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(&dir.path().join("botd.db"), durability).unwrap();
+        let db = TestDatabase::new();
+        let mut store = Store::open(db.target(), durability).unwrap();
         let threads = (0..THREADS)
             .map(|t| {
                 let state = ThreadStream::new(ThreadId::from_u128(t + 1));
@@ -117,7 +128,7 @@ impl Bench {
             threads,
             next_id: 1,
             events,
-            _dir: dir,
+            _db: db,
         }
     }
 

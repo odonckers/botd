@@ -5,12 +5,11 @@ mod support;
 use std::time::{Duration, Instant};
 
 use botd_domain::{CommandId, ThreadStream};
-use botd_store::{CommitError, Durability, ErrorKind, OpenError, Store};
-use rusqlite::Connection;
-use support::{batch, create_thread, open, thread_id};
+use botd_store::{CommitError, Durability, ErrorKind, OpenError, Store, Target, WRITE_LOCK};
+use support::{TestDatabase, batch, create_thread, open, thread_id};
 
-fn open_kind(path: &std::path::Path) -> ErrorKind {
-    match Store::open(path, Durability::Full) {
+fn open_kind(target: &Target) -> ErrorKind {
+    match Store::open(target, Durability::Full) {
         Err(OpenError::Storage(e)) => e.kind(),
         Err(e) => panic!("unexpected {e}"),
         Ok(_) => panic!("opened"),
@@ -18,12 +17,13 @@ fn open_kind(path: &std::path::Path) -> ErrorKind {
 }
 
 #[test]
-fn a_commit_that_waits_out_the_busy_timeout_is_busy() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
-    let holder = Connection::open(&path).unwrap();
-    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+fn a_commit_that_waits_out_the_lock_timeout_is_busy() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let holder = db.session();
+    holder.execute(&format!(
+        "BEGIN; SELECT pg_advisory_xact_lock({WRITE_LOCK})"
+    ));
 
     let t = thread_id(1);
     let created = ThreadStream::new(t).decide(&create_thread());
@@ -39,21 +39,22 @@ fn a_commit_that_waits_out_the_busy_timeout_is_busy() {
         CommitError::Storage(e) => assert_eq!(e.kind(), ErrorKind::Busy, "{e}"),
         other => panic!("{other:?}"),
     }
+    holder.execute("ROLLBACK");
 }
 
 #[test]
-fn a_file_that_is_not_a_database_is_corrupt() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    std::fs::write(&path, vec![0x5a_u8; 8192]).unwrap();
-    assert_eq!(open_kind(&path), ErrorKind::Corrupt);
+fn a_database_whose_meta_is_not_readable_is_corrupt() {
+    let db = TestDatabase::new();
+    drop(open(&db));
+    db.session()
+        .execute("UPDATE meta SET value = 'x' WHERE key = 'schema_version'");
+    assert_eq!(open_kind(db.target()), ErrorKind::Corrupt);
 }
 
 #[test]
 fn an_unreadable_read_model_row_is_corrupt() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let created = ThreadStream::new(t).decide(&create_thread());
     store
@@ -62,19 +63,46 @@ fn an_unreadable_read_model_row_is_corrupt() {
             batch(CommandId::from_u128(1), 1, created),
         )
         .unwrap();
-    Connection::open(&path)
-        .unwrap()
-        .execute_batch("UPDATE rm_threads SET model = 'not json'")
-        .unwrap();
+    db.session()
+        .execute("UPDATE rm_threads SET model = 'not json'");
     let err = store.read(|r| r.thread(t)).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Corrupt, "{err}");
 }
 
 #[test]
-fn a_folder_that_does_not_exist_is_an_io_error() {
+fn a_server_that_is_not_there_is_an_io_error() {
     let dir = tempfile::tempdir().unwrap();
+    let url = format!(
+        "postgresql://botd@{}/botd",
+        dir.path().display().to_string().replace('/', "%2F")
+    );
+    assert_eq!(open_kind(&Target::from_url(&url).unwrap()), ErrorKind::Io);
+}
+
+#[test]
+fn a_database_that_does_not_exist_is_an_io_error() {
+    let db = TestDatabase::new();
     assert_eq!(
-        open_kind(&dir.path().join("missing").join("botd.db")),
+        open_kind(&db.target().with_database("botd_test_missing")),
         ErrorKind::Io
     );
+}
+
+#[test]
+fn text_with_a_nul_is_unencodable_not_a_storage_failure() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let project = botd_domain::ProjectId::from_u128(9);
+    let decided =
+        botd_domain::ProjectStream::new(project).decide(&botd_domain::ProjectCommand::Create {
+            title: "a\0b".to_owned(),
+            root: "/src".to_owned(),
+        });
+    let err = store
+        .commit(
+            botd_domain::ProjectStream::new(project),
+            batch(CommandId::from_u128(1), 1, decided),
+        )
+        .unwrap_err();
+    assert!(matches!(err, CommitError::Unencodable { .. }), "{err:?}");
 }

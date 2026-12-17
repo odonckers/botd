@@ -13,12 +13,19 @@ homepage.workspace = true
 # it on one thread. It runs its own single-threaded runtime inside the client,
 # so it cannot be called from a thread that is inside a Tokio runtime.
 postgres = "0.19.15"
-rusqlite = { version = "0.40.2", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10.9"
 botd-domain.workspace = true
 uuid = { version = "1.29.3", default-features = false, features = ["v4", "std"] }
+
+[features]
+# `botd_store::testing`: a fresh database for each test. The tests of the
+# crates that open a store turn it on as a dev-dependency. This crate's own
+# tests include the module's source instead (tests/support), because a crate
+# may not list itself as a dependency.
+testing = []
+
 
 [lints]
 workspace = true

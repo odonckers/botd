@@ -12,8 +12,8 @@ use botd_domain::{
 };
 use botd_store::{Batch, CommitError, Committed, Decision, Outcome, ResultSummary, Store};
 use support::{
-    PROJECT, assert_log_intact, batch, commit, create_project, create_thread, effect, high_water,
-    load_project, load_thread, message, next_turn_step, open, thread_id,
+    PROJECT, TestDatabase, assert_log_intact, batch, commit, create_project, create_thread, effect,
+    high_water, load_project, load_thread, message, next_turn_step, open, thread_id,
 };
 
 fn cmd(n: u128) -> CommandId {
@@ -22,9 +22,8 @@ fn cmd(n: u128) -> CommandId {
 
 #[test]
 fn duplicate_accepted_command_writes_nothing_and_returns_first_outcome() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
 
     let fresh = ThreadStream::new(t);
@@ -74,7 +73,7 @@ fn duplicate_accepted_command_writes_nothing_and_returns_first_outcome() {
     assert_eq!(store.read(|r| r.pending_effects(None, 10)).unwrap(), []);
 
     drop(store);
-    let mut store = open(&path);
+    let mut store = open(&db);
     let again = store.commit(state, other).unwrap();
     assert!(again.duplicate);
     assert_eq!(again.outcome, first);
@@ -87,14 +86,13 @@ fn duplicate_accepted_command_writes_nothing_and_returns_first_outcome() {
             .recorded_at,
         Timestamp(10)
     );
-    assert_log_intact(&path);
+    assert_log_intact(&db);
 }
 
 #[test]
 fn duplicate_rejected_command_returns_the_same_rejection() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
 
     let fresh = ThreadStream::new(t);
@@ -117,7 +115,7 @@ fn duplicate_rejected_command_returns_the_same_rejection() {
     assert_eq!(high_water(&store), Some(Sequence(1)));
 
     drop(store);
-    let mut store = open(&path);
+    let mut store = open(&db);
     let again = store.commit(state, batch(cmd(1), 30, now)).unwrap();
     assert!(again.duplicate);
     assert_eq!(again.outcome, Outcome::Rejected(Rejection::NotCreated));
@@ -126,9 +124,8 @@ fn duplicate_rejected_command_returns_the_same_rejection() {
 
 #[test]
 fn stale_stream_version_is_refused_without_writing() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let created = ThreadStream::new(t).decide(&create_thread());
     let (state, _) = commit(&mut store, ThreadStream::new(t), batch(cmd(1), 1, created));
@@ -158,9 +155,8 @@ fn stale_stream_version_is_refused_without_writing() {
 
 #[test]
 fn rejection_decided_against_a_stale_version_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let created = ThreadStream::new(t).decide(&create_thread());
     commit(&mut store, ThreadStream::new(t), batch(cmd(1), 1, created));
@@ -179,10 +175,9 @@ fn rejection_decided_against_a_stale_version_is_refused() {
 
 #[test]
 fn two_handles_on_one_file_cannot_both_write_one_stream() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut a = open(&path);
-    let mut b = open(&path);
+    let db = TestDatabase::new();
+    let mut a = open(&db);
+    let mut b = open(&db);
     assert_eq!(a.log_id(), b.log_id());
 
     let t = thread_id(1);
@@ -204,14 +199,13 @@ fn two_handles_on_one_file_cannot_both_write_one_stream() {
 
 #[test]
 fn concurrent_handles_on_different_streams_wait_for_each_other() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    open(&path);
+    let db = TestDatabase::new();
+    open(&db);
     let writers: Vec<_> = (0..4_u8)
         .map(|w| {
-            let path = path.clone();
+            let target = db.target().clone();
             thread::spawn(move || {
-                let mut store = Store::open(&path, botd_store::Durability::Normal).unwrap();
+                let mut store = Store::open(&target, botd_store::Durability::Normal).unwrap();
                 let t = thread_id(w);
                 let mut state = ThreadStream::new(t);
                 for n in 0..100_u128 {
@@ -228,16 +222,15 @@ fn concurrent_handles_on_different_streams_wait_for_each_other() {
     for w in writers {
         w.join().unwrap();
     }
-    assert_log_intact(&path);
-    let store = open(&path);
+    assert_log_intact(&db);
+    let store = open(&db);
     assert_eq!(high_water(&store), Some(Sequence(400)));
 }
 
 #[test]
 fn a_batch_the_reducer_ignores_is_refused_without_writing() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let created = ThreadStream::new(t).decide(&create_thread());
     let (state, _) = commit(&mut store, ThreadStream::new(t), batch(cmd(1), 1, created));
@@ -277,9 +270,8 @@ fn a_batch_the_reducer_ignores_is_refused_without_writing() {
 
 #[test]
 fn pending_effects_are_added_with_events_and_removed_by_their_receipt() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let p = PROJECT;
     let t = thread_id(1);
 
@@ -363,14 +355,13 @@ fn pending_effects_are_added_with_events_and_removed_by_their_receipt() {
         matches!(err, CommitError::EffectIdTaken(id) if id == cmd(100)),
         "{err:?}"
     );
-    assert_log_intact(&path);
+    assert_log_intact(&db);
 }
 
 #[test]
 fn an_accepted_no_op_has_an_empty_range_at_the_high_water_mark() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let p = PROJECT;
     let created = ProjectStream::new(p).decide(&create_project());
     let (project, _) = commit(&mut store, ProjectStream::new(p), batch(cmd(1), 1, created));
@@ -389,9 +380,8 @@ fn an_accepted_no_op_has_an_empty_range_at_the_high_water_mark() {
 
 #[test]
 fn commit_returns_the_state_a_reload_produces() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let mut state = ThreadStream::new(t);
     for n in 1..=60 {
@@ -407,9 +397,8 @@ fn commit_returns_the_state_a_reload_produces() {
 
 #[test]
 fn reads_are_paged_and_the_transcript_is_a_window() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let mut state = ThreadStream::new(t);
     let created = state.decide(&create_thread());
@@ -478,9 +467,8 @@ fn reads_are_paged_and_the_transcript_is_a_window() {
 
 #[test]
 fn item_rows_carry_a_result_summary_and_the_body_is_fetched_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let (turn, prompt, cmd_item) = (
         TurnId::from_u128(1),
@@ -568,14 +556,13 @@ fn item_rows_carry_a_result_summary_and_the_body_is_fetched_alone() {
     assert_eq!(rows[2].status, ItemStatus::Failed);
     assert_eq!(rows[2].result, Some(ResultSummary::Tool { is_error: true }));
     assert_eq!(body, Some(failed_tool));
-    support::assert_rebuild_equal(&path);
+    support::assert_rebuild_equal(&db);
 }
 
 #[test]
 fn a_command_id_used_on_another_stream_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let (a, b) = (thread_id(1), thread_id(2));
     let created = ThreadStream::new(a).decide(&create_thread());
     commit(&mut store, ThreadStream::new(a), batch(cmd(1), 1, created));
@@ -604,7 +591,7 @@ fn a_command_id_used_on_another_stream_is_refused() {
         None,
         "B was not created"
     );
-    assert_log_intact(&path);
+    assert_log_intact(&db);
 }
 
 fn rename(state: &ThreadStream, title: &str) -> Result<Vec<ThreadEvent>, Rejection> {
@@ -670,9 +657,8 @@ fn assert_group_outcomes(results: &[Result<Committed<ThreadStream>, CommitError>
 
 #[test]
 fn a_group_commits_each_batch_on_its_own() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let (a, b, c, d) = (thread_id(1), thread_id(2), thread_id(3), thread_id(4));
     let created = ThreadStream::new(a).decide(&create_thread());
     let (a_state, _) = commit(&mut store, ThreadStream::new(a), batch(cmd(1), 1, created));
@@ -738,6 +724,6 @@ fn a_group_commits_each_batch_on_its_own() {
     }
     assert_eq!(store.commit_group::<ThreadStream>(vec![]).unwrap().len(), 0);
     drop(store);
-    assert_log_intact(&path);
-    support::assert_rebuild_equal(&path);
+    assert_log_intact(&db);
+    support::assert_rebuild_equal(&db);
 }

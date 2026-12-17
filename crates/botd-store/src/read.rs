@@ -1,15 +1,19 @@
 //! Reads, all inside one read transaction, all bounded.
 
+use std::cell::RefCell;
+
 use botd_domain::{
     CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection, PermissionMode,
     ProjectId, ProviderInstanceId, RecordedEvent, RequestDetails, RequestId, RequestResolution,
     Sequence, StreamId, StreamVersion, ThreadId, ThreadOrigin, Timestamp, Tools, TurnCheckpoint,
     TurnId, TurnOutcome, TurnPhase, TurnSettings, Usage,
 };
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use postgres::{Row, Transaction};
 
 use crate::batch::{EffectKind, EffectPosition, Outcome, PendingEffect, Receipt};
-use crate::codec::{StoredContent, U64, from_json, from_opt_json, int, parse, untag};
+use crate::codec::{
+    StoredContent, from_json, from_opt_json, int, opt_u64_at, params, parse, u32_at, u64_at, untag,
+};
 use crate::error::StoreError;
 use crate::stream::Stream;
 
@@ -19,7 +23,8 @@ pub const MAX_PAGE: usize = 1000;
 /// Reads from one consistent snapshot of the database: every value read
 /// through one `Reader` reflects the same committed sequence.
 pub struct Reader<'a> {
-    pub(crate) db: &'a Connection,
+    /// The client takes `&mut` to run a query; a reader's methods take `&self`.
+    pub(crate) db: RefCell<Transaction<'a>>,
 }
 
 fn limit(n: usize) -> i64 {
@@ -106,7 +111,7 @@ pub struct RequestView {
 impl Reader<'_> {
     /// The sequence of the last committed event, `None` for an empty log.
     pub fn high_water(&self) -> Result<Option<Sequence>, StoreError> {
-        high_water(self.db)
+        high_water(&mut self.db.borrow_mut())
     }
 
     /// Up to `limit` events after `after` (from the start for `None`), in sequence order.
@@ -115,12 +120,12 @@ impl Reader<'_> {
         after: Option<Sequence>,
         limit: usize,
     ) -> Result<Vec<RecordedEvent>, StoreError> {
-        let mut stmt = self.db.prepare_cached(
+        let rows = self.db.borrow_mut().query(
             "SELECT sequence, stream, version, command_id, recorded_at, schema_version, payload
-             FROM events WHERE sequence > ?1 ORDER BY sequence LIMIT ?2",
+             FROM events WHERE sequence > $1 ORDER BY sequence LIMIT $2",
+            params![int(after.map_or(0, |s| s.0))?, self::limit(limit)],
         )?;
-        let rows = stmt.query(params![U64(after.map_or(0, |s| s.0)), self::limit(limit)])?;
-        collect(rows, recorded_event)
+        collect(&rows, recorded_event)
     }
 
     /// Up to `limit` events of one stream after version `after`, in version order.
@@ -130,7 +135,7 @@ impl Reader<'_> {
         after: StreamVersion,
         limit: usize,
     ) -> Result<Vec<RecordedEvent>, StoreError> {
-        stream_events(self.db, stream, after, limit)
+        stream_events(&mut self.db.borrow_mut(), stream, after, limit)
     }
 
     /// The current state of a stream, for a writer to decide against. An
@@ -139,11 +144,11 @@ impl Reader<'_> {
     /// Folds the stream's events page by page with the domain reducer. An
     /// event the reducer ignores still advances the version, as in a rebuild.
     pub fn load<S: Stream>(&self, id: S::Id) -> Result<S, StoreError> {
-        fold_stream(self.db, S::empty(id), |_, _| {})
+        fold_stream(&mut self.db.borrow_mut(), S::empty(id), |_, _| {})
     }
 
     pub fn receipt(&self, command: CommandId) -> Result<Option<Receipt>, StoreError> {
-        receipt(self.db, command)
+        receipt(&mut self.db.borrow_mut(), command)
     }
 
     /// Up to `limit` pending effects after `after`, oldest first.
@@ -152,25 +157,25 @@ impl Reader<'_> {
         after: Option<EffectPosition>,
         limit: usize,
     ) -> Result<Vec<PendingEffect>, StoreError> {
-        let mut stmt = self.db.prepare_cached(
+        let rows = self.db.borrow_mut().query(
             "SELECT position, command_id, source_command, target, kind, schema_version, payload,
                  created_at, attempts, last_attempt_at, last_error
-             FROM pending_effects WHERE position > ?1 ORDER BY position LIMIT ?2",
+             FROM pending_effects WHERE position > $1 ORDER BY position LIMIT $2",
+            params![int(after.map_or(0, |p| p.0))?, self::limit(limit)],
         )?;
-        let rows = stmt.query(params![U64(after.map_or(0, |p| p.0)), self::limit(limit)])?;
-        collect(rows, |row| {
+        collect(&rows, |row| {
             Ok(PendingEffect {
-                position: EffectPosition(row.get::<_, U64>(0)?.0),
+                position: EffectPosition(u64_at(row, 0)?),
                 command: parse(row, 1)?,
                 source_command: parse(row, 2)?,
                 target: parse(row, 3)?,
-                kind: EffectKind(row.get(4)?),
-                schema_version: row.get(5)?,
+                kind: EffectKind(row.try_get(4)?),
+                schema_version: u32_at(row, 5)?,
                 payload: from_json(row, 6)?,
-                created_at: Timestamp(row.get(7)?),
-                attempts: row.get(8)?,
-                last_attempt_at: row.get::<_, Option<i64>>(9)?.map(Timestamp),
-                last_error: row.get(10)?,
+                created_at: Timestamp(row.try_get(7)?),
+                attempts: u32_at(row, 8)?,
+                last_attempt_at: row.try_get::<_, Option<i64>>(9)?.map(Timestamp),
+                last_error: row.try_get(10)?,
             })
         })
     }
@@ -181,21 +186,21 @@ impl Reader<'_> {
         after: Option<ProjectId>,
         limit: usize,
     ) -> Result<Vec<ProjectView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(
+        let rows = self.db.borrow_mut().query(
             "SELECT project_id, title, root, removed, created_at FROM rm_projects
-             WHERE project_id > ?1 ORDER BY project_id LIMIT ?2",
+             WHERE project_id > $1 ORDER BY project_id LIMIT $2",
+            params![
+                after.map(|p| p.to_string()).unwrap_or_default(),
+                self::limit(limit)
+            ],
         )?;
-        let rows = stmt.query(params![
-            after.map(|p| p.to_string()).unwrap_or_default(),
-            self::limit(limit)
-        ])?;
-        collect(rows, |row| {
+        collect(&rows, |row| {
             Ok(ProjectView {
                 id: parse(row, 0)?,
-                title: row.get(1)?,
-                root: row.get(2)?,
-                removed: row.get(3)?,
-                created_at: Timestamp(row.get(4)?),
+                title: row.try_get(1)?,
+                root: row.try_get(2)?,
+                removed: row.try_get(3)?,
+                created_at: Timestamp(row.try_get(4)?),
             })
         })
     }
@@ -206,15 +211,17 @@ impl Reader<'_> {
         after: Option<ThreadId>,
         limit: usize,
     ) -> Result<Vec<ThreadView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(&format!(
-            "SELECT {THREAD_COLUMNS} FROM rm_threads
-             WHERE thread_id > ?1 ORDER BY thread_id LIMIT ?2"
-        ))?;
-        let rows = stmt.query(params![
-            after.map(|t| t.to_string()).unwrap_or_default(),
-            self::limit(limit)
-        ])?;
-        collect(rows, thread_view)
+        let rows = self.db.borrow_mut().query(
+            &format!(
+                "SELECT {THREAD_COLUMNS} FROM rm_threads
+                 WHERE thread_id > $1 ORDER BY thread_id LIMIT $2"
+            ),
+            params![
+                after.map(|t| t.to_string()).unwrap_or_default(),
+                self::limit(limit)
+            ],
+        )?;
+        collect(&rows, thread_view)
     }
 
     /// Up to `limit` threads, most recently active first, starting after
@@ -232,14 +239,16 @@ impl Reader<'_> {
         before: Option<(Timestamp, ThreadId)>,
         limit: usize,
     ) -> Result<Vec<ThreadView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(&format!(
-            "SELECT {THREAD_COLUMNS} FROM rm_threads
-             WHERE (last_activity_at, thread_id) < (?1, ?2)
-             ORDER BY last_activity_at DESC, thread_id DESC LIMIT ?3"
-        ))?;
         let (at, id) = activity_cursor(before);
-        let rows = stmt.query(params![at, id, self::limit(limit)])?;
-        collect(rows, thread_view)
+        let rows = self.db.borrow_mut().query(
+            &format!(
+                "SELECT {THREAD_COLUMNS} FROM rm_threads
+                 WHERE (last_activity_at, thread_id) < ($1, $2)
+                 ORDER BY last_activity_at DESC, thread_id DESC LIMIT $3"
+            ),
+            params![at, id, self::limit(limit)],
+        )?;
+        collect(&rows, thread_view)
     }
 
     /// Up to `limit` threads of one project, most recently active first,
@@ -250,14 +259,16 @@ impl Reader<'_> {
         before: Option<(Timestamp, ThreadId)>,
         limit: usize,
     ) -> Result<Vec<ThreadView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(&format!(
-            "SELECT {THREAD_COLUMNS} FROM rm_threads
-             WHERE project_id = ?1 AND (last_activity_at, thread_id) < (?2, ?3)
-             ORDER BY last_activity_at DESC, thread_id DESC LIMIT ?4"
-        ))?;
         let (at, id) = activity_cursor(before);
-        let rows = stmt.query(params![project.to_string(), at, id, self::limit(limit)])?;
-        collect(rows, thread_view)
+        let rows = self.db.borrow_mut().query(
+            &format!(
+                "SELECT {THREAD_COLUMNS} FROM rm_threads
+                 WHERE project_id = $1 AND (last_activity_at, thread_id) < ($2, $3)
+                 ORDER BY last_activity_at DESC, thread_id DESC LIMIT $4"
+            ),
+            params![project.to_string(), at, id, self::limit(limit)],
+        )?;
+        collect(&rows, thread_view)
     }
 
     /// Up to `limit` threads with a turn that started and has not settled,
@@ -267,23 +278,25 @@ impl Reader<'_> {
         after: Option<ThreadId>,
         limit: usize,
     ) -> Result<Vec<ThreadView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(&format!(
-            "SELECT {THREAD_COLUMNS} FROM rm_threads
-             WHERE active_turn IS NOT NULL AND thread_id > ?1 ORDER BY thread_id LIMIT ?2"
-        ))?;
-        let rows = stmt.query(params![
-            after.map(|t| t.to_string()).unwrap_or_default(),
-            self::limit(limit)
-        ])?;
-        collect(rows, thread_view)
+        let rows = self.db.borrow_mut().query(
+            &format!(
+                "SELECT {THREAD_COLUMNS} FROM rm_threads
+                 WHERE active_turn IS NOT NULL AND thread_id > $1 ORDER BY thread_id LIMIT $2"
+            ),
+            params![
+                after.map(|t| t.to_string()).unwrap_or_default(),
+                self::limit(limit)
+            ],
+        )?;
+        collect(&rows, thread_view)
     }
 
     pub fn thread(&self, id: ThreadId) -> Result<Option<ThreadView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(&format!(
-            "SELECT {THREAD_COLUMNS} FROM rm_threads WHERE thread_id = ?1"
-        ))?;
-        let rows = stmt.query(params![id.to_string()])?;
-        Ok(collect(rows, thread_view)?.pop())
+        let rows = self.db.borrow_mut().query(
+            &format!("SELECT {THREAD_COLUMNS} FROM rm_threads WHERE thread_id = $1"),
+            params![id.to_string()],
+        )?;
+        Ok(collect(&rows, thread_view)?.pop())
     }
 
     /// The last `limit` turns of a thread with ordinals below `before`
@@ -294,22 +307,22 @@ impl Reader<'_> {
         before: Option<u32>,
         limit: usize,
     ) -> Result<Vec<TurnView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(
+        let before = before.map_or(i32::MAX, |n| i32::try_from(n).unwrap_or(i32::MAX));
+        let rows = self.db.borrow_mut().query(
             "SELECT ordinal, turn_id, prompt_item, phase, settings, interrupt_requested, usage,
                  outcome, checkpoint
-             FROM rm_turns WHERE thread_id = ?1 AND ordinal < ?2
-             ORDER BY ordinal DESC LIMIT ?3",
+             FROM rm_turns WHERE thread_id = $1 AND ordinal < $2
+             ORDER BY ordinal DESC LIMIT $3",
+            params![thread.to_string(), before, self::limit(limit)],
         )?;
-        let before = before.map_or(i64::MAX, i64::from);
-        let rows = stmt.query(params![thread.to_string(), before, self::limit(limit)])?;
-        let mut turns = collect(rows, |row| {
+        let mut turns = collect(&rows, |row| {
             Ok(TurnView {
-                ordinal: row.get(0)?,
+                ordinal: u32_at(row, 0)?,
                 id: parse(row, 1)?,
                 prompt: parse(row, 2)?,
                 phase: untag(row, 3)?,
                 settings: from_opt_json(row, 4)?,
-                interrupt_requested: row.get(5)?,
+                interrupt_requested: row.try_get(5)?,
                 usage: from_opt_json(row, 6)?,
                 outcome: from_opt_json(row, 7)?,
                 checkpoint: from_opt_json(row, 8)?,
@@ -329,16 +342,16 @@ impl Reader<'_> {
         before: Option<u64>,
         limit: usize,
     ) -> Result<Vec<ItemView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(
+        let before = before.map_or(Ok(i64::MAX), int)?;
+        let rows = self.db.borrow_mut().query(
             "SELECT position, item_id, turn_id, status, content, result_kind, exit_code, is_error
              FROM rm_items
-             WHERE thread_id = ?1 AND position < ?2 ORDER BY position DESC LIMIT ?3",
+             WHERE thread_id = $1 AND position < $2 ORDER BY position DESC LIMIT $3",
+            params![thread.to_string(), before, self::limit(limit)],
         )?;
-        let before = before.map_or(Ok(i64::MAX), int)?;
-        let rows = stmt.query(params![thread.to_string(), before, self::limit(limit)])?;
-        let mut items = collect(rows, |row| {
+        let mut items = collect(&rows, |row| {
             Ok(ItemView {
-                position: row.get::<_, U64>(0)?.0,
+                position: u64_at(row, 0)?,
                 id: parse(row, 1)?,
                 turn: parse(row, 2)?,
                 status: untag(row, 3)?,
@@ -357,11 +370,11 @@ impl Reader<'_> {
         thread: ThreadId,
         item: ItemId,
     ) -> Result<Option<ItemResult>, StoreError> {
-        let mut stmt = self.db.prepare_cached(
-            "SELECT result FROM rm_item_results WHERE thread_id = ?1 AND item_id = ?2",
+        let rows = self.db.borrow_mut().query(
+            "SELECT result FROM rm_item_results WHERE thread_id = $1 AND item_id = $2",
+            params![thread.to_string(), item.to_string()],
         )?;
-        let rows = stmt.query(params![thread.to_string(), item.to_string()])?;
-        Ok(collect(rows, |row| from_json(row, 0))?.pop())
+        Ok(collect(&rows, |row| from_json(row, 0))?.pop())
     }
 
     /// The last `limit` requests of a thread with positions below `before`
@@ -372,15 +385,15 @@ impl Reader<'_> {
         before: Option<u64>,
         limit: usize,
     ) -> Result<Vec<RequestView>, StoreError> {
-        let mut stmt = self.db.prepare_cached(
-            "SELECT position, request_id, turn_id, details, resolution FROM rm_requests
-             WHERE thread_id = ?1 AND position < ?2 ORDER BY position DESC LIMIT ?3",
-        )?;
         let before = before.map_or(Ok(i64::MAX), int)?;
-        let rows = stmt.query(params![thread.to_string(), before, self::limit(limit)])?;
-        let mut requests = collect(rows, |row| {
+        let rows = self.db.borrow_mut().query(
+            "SELECT position, request_id, turn_id, details, resolution FROM rm_requests
+             WHERE thread_id = $1 AND position < $2 ORDER BY position DESC LIMIT $3",
+            params![thread.to_string(), before, self::limit(limit)],
+        )?;
+        let mut requests = collect(&rows, |row| {
             Ok(RequestView {
-                position: row.get::<_, U64>(0)?.0,
+                position: u64_at(row, 0)?,
                 id: parse(row, 1)?,
                 turn: parse(row, 2)?,
                 details: from_json(row, 3)?,
@@ -404,109 +417,102 @@ fn activity_cursor(before: Option<(Timestamp, ThreadId)>) -> (i64, String) {
     })
 }
 
-fn thread_view(row: &Row<'_>) -> Result<ThreadView, StoreError> {
-    let active_turn = match row.get::<_, Option<String>>(12)? {
+fn thread_view(row: &Row) -> Result<ThreadView, StoreError> {
+    let active_turn = match row.try_get::<_, Option<String>>(12)? {
         None => None,
         Some(_) => Some((parse(row, 12)?, untag(row, 13)?)),
     };
     Ok(ThreadView {
         id: parse(row, 0)?,
         project: parse(row, 1)?,
-        title: row.get(2)?,
-        provider: ProviderInstanceId(row.get(3)?),
+        title: row.try_get(2)?,
+        provider: ProviderInstanceId(row.try_get(3)?),
         model: from_json(row, 4)?,
         permission_mode: untag(row, 5)?,
         tools: from_json(row, 14)?,
         origin: untag(row, 15)?,
-        archived: row.get(6)?,
-        created_at: Timestamp(row.get(7)?),
-        last_activity_at: Timestamp(row.get(8)?),
-        turn_count: row.get(9)?,
-        queued_turns: row.get(10)?,
-        item_count: row.get::<_, U64>(11)?.0,
+        archived: row.try_get(6)?,
+        created_at: Timestamp(row.try_get(7)?),
+        last_activity_at: Timestamp(row.try_get(8)?),
+        turn_count: u32_at(row, 9)?,
+        queued_turns: u32_at(row, 10)?,
+        item_count: u64_at(row, 11)?,
         active_turn,
     })
 }
 
 /// Reads `result_kind` at `idx`, then `exit_code` and `is_error`.
-fn result_summary(row: &Row<'_>, idx: usize) -> Result<Option<ResultSummary>, StoreError> {
-    match row.get::<_, Option<String>>(idx)?.as_deref() {
+fn result_summary(row: &Row, idx: usize) -> Result<Option<ResultSummary>, StoreError> {
+    match row.try_get::<_, Option<String>>(idx)?.as_deref() {
         None => Ok(None),
         Some("command") => Ok(Some(ResultSummary::Command {
-            exit_code: row.get(idx + 1)?,
+            exit_code: row.try_get(idx + 1)?,
         })),
         Some("tool") => Ok(Some(ResultSummary::Tool {
-            is_error: row.get(idx + 2)?,
+            is_error: row
+                .try_get::<_, Option<bool>>(idx + 2)?
+                .ok_or_else(|| StoreError::corrupt("a tool result with no is_error"))?,
         })),
         Some(other) => Err(StoreError::corrupt(format!("result kind `{other}`"))),
     }
 }
 
 fn collect<T>(
-    mut rows: rusqlite::Rows<'_>,
-    read: impl Fn(&Row<'_>) -> Result<T, StoreError>,
+    rows: &[Row],
+    read: impl Fn(&Row) -> Result<T, StoreError>,
 ) -> Result<Vec<T>, StoreError> {
-    let mut out = Vec::new();
-    while let Some(row) = rows.next()? {
-        out.push(read(row)?);
-    }
-    Ok(out)
+    rows.iter().map(read).collect()
 }
 
-fn recorded_event(row: &Row<'_>) -> Result<RecordedEvent, StoreError> {
-    let sequence = Sequence(row.get::<_, U64>(0)?.0);
+fn recorded_event(row: &Row) -> Result<RecordedEvent, StoreError> {
+    let sequence = Sequence(u64_at(row, 0)?);
     let stream: StreamId = parse(row, 1)?;
     let payload: serde_json::Value = from_json(row, 6)?;
-    let event = Event::decode(stream, row.get(5)?, payload)
+    let event = Event::decode(stream, u32_at(row, 5)?, payload)
         .map_err(|e| StoreError::corrupt(format!("event {}: {e}", sequence.0)))?;
     Ok(RecordedEvent {
         sequence,
-        version: StreamVersion(row.get::<_, U64>(2)?.0),
+        version: StreamVersion(u64_at(row, 2)?),
         command: parse(row, 3)?,
-        recorded_at: Timestamp(row.get(4)?),
+        recorded_at: Timestamp(row.try_get(4)?),
         event,
     })
 }
 
-pub(crate) fn high_water(db: &Connection) -> Result<Option<Sequence>, StoreError> {
-    let max: Option<U64> = db
-        .prepare_cached("SELECT MAX(sequence) FROM events")?
-        .query_row([], |r| r.get(0))?;
-    Ok(max.map(|m| Sequence(m.0)))
+pub(crate) fn high_water(db: &mut Transaction<'_>) -> Result<Option<Sequence>, StoreError> {
+    let row = db.query_one("SELECT max(sequence) FROM events", &[])?;
+    Ok(opt_u64_at(&row, 0)?.map(Sequence))
 }
 
 pub(crate) fn stream_version(
-    db: &Connection,
+    db: &mut Transaction<'_>,
     stream: StreamId,
 ) -> Result<StreamVersion, StoreError> {
-    let max: Option<U64> = db
-        .prepare_cached("SELECT MAX(version) FROM events WHERE stream = ?1")?
-        .query_row(params![stream.to_string()], |r| r.get(0))?;
-    Ok(StreamVersion(max.map_or(0, |m| m.0)))
+    let row = db.query_one(
+        "SELECT max(version) FROM events WHERE stream = $1",
+        params![stream.to_string()],
+    )?;
+    Ok(StreamVersion(opt_u64_at(&row, 0)?.unwrap_or(0)))
 }
 
 pub(crate) fn stream_events(
-    db: &Connection,
+    db: &mut Transaction<'_>,
     stream: StreamId,
     after: StreamVersion,
     limit: usize,
 ) -> Result<Vec<RecordedEvent>, StoreError> {
-    let mut stmt = db.prepare_cached(
+    let rows = db.query(
         "SELECT sequence, stream, version, command_id, recorded_at, schema_version, payload
-         FROM events WHERE stream = ?1 AND version > ?2 ORDER BY version LIMIT ?3",
+         FROM events WHERE stream = $1 AND version > $2 ORDER BY version LIMIT $3",
+        params![stream.to_string(), int(after.0)?, self::limit(limit)],
     )?;
-    let rows = stmt.query(params![
-        stream.to_string(),
-        U64(after.0),
-        self::limit(limit)
-    ])?;
-    collect(rows, recorded_event)
+    collect(&rows, recorded_event)
 }
 
 /// Folds every event of `state`'s stream into it, a page at a time, calling
 /// `ignored` for each event the reducer leaves out.
 pub(crate) fn fold_stream<S: Stream>(
-    db: &Connection,
+    db: &mut Transaction<'_>,
     mut state: S,
     mut ignored: impl FnMut(Sequence, botd_domain::Ignored),
 ) -> Result<S, StoreError> {
@@ -537,29 +543,26 @@ pub(crate) fn fold_stream<S: Stream>(
     }
 }
 
-pub(crate) fn receipt(db: &Connection, command: CommandId) -> Result<Option<Receipt>, StoreError> {
-    let mut stmt = db.prepare_cached(
+pub(crate) fn receipt(
+    db: &mut Transaction<'_>,
+    command: CommandId,
+) -> Result<Option<Receipt>, StoreError> {
+    let Some(row) = db.query_opt(
         "SELECT stream, recorded_at, first_sequence, end_sequence, rejection
-         FROM command_receipts WHERE command_id = ?1",
-    )?;
-    let row = stmt
-        .query_row(params![command.to_string()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, Option<U64>>(2)?,
-                row.get::<_, Option<U64>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-            ))
-        })
-        .optional()?;
-    let Some((stream, recorded_at, first, end, rejection)) = row else {
+         FROM command_receipts WHERE command_id = $1",
+        params![command.to_string()],
+    )?
+    else {
         return Ok(None);
     };
+    let stream: String = row.try_get(0)?;
+    let first = opt_u64_at(&row, 2)?;
+    let end = opt_u64_at(&row, 3)?;
+    let rejection: Option<String> = row.try_get(4)?;
     let outcome = match (first, end, rejection) {
         (_, _, Some(rejection)) => Outcome::Rejected(serde_json::from_str(&rejection)?),
         (Some(first), Some(end), None) => Outcome::Accepted {
-            events: Sequence(first.0)..Sequence(end.0),
+            events: Sequence(first)..Sequence(end),
         },
         _ => {
             return Err(StoreError::corrupt(format!(
@@ -572,7 +575,7 @@ pub(crate) fn receipt(db: &Connection, command: CommandId) -> Result<Option<Rece
         stream: stream
             .parse()
             .map_err(|e| StoreError::corrupt(format!("receipt {command}: {e}")))?,
-        recorded_at: Timestamp(recorded_at),
+        recorded_at: Timestamp(row.try_get(1)?),
         outcome,
     }))
 }

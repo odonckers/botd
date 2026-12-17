@@ -10,10 +10,11 @@ use botd_domain::{
     Event, Ignored, Item, ItemContent, ItemResult, ProjectId, ProjectStream, Request, StreamId,
     StreamVersion, Thread, ThreadEvent, ThreadId, ThreadStream, Timestamp, Turn, TurnPhase,
 };
-use rusqlite::{Connection, params};
+use postgres::Transaction;
 use serde::Serialize;
 
-use crate::codec::{StoredContent, int, json, tag};
+use crate::codec::{StoredContent, int, int4, json, params, tag};
+use crate::error::StoreError;
 
 /// A stream state the store can load and commit: [`ProjectStream`] or
 /// [`ThreadStream`]. Sealed, because the store must know each stream's rows.
@@ -23,7 +24,7 @@ impl Stream for ProjectStream {}
 impl Stream for ThreadStream {}
 
 pub(crate) mod sealed {
-    use super::{Connection, Event, Ignored, StreamId, StreamVersion, Timestamp};
+    use super::{Event, Ignored, StoreError, StreamId, StreamVersion, Timestamp, Transaction};
 
     pub trait StreamState: Sized {
         type Id: Copy;
@@ -37,9 +38,13 @@ pub(crate) mod sealed {
         fn unwrap(event: Event) -> Option<Self::Event>;
         /// Writes the rows that events after version `since`, already
         /// folded into `self`, changed.
-        fn write_changed(&self, db: &Connection, since: StreamVersion) -> rusqlite::Result<()>;
+        fn write_changed(
+            &self,
+            db: &mut Transaction<'_>,
+            since: StreamVersion,
+        ) -> Result<(), StoreError>;
         /// Writes every row of the stream.
-        fn write_all(&self, db: &Connection) -> rusqlite::Result<()>;
+        fn write_all(&self, db: &mut Transaction<'_>) -> Result<(), StoreError>;
     }
 }
 
@@ -77,25 +82,28 @@ impl sealed::StreamState for ProjectStream {
         }
     }
 
-    fn write_changed(&self, db: &Connection, _: StreamVersion) -> rusqlite::Result<()> {
+    fn write_changed(&self, db: &mut Transaction<'_>, _: StreamVersion) -> Result<(), StoreError> {
         self.write_all(db)
     }
 
-    fn write_all(&self, db: &Connection) -> rusqlite::Result<()> {
+    fn write_all(&self, db: &mut Transaction<'_>) -> Result<(), StoreError> {
         let Some(p) = self.project() else {
             return Ok(());
         };
-        db.prepare_cached(
-            "INSERT OR REPLACE INTO rm_projects (project_id, title, root, removed, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            p.id().to_string(),
-            p.title(),
-            p.root(),
-            p.is_removed(),
-            p.created_at().0
-        ])?;
+        db.execute(
+            "INSERT INTO rm_projects (project_id, title, root, removed, created_at)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (project_id) DO UPDATE SET title = EXCLUDED.title,
+                 root = EXCLUDED.root, removed = EXCLUDED.removed,
+                 created_at = EXCLUDED.created_at",
+            params![
+                p.id().to_string(),
+                p.title(),
+                p.root(),
+                p.is_removed(),
+                p.created_at().0
+            ],
+        )?;
         Ok(())
     }
 }
@@ -134,7 +142,11 @@ impl sealed::StreamState for ThreadStream {
         }
     }
 
-    fn write_changed(&self, db: &Connection, since: StreamVersion) -> rusqlite::Result<()> {
+    fn write_changed(
+        &self,
+        db: &mut Transaction<'_>,
+        since: StreamVersion,
+    ) -> Result<(), StoreError> {
         let Some(thread) = self.thread() else {
             return Ok(());
         };
@@ -151,7 +163,7 @@ impl sealed::StreamState for ThreadStream {
         Ok(())
     }
 
-    fn write_all(&self, db: &Connection) -> rusqlite::Result<()> {
+    fn write_all(&self, db: &mut Transaction<'_>) -> Result<(), StoreError> {
         let Some(thread) = self.thread() else {
             return Ok(());
         };
@@ -169,67 +181,80 @@ impl sealed::StreamState for ThreadStream {
     }
 }
 
-fn write_thread(db: &Connection, thread: &Thread) -> rusqlite::Result<()> {
+fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreError> {
     let active = thread.in_flight_turn();
     let queued = thread
         .turns()
         .iter()
         .filter(|t| t.phase() == TurnPhase::Queued)
         .count();
-    db.prepare_cached(
-        "INSERT OR REPLACE INTO rm_threads (thread_id, project_id, title, provider, model,
+    db.execute(
+        "INSERT INTO rm_threads (thread_id, project_id, title, provider, model,
              permission_mode, archived, created_at, last_activity_at, turn_count, queued_turns,
              item_count, active_turn, active_phase, tools, origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-    )?
-    .execute(params![
-        thread.id().to_string(),
-        thread.project().to_string(),
-        thread.title(),
-        thread.provider().0,
-        json(thread.model())?,
-        tag(&thread.permission_mode())?,
-        thread.is_archived(),
-        thread.created_at().0,
-        thread.last_activity_at().0,
-        int(thread.turns().len())?,
-        int(queued)?,
-        int(thread.items().len())?,
-        active.map(|t| t.id().to_string()),
-        active.map(|t| tag(&t.phase())).transpose()?,
-        json(thread.tools())?,
-        tag(&thread.origin())?,
-    ])?;
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+         ON CONFLICT (thread_id) DO UPDATE SET project_id = EXCLUDED.project_id,
+             title = EXCLUDED.title, provider = EXCLUDED.provider, model = EXCLUDED.model,
+             permission_mode = EXCLUDED.permission_mode, archived = EXCLUDED.archived,
+             created_at = EXCLUDED.created_at, last_activity_at = EXCLUDED.last_activity_at,
+             turn_count = EXCLUDED.turn_count, queued_turns = EXCLUDED.queued_turns,
+             item_count = EXCLUDED.item_count, active_turn = EXCLUDED.active_turn,
+             active_phase = EXCLUDED.active_phase, tools = EXCLUDED.tools,
+             origin = EXCLUDED.origin",
+        params![
+            thread.id().to_string(),
+            thread.project().to_string(),
+            thread.title(),
+            thread.provider().0,
+            json(thread.model())?,
+            tag(&thread.permission_mode())?,
+            thread.is_archived(),
+            thread.created_at().0,
+            thread.last_activity_at().0,
+            int4(thread.turns().len())?,
+            int4(queued)?,
+            int(thread.items().len())?,
+            active.map(|t| t.id().to_string()),
+            active.map(|t| tag(&t.phase())).transpose()?,
+            json(thread.tools())?,
+            tag(&thread.origin())?,
+        ],
+    )?;
     Ok(())
 }
 
-fn write_turn(db: &Connection, thread: ThreadId, turn: &Turn) -> rusqlite::Result<()> {
-    db.prepare_cached(
-        "INSERT OR REPLACE INTO rm_turns (thread_id, ordinal, turn_id, prompt_item, phase,
+fn write_turn(db: &mut Transaction<'_>, thread: ThreadId, turn: &Turn) -> Result<(), StoreError> {
+    db.execute(
+        "INSERT INTO rm_turns (thread_id, ordinal, turn_id, prompt_item, phase,
              settings, interrupt_requested, usage, outcome, checkpoint)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-    )?
-    .execute(params![
-        thread.to_string(),
-        turn.ordinal(),
-        turn.id().to_string(),
-        turn.prompt().to_string(),
-        tag(&turn.phase())?,
-        opt_json(turn.settings())?,
-        turn.interrupt_requested(),
-        opt_json(turn.usage().as_ref())?,
-        opt_json(turn.outcome())?,
-        opt_json(turn.checkpoint())?,
-    ])?;
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (thread_id, ordinal) DO UPDATE SET turn_id = EXCLUDED.turn_id,
+             prompt_item = EXCLUDED.prompt_item, phase = EXCLUDED.phase,
+             settings = EXCLUDED.settings, interrupt_requested = EXCLUDED.interrupt_requested,
+             usage = EXCLUDED.usage, outcome = EXCLUDED.outcome,
+             checkpoint = EXCLUDED.checkpoint",
+        params![
+            thread.to_string(),
+            int4(turn.ordinal())?,
+            turn.id().to_string(),
+            turn.prompt().to_string(),
+            tag(&turn.phase())?,
+            opt_json(turn.settings())?,
+            turn.interrupt_requested(),
+            opt_json(turn.usage().as_ref())?,
+            opt_json(turn.outcome())?,
+            opt_json(turn.checkpoint())?,
+        ],
+    )?;
     Ok(())
 }
 
 fn write_item(
-    db: &Connection,
+    db: &mut Transaction<'_>,
     thread: ThreadId,
     position: usize,
     item: &Item,
-) -> rusqlite::Result<()> {
+) -> Result<(), StoreError> {
     let content = match item.content() {
         ItemContent::UserMessage(m) => StoredContent::User(m.clone()),
         ItemContent::Provider(p) => StoredContent::Provider(p.clone()),
@@ -239,59 +264,63 @@ fn write_item(
         Some(ItemResult::Command { exit_code, .. }) => (Some("command"), *exit_code, None),
         Some(ItemResult::Tool { is_error, .. }) => (Some("tool"), None, Some(*is_error)),
     };
-    db.prepare_cached(
-        "INSERT OR REPLACE INTO rm_items (thread_id, position, item_id, turn_id, status, content,
+    db.execute(
+        "INSERT INTO rm_items (thread_id, position, item_id, turn_id, status, content,
              result_kind, exit_code, is_error)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-    )?
-    .execute(params![
-        thread.to_string(),
-        int(position)?,
-        item.id().to_string(),
-        item.turn().to_string(),
-        tag(&item.status())?,
-        json(&content)?,
-        result_kind,
-        exit_code,
-        is_error,
-    ])?;
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (thread_id, position) DO UPDATE SET item_id = EXCLUDED.item_id,
+             turn_id = EXCLUDED.turn_id, status = EXCLUDED.status, content = EXCLUDED.content,
+             result_kind = EXCLUDED.result_kind, exit_code = EXCLUDED.exit_code,
+             is_error = EXCLUDED.is_error",
+        params![
+            thread.to_string(),
+            int(position)?,
+            item.id().to_string(),
+            item.turn().to_string(),
+            tag(&item.status())?,
+            json(&content)?,
+            result_kind,
+            exit_code,
+            is_error,
+        ],
+    )?;
     // The body sits in its own table so that a transcript window never reads it.
     if let Some(result) = item.result() {
-        db.prepare_cached(
-            "INSERT OR REPLACE INTO rm_item_results (thread_id, item_id, result)
-             VALUES (?1, ?2, ?3)",
-        )?
-        .execute(params![
-            thread.to_string(),
-            item.id().to_string(),
-            json(result)?
-        ])?;
+        db.execute(
+            "INSERT INTO rm_item_results (thread_id, item_id, result)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (thread_id, item_id) DO UPDATE SET result = EXCLUDED.result",
+            params![thread.to_string(), item.id().to_string(), json(result)?],
+        )?;
     }
     Ok(())
 }
 
 fn write_request(
-    db: &Connection,
+    db: &mut Transaction<'_>,
     thread: ThreadId,
     position: usize,
     request: &Request,
-) -> rusqlite::Result<()> {
-    db.prepare_cached(
-        "INSERT OR REPLACE INTO rm_requests (thread_id, position, request_id, turn_id, details,
+) -> Result<(), StoreError> {
+    db.execute(
+        "INSERT INTO rm_requests (thread_id, position, request_id, turn_id, details,
              resolution)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-    )?
-    .execute(params![
-        thread.to_string(),
-        int(position)?,
-        request.id().to_string(),
-        request.turn().to_string(),
-        json(request.details())?,
-        opt_json(request.resolution())?,
-    ])?;
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (thread_id, position) DO UPDATE SET request_id = EXCLUDED.request_id,
+             turn_id = EXCLUDED.turn_id, details = EXCLUDED.details,
+             resolution = EXCLUDED.resolution",
+        params![
+            thread.to_string(),
+            int(position)?,
+            request.id().to_string(),
+            request.turn().to_string(),
+            json(request.details())?,
+            opt_json(request.resolution())?,
+        ],
+    )?;
     Ok(())
 }
 
-fn opt_json<T: Serialize>(value: Option<&T>) -> rusqlite::Result<Option<String>> {
+fn opt_json<T: Serialize>(value: Option<&T>) -> Result<Option<String>, StoreError> {
     value.map(json).transpose()
 }

@@ -1,0 +1,132 @@
+-- meta event_schema_version 2
+-- meta read_model_version 3
+-- meta schema_version 1
+
+column command_receipts.command_id text not null
+column command_receipts.stream text not null
+column command_receipts.recorded_at bigint not null
+column command_receipts.first_sequence bigint
+column command_receipts.end_sequence bigint
+column command_receipts.rejection text
+column events.sequence bigint not null
+column events.stream text not null collate C
+column events.version bigint not null
+column events.command_id text not null
+column events.recorded_at bigint not null
+column events.schema_version integer not null
+column events.type text not null
+column events.payload text not null
+column meta.key text not null
+column meta.value text not null
+column pending_effects.position bigint not null identity a
+column pending_effects.command_id text not null
+column pending_effects.source_command text not null
+column pending_effects.target text not null
+column pending_effects.kind text not null
+column pending_effects.schema_version integer not null
+column pending_effects.payload text not null
+column pending_effects.created_at bigint not null
+column pending_effects.attempts integer not null default 0
+column pending_effects.last_attempt_at bigint
+column pending_effects.last_error text
+column rm_item_results.thread_id text not null
+column rm_item_results.item_id text not null
+column rm_item_results.result text not null
+column rm_items.thread_id text not null
+column rm_items.position bigint not null
+column rm_items.item_id text not null
+column rm_items.turn_id text not null
+column rm_items.status text not null
+column rm_items.content text not null
+column rm_items.result_kind text
+column rm_items.exit_code integer
+column rm_items.is_error boolean
+column rm_projects.project_id text not null collate C
+column rm_projects.title text not null
+column rm_projects.root text not null
+column rm_projects.removed boolean not null
+column rm_projects.created_at bigint not null
+column rm_requests.thread_id text not null
+column rm_requests.position bigint not null
+column rm_requests.request_id text not null
+column rm_requests.turn_id text not null
+column rm_requests.details text not null
+column rm_requests.resolution text
+column rm_threads.thread_id text not null collate C
+column rm_threads.project_id text not null
+column rm_threads.title text not null
+column rm_threads.provider text not null
+column rm_threads.model text not null
+column rm_threads.permission_mode text not null
+column rm_threads.archived boolean not null
+column rm_threads.created_at bigint not null
+column rm_threads.last_activity_at bigint not null
+column rm_threads.turn_count integer not null
+column rm_threads.queued_turns integer not null
+column rm_threads.item_count bigint not null
+column rm_threads.active_turn text
+column rm_threads.active_phase text
+column rm_threads.tools text not null
+column rm_threads.origin text not null
+column rm_turns.thread_id text not null
+column rm_turns.ordinal integer not null
+column rm_turns.turn_id text not null
+column rm_turns.prompt_item text not null
+column rm_turns.phase text not null
+column rm_turns.settings text
+column rm_turns.interrupt_requested boolean not null
+column rm_turns.usage text
+column rm_turns.outcome text
+column rm_turns.checkpoint text
+
+constraint command_receipts command_receipts_check CHECK (((rejection IS NULL) = ((first_sequence IS NOT NULL) AND (end_sequence IS NOT NULL))))
+constraint command_receipts command_receipts_pkey PRIMARY KEY (command_id)
+constraint events events_pkey PRIMARY KEY (sequence)
+constraint events events_stream_version_key UNIQUE (stream, version)
+constraint meta meta_pkey PRIMARY KEY (key)
+constraint pending_effects pending_effects_command_id_key UNIQUE (command_id)
+constraint pending_effects pending_effects_pkey PRIMARY KEY ("position")
+constraint rm_item_results rm_item_results_pkey PRIMARY KEY (thread_id, item_id)
+constraint rm_items rm_items_pkey PRIMARY KEY (thread_id, "position")
+constraint rm_items rm_items_thread_id_item_id_key UNIQUE (thread_id, item_id)
+constraint rm_projects rm_projects_pkey PRIMARY KEY (project_id)
+constraint rm_requests rm_requests_pkey PRIMARY KEY (thread_id, "position")
+constraint rm_requests rm_requests_thread_id_request_id_key UNIQUE (thread_id, request_id)
+constraint rm_threads rm_threads_pkey PRIMARY KEY (thread_id)
+constraint rm_turns rm_turns_pkey PRIMARY KEY (thread_id, ordinal)
+constraint rm_turns rm_turns_thread_id_turn_id_key UNIQUE (thread_id, turn_id)
+
+index CREATE INDEX rm_threads_active ON public.rm_threads USING btree (thread_id) WHERE (active_turn IS NOT NULL)
+index CREATE INDEX rm_threads_activity ON public.rm_threads USING btree (last_activity_at, thread_id)
+index CREATE INDEX rm_threads_project ON public.rm_threads USING btree (project_id, last_activity_at, thread_id)
+index CREATE UNIQUE INDEX command_receipts_pkey ON public.command_receipts USING btree (command_id)
+index CREATE UNIQUE INDEX events_pkey ON public.events USING btree (sequence)
+index CREATE UNIQUE INDEX events_stream_version_key ON public.events USING btree (stream, version)
+index CREATE UNIQUE INDEX meta_pkey ON public.meta USING btree (key)
+index CREATE UNIQUE INDEX pending_effects_command_id_key ON public.pending_effects USING btree (command_id)
+index CREATE UNIQUE INDEX pending_effects_pkey ON public.pending_effects USING btree ("position")
+index CREATE UNIQUE INDEX rm_item_results_pkey ON public.rm_item_results USING btree (thread_id, item_id)
+index CREATE UNIQUE INDEX rm_items_pkey ON public.rm_items USING btree (thread_id, "position")
+index CREATE UNIQUE INDEX rm_items_thread_id_item_id_key ON public.rm_items USING btree (thread_id, item_id)
+index CREATE UNIQUE INDEX rm_projects_pkey ON public.rm_projects USING btree (project_id)
+index CREATE UNIQUE INDEX rm_requests_pkey ON public.rm_requests USING btree (thread_id, "position")
+index CREATE UNIQUE INDEX rm_requests_thread_id_request_id_key ON public.rm_requests USING btree (thread_id, request_id)
+index CREATE UNIQUE INDEX rm_threads_pkey ON public.rm_threads USING btree (thread_id)
+index CREATE UNIQUE INDEX rm_turns_pkey ON public.rm_turns USING btree (thread_id, ordinal)
+index CREATE UNIQUE INDEX rm_turns_thread_id_turn_id_key ON public.rm_turns USING btree (thread_id, turn_id)
+
+trigger CREATE TRIGGER command_receipts_no_truncate BEFORE TRUNCATE ON public.command_receipts FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('command receipts are permanent')
+trigger CREATE TRIGGER command_receipts_permanent BEFORE DELETE OR UPDATE ON public.command_receipts FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('command receipts are permanent')
+trigger CREATE TRIGGER events_append_only BEFORE DELETE OR UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('the event log is append-only')
+trigger CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON public.events FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('the event log is append-only')
+
+function CREATE OR REPLACE FUNCTION public.botd_refuse_change()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+BEGIN
+    RAISE EXCEPTION '%', TG_ARGV[0] USING ERRCODE = 'restrict_violation';
+END
+$function$
+
+

@@ -1,55 +1,86 @@
-//! The on-disk format: the pinned SQL schema, refusing a newer database,
-//! durability pragmas, owner-only permissions and the log id.
+//! The on-disk format: the pinned PostgreSQL schema, refusing a newer database,
+//! durability setting and the log id.
 //!
 //! Regenerate the golden schema after a deliberate change with
 //! `BOTD_UPDATE_GOLDEN=1 cargo test -p botd-store --test format`.
 
 mod support;
 
-use std::fmt::Write as _;
-use std::path::Path;
-
 use botd_domain::{CommandId, ThreadStream};
 use botd_store::{Durability, FormatPart, OpenError, READ_MODEL_VERSION, SCHEMA_VERSION, Store};
-use rusqlite::Connection;
-use support::{assert_log_intact, batch, commit, create_thread, open, thread_id};
+use support::{
+    Session, TestDatabase, assert_log_intact, batch, commit, create_thread, open, thread_id,
+};
 
-const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/schema.sql");
+const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/schema.txt");
 
-fn schema_text(path: &Path) -> String {
-    let db = Connection::open(path).unwrap();
+/// What the catalog says about every table, index, trigger and function the
+/// store made, as text that does not depend on the server's locale or the
+/// order objects were made in, followed by the versions in `meta`.
+fn schema_text(session: &Session) -> String {
     let mut out = String::new();
-    let version: u32 = db
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap();
-    writeln!(out, "-- user_version {version}").unwrap();
-    let mut stmt = db
-        .prepare("SELECT key, value FROM meta WHERE key != 'log_id' ORDER BY key")
-        .unwrap();
-    let meta = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .unwrap();
-    for row in meta {
-        let (key, value) = row.unwrap();
-        writeln!(out, "-- meta {key} {value}").unwrap();
-    }
-    let mut stmt = db
-        .prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type DESC, name")
-        .unwrap();
-    for sql in stmt.query_map([], |r| r.get::<_, String>(0)).unwrap() {
+    for (sorted, sql) in [
+        (
+            true,
+            "SELECT '-- meta ' || key || ' ' || value FROM meta WHERE key != 'log_id'",
+        ),
+        (
+            false,
+            "SELECT 'column ' || c.relname || '.' || a.attname || ' '
+                 || format_type(a.atttypid, a.atttypmod)
+                 || CASE WHEN a.attnotnull THEN ' not null' ELSE '' END
+                 || CASE WHEN a.attcollation <> t.typcollation
+                         THEN ' collate '
+                              || (SELECT collname FROM pg_collation WHERE oid = a.attcollation)
+                         ELSE '' END
+                 || CASE WHEN a.attidentity <> '' THEN ' identity ' || a.attidentity::text ELSE '' END
+                 || coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), '')
+             FROM pg_attribute a
+             JOIN pg_class c ON c.oid = a.attrelid
+             JOIN pg_type t ON t.oid = a.atttypid
+             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+               AND a.attnum > 0 AND NOT a.attisdropped
+             ORDER BY c.relname COLLATE \"C\", a.attnum",
+        ),
+        (
+            true,
+            "SELECT 'constraint ' || conrelid::regclass || ' ' || conname || ' '
+                 || pg_get_constraintdef(oid)
+             FROM pg_constraint WHERE connamespace = 'public'::regnamespace",
+        ),
+        (
+            true,
+            "SELECT 'index ' || indexdef FROM pg_indexes WHERE schemaname = 'public'",
+        ),
+        (
+            true,
+            "SELECT 'trigger ' || pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal",
+        ),
+        (
+            true,
+            "SELECT 'function ' || pg_get_functiondef(oid) FROM pg_proc
+             WHERE pronamespace = 'public'::regnamespace",
+        ),
+    ] {
+        let mut lines = session.column(sql);
+        if sorted {
+            lines.sort();
+        }
+        for line in lines {
+            out.push_str(&line);
+            out.push('\n');
+        }
         out.push('\n');
-        out.push_str(&sql.unwrap());
-        out.push_str(";\n");
     }
     out
 }
 
 #[test]
 fn schema_matches_the_golden_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    drop(open(&path));
-    let actual = schema_text(&path);
+    let db = TestDatabase::new();
+    drop(open(&db));
+    let actual = schema_text(&db.session());
     if std::env::var_os("BOTD_UPDATE_GOLDEN").is_some() {
         std::fs::write(GOLDEN, &actual).unwrap();
     }
@@ -61,15 +92,14 @@ fn schema_matches_the_golden_file() {
     );
 }
 
-fn set_raw(path: &Path, sql: &str) {
-    Connection::open(path).unwrap().execute_batch(sql).unwrap();
-}
-
 #[test]
 fn a_newer_database_is_refused_and_left_unchanged() {
     let cases = [
         (
-            format!("PRAGMA user_version = {}", SCHEMA_VERSION + 1),
+            format!(
+                "UPDATE meta SET value = '{}' WHERE key = 'schema_version'",
+                SCHEMA_VERSION + 1
+            ),
             FormatPart::Schema,
             SCHEMA_VERSION + 1,
         ),
@@ -88,9 +118,8 @@ fn a_newer_database_is_refused_and_left_unchanged() {
         ),
     ];
     for (sql, part, found) in cases {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("botd.db");
-        let mut store = open(&path);
+        let db = TestDatabase::new();
+        let mut store = open(&db);
         let t = thread_id(1);
         let created = ThreadStream::new(t).decide(&create_thread());
         commit(
@@ -99,10 +128,12 @@ fn a_newer_database_is_refused_and_left_unchanged() {
             batch(CommandId::from_u128(1), 1, created),
         );
         drop(store);
-        set_raw(&path, &sql);
-        let before = schema_text(&path);
+        let session = db.session();
+        session.execute(&sql);
+        let before = schema_text(&session);
+        let rows = session.scalar("SELECT count(*) FROM events");
 
-        match Store::open(&path, Durability::Full) {
+        match Store::open(db.target(), Durability::Full) {
             Err(OpenError::NewerDatabase {
                 part: p, found: f, ..
             }) => assert_eq!((p, f), (part, found)),
@@ -110,68 +141,47 @@ fn a_newer_database_is_refused_and_left_unchanged() {
             Ok(_) => panic!("{part:?}: a newer database opened"),
         }
         assert_eq!(
-            schema_text(&path),
+            schema_text(&session),
             before,
-            "{part:?}: refusing changed the file"
+            "{part:?}: refusing changed the database"
         );
-        assert_log_intact(&path);
+        assert_eq!(session.scalar("SELECT count(*) FROM events"), rows);
+        assert_log_intact(&db);
     }
 }
 
 #[test]
-fn durability_sets_the_pragmas() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    for (durability, synchronous, fullfsync) in [
-        (Durability::Full, 2, true),
-        (Durability::Normal, 1, false),
-        (Durability::default(), 2, true),
+fn durability_sets_synchronous_commit() {
+    let db = TestDatabase::new();
+    for (durability, synchronous_commit) in [
+        (Durability::Full, "on"),
+        (Durability::Normal, "off"),
+        (Durability::default(), "on"),
     ] {
-        let s = Store::open(&path, durability).unwrap().settings().unwrap();
+        let s = Store::open(db.target(), durability)
+            .unwrap()
+            .settings()
+            .unwrap();
         println!("{durability:?}: {s:?}");
-        assert_eq!(s.journal_mode, "wal");
-        assert_eq!(s.synchronous, synchronous, "{durability:?}");
-        assert_eq!(s.fullfsync, fullfsync, "{durability:?}");
-        assert_eq!(s.checkpoint_fullfsync, fullfsync, "{durability:?}");
-        assert_eq!(s.busy_timeout_ms, 5000);
-        assert_eq!(s.journal_size_limit, 8 * 1024 * 1024);
-        assert_eq!(s.temp_store, 2, "savepoint sub-journals stay in memory");
+        assert_eq!(s.synchronous_commit, synchronous_commit, "{durability:?}");
+        assert_eq!(s.lock_timeout_ms, 5000);
+        assert!(s.server_version_num >= 160_000);
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn database_files_are_owner_only() {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let store = open(&path);
-    assert_eq!(mode(&path), 0o600);
-    assert_eq!(mode(&dir.path().join("botd.db-wal")), 0o600);
-    drop(store);
-
-    let loose = dir.path().join("loose.db");
-    std::fs::write(&loose, b"").unwrap();
-    std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o644)).unwrap();
-    drop(open(&loose));
-    assert_eq!(mode(&loose), 0o600);
 }
 
 #[test]
 fn log_id_is_stamped_at_creation_and_kept() {
-    let dir = tempfile::tempdir().unwrap();
-    let first = open(&dir.path().join("a.db")).log_id();
-    assert_eq!(open(&dir.path().join("a.db")).log_id(), first);
-    assert_ne!(open(&dir.path().join("b.db")).log_id(), first);
+    let a = TestDatabase::new();
+    let b = TestDatabase::new();
+    let first = open(&a).log_id();
+    assert_eq!(open(&a).log_id(), first);
+    assert_ne!(open(&b).log_id(), first);
 }
 
 #[test]
 fn the_log_cannot_be_rewritten() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("botd.db");
-    let mut store = open(&path);
+    let db = TestDatabase::new();
+    let mut store = open(&db);
     let t = thread_id(1);
     let created = ThreadStream::new(t).decide(&create_thread());
     commit(
@@ -179,17 +189,21 @@ fn the_log_cannot_be_rewritten() {
         ThreadStream::new(t),
         batch(CommandId::from_u128(1), 1, created),
     );
-    let db = Connection::open(&path).unwrap();
+    let session = db.session();
     for sql in [
         "UPDATE events SET payload = '{}'",
         "DELETE FROM events",
+        "TRUNCATE events",
         "UPDATE command_receipts SET recorded_at = 0",
         "DELETE FROM command_receipts",
+        "TRUNCATE command_receipts",
     ] {
-        let err = db.execute_batch(sql).unwrap_err().to_string();
+        let err = session.try_execute(sql).unwrap_err();
+        let err = err.as_db_error().unwrap().message().to_owned();
         assert!(
             err.contains("append-only") || err.contains("permanent"),
             "{sql}: {err}"
         );
     }
+    assert_log_intact(&db);
 }
