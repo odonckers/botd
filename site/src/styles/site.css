@@ -1,18 +1,30 @@
-/* Hallmark · v2.0.0 · redesign: restyle · theme: brand (botd, black white and grays) · genre: modern-minimal · signature: the blinking block cursor after the name · copy: verbatim */
-/* critique: an old terminal, not a dashboard. Reverse video is the only accent, and every block has square corners like a cursor. */
+/* Hallmark · v2.0.0 · redesign: restyle · theme: brand (botd, black white and grays) · genre: playful · signature: the winking face whose eyes are cursors · copy: verbatim */
+/* critique: a friendly TUI, not a blank terminal. Casual type, panels drawn with rules, reverse video for every cursor and selection. */
 
 /*
-  Type. IBM Plex Mono sets the name, headings, navigation and code; IBM
-  Plex Sans sets the reading text. Both are served from botd.sh itself,
-  so a visit to the docs asks no font host for anything.
+  Type. One family, Recursive, on its axes: casual and heavy for the
+  name and headings, linear for reading, mono only for code. The site
+  serves it itself, so a visit asks no font host for anything.
 */
 :root {
-  --botd-font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  --botd-font-text: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
-  --sl-font: var(--botd-font-text);
-  --sl-font-mono: var(--botd-font-mono);
+  --botd-font: 'Recursive Variable', ui-sans-serif, system-ui, sans-serif;
+  --botd-axes-text: 'MONO' 0, 'CASL' 0;
+  --botd-axes-ui: 'MONO' 0, 'CASL' 0.5;
+  --botd-axes-head: 'MONO' 0, 'CASL' 1;
+  --botd-axes-code: 'MONO' 1, 'CASL' 0;
+  --sl-font: var(--botd-font);
+  --sl-font-mono: 'Recursive Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --botd-radius: 0;
   --botd-blink: 1.06s;
+}
+body {
+  font-variation-settings: var(--botd-axes-text);
+}
+code,
+kbd,
+pre,
+.expressive-code pre {
+  font-variation-settings: var(--botd-axes-code);
 }
 
 /*
@@ -21,8 +33,7 @@
   text step clears 4.5:1 on its own background. One ramp, named by
   lightness, and two mappings onto Starlight: dark, and light.
 */
-:root,
-::backdrop {
+:root {
   --botd-gray-100: #ffffff;
   --botd-gray-96: #f5f5f5;
   --botd-gray-93: #ececec;
@@ -109,27 +120,24 @@ body {
   overflow-x: clip;
 }
 
-/* Headings, the sidebar, the table of contents and buttons speak in mono, like a terminal. */
+/* Headings are casual and heavy. The sidebar, contents and buttons sit between casual and plain. */
 .sl-markdown-content :is(h1, h2, h3, h4, h5, h6),
 h1#_top,
-.hero h1,
+.hero h1 {
+  font-variation-settings: var(--botd-axes-head);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
 nav.sidebar,
 starlight-toc,
 mobile-starlight-toc,
 .sl-link-button,
 .pagination-links {
-  font-family: var(--botd-font-mono);
-  font-weight: 600;
-  letter-spacing: 0;
-  text-wrap: balance;
-}
-nav.sidebar a,
-starlight-toc a,
-mobile-starlight-toc a {
-  font-weight: 400;
+  font-variation-settings: var(--botd-axes-ui);
 }
 nav.sidebar :is([aria-current='page'], .large) {
-  font-weight: 600;
+  font-weight: 700;
 }
 .sl-markdown-content table code {
   white-space: nowrap;
@@ -185,26 +193,88 @@ site-search kbd,
   border-radius: var(--botd-radius);
 }
 
-/* Links read as text that is underlined, as in a man page. */
+/* Links are underlined. Pointed at, a link lights up in reverse video, like the row under a TUI's cursor. */
 .sl-markdown-content a:not(:where(.not-content *)) {
   color: var(--sl-color-white);
   text-decoration-color: var(--sl-color-gray-3);
   text-underline-offset: 0.2em;
 }
 .sl-markdown-content a:not(:where(.not-content *)):hover {
-  text-decoration-color: currentColor;
+  background: var(--sl-color-white);
+  color: var(--sl-color-black);
+  text-decoration-color: transparent;
+}
+nav.sidebar a:not([aria-current='page']):hover,
+starlight-toc a:hover {
+  background: var(--sl-color-gray-6);
+  color: var(--sl-color-white);
+}
+
+/* Panels. Notes and asides are boxes drawn with one rule, as a TUI draws a pane. */
+.sl-markdown-content blockquote,
+.starlight-aside {
+  border: 1px solid var(--sl-color-gray-4);
+  background: transparent;
+  padding: 0.75rem 1rem;
+}
+.sl-markdown-content blockquote {
+  border-inline-start-width: 4px;
+  border-inline-start-color: var(--sl-color-white);
+}
+
+/* Keys are keycaps with a heavier bottom edge. */
+.sl-markdown-content kbd {
+  border: 1px solid var(--sl-color-gray-4);
+  border-bottom-width: 3px;
+  padding: 0 0.35em;
+  background: var(--sl-color-gray-6);
+  color: var(--sl-color-white);
 }
 
 /* The home page: the name ends in a block cursor that blinks, as at a prompt. */
 .hero h1::after {
   content: '';
   display: inline-block;
-  inline-size: 0.6em;
-  block-size: 0.95em;
-  margin-inline-start: 0.08em;
-  vertical-align: -0.12em;
+  inline-size: 0.5em;
+  block-size: 0.85em;
+  margin-inline-start: 0.1em;
+  vertical-align: -0.08em;
   background: currentColor;
   animation: botd-blink var(--botd-blink) steps(1, end) infinite;
+}
+.hero h1 {
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+/*
+  The face. Its block-cursor eye blinks like a cursor at a prompt. Point
+  at it and the winking eye opens: the bot is paying attention.
+*/
+.hero-html {
+  justify-content: center;
+}
+.botd-face {
+  inline-size: min(16rem, 60vw);
+  block-size: auto;
+  color: var(--sl-color-white);
+}
+.botd-face .tile {
+  fill: currentColor;
+}
+.botd-face .eye {
+  fill: var(--sl-color-black);
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+.botd-face .block {
+  animation: botd-blink var(--botd-blink) steps(1, end) infinite;
+}
+.botd-face .under {
+  transition: transform 160ms cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.hero-html:hover .botd-face .under {
+  transform: scaleY(2.25);
 }
 @keyframes botd-blink {
   50% {
@@ -212,14 +282,11 @@ site-search kbd,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hero h1::after {
+  .hero h1::after,
+  .botd-face .block {
     animation: none;
   }
-}
-.hero h1 {
-  overflow-wrap: break-word;
-  min-width: 0;
-}
-.hero img {
-  inline-size: min(14rem, 50vw);
+  .botd-face .under {
+    transition: none;
+  }
 }

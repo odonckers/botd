@@ -3,11 +3,11 @@ title: Brand
 description: The botd mark, its type and its colors, and how to use them.
 ---
 
-botd looks like an old terminal: black, white and grays, set in a monospace face. Front ends built on the botd protocols are welcome to use the mark to show that they speak to botd.
+botd looks like a friendly TUI: black, white and grays, casual type, panels drawn with rules, and a bot that winks. Front ends built on the botd protocols are welcome to use the mark to show that they speak to botd.
 
 ## The mark
 
-The mark is a screen with two eyes. Both eyes are terminal cursors: the left is a block cursor and the right an underline cursor, so the bot winks. It reads as a face at 16 pixels and as a cursor in a line of text.
+The mark is a screen with two eyes. Both eyes are terminal cursors: the left is a block cursor and the right an underline cursor, so the bot winks. It reads as a face at 16 pixels and as a cursor in a line of text. On the site the block eye blinks like a cursor, and the winking eye opens when you point at it.
 
 | File | Use |
 | --- | --- |
@@ -21,16 +21,20 @@ Keep the mark black or white, never in a color. Leave space around it at least a
 
 ## The name
 
-The name is always lowercase: botd, bot, botmemd. In the lockup it is set in IBM Plex Mono SemiBold and drawn as outlines, so the files need no font.
+The name is always lowercase: botd, bot, botmemd. In the lockup it is set in Recursive Sans Casual ExtraBold and drawn as outlines, so the files need no font.
 
 ## Type
 
-| Face | Sets |
-| --- | --- |
-| IBM Plex Mono | The name, headings, navigation, buttons and code. |
-| IBM Plex Sans | Reading text. |
+The site uses one family, Recursive, on its axes.
 
-Both faces are released under the SIL Open Font License. The site serves them itself and asks no font host for anything.
+| Style | Sets |
+| --- | --- |
+| Sans, casual, extra bold | The name and headings. |
+| Sans, halfway to casual | The sidebar, contents and buttons. |
+| Sans, linear | Reading text. |
+| Mono, linear | Code. |
+
+Recursive is released under the SIL Open Font License. The site serves it itself and asks no font host for anything.
 
 ## Color
 
@@ -42,6 +46,6 @@ There is no hue. The site uses one gray ramp for dark and light pages, and every
 | Paper | `#f5f5f5` |
 | Grays | `#1c1c1c`, `#262626`, `#383838`, `#5c5c5c`, `#8f8f8f`, `#a3a3a3`, `#c4c4c4`, `#ececec` |
 
-The one accent is reverse video: the current page, the primary button and selected text swap ink and paper, as a terminal shows a selection. Blocks have square corners, like a cursor.
+The one accent is reverse video: the current page, the primary button, a link you point at and selected text swap ink and paper, as a TUI shows the row under its cursor. Notes are panels drawn with one rule. Blocks have square corners, like a cursor.
 
 The `bot` TUI has no colors of its own. It draws with the terminal's palette, so it takes the colors of whatever theme the terminal uses.

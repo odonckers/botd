@@ -23,11 +23,7 @@ export default defineConfig({
       editLink: { baseUrl: 'https://github.com/odonckers/botd/edit/main/docs/' },
       lastUpdated: false,
       customCss: [
-        '@fontsource/ibm-plex-sans/400.css',
-        '@fontsource/ibm-plex-sans/400-italic.css',
-        '@fontsource/ibm-plex-sans/600.css',
-        '@fontsource/ibm-plex-mono/400.css',
-        '@fontsource/ibm-plex-mono/600.css',
+        '@fontsource-variable/recursive/full.css',
         './src/styles/site.css',
       ],
       expressiveCode: {
