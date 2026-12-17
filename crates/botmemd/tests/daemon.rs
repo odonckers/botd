@@ -907,3 +907,19 @@ fn a_payload_toml_cannot_hold_is_refused() {
         json!({"n": -9_223_372_036_854_775_808_i64, "f": 1.5})
     );
 }
+
+#[test]
+fn a_file_changed_far_in_the_future_is_still_read() {
+    let botmemd = Botmemd::start();
+    let path = botmemd.mind("person").join("future.md");
+    fs::write(&path, "+++\nkind = \"fact\"\n+++\nLater.\n").unwrap();
+    let far = std::time::UNIX_EPOCH + std::time::Duration::from_hours(400 * 365 * 24);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(far)
+        .unwrap();
+    let listed = memories(&botmemd, "/v1/memories?mind=person");
+    assert_eq!(listed[0]["content"], "Later.");
+}

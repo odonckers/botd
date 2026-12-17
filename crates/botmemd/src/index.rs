@@ -69,7 +69,11 @@ struct Stamp {
 impl Stamp {
     fn of(meta: &fs::Metadata) -> Self {
         Self {
-            mtime: meta.mtime() * 1_000_000_000 + meta.mtime_nsec(),
+            // Saturates past the year 2262, the last that i64 nanoseconds hold.
+            mtime: meta
+                .mtime()
+                .saturating_mul(1_000_000_000)
+                .saturating_add(meta.mtime_nsec()),
             size: meta.size().cast_signed(),
             ino: meta.ino().cast_signed(),
         }
