@@ -781,7 +781,8 @@ fn importing_a_file_with_no_id_never_replaces_a_hand_written_file_of_that_name()
     let mine = botmemd.mind("scout").join("mine.md");
     let text = "+++\nkind = \"trait\"\n+++\nPatient.\n";
     fs::write(&mine, text).unwrap();
-    let import = json!({"files": [{"path": "mine.md", "content": "+++\nkind = \"trait\"\n+++\nHasty.\n"}]});
+    let import =
+        json!({"files": [{"path": "mine.md", "content": "+++\nkind = \"trait\"\n+++\nHasty.\n"}]});
 
     let first = botmemd.ok("POST", "/v1/import", "scout", Some(&import));
     assert_eq!(first["imported"], 1);
@@ -796,4 +797,40 @@ fn importing_a_file_with_no_id_never_replaces_a_hand_written_file_of_that_name()
     let second = botmemd.ok("POST", "/v1/import", "scout", Some(&import));
     assert_eq!(second["imported"], 1);
     assert_eq!(memories(&botmemd, "/v1/memories").len(), 2, "idempotent");
+}
+
+#[test]
+fn import_refuses_a_file_whose_name_another_file_holds() {
+    let botmemd = Botmemd::start();
+    let dir = botmemd.mind("scout");
+    fs::create_dir_all(&dir).unwrap();
+    let broken = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
+    fs::write(dir.join(format!("{broken}.md")), "not a memory").unwrap();
+    let other = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e90";
+    let held = "+++\nid = \"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e91\"\nkind = \"fact\"\n+++\nKept.\n";
+    fs::write(dir.join(format!("{other}.md")), held).unwrap();
+
+    let file = |id: &str| json!({"path": format!("{id}.md"), "content": format!("+++\nid = \"{id}\"\nkind = \"fact\"\n+++\nNew.\n")});
+    let answer = botmemd.ok(
+        "POST",
+        "/v1/import",
+        "scout",
+        Some(&json!({"files": [file(broken), file(other)]})),
+    );
+    assert_eq!(answer["imported"], 0, "{answer}");
+    let refused: Vec<&str> = answer["refused"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(refused, [format!("{broken}.md"), format!("{other}.md")]);
+    assert_eq!(
+        fs::read_to_string(dir.join(format!("{broken}.md"))).unwrap(),
+        "not a memory"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join(format!("{other}.md"))).unwrap(),
+        held
+    );
 }

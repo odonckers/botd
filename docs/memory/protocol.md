@@ -179,7 +179,7 @@ A file whose `id` the mind already holds replaces that memory, so importing the 
 {"imported": 12, "refused": [{"path": "notes/draft.md", "message": "The front matter is not TOML."}]}
 ```
 
-Every file is checked before any is written. Two files with one id answer `409` and write nothing. A file that does not parse is listed in `refused`, and the others are imported.
+Every file is checked before any is written. Two files with one id answer `409` and write nothing. A file that does not parse, or that the server could write only over another file that does not hold that memory, is listed in `refused`, and the others are imported.
 
 ## The file format
 

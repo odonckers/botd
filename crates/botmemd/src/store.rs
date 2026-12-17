@@ -387,7 +387,8 @@ impl Store {
             .into_iter()
             .map(|m| (m.id, m.recorded_at))
             .collect();
-        let mut accepted: Vec<(Uuid, String)> = Vec::new();
+        let dir = self.mind_dir(mind);
+        let mut accepted: Vec<(Uuid, String, String)> = Vec::new();
         let mut refused = Vec::new();
         let now = times::now();
         for file in files {
@@ -405,37 +406,48 @@ impl Store {
                 f.memory(mind, path, now)?;
                 Ok(f)
             });
-            match parsed {
-                Err(e) => refused.push(refuse(&e.0)),
-                Ok(mut f) => {
-                    if let Ok(Some(id)) = f.id() {
-                        accepted.push((id, content.to_owned()));
-                    } else {
-                        let id = import_id(mind, path);
-                        f.set_str("id", &id.to_string());
-                        if f.front.get("recorded_at").is_none() {
-                            f.set_time("recorded_at", Some(*recorded.get(&id).unwrap_or(&now)));
-                        }
-                        accepted.push((id, f.render()));
-                    }
+            let mut f = match parsed {
+                Err(e) => {
+                    refused.push(refuse(&e.0));
+                    continue;
                 }
-            }
+                Ok(f) => f,
+            };
+            let (id, text) = if let Ok(Some(id)) = f.id() {
+                (id, content.to_owned())
+            } else {
+                let id = import_id(mind, path);
+                f.set_str("id", &id.to_string());
+                if f.front.get("recorded_at").is_none() {
+                    f.set_time("recorded_at", Some(*recorded.get(&id).unwrap_or(&now)));
+                }
+                (id, f.render())
+            };
+            // A new memory gets `<id>.md`, unless another file has that name.
+            let name = if let Some(name) = self.index.file_of(mind, id)? {
+                name
+            } else {
+                let name = format!("{id}.md");
+                if dir.join(&name).symlink_metadata().is_ok() {
+                    refused.push(refuse(&format!(
+                        "The mind already has a file named {name} that does not hold this memory."
+                    )));
+                    continue;
+                }
+                name
+            };
+            accepted.push((id, name, text));
         }
         let mut seen = HashSet::new();
-        if let Some((id, _)) = accepted.iter().find(|(id, _)| !seen.insert(*id)) {
+        if let Some((id, ..)) = accepted.iter().find(|(id, ..)| !seen.insert(*id)) {
             return Err(ApiError::new(
                 Code::Conflict,
                 format!("Two files have the id {id}; nothing was imported."),
             ));
         }
-        let dir = self.mind_dir(mind);
-        for (id, text) in &accepted {
-            let name = self
-                .index
-                .file_of(mind, *id)?
-                .unwrap_or_else(|| format!("{id}.md"));
-            if fs::read_to_string(dir.join(&name)).ok().as_deref() != Some(text.as_str()) {
-                write_atomic(&dir, &name, text)?;
+        for (_, name, text) in &accepted {
+            if fs::read_to_string(dir.join(name)).ok().as_deref() != Some(text.as_str()) {
+                write_atomic(&dir, name, text)?;
             }
         }
         self.index.sync(&self.minds, mind)?;
