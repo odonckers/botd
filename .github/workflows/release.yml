@@ -1,0 +1,163 @@
+# Releases botd when a version PR merges.
+#
+# A version PR is made with .github/scripts/version.sh and titled
+# "chore: version X.Y.Z". Merging it is the go-ahead to release. On that push
+# to main this workflow:
+#
+# 1. Tags vX.Y.Z, when the version in Cargo.toml has no tag yet.
+# 2. Builds bot, botd and botmemd for macOS and Linux, on Intel and Arm.
+# 3. Creates the GitHub release with the archives and notes from git-cliff.
+# 4. Waits for Owen to approve the `release` environment.
+# 5. Pushes Formula/botd.rb to the Homebrew tap, odonckers/homebrew-tap.
+#
+# The `release` environment, and the TAP_DEPLOY_KEY secret in it, come from
+# odonckers/infra. See "Releasing" in CONTRIBUTING.md.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tag:
+    name: Tag a merged version PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: tag
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          version="$(sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          tag="v$version"
+          subject="$(printf '%s\n' "$SUBJECT" | head -n 1)"
+          # A squash merge adds " (#N)" to the title.
+          case "$subject" in
+            "chore: version $version"|"chore: version $version "*) ;;
+            *) echo "Not a version PR."; exit 0 ;;
+          esac
+          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            echo "$tag is already tagged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "$version"
+          git push origin "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    name: Binaries (${{ matrix.target }})
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { target: darwin-arm64, runner: macos-latest }
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: linux-x64, runner: ubuntu-latest }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      # Installs the toolchain pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - run: cargo build --release --locked -p botd --bins
+      - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: |
+          cd target/release
+          strip bot botd botmemd
+          for bin in bot botd botmemd; do
+            ./"$bin" --version | grep -F "$VERSION"
+          done
+          tar -czf "$GITHUB_WORKSPACE/botd-$TARGET.tar.gz" bot botd botmemd
+          cd "$GITHUB_WORKSPACE"
+          shasum -a 256 "botd-$TARGET.tar.gz" > "botd-$TARGET.tar.gz.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: botd-${{ matrix.target }}
+          path: botd-${{ matrix.target }}.tar.gz*
+
+  release:
+    name: GitHub release
+    needs: [tag, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+      - name: Notes
+        uses: orhun/git-cliff-action@v4
+        with:
+          args: --latest --strip header
+        env:
+          OUTPUT: notes.md
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.tag.outputs.tag }}
+          body_path: notes.md
+          files: release/*
+
+  homebrew:
+    name: Update the Homebrew tap
+    needs: [tag, release]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+          path: botd
+      - uses: actions/checkout@v7
+        with:
+          repository: odonckers/homebrew-tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+          path: tap
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+      - name: Push the formula
+        working-directory: tap
+        env:
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: |
+          ../botd/.github/scripts/formula.sh "$VERSION" ../release
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/botd.rb
+          git commit -m "botd $VERSION"
+          git push origin HEAD

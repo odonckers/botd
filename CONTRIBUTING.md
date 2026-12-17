@@ -64,3 +64,14 @@ npm run check
 `ael check` needs [AEL](https://ael.sh) 0.3.0, the version CI pins. Install it with `brew install 0xff-ai/tap/ael` or from the [release](https://github.com/0xff-ai/ael/releases/tag/v0.3.0).
 
 The architecture spec in `.ael/` is read-only for ordinary changes. `ael check` fails when code crosses a boundary the spec forbids. `.ael/ael.pins` pins the signatures and bound tests the spec names, so `ael check` also fails when one of them changes. A change to the spec or its pins, including a run of `ael pin`, needs the maintainer's approval.
+
+## Releasing
+
+Releases need the maintainer's go-ahead. Each one is a version PR, and merging it releases.
+
+1. Run `.github/scripts/version.sh`, with the version as its argument for the first release. It needs [git-cliff](https://git-cliff.org). It sets the version in `Cargo.toml` and `Cargo.lock` and writes `CHANGELOG.md` from the commits. Without an argument, git-cliff picks the next version: before 1.0, a breaking change bumps the minor version and anything else the patch.
+2. Commit the result as `chore: version X.Y.Z` and open a pull request with that title.
+3. Merge it. `.github/workflows/release.yml` tags `vX.Y.Z`, builds `bot`, `botd` and `botmemd` for macOS and Linux on Intel and Arm, and creates the GitHub release.
+4. Approve the `release` environment in the run. The last job then pushes `Formula/botd.rb` to [odonckers/homebrew-tap](https://github.com/odonckers/homebrew-tap), and `brew install odonckers/tap/botd` installs the new version.
+
+The `release` environment and its `TAP_DEPLOY_KEY` secret come from [odonckers/infra](https://github.com/odonckers/infra). `CHANGELOG.md` is never edited by hand.
