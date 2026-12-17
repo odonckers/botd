@@ -16,7 +16,7 @@ mod times;
 use std::fmt;
 use std::fs::{self, DirBuilder};
 use std::future::Future;
-use std::io::{self, Read as _, Write as _};
+use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -117,8 +117,9 @@ pub struct Daemon {
 
 impl Daemon {
     /// Opens the index and binds the socket, readable and writable by its
-    /// owner only. A socket no one answers on is a dead botmemd's and is
-    /// replaced; one that answers is refused.
+    /// owner only. A socket that takes no connection is a dead botmemd's
+    /// and is replaced; one that takes a connection means botmemd is
+    /// running, as `botd status` reads it, and is refused.
     /// Call it inside a Tokio runtime.
     pub fn start(layout: &Layout, settings: Settings) -> Result<Self, StartError> {
         let socket = layout.socket.clone();
@@ -180,20 +181,4 @@ impl Daemon {
 pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-}
-
-/// Whether a memory server answers `GET /v1/capabilities` on `socket`.
-pub fn answers(socket: &Path) -> bool {
-    let probe = || -> io::Result<bool> {
-        let mut stream = std::os::unix::net::UnixStream::connect(socket)?;
-        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-        stream.write_all(
-            b"GET /v1/capabilities HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n",
-        )?;
-        let mut head = [0; 12];
-        stream.read_exact(&mut head)?;
-        Ok(&head == b"HTTP/1.1 200")
-    };
-    probe().unwrap_or(false)
 }

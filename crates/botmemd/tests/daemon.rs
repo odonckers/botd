@@ -157,7 +157,7 @@ fn the_socket_is_the_owners_alone_and_a_second_botmemd_is_refused() {
     let _guard = botmemd.runtime.enter();
     let second = Daemon::start(&botmemd.layout, botmemd.settings.clone());
     assert!(matches!(second, Err(StartError::AlreadyRunning { .. })));
-    assert!(botmemd::answers(socket));
+    assert!(UnixStream::connect(socket).is_ok());
 }
 
 #[test]

@@ -24,7 +24,7 @@ pub fn status(flags: &[String]) -> ExitCode {
         &mut out,
         Unit::Botd,
         home.as_deref(),
-        UnixStream::connect(&botd_socket).is_ok(),
+        running(&botd_socket),
         &botd_socket,
         paths.dir(Dir::Data),
     );
@@ -32,7 +32,7 @@ pub fn status(flags: &[String]) -> ExitCode {
         &mut out,
         Unit::Botmemd,
         home.as_deref(),
-        botmemd::answers(&memory_socket),
+        running(&memory_socket),
         &memory_socket,
         &paths.path(Location::MemoryMinds),
     );
@@ -46,6 +46,12 @@ pub fn status(flags: &[String]) -> ExitCode {
     let _ = writeln!(out, "  used     {used}");
     print!("{out}");
     ExitCode::SUCCESS
+}
+
+/// Whether a daemon runs on `socket`: it takes a connection. botmemd
+/// refuses to start on a socket that does.
+fn running(socket: &Path) -> bool {
+    UnixStream::connect(socket).is_ok()
 }
 
 fn section(
