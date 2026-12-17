@@ -365,7 +365,7 @@ impl Store {
                 }
                 f.render()
             } else {
-                content.clone()
+                content
             };
             // A new memory gets `<id>.md`, unless another file has that name.
             let name = if let Some(held) = held {
