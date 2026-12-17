@@ -97,7 +97,7 @@ impl Item {
         } else {
             json!({"kind": "agent", "id": self.mind.as_str()})
         };
-        json!({
+        let mut item = json!({
             "id": self.id.to_string(),
             "ref": self.reference,
             "kind": self.kind.as_str(),
@@ -108,13 +108,16 @@ impl Item {
                 "source_trust": self.trust,
                 "recorded_at": times::format(self.recorded_at),
                 "written_by": self.written_by.as_str(),
-                "author": self.author,
                 "mind": mind,
             },
             "valid_to": self.valid_to.map(times::format),
             "overdue": self.overdue,
             "tokens": tokens,
-        })
+        });
+        if let Some(author) = &self.author {
+            item["source"]["author"] = json!(author);
+        }
+        item
     }
 }
 
