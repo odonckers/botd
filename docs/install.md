@@ -1,17 +1,31 @@
 ---
 title: Install
-description: Build botd from source and start your first session.
+description: Install botd with Homebrew or build it from source, and start your first session.
 ---
 
-botd has no release yet. Build it from source with Cargo.
+Install botd with Homebrew, or build it from source with Cargo.
 
-## Requirements
+## Install with Homebrew
+
+From the first release on, botd is in the `odonckers/tap` tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
+
+```sh
+brew install odonckers/tap/botd
+```
+
+The formula installs `botd`, `bot` and `botmemd`. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service install` again after an upgrade, so the services start the new version.
+
+Until the first release, build botd from source.
+
+## Build from source
+
+### Requirements
 
 - macOS or Linux.
 - [rustup](https://rustup.rs), with Rust 1.99.1.
 - [Claude Code](https://code.claude.com), installed and signed in.
 
-## Install from Git
+### Install from Git
 
 ```sh
 cargo +1.99.1 install --locked --git https://github.com/odonckers/botd botd
@@ -21,7 +35,7 @@ The `botd` package installs three commands: `botd`, the daemon, `bot`, the clien
 
 When another installed package already has a `bot` command, `cargo install` stops and names it. Remove that package with `cargo uninstall`, or add `--force` to replace its command.
 
-## Install from a clone
+### Install from a clone
 
 The toolchain is pinned in `rust-toolchain.toml` and installs on first use.
 

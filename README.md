@@ -23,6 +23,16 @@ botd is a backing daemon for bots that anyone, a person or an agent, can attach 
 - **Nothing phones home.** No telemetry.
 - **Standard locations.** Config, data and state live in XDG directories under `botd`.
 
+## Install
+
+From the first release on, install botd with [Homebrew](https://brew.sh), on macOS or Linux:
+
+```sh
+brew install odonckers/tap/botd
+```
+
+Until then, build it from source.
+
 ## Build
 
 Install [rustup](https://rustup.rs). The toolchain is pinned in `rust-toolchain.toml` and installs on first use.
