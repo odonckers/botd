@@ -9,9 +9,9 @@ publish.workspace = true
 default-run = "bot"
 
 [dependencies]
-# setsid for a server started in the background, and opening and checking
-# credential files, without `unsafe`.
-rustix = { version = "1.1.6", features = ["fs", "process"] }
+# setsid for a server started in the background, opening and checking
+# credential files, and reading a token with echo off, without `unsafe`.
+rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
 botd-server.workspace = true
 botd-engine.workspace = true
 botd-provider-claude.workspace = true
@@ -20,6 +20,7 @@ botd-store.workspace = true
 botd-tui.workspace = true
 botd-client.workspace = true
 botd-config.workspace = true
+botmemd.workspace = true
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "signal", "time"] }
 # v7 ids for the projects, threads, turns and items a command creates.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }

@@ -14,6 +14,7 @@ mod capability;
 mod event;
 mod id;
 mod ignored;
+mod memory;
 mod project;
 mod read_model;
 mod rejection;
@@ -25,11 +26,16 @@ pub use capability::{
 };
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use id::{
-    CommandId, ContentHash, ItemId, LogId, ModelId, NativeThreadRef, ParseContentHashError,
-    ParseStreamIdError, ProjectId, ProviderInstanceId, RequestId, Sequence, StreamId,
-    StreamVersion, ThreadId, Timestamp, TurnId,
+    CommandId, ContentHash, ItemId, LogId, MemoryId, ModelId, NativeThreadRef,
+    ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId, RequestId, Sequence,
+    StreamId, StreamVersion, ThreadId, Timestamp, TurnId,
 };
 pub use ignored::Ignored;
+pub use memory::{
+    BotName, Memory, MemoryAnswer, MemoryCall, MemoryChange, MemoryExport, MemoryFile,
+    MemoryImport, MemoryPage, MemoryQuery, MemoryRefusal, MemoryServerInfo, MemoryServerName, Mind,
+    RefusedFile,
+};
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;

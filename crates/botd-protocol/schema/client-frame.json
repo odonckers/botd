@@ -77,6 +77,14 @@
         "media_type"
       ]
     },
+    "BotName": {
+      "description": "A bot's name as the memory server knows the bot's agent: 1 to 64\nlowercase ASCII letters, digits and `-`, and never `person`, which names\nthe person's mind.",
+      "type": "string",
+      "not": {
+        "const": "person"
+      },
+      "pattern": "^[a-z0-9-]{1,64}$"
+    },
     "CallId": {
       "description": "The id a request and its response or error share. The client picks it\nand must not reuse one on a connection while its request is open.",
       "type": "integer",
@@ -135,6 +143,272 @@
       "description": "One transcript item: a message, reasoning, a tool call, a file change or a plan.",
       "type": "string",
       "format": "uuid"
+    },
+    "MemoryCall": {
+      "description": "One curation call and its arguments. Its `call` names it.",
+      "oneOf": [
+        {
+          "description": "What the memory server offers. Every server answers it.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "capabilities"
+            }
+          },
+          "required": [
+            "call"
+          ]
+        },
+        {
+          "description": "A page of memories, newest first, or best match first with `text`.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "list"
+            }
+          },
+          "$ref": "#/$defs/MemoryQuery",
+          "required": [
+            "call"
+          ]
+        },
+        {
+          "description": "One memory.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "read"
+            },
+            "id": {
+              "$ref": "#/$defs/MemoryId"
+            }
+          },
+          "required": [
+            "call",
+            "id"
+          ]
+        },
+        {
+          "description": "Changes the fields `change` holds.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "edit"
+            },
+            "change": {
+              "$ref": "#/$defs/MemoryChange"
+            },
+            "id": {
+              "$ref": "#/$defs/MemoryId"
+            }
+          },
+          "required": [
+            "call",
+            "id",
+            "change"
+          ]
+        },
+        {
+          "description": "Makes a memory stand in every priming of the bot.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "pin"
+            },
+            "id": {
+              "$ref": "#/$defs/MemoryId"
+            }
+          },
+          "required": [
+            "call",
+            "id"
+          ]
+        },
+        {
+          "description": "Lets a pinned memory go.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "unpin"
+            },
+            "id": {
+              "$ref": "#/$defs/MemoryId"
+            }
+          },
+          "required": [
+            "call",
+            "id"
+          ]
+        },
+        {
+          "description": "Takes a memory out of every layer and every list.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "forget"
+            },
+            "id": {
+              "$ref": "#/$defs/MemoryId"
+            }
+          },
+          "required": [
+            "call",
+            "id"
+          ]
+        },
+        {
+          "description": "The mind as Markdown files.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "export"
+            }
+          },
+          "required": [
+            "call"
+          ]
+        },
+        {
+          "description": "Adds Markdown files to the mind. A file whose id the mind holds\nreplaces that memory.",
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "string",
+              "const": "import"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/MemoryFile"
+              }
+            }
+          },
+          "required": [
+            "call",
+            "files"
+          ]
+        }
+      ]
+    },
+    "MemoryChange": {
+      "description": "The fields an edit changes. A field left out stays as it is.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject_ids": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "valid_to": {
+          "description": "When it stops holding, as an ISO 8601 time. `null` clears it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "MemoryFile": {
+      "description": "One memory as a Markdown file with TOML front matter, at a relative\npath that uses `/`.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "MemoryId": {
+      "description": "One memory in a memory server's mind, as the memory server named it.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "MemoryQuery": {
+      "description": "Which memories a list holds.",
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "description": "The `next` of the page before.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kinds": {
+          "description": "Only these kinds. Empty for every kind.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limit": {
+          "description": "At most this many, 1 to 500. The server's default is 50.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "pinned": {
+          "description": "Only pinned memories.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Only memories whose text matches these words, best match first.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Mind": {
+      "description": "Which mind a curation call acts on.",
+      "oneOf": [
+        {
+          "description": "The named bot's own mind.",
+          "type": "string",
+          "const": "bot"
+        },
+        {
+          "description": "The person's mind, which every bot reads.",
+          "type": "string",
+          "const": "person"
+        }
+      ]
     },
     "ModelId": {
       "description": "A model name as the provider reports it.",
@@ -438,6 +712,31 @@
             "method",
             "thread",
             "item"
+          ]
+        },
+        {
+          "description": "Passes a curation call to the memory server as the bot's agent. An\nobserver may send only the calls that read; an agent none.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotName"
+            },
+            "call": {
+              "$ref": "#/$defs/MemoryCall"
+            },
+            "method": {
+              "type": "string",
+              "const": "curate_memory"
+            },
+            "mind": {
+              "$ref": "#/$defs/Mind",
+              "default": "bot"
+            }
+          },
+          "required": [
+            "method",
+            "bot",
+            "call"
           ]
         }
       ]

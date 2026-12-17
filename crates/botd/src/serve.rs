@@ -1,5 +1,4 @@
-//! `botd`, `botd service install`, and the one place provider
-//! adapters are named.
+//! `botd` and the one place provider adapters are named.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -13,7 +12,6 @@ use botd_config::value::{CredentialPath, Driver};
 use botd_config::{Config, Effective, ProviderInstance, XdgPaths};
 use botd_engine::{ProcessLedger, ProviderDriver};
 use botd_server::{ServeError, Server};
-use clap::Subcommand;
 
 use crate::exit;
 
@@ -248,7 +246,8 @@ pub fn serve(flags: &[String]) -> ExitCode {
     })
 }
 
-async fn shutdown() {
+/// Completes on SIGINT or SIGTERM.
+pub async fn shutdown() {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut term), Ok(mut int)) = (
         signal(SignalKind::terminate()),
@@ -273,120 +272,4 @@ pub fn load(program: &str, flags: &[String]) -> Result<(XdgPaths, Effective), Ex
         ExitCode::from(exit::INVALID_CONFIG)
     })?;
     Ok((paths, effective))
-}
-
-#[derive(Subcommand)]
-pub enum Service {
-    /// Register `botd` as a user service: a systemd user unit on
-    /// Linux, a launchd agent on macOS. Prints how to start it.
-    Install,
-}
-
-pub fn service(command: &Service) -> ExitCode {
-    let Service::Install = command;
-    let Ok(exe) = std::env::current_exe() else {
-        eprintln!("botd: cannot find this executable's path");
-        return ExitCode::from(exit::FAILURE);
-    };
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        eprintln!("botd: HOME is not set");
-        return ExitCode::from(exit::FAILURE);
-    };
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
-    let (path, text, start) = if cfg!(target_os = "macos") {
-        launchd(&home, &exe, &shell)
-    } else {
-        systemd(&home, &exe, &shell)
-    };
-    if let Err(e) = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, text))
-    {
-        eprintln!("botd: writing {}: {e}", path.display());
-        return ExitCode::from(exit::FAILURE);
-    }
-    println!("wrote {}", path.display());
-    println!("start it with:\n  {start}");
-    if !cfg!(target_os = "macos") && !lingers() {
-        println!(
-            "systemd stops user services when you log out; to keep bots running, run:\n  \
-             loginctl enable-linger \"$USER\""
-        );
-    }
-    ExitCode::SUCCESS
-}
-
-/// The server runs through the user's login shell, so it has the PATH and
-/// variables of a login, not of whatever ran the service manager.
-fn login_command(exe: &Path) -> String {
-    format!(r#"exec "{}""#, exe.display())
-}
-
-fn systemd(home: &Path, exe: &Path, shell: &str) -> (PathBuf, String, String) {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home.join(".config"));
-    let path = config.join("systemd/user/botd.service");
-    let text = format!(
-        "[Unit]\n\
-         Description=botd server\n\
-         \n\
-         [Service]\n\
-         ExecStart={shell} -l -c '{}'\n\
-         Restart=on-failure\n\
-         RestartSec=2\n\
-         # 4: another server already runs, as one started by hand. Not a\n\
-         # failure to restart from.\n\
-         SuccessExitStatus=4\n\
-         \n\
-         [Install]\n\
-         WantedBy=default.target\n",
-        login_command(exe)
-    );
-    let start =
-        "systemctl --user daemon-reload && systemctl --user enable --now botd.service".to_owned();
-    (path, text, start)
-}
-
-/// Whether systemd keeps this user's services running after logout.
-fn lingers() -> bool {
-    std::env::var_os("USER")
-        .is_some_and(|user| Path::new("/var/lib/systemd/linger").join(user).exists())
-}
-
-fn launchd(home: &Path, exe: &Path, shell: &str) -> (PathBuf, String, String) {
-    let path = home.join("Library/LaunchAgents/dev.usetty3.botd.plist");
-    let escape = |s: &str| {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
-    let text = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>dev.usetty3.botd</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>{}</string>
-        <string>-l</string>
-        <string>-c</string>
-        <string>{}</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-</dict>
-</plist>
-"#,
-        escape(shell),
-        escape(&login_command(exe)),
-    );
-    let start = format!("launchctl bootstrap gui/$(id -u) {}", path.display());
-    (path, text, start)
 }

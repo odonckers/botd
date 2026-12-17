@@ -1,0 +1,284 @@
+//! `bot memory` as a process, through a botd server in this process, to a
+//! fake memory server on the memory socket `memory.server` names by
+//! default.
+
+use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use botd_config::{Location, Sources, XdgPaths};
+use botd_engine::fake_memory::{ALL_CALLS, FakeMemoryServer};
+use botd_server::Server;
+use tokio::sync::oneshot;
+
+struct Home {
+    dir: tempfile::TempDir,
+}
+
+impl Home {
+    fn new() -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn vars(&self) -> Vec<(&'static str, PathBuf)> {
+        let home = self.path();
+        vec![
+            ("HOME", home.to_owned()),
+            ("XDG_CONFIG_HOME", home.join("config")),
+            ("XDG_DATA_HOME", home.join("data")),
+            ("XDG_STATE_HOME", home.join("state")),
+            ("XDG_CACHE_HOME", home.join("cache")),
+            ("XDG_RUNTIME_DIR", home.join("run")),
+        ]
+    }
+
+    fn paths(&self) -> XdgPaths {
+        let vars = self.vars();
+        XdgPaths::resolve(self.path(), |name| {
+            vars.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.clone().into_os_string())
+        })
+        .unwrap()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bot"));
+        command
+            .arg("memory")
+            .args(args)
+            .env_clear()
+            .envs(self.vars())
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .current_dir(self.path());
+        command
+    }
+
+    /// `bot memory` with `args`, on a blocking thread so the server in
+    /// this process keeps serving.
+    async fn bot(&self, args: &[&str]) -> Output {
+        let mut command = self.command(args);
+        tokio::task::spawn_blocking(move || command.output().unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// A fake memory server on the default memory socket.
+    fn memory(&self, calls: &[&str]) -> FakeMemoryServer {
+        let socket = self.paths().path(Location::MemorySocket);
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        FakeMemoryServer::start(&socket, calls)
+    }
+}
+
+async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    let paths = home.paths();
+    let config = botd_config::load(&Sources {
+        paths: &paths,
+        project_root: None,
+        env: &[],
+        flags: &[],
+        key_names: None,
+    })
+    .unwrap()
+    .config;
+    let server = Server::start(&paths, &config, |_| Vec::new())
+        .await
+        .unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(server.run(async {
+        let _ = stopped.await;
+    }));
+    (stop, task)
+}
+
+fn out(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn err(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bots_memory_is_listed_shown_pinned_edited_forgotten_and_moved() {
+    let home = Home::new();
+    let (stop, task) = serve(&home).await;
+    let fake = home.memory(ALL_CALLS);
+    let seed = fake.insert(
+        "scout",
+        "fact",
+        "Owen keeps the seed list in the shared drive.",
+    );
+    let older = fake.insert("scout", "episode", "Sent Alice the list.");
+    fake.insert("person", "fact", "I prefer short replies.");
+
+    let list = home.bot(&["list", "scout"]).await;
+    assert!(list.status.success(), "{}", err(&list));
+    let listed = out(&list);
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", out(&list));
+    assert!(
+        lines[0].starts_with(&older.id.to_string()),
+        "newest first: {lines:?}"
+    );
+    assert!(lines[1].contains("Owen keeps the seed list"), "{lines:?}");
+
+    let person = home.bot(&["list", "--person", "scout"]).await;
+    assert!(person.status.success(), "{}", err(&person));
+    assert!(out(&person).contains("I prefer short replies."));
+    assert_eq!(out(&person).lines().count(), 1);
+
+    let search = home.bot(&["search", "scout", "seed", "drive"]).await;
+    assert_eq!(out(&search).lines().count(), 1, "{}", out(&search));
+
+    // The fake's ids share their first 27 characters.
+    let full = seed.id.to_string();
+    let prefix = &full[..28];
+    let show = home.bot(&["show", "scout", prefix]).await;
+    assert!(show.status.success(), "{}", err(&show));
+    assert!(out(&show).contains(&format!("id:       {full}")));
+    assert!(out(&show).contains("\nOwen keeps the seed list in the shared drive.\n"));
+    let ambiguous = home.bot(&["show", "scout", "0193"]).await;
+    assert!(!ambiguous.status.success());
+    assert!(
+        err(&ambiguous).contains("more than one"),
+        "{}",
+        err(&ambiguous)
+    );
+
+    let pin = home.bot(&["pin", "scout", prefix]).await;
+    assert!(pin.status.success(), "{}", err(&pin));
+    assert!(fake.memories("scout")[0].pinned);
+    let pinned = home.bot(&["list", "scout", "--pinned"]).await;
+    assert_eq!(out(&pinned).lines().count(), 1);
+    assert!(out(&pinned).contains("pinned"));
+    let unpin = home.bot(&["unpin", "scout", &full]).await;
+    assert!(unpin.status.success(), "{}", err(&unpin));
+    assert!(!fake.memories("scout")[0].pinned);
+
+    // An editor that rewrites the text as `sed` would.
+    let editor = home.path().join("editor.sh");
+    std::fs::write(&editor, "#!/bin/sh\nsed -i 's/shared drive/wiki/' \"$1\"\n").unwrap();
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut edit = home.command(&["edit", "scout", prefix]);
+    edit.env("EDITOR", &editor);
+    let edit = tokio::task::spawn_blocking(move || edit.output().unwrap())
+        .await
+        .unwrap();
+    assert!(edit.status.success(), "{}", err(&edit));
+    assert_eq!(
+        fake.memories("scout")[0].content,
+        "Owen keeps the seed list in the wiki."
+    );
+
+    let folder = home.path().join("export");
+    let export = home
+        .bot(&["export", "scout", folder.to_str().unwrap()])
+        .await;
+    assert!(export.status.success(), "{}", err(&export));
+    assert!(folder.join(format!("{full}.md")).is_file());
+
+    let forget = home.bot(&["forget", "scout", &full]).await;
+    assert!(forget.status.success(), "{}", err(&forget));
+    assert_eq!(fake.memories("scout"), [fake.memories("scout")[0].clone()]);
+    assert_eq!(fake.memories("scout")[0].id, older.id);
+    let gone = home.bot(&["show", "scout", &full]).await;
+    assert!(!gone.status.success());
+    assert!(
+        err(&gone).contains("No memory has that id in this mind."),
+        "{}",
+        err(&gone)
+    );
+
+    // Importing the export brings the forgotten memory back.
+    let import = home
+        .bot(&["import", "scout", folder.to_str().unwrap()])
+        .await;
+    assert!(import.status.success(), "{}", err(&import));
+    assert!(
+        err(&import).contains("imported 2 memories"),
+        "{}",
+        err(&import)
+    );
+    assert!(fake.memories("scout").iter().any(|m| m.id == seed.id));
+
+    assert!(fake.agents().iter().all(|a| a.is_empty() || a == "scout"));
+    let _ = stop.send(());
+    task.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_the_memory_server_lacks_or_a_missing_server_is_reported() {
+    let home = Home::new();
+    let (stop, task) = serve(&home).await;
+
+    let none = home.bot(&["list", "scout"]).await;
+    assert_eq!(none.status.code(), Some(1));
+    assert!(
+        err(&none).contains("memory is unavailable"),
+        "{}",
+        err(&none)
+    );
+
+    let fake = home.memory(&["list", "read"]);
+    let seed = fake.insert("scout", "fact", "Keep me.");
+    let id = seed.id.to_string();
+    let forget = home.bot(&["forget", "scout", &id]).await;
+    assert_eq!(forget.status.code(), Some(1));
+    assert!(
+        err(&forget).contains("does not offer `forget`"),
+        "{}",
+        err(&forget)
+    );
+    assert_eq!(fake.memories("scout"), [seed]);
+
+    let bad = home.bot(&["list", "person"]).await;
+    assert_eq!(bad.status.code(), Some(2), "a usage error: {}", err(&bad));
+    let _ = stop.send(());
+    task.await.unwrap();
+}
+
+#[test]
+fn login_stores_the_token_for_the_bot_in_an_owner_only_file() {
+    let home = Home::new();
+    let tokens = home.paths().path(Location::MemoryTokens);
+    let login = |bot: &str, token: &str| {
+        let mut child = home
+            .command(&["login", bot])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(token.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let first = login("scout", "s3cret\n");
+    assert!(first.status.success(), "{}", err(&first));
+    assert!(!out(&first).contains("s3cret") && !err(&first).contains("s3cret"));
+    let second = login("helper", "other");
+    assert!(second.status.success(), "{}", err(&second));
+    let text = std::fs::read_to_string(&tokens).unwrap();
+    assert!(text.contains("scout = \"s3cret\""), "{text}");
+    assert!(text.contains("helper = \"other\""), "{text}");
+    let mode = std::fs::metadata(&tokens).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let open = login("scout", "again");
+    assert!(!open.status.success());
+    assert!(err(&open).contains("chmod 600"), "{}", err(&open));
+}

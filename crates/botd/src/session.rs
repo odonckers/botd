@@ -49,14 +49,17 @@ pub struct Decide {
 }
 
 /// A failure, already reported, as the exit code to return.
-struct Failed(ExitCode);
+pub(crate) struct Failed(pub(crate) ExitCode);
 
-fn fail(message: impl std::fmt::Display) -> Failed {
+pub(crate) fn fail(message: impl std::fmt::Display) -> Failed {
     eprintln!("bot: {message}");
     Failed(ExitCode::from(exit::FAILURE))
 }
 
-fn run(flags: &[String], body: impl AsyncFnOnce(Client) -> Result<(), Failed>) -> ExitCode {
+pub(crate) fn run(
+    flags: &[String],
+    body: impl AsyncFnOnce(Client) -> Result<(), Failed>,
+) -> ExitCode {
     let (paths, config) = match crate::serve::load("bot", flags) {
         Ok((paths, effective)) => (paths, effective.config),
         Err(code) => return code,

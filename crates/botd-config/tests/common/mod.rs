@@ -37,6 +37,10 @@ fn string_sample(rule: StrRule, default: Option<&str>) -> String {
             .iter()
             .find(|v| Some(format!("\"{v}\"").as_str()) != default)
             .unwrap(),
+        // Two hours, or the shortest the key takes when that is longer.
+        StrRule::Duration { min, .. } if min > 2 * 3600 => {
+            return format!("\"{}d\"", min.div_ceil(24 * 3600));
+        }
         StrRule::Duration { .. } => "2h",
         StrRule::DurationOrEmpty { .. } => "3d",
         StrRule::HostPort => "127.0.0.1:9000",
@@ -45,6 +49,7 @@ fn string_sample(rule: StrRule, default: Option<&str>) -> String {
         StrRule::CredentialPath => "/run/secrets/sample",
         StrRule::PathOrEmpty => "~/sample",
         StrRule::NameOrEmpty => "chief",
+        StrRule::MemoryServer => "http://127.0.0.1:4673",
     };
     format!("\"{text}\"")
 }

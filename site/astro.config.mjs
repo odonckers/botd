@@ -42,6 +42,10 @@ export default defineConfig({
           label: 'Wire protocol',
           items: [{ label: 'Overview', slug: 'protocol' }, 'protocol/framing', 'protocol/frames'],
         },
+        {
+          label: 'Memory',
+          items: [{ label: 'Overview', slug: 'memory' }, 'memory/protocol', 'memory/botmemd'],
+        },
         'brand',
       ],
     }),

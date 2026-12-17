@@ -27,6 +27,7 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `thread_command` | `thread`, `command_id`, `command` | Sends a command to a thread. |
 | `project_command` | `project`, `command_id`, `command` | Sends a command to a project. |
 | `item_output` | `thread`, `item` | Fetches the output of a command or tool item, which a thread snapshot leaves out. |
+| `curate_memory` | `bot`, `mind`, `call` | Passes a curation call to the memory server as the bot's agent. See [Curating memory](#curating-memory). |
 
 A command id the server has already seen returns the first outcome and changes nothing. A client whose command has an unknown outcome sends it again under the same id.
 
@@ -34,6 +35,29 @@ A subscription's `target` is one of:
 
 - `{"kind":"shell"}`: the summary of everything, meaning projects, thread summaries and the decision queue. It carries summary changes only, never transcripts.
 - `{"kind":"thread","thread":"…"}`: one thread's latest turns with their items and requests, then every event of the thread.
+
+### Curating memory
+
+```json
+{"type":"request","id":8,"body":{"method":"curate_memory","bot":"scout","mind":"bot","call":{"call":"pin","id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"}}}
+```
+
+The server passes the call to the [memory server](../memory/protocol.md) it is configured with, as the agent named `bot`, and answers with what the memory server said. `bot` is 1 to 64 lowercase letters, digits and `-`, and never `person`. `mind` is `bot` for the bot's own mind or `person` for the person's, and defaults to `bot`.
+
+`call.call` names the call. Its other fields are the call's arguments:
+
+| `call` | Fields | Reads only | Answer |
+| --- | --- | --- | --- |
+| `capabilities` | | yes | `capabilities` |
+| `list` | `kinds` (optional), `pinned` (optional), `text` (optional), `limit` (optional, 1 to 500), `cursor` (optional) | yes | `page` |
+| `read` | `id` | yes | `memory` |
+| `export` | | yes | `exported` |
+| `edit` | `id`, `change`: any of `content`, `kind`, `subject_ids`, `valid_to` (`null` clears it) | no | `memory` |
+| `pin`, `unpin` | `id` | no | `memory` |
+| `forget` | `id` | no | `forgotten` |
+| `import` | `files`, each a `path` and its `content` | no | `imported` |
+
+An observer may send the calls that read only. Only an operator may send the others. An agent may send none. A call that is not in the memory server's capabilities fails with `unsupported`, and nothing reaches the memory server. A memory server that is not configured, cannot be reached, or does not answer in time fails the request with `memory_unavailable`.
 
 ### credit
 
@@ -68,6 +92,19 @@ The server's answer to the client's hello. See [Framing](./framing.md#hello).
 | `server` | `describe_server` | The server, its provider instances and the defaults a new thread takes. |
 | `outcome` | `thread_command`, `project_command` | `result` is `accepted`, with `events`, the number of events recorded, and `through`, the highest committed sequence after them (absent for an empty log). Or `result` is `rejected`, with the `rejection`. The server keeps a rejection, so a retry under the same id gets it again. |
 | `item_output` | `item_output` | `result`, the item's output. Absent when the thread or item is unknown, or the item has no result yet. |
+| `memory` | `curate_memory` | `answer`, what the memory server answered. See below. |
+
+A `memory` response's `answer.answer` names the answer:
+
+| `answer` | Fields |
+| --- | --- |
+| `capabilities` | `protocol`, `priming`, `server` (`name` and `version`) and `calls`, as the memory server's `GET /v1/capabilities` answers. |
+| `page` | `memories`, newest first or best match first, and `next`, the cursor of the next page, absent on the last. |
+| `memory` | `memory`, the memory object of the memory protocol. |
+| `forgotten` | Nothing. |
+| `exported` | `files`, each a `path` and its `content`. |
+| `imported` | `imported`, how many files were imported, and `refused`, each a `path` and its `message`. |
+| `refused` | `code`, one of `bad_request`, `unauthorized`, `forbidden`, `not_found` and `conflict`, and `message`, the memory server's sentence for a person, to show as it is. |
 
 ### error
 
@@ -93,6 +130,8 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 | `internal` | The server failed in a way the client cannot fix. |
 | `unknown_method` | The request's method is one this server does not know. The connection stays open. |
 | `too_large` | The answer or snapshot does not fit in one frame. |
+| `unsupported` | The memory server does not offer the call, by its capabilities. |
+| `memory_unavailable` | No memory server is configured, or it cannot be reached or did not answer in time. |
 
 ### snapshot
 

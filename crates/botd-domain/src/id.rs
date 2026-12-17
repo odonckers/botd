@@ -77,6 +77,10 @@ uuid_id!(
     /// The caller-chosen id that makes a command idempotent.
     CommandId
 );
+uuid_id!(
+    /// One memory in a memory server's mind, as the memory server named it.
+    MemoryId
+);
 
 /// The single-writer event stream an event belongs to.
 ///

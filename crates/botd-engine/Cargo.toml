@@ -9,7 +9,7 @@ publish.workspace = true
 [features]
 # Re-exports the scripted fake provider for the server's and the binary's
 # tests. Nothing in a release build turns it on.
-fake = ["botd-provider/fake"]
+fake = ["botd-provider/fake", "botd-memory/fake"]
 
 [dependencies]
 # Effect payloads are JSON in the store's pending-effect rows.
@@ -24,6 +24,7 @@ tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 botd-config.workspace = true
 botd-domain.workspace = true
+botd-memory.workspace = true
 botd-provider.workspace = true
 botd-store.workspace = true
 botd-vcs.workspace = true
@@ -32,6 +33,7 @@ botd-vcs.workspace = true
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v5", "v7"] }
 
 [dev-dependencies]
+botd-memory = { workspace = true, features = ["fake"] }
 # A second connection adds a trigger that fails every write to the log, the
 # way a storage fault fails the engine's commits.
 rusqlite = "0.40.2"
