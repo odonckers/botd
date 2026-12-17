@@ -1,6 +1,6 @@
 ---
 title: Set up botd
-description: Talk to chief, have your own agent run bot, or edit the TOML files.
+description: "Three ways to set botd up: talk to chief, its default bot; have your own coding agent run bot commands; or edit the TOML files by hand."
 ---
 
 > **Draft.** chief and bots arrive in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).

@@ -1,6 +1,6 @@
 ---
 title: Install
-description: Install botd with Homebrew or build it from source, and start your first session.
+description: Install botd with Homebrew or build it from source with Cargo, start the daemon, and open your first session from the bot TUI or the command line.
 ---
 
 Install botd with Homebrew, or build it from source with Cargo.

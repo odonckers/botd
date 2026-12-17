@@ -1,6 +1,6 @@
 ---
 title: Brand
-description: The botd mark, its type and its colors, and how to use them.
+description: The botd mark, a screen whose eyes are a block cursor and an underline cursor, with its type, its colors and the rules for using them.
 ---
 
 botd looks modern and plain: black, white and grays, the terminal's ANSI colors for meaning, and a bot that winks. Front ends built on the botd protocols are welcome to use the mark to show that they speak to botd.
@@ -25,7 +25,7 @@ The name is always lowercase: botd, bot, botmemd. In the lockup it is set in Jet
 
 ## Type
 
-The site uses the reader's own system fonts for text and code. Only the logo uses a set face, JetBrains Mono, released under the SIL Open Font License.
+The site uses Blume's default faces: Inter for text, and JetBrains Mono for code, the same face as the logo. Both are released under the SIL Open Font License, and the site serves them itself.
 
 ## Color
 

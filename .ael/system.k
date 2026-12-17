@@ -149,7 +149,7 @@ ael.Constraint("provider_cli_protocols") {
 
 ael.Invariant("no_unsolicited_egress") {
     title = "No unsolicited network egress"
-    statement = "botd opens no outbound network connection of its own. Network traffic comes only from provider and git child processes, listeners the user configured (the webhook listener among them), bridges the user configured, and the configured memory server (botmemd's local socket by default)."
+    statement = "botd opens no outbound network connection of its own. Network traffic comes only from provider and git child processes, listeners the user configured (the webhook listener among them), bridges the user configured, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
     rationale = "No telemetry, no update pings and no hosted relay. The user can verify this by reading the config."
     category = "security"
     scope = [ref.component("workspace")]
@@ -739,7 +739,7 @@ impl.Bind(ref.component("config")) {
     owns = [impl.glob("crates/botd-config/**")]
 }
 
-# The docs site builds docs/ into botd.sh with Astro Starlight.
+# The docs site builds docs/ into botd.sh with Blume, an Astro-based docs framework.
 impl.Bind(ref.component("docs_site")) {
     owns = [impl.glob("site/**")]
 }

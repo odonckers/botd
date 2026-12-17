@@ -1,7 +1,9 @@
 // Code themes in a terminal's colors: gray text, with the ANSI colors for
 // keywords, strings, numbers, functions and types. The values match the
-// site's --botd-ansi-* tokens: bright on dark pages, deep on light ones.
-const theme = (type, c) => ({
+// --botd-ansi-* tokens in theme.css: bright on dark pages, deep on light ones.
+type Colors = Record<"bg" | "fg" | "dim" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan", string>;
+
+const theme = (type: "dark" | "light", c: Colors) => ({
   name: `botd-${type}`,
   type,
   colors: {
