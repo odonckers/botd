@@ -182,7 +182,6 @@ dependencies = [
  "botd-provider",
  "botd-store",
  "botd-vcs",
- "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",

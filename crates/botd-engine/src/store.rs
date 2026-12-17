@@ -1,17 +1,16 @@
 //! The store on its own thread, the single writer of the database.
 //!
-//! SQLite blocks, so the store lives on one dedicated OS thread and the
+//! The client blocks, so the store lives on one dedicated OS thread and the
 //! async actors send it work. Commits that queue up while one is running
 //! are committed together with `commit_group`, one transaction and one
 //! flush for all of them. An actor waits for its commit before it decides
 //! again, so a group never holds two batches of one stream and a stream's
 //! batches commit in the order its actor decided them.
 
-use std::path::Path;
 use std::sync::mpsc as std_mpsc;
 
 use botd_domain::{ThreadEvent, ThreadStream};
-use botd_store::{Batch, CommitError, Committed, Durability, OpenError, Store, StoreError};
+use botd_store::{Batch, CommitError, Committed, Durability, OpenError, Store, StoreError, Target};
 use tokio::sync::oneshot;
 
 /// The most commits one transaction takes.
@@ -45,13 +44,13 @@ pub(crate) struct StoreHandle {
 pub(crate) struct Stopped;
 
 impl StoreHandle {
-    pub(crate) fn open(path: &Path, durability: Durability) -> Result<Self, OpenError> {
+    pub(crate) fn open(target: &Target, durability: Durability) -> Result<Self, OpenError> {
         let (jobs, inbox) = std_mpsc::channel();
         let (opened_tx, opened) = std_mpsc::channel();
-        let path = path.to_owned();
+        let target = target.clone();
         std::thread::Builder::new()
             .name("botd-store".to_owned())
-            .spawn(move || match Store::open(&path, durability) {
+            .spawn(move || match Store::open(&target, durability) {
                 Ok(store) => {
                     let _ = opened_tx.send(Ok(()));
                     serve(store, &inbox);

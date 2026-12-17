@@ -23,6 +23,7 @@ use support::{
 
 const SERVER_ENV: &str = "BOTD_TEST_ENGINE_SERVER";
 const PHASE_ENV: &str = "BOTD_TEST_CRASH_PHASE";
+const DATABASE_ENV: &str = "BOTD_TEST_ENGINE_DATABASE";
 
 /// The script of the server that starts after the crash.
 const AFTER: &str = "started\nsay again\ncomplete\n";
@@ -154,7 +155,8 @@ fn engine_server() {
         .build()
         .unwrap()
         .block_on(async {
-            let env = Env::new(root.as_ref());
+            let url = std::env::var(DATABASE_ENV).unwrap();
+            let env = Env::attach(root.as_ref(), &url);
             let (engine, _) = env.start_with(crash.script(), crash.checkpoints()).await;
             create_thread(&engine).await;
             crash.drive(&engine, &env).await;
@@ -185,6 +187,7 @@ async fn crash_at(crash: Crash, env: &Env) {
         ])
         .env(SERVER_ENV, &env.root)
         .env(PHASE_ENV, crash.name())
+        .env(DATABASE_ENV, env.database_url())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .process_group(0)

@@ -36,9 +36,9 @@ uuid = { version = "1.29.3", default-features = false, features = ["std", "v5", 
 
 [dev-dependencies]
 botd-memory = { workspace = true, features = ["fake"] }
-# A second connection adds a trigger that fails every write to the log, the
-# way a storage fault fails the engine's commits.
-rusqlite = "0.40.2"
+# A fresh database for each test, and a second connection that adds a trigger
+# failing every write to the log, the way a storage fault fails the commits.
+botd-store = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
 botd-provider = { workspace = true, features = ["fake"] }

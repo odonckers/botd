@@ -53,7 +53,9 @@ pub use botd_memory::{
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
 pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
-pub use botd_store::{Durability, Outcome};
+pub use botd_store::{
+    Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target, TargetError,
+};
 
 use crate::actor::Msg;
 use crate::store::StoreHandle;
@@ -68,7 +70,8 @@ const DELTA_BUFFER: usize = 1024;
 
 /// What the engine needs to start.
 pub struct EngineConfig {
-    pub database: PathBuf,
+    /// The PostgreSQL database that holds the log.
+    pub database: Target,
     pub durability: Durability,
     /// This server's process ledger. Entries other servers left are reaped
     /// at start.

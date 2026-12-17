@@ -10,6 +10,7 @@ use botd_domain::{
 };
 use botd_provider::fake::{FakeDriver, FakeProgram};
 use botd_provider::{ProcessLedger, ServerInstanceId};
+use botd_store::testing::TestDatabase;
 use botd_store::{Durability, Store};
 
 use super::*;
@@ -123,6 +124,7 @@ fn ids_derived_on_two_threads_from_one_turn_differ() {
 
 struct Harness {
     _dir: tempfile::TempDir,
+    _db: TestDatabase,
     engine: Engine,
 }
 
@@ -136,11 +138,20 @@ impl Harness {
         dir: tempfile::TempDir,
         drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
     ) -> (Self, crate::Boot) {
+        Self::start_on(dir, TestDatabase::new(), drivers).await
+    }
+
+    /// Like `start_with`, over a database some test filled first.
+    async fn start_on(
+        dir: tempfile::TempDir,
+        db: TestDatabase,
+        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+    ) -> (Self, crate::Boot) {
         let ledger =
             ProcessLedger::open(&dir.path().join("processes"), ServerInstanceId::random()).unwrap();
         let drivers = drivers(&ledger);
         let (engine, boot) = Engine::start(EngineConfig {
-            database: dir.path().join("botd.db"),
+            database: db.target().clone(),
             durability: Durability::Normal,
             ledger,
             drivers,
@@ -154,7 +165,14 @@ impl Harness {
         })
         .await
         .unwrap();
-        (Self { _dir: dir, engine }, boot)
+        (
+            Self {
+                _dir: dir,
+                _db: db,
+                engine,
+            },
+            boot,
+        )
     }
 
     /// An actor for `id` with nothing started, and its report mailbox.
@@ -212,32 +230,36 @@ async fn a_refusal_under_a_derived_id_is_not_kept_and_a_clients_is() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_the_store_refuses_every_time_stops_and_the_rest_boot() {
     let dir = tempfile::tempdir().unwrap();
-    {
-        let mut store = Store::open(&dir.path().join("botd.db"), Durability::Normal).unwrap();
-        let mut commit = |thread: ThreadId, command: CommandId, decided: &ThreadCommand| {
-            let state = store.read(|r| r.load::<ThreadStream>(thread)).unwrap();
-            let events = state.decide(decided).unwrap();
-            store
-                .commit(
-                    state,
-                    Batch {
-                        command,
-                        recorded_at: now(),
-                        decision: Decision::Accept {
-                            events,
-                            effects: vec![],
+    let db = TestDatabase::new();
+    // The store's client cannot run inside the test's runtime.
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut store = Store::open(db.target(), Durability::Normal).unwrap();
+            let mut commit = |thread: ThreadId, command: CommandId, decided: &ThreadCommand| {
+                let state = store.read(|r| r.load::<ThreadStream>(thread)).unwrap();
+                let events = state.decide(decided).unwrap();
+                store
+                    .commit(
+                        state,
+                        Batch {
+                            command,
+                            recorded_at: now(),
+                            decision: Decision::Accept {
+                                events,
+                                effects: vec![],
+                            },
                         },
-                    },
-                )
-                .unwrap();
-        };
-        commit(THREAD, CommandId::from_u128(0xC1), &create());
-        commit(THREAD, CommandId::from_u128(0xC2), &send());
-        let forged = effects::derived("start", THREAD, TURN.as_uuid());
-        commit(OTHER, forged, &create());
-    }
+                    )
+                    .unwrap();
+            };
+            commit(THREAD, CommandId::from_u128(0xC1), &create());
+            commit(THREAD, CommandId::from_u128(0xC2), &send());
+            let forged = effects::derived("start", THREAD, TURN.as_uuid());
+            commit(OTHER, forged, &create());
+        });
+    });
 
-    let (harness, boot) = Harness::start(dir).await;
+    let (harness, boot) = Harness::start_on(dir, db, |_| vec![]).await;
     let [unrecovered] = &boot.unrecovered[..] else {
         panic!("{boot:?}");
     };
