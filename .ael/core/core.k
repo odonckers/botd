@@ -490,8 +490,6 @@ ael.Invariant("revert_is_guarded_and_undoable") {
 }
 
 ael.Invariant("botd_git_runs_no_repository_code") {
-    # Its id before the product was renamed.
-    aliases = ["tty3_git_runs_no_repository_code"]
     title = "botd's git commands run no repository code"
     statement = "Every git command botd itself runs has repository hooks disabled and uses no external diff, text conversion or pager program from the repository's configuration."
     rationale = "An agent limited to editing files can write a hook. If botd's own worktree or checkpoint command then ran it, the agent would have executed code as the user with no approval."
