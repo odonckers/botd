@@ -60,6 +60,9 @@ pub async fn run_on(
         model.screen = crate::Screen::Thread(thread);
         model.overlay = None;
     }
+    // One clock for the spinner, so other events do not hold it back.
+    let mut spin = tokio::time::interval(SPIN);
+    spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
 
@@ -91,7 +94,7 @@ pub async fn run_on(
                 }
             } => changed.ok().map(|()| Event::Changed),
             changed = status.changed() => changed.ok().map(|()| Event::Changed),
-            () = tokio::time::sleep(SPIN), if spinning => Some(Event::Tick),
+            _ = spin.tick(), if spinning => Some(Event::Tick),
             _ = hangup.recv() => None,
             _ = terminate.recv() => None,
         };

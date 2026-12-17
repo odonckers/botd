@@ -164,6 +164,15 @@ fn settle(model: &mut Model, data: &Data) {
     if let Some(Overlay::Picker(picker)) = &mut model.overlay {
         picker.selected = picker.selected.min(rows.saturating_sub(1));
     }
+    // A decision that arrives or goes moves the tasks below it; the
+    // selection stays on the task it was on.
+    let decisions = data.shell().map_or(0, |s| s.decisions.len());
+    if let Some(seen) = model.seen_decisions
+        && model.side_selected >= seen
+    {
+        model.side_selected = model.side_selected + decisions - seen;
+    }
+    model.seen_decisions = Some(decisions);
     let choices = crate::side::choices(model, data);
     model.side_selected = model.side_selected.min(choices.saturating_sub(1));
     // A task menu closes with its task, and keeps its selection on a row.
@@ -837,7 +846,7 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
                 _ => {}
             }
             if let Some(side) = layout.side.filter(|r| hit(*r, x, y)) {
-                tap_side(model, data, side, y);
+                tap_side(model, data, side, (x, y));
             } else if hit(layout.composer_box, x, y) {
                 insert_mode(model);
             } else if hit(layout.transcript_box, x, y) {
@@ -879,12 +888,16 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
 
 /// A tap in the task pane: a decision opens its session, a task its menu,
 /// and a thread of the tree opens itself.
-fn tap_side(model: &mut Model, data: &Data, side: Rect, y: u16) {
-    model.focus = Focus::Side;
+fn tap_side(model: &mut Model, data: &Data, side: Rect, (x, y): (u16, u16)) {
+    // The rows as drawn: focus changes the pane's edges, so it moves last.
     let inner = crate::side::inner(model, data, side);
     let (rows, span) = crate::side::rows(model, data, inner.width);
     let first = crate::side::first_row(span, inner.height);
-    let at = first + usize::from(y.saturating_sub(inner.y));
+    model.focus = Focus::Side;
+    if !hit(inner, x, y) {
+        return;
+    }
+    let at = first + usize::from(y - inner.y);
     let decisions = data.shell().map_or(0, |s| s.decisions.len());
     match rows.get(at).and_then(|r| r.hit) {
         Some(Hit::Decision(n)) => {

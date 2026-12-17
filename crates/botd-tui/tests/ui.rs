@@ -1166,3 +1166,45 @@ fn relaxed_spaces_the_panes_and_compact_draws_one_line_between_them() {
         ui.screen()
     );
 }
+
+#[test]
+fn review_findings_on_the_task_pane() {
+    use botd_config::value::{Border, Panes};
+    use botd_tui::{Overlay, Target};
+    // A compact tap lands on the row drawn, focused or not.
+    let mut ui = Ui::new(110, 10);
+    ui.model.look = botd_tui::Look {
+        border: Border::Rounded,
+        panes: Panes::Compact,
+        color: true,
+    };
+    with_agents(&mut ui);
+    ui.keys("<down><enter>");
+    ui.tap_text("Map the auth code");
+    assert!(
+        matches!(ui.model.overlay, Some(Overlay::Details { target: Target::Agent { item, .. }, .. }) if item == ItemId::from_u128(3)),
+        "{}",
+        ui.screen()
+    );
+
+    // A tap on the pane's edge opens nothing hidden below it.
+    let mut ui = Ui::new(110, 6);
+    with_agents(&mut ui);
+    ui.keys("<down><enter>");
+    ui.tap(105, 4);
+    assert_eq!(ui.model.overlay, None, "{}", ui.screen());
+
+    // A decision arriving leaves the selection on its task.
+    let mut ui = Ui::new(110, 24);
+    with_agents(&mut ui);
+    ui.keys("<down><enter><c-x>l");
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    shell.decisions.push(decision(THREAD));
+    ui.send(Event::Changed);
+    ui.keys("d");
+    assert!(
+        matches!(ui.model.overlay, Some(Overlay::Details { .. })),
+        "{}",
+        ui.screen()
+    );
+}

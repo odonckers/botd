@@ -125,6 +125,9 @@ pub struct Model {
     pub scroll: u16,
     /// The selected decision or task in the task pane, decisions first.
     pub side_selected: usize,
+    /// How many decisions the pane listed last, so the selection can
+    /// follow its task when decisions come and go.
+    pub seen_decisions: Option<usize>,
     /// Tasks whose thread tree is folded away.
     pub folded: HashSet<CardId>,
     /// The frame of the working tasks' spinners.
@@ -157,6 +160,7 @@ impl Model {
             overlay: Some(Overlay::Picker(Picker::default())),
             scroll: 0,
             side_selected: 0,
+            seen_decisions: None,
             folded: HashSet::new(),
             spin: 0,
             side_toggled: false,
