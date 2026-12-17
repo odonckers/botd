@@ -523,7 +523,7 @@ async fn a_project_root_must_be_absolute() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn memory_is_curated_through_the_server_as_the_bot() {
-    use botd_domain::{BotName, MemoryAnswer, MemoryCall, MemoryQuery, Mind};
+    use botd_domain::{BotName, MemoryAnswer, MemoryCall, MemoryPage, MemoryQuery, Mind};
     use botd_engine::fake_memory::FakeMemoryServer;
 
     let running = Running::start().await;
@@ -567,7 +567,7 @@ async fn memory_is_curated_through_the_server_as_the_bot() {
     match recv(&mut stream).await {
         ServerFrame::Response(r) => match r.body {
             ResponseBody::Memory {
-                answer: MemoryAnswer::Page { memories, .. },
+                answer: MemoryAnswer::Page(MemoryPage { memories, .. }),
             } => assert_eq!(memories, std::slice::from_ref(&seed)),
             other => panic!("{other:?}"),
         },

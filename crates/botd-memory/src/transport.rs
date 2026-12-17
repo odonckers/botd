@@ -88,11 +88,50 @@ impl Route {
 }
 
 /// A request to send: a method, a route under `/v1/` with its query, and
-/// a JSON body.
+/// a JSON body. A bulk call, an export or an import, has the longer
+/// deadline.
 pub(crate) struct Call {
     pub(crate) method: Method,
     pub(crate) path: String,
     pub(crate) body: Option<Vec<u8>>,
+    pub(crate) bulk: bool,
+}
+
+impl Call {
+    pub(crate) fn new(method: Method, path: String) -> Self {
+        Self {
+            method,
+            path,
+            body: None,
+            bulk: false,
+        }
+    }
+
+    pub(crate) fn body(self, body: &impl serde::Serialize) -> Self {
+        Self {
+            body: Some(serde_json::to_vec(body).expect("protocol bodies serialize")),
+            ..self
+        }
+    }
+
+    pub(crate) fn bulk(self) -> Self {
+        Self { bulk: true, ..self }
+    }
+
+    /// The call with `query` after its path, each value percent-encoded.
+    pub(crate) fn query(self, query: &[(&str, String)]) -> Self {
+        if query.is_empty() {
+            return self;
+        }
+        let query: Vec<String> = query
+            .iter()
+            .map(|(k, v)| format!("{k}={}", encode(v)))
+            .collect();
+        Self {
+            path: format!("{}?{}", self.path, query.join("&")),
+            ..self
+        }
+    }
 }
 
 /// What the server answered: its status and body.
@@ -210,7 +249,7 @@ fn token(path: &Path, agent: &BotName) -> Result<String, Error> {
 
 /// `s` with every byte but the unreserved ones percent-encoded, for a
 /// query value.
-pub(crate) fn encode(s: &str) -> String {
+fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {

@@ -232,32 +232,49 @@ pub struct MemoryFile {
 pub enum MemoryAnswer {
     /// Answers `capabilities`.
     Capabilities(MemoryServerInfo),
-    /// Answers `list`. `next` is the cursor of the next page, absent on the
-    /// last.
-    Page {
-        memories: Vec<Memory>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        next: Option<String>,
-    },
+    /// Answers `list`.
+    Page(MemoryPage),
     /// Answers `read`, `edit`, `pin` and `unpin`.
     Memory { memory: Memory },
     /// Answers `forget`.
     Forgotten,
     /// Answers `export`.
-    Exported { files: Vec<MemoryFile> },
-    /// Answers `import`: how many files it imported, and the files it
-    /// refused with why.
-    Imported {
-        imported: u64,
-        #[serde(default)]
-        refused: Vec<RefusedFile>,
-    },
+    Exported(MemoryExport),
+    /// Answers `import`.
+    Imported(MemoryImport),
     /// The memory server refused the call. `message` is its sentence for a
     /// person, to show as it is.
     Refused {
         code: MemoryRefusal,
         message: String,
     },
+}
+
+/// A page of memories, as the memory protocol's `list` answers it.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MemoryPage {
+    pub memories: Vec<Memory>,
+    /// The cursor of the next page, absent on the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// A mind as Markdown files, as `export` answers it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MemoryExport {
+    pub files: Vec<MemoryFile>,
+}
+
+/// What `import` did: how many files it imported, and the files it
+/// refused with why.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MemoryImport {
+    pub imported: u64,
+    #[serde(default)]
+    pub refused: Vec<RefusedFile>,
 }
 
 /// A file an import left out.

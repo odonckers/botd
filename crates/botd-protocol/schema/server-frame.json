@@ -860,29 +860,17 @@
           ]
         },
         {
-          "description": "Answers `list`. `next` is the cursor of the next page, absent on the\nlast.",
+          "description": "Answers `list`.",
           "type": "object",
           "properties": {
             "answer": {
               "type": "string",
               "const": "page"
-            },
-            "memories": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/Memory"
-              }
-            },
-            "next": {
-              "type": [
-                "string",
-                "null"
-              ]
             }
           },
+          "$ref": "#/$defs/MemoryPage",
           "required": [
-            "answer",
-            "memories"
+            "answer"
           ]
         },
         {
@@ -922,43 +910,25 @@
             "answer": {
               "type": "string",
               "const": "exported"
-            },
-            "files": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/MemoryFile"
-              }
             }
           },
+          "$ref": "#/$defs/MemoryExport",
           "required": [
-            "answer",
-            "files"
+            "answer"
           ]
         },
         {
-          "description": "Answers `import`: how many files it imported, and the files it\nrefused with why.",
+          "description": "Answers `import`.",
           "type": "object",
           "properties": {
             "answer": {
               "type": "string",
               "const": "imported"
-            },
-            "imported": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "refused": {
-              "type": "array",
-              "default": [],
-              "items": {
-                "$ref": "#/$defs/RefusedFile"
-              }
             }
           },
+          "$ref": "#/$defs/MemoryImport",
           "required": [
-            "answer",
-            "imported"
+            "answer"
           ]
         },
         {
@@ -984,6 +954,21 @@
         }
       ]
     },
+    "MemoryExport": {
+      "description": "A mind as Markdown files, as `export` answers it.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MemoryFile"
+          }
+        }
+      },
+      "required": [
+        "files"
+      ]
+    },
     "MemoryFile": {
       "description": "One memory as a Markdown file with TOML front matter, at a relative\npath that uses `/`.",
       "type": "object",
@@ -1004,6 +989,49 @@
       "description": "One memory in a memory server's mind, as the memory server named it.",
       "type": "string",
       "format": "uuid"
+    },
+    "MemoryImport": {
+      "description": "What `import` did: how many files it imported, and the files it\nrefused with why.",
+      "type": "object",
+      "properties": {
+        "imported": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "refused": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RefusedFile"
+          }
+        }
+      },
+      "required": [
+        "imported"
+      ]
+    },
+    "MemoryPage": {
+      "description": "A page of memories, as the memory protocol's `list` answers it.",
+      "type": "object",
+      "properties": {
+        "memories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Memory"
+          }
+        },
+        "next": {
+          "description": "The cursor of the next page, absent on the last.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "memories"
+      ]
     },
     "MemoryRefusal": {
       "description": "Why the memory server refused a call, by the memory protocol's error\ncodes.",

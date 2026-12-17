@@ -18,15 +18,17 @@ mod transport;
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    BotName, Memory, MemoryAnswer, MemoryCall, MemoryFile, MemoryId, MemoryRefusal,
-    MemoryServerInfo, Mind, RefusedFile,
+    BotName, MemoryAnswer, MemoryCall, MemoryExport, MemoryId, MemoryRefusal, MemoryServerInfo,
+    Mind,
 };
 use hyper::{Method, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use tokio::sync::OnceCell;
 
 pub use priming::{
     Budget, EventKind, Item, Layer, LeftOut, PrimeAnswer, PrimeEvent, PrimeRequest, Remember,
@@ -83,11 +85,13 @@ pub struct Deadlines {
     pub bulk: Duration,
 }
 
-/// A memory server, as one target and the deadlines of its calls.
+/// A memory server, as one target and the deadlines of its calls. Its
+/// clones share the server's capabilities, read once.
 #[derive(Clone, Debug)]
 pub struct Client {
     route: Route,
     deadlines: Deadlines,
+    capabilities: Arc<OnceCell<MemoryServerInfo>>,
 }
 
 impl Client {
@@ -99,26 +103,27 @@ impl Client {
             Target::Socket(path) => Route::Socket(path),
             Target::Http { url, tokens } => Route::http(&url, tokens)?,
         };
-        Ok(Self { route, deadlines })
+        Ok(Self {
+            route,
+            deadlines,
+            capabilities: Arc::default(),
+        })
     }
 
-    /// What the server offers.
+    /// What the server offers, asked of it the first time and kept. A
+    /// call it stops offering later answers `501`, which is
+    /// [`Error::Unsupported`] all the same.
     pub async fn capabilities(&self) -> Result<MemoryServerInfo, Error> {
-        let call = Call {
-            method: Method::GET,
-            path: "/v1/capabilities".to_owned(),
-            body: None,
-        };
-        json(&self.send(None, call).await?)
+        let call = Call::new(Method::GET, "/v1/capabilities".to_owned());
+        self.capabilities
+            .get_or_try_init(|| async { json(&self.send(None, call).await?) })
+            .await
+            .cloned()
     }
 
     /// The bot's priming for one turn.
     pub async fn prime(&self, bot: &BotName, request: &PrimeRequest) -> Result<PrimeAnswer, Error> {
-        let call = Call {
-            method: Method::POST,
-            path: "/v1/prime".to_owned(),
-            body: Some(body(request)),
-        };
+        let call = Call::new(Method::POST, "/v1/prime".to_owned()).body(request);
         json(&self.send(Some(bot), call).await?)
     }
 
@@ -128,11 +133,7 @@ impl Client {
         struct Created {
             id: MemoryId,
         }
-        let call = Call {
-            method: Method::POST,
-            path: "/v1/memories".to_owned(),
-            body: Some(body(memory)),
-        };
+        let call = Call::new(Method::POST, "/v1/memories".to_owned()).body(memory);
         let created: Created = json(&self.send(Some(bot), call).await?)?;
         Ok(created.id)
     }
@@ -154,11 +155,7 @@ impl Client {
                 call: name.to_owned(),
             });
         }
-        let answer = match call {
-            MemoryCall::Capabilities => Ok(MemoryAnswer::Capabilities(offered)),
-            call => self.curation(bot, mind, call).await,
-        };
-        match answer {
+        match self.curation(bot, mind, call, offered).await {
             Err(Error::Refused { code, message }) => Ok(MemoryAnswer::Refused { code, message }),
             answer => answer,
         }
@@ -169,100 +166,64 @@ impl Client {
         bot: &BotName,
         mind: Mind,
         call: MemoryCall,
+        offered: MemoryServerInfo,
     ) -> Result<MemoryAnswer, Error> {
-        #[derive(Deserialize)]
-        struct Page {
-            memories: Vec<Memory>,
-            next: Option<String>,
-        }
-        #[derive(Deserialize)]
-        struct Exported {
-            files: Vec<MemoryFile>,
-        }
-        #[derive(Deserialize)]
-        struct Imported {
-            imported: u64,
-            #[serde(default)]
-            refused: Vec<RefusedFile>,
-        }
         let mut query: Vec<(&str, String)> = Vec::new();
         if mind == Mind::Person {
             query.push(("mind", "person".to_owned()));
         }
         let memory = |id: MemoryId| format!("/v1/memories/{id}");
-        let (method, path, body_) = match &call {
-            MemoryCall::Capabilities => unreachable!("answered from the capabilities"),
+        let pin = |id: MemoryId| format!("/v1/memories/{id}/pin");
+        let send = |call: Call, query: &[(&str, String)]| self.send(Some(bot), call.query(query));
+        Ok(match call {
+            MemoryCall::Capabilities => MemoryAnswer::Capabilities(offered),
             MemoryCall::List(q) => {
-                query.extend(q.kinds.iter().map(|k| ("kind", k.clone())));
+                query.extend(q.kinds.into_iter().map(|k| ("kind", k)));
                 if q.pinned {
                     query.push(("pinned", "true".to_owned()));
                 }
-                query.extend(q.text.clone().map(|t| ("q", t)));
+                query.extend(q.text.map(|t| ("q", t)));
                 query.extend(q.limit.map(|l| ("limit", l.to_string())));
-                query.extend(q.cursor.clone().map(|c| ("cursor", c)));
-                (Method::GET, "/v1/memories".to_owned(), None)
+                query.extend(q.cursor.map(|c| ("cursor", c)));
+                let call = Call::new(Method::GET, "/v1/memories".to_owned());
+                MemoryAnswer::Page(json(&send(call, &query).await?)?)
             }
-            MemoryCall::Read { id } => (Method::GET, memory(*id), None),
-            MemoryCall::Edit { id, change } => (Method::PATCH, memory(*id), Some(body(change))),
-            MemoryCall::Pin { id } => (Method::PUT, format!("{}/pin", memory(*id)), None),
-            MemoryCall::Unpin { id } => (Method::DELETE, format!("{}/pin", memory(*id)), None),
-            MemoryCall::Forget { id } => (Method::DELETE, memory(*id), None),
-            MemoryCall::Export => (Method::GET, "/v1/export".to_owned(), None),
-            MemoryCall::Import { files } => (
-                Method::POST,
-                "/v1/import".to_owned(),
-                Some(body(&serde_json::json!({ "files": files }))),
-            ),
-        };
-        let query: Vec<String> = query
-            .iter()
-            .map(|(k, v)| format!("{k}={}", transport::encode(v)))
-            .collect();
-        let path = if query.is_empty() {
-            path
-        } else {
-            format!("{path}?{}", query.join("&"))
-        };
-        let reply = self
-            .send(
-                Some(bot),
-                Call {
-                    method,
-                    path,
-                    body: body_,
-                },
-            )
-            .await?;
-        Ok(match call {
-            MemoryCall::Capabilities => unreachable!("answered from the capabilities"),
-            MemoryCall::List(_) => {
-                let page: Page = json(&reply)?;
-                MemoryAnswer::Page {
-                    memories: page.memories,
-                    next: page.next,
-                }
+            MemoryCall::Read { id } => {
+                let call = Call::new(Method::GET, memory(id));
+                let memory = json(&send(call, &query).await?)?;
+                MemoryAnswer::Memory { memory }
             }
-            MemoryCall::Read { .. }
-            | MemoryCall::Edit { .. }
-            | MemoryCall::Pin { .. }
-            | MemoryCall::Unpin { .. } => MemoryAnswer::Memory {
-                memory: json(&reply)?,
-            },
-            MemoryCall::Forget { .. } => MemoryAnswer::Forgotten,
-            MemoryCall::Export => MemoryAnswer::Exported {
-                files: json::<Exported>(&reply)?.files,
-            },
-            MemoryCall::Import { .. } => {
-                let done: Imported = json(&reply)?;
-                MemoryAnswer::Imported {
-                    imported: done.imported,
-                    refused: done.refused,
-                }
+            MemoryCall::Edit { id, change } => {
+                let call = Call::new(Method::PATCH, memory(id)).body(&change);
+                let memory = json(&send(call, &query).await?)?;
+                MemoryAnswer::Memory { memory }
+            }
+            MemoryCall::Pin { id } => {
+                let memory = json(&send(Call::new(Method::PUT, pin(id)), &query).await?)?;
+                MemoryAnswer::Memory { memory }
+            }
+            MemoryCall::Unpin { id } => {
+                let memory = json(&send(Call::new(Method::DELETE, pin(id)), &query).await?)?;
+                MemoryAnswer::Memory { memory }
+            }
+            MemoryCall::Forget { id } => {
+                send(Call::new(Method::DELETE, memory(id)), &query).await?;
+                MemoryAnswer::Forgotten
+            }
+            MemoryCall::Export => {
+                let call = Call::new(Method::GET, "/v1/export".to_owned()).bulk();
+                MemoryAnswer::Exported(json(&send(call, &query).await?)?)
+            }
+            MemoryCall::Import { files } => {
+                let call = Call::new(Method::POST, "/v1/import".to_owned())
+                    .body(&MemoryExport { files })
+                    .bulk();
+                MemoryAnswer::Imported(json(&send(call, &query).await?)?)
             }
         })
     }
 
-    /// Sends one call within the deadline, and turns an error status into
+    /// Sends one call within its deadline, and turns an error status into
     /// an [`Error`].
     async fn send(&self, agent: Option<&BotName>, call: Call) -> Result<Vec<u8>, Error> {
         #[derive(Deserialize)]
@@ -275,8 +236,7 @@ impl Client {
             message: String,
         }
         let call_name = route_name(&call);
-        let deadline = if call.path.starts_with("/v1/export") || call.path.starts_with("/v1/import")
-        {
+        let deadline = if call.bulk {
             self.deadlines.bulk
         } else {
             self.deadlines.call
@@ -314,10 +274,6 @@ fn route_name(call: &Call) -> String {
         call.method,
         call.path.split('?').next().unwrap_or("")
     )
-}
-
-fn body(value: &impl serde::Serialize) -> Vec<u8> {
-    serde_json::to_vec(value).expect("protocol bodies serialize")
 }
 
 fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {

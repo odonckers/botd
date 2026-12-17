@@ -5,7 +5,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use botd_domain::{
-    BotName, MemoryAnswer, MemoryCall, MemoryChange, MemoryFile, MemoryQuery, MemoryRefusal, Mind,
+    BotName, MemoryAnswer, MemoryCall, MemoryChange, MemoryExport, MemoryFile, MemoryImport,
+    MemoryPage, MemoryQuery, MemoryRefusal, Mind,
 };
 
 use crate::fake::{ALL_CALLS, FakeMemoryServer};
@@ -30,7 +31,9 @@ async fn curate(client: &Client, mind: Mind, call: MemoryCall) -> MemoryAnswer {
 
 fn page(answer: MemoryAnswer) -> Vec<String> {
     match answer {
-        MemoryAnswer::Page { memories, .. } => memories.into_iter().map(|m| m.content).collect(),
+        MemoryAnswer::Page(MemoryPage { memories, .. }) => {
+            memories.into_iter().map(|m| m.content).collect()
+        }
         other => panic!("not a page: {other:?}"),
     }
 }
@@ -128,7 +131,8 @@ async fn every_curation_call_reaches_the_bots_mind_as_the_bot() {
     };
     assert!(!memory.pinned);
 
-    let MemoryAnswer::Exported { files } = curate(&client, Mind::Bot, MemoryCall::Export).await
+    let MemoryAnswer::Exported(MemoryExport { files }) =
+        curate(&client, Mind::Bot, MemoryCall::Export).await
     else {
         panic!("an export answers with files");
     };
@@ -148,7 +152,7 @@ async fn every_curation_call_reaches_the_bots_mind_as_the_bot() {
         content: "no front matter".to_owned(),
     });
     let imported = curate(&client, Mind::Bot, MemoryCall::Import { files }).await;
-    let MemoryAnswer::Imported { imported, refused } = imported else {
+    let MemoryAnswer::Imported(MemoryImport { imported, refused }) = imported else {
         panic!("an import answers with what it did");
     };
     assert_eq!(imported, 2);
@@ -357,7 +361,10 @@ async fn export_and_import_get_a_longer_deadline_than_other_calls() {
     };
     let client = Client::new(Target::Socket(socket), deadlines).unwrap();
     let exported = client.curate(&scout(), Mind::Bot, MemoryCall::Export).await;
-    assert_eq!(exported, Ok(MemoryAnswer::Exported { files: Vec::new() }));
+    assert_eq!(
+        exported,
+        Ok(MemoryAnswer::Exported(MemoryExport { files: Vec::new() }))
+    );
     let id = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f".parse().unwrap();
     let read = client
         .curate(&scout(), Mind::Bot, MemoryCall::Read { id })

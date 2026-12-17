@@ -9,8 +9,8 @@ use std::process::ExitCode;
 
 use botd_client::Client;
 use botd_client::domain::{
-    BotName, Memory, MemoryAnswer, MemoryCall, MemoryChange, MemoryFile, MemoryId, MemoryQuery,
-    MemoryRefusal, Mind,
+    BotName, Memory, MemoryAnswer, MemoryCall, MemoryChange, MemoryExport, MemoryFile, MemoryId,
+    MemoryImport, MemoryPage, MemoryQuery, MemoryRefusal, Mind,
 };
 use botd_config::{Location, XdgPaths};
 use clap::{Args, Subcommand};
@@ -222,7 +222,7 @@ impl Curator {
         query: MemoryQuery,
     ) -> Result<(Vec<Memory>, Option<String>), Failed> {
         match self.call(bot, MemoryCall::List(query)).await? {
-            MemoryAnswer::Page { memories, next } => Ok((memories, next)),
+            MemoryAnswer::Page(MemoryPage { memories, next }) => Ok((memories, next)),
             other => Err(unexpected(&other)),
         }
     }
@@ -294,7 +294,7 @@ impl Curator {
 
     async fn export(&self, bot: &BotName, dir: &Path) -> Result<(), Failed> {
         let files = match self.call(bot, MemoryCall::Export).await? {
-            MemoryAnswer::Exported { files } => files,
+            MemoryAnswer::Exported(MemoryExport { files }) => files,
             other => return Err(unexpected(&other)),
         };
         for file in &files {
@@ -313,7 +313,7 @@ impl Curator {
         files: Vec<MemoryFile>,
     ) -> Result<(), Failed> {
         let (imported, refused) = match self.call(bot, MemoryCall::Import { files }).await? {
-            MemoryAnswer::Imported { imported, refused } => (imported, refused),
+            MemoryAnswer::Imported(MemoryImport { imported, refused }) => (imported, refused),
             other => return Err(unexpected(&other)),
         };
         eprintln!("imported {imported} memories from {}", dir.display());

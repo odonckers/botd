@@ -32,8 +32,9 @@ pub use id::{
 };
 pub use ignored::Ignored;
 pub use memory::{
-    BotName, Memory, MemoryAnswer, MemoryCall, MemoryChange, MemoryFile, MemoryQuery,
-    MemoryRefusal, MemoryServerInfo, MemoryServerName, Mind, RefusedFile,
+    BotName, Memory, MemoryAnswer, MemoryCall, MemoryChange, MemoryExport, MemoryFile,
+    MemoryImport, MemoryPage, MemoryQuery, MemoryRefusal, MemoryServerInfo, MemoryServerName, Mind,
+    RefusedFile,
 };
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use botd_domain::{BotName, MemoryAnswer, MemoryCall, MemoryQuery, Mind};
+use botd_domain::{BotName, MemoryAnswer, MemoryCall, MemoryPage, MemoryQuery, Mind};
 use botd_engine::{
     Durability, Engine, EngineConfig, MemoryClient, MemoryDeadlines, MemoryError, MemoryTarget,
     NoCheckpoints, ProcessLedger, ServerInstanceId,
@@ -53,7 +53,7 @@ async fn a_curation_call_reaches_the_memory_server_as_the_bot() {
         .curate_memory(&scout, Mind::Bot, MemoryCall::List(MemoryQuery::default()))
         .await
         .unwrap();
-    let MemoryAnswer::Page { memories, .. } = answer else {
+    let MemoryAnswer::Page(MemoryPage { memories, .. }) = answer else {
         panic!("a list answers with a page: {answer:?}");
     };
     assert_eq!(memories.len(), 1);

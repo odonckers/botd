@@ -523,14 +523,12 @@ impl Engine {
             .memory
             .as_ref()
             .map_err(|why| MemoryError::MemoryUnavailable(why.clone()))?;
-        match memory.curate(bot, mind, call).await {
-            Ok(answer) => Ok(answer),
-            Err(botd_memory::Error::Refused { code, message }) => {
-                Ok(MemoryAnswer::Refused { code, message })
-            }
-            Err(botd_memory::Error::Unsupported { call }) => Err(MemoryError::Unsupported(call)),
-            Err(botd_memory::Error::Unavailable(why)) => Err(MemoryError::MemoryUnavailable(why)),
-        }
+        // The client answers a refusal of the call itself as
+        // `MemoryAnswer::Refused`; one left here refused the capabilities.
+        memory.curate(bot, mind, call).await.map_err(|e| match e {
+            botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),
+            other => MemoryError::MemoryUnavailable(other.to_string()),
+        })
     }
 
     /// The id of the log this engine writes. A new database has a new one.
