@@ -429,15 +429,15 @@ Read by the server. Each bot is its own file. See [Bot files](#bot-files).
 
 <!-- generated from the schema: config.bots -->
 
-| Key       | Type   | Default | Applies | Project-scoped | Meaning                                                                                                                                                                |
-| --------- | ------ | ------- | ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default` | string | `""`    | live    | no             | The bot that receives `bot run` when none is named. Empty means `bot run` must name one. The name is checked against `bots/` when it is used, not when the file loads. |
+| Key       | Type   | Default   | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                            |
+| --------- | ------ | --------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default` | string | `"chief"` | live    | no             | The bot that plain `bot`, `bot run` and `bot capture` use when none is named. `chief` is the bot botd writes on first start. Empty means each command must name one. The name is checked against `bots/` when it is used, not when the file loads. |
 
 <!-- end of generated table -->
 
 ```toml
 [bots]
-default = "chief"
+default = "writer"
 ```
 
 **Not yet available:** `max_hops` (integer, default `6`, live) is the most bot-to-bot steps (messages, hand-offs and escalations) that may follow one action of yours, a routine or a schedule. A step past it is refused and shown to you.
@@ -458,16 +458,34 @@ default = "chief"
 
 <!-- end of generated table -->
 
+### chief
+
+> **Not yet available.** chief arrives with bots, in milestone 3.
+
+The first time botd starts and finds no `bots/` directory, it writes one bot file, `chief.toml`, and `[bots] default` already names it. chief is an ordinary bot. Edit it, rename it or delete it, and botd leaves your change alone: it never writes the file again. To get the original back, delete the whole `bots/` directory while botd is stopped.
+
 ```toml ~/.config/botd/bots/chief.toml
-description = "Takes any coding task, plans it, and runs workers."
-model = "claude/opus"
-model_options = { effort = "high" }
+description = "Your first bot. Takes any task, and sets botd up with you."
 instructions = """
-You coordinate work on my projects. Break each task into steps,
-start a worker thread per step with the profile that fits, and raise
-a decision when you need me. Report the outcome when done.
+You are chief, the first bot on this machine. Take any task I hand you,
+plan it, and start worker threads for it. Raise a decision when you need me.
+
+You also set botd up for me. When I ask for another bot, a routine, a
+script or a change in settings, make it with `bot`, then show me what
+you wrote. Ask when you are not sure what I want. A change to access
+waits for my yes in the decision queue, so tell me when one is there.
 """
+
+[access]
+configure = ["self", "all", "routines", "scripts", "settings"]
+create_bots = "yes"
+talk_to = ["all"]
+delegate_to = ["all"]
+oversee = "team"
+sessions = "manage"
 ```
+
+The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. Its access lets it change any setting through `bot`, but never its own access or another bot's without you. See [Set up botd](./setup.md).
 
 ### Access
 
