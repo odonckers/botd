@@ -305,20 +305,21 @@ Read by the client.
 
 <!-- generated from the schema: config.tui -->
 
-| Key                      | Type    | Default      | Applies | Project-scoped | Meaning                                                                                                                                        |
-| ------------------------ | ------- | ------------ | ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rex`                    | string  | `"auto"`     | boot    | no             | Rex integration: `auto` detects Rex from its environment variables and a status query. `off` never uses it.                                    |
-| `mouse`                  | boolean | `true`       | live    | no             | Capture mouse clicks and scrolling. Turn it off to let the terminal select text.                                                               |
-| `border`                 | string  | `"rounded"`  | live    | no             | The lines drawn around the conversation, the composer and the task pane: `rounded`, `plain`, `thick`, `double`, or `none` for no lines at all. |
-| `layout`                 | string  | `"auto"`     | live    | no             | `wide` (panels side by side), `narrow` (one panel at a time with a tab bar), or `auto`.                                                        |
-| `narrow_below`           | integer | `100`        | live    | no             | With `layout = "auto"`, use the narrow layout when the terminal is narrower than this many columns.                                            |
-| `tool_calls`             | string  | `"show_all"` | live    | no             | Tool calls in the transcript: `show_all`, `hide_successful` or `hide_all`.                                                                     |
-| `diff_layout`            | string  | `"unified"`  | live    | no             | `unified` or `split` (old and new side by side, in the wide layout only).                                                                      |
-| `diff_ignore_whitespace` | boolean | `false`      | live    | no             | Hide changes that only touch whitespace.                                                                                                       |
-| `word_wrap`              | boolean | `true`       | live    | no             | Wrap long lines in the transcript. Off, long lines scroll sideways.                                                                            |
-| `time_format`            | string  | `"24h"`      | live    | no             | `24h` or `12h`.                                                                                                                                |
-| `thread_sort`            | string  | `"updated"`  | live    | no             | Order threads within a project by `updated` or `created`.                                                                                      |
-| `confirm_destructive`    | boolean | `true`       | live    | no             | Ask before deleting a thread, reverting a checkpoint or cancelling a task.                                                                     |
+| Key                      | Type    | Default      | Applies | Project-scoped | Meaning                                                                                                                                                    |
+| ------------------------ | ------- | ------------ | ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rex`                    | string  | `"auto"`     | boot    | no             | Rex integration: `auto` detects Rex from its environment variables and a status query. `off` never uses it.                                                |
+| `mouse`                  | boolean | `true`       | live    | no             | Capture mouse clicks and scrolling. Turn it off to let the terminal select text.                                                                           |
+| `border`                 | string  | `"rounded"`  | live    | no             | The lines drawn around the conversation, the composer and the task pane: `rounded`, `plain`, `thick`, `double`, or `none` for no lines at all.             |
+| `panes`                  | string  | `"boxed"`    | live    | no             | How the panes sit together: `boxed` draws a box around each pane, `relaxed` adds a space around each box, and `compact` draws only one line between panes. |
+| `layout`                 | string  | `"auto"`     | live    | no             | `wide` (panels side by side), `narrow` (one panel at a time with a tab bar), or `auto`.                                                                    |
+| `narrow_below`           | integer | `100`        | live    | no             | With `layout = "auto"`, use the narrow layout when the terminal is narrower than this many columns.                                                        |
+| `tool_calls`             | string  | `"show_all"` | live    | no             | Tool calls in the transcript: `show_all`, `hide_successful` or `hide_all`.                                                                                 |
+| `diff_layout`            | string  | `"unified"`  | live    | no             | `unified` or `split` (old and new side by side, in the wide layout only).                                                                                  |
+| `diff_ignore_whitespace` | boolean | `false`      | live    | no             | Hide changes that only touch whitespace.                                                                                                                   |
+| `word_wrap`              | boolean | `true`       | live    | no             | Wrap long lines in the transcript. Off, long lines scroll sideways.                                                                                        |
+| `time_format`            | string  | `"24h"`      | live    | no             | `24h` or `12h`.                                                                                                                                            |
+| `thread_sort`            | string  | `"updated"`  | live    | no             | Order threads within a project by `updated` or `created`.                                                                                                  |
+| `confirm_destructive`    | boolean | `true`       | live    | no             | Ask before deleting a thread, reverting a checkpoint or cancelling a task.                                                                                 |
 
 <!-- end of generated table -->
 

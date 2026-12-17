@@ -4,12 +4,13 @@
 //! is, cursors, drafts. What the server holds is read from the client's
 //! mirrors each time, through [`Data`], and never copied in.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use botd_client::domain::{RequestAnswer, RequestId, ThreadId, TurnId};
 use botd_client::{ShellMirror, Status, ThreadMirror, View};
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 
+use crate::tasks::{CardId, Target};
 use crate::theme::Look;
 
 /// Where the main pane is.
@@ -53,7 +54,19 @@ pub enum Mode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
     Picker(Picker),
-    Help { scroll: u16 },
+    Help {
+        scroll: u16,
+    },
+    /// What a task offers: its details, its chat and its threads.
+    Task {
+        card: CardId,
+        selected: usize,
+    },
+    /// A task's or a thread's details.
+    Details {
+        target: Target,
+        scroll: u16,
+    },
 }
 
 /// The picker's query and the selected row.
@@ -61,6 +74,8 @@ pub enum Overlay {
 pub struct Picker {
     pub query: String,
     pub selected: usize,
+    /// The command palette, which lists commands, not sessions and bots.
+    pub commands: bool,
 }
 
 /// A composer's text and cursor, a byte offset on a char boundary, with
@@ -110,7 +125,15 @@ pub struct Model {
     pub overlay: Option<Overlay>,
     /// Lines scrolled up from the end of the transcript. 0 follows it.
     pub scroll: u16,
+    /// The selected decision or task in the task pane, decisions first.
     pub side_selected: usize,
+    /// How many decisions the pane listed last, so the selection can
+    /// follow its task when decisions come and go.
+    pub seen_decisions: Option<usize>,
+    /// Tasks whose thread tree is folded away.
+    pub folded: HashSet<CardId>,
+    /// The frame of the working tasks' spinners.
+    pub spin: u8,
     /// The task pane is toggled away from its default for the width:
     /// hidden when wide, open over the main pane when narrow.
     pub side_toggled: bool,
@@ -139,6 +162,9 @@ impl Model {
             overlay: Some(Overlay::Picker(Picker::default())),
             scroll: 0,
             side_selected: 0,
+            seen_decisions: None,
+            folded: HashSet::new(),
+            spin: 0,
             side_toggled: false,
             drafts: HashMap::new(),
             vim: Vim::default(),
@@ -184,6 +210,9 @@ pub enum Event {
     Resize(u16, u16),
     /// A mirror or the connection status changed.
     Changed,
+    /// The next spinner frame is due. The runtime sends it only while a
+    /// task on screen is working.
+    Tick,
     /// The session the runtime created for a draft.
     Started {
         root: String,

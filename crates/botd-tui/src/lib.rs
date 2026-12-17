@@ -10,6 +10,8 @@ mod action;
 mod edit;
 mod model;
 mod runtime;
+mod side;
+mod tasks;
 mod theme;
 mod transcript;
 mod update;
@@ -22,6 +24,7 @@ pub use model::{
     Screen,
 };
 pub use runtime::{run, run_on};
+pub use tasks::{CardId, Target};
 pub use theme::Look;
 pub use update::{title_from, update};
 pub use view::render;

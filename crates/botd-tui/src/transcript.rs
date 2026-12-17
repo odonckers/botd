@@ -243,8 +243,20 @@ pub fn lines(mirror: &ThreadMirror, width: u16) -> Vec<Line<'static>> {
         out.text("", "No messages yet. Write one below.", dim());
     }
     for turn in thread.turns() {
-        for item in items.get(&turn.id()).into_iter().flatten() {
-            item_lines(&mut out, mirror, item);
+        let turn_items = items.get(&turn.id()).map_or(&[][..], Vec::as_slice);
+        let mut at = 0;
+        while at < turn_items.len() {
+            let run = turn_items[at..]
+                .iter()
+                .take_while(|i| crate::tasks::agent_input(i).is_some())
+                .count();
+            if run > 0 {
+                thread_tree(&mut out, &turn_items[at..at + run]);
+                at += run;
+            } else {
+                item_lines(&mut out, mirror, turn_items[at]);
+                at += 1;
+            }
         }
         for streaming in mirror
             .streaming
@@ -366,6 +378,48 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
     }
 }
 
+/// Threads the agent started, side by side, as a tree under one heading,
+/// each with its state and the first line of what it reported.
+fn thread_tree(out: &mut Out, agents: &[&Item]) {
+    out.blank();
+    let heading = if agents.len() == 1 {
+        "started a thread".to_owned()
+    } else {
+        format!("started {} threads", agents.len())
+    };
+    out.text_styled("⑂ ", theme::tool(), &heading, theme::tool());
+    let last = agents.len() - 1;
+    for (n, item) in agents.iter().enumerate() {
+        let input = crate::tasks::agent_input(item).cloned().unwrap_or_default();
+        let (branch, under) = if n == last {
+            ("└ ", "  ")
+        } else {
+            ("├ ", "│ ")
+        };
+        let (mark, mark_style) = mark(item.status());
+        let kind = input
+            .get("subagent_type")
+            .and_then(|v| v.as_str())
+            .map_or_else(String::new, |k| format!("  {k}"));
+        out.lines.push(Line::from(vec![
+            Span::styled(format!("  {branch}"), dim()),
+            Span::styled(format!("{mark} "), mark_style),
+            Span::raw(crate::tasks::agent_title(&input)),
+            Span::styled(kind, dim()),
+        ]));
+        if let Some(ItemResult::Tool { output, is_error }) = item.result() {
+            let text = first_line(&output_text(output));
+            let first = format!("  {under}  ⎿ {}", if *is_error { "error: " } else { "" });
+            let room = out.width.saturating_sub(first.chars().count()).max(1);
+            let text = wrap(&text, room).into_iter().next().unwrap_or_default();
+            out.lines.push(Line::from(vec![
+                Span::styled(first, dim()),
+                Span::styled(text, dim()),
+            ]));
+        }
+    }
+}
+
 /// The mark before a tool-like item, running, done or failed, in its color.
 fn mark(status: ItemStatus) -> (&'static str, Style) {
     match status {
@@ -484,7 +538,7 @@ fn answered_label(details: &RequestDetails, answer: &RequestAnswer) -> String {
 }
 
 /// One line that says what a tool call is about.
-fn input_summary(input: &serde_json::Value) -> String {
+pub fn input_summary(input: &serde_json::Value) -> String {
     const KEYS: &[&str] = &[
         "command",
         "file_path",
@@ -504,7 +558,7 @@ fn input_summary(input: &serde_json::Value) -> String {
     first_line(&input.to_string())
 }
 
-fn output_text(output: &serde_json::Value) -> String {
+pub fn output_text(output: &serde_json::Value) -> String {
     match output {
         serde_json::Value::String(text) => text.clone(),
         serde_json::Value::Array(blocks) => blocks
