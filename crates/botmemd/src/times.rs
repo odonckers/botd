@@ -40,3 +40,9 @@ pub fn parse(s: &str) -> Option<OffsetDateTime> {
         .ok()
         .map(|t| t.to_offset(UtcOffset::UTC))
 }
+
+/// Nanoseconds since the Unix epoch, as a time.
+pub fn from_nanos(nanos: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos))
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH)
+}

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, Code};
 use crate::file::{MemoryFile, import_id, toml_holds};
-use crate::index::Index;
+use crate::index::{Found, Index};
 use crate::log::PrimingLog;
 use crate::memory::{Kind, Memory, Mind, SourceType, WrittenBy};
 use crate::priming::{self, Budget, Filled, Request};
@@ -213,22 +213,18 @@ impl Store {
         Ok(memory.id)
     }
 
-    fn memories(&mut self, mind: &Mind) -> Result<Vec<Memory>> {
+    /// A memory of a mind and its file's name, once the mind is up to date.
+    fn find(&mut self, mind: &Mind, id: Uuid) -> Result<Found> {
         self.refresh(&[mind])?;
-        Ok(self.index.memories(&[mind])?)
-    }
-
-    fn find(&mut self, mind: &Mind, id: Uuid) -> Result<Memory> {
-        self.memories(mind)?
-            .into_iter()
-            .find(|m| m.id == id)
-            .ok_or_else(ApiError::not_found)
+        self.index.memory(mind, id)?.ok_or_else(ApiError::not_found)
     }
 
     /// `GET /v1/memories`.
     pub fn list(&mut self, mind: &Mind, query: &ListQuery) -> Result<Value> {
+        self.refresh(&[mind])?;
         let mut memories: Vec<Memory> = self
-            .memories(mind)?
+            .index
+            .memories(&[mind])?
             .into_iter()
             .filter(|m| query.kinds.is_empty() || query.kinds.contains(&m.kind))
             .filter(|m| !query.pinned_only || m.pinned)
@@ -259,7 +255,7 @@ impl Store {
 
     /// `GET /v1/memories/{id}`.
     pub fn read(&mut self, mind: &Mind, id: Uuid) -> Result<Value> {
-        Ok(self.find(mind, id)?.to_json())
+        Ok(self.find(mind, id)?.memory.to_json())
     }
 
     /// Rewrites a memory's file with `change` applied to it, keeping every
@@ -270,17 +266,13 @@ impl Store {
         id: Uuid,
         change: impl FnOnce(&mut MemoryFile),
     ) -> Result<Value> {
-        let recorded_at = self.find(mind, id)?.recorded_at;
-        let name = self
-            .index
-            .file_of(mind, id)?
-            .ok_or_else(ApiError::not_found)?;
+        let Found { name, memory } = self.find(mind, id)?;
         let dir = self.mind_dir(mind);
         let text = fs::read_to_string(dir.join(&name))?;
         let mut file = MemoryFile::parse(&text).map_err(|e| ApiError::new(Code::Internal, e.0))?;
         // Unset, it is the file's change time, which the rewrite moves.
         if file.front.get("recorded_at").is_none() {
-            file.set_time("recorded_at", Some(recorded_at));
+            file.set_time("recorded_at", Some(memory.recorded_at));
         }
         change(&mut file);
         write_atomic(&dir, &name, &file.render())?;
@@ -333,7 +325,7 @@ impl Store {
     /// `PUT` and `DELETE /v1/memories/{id}/pin`. Doing either twice
     /// changes nothing.
     pub fn pin(&mut self, mind: &Mind, id: Uuid, pinned: bool) -> Result<Value> {
-        let memory = self.find(mind, id)?;
+        let memory = self.find(mind, id)?.memory;
         if memory.pinned == pinned {
             return Ok(memory.to_json());
         }
@@ -342,11 +334,7 @@ impl Store {
 
     /// `DELETE /v1/memories/{id}`: the file moves to `forgotten/`.
     pub fn forget(&mut self, mind: &Mind, id: Uuid) -> Result<()> {
-        self.refresh(&[mind])?;
-        let name = self
-            .index
-            .file_of(mind, id)?
-            .ok_or_else(ApiError::not_found)?;
+        let name = self.find(mind, id)?.name;
         let dir = self.mind_dir(mind);
         let forgotten = dir.join("forgotten");
         DirBuilder::new()
@@ -390,12 +378,6 @@ impl Store {
             .and_then(Value::as_array)
             .ok_or_else(|| bad("`files` must be a list."))?;
         self.refresh(&[mind])?;
-        let recorded: HashMap<Uuid, OffsetDateTime> = self
-            .index
-            .memories(&[mind])?
-            .into_iter()
-            .map(|m| (m.id, m.recorded_at))
-            .collect();
         let dir = self.mind_dir(mind);
         let mut accepted: Vec<(Uuid, String, String)> = Vec::new();
         let mut refused = Vec::new();
@@ -422,19 +404,25 @@ impl Store {
                 }
                 Ok(f) => f,
             };
-            let (id, text) = if let Ok(Some(id)) = f.id() {
-                (id, content.to_owned())
-            } else {
-                let id = import_id(mind, path);
+            // `memory` above checked the id.
+            let (id, adds_id) = match f.id() {
+                Ok(Some(id)) => (id, false),
+                _ => (import_id(mind, path), true),
+            };
+            let held = self.index.memory(mind, id)?;
+            let text = if adds_id {
                 f.set_str("id", &id.to_string());
                 if f.front.get("recorded_at").is_none() {
-                    f.set_time("recorded_at", Some(*recorded.get(&id).unwrap_or(&now)));
+                    let recorded = held.as_ref().map_or(now, |h| h.memory.recorded_at);
+                    f.set_time("recorded_at", Some(recorded));
                 }
-                (id, f.render())
+                f.render()
+            } else {
+                content.to_owned()
             };
             // A new memory gets `<id>.md`, unless another file has that name.
-            let name = if let Some(name) = self.index.file_of(mind, id)? {
-                name
+            let name = if let Some(held) = held {
+                held.name
             } else {
                 let name = format!("{id}.md");
                 if dir.join(&name).symlink_metadata().is_ok() {

@@ -8,13 +8,14 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension as _, params};
-use time::OffsetDateTime;
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use uuid::Uuid;
 
 use crate::file::MemoryFile;
 use crate::memory::{Memory, Mind};
 use crate::priming::Hit;
+use crate::times;
 
 /// Bumped whenever the schema changes; an index of another version is
 /// deleted and built again.
@@ -44,9 +45,43 @@ CREATE TABLE memory (
 CREATE VIRTUAL TABLE fts USING fts5(content, tokenize = 'unicode61 remove_diacritics 0');
 ";
 
-const INDEXED: i64 = 0;
-const UNREADABLE: i64 = 1;
-const DUPLICATE: i64 = 2;
+/// What the index made of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileState {
+    Indexed,
+    /// It does not parse.
+    Unreadable,
+    /// Another file in the mind holds its id.
+    Duplicate,
+}
+
+impl ToSql for FileState {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        let n: i64 = match self {
+            Self::Indexed => 0,
+            Self::Unreadable => 1,
+            Self::Duplicate => 2,
+        };
+        Ok(n.into())
+    }
+}
+
+impl FromSql for FileState {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_i64()? {
+            0 => Ok(Self::Indexed),
+            1 => Ok(Self::Unreadable),
+            2 => Ok(Self::Duplicate),
+            n => Err(FromSqlError::OutOfRange(n)),
+        }
+    }
+}
+
+/// A memory and the name of the file that holds it.
+pub struct Found {
+    pub name: String,
+    pub memory: Memory,
+}
 
 pub struct Index {
     path: PathBuf,
@@ -142,7 +177,7 @@ impl Index {
         let disk = memory_files(&dir)?;
 
         let tx = self.conn.transaction().map_err(sql)?;
-        let indexed: HashMap<String, (Stamp, i64)> = {
+        let indexed: HashMap<String, (Stamp, FileState)> = {
             let mut query = tx
                 .prepare("SELECT name, mtime, size, ino, state FROM file WHERE mind = ?1")
                 .map_err(sql)?;
@@ -176,7 +211,7 @@ impl Index {
             .iter()
             .filter_map(|(name, stamp)| match indexed.get(name) {
                 Some((old, state)) if old == stamp => {
-                    (*state == DUPLICATE).then_some((name, *stamp, false))
+                    (*state == FileState::Duplicate).then_some((name, *stamp, false))
                 }
                 _ => Some((name, *stamp, true)),
             })
@@ -210,32 +245,31 @@ impl Index {
     pub fn memories(&self, minds: &[&Mind]) -> io::Result<Vec<Memory>> {
         let mut query = self
             .conn
-            .prepare("SELECT mind, name, text, changed FROM memory WHERE mind = ?1")
+            .prepare("SELECT name, text, changed FROM memory WHERE mind = ?1")
             .map_err(sql)?;
         let mut out = Vec::new();
         for mind in minds {
             let rows = query
-                .query_map([mind.as_str()], |row| {
-                    Ok((
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, i64>(3)?,
-                    ))
-                })
+                .query_map([mind.as_str()], |row| found(mind, row))
                 .map_err(sql)?;
             for row in rows {
-                let (name, text, changed) = row.map_err(sql)?;
-                let changed = OffsetDateTime::from_unix_timestamp_nanos(i128::from(changed))
-                    .unwrap_or(OffsetDateTime::UNIX_EPOCH);
-                // The text parsed when it was indexed.
-                if let Ok(memory) =
-                    MemoryFile::parse(&text).and_then(|f| f.memory(mind, &name, changed))
-                {
-                    out.push(memory);
-                }
+                out.extend(row.map_err(sql)?.map(|f| f.memory));
             }
         }
         Ok(out)
+    }
+
+    /// One memory of a mind, by id.
+    pub fn memory(&self, mind: &Mind, id: Uuid) -> io::Result<Option<Found>> {
+        self.conn
+            .query_row(
+                "SELECT name, text, changed FROM memory WHERE mind = ?1 AND id = ?2",
+                params![mind.as_str(), id.to_string()],
+                |row| found(mind, row),
+            )
+            .optional()
+            .map(Option::flatten)
+            .map_err(sql)
     }
 
     /// The memories in these minds that hold any of `words`, with their
@@ -289,18 +323,18 @@ impl Index {
             .collect::<Result<_, _>>()
             .map_err(sql)
     }
+}
 
-    /// The name of the file that holds a memory.
-    pub fn file_of(&self, mind: &Mind, id: Uuid) -> io::Result<Option<String>> {
-        self.conn
-            .query_row(
-                "SELECT name FROM memory WHERE mind = ?1 AND id = ?2",
-                params![mind.as_str(), id.to_string()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(sql)
-    }
+/// A memory row as the memory its text holds. The text parsed when it was
+/// indexed, so `None` only if the parser changed since.
+fn found(mind: &Mind, row: &Row<'_>) -> rusqlite::Result<Option<Found>> {
+    let name: String = row.get(0)?;
+    let text: String = row.get(1)?;
+    let changed = times::from_nanos(row.get(2)?);
+    Ok(MemoryFile::parse(&text)
+        .and_then(|f| f.memory(mind, &name, changed))
+        .ok()
+        .map(|memory| Found { name, memory }))
 }
 
 /// Reads one file into the index, and answers its state.
@@ -311,14 +345,13 @@ fn index_file(
     name: &str,
     stamp: Stamp,
     is_new: bool,
-) -> io::Result<i64> {
+) -> io::Result<FileState> {
     let path = dir.join(name);
     let read = fs::read(&path)
         .map_err(|e| e.to_string())
         .and_then(|bytes| String::from_utf8(bytes).map_err(|_| "The file is not UTF-8.".to_owned()))
         .and_then(|text| {
-            let changed = OffsetDateTime::from_unix_timestamp_nanos(i128::from(stamp.mtime))
-                .unwrap_or(OffsetDateTime::UNIX_EPOCH);
+            let changed = times::from_nanos(stamp.mtime);
             let file = MemoryFile::parse(&text).map_err(|e| e.0)?;
             let memory = file.memory(mind, name, changed).map_err(|e| e.0)?;
             Ok((text, memory))
@@ -328,7 +361,7 @@ fn index_file(
             if is_new {
                 eprintln!("botmemd: skipped {}: {message}", path.display());
             }
-            UNREADABLE
+            FileState::Unreadable
         }
         Ok((text, memory)) => {
             let inserted = tx
@@ -352,14 +385,14 @@ fn index_file(
                         memory.id
                     );
                 }
-                DUPLICATE
+                FileState::Duplicate
             } else {
                 tx.execute(
                     "INSERT INTO fts (rowid, content) VALUES (?1, ?2)",
                     params![tx.last_insert_rowid(), memory.content],
                 )
                 .map_err(sql)?;
-                INDEXED
+                FileState::Indexed
             }
         }
     })
