@@ -16,7 +16,7 @@ botd is a backing daemon for bots that anyone, a person or an agent, can attach 
 ## Rules
 
 - Rust only. No Node, no Electron, no web or mobile front ends in this repository. Other front ends belong outside it, built on the published protocols.
-- The docs site in `site/` is the one exception: an Astro Starlight build that renders `docs/` for botd.sh. Node builds it and never ships with botd.
+- The docs site in `site/` is the one exception: a Blume build (Astro underneath) that renders `docs/` for botd.sh; its config is `site/blume.config.ts` and its colors are in `site/theme.css`. Node builds it and never ships with botd.
 - No telemetry. Nothing leaves the machine unless the user configures it.
 - The TUI has no colors of its own. It draws with the terminal's palette.
 - The TUI is focused: one bot or session in the main pane, its tasks on the right, and a picker that floats over the middle to switch. No sidebar on the left. It keeps a context options bar, `?` for keys, mouse and tap everywhere, and is usable at phone width. Navigation uses vim motions.

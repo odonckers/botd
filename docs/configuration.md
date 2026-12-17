@@ -3,8 +3,6 @@ title: Configuration
 description: Where botd keeps its files, how settings are layered, and every key in its config files.
 ---
 
-Where botd keeps its files, how settings are layered, and every key in `config.toml`, bot and profile files, and `.botd.toml`.
-
 > **Draft specification.** This page describes software that is still being built. Names, defaults and behavior can change. The reference tables are generated from the schema in `crates/botd-config`, and a test fails when they differ from it.
 
 All settings live in TOML files under the XDG config directory. No setting is stored in the database. The settings screen and `bot config set` edit the same files and keep your comments.

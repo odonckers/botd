@@ -739,7 +739,7 @@ impl.Bind(ref.component("config")) {
     owns = [impl.glob("crates/botd-config/**")]
 }
 
-# The docs site builds docs/ into botd.sh with Astro Starlight.
+# The docs site builds docs/ into botd.sh with Blume, an Astro-based docs framework.
 impl.Bind(ref.component("docs_site")) {
     owns = [impl.glob("site/**")]
 }
