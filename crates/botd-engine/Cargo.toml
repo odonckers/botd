@@ -12,6 +12,9 @@ homepage.workspace = true
 # Re-exports the scripted fake provider for the server's and the binary's
 # tests. Nothing in a release build turns it on.
 fake = ["botd-provider/fake", "botd-memory/fake"]
+# Re-exports the store's per-test databases for the server's and the
+# binary's tests.
+testing = ["botd-store/testing"]
 
 [dependencies]
 # Effect payloads are JSON in the store's pending-effect rows.

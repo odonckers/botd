@@ -53,6 +53,8 @@ pub use botd_memory::{
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
 pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
+#[cfg(feature = "testing")]
+pub use botd_store::testing;
 pub use botd_store::{
     Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target, TargetError,
 };

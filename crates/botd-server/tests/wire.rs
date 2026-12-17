@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use botd_config::{Location, Sources, XdgPaths};
 use botd_domain::{CommandId, ProjectCommand, ProjectId};
+use botd_engine::testing::TestDatabase;
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     CallId, ClientFrame, ClientHello, CommandOutcome, ErrorCode, PROTOCOL_VERSION, RequestBody,
@@ -18,6 +19,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Running {
     _dir: tempfile::TempDir,
+    _db: Option<TestDatabase>,
     paths: XdgPaths,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
@@ -25,6 +27,11 @@ struct Running {
 
 impl Running {
     async fn start() -> Self {
+        Self::start_on(Some(TestDatabase::new())).await
+    }
+
+    /// A server on `db`, or on the PostgreSQL it runs itself.
+    async fn start_on(db: Option<TestDatabase>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_owned();
         let paths = XdgPaths::resolve(&root, |name| {
@@ -32,11 +39,13 @@ impl Running {
                 .map(|n| root.join(n.to_lowercase()).into_os_string())
         })
         .unwrap();
+        let mut flags = vec!["store.durability=normal".to_owned()];
+        flags.extend(db.iter().map(|db| format!("store.database={}", db.url())));
         let config = botd_config::load(&Sources {
             paths: &paths,
             project_root: None,
             env: &[],
-            flags: &["store.durability=normal".to_owned()],
+            flags: &flags,
             key_names: None,
         })
         .unwrap()
@@ -50,6 +59,7 @@ impl Running {
         }));
         Self {
             _dir: dir,
+            _db: db,
             paths,
             stop: Some(stop),
             task: Some(task),
@@ -594,4 +604,53 @@ async fn memory_is_curated_through_the_server_as_the_bot() {
     assert_eq!(fake.memories("scout").len(), 1);
     assert!(fake.agents().contains(&"scout".to_owned()));
     running.stop().await;
+}
+
+/// With no `store.database` the server runs a PostgreSQL of its own on a
+/// socket in its runtime directory, and stops it with the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_default_database_is_a_postgres_the_server_runs_and_stops() {
+    if rustix::process::getuid().is_root() {
+        eprintln!("skipped: initdb refuses to run as root");
+        return;
+    }
+    if !botd_engine::Cluster::installed(None) {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI needs PostgreSQL on PATH"
+        );
+        eprintln!("skipped: PostgreSQL is not on PATH");
+        return;
+    }
+    let server = Running::start_on(None).await;
+    let data = server.paths.path(Location::Database);
+    assert!(
+        data.join("PG_VERSION").is_file(),
+        "no cluster in {}",
+        data.display()
+    );
+    let postgres = server
+        .paths
+        .dir(botd_config::Dir::Runtime)
+        .join(".s.PGSQL.5432");
+    assert!(postgres.exists(), "no PostgreSQL socket");
+
+    let mut stream = server.connect().await;
+    let create = RequestBody::ProjectCommand {
+        project: PROJECT,
+        command_id: command(1),
+        command: ProjectCommand::Create {
+            title: "managed".to_owned(),
+            root: "/src/managed".to_owned(),
+        },
+    };
+    send(&mut stream, &request(1, create)).await;
+    assert!(matches!(recv(&mut stream).await, ServerFrame::Response(_)));
+    drop(stream);
+
+    server.stop().await;
+    assert!(
+        std::os::unix::net::UnixStream::connect(&postgres).is_err(),
+        "PostgreSQL still answers after the server stopped"
+    );
 }

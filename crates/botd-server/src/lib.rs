@@ -26,8 +26,9 @@ use std::time::Duration;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
 use botd_engine::{
-    Durability, Engine, EngineConfig, EngineError, MemoryClient, MemoryDeadlines, MemoryTarget,
-    NoCheckpoints, ProcessLedger, ProviderDriver, ServerInstanceId,
+    Cluster, ClusterSpec, Durability, Engine, EngineConfig, EngineError, MemoryClient,
+    MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver, ServerInstanceId,
+    Target,
 };
 use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
 use tokio::net::{UnixListener, UnixStream};
@@ -54,6 +55,8 @@ pub enum ServeError {
         error: io::Error,
     },
     Engine(EngineError),
+    /// The managed PostgreSQL did not start, or `store.database` is not usable.
+    Database(String),
 }
 
 impl std::fmt::Display for ServeError {
@@ -73,6 +76,7 @@ impl std::fmt::Display for ServeError {
             ),
             Self::Io { what, error } => write!(f, "{what}: {error}"),
             Self::Engine(e) => write!(f, "starting the engine: {e}"),
+            Self::Database(why) => write!(f, "the database: {why}"),
         }
     }
 }
@@ -115,6 +119,57 @@ fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
     move |error| ServeError::Io { what, error }
 }
 
+/// The database the engine opens, and the cluster that serves it when botd
+/// runs one. `store.database` says which.
+async fn database(
+    paths: &XdgPaths,
+    config: &Config,
+) -> Result<(Option<Cluster>, Target), ServeError> {
+    use botd_config::value::StoreDatabase;
+    match &config.store.database {
+        StoreDatabase::Url(url) => Target::from_url(url)
+            .map(|target| (None, target))
+            .map_err(|e| ServeError::Database(format!("store.database: {e}"))),
+        StoreDatabase::Managed => {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let bin_dir = match config.store.postgres_bin.get() {
+                None => None,
+                Some(dir) => Some(dir.resolve(home.as_deref()).ok_or_else(|| {
+                    ServeError::Database(format!(
+                        "store.postgres_bin is {}, and HOME is not set",
+                        dir.as_str()
+                    ))
+                })?),
+            };
+            let spec = ClusterSpec {
+                data_dir: paths.path(Location::Database),
+                socket_dir: paths.dir(Dir::Runtime).to_owned(),
+                bin_dir,
+                log: paths.path(Location::Logs).join("postgres.log"),
+                throwaway: None,
+            };
+            // The cluster's client runs its own runtime, which a thread of
+            // this one cannot host.
+            let cluster = tokio::task::spawn_blocking(move || Cluster::start(&spec))
+                .await
+                .map_err(|e| ServeError::Database(e.to_string()))?
+                .map_err(|e| ServeError::Database(e.to_string()))?;
+            let target = cluster.target().clone();
+            Ok((Some(cluster), target))
+        }
+    }
+}
+
+/// Shuts the managed cluster down, if there is one, and waits.
+async fn stop_database(cluster: Option<Cluster>) {
+    let Some(cluster) = cluster else { return };
+    match tokio::task::spawn_blocking(move || cluster.stop()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "stopping the managed PostgreSQL failed"),
+        Err(error) => tracing::warn!(%error, "stopping the managed PostgreSQL failed"),
+    }
+}
+
 /// A started server: lock held, engine booted, socket bound.
 pub struct Server {
     engine: Engine,
@@ -123,6 +178,8 @@ pub struct Server {
     /// The hub's task, which holds the engine until it ends.
     hub: tokio::task::JoinHandle<()>,
     ledger: Arc<ProcessLedger>,
+    /// The managed PostgreSQL, stopped after the engine has.
+    cluster: Option<Cluster>,
     socket: PathBuf,
     record: PathBuf,
     // Held for the life of the server; the OS releases it on exit.
@@ -171,11 +228,12 @@ impl Server {
             ProcessLedger::open(&ledger_dir, ServerInstanceId::random()).map_err(io_error(
                 format!("opening the process ledger {}", ledger_dir.display()),
             ))?;
+        let (cluster, database) = database(paths, config).await?;
         let drivers = register(&ledger);
         let info = server_info(config, &drivers, &paths.path(Location::Asks));
         let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
-        let (engine, boot) = Engine::start(EngineConfig {
-            database: paths.path(Location::Database),
+        let (engine, boot) = match Engine::start(EngineConfig {
+            database,
             durability: match config.store.durability {
                 botd_config::value::Durability::Full => Durability::Full,
                 botd_config::value::Durability::Normal => Durability::Normal,
@@ -191,12 +249,19 @@ impl Server {
             memory: memory(paths, config),
         })
         .await
-        .map_err(ServeError::Engine)?;
+        {
+            Ok(started) => started,
+            Err(e) => {
+                stop_database(cluster).await;
+                return Err(ServeError::Engine(e));
+            }
+        };
         tracing::info!(?boot, "the engine started");
         let (hub, hub_task) = match hub::start(engine.clone()).await {
             Ok(hub) => hub,
             Err(e) => {
                 engine.shutdown().await;
+                stop_database(cluster).await;
                 return Err(ServeError::Engine(e));
             }
         };
@@ -205,6 +270,7 @@ impl Server {
             Ok(bound) => bound,
             Err(e) => {
                 engine.shutdown().await;
+                stop_database(cluster).await;
                 return Err(e);
             }
         };
@@ -221,6 +287,7 @@ impl Server {
             engine,
             listener,
             ledger,
+            cluster,
             socket,
             record,
             _lock: lock,
@@ -271,6 +338,7 @@ impl Server {
         let _ = std::fs::remove_file(&self.socket);
         let _ = std::fs::remove_file(&self.record);
         self.engine.shutdown().await;
+        stop_database(self.cluster).await;
     }
 }
 
