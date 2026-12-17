@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/botd-domain",
+    "crates/botd-config",
+    "crates/botd-store",
+    "crates/botd-provider",
+    "crates/botd-provider-claude",
+    "crates/botd-provider-codex",
+    "crates/botd-vcs",
+    "crates/botd-memory",
+    "crates/botd-engine",
+    "crates/botd-protocol",
+    "crates/botd-server",
+    "crates/botd-client",
+    "crates/botd-tui",
+    "crates/botd",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+# Path dependencies between members. Which crate may depend on which is set by
+# `uses` and `forbids` in .ael/system.k and enforced by `ael check`.
+[workspace.dependencies]
+botd-domain = { path = "crates/botd-domain" }
+botd-config = { path = "crates/botd-config" }
+botd-store = { path = "crates/botd-store" }
+botd-provider = { path = "crates/botd-provider" }
+botd-provider-claude = { path = "crates/botd-provider-claude" }
+botd-provider-codex = { path = "crates/botd-provider-codex" }
+botd-vcs = { path = "crates/botd-vcs" }
+botd-memory = { path = "crates/botd-memory" }
+botd-engine = { path = "crates/botd-engine" }
+botd-protocol = { path = "crates/botd-protocol" }
+botd-server = { path = "crates/botd-server" }
+botd-client = { path = "crates/botd-client" }
+botd-tui = { path = "crates/botd-tui" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+
+# The bundled SQLite is C compiled by the build script. Unoptimized, it made
+# the store's slowest debug-build test take 41 s instead of 28 s.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3

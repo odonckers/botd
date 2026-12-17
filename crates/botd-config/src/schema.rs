@@ -1,0 +1,642 @@
+//! The schema: every key of every file, declared once.
+//!
+//! Each `table!` block declares a Rust struct and, from the same lines, the
+//! [`KeyDef`] list that validation, `bot config`, the JSON Schema and the docs
+//! page read. [`CONFIG`], [`PROJECT`], [`BOT`] and [`PROFILE`] arrange the
+//! tables into the shape of each file.
+
+use toml_edit::Value;
+
+#[allow(clippy::wildcard_imports)]
+use crate::value::*;
+
+/// When a changed value takes effect in a running process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applies {
+    /// At the next start.
+    Boot,
+    /// At once.
+    Live,
+}
+
+/// Which files may set a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Only this machine's `config.toml`, the environment and flags.
+    Machine,
+    /// Also a project's `.botd.toml`.
+    Project,
+}
+
+/// A key's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultValue {
+    /// A TOML value.
+    Toml(&'static str),
+    /// No fixed value; the text says what applies instead.
+    Described(&'static str),
+    /// The key must be set.
+    Required,
+}
+
+/// One key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyDef {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub default: DefaultValue,
+    pub applies: Applies,
+    pub scope: Scope,
+    /// The key names a credential. It holds a file path or a variable name,
+    /// never the credential itself, so its values are shown. A key whose
+    /// values must be redacted says so in its kind instead: see
+    /// [`Kind::holds_secrets`].
+    pub names_credential: bool,
+    pub doc: &'static str,
+}
+
+impl KeyDef {
+    /// The description on one line.
+    pub fn description(&self) -> String {
+        self.doc.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+}
+
+pub(crate) type BuildError = (&'static str, String);
+
+/// Looks up a table's values by key, for `build`.
+pub(crate) type Lookup<'f, 'v> = &'f dyn Fn(&str) -> Option<&'v Value>;
+
+fn parse_default<T: ConfigValue>(toml: &str) -> Result<T, String> {
+    let value: Value = toml
+        .parse()
+        .map_err(|e| format!("bad default `{toml}`: {e}"))?;
+    T::parse(&value)
+}
+
+/// Declares a table: a struct whose fields are its keys, plus `KEYS`.
+///
+/// Each key is `name: Type = default, Boot|Live, Machine|Project[, credential];`
+/// with its doc comment as the key's description. The default is a TOML
+/// literal, `(? "text")` for a described default (the field is an `Option`),
+/// or `(!)` for a required key.
+macro_rules! table {
+    (@ty $ty:ty, (? $d:literal)) => { Option<$ty> };
+    (@ty $ty:ty, $d:tt) => { $ty };
+    (@default (? $d:literal)) => { DefaultValue::Described($d) };
+    (@default (!)) => { DefaultValue::Required };
+    (@default $d:literal) => { DefaultValue::Toml($d) };
+    (@credential) => { false };
+    (@credential credential) => { true };
+    (@build $get:ident, $key:expr, $ty:ty, (? $d:literal)) => {
+        $get($key).map(<$ty as ConfigValue>::parse).transpose().map_err(|e| ($key, e))
+    };
+    (@build $get:ident, $key:expr, $ty:ty, (!)) => {
+        match $get($key) {
+            Some(v) => <$ty as ConfigValue>::parse(v).map_err(|e| ($key, e)),
+            None => Err(($key, "is required".to_owned())),
+        }
+    };
+    (@build $get:ident, $key:expr, $ty:ty, $d:literal) => {
+        match $get($key) {
+            Some(v) => <$ty as ConfigValue>::parse(v),
+            None => parse_default::<$ty>($d),
+        }
+        .map_err(|e| ($key, e))
+    };
+    (
+        $(#[doc = $tdoc:literal])*
+        $name:ident {
+            $(
+                $(#[doc = $doc:literal])+
+                $field:ident: $ty:ty = $default:tt, $applies:ident, $scope:ident $(, $credential:ident)?;
+            )*
+        }
+    ) => {
+        $(#[doc = $tdoc])*
+        #[derive(Debug, Clone, PartialEq)]
+        pub struct $name {
+            $($(#[doc = $doc])+ pub $field: table!(@ty $ty, $default),)*
+        }
+
+        impl $name {
+            pub const KEYS: &'static [KeyDef] = &[$(KeyDef {
+                name: stringify!($field),
+                kind: <$ty as ConfigValue>::KIND,
+                default: table!(@default $default),
+                applies: Applies::$applies,
+                scope: Scope::$scope,
+                names_credential: table!(@credential $($credential)?),
+                doc: concat!($($doc),+),
+            }),*];
+
+            pub(crate) fn build(get: Lookup<'_, '_>) -> Result<Self, BuildError> {
+                Ok(Self { $($field: table!(@build get, stringify!($field), $ty, $default)?,)* })
+            }
+        }
+    };
+}
+
+table! {
+    /// `[server]`. Read by the server.
+    Server {
+        /// TCP addresses to listen on with TLS, in addition to the local socket, such as
+        /// `"0.0.0.0:7443"`. Empty means no TCP listener.
+        listen: Vec<HostPort> = "[]", Boot, Machine;
+        /// The name clients show for this server. Empty means the machine's host name.
+        name: String = r#""""#, Live, Machine;
+        /// The role a newly paired device gets: `operator` (can do everything) or `observer`
+        /// (can read, cannot change anything). `bot pair --role` overrides it.
+        default_device_role: DeviceRole = r#""operator""#, Live, Machine;
+        /// Keep the machine from sleeping while any turn is running.
+        keep_awake: bool = "true", Live, Machine;
+        /// How often the server checks each provider's install and sign-in state.
+        provider_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine;
+        /// `error`, `warn`, `info`, `debug` or `trace`.
+        log_level: LogLevel = r#""info""#, Live, Machine;
+        /// Log files older than this are deleted.
+        log_retention: Duration<HOUR, { 3650 * DAY }> = r#""14d""#, Live, Machine;
+    }
+}
+
+table! {
+    /// `[store]`. Read by the server.
+    Store {
+        /// `full` flushes each commit to disk before it is acknowledged, so an accepted task
+        /// survives a power cut. `normal` leaves it to SQLite's write-ahead log, which is faster
+        /// and can lose the last moments of work on a power cut.
+        durability: Durability = r#""full""#, Boot, Machine;
+    }
+}
+
+table! {
+    /// `[threads]`. Read by the server. Applies to new threads.
+    Threads {
+        /// `instance/model`, such as `claude/opus`. Empty means the first enabled provider
+        /// instance and its own default model.
+        default_model: ModelRef = r#""""#, Live, Project;
+        /// Model options by id, such as `effort = "high"`. Each provider lists its options in the
+        /// model picker and in `bot providers`. An option the model lacks is ignored.
+        default_model_options: ModelOptions = "{}", Live, Project;
+        /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider
+        /// lacks is shown as unavailable and never emulated.
+        permission_mode: PermissionMode = r#""auto""#, Live, Machine;
+        /// Where a new thread runs: `project` (the project folder) or `worktree` (a new git
+        /// worktree and branch).
+        run_in: RunIn = r#""project""#, Live, Project;
+        /// A message sent while a turn runs: `steer` sends it into the running turn, `queue`
+        /// holds it for the next turn. When the provider declines a steer, the message is queued.
+        follow_up: FollowUp = r#""steer""#, Live, Project;
+        /// When to compact a long idle thread: `on_return` (when you send the next message),
+        /// `before_cache_expires`, or `off`.
+        idle_compaction: IdleCompaction = r#""on_return""#, Live, Machine;
+    }
+}
+
+table! {
+    /// `[worktrees]`. Read by the server.
+    Worktrees {
+        /// Branch a new worktree from the remote's copy of the base branch instead of the local one.
+        start_from_origin: bool = "true", Live, Project;
+        /// Submodules to check out in a new worktree: `recursive`, `top_level` or `none`.
+        submodules: Submodules = r#""recursive""#, Live, Project;
+        /// Remove a thread's worktree and branch when you delete the thread.
+        remove_on_thread_delete: bool = "false", Live, Project;
+        /// Remove a worktree this long after its thread was last active. Empty means never. A
+        /// worktree with uncommitted changes is never removed automatically.
+        remove_after: MaybeDuration<HOUR, { 3650 * DAY }> = r#""""#, Live, Project;
+    }
+}
+
+table! {
+    /// `[git]`. Read by the server.
+    Git {
+        /// How often to fetch each open project's remote in the background. Empty turns
+        /// background fetch off.
+        fetch_interval: MaybeDuration<30, { 7 * DAY }> = r#""5m""#, Live, Machine;
+        /// How worktree branches are named: `static` (prefix and a short id) or `generated` (a
+        /// model names it from the first message).
+        branch_naming: BranchNaming = r#""static""#, Live, Project;
+        /// Prefix for new branches, followed by `/`.
+        branch_prefix: String = r#""botd""#, Live, Project;
+        /// Extra instructions for `generated` branch names.
+        branch_instructions: String = r#""""#, Live, Project;
+        /// `instance/model` used to write commit messages, pull request text and generated branch
+        /// names. Empty means the thread's own model.
+        writer_model: ModelRef = r#""""#, Live, Project;
+        /// `repo_conventions` (follow the repository's history), `conventional_commits`, or `custom`.
+        commit_style: CommitStyle = r#""repo_conventions""#, Live, Project;
+        /// Instructions for commit and pull request text. Required when `commit_style` is `custom`.
+        commit_instructions: String = r#""""#, Live, Project;
+        /// Fill in the repository's pull request template when it has one.
+        follow_pr_template: bool = "true", Live, Project;
+    }
+}
+
+table! {
+    /// `[providers.<instance>]`. Read by the server. One account on one provider CLI.
+    Provider {
+        /// `claude` or `codex`. Required for any instance not named `claude` or `codex`.
+        driver: Driver = (? "the instance name"), Boot, Machine;
+        /// Turn the instance off without deleting its table. Threads on a disabled instance stay
+        /// readable.
+        enabled: bool = "true", Live, Machine;
+        /// Label in the model picker. Empty means the instance name.
+        display_name: String = r#""""#, Live, Machine;
+        /// The executable, as a path or a name looked up on `PATH`.
+        binary: String = (? r#"`"claude"` or `"codex"`"#), Live, Machine;
+        /// The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: an
+        /// absolute path or one under `~/`. Empty means the CLI's default. Set it to give an
+        /// instance its own sign-in.
+        home: MaybePath = r#""""#, Live, Machine;
+        /// Extra arguments for the CLI, one array item per argument. The Claude Code driver does
+        /// not pass them yet.
+        args: Vec<String> = "[]", Live, Machine;
+        /// Environment variables to set.
+        env: std::collections::BTreeMap<String, SecretString> = "{}", Live, Machine;
+        /// Names of variables to pass through from the server's own environment. Nothing else is
+        /// passed except the basics (`PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `TERM`, `TMPDIR`) and
+        /// the proxy and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, in either
+        /// case, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`).
+        inherit_env: Vec<EnvName> = "[]", Live, Machine, credential;
+        /// Variables whose value is read from a file, such as an API key.
+        /// The file must be yours, and no other user may read or write it: the instance is not
+        /// started otherwise.
+        env_files: std::collections::BTreeMap<String, CredentialPath> = "{}", Live, Machine, credential;
+        /// Model ids to leave out of the model picker.
+        hidden_models: Vec<String> = "[]", Live, Machine;
+        /// Close a session's process after this long with no turn running. The thread resumes in
+        /// a new process on the next message.
+        idle_timeout: Duration<10, { 7 * DAY }> = r#""5m""#, Live, Machine;
+    }
+}
+
+table! {
+    /// `[hosts.<name>]`. Read by the client. A server this client can reach.
+    Host {
+        /// Routes to try in order. The first that connects is used. See the route keys below.
+        routes: Routes = (? r#"`[{ kind = "socket" }]` for `local`, else required"#), Boot, Machine;
+        /// Connect to this host when none is named. At most one host may set it.
+        default: bool = "false", Boot, Machine;
+        /// When a `socket` route finds no server running, start one in the background and wait
+        /// for it. Has no effect on other routes.
+        autostart: bool = "true", Boot, Machine;
+    }
+}
+
+table! {
+    /// `[tui]`. Read by the client.
+    Tui {
+        /// Rex integration: `auto` detects Rex from its environment variables and a status query.
+        /// `off` never uses it.
+        rex: Rex = r#""auto""#, Boot, Machine;
+        /// Capture mouse clicks and scrolling. Turn it off to let the terminal select text.
+        mouse: bool = "true", Live, Machine;
+        /// `wide` (panels side by side), `narrow` (one panel at a time with a tab bar), or `auto`.
+        layout: Layout = r#""auto""#, Live, Machine;
+        /// With `layout = "auto"`, use the narrow layout when the terminal is narrower than this
+        /// many columns.
+        narrow_below: u16 = "100", Live, Machine;
+        /// Tool calls in the transcript: `show_all`, `hide_successful` or `hide_all`.
+        tool_calls: ToolCalls = r#""show_all""#, Live, Machine;
+        /// `unified` or `split` (old and new side by side, in the wide layout only).
+        diff_layout: DiffLayout = r#""unified""#, Live, Machine;
+        /// Hide changes that only touch whitespace.
+        diff_ignore_whitespace: bool = "false", Live, Machine;
+        /// Wrap long lines in the transcript. Off, long lines scroll sideways.
+        word_wrap: bool = "true", Live, Machine;
+        /// `24h` or `12h`.
+        time_format: TimeFormat = r#""24h""#, Live, Machine;
+        /// Order threads within a project by `updated` or `created`.
+        thread_sort: ThreadSort = r#""updated""#, Live, Machine;
+        /// Ask before deleting a thread, reverting a checkpoint or cancelling a task.
+        confirm_destructive: bool = "true", Live, Machine;
+    }
+}
+
+/// `keys.<context>.<action>`. Read by the client. A leaf of a map, not a
+/// table, so it is declared directly.
+pub const BINDING: KeyDef = KeyDef {
+    name: "<action>",
+    kind: <KeyBinding as ConfigValue>::KIND,
+    default: DefaultValue::Described("the action's default keys"),
+    applies: Applies::Live,
+    scope: Scope::Machine,
+    names_credential: false,
+    doc: "The keys bound to an action in a context. An empty array unbinds the action.",
+};
+
+table! {
+    /// `[notifications]`. Read by the client.
+    Notifications {
+        /// What to notify about: `decision` (something waits on you), `task_finished`,
+        /// `task_failed`, `turn_finished`, `turn_failed`.
+        events: Vec<NotificationEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine;
+        /// Ring the terminal bell.
+        bell: bool = "true", Live, Machine;
+        /// Show an operating system notification, through `osascript` on macOS or `notify-send`
+        /// on Linux.
+        desktop: bool = "false", Live, Machine;
+        /// Do not notify about the thread that is on screen.
+        skip_when_visible: bool = "true", Live, Machine;
+    }
+}
+
+table! {
+    /// `[schedule]`. Read by the server.
+    Schedule {
+        /// Off, no scheduled task fires. Tasks are kept.
+        enabled: bool = "true", Live, Machine;
+        /// A fire time missed while the server was down: `run_once` runs it once after start,
+        /// `skip` waits for the next.
+        missed: MissedFire = r#""run_once""#, Live, Machine;
+        /// IANA time zone for daily times, such as `Europe/Amsterdam`. Empty means the server
+        /// machine's time zone.
+        timezone: String = r#""""#, Live, Machine;
+    }
+}
+
+table! {
+    /// `[bots]`. Read by the server.
+    Bots {
+        /// The bot that receives `bot run` when none is named. Empty means `bot run`
+        /// must name one. The name is checked against `bots/` when it is used, not when
+        /// the file loads.
+        default: NameRef = r#""""#, Live, Machine;
+    }
+}
+
+table! {
+    /// A bot file, `bots/<name>.toml`.
+    BotFile {
+        /// Shown beside the bot in the TUI and in `bot run --help`.
+        description: String = r#""""#, Live, Machine;
+        /// Standing instructions, given to the agent ahead of everything else in its thread.
+        instructions: String = (!), Live, Machine;
+        /// `instance/model`.
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine;
+        /// Model options by id.
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
+        /// The bot's own permission mode. Worker threads it starts take theirs from
+        /// their profile or `[threads]`.
+        permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine;
+    }
+}
+
+table! {
+    /// A profile file, `profiles/<name>.toml`.
+    ProfileFile {
+        /// Shown in the profile picker and to bots choosing a profile.
+        description: String = r#""""#, Live, Machine;
+        /// Given to the agent ahead of the prompt.
+        instructions: String = (!), Live, Machine;
+        /// `instance/model`.
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine;
+        /// Model options by id.
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
+        /// As in `[threads]`.
+        permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine;
+        /// Start in plan mode, where the agent proposes a plan before it edits. Needs a provider
+        /// with plan mode.
+        plan: bool = "false", Live, Machine;
+        /// `project` or `worktree`.
+        run_in: RunIn = (? "`threads.run_in`"), Live, Machine;
+    }
+}
+
+table! {
+    /// `[scripts.<name>]` in `.botd.toml`.
+    Script {
+        /// A shell command, run with `sh -c` in the thread's folder (the project or its
+        /// worktree). `<name>` is lowercase letters, digits and `-`.
+        command: String = (!), Live, Project;
+        /// Shown in the command palette.
+        description: String = r#""""#, Live, Project;
+    }
+}
+
+table! {
+    /// `[worktree]` in `.botd.toml`.
+    WorktreeSetup {
+        /// Commands run in order in each new worktree, before the agent starts.
+        setup: Vec<String> = "[]", Live, Project;
+        /// Hold the thread's first turn until setup finishes. Off, the agent starts while setup runs.
+        wait_for_setup: bool = "true", Live, Project;
+        /// Commands run in a worktree just before botd removes it.
+        teardown: Vec<String> = "[]", Live, Project;
+    }
+}
+
+/// What a map table's names may contain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameRule {
+    /// ASCII letters, digits, `-` and `_`.
+    Ident,
+    /// Lowercase ASCII letters, digits and `-`. See [`Name`].
+    Name,
+    /// Any non-empty string.
+    Any,
+}
+
+impl NameRule {
+    pub(crate) fn check(self, s: &str) -> Result<(), String> {
+        let ok = match self {
+            Self::Ident => {
+                !s.is_empty()
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            }
+            Self::Name => Name::new(s).is_ok(),
+            Self::Any => !s.is_empty(),
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("`{s}` is not a valid name here"))
+        }
+    }
+}
+
+/// The shape of a file, or of a table in it.
+#[derive(Debug, Clone, Copy)]
+pub enum Node {
+    Table {
+        keys: &'static [KeyDef],
+        tables: &'static [(&'static str, Node)],
+        /// Another table whose children are also valid here.
+        extends: Option<&'static Node>,
+    },
+    /// A table of user-named entries, each shaped like `of`.
+    Map {
+        placeholder: &'static str,
+        names: NameRule,
+        of: &'static Node,
+    },
+    Leaf(&'static KeyDef),
+}
+
+const fn keys(keys: &'static [KeyDef]) -> Node {
+    Node::Table {
+        keys,
+        tables: &[],
+        extends: None,
+    }
+}
+
+/// `config.toml`.
+pub const CONFIG: Node = Node::Table {
+    keys: &[],
+    tables: &[
+        ("server", keys(Server::KEYS)),
+        ("store", keys(Store::KEYS)),
+        ("threads", keys(Threads::KEYS)),
+        ("worktrees", keys(Worktrees::KEYS)),
+        ("git", keys(Git::KEYS)),
+        (
+            "providers",
+            Node::Map {
+                placeholder: "<instance>",
+                names: NameRule::Ident,
+                of: &keys(Provider::KEYS),
+            },
+        ),
+        (
+            "hosts",
+            Node::Map {
+                placeholder: "<name>",
+                names: NameRule::Ident,
+                of: &keys(Host::KEYS),
+            },
+        ),
+        ("tui", keys(Tui::KEYS)),
+        (
+            "keys",
+            Node::Map {
+                placeholder: "<context>",
+                names: NameRule::Ident,
+                of: &Node::Map {
+                    placeholder: "<action>",
+                    names: NameRule::Any,
+                    of: &Node::Leaf(&BINDING),
+                },
+            },
+        ),
+        ("notifications", keys(Notifications::KEYS)),
+        ("schedule", keys(Schedule::KEYS)),
+        ("bots", keys(Bots::KEYS)),
+    ],
+    extends: None,
+};
+
+/// A project's `.botd.toml`: its own tables, plus every `config.toml` key,
+/// of which only the project-scoped ones are allowed.
+pub const PROJECT: Node = Node::Table {
+    keys: &[],
+    tables: &[
+        (
+            "scripts",
+            Node::Map {
+                placeholder: "<name>",
+                names: NameRule::Name,
+                of: &keys(Script::KEYS),
+            },
+        ),
+        ("worktree", keys(WorktreeSetup::KEYS)),
+    ],
+    extends: Some(&CONFIG),
+};
+
+/// `bots/<name>.toml`.
+pub const BOT: Node = keys(BotFile::KEYS);
+
+/// `profiles/<name>.toml`.
+pub const PROFILE: Node = keys(ProfileFile::KEYS);
+
+/// A child of a node, found by name.
+pub(crate) enum Child {
+    Leaf(&'static KeyDef),
+    Node(&'static Node),
+}
+
+impl Node {
+    /// The child named `name`, for a table node.
+    pub(crate) fn child(&'static self, name: &str) -> Option<Child> {
+        match self {
+            Self::Table {
+                keys,
+                tables,
+                extends,
+            } => keys
+                .iter()
+                .find(|k| k.name == name)
+                .map(Child::Leaf)
+                .or_else(|| {
+                    tables
+                        .iter()
+                        .find(|(n, _)| *n == name)
+                        .map(|(_, node)| Child::Node(node))
+                })
+                .or_else(|| extends.and_then(|e| e.child(name))),
+            Self::Map { .. } | Self::Leaf(_) => None,
+        }
+    }
+
+    /// Every child name of a table node, for suggestions.
+    pub(crate) fn child_names(&self) -> Vec<&'static str> {
+        match self {
+            Self::Table {
+                keys,
+                tables,
+                extends,
+            } => {
+                let mut names: Vec<_> = keys
+                    .iter()
+                    .map(|k| k.name)
+                    .chain(tables.iter().map(|(n, _)| *n))
+                    .collect();
+                if let Some(e) = extends {
+                    names.extend(e.child_names());
+                }
+                names
+            }
+            Self::Map { .. } | Self::Leaf(_) => Vec::new(),
+        }
+    }
+
+    /// Every key under this node, with its dotted path. Map entries are shown
+    /// by their placeholder, such as `providers.<instance>.binary`.
+    pub fn keys(&'static self) -> Vec<(String, &'static KeyDef)> {
+        let mut out = Vec::new();
+        self.collect("", &mut out);
+        out
+    }
+
+    fn collect(&'static self, prefix: &str, out: &mut Vec<(String, &'static KeyDef)>) {
+        let join = |name: &str| {
+            if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}.{name}")
+            }
+        };
+        match self {
+            Self::Table {
+                keys,
+                tables,
+                extends,
+            } => {
+                if let Some(e) = extends {
+                    e.collect(prefix, out);
+                }
+                out.extend(keys.iter().map(|k| (join(k.name), k)));
+                for (name, node) in *tables {
+                    node.collect(&join(name), out);
+                }
+            }
+            Self::Map {
+                placeholder, of, ..
+            } => of.collect(&join(placeholder), out),
+            Self::Leaf(def) => out.push((prefix.to_owned(), def)),
+        }
+    }
+}

@@ -1,0 +1,484 @@
+//! How a thread decides events for a command.
+
+use crate::id::{ItemId, RequestId, TurnId};
+use crate::rejection::Rejection;
+use crate::vocab::{
+    ClosedStatus, ItemContent, ItemOutcome, ProviderContent, RequestAnswer, RequestDetails,
+    RequestResolution, TurnCheckpoint, TurnOutcome, UserMessage,
+};
+
+use super::{EngineCommand, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase};
+
+impl ThreadStream {
+    /// Decides the events for a client command.
+    ///
+    /// A command whose goal already holds decides to no events, so dispatching
+    /// it again right after it was applied changes nothing.
+    pub fn decide(&self, command: &ThreadCommand) -> Result<Vec<ThreadEvent>, Rejection> {
+        let Some(thread) = &self.thread else {
+            return match command {
+                ThreadCommand::Create {
+                    project,
+                    title,
+                    provider,
+                    model,
+                    permission_mode,
+                } => Ok(vec![ThreadEvent::ThreadCreated {
+                    project: *project,
+                    title: title.clone(),
+                    provider: provider.clone(),
+                    model: model.clone(),
+                    permission_mode: *permission_mode,
+                }]),
+                _ => Err(Rejection::NotCreated),
+            };
+        };
+        match command {
+            ThreadCommand::Create {
+                project,
+                title,
+                provider,
+                model,
+                permission_mode,
+            } => {
+                let same = thread.project == *project
+                    && &thread.title == title
+                    && &thread.provider == provider
+                    && &thread.model == model
+                    && thread.permission_mode == *permission_mode;
+                if same {
+                    Ok(vec![])
+                } else {
+                    Err(Rejection::AlreadyExists)
+                }
+            }
+            ThreadCommand::Rename { title } => Ok(unless(&thread.title == title, || {
+                ThreadEvent::ThreadRenamed {
+                    title: title.clone(),
+                }
+            })),
+            ThreadCommand::SetArchived { archived } => {
+                Ok(unless(thread.archived == *archived, || {
+                    if *archived {
+                        ThreadEvent::ThreadArchived
+                    } else {
+                        ThreadEvent::ThreadUnarchived
+                    }
+                }))
+            }
+            ThreadCommand::SetPermissionMode { mode } => {
+                Ok(unless(thread.permission_mode == *mode, || {
+                    ThreadEvent::PermissionModeSet { mode: *mode }
+                }))
+            }
+            ThreadCommand::SetModel { model } => {
+                Ok(unless(&thread.model == model, || ThreadEvent::ModelSet {
+                    model: model.clone(),
+                }))
+            }
+            ThreadCommand::SendMessage {
+                turn,
+                item,
+                message,
+            } => send_message(thread, *turn, *item, message),
+            ThreadCommand::CancelQueuedTurn { turn } => match thread.known_turn(*turn)?.phase() {
+                TurnPhase::Queued => Ok(vec![ThreadEvent::TurnCancelled { turn: *turn }]),
+                TurnPhase::Cancelled => Ok(vec![]),
+                _ => Err(wrong_phase(thread, *turn)),
+            },
+            ThreadCommand::Interrupt { turn } => interrupt(thread, *turn),
+            ThreadCommand::AnswerRequest { request, answer } => {
+                answer_request(thread, *request, answer)
+            }
+        }
+    }
+
+    /// Decides the events for a fact the engine records.
+    ///
+    /// Like [`decide`](Self::decide), a fact that already holds decides to no events.
+    pub fn decide_engine(&self, command: &EngineCommand) -> Result<Vec<ThreadEvent>, Rejection> {
+        let thread = self.thread.as_ref().ok_or(Rejection::NotCreated)?;
+        match command {
+            EngineCommand::StartTurn { turn } => start_turn(thread, *turn),
+            EngineCommand::ConfirmTurnStarted { turn } => match thread.known_turn(*turn)?.phase() {
+                TurnPhase::Queued | TurnPhase::Cancelled => Err(wrong_phase(thread, *turn)),
+                TurnPhase::Starting => Ok(vec![ThreadEvent::TurnRunning { turn: *turn }]),
+                _ => Ok(vec![]),
+            },
+            EngineCommand::RecordItem {
+                turn,
+                item,
+                content,
+                outcome,
+            } => record_item(thread, *turn, *item, content, outcome.as_ref()),
+            EngineCommand::CloseItem {
+                turn,
+                item,
+                outcome,
+            } => close_item(thread, *turn, *item, outcome),
+            EngineCommand::OpenRequest {
+                turn,
+                request,
+                details,
+            } => open_request(thread, *turn, *request, details),
+            EngineCommand::WithdrawRequest { request } => {
+                let existing = thread
+                    .request(*request)
+                    .ok_or(Rejection::RequestNotFound { request: *request })?;
+                Ok(unless(!existing.is_open(), || {
+                    ThreadEvent::RequestResolved {
+                        turn: existing.turn,
+                        request: *request,
+                        resolution: RequestResolution::Withdrawn,
+                    }
+                }))
+            }
+            EngineCommand::RecordUsage { turn, usage } => {
+                let found = thread.known_turn(*turn)?;
+                if found.usage == Some(*usage) {
+                    return Ok(vec![]);
+                }
+                let mut events = provider_output(thread, *turn)?;
+                events.push(ThreadEvent::UsageRecorded {
+                    turn: *turn,
+                    usage: *usage,
+                });
+                Ok(events)
+            }
+            EngineCommand::BindNativeThread { provider, native } => {
+                let bound = thread
+                    .native
+                    .as_ref()
+                    .is_some_and(|b| &b.provider == provider && &b.native == native);
+                Ok(unless(bound, || ThreadEvent::NativeThreadBound {
+                    provider: provider.clone(),
+                    native: native.clone(),
+                }))
+            }
+            EngineCommand::ReportPromptDropped { turn } => {
+                let found = thread.known_turn(*turn)?;
+                match found.phase() {
+                    _ if found.prompt_dropped => Ok(vec![]),
+                    phase if phase.is_in_flight() => {
+                        Ok(vec![ThreadEvent::PromptDropped { turn: *turn }])
+                    }
+                    _ => Err(wrong_phase(thread, *turn)),
+                }
+            }
+            EngineCommand::ReportTurnEnded { turn, outcome } => {
+                report_turn_ended(thread, *turn, outcome)
+            }
+            EngineCommand::SettleTurn { turn, checkpoint } => {
+                match thread.known_turn(*turn)?.phase() {
+                    TurnPhase::Finishing => Ok(settle(thread, *turn, checkpoint.clone())),
+                    phase if phase.is_settled() => Ok(vec![]),
+                    _ => Err(wrong_phase(thread, *turn)),
+                }
+            }
+            EngineCommand::RecoverTurn { turn } => recover(thread, *turn),
+        }
+    }
+}
+
+fn unless(holds: bool, event: impl FnOnce() -> ThreadEvent) -> Vec<ThreadEvent> {
+    if holds { vec![] } else { vec![event()] }
+}
+
+fn wrong_phase(thread: &Thread, turn: TurnId) -> Rejection {
+    match thread.turn(turn) {
+        Some(t) => Rejection::WrongPhase {
+            turn,
+            phase: t.phase(),
+        },
+        None => Rejection::TurnNotFound { turn },
+    }
+}
+
+/// Whether a provider may still report items and usage for a turn in this phase.
+pub(super) const fn accepts_provider_output(phase: TurnPhase) -> bool {
+    matches!(
+        phase,
+        TurnPhase::Running | TurnPhase::WaitingOnUser | TurnPhase::Finishing
+    )
+}
+
+/// The events that must precede provider output for `turn`.
+///
+/// Output for a starting turn shows the provider started it, so the turn
+/// moves to running first. Output for a queued or settled turn is refused.
+fn provider_output(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejection> {
+    match thread.known_turn(turn)?.phase() {
+        TurnPhase::Starting => Ok(vec![ThreadEvent::TurnRunning { turn }]),
+        phase if accepts_provider_output(phase) => Ok(vec![]),
+        _ => Err(wrong_phase(thread, turn)),
+    }
+}
+
+fn send_message(
+    thread: &Thread,
+    turn: TurnId,
+    item: ItemId,
+    message: &UserMessage,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    if message.text.trim().is_empty() && message.attachments.is_empty() {
+        return Err(Rejection::EmptyMessage);
+    }
+    if let Some(existing) = thread.turn(turn) {
+        let same = existing.prompt == item
+            && thread
+                .item(item)
+                .is_some_and(|i| matches!(&i.content, ItemContent::UserMessage(m) if m == message));
+        return match existing.phase() {
+            _ if !same => Err(Rejection::AlreadyExists),
+            // The message was queued and then cancelled. Sending it again
+            // would not queue it, so saying it was sent would be false.
+            TurnPhase::Cancelled => Err(wrong_phase(thread, turn)),
+            _ => Ok(vec![]),
+        };
+    }
+    if thread.item(item).is_some() {
+        return Err(Rejection::ItemConflict { item });
+    }
+    Ok(vec![ThreadEvent::TurnQueued {
+        turn,
+        item,
+        message: message.clone(),
+    }])
+}
+
+fn interrupt(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejection> {
+    let found = thread.known_turn(turn)?;
+    let request = unless(found.interrupt_requested, || {
+        ThreadEvent::InterruptRequested { turn }
+    });
+    match found.phase() {
+        TurnPhase::Queued => Err(wrong_phase(thread, turn)),
+        TurnPhase::Starting | TurnPhase::Running => Ok(request),
+        // Nothing runs until the user answers, so the turn finishes now. The
+        // provider still has to be told, which the recorded request says.
+        TurnPhase::WaitingOnUser => {
+            let mut events = request;
+            events.extend(finish(found, TurnOutcome::Interrupted));
+            Ok(events)
+        }
+        _ => Ok(vec![]),
+    }
+}
+
+fn answer_request(
+    thread: &Thread,
+    request: RequestId,
+    answer: &RequestAnswer,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let existing = thread
+        .request(request)
+        .ok_or(Rejection::RequestNotFound { request })?;
+    match &existing.resolution {
+        None if existing.details.accepts(answer) => Ok(vec![ThreadEvent::RequestResolved {
+            turn: existing.turn,
+            request,
+            resolution: RequestResolution::Answered {
+                answer: answer.clone(),
+            },
+        }]),
+        None => Err(Rejection::AnswerDoesNotFit { request }),
+        Some(RequestResolution::Answered { answer: given }) if given == answer => Ok(vec![]),
+        Some(_) => Err(Rejection::RequestNotOpen { request }),
+    }
+}
+
+fn start_turn(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejection> {
+    match thread.known_turn(turn)?.phase() {
+        TurnPhase::Queued => {}
+        TurnPhase::Cancelled => return Err(wrong_phase(thread, turn)),
+        _ => return Ok(vec![]),
+    }
+    if let Some(other) = thread.in_flight_turn() {
+        return Err(Rejection::AnotherTurnUnsettled { turn: other.id });
+    }
+    if thread.next_queued_turn().map(Turn::id) != Some(turn) {
+        return Err(Rejection::NotNextInQueue { turn });
+    }
+    Ok(vec![ThreadEvent::TurnStarting {
+        turn,
+        provider: thread.provider.clone(),
+        model: thread.model.clone(),
+        permission_mode: thread.permission_mode,
+    }])
+}
+
+/// Refuses an outcome that cannot end an item with this content.
+fn check_outcome(
+    item: ItemId,
+    content: &ProviderContent,
+    outcome: &ItemOutcome,
+) -> Result<(), Rejection> {
+    match &outcome.result {
+        Some(result) if !result.fits(content) => Err(Rejection::ItemConflict { item }),
+        None if !outcome.fits(content) => Err(Rejection::ResultMissing { item }),
+        _ => Ok(()),
+    }
+}
+
+fn record_item(
+    thread: &Thread,
+    turn: TurnId,
+    item: ItemId,
+    content: &ProviderContent,
+    outcome: Option<&ItemOutcome>,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let mut events = provider_output(thread, turn)?;
+    let conflict = Rejection::ItemConflict { item };
+    let Some(existing) = thread.item(item) else {
+        if let Some(outcome) = outcome {
+            check_outcome(item, content, outcome)?;
+        }
+        events.push(ThreadEvent::ItemRecorded {
+            turn,
+            item,
+            content: content.clone(),
+            outcome: outcome.cloned(),
+        });
+        return Ok(events);
+    };
+    let ItemContent::Provider(recorded) = &existing.content else {
+        return Err(conflict);
+    };
+    if existing.turn != turn || !recorded.same_kind(content) {
+        return Err(conflict);
+    }
+    if recorded == content && existing.outcome.as_ref() == outcome {
+        return Ok(vec![]);
+    }
+    if existing.status().is_open() && recorded != content {
+        return Err(Rejection::ProgressNotStored { item });
+    }
+    // Recorded already, and closing goes through `CloseItem`.
+    Err(conflict)
+}
+
+fn close_item(
+    thread: &Thread,
+    turn: TurnId,
+    item: ItemId,
+    outcome: &ItemOutcome,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let mut events = provider_output(thread, turn)?;
+    let conflict = Rejection::ItemConflict { item };
+    let existing = thread.item(item).ok_or(Rejection::ItemNotFound { item })?;
+    let ItemContent::Provider(recorded) = &existing.content else {
+        return Err(conflict);
+    };
+    if existing.turn != turn {
+        return Err(conflict);
+    }
+    check_outcome(item, recorded, outcome)?;
+    if existing.outcome.as_ref() == Some(outcome) {
+        return Ok(vec![]);
+    }
+    if !existing.status().is_open() {
+        return Err(conflict);
+    }
+    events.push(ThreadEvent::ItemClosed {
+        turn,
+        item,
+        outcome: outcome.clone(),
+    });
+    Ok(events)
+}
+
+fn open_request(
+    thread: &Thread,
+    turn: TurnId,
+    request: RequestId,
+    details: &RequestDetails,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    if let Some(existing) = thread.request(request) {
+        return if existing.turn == turn && &existing.details == details {
+            Ok(vec![])
+        } else {
+            Err(Rejection::AlreadyExists)
+        };
+    }
+    if thread.known_turn(turn)?.phase() == TurnPhase::Finishing {
+        return Err(wrong_phase(thread, turn));
+    }
+    let mut events = provider_output(thread, turn)?;
+    events.push(ThreadEvent::RequestOpened {
+        turn,
+        request,
+        details: details.clone(),
+    });
+    Ok(events)
+}
+
+fn report_turn_ended(
+    thread: &Thread,
+    turn: TurnId,
+    outcome: &TurnOutcome,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let found = thread.known_turn(turn)?;
+    match found.phase() {
+        TurnPhase::Queued | TurnPhase::Cancelled => Err(wrong_phase(thread, turn)),
+        // A turn that never ran can only have failed to start.
+        TurnPhase::Starting if !matches!(outcome, TurnOutcome::Failed { .. }) => {
+            let mut events = vec![ThreadEvent::TurnRunning { turn }];
+            events.extend(finish(found, outcome.clone()));
+            Ok(events)
+        }
+        TurnPhase::Starting | TurnPhase::Running | TurnPhase::WaitingOnUser => {
+            Ok(finish(found, outcome.clone()))
+        }
+        _ => Ok(vec![]),
+    }
+}
+
+/// Moves an in-flight turn to finishing and expires its open requests.
+fn finish(turn: &Turn, outcome: TurnOutcome) -> Vec<ThreadEvent> {
+    let mut events = vec![ThreadEvent::TurnFinishing {
+        turn: turn.id,
+        outcome,
+    }];
+    events.extend(
+        turn.open_requests
+            .iter()
+            .map(|&request| ThreadEvent::RequestResolved {
+                turn: turn.id,
+                request,
+                resolution: RequestResolution::Expired,
+            }),
+    );
+    events
+}
+
+/// Closes a turn's open items and settles it.
+fn settle(thread: &Thread, turn: TurnId, checkpoint: TurnCheckpoint) -> Vec<ThreadEvent> {
+    let open_items = thread.turn(turn).map_or(&[][..], |t| &t.open_items);
+    let mut events: Vec<ThreadEvent> = open_items
+        .iter()
+        .map(|&item| ThreadEvent::ItemClosed {
+            turn,
+            item,
+            outcome: ItemOutcome {
+                status: ClosedStatus::Interrupted,
+                result: None,
+            },
+        })
+        .collect();
+    events.push(ThreadEvent::TurnSettled { turn, checkpoint });
+    events
+}
+
+fn recover(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejection> {
+    let found = thread.known_turn(turn)?;
+    match found.phase() {
+        TurnPhase::Starting | TurnPhase::Running | TurnPhase::WaitingOnUser => {
+            // Finishing changes no item, so the open items are the same after it.
+            let mut events = finish(found, TurnOutcome::Interrupted);
+            events.extend(settle(thread, turn, TurnCheckpoint::NotCaptured));
+            Ok(events)
+        }
+        TurnPhase::Finishing => Ok(settle(thread, turn, TurnCheckpoint::NotCaptured)),
+        _ => Ok(vec![]),
+    }
+}

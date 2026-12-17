@@ -1,0 +1,27 @@
+# botd
+
+botd is a backing daemon for bots that anyone, a person or an agent, can attach to: a Rust daemon that runs bots, tasks and sessions on top of coding agents (Claude Code and Codex first), and a ratatui terminal client that attaches to it. It is defined by open protocols that other daemons and front ends can implement. See `ROADMAP.md` for the plan.
+
+## Shape
+
+- **Server.** `botd`, a long-lived daemon that owns bots, tasks, threads and sessions, provider adapters, the event store, git, checkpoints, scheduled tasks and workflows. Several clients can attach at once, locally or over the network.
+- **Bots, tasks and sessions.** A bot is a named agent with memory. A task is a described chunk of work; the bot it is handed to coordinates it and starts as many threads as it needs. A session is one agent on one project, with no bot or task.
+- **Memory.** Bots remember through a memory server the user runs (Mordant first), reached with the Priming standard.
+- **Protocols.** The wire protocol and the agent tool endpoint are open specifications. A change a front end or another server could observe is written into the specification first.
+- **TUI.** `bot`, the ratatui client and command line that connects to a local or remote server. Rex is the first-class terminal. Every other terminal must work with standard sequences.
+- **Storage and config.** XDG directories under the name `botd`. The store format is botd's own. Every config key is documented in the config spec.
+
+## Rules
+
+- Rust only. No Node, no Electron, no web or mobile front ends in this repository. Other front ends belong outside it, built on the published protocols.
+- The docs site in `site/` is the one exception: an Astro Starlight build that renders `docs/` for botd.sh. Node builds it and never ships with botd.
+- No telemetry. Nothing leaves the machine unless the user configures it.
+- The TUI has no colors of its own. It draws with the terminal's palette.
+- The TUI is focused: one bot or session in the main pane, its tasks on the right, and a picker that floats over the middle to switch. No sidebar on the left. It keeps a context options bar, `?` for keys, mouse and tap everywhere, and is usable at phone width. Navigation uses vim motions.
+- Provider adapters share one interface designed for every provider. Only Claude Code and Codex are implemented at first.
+- Commit messages and pull request titles follow Conventional Commits. See `CONTRIBUTING.md`.
+
+## Reference
+
+- The architecture spec in `.ael/` defines components, their boundaries and their behavior. `ael check` enforces it, and `ael contract <file>` shows what a file may do. A change to the spec needs the maintainer's approval.
+- Documentation lives in `docs/`, as Markdown that reads the same on GitHub and on the site. Each page starts with a `title` in its front matter, and pages link to each other by file, as `./install.md`. The configuration reference, `docs/configuration.md`, is generated in part from the schema; rewrite its tables with `BOTD_BLESS=1 cargo test -p botd-config --test docs`.

@@ -1,0 +1,522 @@
+//! The server on its socket, spoken to frame by frame.
+
+use std::time::Duration;
+
+use botd_config::{Location, Sources, XdgPaths};
+use botd_domain::{CommandId, ProjectCommand, ProjectId};
+use botd_protocol::codec::{self, Decoded};
+use botd_protocol::{
+    CallId, ClientFrame, ClientHello, CommandOutcome, ErrorCode, PROTOCOL_VERSION, RequestBody,
+    RequestFrame, ResponseBody, ResyncReason, Role, ServerFrame, ShellChange, SnapshotBody,
+    SubscriptionId, Target,
+};
+use botd_server::Server;
+use tokio::net::UnixStream;
+use tokio::sync::oneshot;
+
+const PATIENCE: Duration = Duration::from_secs(30);
+
+struct Running {
+    _dir: tempfile::TempDir,
+    paths: XdgPaths,
+    stop: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Running {
+    async fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let paths = XdgPaths::resolve(&root, |name| {
+            name.strip_prefix("XDG_")
+                .map(|n| root.join(n.to_lowercase()).into_os_string())
+        })
+        .unwrap();
+        let config = botd_config::load(&Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &["store.durability=normal".to_owned()],
+            key_names: None,
+        })
+        .unwrap()
+        .config;
+        let server = Server::start(&paths, &config, |_| Vec::new())
+            .await
+            .unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(server.run(async {
+            let _ = stopped.await;
+        }));
+        Self {
+            _dir: dir,
+            paths,
+            stop: Some(stop),
+            task: Some(task),
+        }
+    }
+
+    async fn stop(mut self) {
+        let _ = self.stop.take().unwrap().send(());
+        self.task.take().unwrap().await.unwrap();
+    }
+
+    async fn raw(&self) -> UnixStream {
+        UnixStream::connect(self.paths.path(Location::Socket))
+            .await
+            .unwrap()
+    }
+
+    /// A connection past the hello exchange.
+    async fn connect(&self) -> UnixStream {
+        let mut stream = self.raw().await;
+        send(&mut stream, &hello(PROTOCOL_VERSION)).await;
+        match recv(&mut stream).await {
+            ServerFrame::Hello(hello) => assert_eq!(hello.role, Role::Operator),
+            other => panic!("{other:?}"),
+        }
+        stream
+    }
+}
+
+fn hello(protocol: u32) -> ClientFrame {
+    ClientFrame::Hello(ClientHello {
+        protocol,
+        client: "wire test".to_owned(),
+    })
+}
+
+fn request(id: u64, body: RequestBody) -> ClientFrame {
+    ClientFrame::Request(RequestFrame {
+        id: CallId(id),
+        body,
+    })
+}
+
+async fn send(stream: &mut UnixStream, frame: &ClientFrame) {
+    codec::write(stream, frame).await.unwrap();
+}
+
+/// The next frame that is not a heartbeat.
+async fn recv(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> ServerFrame {
+    loop {
+        let frame = tokio::time::timeout(PATIENCE, codec::read::<ServerFrame>(stream))
+            .await
+            .expect("a frame in time")
+            .unwrap();
+        match frame {
+            Some(Decoded::Frame(ServerFrame::Heartbeat)) => {}
+            Some(Decoded::Frame(frame)) => return frame,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+const PROJECT: ProjectId = ProjectId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0001);
+
+fn command(n: u128) -> CommandId {
+    CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0000 + n)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_reports_the_log_and_another_version_is_refused() {
+    let server = Running::start().await;
+
+    let mut old = server.raw().await;
+    send(&mut old, &hello(PROTOCOL_VERSION + 1)).await;
+    match recv(&mut old).await {
+        ServerFrame::Error(e) => {
+            assert_eq!(e.code, ErrorCode::VersionMismatch);
+            assert_eq!(e.id, None);
+            assert!(e.message.contains("update the server"), "{}", e.message);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        codec::read::<ServerFrame>(&mut old)
+            .await
+            .unwrap()
+            .is_none(),
+        "closed"
+    );
+
+    let mut early = server.raw().await;
+    send(&mut early, &ClientFrame::Heartbeat).await;
+    assert!(
+        matches!(recv(&mut early).await, ServerFrame::Error(e) if e.code == ErrorCode::HelloRequired)
+    );
+
+    let mut client = server.raw().await;
+    send(&mut client, &hello(PROTOCOL_VERSION)).await;
+    let ServerFrame::Hello(hello) = recv(&mut client).await else {
+        panic!("a hello")
+    };
+    assert_eq!(hello.protocol, PROTOCOL_VERSION);
+    assert_eq!(hello.high_water, None, "an empty log");
+
+    // A frame of a type the server does not know is skipped.
+    let mut unknown = br#"{"type":"from_the_future"}"#.to_vec();
+    let mut framed = u32::try_from(unknown.len()).unwrap().to_be_bytes().to_vec();
+    framed.append(&mut unknown);
+    tokio::io::AsyncWriteExt::write_all(&mut client, &framed)
+        .await
+        .unwrap();
+    send(&mut client, &request(1, RequestBody::DescribeServer)).await;
+    match recv(&mut client).await {
+        ServerFrame::Response(r) => {
+            assert_eq!(r.id, CallId(1));
+            assert!(matches!(r.body, ResponseBody::Server(info) if info.providers.is_empty()));
+        }
+        other => panic!("{other:?}"),
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_and_its_retry_reach_subscribers_once() {
+    let server = Running::start().await;
+    let mut client = server.connect().await;
+    let subscription = SubscriptionId(1);
+    send(
+        &mut client,
+        &request(
+            1,
+            RequestBody::Subscribe {
+                subscription,
+                target: Target::Shell,
+                after: None,
+            },
+        ),
+    )
+    .await;
+    // The snapshot may come before the response.
+    let (mut subscribed, mut snapshot) = (false, false);
+    while !(subscribed && snapshot) {
+        match recv(&mut client).await {
+            ServerFrame::Response(r) => {
+                assert_eq!(r.body, ResponseBody::Subscribed { resumed: false });
+                subscribed = true;
+            }
+            ServerFrame::Snapshot(s) => {
+                assert_eq!(s.sequence, None);
+                assert!(matches!(s.body, SnapshotBody::Shell(shell) if shell.projects.is_empty()));
+                snapshot = true;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let create = RequestBody::ProjectCommand {
+        project: PROJECT,
+        command_id: command(1),
+        command: ProjectCommand::Create {
+            title: "demo".to_owned(),
+            root: "/srv/demo".to_owned(),
+        },
+    };
+    send(&mut client, &request(2, create.clone())).await;
+    let mut outcome = None;
+    let mut event = None;
+    while outcome.is_none() || event.is_none() {
+        match recv(&mut client).await {
+            ServerFrame::Response(r) => outcome = Some(r.body),
+            ServerFrame::Event(e) => event = Some(e),
+            other => panic!("{other:?}"),
+        }
+    }
+    let first = ResponseBody::Outcome(CommandOutcome::Accepted {
+        events: 1,
+        through: Some(botd_domain::Sequence(1)),
+    });
+    assert_eq!(outcome.unwrap(), first);
+    let event = event.unwrap();
+    assert_eq!((event.sequence.0, event.previous), (1, None));
+    let botd_protocol::EventBody::Shell(shell) = event.body else {
+        panic!("a shell event")
+    };
+    assert!(
+        matches!(&shell.changes[..], [ShellChange::ProjectUpserted { project }] if project.root == "/srv/demo")
+    );
+
+    // The retry answers the first outcome and publishes nothing.
+    send(&mut client, &request(3, create)).await;
+    match recv(&mut client).await {
+        ServerFrame::Response(r) => assert_eq!((r.id, r.body), (CallId(3), first)),
+        other => panic!("{other:?}"),
+    }
+    server.stop().await;
+}
+
+#[expect(clippy::too_many_lines, reason = "two clients in one story")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscriber_that_stops_reading_is_told_to_resync() {
+    let server = Running::start().await;
+    let mut slow = server.connect().await;
+    let subscription = SubscriptionId(9);
+    send(
+        &mut slow,
+        &request(
+            1,
+            RequestBody::Subscribe {
+                subscription,
+                target: Target::Shell,
+                after: None,
+            },
+        ),
+    )
+    .await;
+
+    // Another client renames the project many times while `slow` reads
+    // nothing. Commands are pipelined, then their answers read.
+    let fast = server.connect().await;
+    // Long titles, so the socket's own buffers hold few frames.
+    let renames: u64 = 1300;
+    let pad = "x".repeat(2000);
+    // `slow` keeps the connection alive with heartbeats while it reads
+    // nothing; what else it sends goes through `to_slow`.
+    let (mut slow_reader, mut slow_writer) = slow.into_split();
+    let (to_slow, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<ClientFrame>();
+    tokio::spawn(async move {
+        loop {
+            let frame = tokio::select! {
+                frame = outgoing.recv() => match frame {
+                    Some(frame) => frame,
+                    None => return,
+                },
+                () = tokio::time::sleep(Duration::from_secs(5)) => ClientFrame::Heartbeat,
+            };
+            if codec::write(&mut slow_writer, &frame).await.is_err() {
+                return;
+            }
+        }
+    });
+    {
+        let mut frames = Vec::new();
+        frames.extend(
+            codec::encode(&request(
+                0,
+                RequestBody::ProjectCommand {
+                    project: PROJECT,
+                    command_id: command(0),
+                    command: ProjectCommand::Create {
+                        title: "t".to_owned(),
+                        root: "/srv".to_owned(),
+                    },
+                },
+            ))
+            .unwrap(),
+        );
+        for n in 1..=renames {
+            frames.extend(
+                codec::encode(&request(
+                    n,
+                    RequestBody::ProjectCommand {
+                        project: PROJECT,
+                        command_id: command(u128::from(n)),
+                        command: ProjectCommand::Rename {
+                            title: format!("title {n} {pad}"),
+                        },
+                    },
+                ))
+                .unwrap(),
+            );
+        }
+        let (mut reader, mut writer) = fast.into_split();
+        let writing = tokio::spawn(async move {
+            tokio::io::AsyncWriteExt::write_all(&mut writer, &frames)
+                .await
+                .unwrap();
+            // Then heartbeats, so a loaded machine does not make it look silent.
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if codec::write(&mut writer, &ClientFrame::Heartbeat)
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let mut answered = 0;
+        while answered <= renames {
+            match codec::read::<ServerFrame>(&mut reader).await.unwrap() {
+                Some(Decoded::Frame(ServerFrame::Response(_))) => answered += 1,
+                Some(Decoded::Frame(ServerFrame::Heartbeat)) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        writing.abort();
+    }
+
+    // `slow` gets a bounded run of frames, then is told to resync.
+    let mut frames = 0;
+    let reason = loop {
+        match recv(&mut slow_reader).await {
+            ServerFrame::Resync(r) => {
+                assert_eq!(r.subscription, subscription);
+                break r.reason;
+            }
+            _ => frames += 1,
+        }
+    };
+    assert_eq!(reason, ResyncReason::Behind);
+    assert!(
+        frames < usize::try_from(renames).unwrap(),
+        "{frames} frames were buffered"
+    );
+
+    // Subscribing again gives a snapshot, and the events after it reach
+    // the latest state.
+    to_slow
+        .send(request(
+            2,
+            RequestBody::Subscribe {
+                subscription,
+                target: Target::Shell,
+                after: None,
+            },
+        ))
+        .unwrap();
+    let snapshot = loop {
+        if let ServerFrame::Snapshot(s) = recv(&mut slow_reader).await {
+            break s;
+        }
+    };
+    let SnapshotBody::Shell(mut shell) = snapshot.body else {
+        panic!("a shell snapshot")
+    };
+    let mut at = snapshot.sequence;
+    let last = format!("title {renames} {pad}");
+    while shell.projects[0].title != last {
+        let ServerFrame::Event(event) = recv(&mut slow_reader).await else {
+            continue;
+        };
+        assert_eq!(event.previous, at);
+        at = Some(event.sequence);
+        let botd_protocol::EventBody::Shell(changes) = event.body else {
+            panic!("a shell event")
+        };
+        changes.changes.iter().for_each(|c| shell.apply(c));
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_of_an_unknown_method_is_refused_and_the_connection_stays() {
+    let server = Running::start().await;
+    let mut stream = server.connect().await;
+    let raw = br#"{"type":"request","id":7,"body":{"method":"list_devices"}}"#;
+    let mut frame = u32::try_from(raw.len()).unwrap().to_be_bytes().to_vec();
+    frame.extend_from_slice(raw);
+    tokio::io::AsyncWriteExt::write_all(&mut stream, &frame)
+        .await
+        .unwrap();
+    match recv(&mut stream).await {
+        ServerFrame::Error(e) => {
+            assert_eq!(e.id, Some(CallId(7)));
+            assert_eq!(e.code, ErrorCode::UnknownMethod);
+        }
+        other => panic!("{other:?}"),
+    }
+    send(&mut stream, &request(8, RequestBody::DescribeServer)).await;
+    match recv(&mut stream).await {
+        ServerFrame::Response(r) => assert_eq!(r.id, CallId(8)),
+        other => panic!("{other:?}"),
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_sends_requests_and_reads_nothing_is_stopped_being_read() {
+    let server = Running::start().await;
+    let mut stream = server.connect().await;
+    let frame = codec::encode(&request(1, RequestBody::DescribeServer)).unwrap();
+    let flood: Vec<u8> = frame.repeat(200_000);
+    // The server stops reading once its in-flight requests and its queue
+    // are full, so writing stalls while nobody reads answers. Without a
+    // bound it reads on, however slowly.
+    let mut written = 0;
+    for chunk in flood.chunks(64 * 1024) {
+        let wrote = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::io::AsyncWriteExt::write_all(&mut stream, chunk),
+        )
+        .await;
+        if wrote.is_err() {
+            break;
+        }
+        written += chunk.len();
+    }
+    assert!(
+        written < 4 * 1024 * 1024,
+        "the server read {written} bytes of requests it could not answer"
+    );
+    drop(stream);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_server_with_another_data_directory_leaves_a_live_socket_alone() {
+    let server = Running::start().await;
+    let other = tempfile::tempdir().unwrap();
+    let runtime = server
+        .paths
+        .dir(botd_config::Dir::Runtime)
+        .parent()
+        .unwrap()
+        .to_owned();
+    let root = other.path().to_owned();
+    let paths = XdgPaths::resolve(&root, |name| {
+        if name == "XDG_RUNTIME_DIR" {
+            return Some(runtime.clone().into_os_string());
+        }
+        name.strip_prefix("XDG_")
+            .map(|n| root.join(n.to_lowercase()).into_os_string())
+    })
+    .unwrap();
+    assert_eq!(
+        paths.path(Location::Socket),
+        server.paths.path(Location::Socket)
+    );
+    let config = botd_config::load(&Sources {
+        paths: &paths,
+        project_root: None,
+        env: &[],
+        flags: &["store.durability=normal".to_owned()],
+        key_names: None,
+    })
+    .unwrap()
+    .config;
+    let second = Server::start(&paths, &config, |_| Vec::new()).await;
+    assert!(
+        matches!(second, Err(botd_server::ServeError::SocketInUse { .. })),
+        "{:?}",
+        second.as_ref().err()
+    );
+    // The first server still answers.
+    let mut stream = server.connect().await;
+    send(&mut stream, &request(1, RequestBody::DescribeServer)).await;
+    assert!(matches!(recv(&mut stream).await, ServerFrame::Response(_)));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_root_must_be_absolute() {
+    let server = Running::start().await;
+    let mut stream = server.connect().await;
+    let create = RequestBody::ProjectCommand {
+        project: PROJECT,
+        command_id: command(1),
+        command: ProjectCommand::Create {
+            title: "demo".to_owned(),
+            root: "demo".to_owned(),
+        },
+    };
+    send(&mut stream, &request(1, create)).await;
+    match recv(&mut stream).await {
+        ServerFrame::Error(e) => {
+            assert_eq!((e.id, e.code), (Some(CallId(1)), ErrorCode::Malformed));
+        }
+        other => panic!("{other:?}"),
+    }
+    server.stop().await;
+}

@@ -1,0 +1,730 @@
+//! The TUI driven by keys and taps and drawn to a test terminal, against
+//! hand-built mirrors of a server's state.
+
+use std::collections::BTreeMap;
+
+use botd_client::domain::{
+    ApprovalAction, ClosedStatus, ItemId, ItemOutcome, LogId, ModelId, ModelSelection,
+    PermissionMode, ProjectId, ProviderContent, ProviderInstanceId, RequestAnswer, RequestDetails,
+    RequestId, RequestOption, ThreadEvent, ThreadId, ThreadStream, Timestamp, TurnCheckpoint,
+    TurnId, TurnOutcome, UserMessage,
+};
+use botd_client::protocol::{
+    Decision, ProjectSummary, Role, ShellSnapshot, ThreadStatus, ThreadSummary,
+};
+use botd_client::{ShellMirror, Status, Streaming, SyncState, ThreadMirror, View};
+use botd_tui::{Command, Data, Effect, Event, Model, Screen};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::style::Color;
+
+const HOME: &str = "/work/demo";
+const THREAD: ThreadId = ThreadId::from_u128(10);
+const PROJECT: ProjectId = ProjectId::from_u128(20);
+const TURN: TurnId = TurnId::from_u128(30);
+const REQUEST: RequestId = RequestId::from_u128(40);
+const SECOND: RequestId = RequestId::from_u128(41);
+const OTHER: ThreadId = ThreadId::from_u128(11);
+
+fn model_selection() -> ModelSelection {
+    ModelSelection {
+        model: ModelId("sonnet".to_owned()),
+        options: BTreeMap::new(),
+    }
+}
+
+fn provider() -> ProviderInstanceId {
+    ProviderInstanceId("claude".to_owned())
+}
+
+/// The TUI with the server state it reads, as the runtime holds them.
+struct Ui {
+    model: Model,
+    shell: View<ShellMirror>,
+    thread: Option<View<ThreadMirror>>,
+    status: Status,
+    effects: Vec<Effect>,
+}
+
+impl Ui {
+    fn new(width: u16, height: u16) -> Self {
+        Self {
+            model: Model::new(HOME.to_owned(), (width, height)),
+            shell: View {
+                sync: SyncState::Live,
+                mirror: Some(ShellMirror {
+                    sequence: None,
+                    shell: ShellSnapshot::default(),
+                }),
+            },
+            thread: None,
+            status: Status::Connected {
+                server: "botd".to_owned(),
+                log_id: LogId::from_u128(1),
+                role: Role::Operator,
+            },
+            effects: Vec::new(),
+        }
+    }
+
+    fn send(&mut self, event: Event) {
+        let data = Data {
+            shell: &self.shell,
+            thread: self.thread.as_ref(),
+            status: &self.status,
+        };
+        let effects = botd_tui::update(&mut self.model, event, &data);
+        self.effects.extend(effects);
+    }
+
+    /// Types keys: plain characters, or `<enter>`, `<esc>`, `<tab>`,
+    /// `<c-x>` for control-x.
+    fn keys(&mut self, keys: &str) {
+        let mut rest = keys;
+        while !rest.is_empty() {
+            let (key, next) = if let Some(after) = rest.strip_prefix('<') {
+                let end = after.find('>').expect("closed key name");
+                let name = &after[..end];
+                let key = match name {
+                    "enter" => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    "esc" => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                    "tab" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+                    "bs" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                    "down" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                    _ => {
+                        let c = name.strip_prefix("c-").expect("known key name");
+                        KeyEvent::new(
+                            KeyCode::Char(c.chars().next().unwrap()),
+                            KeyModifiers::CONTROL,
+                        )
+                    }
+                };
+                (key, &after[end + 1..])
+            } else {
+                let c = rest.chars().next().unwrap();
+                let mods = if c.is_uppercase() {
+                    KeyModifiers::SHIFT
+                } else {
+                    KeyModifiers::NONE
+                };
+                (KeyEvent::new(KeyCode::Char(c), mods), &rest[c.len_utf8()..])
+            };
+            self.send(Event::Key(key));
+            rest = next;
+        }
+    }
+
+    fn tap(&mut self, x: u16, y: u16) {
+        self.send(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }));
+    }
+
+    /// Taps the place [`find`](Self::find) finds `text`.
+    fn tap_text(&mut self, text: &str) {
+        let (x, y) = self
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} is not on screen:\n{}", self.screen()));
+        self.tap(x, y);
+    }
+
+    fn terminal(&self) -> Terminal<TestBackend> {
+        let (width, height) = self.model.size;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let data = Data {
+            shell: &self.shell,
+            thread: self.thread.as_ref(),
+            status: &self.status,
+        };
+        terminal
+            .draw(|frame| botd_tui::render(frame, &self.model, &data))
+            .unwrap();
+        terminal
+    }
+
+    fn rows(&self) -> Vec<String> {
+        let terminal = self.terminal();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    fn screen(&self) -> String {
+        self.rows().join("\n")
+    }
+
+    /// Where `text` is first drawn, from the bottom: the options bar wins
+    /// over the same words in the conversation.
+    fn find(&self, text: &str) -> Option<(u16, u16)> {
+        self.rows().iter().enumerate().rev().find_map(|(y, row)| {
+            let at = row.find(text)?;
+            let x = row[..at].chars().count();
+            Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?))
+        })
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.find(text).is_some()
+    }
+
+    fn with_session(&mut self, events: &[ThreadEvent]) {
+        let shell = &mut self.shell.mirror.as_mut().unwrap().shell;
+        shell.projects = vec![ProjectSummary {
+            id: PROJECT,
+            title: "demo".to_owned(),
+            root: HOME.to_owned(),
+            created_at: Timestamp(0),
+        }];
+        shell.threads = vec![ThreadSummary {
+            id: THREAD,
+            project: PROJECT,
+            title: "say hi".to_owned(),
+            provider: provider(),
+            model: model_selection(),
+            permission_mode: PermissionMode::ApprovalRequired,
+            status: ThreadStatus::Running,
+            archived: false,
+            turns: 1,
+            queued_turns: 0,
+            open_decisions: 0,
+            created_at: Timestamp(0),
+            last_activity_at: Timestamp(0),
+        }];
+        self.set_thread(events, Vec::new());
+    }
+
+    fn set_thread(&mut self, events: &[ThreadEvent], streaming: Vec<Streaming>) {
+        self.replace_thread(events, streaming);
+        self.send(Event::Changed);
+    }
+
+    /// Replaces the thread's mirror without telling the update function,
+    /// as when a key is read before the change that came first.
+    fn replace_thread(&mut self, events: &[ThreadEvent], streaming: Vec<Streaming>) {
+        let mut stream = ThreadStream::new(THREAD);
+        for event in events {
+            stream.apply(event, Timestamp(0)).unwrap();
+        }
+        self.thread = Some(View {
+            sync: SyncState::Live,
+            mirror: Some(ThreadMirror {
+                sequence: None,
+                stream,
+                elided: std::collections::BTreeSet::new(),
+                streaming,
+            }),
+        });
+    }
+}
+
+fn created() -> ThreadEvent {
+    ThreadEvent::ThreadCreated {
+        project: PROJECT,
+        title: "say hi".to_owned(),
+        provider: provider(),
+        model: model_selection(),
+        permission_mode: PermissionMode::ApprovalRequired,
+    }
+}
+
+fn running(prompt: &str) -> Vec<ThreadEvent> {
+    vec![
+        created(),
+        ThreadEvent::TurnQueued {
+            turn: TURN,
+            item: ItemId::from_u128(1),
+            message: UserMessage {
+                text: prompt.to_owned(),
+                attachments: Vec::new(),
+            },
+        },
+        ThreadEvent::TurnStarting {
+            turn: TURN,
+            provider: provider(),
+            model: model_selection(),
+            permission_mode: PermissionMode::ApprovalRequired,
+        },
+        ThreadEvent::TurnRunning { turn: TURN },
+    ]
+}
+
+fn reply(text: &str) -> Vec<ThreadEvent> {
+    vec![
+        ThreadEvent::ItemRecorded {
+            turn: TURN,
+            item: ItemId::from_u128(2),
+            content: ProviderContent::AssistantMessage {
+                text: text.to_owned(),
+            },
+            outcome: Some(ItemOutcome {
+                status: ClosedStatus::Completed,
+                result: None,
+            }),
+        },
+        ThreadEvent::TurnFinishing {
+            turn: TURN,
+            outcome: TurnOutcome::Completed,
+        },
+        ThreadEvent::TurnSettled {
+            turn: TURN,
+            checkpoint: TurnCheckpoint::NotCaptured,
+        },
+    ]
+}
+
+fn approval() -> ThreadEvent {
+    let option = |id: &str, label: &str| RequestOption {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        description: None,
+    };
+    ThreadEvent::RequestOpened {
+        turn: TURN,
+        request: REQUEST,
+        details: RequestDetails::Approval {
+            action: ApprovalAction::Command,
+            summary: "ls -la".to_owned(),
+            options: vec![option("allow", "Allow"), option("deny", "Deny")],
+        },
+    }
+}
+
+/// Starts a session from the picker with `prompt` and returns the effect.
+fn start_session(ui: &mut Ui, prompt: &str) {
+    ui.keys("<enter>");
+    ui.keys(prompt);
+    ui.keys("<enter>");
+}
+
+#[test]
+fn a_session_starts_from_the_picker_and_streams_its_reply() {
+    let mut ui = Ui::new(120, 30);
+    assert!(ui.shows("Sessions"), "{}", ui.screen());
+    assert!(ui.shows("+ New session in demo"), "{}", ui.screen());
+
+    start_session(&mut ui, "say hi");
+    assert_eq!(
+        ui.effects,
+        [Effect::Start {
+            root: HOME.to_owned(),
+            title: "say hi".to_owned(),
+            prompt: "say hi".to_owned(),
+        }]
+    );
+    assert!(ui.shows("starting the session…"), "{}", ui.screen());
+
+    ui.send(Event::Started {
+        root: HOME.to_owned(),
+        thread: THREAD,
+    });
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+    ui.with_session(&running("say hi"));
+    ui.set_thread(
+        &running("say hi"),
+        vec![Streaming {
+            turn: TURN,
+            item: ItemId::from_u128(2),
+            channel: botd_client::domain::DeltaChannel::AssistantText,
+            text: "hel".to_owned(),
+        }],
+    );
+    assert!(ui.shows("› say hi"), "{}", ui.screen());
+    assert!(ui.shows("hel"), "{}", ui.screen());
+    assert!(ui.shows("working…"), "{}", ui.screen());
+    assert!(
+        ui.shows("Decisions"),
+        "the task pane is on the right when wide"
+    );
+
+    let mut events = running("say hi");
+    events.extend(reply("hello there"));
+    ui.set_thread(&events, Vec::new());
+    assert!(ui.shows("hello there"), "{}", ui.screen());
+    assert!(!ui.shows("working…"), "{}", ui.screen());
+}
+
+#[test]
+fn a_message_sent_in_a_session_goes_to_its_thread() {
+    let mut ui = Ui::new(100, 24);
+    let mut events = running("say hi");
+    events.extend(reply("hello there"));
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD), "{}", ui.screen());
+    ui.keys("ithanks<enter>");
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Message("thanks".to_owned()),
+        }]
+    );
+}
+
+#[test]
+fn a_permission_prompt_is_answered_in_place_by_key_or_tap() {
+    let mut ui = Ui::new(120, 30);
+    ui.with_session(&running("list files"));
+    ui.keys("<down><enter>i");
+    assert_eq!(ui.model.focus, botd_tui::Focus::Composer { insert: true });
+
+    let mut events = running("list files");
+    events.push(approval());
+    ui.set_thread(&events, Vec::new());
+    assert!(ui.shows("Allow this command?"), "{}", ui.screen());
+    assert!(ui.shows("ls -la"), "{}", ui.screen());
+    assert_eq!(
+        ui.model.focus,
+        botd_tui::Focus::Transcript,
+        "an open request takes focus from an empty composer"
+    );
+
+    ui.keys("1");
+    let answer = |option: &str| Effect::Send {
+        thread: THREAD,
+        command: Command::Answer {
+            request: REQUEST,
+            answer: RequestAnswer::Choose {
+                option: option.to_owned(),
+            },
+        },
+    };
+    assert_eq!(ui.effects, [answer("allow")]);
+
+    ui.tap_text("2 Deny");
+    assert_eq!(ui.effects, [answer("allow"), answer("deny")]);
+}
+
+#[test]
+fn at_forty_columns_every_pane_opens_from_the_options_bar() {
+    let mut ui = Ui::new(40, 20);
+    let mut events = running("say hi");
+    events.extend(reply("hello there, this reply wraps at phone width"));
+    ui.with_session(&events);
+    ui.keys("<esc>");
+    ui.tap_text("sessions");
+    assert!(ui.shows("Sessions"), "{}", ui.screen());
+    ui.tap_text("say hi");
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+    assert!(
+        !ui.shows("Decisions"),
+        "no task pane beside the conversation"
+    );
+    assert!(ui.shows("hello there"), "{}", ui.screen());
+
+    ui.tap_text("tasks");
+    assert!(ui.shows("Decisions"), "{}", ui.screen());
+    ui.tap_text("tasks");
+    assert!(!ui.shows("Decisions"), "{}", ui.screen());
+    ui.keys("t");
+    assert!(ui.shows("Decisions"), "{}", ui.screen());
+    ui.keys("<esc>");
+    assert!(
+        !ui.shows("Decisions"),
+        "esc closes the task pane over the conversation"
+    );
+
+    ui.tap_text("keys");
+    assert!(ui.shows("Keys"), "{}", ui.screen());
+    ui.keys("<esc>");
+    assert!(ui.shows("write"), "{}", ui.screen());
+}
+
+#[test]
+fn the_help_screen_lists_actions_from_the_table() {
+    let mut ui = Ui::new(100, 60);
+    ui.keys("<esc>?");
+    for spec in botd_tui::ACTIONS.iter().take(10) {
+        assert!(ui.shows(spec.description), "{}\n{}", spec.name, ui.screen());
+    }
+}
+
+#[test]
+fn vim_motions_scroll_the_conversation() {
+    let mut ui = Ui::new(80, 12);
+    let long = (1..=40)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut events = running("count");
+    events.extend(reply(&long));
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    assert!(ui.shows("line 40"), "{}", ui.screen());
+    ui.keys("5k");
+    assert!(!ui.shows("line 40"), "{}", ui.screen());
+    assert!(ui.shows("line 35"), "{}", ui.screen());
+    ui.keys("gg");
+    assert!(ui.shows("› count"), "{}", ui.screen());
+    ui.keys("G");
+    assert!(ui.shows("line 40"), "{}", ui.screen());
+}
+
+#[test]
+fn the_composer_has_a_normal_mode_with_motions() {
+    let mut ui = Ui::new(80, 12);
+    ui.keys("<enter>hello world<esc>0x");
+    assert!(ui.shows("› ello world"), "{}", ui.screen());
+    ui.keys("A!<esc>");
+    assert!(ui.shows("› ello world!"), "{}", ui.screen());
+    ui.keys("<esc>");
+    assert_eq!(ui.model.focus, botd_tui::Focus::Transcript);
+}
+
+#[test]
+fn nothing_is_drawn_in_a_color_of_its_own() {
+    let mut ui = Ui::new(120, 30);
+    let mut events = running("list files");
+    events.push(approval());
+    ui.with_session(&events);
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    shell.decisions.push(Decision {
+        request: REQUEST,
+        thread: THREAD,
+        project: PROJECT,
+        turn: TURN,
+        details: match approval() {
+            ThreadEvent::RequestOpened { details, .. } => details,
+            _ => unreachable!(),
+        },
+    });
+    for keys in ["", "<down><enter>", "?", "<esc>p"] {
+        ui.keys(keys);
+        let terminal = ui.terminal();
+        for cell in terminal.backend().buffer().content() {
+            assert_eq!(cell.fg, Color::Reset, "after {keys:?}");
+            assert_eq!(cell.bg, Color::Reset, "after {keys:?}");
+        }
+    }
+}
+
+#[test]
+fn at_forty_columns_a_prompt_keeps_every_action_in_the_bar() {
+    let mut ui = Ui::new(40, 30);
+    let mut events = running("list files");
+    events.push(approval());
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    for entry in [
+        "1 Allow",
+        "2 Deny",
+        "p sessions",
+        "t tasks",
+        "^c stop",
+        "? keys",
+        "q quit",
+    ] {
+        assert!(ui.shows(entry), "{entry} missing:\n{}", ui.screen());
+    }
+    ui.tap_text("? keys");
+    assert!(
+        ui.shows("Quit bot. The daemon and its"),
+        "help wraps its descriptions at phone width:\n{}",
+        ui.screen()
+    );
+}
+
+fn option(id: &str, label: &str) -> RequestOption {
+    RequestOption {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        description: None,
+    }
+}
+
+fn decision(thread: ThreadId) -> Decision {
+    Decision {
+        request: REQUEST,
+        thread,
+        project: PROJECT,
+        turn: TURN,
+        details: match approval() {
+            ThreadEvent::RequestOpened { details, .. } => details,
+            _ => unreachable!(),
+        },
+    }
+}
+
+#[test]
+fn word_motions_keep_to_characters_after_a_wide_space() {
+    // No-break, em and ideographic spaces are two and three bytes long.
+    for space in ['\u{a0}', '\u{2003}', '\u{3000}'] {
+        let mut ui = Ui::new(80, 12);
+        ui.keys("<enter>");
+        ui.send(Event::Paste(format!("a{space}bc{space}d")));
+        ui.keys("<esc>bx");
+        let text = |ui: &Ui| ui.model.draft().unwrap().text.clone();
+        assert_eq!(text(&ui), format!("a{space}c{space}d"), "b then x");
+        ui.keys("0wx");
+        assert_eq!(text(&ui), format!("a{space}{space}d"), "w then x");
+        ui.keys("$hx");
+        assert_eq!(text(&ui), format!("a{space}d"), "$, h then x");
+        ui.keys("Ae<esc>bbx");
+        assert_eq!(text(&ui), format!("{space}de"), "b twice then x");
+    }
+}
+
+#[test]
+fn right_arrow_in_insert_mode_reaches_the_end_of_the_text() {
+    let mut ui = Ui::new(80, 12);
+    ui.keys("<enter>ab");
+    let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    ui.send(key(KeyCode::Left));
+    ui.send(key(KeyCode::Left));
+    ui.send(key(KeyCode::Right));
+    ui.send(key(KeyCode::Right));
+    ui.keys("c");
+    assert_eq!(ui.model.draft().unwrap().text, "abc");
+}
+
+#[test]
+fn with_two_open_prompts_only_the_one_the_keys_answer_has_numbers() {
+    let mut ui = Ui::new(100, 40);
+    ui.with_session(&running("x"));
+    ui.keys("<down><enter>");
+    let mut events = running("x");
+    events.push(ThreadEvent::RequestOpened {
+        turn: TURN,
+        request: REQUEST,
+        details: RequestDetails::Approval {
+            action: ApprovalAction::Command,
+            summary: "rm -rf build".to_owned(),
+            options: vec![
+                option("allow", "Allow"),
+                option("suggestion0", "Always allow rm"),
+                option("deny", "Deny"),
+            ],
+        },
+    });
+    events.push(ThreadEvent::RequestOpened {
+        turn: TURN,
+        request: SECOND,
+        details: RequestDetails::Approval {
+            action: ApprovalAction::Command,
+            summary: "curl example.com".to_owned(),
+            options: vec![option("allow", "Allow"), option("deny", "Deny")],
+        },
+    });
+    ui.set_thread(&events, Vec::new());
+    let screen = ui.screen();
+    assert_eq!(screen.matches("Press a number").count(), 1, "{screen}");
+    assert!(ui.shows("curl example.com"), "{screen}");
+    assert!(ui.shows("Waiting for the request above."), "{screen}");
+    assert!(
+        !ui.shows("2 Deny"),
+        "the second prompt has no numbers:\n{screen}"
+    );
+    let (_, hint) = ui.find("Press a number").unwrap();
+    let (_, second) = ui.find("curl example.com").unwrap();
+    assert!(
+        hint < second,
+        "the hint is under the first prompt:\n{screen}"
+    );
+
+    ui.keys("3");
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Answer {
+                request: REQUEST,
+                answer: RequestAnswer::Choose {
+                    option: "deny".to_owned(),
+                },
+            },
+        }]
+    );
+}
+
+#[test]
+fn a_number_key_answers_only_a_prompt_already_on_screen() {
+    let mut ui = Ui::new(100, 30);
+    ui.with_session(&running("x"));
+    ui.keys("<down><enter>");
+    let mut events = running("x");
+    events.push(approval());
+    ui.replace_thread(&events, Vec::new());
+    ui.keys("1");
+    assert_eq!(ui.effects, [], "the prompt was not drawn when 1 was read");
+    ui.send(Event::Changed);
+    ui.keys("1");
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Answer {
+                request: REQUEST,
+                answer: RequestAnswer::Choose {
+                    option: "allow".to_owned(),
+                },
+            },
+        }]
+    );
+}
+
+#[test]
+fn at_forty_columns_a_tap_on_a_decision_opens_its_session() {
+    let mut ui = Ui::new(40, 20);
+    ui.with_session(&running("say hi"));
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    let mut other = shell.threads[0].clone();
+    other.id = OTHER;
+    other.title = "second".to_owned();
+    shell.threads.push(other);
+    shell.decisions.push(decision(THREAD));
+    shell.decisions.push(decision(OTHER));
+    ui.keys("<esc>t");
+    ui.tap_text("! second");
+    assert_eq!(ui.model.screen, Screen::Thread(OTHER), "{}", ui.screen());
+    ui.keys("t");
+    ui.tap_text("! say hi");
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD), "{}", ui.screen());
+}
+
+#[test]
+fn a_message_that_fails_to_send_stays_in_the_composer() {
+    let mut ui = Ui::new(100, 24);
+    let mut events = running("say hi");
+    events.extend(reply("hello there"));
+    ui.with_session(&events);
+    ui.keys("<down><enter>ithanks<enter>");
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Message("thanks".to_owned()),
+        }]
+    );
+    ui.send(Event::Unsent {
+        thread: THREAD,
+        text: "thanks".to_owned(),
+        reason: "sending the message: not connected".to_owned(),
+    });
+    assert_eq!(ui.model.draft().unwrap().text, "thanks");
+    assert!(ui.shows("› thanks"), "{}", ui.screen());
+    assert!(ui.shows("not connected"), "{}", ui.screen());
+}
+
+#[test]
+fn a_composer_squeezed_to_one_row_still_draws() {
+    for height in 0..12 {
+        for width in [0, 1, 5, 40, 80] {
+            let mut ui = Ui::new(width, height);
+            ui.keys("<enter>hello");
+            let _ = ui.screen();
+            ui.keys("<esc>");
+            let _ = ui.screen();
+        }
+    }
+}

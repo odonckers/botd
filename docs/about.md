@@ -1,0 +1,29 @@
+---
+title: About botd
+description: What botd is, and what it is for.
+---
+
+botd is a backing daemon for bots that anyone, a person or an agent, can attach to. The daemon, `botd`, runs on your machine and keeps working when nothing is attached. The `bot` command attaches to it from any terminal.
+
+## Goals
+
+- **Always running.** One daemon owns your bots, tasks and sessions, and keeps working when nothing is attached.
+- **Bots that remember.** Memory comes from a memory server you run, [Mordant](https://github.com/TextorHQ/mordant) first, through the open Priming standard.
+- **Open protocols.** The protocols between the daemon, its front ends and its agents are published specifications. Anyone can write another front end, or another daemon.
+- **Terminal first.** A focused TUI with vim motions, mouse and tap everywhere. No browser, no Electron, no Node.
+- **Your subscriptions.** botd drives the agents you are already signed in to, starting with Claude Code and Codex.
+- **Nothing phones home.** No telemetry.
+- **Standard locations.** Config, data and state live in XDG directories under `botd`. See [Configuration](./configuration.md).
+
+## The parts
+
+- **The daemon.** `botd` runs as a user service (launchd or systemd). It owns every bot, task, thread and session.
+- **Bots.** A bot is a named, long-lived agent with a memory of its own. You chat with it in its standing thread, and you hand it tasks.
+- **Tasks.** A task is a described chunk of work. The bot it is handed to coordinates it and starts as many threads as it needs.
+- **Sessions.** A plain session is one agent on one project, with no bot or task.
+- **The TUI.** It shows one bot or session at a time, with its conversation in the middle and its tasks on the right. A picker floats over the middle to switch.
+- **The protocols.** The [wire protocol](./protocol/index.md) connects the daemon to its front ends. The agent tool endpoint, which connects the daemon to its agents, is still being written.
+
+## License
+
+MIT. See [LICENSE](https://github.com/odonckers/botd/blob/main/LICENSE).

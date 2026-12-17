@@ -1,0 +1,240 @@
+import ael
+import ael.ref
+
+# ---------------------------------------------------------------------------
+# Providers: the adapter interface (R4 plugin boundary) and the two first
+# adapters, Claude Code and Codex (R3 child-process protocols).
+# ---------------------------------------------------------------------------
+
+ael.Interface("provider_adapter") {
+    title = "Provider adapter interface"
+    statement = "Two Rust traits. A driver represents one configured provider instance (one account): it reports health, sign-in state, models and capabilities, and opens sessions. A session represents one native process or connection: it hosts one or more native threads, accepts turn, steer, interrupt, answer, rollback, fork and compact calls, and emits one stream of normalized events whose end means the process died."
+    mechanism = "plugin"
+    compatibility = "In-tree only. Adapters are compiled with the workspace, so the traits may change together with every adapter in one commit. An operation a provider lacks is reported in its capabilities and returns a typed unsupported error."
+    delivery = "Events for one native thread are delivered in the order the provider produced them."
+    preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("every_turn_settles")]
+}
+
+ael.Invariant("capabilities_are_honest") {
+    title = "Capabilities are honest"
+    statement = "An adapter declares a capability only when the provider really has it. It never emulates a missing permission mode, plan mode, rollback or steering by other means, and it passes the provider's own approval options through unchanged."
+    rationale = "The engine and the client decide what to offer from capabilities alone. An emulated capability behaves differently from the real one in ways the user cannot see."
+    category = "consistency"
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex")]
+}
+
+ael.Invariant("instances_are_isolated") {
+    title = "Provider instances are isolated"
+    statement = "Two configured instances of one provider share no session, credential, model catalog or environment. An adapter passes its child process only the environment the instance configured, with inherited variables that would leak a parent agent session removed. No adapter puts a credential or a botd token on a command line, where other local users can read it."
+    rationale = "A user with a work account and a personal account must never have a turn run under the wrong one. botd itself often runs inside an agent's shell, whose variables would make a child CLI think it is nested."
+    category = "security"
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex")]
+}
+
+ael.Invariant("child_processes_are_owned") {
+    title = "Child processes are owned"
+    statement = "Every provider process runs in its own process group and is recorded in an on-disk ledger with its process id, group id, start time and the server instance that started it. Its group is terminated when its session closes or the server exits cleanly. An entry is durable before the provider program executes, and its start time is recorded independent of time zone and locale. After a server that was killed, the next boot terminates, before any turn is recovered, every ledger entry whose leader still runs with the recorded start time, or whose leader is gone while its group still has members. An entry whose process id now names a process with another start time is removed without signalling it. A helper that leaves the process group is not covered. A provider process also exits when its standard input closes."
+    rationale = "Agent CLIs start detached helpers. Orphans keep editing files and holding a native thread's writer lock after botd believes the session is over. A killed server runs no cleanup, so the guarantee after a kill is at next boot, and the ledger makes that exact instead of a search by name."
+    category = "safety"
+    scope = [ref.component("provider_api")]
+}
+
+ael.State(ref.component("provider_api"), "session") {
+    title = "Provider session lifecycle"
+    statement = "The lifecycle of one native process or connection, as reported on the session record. The starting sub-phase shown to users is set only from protocol signals, never from timers."
+    form = "model"
+    persistence = "memory"
+    access = "owner_only"
+    concurrency = "single_owner"
+    phases = ["starting", "ready", "running", "waiting", "stopped", "error"]
+    transitions = [
+        ael.Transition {
+            from = "starting"
+            to = "ready"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The provider completed its handshake."
+        }
+        ael.Transition {
+            from = "ready"
+            to = "running"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The provider confirmed a turn started."
+        }
+        ael.Transition {
+            from = "running"
+            to = "waiting"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The provider is blocked on an approval or a question."
+        }
+        ael.Transition {
+            from = "waiting"
+            to = "running"
+            via = [ref.component("provider_api").operation("drive_session")]
+        }
+        ael.Transition {
+            from = "running"
+            to = "ready"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The turn reached a terminal status and the native thread is reusable."
+        }
+        ael.Transition {
+            from = "starting"
+            to = "error"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The process failed to start, the handshake failed, or the CLI version is unsupported."
+        }
+        ael.Transition {
+            from = "running"
+            to = "error"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The process exited or the protocol broke."
+        }
+        ael.Transition {
+            from = "waiting"
+            to = "error"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The process exited or the protocol broke while a request was open."
+        }
+        ael.Transition {
+            from = "ready"
+            to = "stopped"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The session was closed or its idle deadline passed with no background work pending."
+        }
+        ael.Transition {
+            from = "starting"
+            to = "stopped"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The session was closed before it became ready."
+        }
+        ael.Transition {
+            from = "running"
+            to = "stopped"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The session was forced closed, for example after an interrupt timed out."
+        }
+        ael.Transition {
+            from = "waiting"
+            to = "stopped"
+            via = [ref.component("provider_api").operation("drive_session")]
+            condition = "The session was forced closed."
+        }
+    ]
+}
+
+ael.Operation(ref.component("provider_api"), "probe") {
+    title = "Probe a provider instance"
+    statement = "Reports whether the CLI is installed, its version, sign-in state, models with their option descriptors, and capabilities."
+    interface = ref.interface("provider_adapter")
+    effects = ["io"]
+    post = [
+        "The probe is passive: it starts no user MCP server, runs no hook, opens no persisted session and triggers no sign-in."
+        "A missing or unsupported CLI is a reported status, not an error."
+    ]
+    preserves = [ref.invariant("instances_are_isolated")]
+}
+
+ael.Operation(ref.component("provider_api"), "drive_session") {
+    title = "Open and drive a session"
+    statement = "The session calls: open, ensure a native thread (new, load or resume), start a turn, steer, interrupt, answer a request, apply a model selection, roll back, fork, compact and close."
+    interface = ref.interface("provider_adapter")
+    writes = [ref.component("provider_api").state("session")]
+    effects = ["io"]
+    pre = ["The caller checked the capability for any optional call."]
+    post = [
+        "Starting a turn returns once the provider accepted it. Its progress and its terminal status arrive as events."
+        "Every call returns, or is abandoned, within a deadline the engine sets. An interrupt or a close is never queued behind another call and may cut short a call in flight, with one exception: an interrupt that arrives while the session closes waits for that close, which ends within the deadline."
+        "A terminal event says whether the native thread is reusable or broken, and whether the provider dropped the prompt without acting on it."
+        "An interrupt requested before the provider confirmed the turn started is held until that confirmation, then sent."
+        "When the event stream ends, every turn, tool call, request and subagent the session had open has been reported terminal."
+    ]
+    errors = {
+        Unsupported = "The provider lacks this operation. Capabilities already said so."
+        SignInRequired = "The instance is not signed in. Nothing was started."
+        ThreadInUse = "Another process holds the native thread. The caller must not fall back to a new thread."
+        SteerDeclined = "The provider will not take this message mid-turn. The caller queues it as the next turn."
+        InterruptTimeout = "The provider did not confirm the stop in time. The caller forces the session closed, which settles the turn."
+        SessionStopped = "The process is gone. The thread stays recoverable and the next turn opens a new session."
+    }
+    preserves = [
+        ref.invariant("capabilities_are_honest")
+        ref.invariant("every_turn_settles")
+        ref.invariant("child_processes_are_owned")
+        ref.invariant("instances_are_isolated")
+    ]
+}
+
+ael.Decision("driver_and_session_split") {
+    title = "Drivers open sessions, sessions host threads"
+    statement = "The interface separates a per-instance driver from a per-process session, and a session may host many native threads."
+    rationale = "Codex serves every thread of an account from one app-server and runs subagents as child threads in it, while Claude Code runs one process per thread. Only the adapter knows which, so the host must not assume one process per thread."
+    rejected_alternatives = {
+        one_process_per_thread = "Cannot model Codex subagents, which live in the parent's process, and would start an app-server per thread."
+        one_optional_method_per_quirk = "An interface built this way grows an optional method for every quirk. botd starts from the twelve calls every provider maps to and adds extension traits only when a second provider needs one."
+    }
+    motivated_by = [ref.requirement("provider_neutral_core")]
+    governs = [ref.interface("provider_adapter"), ref.component("provider_api")]
+}
+
+ael.Decision("normalized_events_not_native_frames") {
+    title = "Adapters emit normalized events"
+    statement = "Adapters translate native frames into one event vocabulary: session, thread and turn updates, transcript items (messages, reasoning, tool calls, file changes, plans, subagents), requests, usage, streaming deltas and a terminal event."
+    rationale = "The engine folds one vocabulary. Options such as reasoning effort or fast mode stay an open list of per-model descriptors, so a new provider option needs no new field anywhere."
+    rejected_alternatives = {
+        pass_native_frames_to_engine = "Puts every provider's protocol knowledge in the engine."
+        first_class_fields_per_option = "Each provider names and scopes its options differently, and ACP agents advertise theirs at runtime."
+    }
+    motivated_by = [ref.invariant("engine_is_provider_blind")]
+    governs = [ref.interface("provider_adapter")]
+}
+
+ael.Decision("speak_the_cli_protocols_directly") {
+    title = "Speak each CLI's stdio protocol directly"
+    statement = "The Claude adapter spawns `claude` with stream-json input and output and implements its control protocol. The Codex adapter spawns `codex app-server` and implements its line-delimited JSON-RPC. Neither uses a vendor SDK."
+    rationale = "The vendor SDKs are JavaScript wrappers around these same child-process protocols. Speaking them directly keeps the binary free of a JavaScript runtime."
+    rejected_alternatives = {
+        node_sidecar_running_the_sdks = "Brings Node back as a runtime dependency of every turn."
+        drive_the_interactive_tui_in_a_pty = "Scraping a terminal UI is fragile and loses structured approvals, usage and tool data."
+    }
+    motivated_by = [ref.constraint("rust_only"), ref.constraint("provider_cli_protocols")]
+    governs = [ref.component("provider_claude"), ref.component("provider_codex")]
+    assumes = [ref.assumption("claude_stream_json_is_stable_enough"), ref.assumption("claude_transcript_files_are_readable")]
+}
+
+ael.Assumption("claude_stream_json_is_stable_enough") {
+    title = "Claude's control protocol stays usable without the SDK"
+    statement = "The `claude` CLI keeps accepting the stream-json control protocol the Agent SDK uses, and changes to it can be followed by reading new SDK releases."
+    if_broken = "The Claude adapter stops working on a CLI update until it is patched. The adapter must detect an unknown CLI version at handshake and report it instead of misbehaving."
+}
+
+ael.Assumption("claude_transcript_files_are_readable") {
+    title = "Claude session transcripts stay readable on disk"
+    statement = "Claude Code keeps session transcripts as JSONL files under its config directory in a format the adapter can read and copy, which is how resume history, rollback and fork work without the SDK."
+    if_broken = "Fork and rollback for Claude threads become unavailable and the adapter must stop declaring those capabilities."
+}
+
+ael.Operation(ref.component("provider_claude"), "run_cli") {
+    title = "Run the Claude Code CLI"
+    statement = "Runs one `claude` process per thread, feeds user messages and control requests as JSON lines on stdin, and maps its output lines to normalized events. Approvals and questions arrive as permission-prompt control requests and are answered on the same channel."
+    interface = ref.interface("provider_adapter")
+    effects = ["io"]
+    post = [
+        "Stop sends an interrupt request and then closes the process if it does not end the turn in time."
+        "Plan mode surfaces the model's plan as a proposed-plan item and declines the tool call that would leave plan mode."
+        "MCP server credentials are sent over the control channel after start, never on the command line."
+    ]
+    preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated")]
+}
+
+ael.Operation(ref.component("provider_codex"), "run_app_server") {
+    title = "Run the Codex app-server"
+    statement = "Runs one `codex app-server` process per instance, shared by that instance's threads, and exchanges JSON-RPC requests, notifications and server requests with it, one JSON object per line."
+    interface = ref.interface("provider_adapter")
+    effects = ["io"]
+    post = [
+        "A request that times out retires the whole app-server, because its outcome is unknown. Every turn of that instance then ends as failed and retryable, including a bot's, and the next turn starts a new app-server."
+        "The botd permission mode maps to Codex's approval policy and sandbox policy. No approval is answered automatically unless the mode the user chose makes Codex not ask."
+        "A subagent is a child native thread in the same process, and interrupt and rollback reach it through its parent."
+    ]
+    preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated")]
+}

@@ -1,0 +1,295 @@
+//! The streams the store can commit, and the read-model rows each one writes.
+//!
+//! Every row is written from the stream's state after `apply`, never from an
+//! event alone, so the rows a commit writes and the rows a rebuild writes come
+//! from the same function of the same state. Which rows a commit writes comes
+//! from the domain too: the records `apply` stamped after the version the
+//! batch was decided against.
+
+use botd_domain::{
+    Event, Ignored, Item, ItemContent, ItemResult, ProjectId, ProjectStream, Request, StreamId,
+    StreamVersion, Thread, ThreadEvent, ThreadId, ThreadStream, Timestamp, Turn, TurnPhase,
+};
+use rusqlite::{Connection, params};
+use serde::Serialize;
+
+use crate::codec::{StoredContent, int, json, tag};
+
+/// A stream state the store can load and commit: [`ProjectStream`] or
+/// [`ThreadStream`]. Sealed, because the store must know each stream's rows.
+pub trait Stream: sealed::StreamState {}
+
+impl Stream for ProjectStream {}
+impl Stream for ThreadStream {}
+
+pub(crate) mod sealed {
+    use super::{Connection, Event, Ignored, StreamId, StreamVersion, Timestamp};
+
+    pub trait StreamState: Sized {
+        type Id: Copy;
+        type Event;
+
+        fn empty(id: Self::Id) -> Self;
+        fn stream_id(&self) -> StreamId;
+        fn version(&self) -> StreamVersion;
+        fn fold(&mut self, event: &Self::Event, at: Timestamp) -> Result<(), Ignored>;
+        fn wrap(&self, event: Self::Event) -> Event;
+        fn unwrap(event: Event) -> Option<Self::Event>;
+        /// Writes the rows that events after version `since`, already
+        /// folded into `self`, changed.
+        fn write_changed(&self, db: &Connection, since: StreamVersion) -> rusqlite::Result<()>;
+        /// Writes every row of the stream.
+        fn write_all(&self, db: &Connection) -> rusqlite::Result<()>;
+    }
+}
+
+impl sealed::StreamState for ProjectStream {
+    type Id = ProjectId;
+    type Event = botd_domain::ProjectEvent;
+
+    fn empty(id: ProjectId) -> Self {
+        Self::new(id)
+    }
+
+    fn stream_id(&self) -> StreamId {
+        StreamId::Project(self.id())
+    }
+
+    fn version(&self) -> StreamVersion {
+        Self::version(self)
+    }
+
+    fn fold(&mut self, event: &Self::Event, at: Timestamp) -> Result<(), Ignored> {
+        self.apply(event, at)
+    }
+
+    fn wrap(&self, event: Self::Event) -> Event {
+        Event::Project {
+            project: self.id(),
+            event,
+        }
+    }
+
+    fn unwrap(event: Event) -> Option<Self::Event> {
+        match event {
+            Event::Project { event, .. } => Some(event),
+            Event::Thread { .. } => None,
+        }
+    }
+
+    fn write_changed(&self, db: &Connection, _: StreamVersion) -> rusqlite::Result<()> {
+        self.write_all(db)
+    }
+
+    fn write_all(&self, db: &Connection) -> rusqlite::Result<()> {
+        let Some(p) = self.project() else {
+            return Ok(());
+        };
+        db.prepare_cached(
+            "INSERT OR REPLACE INTO rm_projects (project_id, title, root, removed, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![
+            p.id().to_string(),
+            p.title(),
+            p.root(),
+            p.is_removed(),
+            p.created_at().0
+        ])?;
+        Ok(())
+    }
+}
+
+impl sealed::StreamState for ThreadStream {
+    type Id = ThreadId;
+    type Event = ThreadEvent;
+
+    fn empty(id: ThreadId) -> Self {
+        Self::new(id)
+    }
+
+    fn stream_id(&self) -> StreamId {
+        StreamId::Thread(self.id())
+    }
+
+    fn version(&self) -> StreamVersion {
+        Self::version(self)
+    }
+
+    fn fold(&mut self, event: &ThreadEvent, at: Timestamp) -> Result<(), Ignored> {
+        self.apply(event, at)
+    }
+
+    fn wrap(&self, event: ThreadEvent) -> Event {
+        Event::Thread {
+            thread: self.id(),
+            event,
+        }
+    }
+
+    fn unwrap(event: Event) -> Option<ThreadEvent> {
+        match event {
+            Event::Thread { event, .. } => Some(event),
+            Event::Project { .. } => None,
+        }
+    }
+
+    fn write_changed(&self, db: &Connection, since: StreamVersion) -> rusqlite::Result<()> {
+        let Some(thread) = self.thread() else {
+            return Ok(());
+        };
+        write_thread(db, thread)?;
+        for turn in thread.turns_changed_after(since) {
+            write_turn(db, thread.id(), turn)?;
+        }
+        for (n, item) in thread.items_changed_after(since) {
+            write_item(db, thread.id(), n, item)?;
+        }
+        for (n, request) in thread.requests_changed_after(since) {
+            write_request(db, thread.id(), n, request)?;
+        }
+        Ok(())
+    }
+
+    fn write_all(&self, db: &Connection) -> rusqlite::Result<()> {
+        let Some(thread) = self.thread() else {
+            return Ok(());
+        };
+        write_thread(db, thread)?;
+        for turn in thread.turns() {
+            write_turn(db, thread.id(), turn)?;
+        }
+        for (n, item) in thread.items().iter().enumerate() {
+            write_item(db, thread.id(), n, item)?;
+        }
+        for (n, request) in thread.requests().iter().enumerate() {
+            write_request(db, thread.id(), n, request)?;
+        }
+        Ok(())
+    }
+}
+
+fn write_thread(db: &Connection, thread: &Thread) -> rusqlite::Result<()> {
+    let active = thread.in_flight_turn();
+    let queued = thread
+        .turns()
+        .iter()
+        .filter(|t| t.phase() == TurnPhase::Queued)
+        .count();
+    db.prepare_cached(
+        "INSERT OR REPLACE INTO rm_threads (thread_id, project_id, title, provider, model,
+             permission_mode, archived, created_at, last_activity_at, turn_count, queued_turns,
+             item_count, active_turn, active_phase)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+    )?
+    .execute(params![
+        thread.id().to_string(),
+        thread.project().to_string(),
+        thread.title(),
+        thread.provider().0,
+        json(thread.model())?,
+        tag(&thread.permission_mode())?,
+        thread.is_archived(),
+        thread.created_at().0,
+        thread.last_activity_at().0,
+        int(thread.turns().len())?,
+        int(queued)?,
+        int(thread.items().len())?,
+        active.map(|t| t.id().to_string()),
+        active.map(|t| tag(&t.phase())).transpose()?,
+    ])?;
+    Ok(())
+}
+
+fn write_turn(db: &Connection, thread: ThreadId, turn: &Turn) -> rusqlite::Result<()> {
+    db.prepare_cached(
+        "INSERT OR REPLACE INTO rm_turns (thread_id, ordinal, turn_id, prompt_item, phase,
+             settings, interrupt_requested, usage, outcome, checkpoint)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?
+    .execute(params![
+        thread.to_string(),
+        turn.ordinal(),
+        turn.id().to_string(),
+        turn.prompt().to_string(),
+        tag(&turn.phase())?,
+        opt_json(turn.settings())?,
+        turn.interrupt_requested(),
+        opt_json(turn.usage().as_ref())?,
+        opt_json(turn.outcome())?,
+        opt_json(turn.checkpoint())?,
+    ])?;
+    Ok(())
+}
+
+fn write_item(
+    db: &Connection,
+    thread: ThreadId,
+    position: usize,
+    item: &Item,
+) -> rusqlite::Result<()> {
+    let content = match item.content() {
+        ItemContent::UserMessage(m) => StoredContent::User(m.clone()),
+        ItemContent::Provider(p) => StoredContent::Provider(p.clone()),
+    };
+    let (result_kind, exit_code, is_error) = match item.result() {
+        None => (None, None, None),
+        Some(ItemResult::Command { exit_code, .. }) => (Some("command"), *exit_code, None),
+        Some(ItemResult::Tool { is_error, .. }) => (Some("tool"), None, Some(*is_error)),
+    };
+    db.prepare_cached(
+        "INSERT OR REPLACE INTO rm_items (thread_id, position, item_id, turn_id, status, content,
+             result_kind, exit_code, is_error)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?
+    .execute(params![
+        thread.to_string(),
+        int(position)?,
+        item.id().to_string(),
+        item.turn().to_string(),
+        tag(&item.status())?,
+        json(&content)?,
+        result_kind,
+        exit_code,
+        is_error,
+    ])?;
+    // The body sits in its own table so that a transcript window never reads it.
+    if let Some(result) = item.result() {
+        db.prepare_cached(
+            "INSERT OR REPLACE INTO rm_item_results (thread_id, item_id, result)
+             VALUES (?1, ?2, ?3)",
+        )?
+        .execute(params![
+            thread.to_string(),
+            item.id().to_string(),
+            json(result)?
+        ])?;
+    }
+    Ok(())
+}
+
+fn write_request(
+    db: &Connection,
+    thread: ThreadId,
+    position: usize,
+    request: &Request,
+) -> rusqlite::Result<()> {
+    db.prepare_cached(
+        "INSERT OR REPLACE INTO rm_requests (thread_id, position, request_id, turn_id, details,
+             resolution)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?
+    .execute(params![
+        thread.to_string(),
+        int(position)?,
+        request.id().to_string(),
+        request.turn().to_string(),
+        json(request.details())?,
+        opt_json(request.resolution())?,
+    ])?;
+    Ok(())
+}
+
+fn opt_json<T: Serialize>(value: Option<&T>) -> rusqlite::Result<Option<String>> {
+    value.map(json).transpose()
+}

@@ -1,0 +1,25 @@
+//! XDG path resolution and the typed configuration schema.
+//!
+//! [`paths`] resolves every file botd uses. [`schema`] declares every key once;
+//! [`load`](load()) validates and layers the files into an [`Effective`]
+//! configuration; [`set`] and [`unset`] edit `config.toml` in place; and
+//! [`describe`] renders the schema as JSON Schema and as the docs page's tables.
+
+mod build;
+pub mod describe;
+mod edit;
+mod effective;
+mod error;
+mod load;
+pub mod paths;
+pub mod read;
+pub mod schema;
+pub mod value;
+
+pub use build::{Config, HostEntry, ProjectSettings, ProviderInstance, check_file, check_text};
+pub use edit::{set, unset};
+pub use effective::{Effective, LiveConfig, Setting, Shown};
+pub use error::{Diagnostic, Error, Origin, Pos, Problem};
+pub use load::{FileKind, KeyNames, Sources, load, project_root};
+pub use paths::{Dir, Location, XdgPaths};
+pub use read::MAX_FILE_BYTES;

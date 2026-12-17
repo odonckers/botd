@@ -1,0 +1,18 @@
+[package]
+name = "botd-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+botd-config.workspace = true
+botd-domain.workspace = true
+botd-protocol.workspace = true
+# v7: command ids clients mint, ordered by time and never the server's v5.
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
+
+[lints]
+workspace = true

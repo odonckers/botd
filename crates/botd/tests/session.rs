@@ -1,0 +1,606 @@
+//! The server, the client runtime and `bot new`, `bot decide` and
+//! `botd` together, on a temporary XDG tree, with the fake provider
+//! as a real child process.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::Arc;
+use std::time::Duration;
+
+use botd_client::domain::{
+    ItemContent, ItemId, ItemResult, ProviderContent, ProviderInstanceId, ThreadCommand, ThreadId,
+    TurnId, TurnPhase, UserMessage,
+};
+use botd_client::protocol::{CommandOutcome, ThreadStatus};
+use botd_client::{Client, ConnectOptions, Status, SyncState, ThreadMirror, View};
+use botd_config::{Location, Sources, XdgPaths};
+use botd_engine::ProviderDriver;
+use botd_engine::fake::{FakeDriver, FakeProgram};
+use botd_server::Server;
+use tokio::sync::oneshot;
+
+#[test]
+fn fake_provider() {
+    if botd_engine::fake::is_child() {
+        botd_engine::fake::run_child();
+    }
+}
+
+const PATIENCE: Duration = Duration::from_secs(30);
+
+const SCRIPT: &str = "
+started
+stream hello from the fake
+ask run ls
+say hi there
+complete
+";
+
+/// A home folder with every XDG directory under it.
+struct Home {
+    dir: tempfile::TempDir,
+}
+
+impl Home {
+    fn new() -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn vars(&self) -> Vec<(&'static str, PathBuf)> {
+        let home = self.path();
+        vec![
+            ("HOME", home.to_owned()),
+            ("XDG_CONFIG_HOME", home.join("config")),
+            ("XDG_DATA_HOME", home.join("data")),
+            ("XDG_STATE_HOME", home.join("state")),
+            ("XDG_CACHE_HOME", home.join("cache")),
+            ("XDG_RUNTIME_DIR", home.join("run")),
+        ]
+    }
+
+    fn paths(&self) -> XdgPaths {
+        let vars = self.vars();
+        XdgPaths::resolve(self.path(), |name| {
+            vars.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.clone().into_os_string())
+        })
+        .unwrap()
+    }
+
+    fn bot(&self, args: &[&str]) -> Output {
+        self.run(env!("CARGO_BIN_EXE_bot"), args)
+    }
+
+    fn botd(&self, args: &[&str]) -> Output {
+        self.run(env!("CARGO_BIN_EXE_botd"), args)
+    }
+
+    fn run(&self, program: &str, args: &[&str]) -> Output {
+        Command::new(program)
+            .args(args)
+            .env_clear()
+            .envs(self.vars())
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .current_dir(self.path())
+            .output()
+            .expect("run botd")
+    }
+}
+
+/// Starts a server in this process with the fake as its only provider.
+async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    serve_beating(home, botd_server::HEARTBEAT).await
+}
+
+/// [`serve`], announcing heartbeats every `heartbeat`.
+async fn serve_beating(
+    home: &Home,
+    heartbeat: Duration,
+) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    serve_with(home, SCRIPT, heartbeat).await
+}
+
+/// [`serve`], with the fake playing `script`.
+async fn serve_with(
+    home: &Home,
+    script: &str,
+    heartbeat: Duration,
+) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    let paths = home.paths();
+    let config = botd_config::load(&Sources {
+        paths: &paths,
+        project_root: None,
+        env: &[],
+        flags: &[],
+        key_names: None,
+    })
+    .unwrap()
+    .config;
+    let log = home.path().join("fake.log");
+    let server = Server::start(&paths, &config, |ledger| {
+        let driver: Arc<dyn ProviderDriver> = Arc::new(FakeDriver::new(
+            ProviderInstanceId("fake".to_owned()),
+            FakeProgram {
+                program: std::env::current_exe().unwrap(),
+                args: [
+                    "fake_provider",
+                    "--exact",
+                    "--nocapture",
+                    "--test-threads=1",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            },
+            script,
+            Some(log),
+            Arc::clone(ledger),
+        ));
+        vec![driver]
+    })
+    .await
+    .unwrap()
+    .heartbeat(heartbeat);
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(server.run(async {
+        let _ = stopped.await;
+    }));
+    (stop, task)
+}
+
+async fn client(home: &Home) -> Client {
+    Client::connect(ConnectOptions {
+        socket: home.paths().path(Location::Socket),
+        autostart: None,
+        name: "test".to_owned(),
+    })
+    .await
+    .unwrap()
+}
+
+fn text(output: &Output) -> (String, String) {
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// The assistant messages a thread mirror holds.
+fn said(view: &View<ThreadMirror>) -> Vec<String> {
+    let Some(thread) = view.mirror.as_ref().and_then(|m| m.stream.thread()) else {
+        return Vec::new();
+    };
+    thread
+        .items()
+        .iter()
+        .filter_map(|i| match i.content() {
+            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn phase(view: &View<ThreadMirror>) -> Option<TurnPhase> {
+    view.mirror
+        .as_ref()?
+        .stream
+        .thread()?
+        .turns()
+        .first()
+        .map(botd_client::domain::Turn::phase)
+}
+
+#[expect(clippy::too_many_lines, reason = "one story from start to restart")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
+    let home = Home::new();
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let (stop, served) = serve(&home).await;
+
+    let new = home.bot(&[
+        "new",
+        "--project",
+        project.to_str().unwrap(),
+        "list",
+        "the",
+        "files",
+    ]);
+    let (out, err) = text(&new);
+    assert!(new.status.success(), "{err}");
+    let thread: ThreadId = out
+        .trim()
+        .parse()
+        .unwrap_or_else(|e| panic!("{out:?}: {e}"));
+
+    let client = client(&home).await;
+    let mut shell = client.subscribe_shell();
+    let mut transcript = client.subscribe_thread(thread);
+
+    // The shell shows the project, the thread waiting, and its decision.
+    let view = tokio::time::timeout(
+        PATIENCE,
+        shell.wait_for(|v| {
+            v.mirror
+                .as_ref()
+                .is_some_and(|m| !m.shell.decisions.is_empty())
+        }),
+    )
+    .await
+    .expect("a decision opens")
+    .unwrap();
+    let mirror = view.mirror.as_ref().unwrap();
+    let canonical = project.canonicalize().unwrap();
+    assert_eq!(mirror.shell.projects.len(), 1);
+    assert_eq!(Path::new(&mirror.shell.projects[0].root), canonical);
+    let summary = mirror.shell.thread(thread).expect("the thread's summary");
+    assert_eq!(summary.title, "list the files");
+    assert_eq!(summary.status, ThreadStatus::Waiting);
+    assert_eq!(summary.open_decisions, 1);
+    let request = mirror.shell.decisions[0].request;
+    drop(view);
+
+    // The transcript mirror sees the same wait, and the streamed text.
+    let view = tokio::time::timeout(
+        PATIENCE,
+        transcript.wait_for(|v| phase(v) == Some(TurnPhase::WaitingOnUser)),
+    )
+    .await
+    .expect("the turn waits")
+    .unwrap();
+    assert_eq!(view.sync, SyncState::Live);
+    drop(view);
+
+    // `bot decide` lists it and answers it by a prefix of its id.
+    let listed = home.bot(&["decide"]);
+    let (out, err) = text(&listed);
+    assert!(listed.status.success(), "{err}");
+    assert!(out.contains(&request.to_string()), "{out}");
+    assert!(
+        out.contains("run ls") && out.contains("allow, deny"),
+        "{out}"
+    );
+    let prefix = &request.to_string()[..8];
+    let wrong = home.bot(&["decide", prefix, "maybe"]);
+    assert!(!wrong.status.success());
+    assert!(text(&wrong).1.contains("allow, deny"), "{}", text(&wrong).1);
+    let answered = home.bot(&["decide", prefix, "allow"]);
+    assert!(answered.status.success(), "{}", text(&answered).1);
+
+    // The turn settles with the fake's reply, in both mirrors.
+    let view = tokio::time::timeout(
+        PATIENCE,
+        transcript.wait_for(|v| phase(v) == Some(TurnPhase::Completed)),
+    )
+    .await
+    .expect("the turn settles")
+    .unwrap();
+    assert_eq!(said(&view), ["hello from the fake", "hi there"]);
+    assert_eq!(view.mirror.as_ref().unwrap().streaming, []);
+    drop(view);
+    tokio::time::timeout(
+        PATIENCE,
+        shell.wait_for(|v| {
+            v.mirror.as_ref().is_some_and(|m| {
+                m.shell.decisions.is_empty()
+                    && m.shell
+                        .thread(thread)
+                        .is_some_and(|t| t.status == ThreadStatus::Idle)
+            })
+        }),
+    )
+    .await
+    .expect("the shell shows the thread idle")
+    .unwrap();
+
+    // A second session on the same folder reuses the project.
+    let again = home.bot(&["new", "--project", project.to_str().unwrap()]);
+    assert!(again.status.success(), "{}", text(&again).1);
+    let view = tokio::time::timeout(
+        PATIENCE,
+        shell.wait_for(|v| {
+            v.mirror
+                .as_ref()
+                .is_some_and(|m| m.shell.threads.len() == 2)
+        }),
+    )
+    .await
+    .expect("the second thread appears")
+    .unwrap();
+    assert_eq!(view.mirror.as_ref().unwrap().shell.projects.len(), 1);
+    drop(view);
+
+    // The server restarts: the client reconnects, resumes and stays live.
+    let mut status = client.status();
+    stop.send(()).unwrap();
+    served.await.unwrap();
+    tokio::time::timeout(
+        PATIENCE,
+        status.wait_for(|s| matches!(s, Status::Disconnected { .. })),
+    )
+    .await
+    .expect("the client sees the drop")
+    .unwrap();
+    assert_eq!(transcript.view().sync, SyncState::Stale);
+    let (stop, served) = serve(&home).await;
+    let live = tokio::time::timeout(PATIENCE, transcript.wait_for(|v| v.sync == SyncState::Live))
+        .await
+        .is_ok();
+    assert!(
+        live,
+        "the thread resubscribes: {:?} {:?}",
+        client.status().borrow(),
+        transcript.view().sync
+    );
+    assert_eq!(
+        said(&transcript.view()),
+        ["hello from the fake", "hi there"]
+    );
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_client_stays_connected() {
+    let home = Home::new();
+    let heartbeat = Duration::from_millis(100);
+    let (stop, served) = serve_beating(&home, heartbeat).await;
+    let client = client(&home).await;
+    let mut shell = client.subscribe_shell();
+    tokio::time::timeout(PATIENCE, shell.wait_for(|v| v.sync == SyncState::Live))
+        .await
+        .expect("the shell goes live")
+        .unwrap();
+
+    // Ten times the server's patience, with nothing to say.
+    let mut status = client.status();
+    assert!(matches!(
+        *status.borrow_and_update(),
+        Status::Connected { .. }
+    ));
+    tokio::time::sleep(heartbeat * 30).await;
+    assert!(
+        !status.has_changed().unwrap(),
+        "the connection dropped: {:?}",
+        *status.borrow()
+    );
+    assert!(matches!(*status.borrow(), Status::Connected { .. }));
+    assert_eq!(shell.view().sync, SyncState::Live);
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+#[test]
+fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
+    let home = Home::new();
+    let listed = home.bot(&["decide"]);
+    let (out, err) = text(&listed);
+    assert!(listed.status.success(), "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("no decisions are waiting"), "{err}");
+
+    let record = home.paths().path(Location::RuntimeRecord);
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    let pid = record["pid"].as_i64().unwrap();
+
+    let second = home.botd(&[]);
+    assert_eq!(second.status.code(), Some(4), "{}", text(&second).1);
+    assert!(text(&second).1.contains("another botd server is running"));
+
+    // The started server took no variable this test did not pass on.
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    assert!(!environ.windows(5).any(|w| w == b"BOTD_"));
+
+    let killed = Command::new("kill").arg(pid.to_string()).status().unwrap();
+    assert!(killed.success());
+}
+
+#[test]
+fn service_install_writes_a_user_unit() {
+    let home = Home::new();
+    let installed = home.botd(&["service", "install"]);
+    let (out, err) = text(&installed);
+    assert!(installed.status.success(), "{err}");
+    let unit = if cfg!(target_os = "macos") {
+        home.path()
+            .join("Library/LaunchAgents/dev.usetty3.botd.plist")
+    } else {
+        home.path().join("config/systemd/user/botd.service")
+    };
+    let text = std::fs::read_to_string(&unit).unwrap();
+    assert!(text.contains(env!("CARGO_BIN_EXE_botd")), "{text}");
+    assert!(out.contains(&unit.display().to_string()), "{out}");
+    if !cfg!(target_os = "macos") {
+        // A server already running is not a failure to restart from.
+        assert!(text.contains("SuccessExitStatus=4"), "{text}");
+        assert!(out.contains("loginctl enable-linger"), "{out}");
+    }
+}
+
+/// The item of the first command in a thread mirror, with its result.
+fn command_result(view: &View<ThreadMirror>, turn: usize) -> Option<(ItemId, ItemResult)> {
+    let thread = view.mirror.as_ref()?.stream.thread()?;
+    let turn = thread.turns().get(turn)?.id();
+    thread.items().iter().find_map(|i| match i.content() {
+        ItemContent::Provider(ProviderContent::Command { .. }) if i.turn() == turn => {
+            Some((i.id(), i.result()?.clone()))
+        }
+        _ => None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_leaves_output_out_and_it_is_fetched_on_demand() {
+    let home = Home::new();
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let output = "y".repeat(60 * 1024);
+    let script = format!(
+        "started\ncommand cat big\ndone {output}\ncomplete\n---\nstarted\ncommand cat big\ndone {output}\ncomplete\n"
+    );
+    let (stop, served) = serve_with(&home, &script, botd_server::HEARTBEAT).await;
+    let new = home.bot(&["new", "--project", project.to_str().unwrap(), "cat it"]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    let thread: ThreadId = text(&new).0.trim().parse().unwrap();
+    let client = client(&home).await;
+
+    // Wait for the first turn to settle, then take a fresh snapshot.
+    let mut first = client.subscribe_thread(thread);
+    tokio::time::timeout(
+        PATIENCE,
+        first.wait_for(|v| phase(v) == Some(TurnPhase::Completed)),
+    )
+    .await
+    .expect("the first turn settles")
+    .unwrap();
+    drop(first);
+    let mut transcript = client.subscribe_thread(thread);
+    let view = tokio::time::timeout(PATIENCE, transcript.wait_for(|v| v.sync == SyncState::Live))
+        .await
+        .expect("a snapshot")
+        .unwrap();
+    let (item, result) = command_result(&view, 0).expect("the command's result");
+    assert_eq!(
+        result,
+        ItemResult::Command {
+            output: String::new(),
+            exit_code: Some(0)
+        },
+        "a snapshot carries no output body"
+    );
+    assert!(view.mirror.as_ref().unwrap().elided.contains(&item));
+    drop(view);
+    let fetched = client.item_output(thread, item).await.unwrap();
+    assert_eq!(
+        fetched,
+        Some(ItemResult::Command {
+            output: output.clone(),
+            exit_code: Some(0)
+        })
+    );
+
+    // A live event carries its body.
+    let sent = client
+        .thread_command(
+            thread,
+            botd_client::command_id(),
+            ThreadCommand::SendMessage {
+                turn: TurnId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0101),
+                item: ItemId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0102),
+                message: UserMessage {
+                    text: "again".to_owned(),
+                    attachments: Vec::new(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(sent, CommandOutcome::Accepted { .. }), "{sent:?}");
+    let view = tokio::time::timeout(
+        PATIENCE,
+        transcript.wait_for(|v| command_result(v, 1).is_some()),
+    )
+    .await
+    .expect("the second command ends")
+    .unwrap();
+    let (live, result) = command_result(&view, 1).unwrap();
+    assert_eq!(
+        result,
+        ItemResult::Command {
+            output,
+            exit_code: Some(0)
+        }
+    );
+    assert!(!view.mirror.as_ref().unwrap().elided.contains(&live));
+    drop(view);
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_too_large_for_a_frame_fails_alone() {
+    let home = Home::new();
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let (stop, served) = serve(&home).await;
+    let client = client(&home).await;
+    let new = home.bot(&["new", "--project", project.to_str().unwrap()]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    let thread: ThreadId = text(&new).0.trim().parse().unwrap();
+
+    // A title and a message of 9 MiB each: either fits in a frame, both do
+    // not, and the turn waits on a decision, so no window leaves it out.
+    let big = "x".repeat(9 * 1024 * 1024);
+    let renamed = client
+        .thread_command(
+            thread,
+            botd_client::command_id(),
+            ThreadCommand::Rename { title: big.clone() },
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(renamed, CommandOutcome::Accepted { .. }),
+        "{renamed:?}"
+    );
+    let sent = client
+        .thread_command(
+            thread,
+            botd_client::command_id(),
+            ThreadCommand::SendMessage {
+                turn: TurnId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0201),
+                item: ItemId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0202),
+                message: UserMessage {
+                    text: big,
+                    attachments: Vec::new(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(sent, CommandOutcome::Accepted { .. }), "{sent:?}");
+
+    let mut status = client.status();
+    assert!(matches!(
+        *status.borrow_and_update(),
+        Status::Connected { .. }
+    ));
+    let mut shell = client.subscribe_shell();
+    tokio::time::timeout(PATIENCE, shell.wait_for(|v| v.sync == SyncState::Live))
+        .await
+        .expect("the shell goes live")
+        .unwrap();
+    let mut transcript = client.subscribe_thread(thread);
+    let view = tokio::time::timeout(
+        PATIENCE,
+        transcript.wait_for(|v| matches!(v.sync, SyncState::Failed(_))),
+    )
+    .await
+    .expect("the thread subscription fails")
+    .unwrap();
+    assert!(
+        matches!(&view.sync, SyncState::Failed(m) if m.contains("frame")),
+        "{:?}",
+        view.sync
+    );
+    drop(view);
+    // Give a reconnect loop time to show itself.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        !status.has_changed().unwrap(),
+        "the connection dropped: {:?}",
+        *status.borrow()
+    );
+    assert_eq!(shell.view().sync, SyncState::Live);
+    assert!(client.describe_server().await.is_ok());
+    drop(transcript);
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}

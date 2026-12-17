@@ -1,0 +1,425 @@
+//! One client connection: the hello exchange, the role table, requests,
+//! and the writer that drains the connection's queue.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use botd_engine::{Engine, EngineError, Outcome};
+use botd_protocol::codec::{self, Decoded, FrameError};
+use botd_protocol::{
+    CallId, ClientFrame, CommandOutcome, ErrorCode, ErrorFrame, PROTOCOL_VERSION, RequestBody,
+    RequestFrame, ResponseBody, ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame,
+    ServerHello, ServerInfo,
+};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::time::timeout;
+
+use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
+
+/// How long a quiet side waits before it sends a heartbeat, unless
+/// [`Server::heartbeat`](crate::Server::heartbeat) sets another interval.
+/// A side that hears nothing for three intervals closes the connection.
+pub const HEARTBEAT: Duration = Duration::from_secs(10);
+
+/// How many requests of one connection may be in flight. Past it the
+/// server stops reading the connection until one is answered, so a client
+/// that sends requests and reads nothing costs a bounded amount.
+pub(crate) const MAX_IN_FLIGHT: usize = 64;
+
+/// What every connection shares.
+pub(crate) struct Context {
+    pub(crate) engine: Engine,
+    pub(crate) hub: mpsc::UnboundedSender<hub::Msg>,
+    pub(crate) info: ServerInfo,
+    pub(crate) next: AtomicU64,
+    pub(crate) heartbeat: Duration,
+}
+
+/// Whether `role` may send `request`. Every request is listed, so a new
+/// one is refused to everyone until someone decides who may send it.
+///
+/// An agent may only describe the server. The server cannot yet tell which
+/// thread a provider process runs, so it cannot scope an agent's reads to
+/// its own thread and project, and gives it none.
+fn allowed(role: Role, request: &RequestBody) -> bool {
+    let reader = matches!(role, Role::Operator | Role::Observer);
+    match request {
+        RequestBody::DescribeServer => true,
+        RequestBody::Subscribe { .. }
+        | RequestBody::Unsubscribe { .. }
+        | RequestBody::ItemOutput { .. } => reader,
+        RequestBody::ThreadCommand { .. } | RequestBody::ProjectCommand { .. } => {
+            role == Role::Operator
+        }
+    }
+}
+
+/// Serves one connection until either side closes it.
+pub(crate) async fn serve(
+    context: Arc<Context>,
+    reader: impl AsyncRead + Unpin,
+    writer: impl AsyncWrite + Unpin + Send + 'static,
+    role: Role,
+) {
+    let conn = context.next.fetch_add(1, Ordering::Relaxed);
+    let (outbox, inbox) = Outbox::new();
+    // One task, so aborting the connection stops both halves.
+    // Requests end with the connection's task, as when the server stops.
+    let mut requests = tokio::task::JoinSet::new();
+    let reading = async {
+        read(&context, conn, reader, &outbox, role, &mut requests).await;
+        // A client that closed its side still gets the answers in flight.
+        while requests.join_next().await.is_some() {}
+        let _ = context.hub.send(hub::Msg::Disconnect { conn });
+        drop(outbox);
+    };
+    tokio::join!(reading, write(&context, conn, writer, inbox));
+}
+
+async fn read(
+    context: &Arc<Context>,
+    conn: ConnId,
+    mut reader: impl AsyncRead + Unpin,
+    outbox: &Outbox,
+    role: Role,
+    requests: &mut tokio::task::JoinSet<()>,
+) {
+    let fail = |code, message: String| {
+        ServerFrame::Error(ErrorFrame {
+            id: None,
+            code,
+            message,
+        })
+    };
+    let silence = context.heartbeat * 3;
+    let hello = match timeout(silence, codec::read::<ClientFrame>(&mut reader)).await {
+        Ok(Ok(Some(Decoded::Frame(ClientFrame::Hello(hello))))) => hello,
+        Ok(Ok(None) | Err(_)) | Err(_) => return,
+        Ok(Ok(Some(_))) => {
+            let message = "the first frame must be a hello".to_owned();
+            return outbox.send(fail(ErrorCode::HelloRequired, message)).await;
+        }
+    };
+    if hello.protocol != PROTOCOL_VERSION {
+        let older = if hello.protocol < PROTOCOL_VERSION {
+            "update the client"
+        } else {
+            "update the server"
+        };
+        let message = format!(
+            "the client speaks protocol {} and the server {PROTOCOL_VERSION}: {older}",
+            hello.protocol
+        );
+        return outbox.send(fail(ErrorCode::VersionMismatch, message)).await;
+    }
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "naming the reader's type would import the store, which the server may not"
+    )]
+    let Ok(high_water) = context.engine.read(|r| r.high_water()).await else {
+        let message = "the server cannot read its log; retry shortly".to_owned();
+        return outbox.send(fail(ErrorCode::NotReady, message)).await;
+    };
+    tracing::debug!(conn, client = %hello.client, ?role, "a client connected");
+    outbox
+        .send(ServerFrame::Hello(ServerHello {
+            protocol: PROTOCOL_VERSION,
+            server: context.info.name.clone(),
+            log_id: context.engine.log_id(),
+            high_water,
+            role,
+            heartbeat_ms: u64::try_from(context.heartbeat.as_millis()).unwrap_or(u64::MAX),
+        }))
+        .await;
+    let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
+    loop {
+        while requests.try_join_next().is_some() {}
+        let frame = match timeout(silence, codec::read::<ClientFrame>(&mut reader)).await {
+            Ok(Ok(Some(Decoded::Frame(frame)))) => frame,
+            Ok(Ok(Some(Decoded::Unknown(kind)))) => {
+                tracing::debug!(conn, kind, "skipped a frame of an unknown type");
+                continue;
+            }
+            Ok(Ok(Some(Decoded::BadRequest { id, code, message }))) => {
+                outbox.send(error(id, code, message)).await;
+                continue;
+            }
+            Ok(Err(codec::FrameError::Malformed(e))) => {
+                return outbox.send(fail(ErrorCode::Malformed, e)).await;
+            }
+            Ok(Ok(None) | Err(_)) | Err(_) => return,
+        };
+        match frame {
+            ClientFrame::Hello(_) => {
+                let message = "hello was already exchanged".to_owned();
+                return outbox.send(fail(ErrorCode::Malformed, message)).await;
+            }
+            ClientFrame::Heartbeat => {}
+            ClientFrame::Credit(credit) => {
+                let _ = context.hub.send(hub::Msg::Credit {
+                    conn,
+                    subscription: credit.subscription,
+                    frames: credit.frames,
+                });
+            }
+            ClientFrame::Request(RequestFrame { id, body }) => {
+                if !allowed(role, &body) {
+                    let message = format!("a connection with the {role:?} role cannot do this");
+                    outbox
+                        .send(error(id, ErrorCode::Forbidden, message.to_lowercase()))
+                        .await;
+                    continue;
+                }
+                let Ok(permit) = Arc::clone(&in_flight).acquire_owned().await else {
+                    return;
+                };
+                let (context, outbox) = (Arc::clone(context), outbox.clone());
+                requests.spawn(async move {
+                    let frame = request(&context, conn, &outbox, id, body).await;
+                    outbox.send(frame).await;
+                    drop(permit);
+                });
+            }
+        }
+    }
+}
+
+/// Answers one request. Each runs on its own, so a slow one does not hold
+/// up the next.
+async fn request(
+    context: &Context,
+    conn: ConnId,
+    outbox: &Outbox,
+    id: CallId,
+    body: RequestBody,
+) -> ServerFrame {
+    let respond = |body| ServerFrame::Response(ResponseFrame { id, body });
+    let ask = |msg: hub::Msg, rx: oneshot::Receiver<Answer>| async move {
+        let _ = context.hub.send(msg);
+        let answer = rx.await.unwrap_or_else(|_| {
+            Err((
+                ErrorCode::Internal,
+                "the server is shutting down".to_owned(),
+            ))
+        });
+        match answer {
+            Ok(body) => respond(body),
+            Err((code, message)) => error(id, code, message),
+        }
+    };
+    match body {
+        RequestBody::Subscribe {
+            subscription,
+            target,
+            after,
+        } => {
+            let (reply, rx) = oneshot::channel();
+            let msg = hub::Msg::Subscribe {
+                conn,
+                outbox: outbox.clone(),
+                subscription,
+                target,
+                after,
+                reply,
+            };
+            ask(msg, rx).await
+        }
+        RequestBody::Unsubscribe { subscription } => {
+            let (reply, rx) = oneshot::channel();
+            let msg = hub::Msg::Unsubscribe {
+                conn,
+                subscription,
+                reply,
+            };
+            ask(msg, rx).await
+        }
+        RequestBody::DescribeServer => respond(ResponseBody::Server(context.info.clone())),
+        RequestBody::ItemOutput { thread, item } => {
+            let (reply, rx) = oneshot::channel();
+            let _ = context.hub.send(hub::Msg::ItemOutput {
+                thread,
+                item,
+                reply,
+            });
+            let result = rx.await.ok().flatten();
+            let body = ResponseBody::ItemOutput { result };
+            if serde_json::to_vec(&body).map_or(usize::MAX, |b| b.len()) > hub::ROOM {
+                let message = "the item's output does not fit in one frame".to_owned();
+                return error(id, ErrorCode::TooLarge, message);
+            }
+            respond(body)
+        }
+        RequestBody::ThreadCommand {
+            thread,
+            command_id,
+            command,
+        } => answer(
+            id,
+            context.engine.dispatch(thread, command_id, command).await,
+        ),
+        RequestBody::ProjectCommand {
+            command: botd_domain::ProjectCommand::Create { root, .. },
+            ..
+        } if !std::path::Path::new(&root).is_absolute() => error(
+            id,
+            ErrorCode::Malformed,
+            format!("a project root must be an absolute path, not `{root}`"),
+        ),
+        RequestBody::ProjectCommand {
+            project,
+            command_id,
+            command,
+        } => answer(
+            id,
+            context
+                .engine
+                .dispatch_project(project, command_id, command)
+                .await,
+        ),
+    }
+}
+
+fn answer(id: CallId, outcome: Result<Outcome, EngineError>) -> ServerFrame {
+    let body = match outcome {
+        Ok(Outcome::Accepted { events }) => CommandOutcome::Accepted {
+            events: events.end.0 - events.start.0,
+            through: events
+                .end
+                .0
+                .checked_sub(1)
+                .filter(|s| *s > 0)
+                .map(botd_domain::Sequence),
+        },
+        Ok(Outcome::Rejected(rejection)) => CommandOutcome::Rejected { rejection },
+        Err(e) => {
+            let code = match &e {
+                EngineError::Unavailable => ErrorCode::Unavailable,
+                EngineError::CommandIdTaken { .. } => ErrorCode::CommandIdTaken,
+                EngineError::ReservedCommandId(_) => ErrorCode::ReservedCommandId,
+                EngineError::ThreadStopped(_) => ErrorCode::ThreadStopped,
+                EngineError::Open(_)
+                | EngineError::Store(_)
+                | EngineError::Ledger(_)
+                | EngineError::Refused(_) => ErrorCode::Internal,
+            };
+            return error(id, code, e.to_string());
+        }
+    };
+    ServerFrame::Response(ResponseFrame {
+        id,
+        body: ResponseBody::Outcome(body),
+    })
+}
+
+fn error(id: CallId, code: ErrorCode, message: String) -> ServerFrame {
+    ServerFrame::Error(ErrorFrame {
+        id: Some(id),
+        code,
+        message,
+    })
+}
+
+/// Drains the connection's queue onto the stream, tells it which
+/// subscriptions to take again, and sends heartbeats while it is quiet.
+///
+/// A frame too large to write costs only its own subscription or request:
+/// the subscription is told to start again and the request gets an error.
+async fn write(
+    context: &Context,
+    conn: ConnId,
+    mut writer: impl AsyncWrite + Unpin,
+    mut inbox: Inbox,
+) {
+    loop {
+        // Queued frames first: a subscription is told to resync only after
+        // every frame queued for it was written, so none follows the resync.
+        let frames: Vec<ServerFrame> = tokio::select! {
+            biased;
+            frame = inbox.frames.recv() => match frame {
+                Some(frame) => vec![frame],
+                None => return,
+            },
+            lost = inbox.lost.take() => lost
+                .into_iter()
+                .map(|(subscription, reason)| ServerFrame::Resync(ResyncFrame {
+                    subscription,
+                    reason,
+                }))
+                .collect(),
+            () = tokio::time::sleep(context.heartbeat) => vec![ServerFrame::Heartbeat],
+        };
+        for frame in frames {
+            let instead = match codec::write(&mut writer, &frame).await {
+                Ok(()) => continue,
+                Err(FrameError::TooLarge(_)) => too_large(context, conn, &frame),
+                Err(_) => return,
+            };
+            tracing::warn!(conn, "a frame was too large to send");
+            if let Some(instead) = instead
+                && codec::write(&mut writer, &instead).await.is_err()
+            {
+                return;
+            }
+        }
+    }
+}
+
+/// What to send in place of a frame too large to write.
+fn too_large(context: &Context, conn: ConnId, frame: &ServerFrame) -> Option<ServerFrame> {
+    match frame {
+        ServerFrame::Response(ResponseFrame { id, .. }) => Some(error(
+            *id,
+            ErrorCode::TooLarge,
+            "the answer does not fit in one frame".to_owned(),
+        )),
+        ServerFrame::Snapshot(botd_protocol::SnapshotFrame { subscription, .. })
+        | ServerFrame::Event(botd_protocol::EventFrame { subscription, .. }) => {
+            let _ = context.hub.send(hub::Msg::Drop {
+                conn,
+                subscription: *subscription,
+            });
+            Some(ServerFrame::Resync(ResyncFrame {
+                subscription: *subscription,
+                reason: ResyncReason::TooLarge,
+            }))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use botd_domain::{ItemId, ThreadId};
+    use botd_protocol::{SubscriptionId, Target};
+
+    use super::*;
+
+    #[test]
+    fn an_agent_may_only_describe_the_server() {
+        let thread = ThreadId::from_u128(1);
+        let reads = [
+            RequestBody::Subscribe {
+                subscription: SubscriptionId(1),
+                target: Target::Shell,
+                after: None,
+            },
+            RequestBody::Subscribe {
+                subscription: SubscriptionId(1),
+                target: Target::Thread { thread },
+                after: None,
+            },
+            RequestBody::ItemOutput {
+                thread,
+                item: ItemId::from_u128(2),
+            },
+        ];
+        for read in &reads {
+            assert!(!allowed(Role::Agent, read), "{read:?}");
+            assert!(allowed(Role::Observer, read), "{read:?}");
+        }
+        assert!(allowed(Role::Agent, &RequestBody::DescribeServer));
+        assert!(!allowed(Role::Unknown, &reads[0]));
+    }
+}

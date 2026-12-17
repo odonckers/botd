@@ -1,0 +1,43 @@
+//! `bot`, the command line and terminal client of a botd daemon.
+
+use std::process::ExitCode;
+
+use botd::{config, session};
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "bot",
+    version,
+    about = "Attach to a botd daemon and work with its bots and sessions."
+)]
+struct Cli {
+    /// Set a configuration key for this run, as `table.key=value`. Repeatable.
+    #[arg(short = 'c', value_name = "KEY=VALUE", global = true)]
+    config: Vec<String>,
+
+    /// With no command, open the TUI.
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Read, change and check configuration.
+    #[command(subcommand)]
+    Config(config::Command),
+    /// Start a session on a project and print its id.
+    New(session::New),
+    /// List the decisions waiting on you, or answer one.
+    Decide(session::Decide),
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match cli.command {
+        None => session::tui(&cli.config),
+        Some(Command::Config(command)) => config::run(command, &cli.config),
+        Some(Command::New(args)) => session::new(args, &cli.config),
+        Some(Command::Decide(args)) => session::decide(args, &cli.config),
+    }
+}

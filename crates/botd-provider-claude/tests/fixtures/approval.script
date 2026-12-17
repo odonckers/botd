@@ -1,0 +1,19 @@
+# A command approval answered by the user, and one the CLI withdraws.
+# The handshake: botd sends initialize, the CLI answers with its version and account.
+expect initialize
+emit {"type":"control_response","response":{"subtype":"success","request_id":"$REQ","response":{"commands":[],"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"}],"account":{"tokenSource":"claude.ai","apiProvider":"firstParty"},"pid":4242,"claude_code_version":"2.1.348","current_permission_mode":"default","session_state":"idle"}}}
+
+expect user
+emit {"type":"command_lifecycle","command_uuid":"$UUID","state":"queued","uuid":"a1000000-0000-4000-8000-000000000000","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa"}
+emit {"type":"command_lifecycle","command_uuid":"$UUID","state":"started","uuid":"a2000000-0000-4000-8000-000000000000","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa"}
+emit {"type":"assistant","message":{"id":"msg_01TtyThreeTurnOneAAAA","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_01Rm","name":"Bash","input":{"command":"rm -rf target"}}],"stop_reason":null,"usage":{"input_tokens":3,"cache_creation_input_tokens":120,"cache_read_input_tokens":2048,"output_tokens":9}},"parent_tool_use_id":null,"session_id":"6f1c2d3e-0000-4000-8000-0000000000aa","uuid":"5a000000-0000-4000-8000-000000000001"}
+# The CLI asks before it runs the command, and waits for botd's answer.
+emit {"type":"control_request","request_id":"perm-7","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf target"},"permission_suggestions":[],"tool_use_id":"toolu_01Rm"}}
+expect response
+emit {"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01Rm","type":"tool_result","content":"","is_error":false}]},"parent_tool_use_id":null,"session_id":"6f1c2d3e-0000-4000-8000-0000000000aa","uuid":"5b000000-0000-4000-8000-000000000001"}
+# A second ask the CLI takes back.
+emit {"type":"control_request","request_id":"perm-8","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/work/notes.md","content":"x"},"tool_use_id":"toolu_01Write"}}
+emit {"type":"control_cancel_request","request_id":"perm-8"}
+emit {"type":"result","subtype":"success","is_error":false,"duration_ms":4210,"duration_api_ms":3900,"num_turns":3,"result":"Removed target.","stop_reason":"end_turn","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa","total_cost_usd":0.0123,"usage":{"input_tokens":6,"cache_creation_input_tokens":240,"cache_read_input_tokens":4096,"output_tokens":57,"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"service_tier":"standard"},"permission_denials":[],"uuid":"5f000000-0000-4000-8000-000000000001"}
+# The message is done: the turn ends here, not at the result.
+emit {"type":"command_lifecycle","command_uuid":"$UUID","state":"completed","uuid":"a9000000-0000-4000-8000-000000000000","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa"}

@@ -1,0 +1,449 @@
+//! Thread settings and transcript vocabulary shared by adapters, the engine and clients.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::id::{ContentHash, ItemId, ModelId, ThreadId, TurnId};
+
+/// How much a provider may do without asking the user.
+///
+/// A provider that lacks a mode declares so in its capabilities. The engine
+/// never emulates a mode by answering requests itself.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionMode {
+    /// Every edit and command needs approval.
+    ApprovalRequired,
+    /// File edits are accepted, commands still need approval.
+    AutoAcceptEdits,
+    /// The provider's own automatic mode decides what to ask.
+    Auto,
+    /// Nothing is asked.
+    FullAccess,
+}
+
+/// A model and its per-model options, such as reasoning effort.
+///
+/// Options are an open list of the descriptors the provider advertises, so a
+/// new provider option needs no new field.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ModelSelection {
+    pub model: ModelId,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
+}
+
+/// A user-attached file, stored by content hash beside the database.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Attachment {
+    pub hash: ContentHash,
+    pub name: String,
+    pub media_type: String,
+}
+
+/// A message the user sent, which queues a turn.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UserMessage {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+/// What a transcript item says or did.
+///
+/// User messages enter only through a client's `SendMessage`, so the engine,
+/// which records [`ProviderContent`], cannot write one.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ItemContent {
+    UserMessage(UserMessage),
+    Provider(ProviderContent),
+}
+
+/// What a provider reports a transcript item says or asks for, as known when
+/// the item opens. Stored once, when the item is recorded.
+///
+/// What only the end of an item reveals, such as a command's output, is an
+/// [`ItemResult`] stored when the item ends.
+///
+/// It has no user-message kind, so the engine cannot record one:
+///
+/// ```compile_fail
+/// let _ = botd_domain::ProviderContent::UserMessage(botd_domain::UserMessage {
+///     text: "forged".to_owned(),
+///     attachments: vec![],
+/// });
+/// ```
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProviderContent {
+    AssistantMessage {
+        text: String,
+    },
+    Reasoning {
+        text: String,
+    },
+    /// A shell command the agent ran. It ends with [`ItemResult::Command`].
+    Command {
+        command: String,
+    },
+    /// Files the agent changed, named when the change opens. The diff lives in
+    /// the turn's checkpoints, so the item ends with no result.
+    FileChange {
+        files: Vec<FileChange>,
+    },
+    /// Any other tool call, including MCP tools, with the provider's own
+    /// input. It ends with [`ItemResult::Tool`].
+    Tool {
+        name: String,
+        input: serde_json::Value,
+    },
+    Plan {
+        text: String,
+    },
+}
+
+impl ProviderContent {
+    /// Whether two contents are the same kind of item.
+    pub(crate) fn same_kind(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// What an item produced, known only when it closes. Stored with the close,
+/// so the item's input is never stored twice.
+///
+/// How a failure looks depends on the kind. A tool says so itself: Claude's
+/// `tool_result` carries `is_error`, an MCP result `isError`, and a Codex MCP
+/// call that failed carries an `error` in place of its result; each maps to
+/// [`Tool`](Self::Tool) with `is_error` set and the provider's error body as
+/// `output`. A command has no such flag: its exit code says how it ended, and
+/// a killed command has none. The item's [`ClosedStatus`] is the provider's
+/// own verdict, so a command that exited non-zero is `failed` when the
+/// provider says so.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ItemResult {
+    /// The settled output of a [`ProviderContent::Command`]. Live output is
+    /// streamed, not stored.
+    Command {
+        output: String,
+        /// `None` when the provider reports no exit code, as when the command
+        /// was killed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+    },
+    /// The provider's own output of a [`ProviderContent::Tool`], passed
+    /// through unchanged.
+    Tool {
+        output: serde_json::Value,
+        /// The provider reported `output` as the tool's error, not its result.
+        is_error: bool,
+    },
+}
+
+impl ItemResult {
+    /// Whether this result belongs to an item with this content.
+    pub(crate) const fn fits(&self, content: &ProviderContent) -> bool {
+        matches!(
+            (self, content),
+            (Self::Command { .. }, ProviderContent::Command { .. })
+                | (Self::Tool { .. }, ProviderContent::Tool { .. })
+        )
+    }
+}
+
+/// How an item ended and what it produced. An item recorded already over
+/// carries it in [`ItemRecorded`](crate::ThreadEvent::ItemRecorded); one
+/// recorded in progress gets it from
+/// [`ItemClosed`](crate::ThreadEvent::ItemClosed).
+///
+/// A command or tool that completed always has a result, so its output
+/// cannot be dropped by omission. One that failed or was interrupted may
+/// have none, which says the provider reported no output: it was declined,
+/// never ran, or its turn ended first. Other kinds never have a result.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ItemOutcome {
+    pub status: ClosedStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<ItemResult>,
+}
+
+impl ItemOutcome {
+    /// Whether an item with this content can end this way: the result fits
+    /// its kind, and a completed command or tool has one.
+    pub(crate) fn fits(&self, content: &ProviderContent) -> bool {
+        match &self.result {
+            Some(result) => result.fits(content),
+            None => {
+                self.status != ClosedStatus::Completed
+                    || !matches!(
+                        content,
+                        ProviderContent::Command { .. } | ProviderContent::Tool { .. }
+                    )
+            }
+        }
+    }
+}
+
+/// One file touched by a file-change item.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FileChange {
+    pub path: String,
+    pub change: FileChangeKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FileChangeKind {
+    Add,
+    Modify,
+    Delete,
+}
+
+/// Where an item is in its own life. Only tool-like items spend time in progress.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ItemStatus {
+    InProgress,
+    Completed,
+    Failed,
+    /// Ended because its turn ended first. A prompt is interrupted when its
+    /// turn is cancelled before the provider saw it.
+    Interrupted,
+}
+
+impl ItemStatus {
+    pub const fn is_open(self) -> bool {
+        matches!(self, Self::InProgress)
+    }
+}
+
+/// How an item ended. Serialized like the matching [`ItemStatus`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ClosedStatus {
+    Completed,
+    Failed,
+    /// Ended because its turn ended first.
+    Interrupted,
+}
+
+impl From<ClosedStatus> for ItemStatus {
+    fn from(status: ClosedStatus) -> Self {
+        match status {
+            ClosedStatus::Completed => Self::Completed,
+            ClosedStatus::Failed => Self::Failed,
+            ClosedStatus::Interrupted => Self::Interrupted,
+        }
+    }
+}
+
+/// What a provider approval or question asks.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RequestDetails {
+    /// The provider wants permission. `options` are the provider's own answers,
+    /// passed through unchanged.
+    Approval {
+        action: ApprovalAction,
+        summary: String,
+        options: Vec<RequestOption>,
+    },
+    /// The provider asks the user one or more questions.
+    Question { questions: Vec<Question> },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalAction {
+    Command,
+    FileChange,
+    FileRead,
+    Tool,
+    Other,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RequestOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Question {
+    pub id: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<RequestOption>,
+    #[serde(default)]
+    pub multi_select: bool,
+    #[serde(default)]
+    pub free_text: bool,
+}
+
+/// A client's answer to a request.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RequestAnswer {
+    /// Picks one of an approval's options.
+    Choose { option: String },
+    /// Answers every question of a question request, keyed by question id.
+    Answers {
+        answers: BTreeMap<String, QuestionAnswer>,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct QuestionAnswer {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl RequestDetails {
+    /// Whether `answer` is a well-formed answer to this request.
+    pub fn accepts(&self, answer: &RequestAnswer) -> bool {
+        match (self, answer) {
+            (Self::Approval { options, .. }, RequestAnswer::Choose { option }) => {
+                options.iter().any(|o| &o.id == option)
+            }
+            (Self::Question { questions }, RequestAnswer::Answers { answers }) => {
+                answers.len() == questions.len()
+                    && questions
+                        .iter()
+                        .all(|q| answers.get(&q.id).is_some_and(|a| question_accepts(q, a)))
+            }
+            _ => false,
+        }
+    }
+}
+
+fn question_accepts(question: &Question, answer: &QuestionAnswer) -> bool {
+    let known = answer
+        .selected
+        .iter()
+        .all(|s| question.options.iter().any(|o| &o.id == s));
+    let count_ok = question.multi_select || answer.selected.len() <= 1;
+    let text_ok = answer.text.is_none() || question.free_text;
+    let answered = !answer.selected.is_empty() || answer.text.is_some();
+    known && count_ok && text_ok && answered
+}
+
+/// How a request stopped being open.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RequestResolution {
+    Answered {
+        answer: RequestAnswer,
+    },
+    /// The provider took the request back.
+    Withdrawn,
+    /// The turn ended while the request was open.
+    Expired,
+}
+
+/// How a turn ended, as the provider reported it or as recovery decided.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TurnOutcome {
+    Completed,
+    Interrupted,
+    Failed { message: String },
+}
+
+/// The turn-end checkpoint, recorded when the turn settles.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TurnCheckpoint {
+    /// A commit under `refs/botd/checkpoints/`.
+    Captured { commit: String },
+    /// Capture was attempted and failed. The turn settles anyway.
+    Failed { reason: String },
+    /// No capture was attempted, as after a restart.
+    NotCaptured,
+}
+
+/// Token counts for a turn, as a running total over every model call the
+/// turn made.
+///
+/// Each report replaces the previous one, so an adapter whose provider
+/// reports per-call counts or a thread-wide total turns them into the turn's
+/// total before reporting.
+///
+/// The cache counts are parts of `input_tokens`, never added to it. Mapping:
+///
+/// - Claude Code reports `input_tokens`, `cache_read_input_tokens` and
+///   `cache_creation_input_tokens` as disjoint counts. `input_tokens` here is
+///   their sum, `cache_read_tokens` is `cache_read_input_tokens` and
+///   `cache_write_tokens` is `cache_creation_input_tokens`.
+/// - Codex reports `inputTokens` with `cachedInputTokens` and
+///   `cacheWriteInputTokens` already inside it. They map one to one; a missing
+///   `cacheWriteInputTokens` is 0.
+/// - Both providers count reasoning inside their output tokens, which map one
+///   to one to `output_tokens`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Usage {
+    /// Every input token the model read, cached or not.
+    pub input_tokens: u64,
+    /// The part of `input_tokens` read from the provider's prompt cache.
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    /// The part of `input_tokens` written to the provider's prompt cache.
+    #[serde(default)]
+    pub cache_write_tokens: u64,
+    /// Every token the model generated, reasoning included.
+    pub output_tokens: u64,
+}
+
+/// Streaming text or command output for a running turn.
+///
+/// Published to subscribers and never stored. The settled item in the log
+/// replaces whatever was streamed. This type is deliberately not an
+/// [`Event`](crate::Event), so it cannot be committed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Delta {
+    pub thread: ThreadId,
+    pub turn: TurnId,
+    pub item: ItemId,
+    pub channel: DeltaChannel,
+    pub text: String,
+}
+
+/// There is no channel for tool input still being composed: Codex sends a
+/// command or tool call whole, so only Claude could fill one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeltaChannel {
+    AssistantText,
+    Reasoning,
+    CommandOutput,
+}

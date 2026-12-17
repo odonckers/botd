@@ -1,0 +1,459 @@
+//! The botd server: hosts the engine, listens on the owner-only local
+//! socket, and serves the wire protocol to every attached client.
+//!
+//! [`Server::start`] takes the instance lock beside the database, so two
+//! servers never open one database, boots the engine with the provider
+//! drivers the caller registers, folds the log, and binds the socket.
+//! [`Server::run`] accepts connections until its shutdown future resolves.
+//! A peer on the socket whose process belongs to a provider process group
+//! this server started, or descends from a provider process, is an agent,
+//! with no operator rights. A peer the server cannot identify is an
+//! observer; any other peer is an operator.
+
+mod connection;
+mod hub;
+mod summary;
+
+use std::fs::{File, OpenOptions};
+use std::future::Future;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::time::Duration;
+
+use botd_config::{Config, Dir, Location, XdgPaths};
+use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
+use botd_engine::{
+    Durability, Engine, EngineConfig, EngineError, NoCheckpoints, ProcessLedger, ProviderDriver,
+    ServerInstanceId,
+};
+use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
+use tokio::net::{UnixListener, UnixStream};
+
+pub use connection::HEARTBEAT;
+
+/// The model id a server asks for when neither the client nor
+/// `threads.default_model` names one: the provider CLI's own default.
+pub const DEFAULT_MODEL: &str = "default";
+
+#[derive(Debug)]
+pub enum ServeError {
+    /// Another server holds the instance lock.
+    AlreadyRunning {
+        lock: PathBuf,
+    },
+    /// A live server, perhaps one with another data directory, answers on
+    /// the socket this server would bind.
+    SocketInUse {
+        socket: PathBuf,
+    },
+    Io {
+        what: String,
+        error: io::Error,
+    },
+    Engine(EngineError),
+}
+
+impl std::fmt::Display for ServeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyRunning { lock } => {
+                write!(
+                    f,
+                    "another botd server is running (it holds {})",
+                    lock.display()
+                )
+            }
+            Self::SocketInUse { socket } => write!(
+                f,
+                "another botd server answers on {}; stop it or give this one another runtime directory",
+                socket.display()
+            ),
+            Self::Io { what, error } => write!(f, "{what}: {error}"),
+            Self::Engine(e) => write!(f, "starting the engine: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ServeError {}
+
+fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
+    let what = what.into();
+    move |error| ServeError::Io { what, error }
+}
+
+/// A started server: lock held, engine booted, socket bound.
+pub struct Server {
+    engine: Engine,
+    listener: UnixListener,
+    context: connection::Context,
+    /// The hub's task, which holds the engine until it ends.
+    hub: tokio::task::JoinHandle<()>,
+    ledger: Arc<ProcessLedger>,
+    socket: PathBuf,
+    record: PathBuf,
+    // Held for the life of the server; the OS releases it on exit.
+    _lock: File,
+}
+
+impl Server {
+    /// Takes the instance lock, boots the engine with the drivers
+    /// `register` builds, folds the log and binds the local socket.
+    pub async fn start(
+        paths: &XdgPaths,
+        config: &Config,
+        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+    ) -> Result<Self, ServeError> {
+        let data = paths.dir(Dir::Data);
+        private_dir(data)?;
+        let lock_path = paths.path(Location::ServerLock);
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&lock_path)
+            .map_err(io_error(format!("opening {}", lock_path.display())))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(ServeError::AlreadyRunning { lock: lock_path });
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(io_error(format!("locking {}", lock_path.display()))(e));
+            }
+        }
+
+        // The lock covers this data directory only. A server with another
+        // one may own the socket; a socket nobody answers on is a dead
+        // server's.
+        let socket = paths.path(Location::Socket);
+        if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+            return Err(ServeError::SocketInUse { socket });
+        }
+
+        let ledger_dir = paths.dir(Dir::State).join("processes");
+        private_dir(paths.dir(Dir::State))?;
+        let ledger =
+            ProcessLedger::open(&ledger_dir, ServerInstanceId::random()).map_err(io_error(
+                format!("opening the process ledger {}", ledger_dir.display()),
+            ))?;
+        let drivers = register(&ledger);
+        let info = server_info(config, &drivers);
+        let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
+        let (engine, boot) = Engine::start(EngineConfig {
+            database: paths.path(Location::Database),
+            durability: match config.store.durability {
+                botd_config::value::Durability::Full => Durability::Full,
+                botd_config::value::Durability::Normal => Durability::Normal,
+            },
+            ledger: Arc::clone(&ledger),
+            drivers,
+            checkpoints: Arc::new(NoCheckpoints),
+            workdir,
+            interrupt_timeout: Duration::from_secs(10),
+            call_timeout: Duration::from_secs(60),
+            session_idle_timeout: Duration::from_secs(300),
+        })
+        .await
+        .map_err(ServeError::Engine)?;
+        tracing::info!(?boot, "the engine started");
+        let (hub, hub_task) = match hub::start(engine.clone()).await {
+            Ok(hub) => hub,
+            Err(e) => {
+                engine.shutdown().await;
+                return Err(ServeError::Engine(e));
+            }
+        };
+
+        let (listener, record) = match bind(paths, &socket) {
+            Ok(bound) => bound,
+            Err(e) => {
+                engine.shutdown().await;
+                return Err(e);
+            }
+        };
+
+        Ok(Self {
+            context: connection::Context {
+                engine: engine.clone(),
+                hub,
+                info,
+                next: AtomicU64::new(0),
+                heartbeat: HEARTBEAT,
+            },
+            hub: hub_task,
+            engine,
+            listener,
+            ledger,
+            socket,
+            record,
+            _lock: lock,
+        })
+    }
+
+    /// Sets the heartbeat interval the hello announces, for tests that
+    /// cannot wait for the default.
+    #[must_use]
+    pub fn heartbeat(mut self, every: Duration) -> Self {
+        self.context.heartbeat = every;
+        self
+    }
+
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// Accepts connections until `shutdown` resolves, then closes every
+    /// connection, stops the engine, which ends every provider session, and
+    /// removes the socket and the runtime record.
+    pub async fn run(self, shutdown: impl Future<Output = ()>) {
+        tokio::pin!(shutdown);
+        let context = Arc::new(self.context);
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            while connections.try_join_next().is_some() {}
+            tokio::select! {
+                () = &mut shutdown => break,
+                accepted = self.listener.accept() => match accepted {
+                    Ok((stream, _)) => {
+                        let role = role(&self.ledger, &stream);
+                        let (reader, writer) = stream.into_split();
+                        connections.spawn(connection::serve(Arc::clone(&context), reader, writer, role));
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "accepting a connection failed");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                },
+            }
+        }
+        connections.shutdown().await;
+        // The last sender: the hub ends and lets go of the engine, so a
+        // server started next in this process finds the ledger free.
+        drop(context);
+        let _ = self.hub.await;
+        let _ = std::fs::remove_file(&self.socket);
+        let _ = std::fs::remove_file(&self.record);
+        self.engine.shutdown().await;
+    }
+}
+
+/// The role of a peer on the socket, from its process and the provider
+/// processes in the ledger.
+fn role(ledger: &ProcessLedger, stream: &UnixStream) -> Role {
+    let leaders = ledger
+        .entries()
+        .map(|entries| entries.iter().map(|e| e.pgid).collect::<Vec<_>>());
+    let peer = stream
+        .peer_cred()
+        .ok()
+        .and_then(|c| c.pid())
+        .and_then(Peer::read);
+    classify(peer.as_ref(), leaders.as_deref().ok())
+}
+
+/// What the server could learn about a peer process.
+#[derive(Debug)]
+struct Peer {
+    /// Its process group.
+    group: i32,
+    /// Its parent, its parent's parent and so on, as far as they can be
+    /// read. Empty where the system does not say.
+    ancestors: Vec<i32>,
+}
+
+impl Peer {
+    /// `None` when the process is gone, as when it connected and exited.
+    fn read(pid: i32) -> Option<Self> {
+        let group = rustix::process::Pid::from_raw(pid)
+            .and_then(|pid| rustix::process::getpgid(Some(pid)).ok())?
+            .as_raw_nonzero()
+            .get();
+        let mut ancestors = Vec::new();
+        let mut at = pid;
+        // A bound, in case a chain read while processes exit loops.
+        while ancestors.len() < 64 {
+            match parent(at) {
+                Some(up) if up > 1 => {
+                    ancestors.push(up);
+                    at = up;
+                }
+                _ => break,
+            }
+        }
+        Some(Self { group, ancestors })
+    }
+}
+
+/// A process's parent, where `/proc` says.
+fn parent(pid: i32) -> Option<i32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name is in parentheses and may hold anything; the fields
+    // after its last `)` are the state and then the parent.
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+/// A peer is an agent when it runs in a provider's process group or
+/// descends from a provider process. It fails closed: a peer the server
+/// cannot identify, or a ledger it cannot read, makes an observer, never an
+/// operator.
+///
+/// A process that leaves its provider's group with `setsid` and is
+/// reparented by a double fork is not recognized; nor, where there is no
+/// `/proc`, is one that only leaves the group. An agent in full-access mode
+/// can act as the user in other ways anyway.
+fn classify(peer: Option<&Peer>, leaders: Option<&[i32]>) -> Role {
+    let (Some(peer), Some(leaders)) = (peer, leaders) else {
+        return Role::Observer;
+    };
+    let provider =
+        leaders.contains(&peer.group) || peer.ancestors.iter().any(|pid| leaders.contains(pid));
+    if provider {
+        Role::Agent
+    } else {
+        Role::Operator
+    }
+}
+
+/// Binds the socket, removing a dead server's, and writes the runtime
+/// record.
+fn bind(paths: &XdgPaths, socket: &Path) -> Result<(UnixListener, PathBuf), ServeError> {
+    private_dir(paths.dir(Dir::Runtime))?;
+    match std::fs::remove_file(socket) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            return Err(io_error(format!("removing {}", socket.display()))(e));
+        }
+        _ => {}
+    }
+    let listener =
+        UnixListener::bind(socket).map_err(io_error(format!("binding {}", socket.display())))?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
+        .map_err(io_error(format!("restricting {}", socket.display())))?;
+    let record = paths.path(Location::RuntimeRecord);
+    let body = serde_json::json!({
+        "pid": std::process::id(),
+        "socket": socket,
+        "tcp": serde_json::Value::Null,
+    });
+    std::fs::write(&record, format!("{body:#}\n"))
+        .map_err(io_error(format!("writing {}", record.display())))?;
+    Ok((listener, record))
+}
+
+/// Creates `dir` readable only by its owner, or narrows an existing one.
+fn private_dir(dir: &Path) -> Result<(), ServeError> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(io_error(format!("creating {}", dir.display())))?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        .map_err(io_error(format!("restricting {}", dir.display())))
+}
+
+/// What `describe_server` answers: the registered instances and the
+/// settings a new thread takes from `[threads]`.
+fn server_info(config: &Config, drivers: &[Arc<dyn ProviderDriver>]) -> ServerInfo {
+    let name = if config.server.name.is_empty() {
+        rustix::system::uname()
+            .nodename()
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        config.server.name.clone()
+    };
+    let providers: Vec<ProviderInfo> = drivers
+        .iter()
+        .map(|d| ProviderInfo {
+            instance: d.instance().clone(),
+            capabilities: d.capabilities().clone(),
+        })
+        .collect();
+    let (provider, model) = match config.threads.default_model.parts() {
+        Some((instance, model)) => (Some(ProviderInstanceId(instance.to_owned())), model),
+        None => (providers.first().map(|p| p.instance.clone()), DEFAULT_MODEL),
+    };
+    let options = config
+        .threads
+        .default_model_options
+        .0
+        .iter()
+        .map(|(k, v)| {
+            let v = match v {
+                botd_config::value::OptionValue::Str(s) => s.clone(),
+                botd_config::value::OptionValue::Bool(b) => b.to_string(),
+                botd_config::value::OptionValue::Int(n) => n.to_string(),
+                botd_config::value::OptionValue::Float(x) => x.to_string(),
+            };
+            (k.clone(), v)
+        })
+        .collect();
+    let permission_mode = serde_json::from_value::<PermissionMode>(serde_json::Value::from(
+        config.threads.permission_mode.as_str(),
+    ))
+    .unwrap_or(PermissionMode::ApprovalRequired);
+    ServerInfo {
+        name,
+        providers,
+        defaults: ThreadDefaults {
+            provider,
+            model: ModelSelection {
+                model: ModelId(model.to_owned()),
+                options,
+            },
+            permission_mode,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(group: i32, ancestors: &[i32]) -> Peer {
+        Peer {
+            group,
+            ancestors: ancestors.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_peer_the_server_cannot_identify_is_an_observer() {
+        assert_eq!(classify(None, Some(&[40])), Role::Observer);
+        assert_eq!(classify(Some(&peer(7, &[])), None), Role::Observer);
+    }
+
+    #[test]
+    fn a_provider_or_its_descendant_is_an_agent() {
+        assert_eq!(classify(Some(&peer(40, &[])), Some(&[40])), Role::Agent);
+        // Left the group with setsid, but its ancestors say where it came from.
+        assert_eq!(
+            classify(Some(&peer(77, &[60, 40, 9])), Some(&[40])),
+            Role::Agent
+        );
+        assert_eq!(
+            classify(Some(&peer(77, &[60, 9])), Some(&[40])),
+            Role::Operator
+        );
+    }
+
+    #[test]
+    fn this_process_has_a_readable_parent() {
+        let me = Peer::read(i32::try_from(std::process::id()).unwrap()).unwrap();
+        if cfg!(target_os = "linux") {
+            assert_eq!(
+                me.ancestors.first().copied(),
+                Some(i32::try_from(std::os::unix::process::parent_id()).unwrap())
+                    .filter(|p| *p > 1)
+            );
+        }
+    }
+}

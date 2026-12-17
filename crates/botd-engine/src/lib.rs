@@ -1,0 +1,558 @@
+//! The orchestration engine: accepts commands, decides events, persists
+//! them, and supervises provider sessions.
+//!
+//! Each active thread is owned by one actor task, the only writer of its
+//! stream ([`actor`]). The store runs on its own thread and commits what
+//! the actors send it, grouping concurrent commits into one transaction
+//! ([`store`]). What committed events owe outside their stream (starting a
+//! turn, an interrupt, an answer, a settle) is recorded as a pending effect
+//! in the same transaction and carried out by the thread's runner or a
+//! settle task ([`effects`], [`runner`]).
+//!
+//! An actor that starts does for its thread what boot does: it settles a
+//! turn left in flight, whose session cannot have survived, and picks up
+//! the thread's pending effects. [`Engine::start`] kills the provider
+//! processes the last server left, then starts an actor for every thread
+//! that needs one and returns once each has recovered or failed to. An
+//! actor that stops closes its session and starts again after a pause; a
+//! thread whose batch the store refuses again after that stops until the
+//! server restarts.
+//!
+//! The engine knows providers only through `botd-provider`'s traits and
+//! their declared capabilities.
+
+mod actor;
+mod effects;
+mod project;
+mod runner;
+mod store;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use botd_domain::{
+    CommandId, Delta, LogId, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent,
+    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+};
+use botd_provider::{BoxFuture, Reaped};
+use botd_store::{MAX_PAGE, OpenError, Reader, StoreError};
+use tokio::sync::{broadcast, mpsc, oneshot};
+
+// The types the engine's own API takes and returns, so a caller builds an
+// engine and reads its answers without naming the crates below it.
+#[cfg(feature = "fake")]
+pub use botd_provider::fake;
+pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
+pub use botd_store::{Durability, Outcome};
+
+use crate::actor::Msg;
+use crate::store::StoreHandle;
+
+/// How many committed batches a subscriber may fall behind by before it
+/// misses some and must read them back from the store.
+const COMMITTED_BUFFER: usize = 1024;
+
+/// How many deltas a subscriber may fall behind by before it misses some.
+/// Deltas are best effort: the settled item replaces them.
+const DELTA_BUFFER: usize = 1024;
+
+/// What the engine needs to start.
+pub struct EngineConfig {
+    pub database: PathBuf,
+    pub durability: Durability,
+    /// This server's process ledger. Entries other servers left are reaped
+    /// at start.
+    pub ledger: Arc<ProcessLedger>,
+    pub drivers: Vec<Arc<dyn ProviderDriver>>,
+    pub checkpoints: Arc<dyn Checkpointer>,
+    /// The folder provider sessions run in.
+    pub workdir: PathBuf,
+    /// How long an interrupt may take before the session is closed.
+    pub interrupt_timeout: Duration,
+    /// The deadline of every other provider call: opening a session,
+    /// ensuring its thread, starting a turn, answering a request and
+    /// closing. A call past it is abandoned and its session closed.
+    pub call_timeout: Duration,
+    /// How long a session may go with no turn in flight before it is
+    /// closed. The thread's next turn opens a new one.
+    pub session_idle_timeout: Duration,
+}
+
+/// Captures turn-end checkpoints. The seam for `botd-vcs`: until it is
+/// wired in, [`NoCheckpoints`] settles every turn with none.
+pub trait Checkpointer: Send + Sync {
+    fn turn_end(&self, thread: ThreadId, turn: TurnId) -> BoxFuture<'_, TurnCheckpoint>;
+}
+
+/// Captures nothing.
+pub struct NoCheckpoints;
+
+impl Checkpointer for NoCheckpoints {
+    fn turn_end(&self, _thread: ThreadId, _turn: TurnId) -> BoxFuture<'_, TurnCheckpoint> {
+        Box::pin(async { TurnCheckpoint::NotCaptured })
+    }
+}
+
+/// What [`Engine::start`] found and did before it returned.
+#[derive(Debug)]
+pub struct Boot {
+    pub reaped: Reaped,
+    /// Threads whose unsettled turn was settled.
+    pub recovered: usize,
+    /// Pending effects handed on.
+    pub effects: usize,
+    /// Threads whose actor stopped before it recovered them. Each is tried
+    /// again in the background and answers [`EngineError::Unavailable`]
+    /// until then: after a store failure until the store works, after a
+    /// refusal once more. A thread the store refuses on that second try
+    /// stops, and answers [`EngineError::ThreadStopped`] until the server
+    /// restarts.
+    pub unrecovered: Vec<Unrecovered>,
+}
+
+/// A thread [`Engine::start`] could not recover, and why.
+#[derive(Debug)]
+pub struct Unrecovered {
+    pub thread: ThreadId,
+    /// [`EngineError::Unavailable`] after a store failure,
+    /// [`EngineError::Refused`] after a refusal. Never
+    /// [`EngineError::ThreadStopped`]: a thread stops only when its
+    /// second try is refused, after boot.
+    pub error: EngineError,
+}
+
+#[derive(Debug)]
+pub enum EngineError {
+    Open(OpenError),
+    Store(StoreError),
+    Ledger(std::io::Error),
+    /// The store failed and the outcome is unknown, the thread's actor is
+    /// starting again, or the engine is stopping. Retry with the same
+    /// command id.
+    Unavailable,
+    /// The store refused a batch the engine decided: a bug in the engine.
+    /// The thread's actor starts again.
+    Refused(String),
+    /// The command id was already used on another stream. Nothing was
+    /// written. Send the command again under a new id.
+    CommandIdTaken {
+        stream: StreamId,
+    },
+    /// The command id is a version 5 UUID, which the engine keeps for the
+    /// ids it derives. Nothing was decided or written. Send the command
+    /// again under a version 7 UUID.
+    ReservedCommandId(CommandId),
+    /// The store refused the thread's batch again after its actor started
+    /// again. The thread takes no commands until the server restarts; its
+    /// log is untouched, so a fixed engine recovers it.
+    ThreadStopped(String),
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Open(e) => write!(f, "opening the store: {e}"),
+            Self::Store(e) => write!(f, "reading the store: {e}"),
+            Self::Ledger(e) => write!(f, "the process ledger: {e}"),
+            Self::Unavailable => f.write_str("the engine is unavailable; retry with the same id"),
+            Self::Refused(reason) => write!(f, "the store refused a batch: {reason}"),
+            Self::CommandIdTaken { stream } => {
+                write!(
+                    f,
+                    "the command id was already used on {stream}; use a new one"
+                )
+            }
+            Self::ReservedCommandId(id) => write!(
+                f,
+                "command id {id} is a version 5 UUID, which the engine keeps for its own ids; use a version 7 UUID"
+            ),
+            Self::ThreadStopped(reason) => write!(
+                f,
+                "the thread is stopped until the server restarts: the store refused its batch twice: {reason}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+/// The provider call deadlines, from [`EngineConfig`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Timeouts {
+    pub(crate) interrupt: Duration,
+    pub(crate) call: Duration,
+    pub(crate) idle: Duration,
+}
+
+pub(crate) struct Shared {
+    store: StoreHandle,
+    drivers: BTreeMap<ProviderInstanceId, Arc<dyn ProviderDriver>>,
+    checkpoints: Arc<dyn Checkpointer>,
+    workdir: PathBuf,
+    timeouts: Timeouts,
+    log_id: LogId,
+    committed: broadcast::Sender<Arc<[RecordedEvent]>>,
+    deltas: broadcast::Sender<Delta>,
+    actors: Mutex<Actors>,
+}
+
+/// The thread actors, by thread.
+struct Actors {
+    /// Set by [`Engine::shutdown`]. No actor starts after it.
+    stopping: bool,
+    slots: HashMap<ThreadId, Slot>,
+}
+
+enum Slot {
+    /// A running actor's control mailbox.
+    Live(mpsc::UnboundedSender<Msg>),
+    /// The actor stopped and a new one starts after a pause. Messages are
+    /// refused until then, so client traffic cannot cut the pause short.
+    Paused,
+}
+
+impl Shared {
+    fn actors(&self) -> std::sync::MutexGuard<'_, Actors> {
+        // Nothing panics while holding the lock, and the table stays
+        // consistent if something did.
+        self.actors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Sends `msg` to the thread's actor, starting one if the thread has
+    /// none. Refuses it while the engine is stopping or the thread's actor
+    /// is pausing before it starts again.
+    fn send(self: &Arc<Self>, thread: ThreadId, msg: Msg) {
+        let mut actors = self.actors();
+        if actors.stopping {
+            return msg.refuse();
+        }
+        match actors.slots.get(&thread) {
+            Some(Slot::Live(tx)) => {
+                // An actor that stopped refuses what reached it, and this
+                // send fails once it closed its mailbox.
+                if let Err(mpsc::error::SendError(msg)) = tx.send(msg) {
+                    msg.refuse();
+                }
+            }
+            Some(Slot::Paused) => msg.refuse(),
+            None => {
+                let tx = actor::spawn(Arc::clone(self), thread, None, actor::Restarts::default());
+                let _ = tx.send(msg);
+                actors.slots.insert(thread, Slot::Live(tx));
+            }
+        }
+    }
+
+    /// Starts the thread's actor unless one runs or the engine is stopping.
+    /// `ready` hears once it has recovered, or why it could not.
+    fn start_actor(
+        self: &Arc<Self>,
+        thread: ThreadId,
+        ready: Option<actor::Ready>,
+        restarts: actor::Restarts,
+    ) {
+        let mut actors = self.actors();
+        let running = matches!(actors.slots.get(&thread), Some(Slot::Live(tx)) if !tx.is_closed());
+        if actors.stopping || running {
+            return;
+        }
+        let tx = actor::spawn(Arc::clone(self), thread, ready, restarts);
+        actors.slots.insert(thread, Slot::Live(tx));
+    }
+
+    /// Takes a stopped actor out of the table, if it is still the one
+    /// there, and closes its mailbox. With `restarting`, the thread's slot
+    /// pauses until the new actor starts.
+    fn retire(
+        &self,
+        thread: ThreadId,
+        me: &mpsc::UnboundedSender<Msg>,
+        mailbox: &mut mpsc::UnboundedReceiver<Msg>,
+        restarting: bool,
+    ) {
+        let mut actors = self.actors();
+        if matches!(actors.slots.get(&thread), Some(Slot::Live(tx)) if tx.same_channel(me)) {
+            if restarting {
+                actors.slots.insert(thread, Slot::Paused);
+            } else {
+                actors.slots.remove(&thread);
+            }
+        }
+        mailbox.close();
+    }
+
+    fn stopping(&self) -> bool {
+        self.actors().stopping
+    }
+}
+
+/// The engine. Cloning shares it.
+#[derive(Clone)]
+pub struct Engine {
+    shared: Arc<Shared>,
+}
+
+impl Engine {
+    /// Boots the engine: kills the process groups the last server left,
+    /// opens the store, settles every unsettled turn, and hands on every
+    /// pending effect. When it returns, no turn is unsettled except those
+    /// it started since and those of the threads [`Boot::unrecovered`]
+    /// names, which are tried again in the background as it says. One
+    /// thread that cannot recover does not stop the others.
+    pub async fn start(config: EngineConfig) -> Result<(Self, Boot), EngineError> {
+        let ledger = Arc::clone(&config.ledger);
+        let reaped = tokio::task::spawn_blocking(move || ledger.reap())
+            .await
+            .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
+            .map_err(EngineError::Ledger)?;
+        for path in &reaped.unreadable {
+            tracing::warn!(path = %path.display(), "the process ledger held an unreadable entry");
+        }
+        let (database, durability) = (config.database.clone(), config.durability);
+        let store = tokio::task::spawn_blocking(move || StoreHandle::open(&database, durability))
+            .await
+            .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
+            .map_err(EngineError::Open)?;
+        let log_id = store
+            .run(|s| s.log_id())
+            .await
+            .map_err(|_| EngineError::Unavailable)?;
+        let engine = Self {
+            shared: Arc::new(Shared {
+                store,
+                drivers: config
+                    .drivers
+                    .into_iter()
+                    .map(|d| (d.instance().clone(), d))
+                    .collect(),
+                checkpoints: config.checkpoints,
+                workdir: config.workdir,
+                timeouts: Timeouts {
+                    interrupt: config.interrupt_timeout,
+                    call: config.call_timeout,
+                    idle: config.session_idle_timeout,
+                },
+                log_id,
+                committed: broadcast::channel(COMMITTED_BUFFER).0,
+                deltas: broadcast::channel(DELTA_BUFFER).0,
+                actors: Mutex::new(Actors {
+                    stopping: false,
+                    slots: HashMap::new(),
+                }),
+            }),
+        };
+        match engine.recover(reaped).await {
+            Ok(boot) => Ok((engine, boot)),
+            Err(e) => {
+                engine.shutdown().await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Starts an actor for every thread with a turn in flight, a pending
+    /// effect or a queued turn, and waits until each has recovered or
+    /// stopped. One thread that cannot recover does not hold up the rest.
+    async fn recover(&self, reaped: Reaped) -> Result<Boot, EngineError> {
+        let mut threads = BTreeSet::new();
+        threads.extend(
+            self.read_all(
+                |r, after| r.threads_with_active_turn(after, MAX_PAGE),
+                |t| t.id,
+            )
+            .await?
+            .into_iter()
+            .map(|t| t.id),
+        );
+        threads.extend(
+            self.read_all(|r, after| r.threads(after, MAX_PAGE), |t| t.id)
+                .await?
+                .into_iter()
+                .filter(|t| t.queued_turns > 0)
+                .map(|t| t.id),
+        );
+        let mut after = None;
+        loop {
+            let page = self
+                .read(move |r| r.pending_effects(after, MAX_PAGE))
+                .await?;
+            let Some(last) = page.last() else { break };
+            after = Some(last.position);
+            threads.extend(page.iter().filter_map(|e| match e.target {
+                StreamId::Thread(thread) => Some(thread),
+                StreamId::Project(_) => None,
+            }));
+        }
+        let mut ready = Vec::with_capacity(threads.len());
+        for thread in threads {
+            let (tx, rx) = oneshot::channel();
+            self.shared
+                .start_actor(thread, Some(tx), actor::Restarts::default());
+            ready.push((thread, rx));
+        }
+        let mut boot = Boot {
+            reaped,
+            recovered: 0,
+            effects: 0,
+            unrecovered: Vec::new(),
+        };
+        for (thread, rx) in ready {
+            match rx.await.unwrap_or(Err(EngineError::Unavailable)) {
+                Ok(started) => {
+                    boot.recovered += usize::from(started.recovered);
+                    boot.effects += started.effects;
+                }
+                Err(error) => {
+                    tracing::error!(thread = %thread, %error, "a thread did not recover at boot");
+                    boot.unrecovered.push(Unrecovered { thread, error });
+                }
+            }
+        }
+        Ok(boot)
+    }
+
+    /// Every row of a paged thread query.
+    async fn read_all<T: Send + 'static>(
+        &self,
+        page: impl Fn(&Reader<'_>, Option<ThreadId>) -> Result<Vec<T>, StoreError>
+        + Send
+        + Sync
+        + Copy
+        + 'static,
+        key: impl Fn(&T) -> ThreadId,
+    ) -> Result<Vec<T>, EngineError> {
+        let mut all = Vec::new();
+        let mut after = None;
+        loop {
+            let rows = self.read(move |r| page(r, after)).await?;
+            let Some(last) = rows.last() else { break };
+            after = Some(key(last));
+            all.extend(rows);
+        }
+        Ok(all)
+    }
+
+    /// Dispatches a client command to its thread. A command id seen before
+    /// returns its first outcome and changes nothing. A command the
+    /// thread's provider instance does not allow is rejected. While the
+    /// engine shuts down, every command is [`EngineError::Unavailable`].
+    /// A version 5 command id is [`EngineError::ReservedCommandId`], before
+    /// anything is decided.
+    pub async fn dispatch(
+        &self,
+        thread: ThreadId,
+        id: CommandId,
+        command: ThreadCommand,
+    ) -> Result<Outcome, EngineError> {
+        if effects::is_derived(id) {
+            return Err(EngineError::ReservedCommandId(id));
+        }
+        let (reply, rx) = oneshot::channel();
+        self.shared.send(thread, Msg::Client { id, command, reply });
+        rx.await.map_err(|_| EngineError::Unavailable)?
+    }
+
+    /// Dispatches a client command to its project. Like
+    /// [`dispatch`](Self::dispatch), a command id seen before returns its
+    /// first outcome and changes nothing, a version 5 id is
+    /// [`EngineError::ReservedCommandId`], and every command is
+    /// [`EngineError::Unavailable`] once the engine shuts down. A project
+    /// command owes nothing outside its stream, so it is decided and
+    /// committed on the store's own thread, one at a time.
+    pub async fn dispatch_project(
+        &self,
+        project: ProjectId,
+        id: CommandId,
+        command: ProjectCommand,
+    ) -> Result<Outcome, EngineError> {
+        if effects::is_derived(id) {
+            return Err(EngineError::ReservedCommandId(id));
+        }
+        if self.shared.stopping() {
+            return Err(EngineError::Unavailable);
+        }
+        project::dispatch(&self.shared, project, id, command).await
+    }
+
+    /// The id of the log this engine writes. A new database has a new one.
+    pub fn log_id(&self) -> LogId {
+        self.shared.log_id
+    }
+
+    /// Every batch of committed events, from now on, each once it is
+    /// durable. A subscriber that falls more than a buffer behind gets
+    /// [`broadcast::error::RecvError::Lagged`] and reads what it missed
+    /// from the store by sequence. Batches of different streams can arrive
+    /// out of sequence order: a subscriber that needs the whole log in
+    /// order reads a gap from the store, where every published batch is
+    /// already durable.
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<[RecordedEvent]>> {
+        self.shared.committed.subscribe()
+    }
+
+    /// Streaming output, from now on. Never stored, and a slow subscriber
+    /// misses some; the settled item is authoritative. Kept apart from
+    /// [`subscribe`](Self::subscribe) so a flood of deltas never pushes
+    /// committed events out of a subscriber's buffer.
+    pub fn subscribe_deltas(&self) -> broadcast::Receiver<Delta> {
+        self.shared.deltas.subscribe()
+    }
+
+    /// Runs `f` against one consistent snapshot of the store.
+    pub async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Reader<'_>) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, EngineError> {
+        self.shared
+            .store
+            .run(move |s| s.read(f))
+            .await
+            .map_err(|_| EngineError::Unavailable)?
+            .map_err(EngineError::Store)
+    }
+
+    /// Stops taking commands and closes every provider session, which
+    /// terminates their process groups. Every provider call in flight is
+    /// cut short, and each close is bounded by the call deadline, so a
+    /// stuck provider or checkpointer cannot hold it up. A provider start
+    /// cut short while its ledger entry was being written never runs its
+    /// program; its process is killed when that write returns, which can be
+    /// just after this does.
+    pub async fn shutdown(&self) {
+        let actors: Vec<_> = {
+            let mut actors = self.shared.actors();
+            actors.stopping = true;
+            actors
+                .slots
+                .drain()
+                .filter_map(|(_, slot)| match slot {
+                    Slot::Live(tx) => Some(tx),
+                    Slot::Paused => None,
+                })
+                .collect()
+        };
+        let mut stopped = Vec::with_capacity(actors.len());
+        for actor in actors {
+            let (done, rx) = oneshot::channel();
+            if actor.send(Msg::Shutdown { done }).is_ok() {
+                stopped.push(rx);
+            }
+        }
+        for rx in stopped {
+            let _ = rx.await;
+        }
+    }
+}
+
+/// The wall clock, as the domain stamps events.
+pub(crate) fn now() -> Timestamp {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    Timestamp(i64::try_from(millis).unwrap_or(i64::MAX))
+}

@@ -1,0 +1,479 @@
+//! `botd` running Claude Code sessions: the real binary's server,
+//! with a stand-in `claude` on `PATH` that replays a recorded turn.
+//!
+//! The stand-in is a wrapper script in front of this test binary, whose
+//! [`standin`] plays the script the wrapper names. The wrapper records the
+//! arguments and the environment the server gave it, and answers
+//! `--version` and `auth status` itself.
+
+use std::io::{BufRead as _, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::Duration;
+
+use botd_client::domain::{ItemContent, ProviderContent, ThreadId, TurnPhase};
+use botd_client::{Client, ConnectOptions, ThreadMirror, View};
+use botd_config::{Location, XdgPaths};
+use serde_json::Value;
+
+const PATIENCE: Duration = Duration::from_secs(30);
+const SCRIPT_ENV: &str = "BOTD_STANDIN_SCRIPT";
+const REPLY: &str = "Hello from the stand-in.";
+
+/// One turn that answers with [`REPLY`], as Claude Code 2.1.348 writes it.
+const SCRIPT: &str = r#"expect initialize
+emit {"type":"control_response","response":{"subtype":"success","request_id":"$REQ","response":{"commands":[],"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"}],"account":{"tokenSource":"claude.ai","apiProvider":"firstParty"},"pid":4242,"claude_code_version":"2.1.348","current_permission_mode":"default","session_state":"idle"}}}
+expect user
+emit {"type":"command_lifecycle","command_uuid":"$UUID","state":"queued","uuid":"a1000000-0000-4000-8000-000000000000","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa"}
+emit {"type":"command_lifecycle","command_uuid":"$UUID","state":"started","uuid":"a2000000-0000-4000-8000-000000000000","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa"}
+emit {"type":"system","subtype":"init","cwd":"/work","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa","tools":["Bash"],"model":"claude-opus-5-5","permissionMode":"default","claude_code_version":"2.1.348","uuid":"5c0a0000-0000-4000-8000-000000000001"}
+emit {"type":"assistant","message":{"id":"msg_01StandIn","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"Hello from the stand-in."}],"stop_reason":null,"usage":{"input_tokens":3,"output_tokens":9}},"parent_tool_use_id":null,"session_id":"6f1c2d3e-0000-4000-8000-0000000000aa","uuid":"5a000000-0000-4000-8000-000000000001"}
+emit {"type":"result","subtype":"success","is_error":false,"duration_ms":10,"duration_api_ms":9,"num_turns":1,"result":"Hello from the stand-in.","stop_reason":"end_turn","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa","total_cost_usd":0.0,"usage":{"input_tokens":3,"output_tokens":9},"permission_denials":[],"uuid":"5f000000-0000-4000-8000-000000000001"}
+emit {"type":"command_lifecycle","command_uuid":"$UUID","state":"completed","uuid":"a9000000-0000-4000-8000-000000000000","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa"}
+"#;
+
+/// The stand-in's entry. A no-op in an ordinary test run.
+#[test]
+fn standin() {
+    if let Ok(script) = std::env::var(SCRIPT_ENV) {
+        play(&script);
+    }
+}
+
+/// Plays `script`, then waits for the end of stdin, as the CLI does.
+fn play(script: &str) -> ! {
+    let mut stdin = std::io::stdin().lock().lines();
+    let mut stdout = std::io::stdout().lock();
+    // libtest has printed `test standin ... ` with no newline: end it, so
+    // the first line the adapter reads is the script's.
+    writeln!(stdout).expect("stdout writes");
+    let (mut req, mut uuid) = (String::new(), String::new());
+    for step in std::fs::read_to_string(script).expect("script").lines() {
+        let (op, arg) = step.split_once(' ').unwrap_or((step, ""));
+        match op {
+            "expect" => {
+                let line = stdin.next().expect("a line").expect("stdin reads");
+                let value: Value = serde_json::from_str(&line).expect("json");
+                let kind = match value["type"].as_str() {
+                    Some("control_request") => value["request"]["subtype"].as_str(),
+                    other => other,
+                };
+                if kind != Some(arg) {
+                    eprintln!("stand-in expected {arg}, got {line}");
+                    std::process::exit(3);
+                }
+                if let Some(id) = value["request_id"].as_str() {
+                    id.clone_into(&mut req);
+                }
+                if let Some(id) = value["uuid"].as_str() {
+                    id.clone_into(&mut uuid);
+                }
+            }
+            "emit" => {
+                let line = arg.replace("$REQ", &req).replace("$UUID", &uuid);
+                writeln!(stdout, "{line}").expect("stdout writes");
+                stdout.flush().expect("stdout flushes");
+            }
+            other => panic!("unknown step {other}"),
+        }
+    }
+    for _ in stdin.map_while(Result::ok) {}
+    std::process::exit(0);
+}
+
+/// A home folder with every XDG directory under it, and a `bin` folder
+/// holding the stand-in `claude`.
+struct Home {
+    dir: tempfile::TempDir,
+}
+
+impl Home {
+    fn new() -> Self {
+        let home = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let bin = home.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let script = home.path().join("turn.script");
+        std::fs::write(&script, SCRIPT).unwrap();
+        let wrapper = format!(
+            r#"#!/bin/sh
+case "$1" in
+  --version) echo '2.1.348 (Claude Code)'; exit 0 ;;
+  auth) echo '{{"loggedIn":true,"authMethod":"claude.ai"}}'; exit 0 ;;
+esac
+printf '%s\n' "$@" > '{args}'
+env > '{env}'
+{SCRIPT_ENV}='{script}' exec '{exe}' --exact standin --nocapture --test-threads=1
+"#,
+            args = home.path().join("args").display(),
+            env = home.path().join("env").display(),
+            script = script.display(),
+            exe = std::env::current_exe().unwrap().display(),
+        );
+        let claude = bin.join("claude");
+        std::fs::write(&claude, wrapper).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        home
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn vars(&self) -> Vec<(&'static str, PathBuf)> {
+        let home = self.path();
+        vec![
+            ("HOME", home.to_owned()),
+            ("XDG_CONFIG_HOME", home.join("config")),
+            ("XDG_DATA_HOME", home.join("data")),
+            ("XDG_STATE_HOME", home.join("state")),
+            ("XDG_CACHE_HOME", home.join("cache")),
+            ("XDG_RUNTIME_DIR", home.join("run")),
+            (
+                "PATH",
+                format!("{}:/usr/bin:/bin", home.join("bin").display()).into(),
+            ),
+        ]
+    }
+
+    fn paths(&self) -> XdgPaths {
+        let vars = self.vars();
+        XdgPaths::resolve(self.path(), |name| {
+            vars.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.clone().into_os_string())
+        })
+        .unwrap()
+    }
+
+    fn command(&self, program: &str, args: &[&str]) -> Command {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .env_clear()
+            .envs(self.vars())
+            .current_dir(self.path());
+        command
+    }
+
+    fn bot(&self, args: &[&str]) -> Output {
+        self.command(env!("CARGO_BIN_EXE_bot"), args)
+            .output()
+            .expect("run bot")
+    }
+
+    fn config(&self, text: &str) {
+        let dir = self.path().join("config/botd");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), text).unwrap();
+    }
+
+    /// Starts `botd`, run from inside a parent Claude Code session
+    /// with `extra` set as well, and waits for its socket.
+    async fn serve(&self, extra: &[(&str, &str)]) -> Server {
+        let log = self.path().join("serve.log");
+        let child = self
+            .command(env!("CARGO_BIN_EXE_botd"), &[])
+            .env("CLAUDECODE", "1")
+            .env("CLAUDE_CODE_SESSION_ID", "parent")
+            .envs(extra.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log).unwrap())
+            .spawn()
+            .expect("botd starts");
+        let socket = self.paths().path(Location::Socket);
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        let client = loop {
+            let options = ConnectOptions {
+                socket: socket.clone(),
+                autostart: None,
+                name: "test".to_owned(),
+            };
+            if let Ok(client) = Client::connect(options).await {
+                break client;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the server never listened: {}",
+                std::fs::read_to_string(&log).unwrap_or_default()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        Server { child, client, log }
+    }
+
+    /// `bot new` in a fresh project folder, and the thread it started.
+    fn new_session(&self, prompt: &str) -> ThreadId {
+        let project = self.path().join("demo");
+        std::fs::create_dir_all(&project).unwrap();
+        let new = self.bot(&["new", "--project", project.to_str().unwrap(), prompt]);
+        let (out, err) = text(&new);
+        assert!(new.status.success(), "{err}");
+        out.trim()
+            .parse()
+            .unwrap_or_else(|e| panic!("{out:?}: {e}"))
+    }
+
+    /// `~/anthropic-key`, holding `sk-test`, at `mode`.
+    fn key(&self, mode: u32) -> PathBuf {
+        let key = self.path().join("anthropic-key");
+        std::fs::write(&key, "sk-test\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(mode)).unwrap();
+        key
+    }
+
+    /// Serves with `key` as the `claude` instance's API key file, and checks
+    /// that the instance does not register, for `why`.
+    async fn refuses_key(&self, key: &Path, why: &str) {
+        self.config(&format!(
+            "[providers.claude]\nenv_files = {{ ANTHROPIC_API_KEY = \"{}\" }}\n",
+            key.display()
+        ));
+        let server = self.serve(&[]).await;
+        let project = self.path().join("demo");
+        std::fs::create_dir_all(&project).unwrap();
+        let new = self.bot(&["new", "--project", project.to_str().unwrap(), "hi"]);
+        assert!(!new.status.success());
+        let (_, err) = text(&new);
+        assert!(err.contains("no provider instance"), "{err}");
+        let log = server.stop();
+        assert!(
+            log.contains("provider instance `claude` is not available") && log.contains(why),
+            "{log}"
+        );
+        assert!(!self.path().join("args").exists());
+    }
+
+    /// What the stand-in was started with.
+    fn args(&self) -> Vec<String> {
+        lines(&self.path().join("args"))
+    }
+
+    fn env(&self) -> Vec<String> {
+        lines(&self.path().join("env"))
+    }
+}
+
+struct Server {
+    child: Child,
+    client: Client,
+    log: PathBuf,
+}
+
+impl Server {
+    async fn settled(&self, thread: ThreadId) -> Vec<String> {
+        let mut transcript = self.client.subscribe_thread(thread);
+        let view = tokio::time::timeout(
+            PATIENCE,
+            transcript.wait_for(|v| phase(v).is_some_and(TurnPhase::is_terminal)),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the turn settles: {}", self.log()))
+        .unwrap();
+        assert_eq!(phase(&view), Some(TurnPhase::Completed), "{}", self.log());
+        said(&view)
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    fn stop(mut self) -> String {
+        let pid = self.child.id().to_string();
+        assert!(Command::new("kill").arg(pid).status().unwrap().success());
+        self.child.wait().unwrap();
+        self.log()
+    }
+}
+
+fn lines(path: &Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn text(output: &Output) -> (String, String) {
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+fn said(view: &View<ThreadMirror>) -> Vec<String> {
+    let Some(thread) = view.mirror.as_ref().and_then(|m| m.stream.thread()) else {
+        return Vec::new();
+    };
+    thread
+        .items()
+        .iter()
+        .filter_map(|i| match i.content() {
+            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn phase(view: &View<ThreadMirror>) -> Option<TurnPhase> {
+    view.mirror
+        .as_ref()?
+        .stream
+        .thread()?
+        .turns()
+        .first()
+        .map(botd_client::domain::Turn::phase)
+}
+
+fn set(env: &[String], name: &str) -> Option<String> {
+    env.iter()
+        .find_map(|line| Some(line.strip_prefix(name)?.strip_prefix('=')?.to_owned()))
+}
+
+/// With no config file at all, `claude` on `PATH` is the provider, at the
+/// CLI's own default model, and the child gets none of the parent
+/// session's variables.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_run_with_no_config_runs_a_session_on_claude() {
+    let home = Home::new();
+    let server = home.serve(&[]).await;
+    let thread = home.new_session("say hello");
+    assert_eq!(server.settled(thread).await, [REPLY]);
+
+    let args = home.args();
+    assert!(!args.iter().any(|a| a == "--model"), "{args:?}");
+    let env = home.env();
+    for leaked in ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR"] {
+        assert_eq!(set(&env, leaked), None, "{leaked} in {env:?}");
+    }
+    assert_eq!(set(&env, "HOME"), Some(home.path().display().to_string()));
+    let log = server.stop();
+    assert!(!log.contains("not available"), "{log}");
+}
+
+/// Every variable the instance's configuration sets reaches the child,
+/// `CLAUDE_CODE_*` ones included, with the basics and proxy settings, and
+/// nothing else of the server's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_child_gets_what_the_instance_configures() {
+    let home = Home::new();
+    let key = home.path().join("anthropic-key");
+    std::fs::write(&key, "sk-test\n").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    home.config(
+        r#"
+[providers.claude]
+home = "~/.claude-work"
+inherit_env = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
+env = { CLAUDE_CODE_MAX_OUTPUT_TOKENS = "64000" }
+env_files = { ANTHROPIC_API_KEY = "~/anthropic-key" }
+"#,
+    );
+    let server = home
+        .serve(&[
+            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+            ("NOT_NAMED", "1"),
+            ("HTTPS_PROXY", "http://proxy.test:3128"),
+        ])
+        .await;
+    let thread = home.new_session("say hello");
+    assert_eq!(server.settled(thread).await, [REPLY]);
+
+    let env = home.env();
+    let work = home.path().join(".claude-work").display().to_string();
+    for (name, value) in [
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000"),
+        ("ANTHROPIC_API_KEY", "sk-test"),
+        ("CLAUDE_CONFIG_DIR", work.as_str()),
+        ("HTTPS_PROXY", "http://proxy.test:3128"),
+    ] {
+        assert_eq!(set(&env, name).as_deref(), Some(value), "{name} in {env:?}");
+    }
+    for absent in ["NOT_NAMED", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID"] {
+        assert_eq!(set(&env, absent), None, "{absent} in {env:?}");
+    }
+    server.stop();
+}
+
+/// A credential file other users can read is refused, and the instance
+/// with it does not register.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_credential_file_others_can_read_is_refused() {
+    let home = Home::new();
+    let key = home.key(0o644);
+    home.refuses_key(&key, "open to other users").await;
+}
+
+/// A credential file other users can write is refused too: whoever can
+/// write it chooses what the agent runs with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_credential_file_others_can_write_is_refused() {
+    let home = Home::new();
+    let key = home.key(0o620);
+    home.refuses_key(&key, "open to other users").await;
+}
+
+/// A credential file that belongs to another user is refused, whatever
+/// its mode.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_credential_file_another_user_owns_is_refused() {
+    use std::os::unix::fs::MetadataExt as _;
+    let home = Home::new();
+    let key = if home.path().metadata().unwrap().uid() == 0 {
+        let key = home.key(0o600);
+        std::os::unix::fs::chown(&key, Some(65534), Some(65534)).unwrap();
+        key
+    } else {
+        PathBuf::from("/etc/passwd")
+    };
+    home.refuses_key(&key, "belongs to another user").await;
+}
+
+/// A credential file that is a symbolic link to a private file of this
+/// user is read, as secret managers deliver them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_credential_file_behind_a_link_is_read() {
+    let home = Home::new();
+    let key = home.key(0o600);
+    let link = home.path().join("key-link");
+    std::os::unix::fs::symlink(&key, &link).unwrap();
+    home.config(&format!(
+        "[providers.claude]\nenv_files = {{ ANTHROPIC_API_KEY = \"{}\" }}\n",
+        link.display()
+    ));
+    let server = home.serve(&[]).await;
+    let thread = home.new_session("say hello");
+    assert_eq!(server.settled(thread).await, [REPLY]);
+    assert_eq!(
+        set(&home.env(), "ANTHROPIC_API_KEY").as_deref(),
+        Some("sk-test")
+    );
+    server.stop();
+}
+
+/// A `home` that is neither absolute nor under `~/` is refused when the
+/// configuration is checked, since the CLI would resolve it against each
+/// session's own folder.
+#[test]
+fn a_relative_home_is_refused_at_config_check() {
+    let home = Home::new();
+    for bad in ["claude-work", "~", "./claude-work"] {
+        home.config(&format!("[providers.claude]\nhome = \"{bad}\"\n"));
+        let check = home.bot(&["config", "check"]);
+        let (_, err) = text(&check);
+        assert!(!check.status.success(), "{bad}: {err}");
+        assert!(
+            err.contains("providers.claude.home") && err.contains("absolute path"),
+            "{bad}: {err}"
+        );
+    }
+    for good in ["~/.claude-work", "/srv/claude", ""] {
+        home.config(&format!("[providers.claude]\nhome = \"{good}\"\n"));
+        let check = home.bot(&["config", "check"]);
+        assert!(check.status.success(), "{good}: {}", text(&check).1);
+    }
+}

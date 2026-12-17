@@ -1,0 +1,7 @@
+/* Ghostty's docs set reference text in a monospace face. So does botd. */
+:root {
+  --sl-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+.sl-markdown-content table code {
+  white-space: nowrap;
+}

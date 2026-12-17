@@ -1,0 +1,156 @@
+import ael
+import ael.ref
+
+# ---------------------------------------------------------------------------
+# Terminal UI (R2): model, update, view, input tables, terminal and Rex.
+# ---------------------------------------------------------------------------
+
+ael.Invariant("ui_state_changes_only_in_update") {
+    title = "UI state changes only in update"
+    statement = "The TUI holds one model value. It changes only in the update function, in response to an input event, a mirror change or a timer. Views are functions of the model and the mirror that draw and change nothing."
+    rationale = "A view that mutates state or a widget that keeps its own makes behavior depend on draw order and makes the UI untestable without a terminal."
+    category = "consistency"
+    scope = [ref.component("tui")]
+}
+
+ael.Invariant("every_action_is_in_the_action_table") {
+    title = "Every action is in the action table"
+    statement = "Every user-visible action is one entry in one table with a name, a description, the contexts it applies in and its default keys. The key help screen, the context options bar, the command palette, pointer targets and the docs reference are all built from that table. The names under `keys.<context>.<action>` are validated against it: the TUI hands the table to the config loader at startup, and the config crate keeps no action list of its own."
+    rationale = "An action wired straight to a key cannot be rebound, found in help, tapped on a phone or documented."
+    category = "consistency"
+    scope = [ref.component("tui"), ref.component("docs_site")]
+}
+
+ael.Invariant("no_literal_colors") {
+    title = "No literal colors"
+    statement = "The TUI draws only with the terminal's default foreground and background, the sixteen named palette colors and text attributes. It contains no RGB or indexed color value."
+    rationale = "The interface must match whatever theme the user's terminal has, light or dark, and must not need a theme system of its own."
+    category = "consistency"
+    scope = [ref.component("tui")]
+}
+
+ael.Invariant("terminal_is_restored") {
+    title = "The terminal is always restored"
+    statement = "On exit, panic or a fatal signal the TUI leaves the alternate screen, disables raw mode, mouse reporting, bracketed paste and any keyboard protocol it enabled, and clears any Rex status it set."
+    rationale = "A crashed full-screen program that leaves the terminal in raw mode forces the user to reset their shell."
+    category = "safety"
+    scope = [ref.component("tui")]
+}
+
+ael.Invariant("optional_terminal_features_degrade") {
+    title = "Optional terminal features degrade"
+    statement = "Every feature beyond basic cursor addressing, the sixteen colors and key input (mouse, bracketed paste, enhanced keyboard reporting, hyperlinks, synchronized output, Rex status and link opening) is used only after it was detected or enabled without error, and each has a fallback that keeps the action available."
+    rationale = "botd must work in any terminal. A feature assumed present turns into garbage on screen or an action that cannot be reached."
+    category = "safety"
+    scope = [ref.component("tui")]
+}
+
+ael.State(ref.component("tui"), "app_model") {
+    title = "Application model"
+    statement = "Focus (the main pane, the task pane, or an overlay such as the picker), per-pane cursor and scroll, the vim input state (count and pending motion), composer drafts per thread, the layout class for the current size, and detected terminal features."
+    form = "model"
+    persistence = "memory"
+    access = "owner_only"
+    concurrency = "single_owner"
+    preserves = [ref.invariant("ui_state_changes_only_in_update")]
+}
+
+ael.Operation(ref.component("tui"), "update") {
+    title = "Update"
+    statement = "Takes the model and one event and returns the next model and a list of effects: client commands to send, subscriptions to open or close, and terminal requests."
+    reads = [ref.component("client").state("mirror")]
+    writes = [ref.component("tui").state("app_model")]
+    effects = { forbids = ["io", "blocking"] }
+    post = [
+        "A key or pointer event resolves to an action through the action table and the current context."
+        "The thread on screen is the only thread whose transcript and ephemeral streams are subscribed."
+    ]
+    preserves = [
+        ref.invariant("ui_state_changes_only_in_update")
+        ref.invariant("every_action_is_in_the_action_table")
+        ref.invariant("clients_see_only_the_wire")
+    ]
+}
+
+ael.Operation(ref.component("tui"), "render") {
+    title = "Render"
+    statement = "Draws the model and the mirror into the frame for the current terminal size, choosing the wide layout (the main pane with the task pane on its right) or the narrow layout (the main pane alone, with the task pane as an overlay)."
+    reads = [ref.component("tui").state("app_model"), ref.component("client").state("mirror")]
+    effects = { forbids = ["io", "blocking"] }
+    post = [
+        "At 40 columns the task pane and the picker each open with one tap in the options bar, and every action of the focused pane is in the options bar as a tap target."
+        "A frame is drawn only when the model or the visible part of the mirror changed. Nothing animates continuously."
+    ]
+    preserves = [ref.invariant("no_literal_colors")]
+    satisfies = [ref.requirement("usable_at_phone_width"), ref.requirement("terminal_native_client")]
+}
+
+ael.Operation(ref.component("tui"), "drive_terminal") {
+    title = "Drive the terminal"
+    statement = "Sets up and restores the terminal, reads input, writes frames, detects optional features, and reports program status to Rex."
+    effects = ["io"]
+    post = [
+        "Under Rex, the pane's status shows idle, working, done, blocked on an approval or a question, or error, for the thread on screen, with a child record for each open item in the decision queue."
+        "A link is opened with the rex executable under Rex, so it opens on the device that is viewing, and with the platform opener elsewhere."
+    ]
+    preserves = [ref.invariant("terminal_is_restored"), ref.invariant("optional_terminal_features_degrade")]
+    satisfies = [ref.requirement("any_terminal_rex_first")]
+}
+
+ael.Config(ref.component("tui"), "rex") {
+    title = "tui.rex"
+    statement = "Whether Rex integration is used: detected from the environment and a status query (`auto`), or never (`off`)."
+    set_at = "boot"
+    values = ["auto", "off"]
+    default = "auto"
+}
+
+ael.Decision("model_update_view") {
+    title = "Model, update, view"
+    statement = "The TUI is one model, one pure update function and pure views. All I/O is an effect the update function returns and a small runtime performs."
+    rationale = "The whole interface can then be tested by feeding events and comparing rendered buffers, with no terminal and no server. That is how an agent-built UI stays verifiable."
+    rejected_alternatives = {
+        stateful_widget_tree = "State spread across widgets cannot be snapshotted or replayed, and focus handling becomes a negotiation between widgets."
+        async_tasks_mutating_shared_state = "Draw results depend on task timing, which makes rendering tests flaky."
+    }
+    motivated_by = [ref.requirement("terminal_native_client")]
+    governs = [ref.component("tui")]
+}
+
+ael.Decision("focused_layout") {
+    title = "One conversation, its tasks, and a floating picker"
+    statement = "The screen shows one bot or session at a time. The main pane holds its conversation and composer. A pane on the right lists the bot's tasks with their status and threads, or for a session the files it changed, with the decisions waiting on the user at the top. There is no list on the left. A picker floats over the middle of the screen to switch between bots and sessions, start a session, or jump to a decision, and a decision can be answered there without opening its thread. The last line is a context options bar. Movement inside any pane uses vim motions with counts. Text entry in the composer is plain insert-style editing with a normal mode for motions."
+    rationale = "The user wants a focused client: what they are talking to and the work it is doing, with nothing else on screen. A picker reaches everything else in two keys without a sidebar that takes width at every size, which matters most at phone width."
+    rejected_alternatives = {
+        left_sidebar_of_threads = "Takes width from the conversation at every size and grows with every bot and session."
+        numbered_lazygit_panels = "The earlier design. Several panels compete for a screen that should show one conversation and its work."
+        chat_only_single_pane = "Hides the tasks a bot is working through, which is what the user checks most."
+        ex_command_line_as_the_main_interface = "The earlier TypeScript design. It hides actions behind commands to memorize and has no tap targets."
+    }
+    motivated_by = [
+        ref.requirement("terminal_native_client")
+        ref.requirement("usable_at_phone_width")
+        ref.requirement("central_decision_queue")
+        ref.requirement("ordinary_threads_stay_first_class")
+    ]
+    governs = [ref.component("tui")]
+}
+
+ael.Decision("rex_by_detection") {
+    title = "Rex features by detection"
+    statement = "Rex support is a set of optional terminal features found at startup from the Rex environment variables and a program-status query. No Rex code is linked."
+    rationale = "The same binary must run in Rex, over SSH inside Rex, and in any other terminal. Detection keeps one build and one code path with small branches at the edge."
+    rejected_alternatives = {
+        rex_only_build = "Breaks the requirement that any terminal works."
+        rex_as_a_separate_client = "Duplicates the whole interface for a handful of escape sequences."
+    }
+    motivated_by = [ref.requirement("any_terminal_rex_first")]
+    governs = [ref.component("tui")]
+    assumes = [ref.assumption("rex_status_sequence_is_stable")]
+}
+
+ael.Assumption("rex_status_sequence_is_stable") {
+    title = "Rex's program status sequence is stable"
+    statement = "Rex keeps accepting program status reports on OSC 7501 with the keys verified against Rex 1.0.2, and answers the query form so support can be detected."
+    if_broken = "Status reporting stops working in Rex. The TUI must treat an unanswered query as no support and stay fully usable."
+}

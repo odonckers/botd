@@ -1,0 +1,149 @@
+//! Frames on a byte stream.
+
+use botd_protocol::codec::{self, Decoded, FrameError};
+use botd_protocol::{
+    CallId, ClientFrame, ClientHello, ErrorCode, MAX_FRAME, RequestBody, RequestFrame, ServerFrame,
+    SubscriptionId, Target,
+};
+
+#[tokio::test]
+async fn frames_round_trip_across_split_reads() {
+    let frames = vec![
+        ClientFrame::Hello(ClientHello {
+            protocol: 1,
+            client: "test".to_owned(),
+        }),
+        ClientFrame::Request(RequestFrame {
+            id: CallId(7),
+            body: RequestBody::Subscribe {
+                subscription: SubscriptionId(1),
+                target: Target::Shell,
+                after: None,
+            },
+        }),
+        ClientFrame::Heartbeat,
+    ];
+    let mut bytes = Vec::new();
+    for frame in &frames {
+        bytes.extend(codec::encode(frame).unwrap());
+    }
+    // A reader that hands out three bytes at a time.
+    let (mut tx, mut rx) = tokio::io::duplex(3);
+    let writer = tokio::spawn(async move {
+        tokio::io::AsyncWriteExt::write_all(&mut tx, &bytes)
+            .await
+            .unwrap();
+    });
+    let mut read = Vec::new();
+    while let Some(frame) = codec::read::<ClientFrame>(&mut rx).await.unwrap() {
+        read.push(frame);
+    }
+    writer.await.unwrap();
+    let expected: Vec<_> = frames.into_iter().map(Decoded::Frame).collect();
+    assert_eq!(read, expected);
+}
+
+#[test]
+fn the_wire_form_is_a_length_and_a_tagged_object() {
+    let bytes = codec::encode(&ClientFrame::Heartbeat).unwrap();
+    assert_eq!(&bytes[..4], &[0, 0, 0, 20]);
+    assert_eq!(&bytes[4..], br#"{"type":"heartbeat"}"#);
+}
+
+#[test]
+fn an_unknown_type_is_reported_for_skipping_and_unknown_fields_are_ignored() {
+    let unknown = codec::decode::<ServerFrame>(br#"{"type":"teleport","to":"mars"}"#).unwrap();
+    assert_eq!(unknown, Decoded::Unknown("teleport".to_owned()));
+    let extra = codec::decode::<ServerFrame>(br#"{"type":"heartbeat","added_later":1}"#).unwrap();
+    assert_eq!(extra, Decoded::Frame(ServerFrame::Heartbeat));
+}
+
+#[test]
+fn a_known_type_that_does_not_fit_is_malformed() {
+    let bad = codec::decode::<ClientFrame>(br#"{"type":"hello","protocol":"one"}"#);
+    assert!(matches!(bad, Err(FrameError::Malformed(_))), "{bad:?}");
+    let untyped = codec::decode::<ClientFrame>(br#"{"protocol":1}"#);
+    assert!(
+        matches!(untyped, Err(FrameError::Malformed(_))),
+        "{untyped:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_frame_over_the_limit_is_refused_before_it_is_read() {
+    let mut bytes = (MAX_FRAME + 1).to_be_bytes().to_vec();
+    bytes.extend(b"{}");
+    let read = codec::read::<ClientFrame>(&mut bytes.as_slice()).await;
+    assert!(
+        matches!(read, Err(FrameError::TooLarge(n)) if n == MAX_FRAME + 1),
+        "{read:?}"
+    );
+}
+
+#[test]
+fn values_a_newer_server_adds_inside_a_frame_decode() {
+    let frames = [
+        r#"{"type":"error","id":1,"code":"rate_limited","message":"x"}"#,
+        r#"{"type":"resync","subscription":1,"reason":"log_compacted"}"#,
+        r#"{"type":"event","subscription":1,"sequence":2,"previous":1,"body":{"kind":"shell","changes":[{"kind":"bot_upserted","bot":{}}]}}"#,
+        r#"{"type":"hello","protocol":1,"server":"s","log_id":"0190a000-0000-7000-8000-000000000000","role":"device_admin","heartbeat_ms":10000}"#,
+    ];
+    for json in frames {
+        let decoded = codec::decode::<ServerFrame>(json.as_bytes());
+        assert!(
+            matches!(decoded, Ok(Decoded::Frame(_))),
+            "{json}: {decoded:?}"
+        );
+    }
+    let Ok(Decoded::Frame(ServerFrame::Event(event))) =
+        codec::decode::<ServerFrame>(frames[2].as_bytes())
+    else {
+        unreachable!()
+    };
+    let botd_protocol::EventBody::Shell(shell) = event.body else {
+        panic!("a shell event")
+    };
+    assert_eq!(shell.changes, [botd_protocol::ShellChange::Unknown]);
+}
+
+#[test]
+fn a_request_this_build_cannot_take_is_reported_with_its_id() {
+    let unknown = codec::decode::<ClientFrame>(
+        br#"{"type":"request","id":7,"body":{"method":"list_devices"}}"#,
+    );
+    assert!(
+        matches!(
+            unknown,
+            Ok(Decoded::BadRequest {
+                id: CallId(7),
+                code: ErrorCode::UnknownMethod,
+                ..
+            })
+        ),
+        "{unknown:?}"
+    );
+    let bad = codec::decode::<ClientFrame>(
+        br#"{"type":"request","id":8,"body":{"method":"unsubscribe"}}"#,
+    );
+    assert!(
+        matches!(
+            bad,
+            Ok(Decoded::BadRequest {
+                id: CallId(8),
+                code: ErrorCode::Malformed,
+                ..
+            })
+        ),
+        "{bad:?}"
+    );
+    let no_id = codec::decode::<ClientFrame>(br#"{"type":"request","body":{"method":"x"}}"#);
+    assert!(matches!(no_id, Err(FrameError::Malformed(_))), "{no_id:?}");
+}
+
+#[tokio::test]
+async fn a_stream_that_ends_inside_a_length_is_an_error() {
+    let read = codec::read::<ClientFrame>(&mut [0u8, 0].as_slice()).await;
+    assert!(matches!(read, Err(FrameError::Io(_))), "{read:?}");
+    let clean = codec::read::<ClientFrame>(&mut [0u8; 0].as_slice()).await;
+    assert!(matches!(clean, Ok(None)), "{clean:?}");
+}

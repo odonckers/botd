@@ -1,0 +1,66 @@
+name: botd CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the toolchain and components pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  ael:
+    runs-on: ubuntu-latest
+    env:
+      AEL_NO_DAEMON: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - run: npm install -g @0xff-ai/ael@0.2.0
+      - run: rustup toolchain install
+      - run: .github/scripts/crate-edges.sh
+      # A pull request is checked as it would merge: checkout gives the merge
+      # commit, so the base is the base branch's tip. A push to another
+      # branch this workflow runs on checks against its merge base with
+      # main. A push to main checks against the commit main pointed at
+      # before.
+      - name: ael gate
+        env:
+          BEFORE: ${{ github.event.before }}
+        # pipefail, so tee cannot hide the gate's exit code.
+        shell: bash
+        run: |
+          base=""
+          # A branch is judged over everything it adds to main, not push by
+          # push, or the accepted breaking changes of an earlier push would
+          # be called stale.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base="$(git merge-base "origin/$GITHUB_BASE_REF" HEAD)"
+          elif [ "$GITHUB_REF_NAME" != main ]; then
+            base="$(git merge-base origin/main HEAD)"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          fi
+          .github/scripts/ael-gate.sh $base | tee -a "$GITHUB_STEP_SUMMARY"

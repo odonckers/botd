@@ -1,0 +1,214 @@
+//! `invariant.config_holds_no_secrets`, as far as this crate reaches: no value
+//! of `providers.<instance>.env`, and no rejected value of a key that names a
+//! credential, appears in anything this crate prints.
+
+mod common;
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+
+use botd_config::{Effective, Error, FileKind, Location, Sources, XdgPaths, check_text, describe};
+use common::paths_in;
+use proptest::prelude::*;
+
+/// A value as a TOML basic string.
+fn toml_string(value: &str) -> String {
+    let mut out = String::from('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn write(paths: &XdgPaths, text: &str) -> std::path::PathBuf {
+    let path = paths.path(Location::ConfigFile);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, text).unwrap();
+    path
+}
+
+fn load(paths: &XdgPaths, env: &[(&str, &str)], flags: &[String]) -> Result<Effective, Error> {
+    let env: Vec<(String, String)> = env
+        .iter()
+        .map(|(k, v)| ((*k).into(), (*v).into()))
+        .collect();
+    botd_config::load(&Sources {
+        paths,
+        project_root: None,
+        env: &env,
+        flags,
+        key_names: None,
+    })
+}
+
+/// Everything this crate can print about a load: the effective config by
+/// `Debug`, every setting by `Display` and `Debug`, `get` of the table and of
+/// a variable in it, and any error by `Display` and `Debug`.
+fn printed(result: &Result<Effective, Error>) -> Vec<String> {
+    match result {
+        Ok(e) => {
+            let mut out = vec![format!("{e:?}"), format!("{:?}", e.config)];
+            for s in e.settings() {
+                out.push(s.to_string());
+                out.push(format!("{s:?}"));
+            }
+            for key in ["providers.work.env", "providers.work.env.NAME"] {
+                match e.get(key) {
+                    Ok(s) => out.extend([s.to_string(), format!("{s:?}")]),
+                    Err(d) => out.extend([d.to_string(), format!("{d:?}")]),
+                }
+            }
+            out
+        }
+        Err(error) => vec![error.to_string(), format!("{error:?}")],
+    }
+}
+
+fn printed_check(path: &Path, text: &str) -> Vec<String> {
+    match check_text(FileKind::Config, path, text) {
+        Ok(()) => Vec::new(),
+        Err(ds) => ds
+            .iter()
+            .flat_map(|d| [d.to_string(), format!("{d:?}")])
+            .collect(),
+    }
+}
+
+fn assert_hidden(marker: &str, how: &str, texts: &[String]) -> Result<(), TestCaseError> {
+    for text in texts {
+        prop_assert!(!text.contains(marker), "{how} printed the secret: {text}");
+    }
+    Ok(())
+}
+
+/// A secret: a marker of letters and digits, which survives any escaping and
+/// so finds an escaped leak too, then arbitrary text.
+fn secret() -> impl Strategy<Value = (String, String)> {
+    ("sk[A-Za-z0-9]{16}", "[^\0]{0,16}").prop_map(|(marker, tail)| {
+        let value = format!("{marker}{tail}");
+        (marker, value)
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    #[test]
+    fn no_value_of_an_env_table_is_printed((marker, value) in secret()) {
+        let home = tempfile::tempdir().unwrap();
+        let paths = paths_in(home.path());
+        let file = paths.path(Location::ConfigFile);
+        let quoted = toml_string(&value);
+        let table = format!("{{ NAME = {quoted} }}");
+        let driver = "[providers.work]\ndriver = \"claude\"\n";
+
+        // Through the file.
+        let text = format!("{driver}env = {table}\n");
+        write(&paths, &text);
+        let loaded = load(&paths, &[], &[]);
+        let env = &loaded.as_ref().unwrap().config.providers["work"].settings.env;
+        prop_assert_eq!(env["NAME"].expose_secret(), value.as_str());
+        prop_assert_eq!(env["NAME"].to_string(), "<redacted>");
+        assert_hidden(&marker, "a file", &printed(&loaded))?;
+        assert_hidden(&marker, "check", &printed_check(&file, &text))?;
+
+        // Through `set`, then a load of what it wrote.
+        write(&paths, driver);
+        botd_config::set(&file, "providers.work.env", &table, || {}).unwrap();
+        prop_assert!(fs::read_to_string(&file).unwrap().contains(&marker));
+        let loaded = load(&paths, &[], &[]);
+        prop_assert!(loaded.is_ok());
+        assert_hidden(&marker, "set", &printed(&loaded))?;
+
+        // Through `-c`.
+        write(&paths, driver);
+        let flags = [format!("providers.work.env={table}")];
+        let loaded = load(&paths, &[], &flags);
+        prop_assert!(loaded.is_ok());
+        assert_hidden(&marker, "-c", &printed(&loaded))?;
+
+        // Through `BOTD_*`, which cannot set a map table's keys.
+        let loaded = load(&paths, &[("BOTD_PROVIDERS_WORK_ENV", value.as_str())], &[]);
+        prop_assert!(loaded.is_err());
+        assert_hidden(&marker, "BOTD_*", &printed(&loaded))?;
+
+        // Invalid values, in the file and on the command line.
+        let invalid_files = [
+            format!("{driver}env = {{ NAME = [{quoted}] }}\n"),
+            format!("{driver}env = {{ NAME = {{ inner = {quoted} }} }}\n"),
+            format!("{driver}env = {quoted}\n"),
+            format!("{driver}env = {{ NAME = \"{value}\n"),
+            format!("{driver}env_files = {{ NAME = {quoted} }}\n"),
+            format!("{driver}inherit_env = [{}]\n", toml_string(&format!("{value}-"))),
+        ];
+        for text in &invalid_files {
+            write(&paths, text);
+            let loaded = load(&paths, &[], &[]);
+            prop_assert!(loaded.is_err(), "{}", text);
+            assert_hidden(&marker, "an invalid file", &printed(&loaded))?;
+            assert_hidden(&marker, "check of an invalid file", &printed_check(&file, text))?;
+        }
+        write(&paths, driver);
+        let invalid_text = [
+            ("providers.work.env", value.clone()),
+            ("providers.work.env", format!("{{ NAME = [{quoted}] }}")),
+            ("providers.work.env", format!("{{ NAME = \"{value}")),
+            ("providers.work.env_files", format!("{{ NAME = {quoted} }}")),
+            ("providers.work.inherit_env", format!("{value}-")),
+        ];
+        for (key, text) in &invalid_text {
+            let error = botd_config::set(&file, key, text, || {}).unwrap_err();
+            assert_hidden(&marker, "set", &[error.to_string(), format!("{error:?}")])?;
+            let loaded = load(&paths, &[], &[format!("{key}={text}")]);
+            prop_assert!(loaded.is_err(), "{}={}", key, text);
+            assert_hidden(&marker, "-c", &printed(&loaded))?;
+        }
+    }
+}
+
+/// The schema marks the env table's values secret, and the JSON Schema and
+/// the docs page say so.
+#[test]
+fn the_schema_marks_env_values_secret() {
+    let secret_values: Vec<String> = FileKind::Config
+        .schema()
+        .keys()
+        .into_iter()
+        .filter(|(_, d)| d.kind.holds_secrets())
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(secret_values, ["providers.<instance>.env"]);
+
+    let schema = describe::json_schema(FileKind::Config);
+    assert_eq!(schema.matches("\"x-botd-secret-values\": true").count(), 1);
+    let tables = describe::reference_tables();
+    let (_, providers) = tables
+        .iter()
+        .find(|(id, _)| id == "config.providers")
+        .unwrap();
+    let env_row = providers
+        .lines()
+        .find(|l| l.starts_with("| `env` "))
+        .unwrap();
+    assert!(env_row.contains("redacts every value"), "{env_row}");
+}
+
+/// Every key that names a credential or holds one keeps a rejected value out
+/// of its errors, so a secret typed into the wrong key is not printed back.
+#[test]
+fn every_secret_key_hides_rejected_values() {
+    for (path, def) in FileKind::Config.schema().keys() {
+        if def.names_credential || def.kind.holds_secrets() {
+            assert!(def.kind.hides_rejected_values(), "{path}");
+        }
+    }
+}

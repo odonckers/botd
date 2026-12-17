@@ -1,0 +1,131 @@
+//! Attachment files, stored by content hash in a folder under the data directory.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use botd_domain::ContentHash;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+const TEMP_PREFIX: &str = ".tmp-";
+
+/// The attachment folder. A file is named by the 64 lowercase hex digits of
+/// its bytes' SHA-256, which is its [`ContentHash`] without the `sha256:`
+/// prefix. Files are immutable once written.
+pub struct Attachments {
+    dir: PathBuf,
+}
+
+impl Attachments {
+    /// Opens or creates the folder, owner-only, and removes temporary files a
+    /// crash left behind. An existing folder that group or others can reach
+    /// is made owner-only.
+    pub fn open(dir: impl Into<PathBuf>) -> io::Result<Self> {
+        let dir = dir.into();
+        create_owner_only_dir(&dir)?;
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(Self { dir })
+    }
+
+    /// Stores the bytes `reader` yields and returns their hash. Readers see
+    /// the whole file or none of it: the bytes go to a temporary file that is
+    /// flushed and then renamed into place.
+    pub fn put(&self, mut reader: impl Read) -> io::Result<ContentHash> {
+        let temp = self.dir.join(format!("{TEMP_PREFIX}{}", Uuid::new_v4()));
+        let result = (|| {
+            let mut file = create_owner_only_file(&temp)?;
+            let mut hasher = Sha256::new();
+            let mut buf = vec![0; 64 * 1024];
+            loop {
+                let n = match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                };
+                hasher.update(&buf[..n]);
+                file.write_all(&buf[..n])?;
+            }
+            file.sync_all()?;
+            let hash = ContentHash::from_sha256(hasher.finalize().into());
+            fs::rename(&temp, self.path(&hash))?;
+            File::open(&self.dir)?.sync_all()?;
+            Ok(hash)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result
+    }
+
+    /// Opens a stored file for reading, at its start, once its bytes are
+    /// known to match `hash`.
+    ///
+    /// The whole file is read and hashed first, so a caller streaming it to a
+    /// provider never sends bytes that turn out to be wrong. A file that does
+    /// not match fails with [`io::ErrorKind::InvalidData`]. Files are
+    /// content-addressed and never rewritten, so the check holds for the
+    /// read that follows. A [`ContentHash`] is always a SHA-256 digest, so a
+    /// hash from a client can never name another path.
+    pub fn open_file(&self, hash: &ContentHash) -> io::Result<File> {
+        let mut file = File::open(self.path(hash))?;
+        let mut hasher = Sha256::new();
+        io::copy(&mut file, &mut hasher)?;
+        if ContentHash::from_sha256(hasher.finalize().into()) != *hash {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("attachment {hash} does not match its hash"),
+            ));
+        }
+        file.seek(SeekFrom::Start(0))?;
+        Ok(file)
+    }
+
+    fn path(&self, hash: &ContentHash) -> PathBuf {
+        self.dir.join(hash.hex())
+    }
+}
+
+#[cfg(unix)]
+fn create_owner_only_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let mut permissions = fs::metadata(dir)?.permissions();
+    if permissions.mode() & 0o077 != 0 {
+        permissions.set_mode(permissions.mode() & 0o700);
+        fs::set_permissions(dir, permissions)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn create_owner_only_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)
+}
+
+#[cfg(unix)]
+fn create_owner_only_file(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn create_owner_only_file(path: &Path) -> io::Result<File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}

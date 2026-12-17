@@ -1,0 +1,11 @@
+# The CLI dies mid-turn with a command running.
+# The handshake: botd sends initialize, the CLI answers with its version and account.
+expect initialize
+emit {"type":"control_response","response":{"subtype":"success","request_id":"$REQ","response":{"commands":[],"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"}],"account":{"tokenSource":"claude.ai","apiProvider":"firstParty"},"pid":4242,"claude_code_version":"2.1.348","current_permission_mode":"default","session_state":"idle"}}}
+
+expect user
+emit {"type":"command_lifecycle","command_uuid":"$UUID","state":"queued","uuid":"a1000000-0000-4000-8000-000000000000","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa"}
+emit {"type":"command_lifecycle","command_uuid":"$UUID","state":"started","uuid":"a2000000-0000-4000-8000-000000000000","session_id":"6f1c2d3e-0000-4000-8000-0000000000aa"}
+emit {"type":"assistant","message":{"id":"msg_01TtyThreeTurnOneAAAA","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_01Build","name":"Bash","input":{"command":"cargo build"}}],"stop_reason":null,"usage":{"input_tokens":3,"cache_creation_input_tokens":120,"cache_read_input_tokens":2048,"output_tokens":9}},"parent_tool_use_id":null,"session_id":"6f1c2d3e-0000-4000-8000-0000000000aa","uuid":"5a000000-0000-4000-8000-000000000001"}
+stderr Error: the API connection was reset
+exit 1

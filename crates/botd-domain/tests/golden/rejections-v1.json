@@ -1,0 +1,119 @@
+[
+  {
+    "type": "not_created"
+  },
+  {
+    "type": "already_exists"
+  },
+  {
+    "type": "removed"
+  },
+  {
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "turn_not_found"
+  },
+  {
+    "request": "00000000-0000-0000-0000-000000000300",
+    "type": "request_not_found"
+  },
+  {
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "another_turn_unsettled"
+  },
+  {
+    "turn": "00000000-0000-0000-0000-000000000101",
+    "type": "not_next_in_queue"
+  },
+  {
+    "request": "00000000-0000-0000-0000-000000000300",
+    "type": "request_not_open"
+  },
+  {
+    "request": "00000000-0000-0000-0000-000000000300",
+    "type": "answer_does_not_fit"
+  },
+  {
+    "item": "00000000-0000-0000-0000-000000000201",
+    "type": "item_not_found"
+  },
+  {
+    "item": "00000000-0000-0000-0000-000000000201",
+    "type": "item_conflict"
+  },
+  {
+    "item": "00000000-0000-0000-0000-000000000201",
+    "type": "result_missing"
+  },
+  {
+    "item": "00000000-0000-0000-0000-000000000201",
+    "type": "progress_not_stored"
+  },
+  {
+    "type": "empty_message"
+  },
+  {
+    "provider": "claude-personal",
+    "type": "provider_not_configured"
+  },
+  {
+    "capability": {
+      "feature": "interrupt",
+      "kind": "feature"
+    },
+    "provider": "codex",
+    "type": "provider_lacks"
+  },
+  {
+    "capability": {
+      "kind": "permission_mode",
+      "mode": "auto_accept_edits"
+    },
+    "provider": "codex",
+    "type": "provider_lacks"
+  },
+  {
+    "phase": "queued",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  },
+  {
+    "phase": "starting",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  },
+  {
+    "phase": "running",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  },
+  {
+    "phase": "waiting_on_user",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  },
+  {
+    "phase": "finishing",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  },
+  {
+    "phase": "completed",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  },
+  {
+    "phase": "interrupted",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  },
+  {
+    "phase": "failed",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  },
+  {
+    "phase": "cancelled",
+    "turn": "00000000-0000-0000-0000-000000000100",
+    "type": "wrong_phase"
+  }
+]

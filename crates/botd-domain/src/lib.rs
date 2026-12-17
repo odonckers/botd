@@ -1,0 +1,45 @@
+//! Pure domain types and reducers: identifiers, commands, events and read models.
+//!
+//! Each project and each thread is its own event stream with one writer.
+//! The writer loads the stream's state, calls `decide` with a command to get
+//! events or a [`Rejection`], has the store commit them, and folds them with
+//! `apply`, which reports an event that does not fit as [`Ignored`]. The
+//! store's rebuild and every client mirror fold the same events with the
+//! same `apply`, through [`ReadModel`].
+//!
+//! Nothing here does I/O or reads a clock or a random source. Callers mint
+//! ids and timestamps.
+
+mod capability;
+mod event;
+mod id;
+mod ignored;
+mod project;
+mod read_model;
+mod rejection;
+mod thread;
+mod vocab;
+
+pub use capability::{
+    Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,
+};
+pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
+pub use id::{
+    CommandId, ContentHash, ItemId, LogId, ModelId, NativeThreadRef, ParseContentHashError,
+    ParseStreamIdError, ProjectId, ProviderInstanceId, RequestId, Sequence, StreamId,
+    StreamVersion, ThreadId, Timestamp, TurnId,
+};
+pub use ignored::Ignored;
+pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
+pub use read_model::{ApplyOutcome, ReadModel};
+pub use rejection::Rejection;
+pub use thread::{
+    EngineCommand, Item, NativeBinding, Request, Thread, ThreadCommand, ThreadEvent, ThreadStream,
+    Turn, TurnPhase, TurnSettings,
+};
+pub use vocab::{
+    ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
+    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
+    ProviderContent, Question, QuestionAnswer, RequestAnswer, RequestDetails, RequestOption,
+    RequestResolution, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+};

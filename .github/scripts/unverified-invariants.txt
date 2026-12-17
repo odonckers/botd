@@ -1,0 +1,18 @@
+# Safety and security invariants that have no verifier bound yet. See
+# ael-gate.sh. A line is removed when a verifier is bound that proves the
+# invariant. It comes back only when review finds a bound verifier does not
+# prove it, and the commit that restores it says which verifier and why.
+checkpoints_never_touch_user_git_state
+child_processes_are_owned
+config_holds_no_secrets
+instances_are_isolated
+local_socket_is_owner_only
+no_unsolicited_egress
+optional_terminal_features_degrade
+project_commands_need_approval
+remote_connections_are_authenticated_and_encrypted
+revert_is_guarded_and_undoable
+secrets_are_owner_only_files
+terminal_is_restored
+botd_git_runs_no_repository_code
+unknown_config_is_an_error

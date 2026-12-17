@@ -1,0 +1,899 @@
+import ael
+import ael.impl
+import ael.ref
+
+# ---------------------------------------------------------------------------
+# botd: a Rust server and a ratatui terminal client for coding agents.
+# This file holds what spans subsystems: intent, the component map, the
+# boundaries between components, and the decisions behind them.
+# Subsystem detail lives in core/, net/, provider/, config/ and tui/.
+# ---------------------------------------------------------------------------
+
+# ---- Intent: what the system delivers --------------------------------------
+
+ael.Requirement("drive_installed_agents") {
+    title = "Drive installed coding agents"
+    statement = "Run coding-agent threads on the provider CLIs the user has already installed and signed in to, with turns, streaming output, tool activity, approvals and questions."
+    rationale = "botd resells nothing. It is a home for the subscriptions the user already has."
+}
+
+ael.Requirement("server_outlives_clients") {
+    title = "Server outlives clients"
+    statement = "A long-lived server owns every thread, so agents keep working when no client is attached and a client that attaches later sees the full history."
+    rationale = "The user starts work at a desk and checks on it from a phone. Work must not depend on one terminal staying open."
+}
+
+ael.Requirement("multi_client_attach") {
+    title = "Several clients at once"
+    statement = "Several clients attach to one server at the same time and each sees the same threads converge to the same state."
+    rationale = "A Rex pane on the desktop and the Rex phone app are often open on the same thread."
+}
+
+ael.Requirement("remote_attach") {
+    title = "Attach from another machine"
+    statement = "A client on one machine attaches to a server on another, through a command bridge such as SSH or Rex, or through a paired TCP connection, with no hosted relay."
+    rationale = "The server runs on a home machine and the user works from elsewhere."
+}
+
+ael.Requirement("durable_threads") {
+    title = "Durable threads"
+    statement = "Threads, turns, messages, approvals and checkpoints survive a server crash or restart and resume from the last durable event."
+    rationale = "Agent work is long and expensive. Losing it to a restart is not acceptable."
+}
+
+ael.Requirement("provider_neutral_core") {
+    title = "Provider-neutral core"
+    statement = "Every provider is driven through one adapter interface that fits Claude Code, Codex, ACP agents and other coding agent CLIs. Claude Code and Codex are the implemented adapters."
+    rationale = "Adding a provider must be a new adapter crate, never a change to orchestration or the client."
+}
+
+ael.Requirement("workspace_safety_net") {
+    title = "Checkpoints, diffs and revert"
+    statement = "Each turn's file changes are captured as a checkpoint that can be diffed and reverted, and threads can run in their own git worktree and branch."
+    rationale = "The user lets agents edit freely only when every edit can be inspected and undone."
+}
+
+ael.Requirement("orchestration_beyond_chat") {
+    title = "Orchestration beyond one chat"
+    statement = "Bots, their tasks and worker threads, profiles (named presets for worker threads) and scheduled tasks are server features that any client can start, watch and stop. Workflows, fan-out of one prompt to several profiles, shared terminal sessions and pull-request features are intended and not yet specified."
+    rationale = "Orchestration that lives in a client dies with that client."
+}
+
+ael.Requirement("xdg_config_and_storage") {
+    title = "XDG config and storage"
+    statement = "All configuration, data, state, cache and runtime files live in XDG base directories under the name botd, and every configuration key is declared in one typed schema."
+    rationale = "The user wants a standard, inspectable layout and a config file that is the whole truth."
+}
+
+ael.Requirement("terminal_native_client") {
+    title = "Terminal-native client"
+    statement = "The client is a full-screen terminal application that shows one bot or session at a time: its conversation in the main pane, its tasks in a pane on the right, and a picker that floats over the middle to switch between bots and sessions. It has a context options bar, vim motions, a key help screen, and every action reachable by key and by pointer."
+    rationale = "The user works in the terminal and rejects a browser or Electron shell for this job."
+}
+
+ael.Requirement("any_terminal_rex_first") {
+    title = "Any terminal, Rex first"
+    statement = "The client works in any terminal that supports standard sequences, and adds Rex features (program status, opening links on the viewing device) when it detects Rex."
+    rationale = "Rex is the user's terminal, including its phone app, but botd must not require it."
+}
+
+ael.Requirement("bots_remember") {
+    title = "Bots remember"
+    statement = "Each bot has a persistent memory that outlives its threads and its provider sessions. botd does not keep that memory itself. It reaches a memory server the user runs, Mordant first, through the Priming standard: before each turn of a thread the bot owns it asks for a priming and puts it in front of the turn, and after the turn it records what happened."
+    rationale = "A bot is worth delegating to only if it knows what it learned last week. Mordant is built for this, and because Priming is an open standard, any memory server that follows it can stand in."
+}
+
+ael.Requirement("open_protocol") {
+    title = "Open protocols for any front end or server"
+    statement = "botd's protocols are published as open specifications, versioned apart from the code: the wire protocol between a server and its front ends, and the agent tool endpoint between a server and the agents it runs. Anyone can write a front end in any language, including a graphical one, and anyone can write a server, with its own harness and agents, that every conforming front end can use. botd's own TUI and command line use nothing outside these protocols."
+    rationale = "botd is a backing daemon for bots, always running, that anybody, a person or an agent, can attach to. Attaching is only open to anybody if the protocols are shared the way a terminal's protocol is shared by many emulators and many programs, so different people's daemons and front ends can form one ecosystem."
+}
+
+ael.Requirement("usable_at_phone_width") {
+    title = "Usable at phone width"
+    statement = "Every screen stays usable at 40 columns, and every action has a tap target there."
+    rationale = "The Rex phone app shrinks the pane to the phone's size and has no hardware keyboard shortcuts."
+}
+
+# ---- Constraints ------------------------------------------------------------
+
+ael.Constraint("rust_only") {
+    title = "Rust only"
+    statement = "The product is built from Rust crates in one Cargo workspace. No Node, Electron, web or mobile runtime ships with it."
+    rationale = "A single native runtime keeps the daemon small, fast to start and cheap to leave running."
+    category = "policy"
+    scope = [ref.component("workspace")]
+}
+
+ael.Constraint("unix_first") {
+    title = "Unix first"
+    statement = "The server and client target macOS and Linux and may rely on Unix domain sockets, POSIX file permissions and signals."
+    rationale = "Local trust rests on socket file permissions. Windows support would need a different local transport and is not planned."
+    category = "platform"
+    scope = [ref.component("server"), ref.component("client"), ref.component("config")]
+}
+
+ael.Constraint("provider_cli_protocols") {
+    title = "Provider CLIs set the protocol"
+    statement = "Each provider is reached through the stdio protocol its own CLI exposes, at the versions the adapter declares it supports."
+    rationale = "botd does not control these protocols. An adapter must detect an unsupported CLI version and report it, never guess."
+    category = "compatibility"
+    scope = [ref.component("provider_claude"), ref.component("provider_codex")]
+}
+
+# ---- Cross-cutting invariants ----------------------------------------------
+
+ael.Invariant("no_unsolicited_egress") {
+    title = "No unsolicited network egress"
+    statement = "botd opens no outbound network connection of its own. Network traffic comes only from provider and git child processes, listeners the user configured, bridges the user configured, and the memory server the user configured."
+    rationale = "No telemetry, no update pings and no hosted relay. The user can verify this by reading the config."
+    category = "security"
+    scope = [ref.component("workspace")]
+}
+
+ael.Invariant("clients_see_only_the_wire") {
+    title = "Clients see only the wire protocol"
+    statement = "A client reads and changes server state only through the wire protocol. No client code opens the store, a provider process or a project's git repository."
+    rationale = "A remote client has no other path. A local shortcut would make local and remote behave differently."
+    category = "consistency"
+    scope = [ref.component("client"), ref.component("tui")]
+}
+
+ael.Invariant("engine_is_provider_blind") {
+    title = "Orchestration is provider-blind"
+    statement = "Orchestration and clients branch on declared provider capabilities and never on a provider's name or driver kind."
+    rationale = "A provider-name branch outside an adapter is the start of every provider needing a change to the core."
+    category = "consistency"
+    scope = [ref.component("engine"), ref.component("domain"), ref.component("protocol"), ref.component("tui")]
+}
+
+ael.Invariant("requests_are_never_auto_answered") {
+    title = "Approvals are never answered for the user"
+    statement = "The server never answers a provider approval or question on the user's behalf. A request resolves only by a client command, by the provider withdrawing it, or by the turn ending."
+    rationale = "A permission mode the provider lacks must be shown as unavailable. Emulating it by auto-approving hides a safety downgrade."
+    category = "security"
+    scope = [ref.component("engine"), ref.component("provider_api")]
+}
+
+# ---- Components -------------------------------------------------------------
+
+ael.Component("workspace") {
+    title = "botd workspace"
+    statement = "Logical root of the Cargo workspace. It owns no files and exists so system-wide rules have a scope."
+    preserves = [ref.invariant("no_unsolicited_egress")]
+}
+
+ael.Component("domain") {
+    title = "Domain model"
+    statement = "Pure types and functions for the domain: identifiers, commands, events, capabilities and the reducers that fold events into read models."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    forbids = [
+        ael.Forbid(ref.component("store")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("engine")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("vcs")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("provider_api")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("protocol")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("config")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("server")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("client")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("tui")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("provider_claude")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("provider_codex")) { per = [ref.decision("pure_domain_core")] }
+    ]
+}
+
+ael.Component("config") {
+    title = "Configuration and paths"
+    statement = "Resolves XDG paths and loads, validates, edits and documents the typed configuration schema."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    implements = [ref.interface("config_file"), ref.interface("xdg_layout")]
+    satisfies = [ref.requirement("xdg_config_and_storage")]
+    forbids = [
+        ael.Forbid(ref.component("engine")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("store")) { per = [ref.decision("config_file_is_the_source")] }
+        ael.Forbid(ref.component("server")) { reason = "Config is a leaf that both the server and the client load." }
+        ael.Forbid(ref.component("tui")) { reason = "Config is a leaf that both the server and the client load." }
+        ael.Forbid(ref.component("vcs")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("provider_api")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("provider_claude")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("provider_codex")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("protocol")) { reason = "Config is a leaf below the protocol and the client runtime." }
+        ael.Forbid(ref.component("client")) { reason = "Config is a leaf below the protocol and the client runtime." }
+    ]
+}
+
+ael.Component("store") {
+    title = "Event store"
+    statement = "Durable append-only event log with read-model tables and attachment files, in one SQLite database under the XDG data directory."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [ael.Use(ref.component("domain")) { purpose = "Persists domain events and applies domain reducers to read-model rows." }]
+    implements = [ref.interface("event_log_format")]
+    satisfies = [ref.requirement("durable_threads")]
+    forbids = [
+        ael.Forbid(ref.component("engine")) { reason = "The store is called by the engine and never calls back into it." }
+        ael.Forbid(ref.component("provider_api")) { reason = "The store persists domain events, not provider traffic." }
+        ael.Forbid(ref.component("protocol")) { per = [ref.decision("stored_format_is_not_the_wire_format")] }
+        ael.Forbid(ref.component("server")) { reason = "The store has no knowledge of connections." }
+        ael.Forbid(ref.component("client")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("tui")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("vcs")) { reason = "Git state lives in the repository, not in the store." }
+        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
+    ]
+}
+
+ael.Component("provider_api") {
+    title = "Provider adapter interface"
+    statement = "The traits and normalized event types every provider adapter implements, with shared child-process supervision. The capability types themselves live in the domain crate, because clients branch on them and may not depend on this one."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [ael.Use(ref.component("domain")) { purpose = "Adapters emit normalized events in domain vocabulary." }]
+    implements = [ref.interface("provider_adapter")]
+    satisfies = [ref.requirement("provider_neutral_core")]
+    forbids = [
+        ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
+        ael.Forbid(ref.component("engine")) { reason = "The interface is below the engine." }
+        ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
+        ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("provider_claude")) { reason = "The interface is below every adapter." }
+        ael.Forbid(ref.component("provider_codex")) { reason = "The interface is below every adapter." }
+    ]
+}
+
+ael.Component("provider_claude") {
+    title = "Claude Code adapter"
+    statement = "Drives the Claude Code CLI as a child process and maps its stream to normalized provider events."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("claude_cli")) { purpose = "Spawns the CLI and speaks its stdio protocol." }
+    ]
+    forbids = [
+        ael.Forbid(ref.component("provider_codex")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
+        ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
+        ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
+    ]
+}
+
+ael.Component("provider_codex") {
+    title = "Codex adapter"
+    statement = "Drives the Codex app-server as a child process and maps its JSON-RPC traffic to normalized provider events."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("codex_cli")) { purpose = "Spawns the app-server and speaks its stdio protocol." }
+    ]
+    forbids = [
+        ael.Forbid(ref.component("provider_claude")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
+        ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
+        ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
+    ]
+}
+
+ael.Component("vcs") {
+    title = "Git and checkpoints"
+    statement = "Runs git for project status, branches, worktrees, diffs and per-turn checkpoints."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("domain")) { purpose = "Returns results in domain types." }
+        ael.Use(ref.component("git_cli")) { purpose = "Every git operation is a git child process." }
+    ]
+    satisfies = [ref.requirement("workspace_safety_net")]
+    forbids = [
+        ael.Forbid(ref.component("store")) { reason = "Git state lives in the repository. The engine records what happened." }
+        ael.Forbid(ref.component("engine")) { reason = "The engine calls vcs, never the reverse." }
+        ael.Forbid(ref.component("server")) { reason = "vcs has no knowledge of clients." }
+        ael.Forbid(ref.component("provider_api")) { reason = "vcs runs git and knows nothing about providers." }
+        ael.Forbid(ref.component("provider_claude")) { reason = "vcs runs git and knows nothing about providers." }
+        ael.Forbid(ref.component("provider_codex")) { reason = "vcs runs git and knows nothing about providers." }
+        ael.Forbid(ref.component("protocol")) { reason = "vcs has no knowledge of clients." }
+        ael.Forbid(ref.component("client")) { reason = "vcs has no knowledge of clients." }
+        ael.Forbid(ref.component("tui")) { reason = "vcs has no knowledge of clients." }
+    ]
+}
+
+ael.Component("engine") {
+    title = "Orchestration engine"
+    statement = "Accepts commands, decides events, persists them, supervises provider sessions and runs subagents, workflows and scheduled tasks."
+    parent = ref.component("workspace")
+    runtime = "tokio_tasks_in_server_process"
+    uses = [
+        ael.Use(ref.component("domain")) { purpose = "Commands, events and reducers." }
+        ael.Use(ref.component("store")) { purpose = "Appends events and reads snapshots." }
+        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("vcs")) { purpose = "Checkpoints, worktrees and diffs." }
+        ael.Use(ref.component("config")) { purpose = "Reads provider instances and engine settings." }
+        ael.Use(ref.component("memory")) { purpose = "Primes the turns of threads a bot owns and records them." }
+    ]
+    satisfies = [
+        ref.requirement("drive_installed_agents")
+        ref.requirement("server_outlives_clients")
+        ref.requirement("orchestration_beyond_chat")
+    ]
+    preserves = [ref.invariant("engine_is_provider_blind"), ref.invariant("requests_are_never_auto_answered")]
+    forbids = [
+        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("protocol")) { per = [ref.decision("engine_is_a_library")] }
+        ael.Forbid(ref.component("server")) { per = [ref.decision("engine_is_a_library")] }
+        ael.Forbid(ref.component("client")) { per = [ref.decision("engine_is_a_library")] }
+        ael.Forbid(ref.component("tui")) { per = [ref.decision("engine_is_a_library")] }
+    ]
+}
+
+ael.Component("protocol") {
+    title = "Wire protocol"
+    statement = "Message types, framing, versioning and the codec for the client-server protocol, shared by the server and every client."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [ael.Use(ref.component("domain")) { purpose = "Wire messages carry domain commands, events and read models." }]
+    implements = [ref.interface("wire_protocol")]
+    satisfies = [ref.requirement("open_protocol")]
+    forbids = [
+        ael.Forbid(ref.component("store")) { per = [ref.decision("stored_format_is_not_the_wire_format")] }
+        ael.Forbid(ref.component("engine")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("provider_api")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("vcs")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("server")) { reason = "The protocol is below both ends." }
+        ael.Forbid(ref.component("client")) { reason = "The protocol is below both ends." }
+        ael.Forbid(ref.component("tui")) { reason = "The protocol is below both ends." }
+        ael.Forbid(ref.component("provider_claude")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("provider_codex")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+    ]
+}
+
+ael.Component("server") {
+    title = "Server"
+    statement = "Hosts the engine, listens on the local socket and optional TCP, authenticates connections, and fans events out to subscribed clients."
+    parent = ref.component("workspace")
+    runtime = "tokio_daemon_process"
+    uses = [
+        ael.Use(ref.component("engine")) { purpose = "Dispatches client commands and subscribes to committed events." }
+        ael.Use(ref.component("protocol")) { via = [ref.interface("wire_protocol")] }
+        ael.Use(ref.component("config")) { purpose = "Listener, pairing and path settings." }
+        ael.Use(ref.component("domain")) { purpose = "Shared types." }
+    ]
+    implements = [ref.interface("agent_tools")]
+    satisfies = [ref.requirement("multi_client_attach"), ref.requirement("remote_attach")]
+    forbids = [
+        ael.Forbid(ref.component("store")) { reason = "The server reads and writes thread data only through the engine, so every write takes the single-writer path." }
+        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("client")) { reason = "The two ends share only the protocol crate." }
+        ael.Forbid(ref.component("tui")) { reason = "The two ends share only the protocol crate." }
+    ]
+}
+
+ael.Component("client") {
+    title = "Client runtime"
+    statement = "Connects to a server over any transport, keeps a local mirror of subscribed state in sync, and sends commands. It has no user interface."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("protocol")) { via = [ref.interface("wire_protocol")] }
+        ael.Use(ref.component("domain")) { purpose = "Folds events into the mirror with the same reducers the server uses." }
+        ael.Use(ref.component("config")) { purpose = "Host entries and paths." }
+    ]
+    satisfies = [ref.requirement("remote_attach")]
+    preserves = [ref.invariant("clients_see_only_the_wire")]
+    forbids = [
+        ael.Forbid(ref.component("store")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("vcs")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("provider_api")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("server")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("tui")) { reason = "The client runtime has no user interface, so a second front end can reuse it." }
+        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
+    ]
+}
+
+ael.Component("tui") {
+    title = "Terminal UI"
+    statement = "The ratatui application: a pure model, an update function, views, the keymap and command tables, and terminal and Rex integration."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("client")) { purpose = "Reads the mirror and sends commands." }
+        ael.Use(ref.component("domain")) { purpose = "Read-model types." }
+        ael.Use(ref.component("config")) { purpose = "Keymap and UI settings." }
+        ael.Use(ref.component("rex")) { purpose = "Optional program status and link opening when Rex is detected." }
+    ]
+    satisfies = [
+        ref.requirement("terminal_native_client")
+        ref.requirement("any_terminal_rex_first")
+        ref.requirement("usable_at_phone_width")
+    ]
+    preserves = [ref.invariant("clients_see_only_the_wire")]
+    forbids = [
+        ael.Forbid(ref.component("store")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("vcs")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("provider_api")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("server")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
+    ]
+}
+
+ael.Component("cli") {
+    title = "botd binary"
+    statement = "The single executable. It parses arguments, wires adapters into the engine, and runs the server, the bridge, the TUI or a management subcommand."
+    parent = ref.component("workspace")
+    runtime = "process_entry_point"
+    uses = [
+        ael.Use(ref.component("server")) { purpose = "`botd`, the auto-started local server and the installed user service." }
+        ael.Use(ref.component("engine")) { purpose = "Constructs the engine with the adapter set." }
+        ael.Use(ref.component("provider_claude")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("provider_codex")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands." }
+        ael.Use(ref.component("tui")) { purpose = "The default command." }
+        ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
+        ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
+    ]
+}
+
+ael.Component("memory") {
+    title = "Bot memory"
+    statement = "A Priming client. It asks the configured memory server for a bot's priming before a turn and records the turn after it. It knows the standard, not any one server."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("domain")) { purpose = "Bot, thread and turn identifiers." }
+        ael.Use(ref.component("memory_server")) { purpose = "The prime and remember calls, over HTTP to the address the user configured." }
+    ]
+    satisfies = [ref.requirement("bots_remember")]
+    preserves = [ref.invariant("memory_never_blocks_a_turn")]
+    forbids = [
+        ael.Forbid(ref.component("store")) { reason = "Memory lives in the memory server. The engine records what botd did." }
+        ael.Forbid(ref.component("engine")) { reason = "The engine calls memory, never the reverse." }
+        ael.Forbid(ref.component("server")) { reason = "Memory has no knowledge of clients." }
+        ael.Forbid(ref.component("client")) { reason = "Memory has no knowledge of clients." }
+        ael.Forbid(ref.component("tui")) { reason = "Memory has no knowledge of clients." }
+        ael.Forbid(ref.component("protocol")) { reason = "Memory has no knowledge of clients." }
+        ael.Forbid(ref.component("provider_api")) { reason = "Memory knows nothing about providers." }
+        ael.Forbid(ref.component("provider_claude")) { reason = "Memory knows nothing about providers." }
+        ael.Forbid(ref.component("provider_codex")) { reason = "Memory knows nothing about providers." }
+    ]
+}
+
+ael.Component("docs_site") {
+    title = "Documentation site"
+    statement = "The project's documentation in `docs/`. Its configuration, keymap and command reference pages are generated from the binary so they cannot drift from the code."
+    runtime = "static_site"
+}
+
+# ---- External components ----------------------------------------------------
+
+ael.Component("claude_cli") {
+    title = "Claude Code CLI"
+    statement = "Anthropic's Claude Code executable, installed and signed in by the user."
+    external = True
+    runtime = "subprocess_cli"
+}
+
+ael.Component("codex_cli") {
+    title = "Codex CLI"
+    statement = "OpenAI's Codex executable and its app-server mode, installed and signed in by the user."
+    external = True
+    runtime = "subprocess_cli"
+}
+
+ael.Component("git_cli") {
+    title = "git"
+    statement = "The user's git executable."
+    external = True
+    runtime = "subprocess_cli"
+}
+
+ael.Component("memory_server") {
+    title = "Memory server"
+    statement = "A memory server that follows the Priming standard, such as Mordant, run by the user on their machine or on a host they choose."
+    external = True
+    runtime = "local_http_service"
+}
+
+ael.Component("rex") {
+    title = "Rex terminal"
+    statement = "The Rex terminal and its phone app, reached through escape sequences and the rex executable when present."
+    external = True
+    runtime = "host_terminal"
+}
+
+# ---- Decisions --------------------------------------------------------------
+
+ael.Decision("protocols_first") {
+    title = "Protocols first, implementation second"
+    statement = "botd is defined by its open protocols. The server, the TUI and the command line in this repository are one implementation of them. A change that a front end or another server could observe is a protocol change first: it is written into the specification, with its validation cases, before or with the code."
+    rationale = "Owen frames botd as a backing daemon for bots that anybody can attach to, on which other daemons, harnesses and front ends build. That only works if the protocols, not this code, are the shared ground."
+    rejected_alternatives = {
+        implementation_is_the_spec = "Other servers would have to copy botd's behavior by reading its code, and every refactor could break them."
+        private_protocol_with_public_clients = "Allows other front ends but no other servers, so the ecosystem has one daemon."
+    }
+    motivated_by = [ref.requirement("open_protocol")]
+    governs = [ref.component("protocol"), ref.interface("wire_protocol"), ref.interface("agent_tools")]
+}
+
+ael.Decision("server_and_clients") {
+    title = "A server and separate clients"
+    statement = "State lives in a server process. The TUI is a client of it even on the same machine, and starts a local server when none is running."
+    rationale = "The user hosts botd on a home machine and attaches from several places. One code path for local and remote keeps them from diverging, and auto-start keeps the single-machine case one command."
+    rejected_alternatives = {
+        single_process_tui = "Agents would stop when the terminal closed, and a second device could not attach."
+        optional_embedded_engine = "Two ways to reach the engine means every feature is tested twice and local-only shortcuts creep in."
+    }
+    motivated_by = [
+        ref.requirement("server_outlives_clients")
+        ref.requirement("multi_client_attach")
+        ref.requirement("remote_attach")
+    ]
+    governs = [ref.component("server"), ref.component("client"), ref.component("tui"), ref.component("cli")]
+}
+
+ael.Decision("engine_is_a_library") {
+    title = "The engine is a library below the server"
+    statement = "The engine exposes commands, queries and an event subscription as a Rust API and knows nothing about connections, framing or authentication."
+    rationale = "Scheduled tasks, workflows and tests drive the engine with no client attached. Keeping transport out lets them use the same entry point a client command uses."
+    rejected_alternatives = {
+        engine_handles_wire_messages = "Would make every internal caller build wire messages and would tie stored behavior to protocol versions."
+    }
+    motivated_by = [ref.requirement("orchestration_beyond_chat")]
+    governs = [ref.component("engine"), ref.component("server")]
+}
+
+ael.Decision("pure_domain_core") {
+    title = "Pure domain core"
+    statement = "The domain crate has no I/O, no async runtime and no dependency on any other botd crate. State changes are functions from state and event to state."
+    rationale = "The server and the client fold the same events with the same reducers, so a client mirror cannot disagree with the server by construction. Pure reducers are also testable without a database or a provider."
+    rejected_alternatives = {
+        separate_client_view_models = "Two implementations of how an event changes a thread drift apart, and the drift shows up as a client that disagrees with the server."
+    }
+    motivated_by = [ref.requirement("multi_client_attach")]
+    governs = [ref.component("domain"), ref.component("client"), ref.component("store")]
+}
+
+ael.Decision("stored_format_is_not_the_wire_format") {
+    title = "Stored format and wire format evolve apart"
+    statement = "Stored events and wire messages are separate versioned formats that share domain types but not each other's envelopes."
+    rationale = "The store must read every event ever written. The wire only has to agree between two live programs. Coupling them would force a data migration for every protocol change."
+    rejected_alternatives = {
+        ship_stored_rows_to_clients = "Any schema migration would become a protocol break, and clients would see internal bookkeeping."
+    }
+    governs = [ref.component("store"), ref.component("protocol")]
+}
+
+ael.Decision("adapters_registered_only_in_cli") {
+    title = "Adapters are named in one place"
+    statement = "Concrete provider adapters are constructed and registered only in the binary crate. Every other crate sees them through the adapter interface."
+    rationale = "The import boundary makes a provider-name branch in the engine a build-time check failure instead of a review finding."
+    rejected_alternatives = {
+        dynamic_plugin_loading = "A stable ABI for out-of-tree adapters is a large commitment with no user for it yet."
+        engine_depends_on_adapters = "Lets provider-specific cases leak into orchestration, which is how every provider ends up needing core changes."
+    }
+    motivated_by = [ref.requirement("provider_neutral_core"), ref.invariant("engine_is_provider_blind")]
+    governs = [ref.component("cli"), ref.component("engine"), ref.component("provider_api")]
+}
+
+ael.Decision("config_file_is_the_source") {
+    title = "The config file is the only source of settings"
+    statement = "Every setting lives in TOML under the XDG config directory. The settings screen and `bot config set` edit that file in place and keep its comments. No setting is stored in the database."
+    rationale = "The user wants the full configuration visible in one standard place. A second store of settings makes the file a partial truth and makes two servers with the same file behave differently."
+    rejected_alternatives = {
+        settings_in_database = "Hides state from the user, cannot be versioned in dotfiles, and needs its own sync between file and database."
+        read_only_config_file = "Would make the settings screen unable to persist anything, or push its changes into a second hidden file."
+        json_or_yaml = "JSON has no comments. YAML's implicit typing turns version strings and `no` into surprises."
+    }
+    motivated_by = [ref.requirement("xdg_config_and_storage")]
+    governs = [ref.component("config")]
+}
+
+ael.Decision("no_telemetry_no_relay") {
+    title = "No telemetry and no hosted relay"
+    statement = "botd ships no analytics, crash reporting, update check or relay service."
+    rationale = "The user wants a tool that talks only to what they configured. Remote access is solved with SSH, Rex, a LAN or a tailnet the user already runs."
+    rejected_alternatives = {
+        hosted_relay = "Needs infrastructure someone must run and trust, and an account system."
+        opt_out_telemetry = "Any default-on reporting breaks the promise that the config file describes all network activity."
+    }
+    motivated_by = [ref.invariant("no_unsolicited_egress")]
+    governs = [ref.component("workspace")]
+}
+
+# ---- Bindings ---------------------------------------------------------------
+# Each crate under crates/ is owned by the component it implements.
+
+impl.Bind(ref.component("domain")) {
+    owns = [impl.glob("crates/botd-domain/**")]
+    code = [
+        impl.symbol("ThreadStream::decide", purpose = "Decides events for a client command against one thread stream.")
+        impl.symbol("ThreadStream::decide_engine", purpose = "Decides events for a provider fact, a settle or a recovery. No variant answers a request.")
+        impl.symbol("ThreadStream::apply", purpose = "The thread reducer the store, the engine and client mirrors share.")
+        impl.symbol("ReadModel::apply", purpose = "Folds recorded events of every stream in sequence order and reports duplicates, gaps and events a reducer ignores.")
+        impl.symbol("Event::decode", purpose = "Reads every stored payload version back, upcasting old shapes.")
+    ]
+}
+
+impl.Bind(ref.component("engine").state("thread_run")) {
+    verified_by = [impl.file("crates/botd-domain/tests/properties.rs", purpose = "Property tests: every phase change is a spec edge, every turn settles exactly once and stays settled, and any event sequence keeps the indexes and open lists consistent.")]
+}
+
+impl.Bind(ref.interface("event_log_format")) {
+    verified_by = [
+        impl.file("crates/botd-domain/tests/stored_format.rs", purpose = "Pins the JSON payload of every event variant, every nested enum variant and every rejection a command receipt keeps, and decodes the golden files. Does not cover the SQLite schema.")
+        impl.symbol("schema_matches_the_golden_file", file = "crates/botd-store/tests/format.rs", purpose = "Pins the SQLite schema, its user_version and the read-model and event schema versions in meta.")
+        impl.symbol("a_newer_database_is_refused_and_left_unchanged", file = "crates/botd-store/tests/format.rs", purpose = "A database with a newer schema, read-model or event version fails to open with NewerDatabase and is not changed.")
+    ]
+}
+
+impl.Bind(ref.component("config")) {
+    owns = [impl.glob("crates/botd-config/**")]
+}
+
+# The docs site builds docs/ into botd.sh with Astro Starlight.
+impl.Bind(ref.component("docs_site")) {
+    owns = [impl.glob("site/**")]
+}
+
+impl.Bind(ref.component("store")) {
+    owns = [impl.glob("crates/botd-store/**")]
+    code = [
+        impl.symbol("Store::commit", purpose = "Checks the receipt and the stream version inside one write transaction, folds the batch with the domain reducer and refuses an ignored event, then writes the events, receipt, read-model rows and pending effects, and removes the effect the command carries out.")
+        impl.symbol("Store::rebuild", purpose = "Drops every rm_ table and replays the log stream by stream through the domain reducers, in one transaction.")
+        impl.symbol("Store::open", purpose = "Owner-only file, durability pragmas, newer-database refusal, migrations with the log id stamped in the first, and a rebuild when read models are behind.")
+        impl.symbol("Store::commit_group", purpose = "Commits several batches in one transaction and one flush, each in its own savepoint so a refused batch leaves no trace and the others still commit.")
+        impl.symbol("Reader", purpose = "Bounded reads from one read transaction: events after a sequence, a stream's events, stream state, receipts, pending effects and the read models.")
+        impl.symbol("ReadHandle", purpose = "A read-only connection that runs no migration, so snapshot reads do not queue behind the writer's flushes. Each read fails with ErrorKind::Replaced once the path names another file or the snapshot another log id.")
+    ]
+}
+
+impl.Bind(ref.component("store").operation("commit")) {
+    code = [impl.symbol("Store::commit"), impl.symbol("Store::commit_group")]
+    verified_by = [
+        impl.symbol("a_group_commits_each_batch_on_its_own", file = "crates/botd-store/tests/commit.rs", purpose = "One group mixes accepted batches, two on the same stream, a duplicate, and batches refused for a stale version, an ignored event, a taken effect id and a command id used on another stream; each refused batch leaves no trace and the rest commit.")
+        impl.symbol("a_command_id_used_on_another_stream_is_refused", file = "crates/botd-store/tests/commit.rs", purpose = "An accepted or rejected receipt reused on another stream is CommandIdTaken and writes nothing.")
+    ]
+}
+
+impl.Bind(ref.component("store").operation("read")) {
+    code = [impl.symbol("Store::read"), impl.symbol("ReadHandle::read"), impl.symbol("Reader")]
+    verified_by = [impl.symbol("each_read_is_one_snapshot_while_commits_land", file = "crates/botd-store/tests/read_handle.rs", purpose = "A read-only handle reads while another thread commits, and every read's read model agrees with the last event of the same snapshot.")]
+}
+
+impl.Bind(ref.invariant("commands_are_idempotent")) {
+    verified_by = [
+        impl.symbol("duplicate_accepted_command_writes_nothing_and_returns_first_outcome", file = "crates/botd-store/tests/commit.rs", purpose = "The store's part: a retried command id writes nothing and returns the first acceptance, also after a reopen. Dispatch and the wire are not covered here.")
+        impl.symbol("duplicate_rejected_command_returns_the_same_rejection", file = "crates/botd-store/tests/commit.rs", purpose = "The store's part: a retried command id returns the first rejection even when the command would now be accepted.")
+    ]
+}
+
+impl.Bind(ref.component("store").operation("migrate_and_rebuild")) {
+    code = [impl.symbol("Store::open"), impl.symbol("Store::rebuild")]
+}
+
+impl.Bind(ref.component("store").config("durability")) {
+    code = [impl.symbol("Durability")]
+    verified_by = [impl.symbol("durability_sets_the_pragmas", file = "crates/botd-store/tests/format.rs", purpose = "Reads back synchronous, fullfsync and checkpoint_fullfsync for each value and for the default.")]
+}
+
+impl.Bind(ref.invariant("events_and_read_models_commit_together")) {
+    verified_by = [impl.symbol("killing_during_commits_never_leaves_a_partial_batch", file = "crates/botd-store/tests/crash.rs", purpose = "SIGKILLs a child process at random points while it commits single batches and groups of batches, each group with one batch refused before it writes and one refused after it wrote, and checks on disk that every receipt, its events, its read-model rows and its pending effects are all present or all absent. Notifying subscribers after commit is the engine's part and is not covered here.")]
+}
+
+impl.Bind(ref.invariant("read_models_are_rebuildable")) {
+    verified_by = [impl.file("crates/botd-store/tests/rebuild.rs", purpose = "A property test commits random command scripts over several streams, then rebuilds and compares every read-model table value by value; opening with stale read models rebuilds them.")]
+}
+
+impl.Bind(ref.invariant("log_is_append_only")) {
+    verified_by = [
+        impl.symbol("the_log_cannot_be_rewritten", file = "crates/botd-store/tests/format.rs", purpose = "Updating or deleting an event or a receipt aborts.")
+        impl.symbol("concurrent_handles_on_different_streams_wait_for_each_other", file = "crates/botd-store/tests/commit.rs", purpose = "Four handles commit at once and the sequences are gap-free.")
+        impl.symbol("killing_during_commits_never_leaves_a_partial_batch", file = "crates/botd-store/tests/crash.rs", purpose = "Sequences stay gap-free and stream versions contiguous across crashes.")
+    ]
+}
+
+impl.Bind(ref.component("provider_api")) {
+    owns = [impl.glob("crates/botd-provider/**")]
+    code = [
+        impl.symbol("ProviderDriver", purpose = "One configured provider instance: probes it, declares its capabilities and opens sessions.")
+        impl.symbol("ProviderSession", purpose = "One live native session: binds threads, starts, interrupts and answers turns, and closes. Its docs hold the call contract: every call may be abandoned at a deadline or cut short by an interrupt or a close, so adapters must be cancel-safe, and a dropped session terminates its process group.")
+        impl.symbol("Session", purpose = "A live session and its bounded event channel, which pushes back on the adapter's reader when the engine falls behind.")
+        impl.symbol("ProviderEvent", purpose = "The normalized events a session emits, and the engine commands each maps to.")
+        impl.symbol("ids::request", purpose = "Derives a request id from the thread, the turn and the provider's native id, so a native id a provider reuses in a later turn or process names a new request, and a turn id another thread also uses names another one.")
+        impl.symbol("ProcessLedger", purpose = "Spawns every provider process as the leader of its own process group, and holds the ledger folder's owner lock so a second live server cannot share it.")
+        impl.symbol("ProcessLedger::spawn", purpose = "Refuses a program that is not an absolute path to an executable file, then starts it behind a shell gate that waits on stdin, writes the ledger entry durably, then releases the gate, so the program runs only once its entry is on disk. The program gets exactly the environment it was given, and its stderr is kept as a bounded tail unless the caller asks otherwise.")
+        impl.symbol("ProcessLedger::reap", purpose = "Kills another server's groups whose leader still has the recorded start time, or whose leader is gone while the group has members, and leaves a reused pid alone. A group it could not kill keeps its entry and is reported as survived. An unreadable entry is set aside, the newest sixteen kept, and reported; an entry a crash left under its temporary name is reaped like any other.")
+        impl.symbol("StartTime", purpose = "A process start time that reads the same in every time zone and locale: the kernel's boot id and start ticks on Linux, a UTC timestamp from ps elsewhere.")
+        impl.symbol("OwnedProcess::terminate", purpose = "Closes stdin, waits a grace period, then kills the whole group and removes the ledger entry.")
+    ]
+}
+
+impl.Bind(ref.interface("provider_adapter")) {
+    code = [impl.symbol("ProviderDriver"), impl.symbol("ProviderSession"), impl.symbol("ProviderEvent")]
+}
+
+impl.Bind(ref.component("provider_api").operation("drive_session")) {
+    code = [impl.symbol("ProviderSession"), impl.symbol("ProcessLedger::spawn"), impl.symbol("ProcessLedger::reap")]
+    verified_by = [
+        impl.symbol("closing_a_process_kills_its_whole_group_and_removes_its_entry", file = "crates/botd-provider/tests/ledger.rs", purpose = "A leader and a backgrounded grandchild in its group both die when the process is closed, and the ledger entry is removed.")
+        impl.symbol("a_program_runs_only_once_its_entry_is_durable", file = "crates/botd-provider/tests/ledger.rs", purpose = "The program finds its own ledger entry on disk when it first runs.")
+        impl.symbol("a_killed_servers_groups_are_reaped_at_the_next_start", file = "crates/botd-provider/tests/ledger.rs", purpose = "A server process holding a ledger entry is SIGKILLed; the next ledger's reap kills the leader and its grandchild and removes the entry.")
+        impl.symbol("a_restart_in_another_time_zone_still_reaps", file = "crates/botd-provider/tests/ledger.rs", purpose = "A server in one time zone records a process and a reaper in another kills it: the start time does not depend on the zone.")
+        impl.symbol("a_group_whose_leader_died_is_still_reaped", file = "crates/botd-provider/tests/ledger.rs", purpose = "When the leader is gone but its group still has a member, reap kills the group.")
+        impl.symbol("a_pid_reused_by_another_process_is_not_killed", file = "crates/botd-provider/tests/ledger.rs", purpose = "An entry whose pid now names a process with another start time is removed and the process is left running.")
+        impl.symbol("an_unreadable_entry_is_set_aside_and_the_rest_are_reaped", file = "crates/botd-provider/tests/ledger.rs", purpose = "A corrupt entry is renamed aside and reported, and the readable entries beside it are still reaped.")
+        impl.symbol("an_entry_a_crash_left_unrenamed_is_reaped", file = "crates/botd-provider/tests/ledger.rs", purpose = "A complete entry left under its temporary name is reaped, and a partial one is removed and reported.")
+        impl.symbol("a_ledger_folder_has_one_live_owner", file = "crates/botd-provider/tests/ledger.rs", purpose = "A second ledger on the same folder is refused while the first is open, and allowed once it closes.")
+        impl.symbol("the_program_gets_exactly_the_environment_it_was_given", file = "crates/botd-provider/tests/ledger.rs", purpose = "The gate's shell adds no variable of its own, and a caller's own PWD and SHLVL reach the program unchanged.")
+        impl.symbol("a_program_the_gate_would_not_run_is_refused_with_a_reason", file = "crates/botd-provider/tests/ledger.rs", purpose = "A relative, dash-prefixed, missing, `=`-holding or non-executable program is refused with a reason and leaves no entry.")
+        impl.symbol("stderr_is_kept_and_never_blocks_the_process", file = "crates/botd-provider/tests/ledger.rs", purpose = "A process writing a megabyte to stderr never waits on the pipe, and the last bytes it wrote are kept, bounded.")
+        impl.symbol("unreadable_entries_set_aside_are_bounded", file = "crates/botd-provider/tests/ledger.rs", purpose = "Of twenty unreadable entries set aside, the newest sixteen stay.")
+        impl.symbol("a_crash_while_a_turn_is_running_recovers", file = "crates/botd-engine/tests/crash.rs", purpose = "An engine process is SIGKILLed while its fake provider ignores stdin EOF and has a grandchild; the next engine start kills both before it returns, with every turn recovered after the reap. The other crash tests show fakes exit when the dead server's pipe closes. Real provider CLIs exiting on stdin EOF is each adapter's part and is not covered here.")
+        impl.symbol("an_interrupt_the_provider_ignores_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt the fake acknowledges and ignores times out; the engine closes the session, which kills its group, removes its entry and ends the turn interrupted.")
+        impl.symbol("a_provider_that_never_answers_is_abandoned_at_the_deadline", file = "crates/botd-engine/tests/session.rs", purpose = "A provider that reads nothing fails the turn at the call deadline, and its process is killed.")
+        impl.symbol("an_interrupt_cuts_through_a_call_that_never_returns", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt during a call that would never return ends the turn interrupted within seconds and kills the process.")
+        impl.symbol("shutdown_cuts_through_a_call_that_never_returns_and_a_stuck_checkpoint", file = "crates/botd-engine/tests/session.rs", purpose = "Shutdown returns within seconds with a provider call or a checkpoint capture stuck, and leaves no ledger entry.")
+        impl.symbol("a_provider_that_dies_mid_turn_fails_the_turn", file = "crates/botd-engine/tests/session.rs", purpose = "A provider process that exits mid-turn fails the turn, closes what it opened, leaves no entry, and the next turn gets a new process.")
+        impl.symbol("an_idle_session_is_closed_and_the_next_turn_resumes", file = "crates/botd-engine/tests/session.rs", purpose = "A session idle past its deadline is closed and its process gone; the next turn opens a new one that resumes the native thread.")
+        impl.symbol("exported_functions_do_not_open_the_gate", file = "crates/botd-provider/src/process.rs", purpose = "With a function named read, exit, exec or unset exported in its environment, the gate's shell still waits for the release and runs nothing without it.")
+        impl.symbol("shutdown_returns_while_a_binding_waits_unread", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "Shutdown returns while the provider's binding of the thread waits unread in the actor's mailbox, and no process or ledger entry is left.")
+        impl.symbol("an_interrupt_before_a_queued_start_keeps_the_turn_from_the_provider", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt that reaches a turn's start while it waits behind an idle session's close ends the turn interrupted without the provider getting it, and the thread runs the next turn.")
+        impl.symbol("a_turn_that_leaves_its_thread_broken_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "A turn the provider ends with its native thread broken closes the session though the process would run on, and the next turn gets a new process.")
+        impl.symbol("a_turn_on_another_instance_gets_a_session_of_its_own", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A turn for another provider instance does not run on the session the last turn left open; that instance opens its own.")
+    ]
+}
+
+impl.Bind(ref.component("provider_claude")) {
+    owns = [impl.glob("crates/botd-provider-claude/**")]
+}
+
+impl.Bind(ref.component("provider_codex")) {
+    owns = [impl.glob("crates/botd-provider-codex/**")]
+}
+
+impl.Bind(ref.component("vcs")) {
+    owns = [impl.glob("crates/botd-vcs/**")]
+}
+
+impl.Bind(ref.component("engine")) {
+    owns = [impl.glob("crates/botd-engine/**")]
+    code = [
+        impl.symbol("Engine::start", purpose = "Reaps the dead server's process groups, opens the store, starts an actor for every thread with a turn in flight, a pending effect or a queued turn, and returns once each has recovered or stopped. A thread the store refused twice is logged and named in the boot result, and the rest still boot.")
+        impl.symbol("Engine::dispatch", purpose = "Routes a client command to its thread's actor and returns the committed outcome. ReservedCommandId for a version 5 command id, the kind the engine derives, before anything is decided; Unavailable once the engine is stopping or while the thread's actor waits to restart; CommandIdTaken when the client reused an id from another stream, with the thread running on; ThreadStopped for a thread the store refused twice.")
+        impl.symbol("Engine::subscribe", purpose = "Committed events, once durable, on a channel of their own.")
+        impl.symbol("Engine::subscribe_deltas", purpose = "Streaming deltas on a separate bounded channel, so a flood of them never pushes committed events out of a subscriber's buffer.")
+        impl.symbol("Engine::shutdown", purpose = "Stops taking commands and closes every session, cutting short any provider call or checkpoint capture in flight.")
+        impl.symbol("Checkpointer", purpose = "The seam where vcs captures turn-end checkpoints. NoCheckpoints settles with none until vcs is wired in.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("dispatch")) {
+    code = [impl.symbol("Engine::dispatch")]
+    verified_by = [
+        impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "A sent message runs through the real store and the fake provider as a real process to a settled turn, with the exact stored event sequence, its items, usage and the native thread recorded.")
+        impl.symbol("a_message_sent_again_with_its_id_changes_nothing", file = "crates/botd-engine/tests/turn.rs", purpose = "Dispatching a message again with its command id returns the first outcome and stores nothing.")
+        impl.symbol("a_command_the_provider_instance_does_not_allow_is_rejected", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A thread on an instance that is not configured, and a permission mode the instance does not declare are rejected with a stored rejection that a retry under the same id gets back.")
+        impl.symbol("an_interrupt_of_a_provider_that_has_none_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt on an instance that declares no interrupt is accepted and never sent; the engine closes the session, the turn ends interrupted, the process is gone and the next turn gets a new one.")
+        impl.symbol("an_interrupt_does_not_drop_an_end_the_provider_already_reported", file = "crates/botd-engine/src/actor/tests.rs", purpose = "On an instance with no interrupt, a turn end the provider reported before the interrupt arrived is passed on with its outcome, and the close that follows ends no turn.")
+        impl.symbol("commands_after_shutdown_are_unavailable", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "After shutdown, commands for a known and an unknown thread are Unavailable, nothing is stored and no provider starts.")
+        impl.symbol("an_interrupt_stops_the_turn_and_the_session_takes_the_next", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt of a running turn reaches the provider once and ends the turn interrupted; the same process takes the next turn.")
+        impl.symbol("a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A command id already used on another thread is answered CommandIdTaken naming that stream; the running turn and its process go on, and the thread takes further commands.")
+        impl.symbol("a_turn_id_used_on_two_threads_runs_on_both_and_after_a_restart", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "One turn id on two threads runs to completion on both, and with both in flight a restart recovers both with nothing unrecovered.")
+        impl.symbol("a_refusal_under_a_derived_id_is_not_kept_and_a_clients_is", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A rejection under a client id is kept for a retry; one under an id the engine derives is not, so the step can commit later under the same id.")
+        impl.symbol("an_answer_is_handed_out_only_while_its_turn_runs", file = "crates/botd-engine/src/actor/tests.rs", purpose = "An answer owed to the provider is handed to the runner while its turn runs and not once the turn has settled.")
+        impl.symbol("a_command_under_an_id_the_engine_derives_is_refused_and_the_turn_runs_on", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "An interrupt sent under the id the engine derives for its effect is refused; on two turns in a row the thread takes the next command, the turn and its process run on, and a real interrupt still ends it.")
+        impl.symbol("a_client_id_where_the_engine_derives_its_ids_is_the_clients_error", file = "crates/botd-engine/src/actor/tests.rs", purpose = "Derived ids are version 5 and fresh ones are not; dispatch refuses a version 5 id as ReservedCommandId, and a client batch the store refuses for owing an effect under its own id is the client's error, writes nothing and leaves the actor running.")
+        impl.symbol("a_thread_waiting_to_restart_answers_unavailable", file = "crates/botd-engine/src/actor/tests.rs", purpose = "While a thread's actor waits to restart, a command is Unavailable and starts no actor; once the pause is over the same command goes through.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("ingest_provider_event")) {
+    verified_by = [
+        impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "Provider items, a command, usage and the turn end are committed as events in order.")
+        impl.symbol("streamed_text_reaches_subscribers_as_deltas", file = "crates/botd-engine/tests/session.rs", purpose = "Streamed text reaches a delta subscriber in order, for its thread and turn, and adds up to the message the item settles with.")
+        impl.symbol("a_subscriber_sees_every_committed_event_once_in_order", file = "crates/botd-engine/tests/session.rs", purpose = "A subscriber sees each stored event once, in sequence order, and exactly the events the store holds.")
+        impl.symbol("a_prompt_the_provider_dropped_is_recorded_as_not_delivered", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose prompt the provider dropped ends interrupted with the drop stored and the prompt not delivered.")
+        impl.symbol("a_new_session_reusing_a_native_request_id_asks_again", file = "crates/botd-engine/tests/approval.rs", purpose = "A second process asking under the native request id the first one used opens a new request that the user answers.")
+        impl.symbol("an_event_for_another_thread_is_dropped", file = "crates/botd-engine/tests/session.rs", purpose = "An item the session reports for another thread is not stored on this one.")
+        impl.symbol("a_session_that_ends_after_its_turn_does_not_end_the_next", file = "crates/botd-engine/tests/session.rs", purpose = "A provider that dies at the end of each of three queued turns fails each turn for its own process's exit: a session's late end never ends the turn after it.")
+        impl.symbol("a_session_that_ends_without_reporting_its_turn_ends_it", file = "crates/botd-engine/tests/session.rs", purpose = "A session whose process exits without reporting the turn ended fails that turn.")
+        impl.symbol("a_session_end_ends_only_the_turn_it_names", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A session end that names no turn leaves a starting turn alone; one that names it fails it.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("settle_turn")) {
+    verified_by = [
+        impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "The settle effect commits the turn settled with its checkpoint, and nothing stays pending.")
+        impl.symbol("queued_messages_run_one_turn_after_another", file = "crates/botd-engine/tests/turn.rs", purpose = "A queued message starts once the turn before it settles.")
+        impl.symbol("a_turn_whose_start_failed_settles_once_its_provider_is_gone", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose start missed its deadline has its turn-end checkpoint captured with no provider process alive, and fails for the deadline.")
+        impl.symbol("a_turn_whose_answer_was_refused_settles_once_its_provider_is_gone", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose answer the provider refused has its turn-end checkpoint captured with no provider process alive, and fails for the refusal, not the provider's exit.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("recover")) {
+    code = [impl.symbol("Engine::start")]
+    verified_by = [
+        impl.file("crates/botd-engine/tests/crash.rs", purpose = "An engine process is SIGKILLed with a turn queued, starting, running, waiting on the user, waiting on an answer the provider has not taken, and finishing; the next start settles it before returning (interrupted, or with the provider's outcome when finishing), closes every item and request, leaves no effect pending, starts the queued turn, and answers nothing the user did not. Worker reports and bot inboxes are not built yet and are not covered.")
+        impl.symbol("a_thread_whose_actor_stopped_recovers_as_at_boot", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A thread whose actor stopped on a failing store closes its session, and its next actor settles the turn interrupted and takes new turns.")
+        impl.symbol("a_thread_the_store_refuses_every_time_stops_and_the_rest_boot", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A thread whose recovery the store refuses every time is named in the boot result, answers ThreadStopped without a restart loop and writes nothing, while another thread takes commands.")
+        impl.symbol("a_store_failure_while_a_binding_waits_unread_restarts_the_thread", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "An actor that stops on a store failure while the provider's binding of the thread waits unread in its mailbox closes the session and steps aside; the thread answers again, its starting turn settles interrupted and no process is left.")
+    ]
+}
+
+impl.Bind(ref.invariant("requests_are_never_auto_answered")) {
+    verified_by = [
+        impl.symbol("an_approval_waits_until_a_client_answers_it", file = "crates/botd-engine/tests/approval.rs", purpose = "An open approval stays open and unanswered at the fake for five seconds, past the interrupt timeout, and reaches the fake only after a client AnswerRequest.")
+        impl.symbol("a_crash_while_waiting_on_the_user_recovers_without_answering", file = "crates/botd-engine/tests/crash.rs", purpose = "After a SIGKILL with an approval open, recovery ends the turn and marks the request expired; no request resolves as answered and the fake logs no answer.")
+        impl.symbol("a_crash_while_an_answer_is_pending_does_not_answer_again", file = "crates/botd-engine/tests/crash.rs", purpose = "After a SIGKILL while the user's answer is owed to the provider, the answer stays the request's resolution and the next engine does not hand it to a provider again: the turn it belonged to is over.")
+        impl.symbol("an_answer_the_provider_refuses_ends_the_turn", file = "crates/botd-engine/tests/session.rs", purpose = "An answer the provider refuses ends the turn failed rather than leave it waiting; nothing answers in its place.")
+        impl.symbol("a_turn_keeps_waiting_until_its_last_request_is_resolved", file = "crates/botd-domain/tests/lifecycle.rs", purpose = "A request the provider withdraws resolves as withdrawn.")
+        impl.symbol("interrupting_a_waiting_turn_finishes_it_and_expires_its_requests", file = "crates/botd-domain/tests/lifecycle.rs", purpose = "A turn that ends resolves its open requests as expired, not answered.")
+    ]
+}
+
+impl.Bind(ref.component("protocol")) {
+    owns = [impl.glob("crates/botd-protocol/**")]
+}
+
+impl.Bind(ref.component("server")) {
+    owns = [impl.glob("crates/botd-server/**")]
+}
+
+impl.Bind(ref.component("client")) {
+    owns = [impl.glob("crates/botd-client/**")]
+}
+
+impl.Bind(ref.component("memory")) {
+    owns = [impl.glob("crates/botd-memory/**")]
+}
+
+impl.Bind(ref.component("tui")) {
+    owns = [impl.glob("crates/botd-tui/**")]
+}
+
+impl.Bind(ref.component("tui").operation("update")) {
+    code = [impl.symbol("update", file = "crates/botd-tui/src/update.rs")]
+    verified_by = [
+        impl.symbol("a_session_starts_from_the_picker_and_streams_its_reply", file = "crates/botd-tui/tests/ui.rs", purpose = "Keys open a draft session from the picker and send its first message as one start effect.")
+        impl.symbol("a_permission_prompt_is_answered_in_place_by_key_or_tap", file = "crates/botd-tui/tests/ui.rs", purpose = "An open approval takes focus from an empty composer and is answered by a number key or a tap in the options bar.")
+        impl.symbol("vim_motions_scroll_the_conversation", file = "crates/botd-tui/tests/ui.rs", purpose = "Counts, gg and G move the conversation.")
+    ]
+}
+
+impl.Bind(ref.component("tui").operation("render")) {
+    code = [impl.symbol("render", file = "crates/botd-tui/src/view.rs")]
+    verified_by = [
+        impl.symbol("at_forty_columns_every_pane_opens_from_the_options_bar", file = "crates/botd-tui/tests/ui.rs", purpose = "At 40 columns the task pane and the picker each open with one tap in the options bar.")
+        impl.symbol("at_forty_columns_a_prompt_keeps_every_action_in_the_bar", file = "crates/botd-tui/tests/ui.rs", purpose = "At 40 columns an open request's answers and every action of the pane stay in the options bar.")
+    ]
+}
+
+impl.Bind(ref.invariant("no_literal_colors")) {
+    verified_by = [impl.symbol("nothing_is_drawn_in_a_color_of_its_own", file = "crates/botd-tui/tests/ui.rs", purpose = "Every cell of every screen drawn keeps the terminal's default foreground and background.")]
+}
+
+impl.Bind(ref.invariant("every_action_is_in_the_action_table")) {
+    verified_by = [impl.symbol("the_help_screen_lists_actions_from_the_table", file = "crates/botd-tui/tests/ui.rs", purpose = "The key help is built from the table. Key dispatch and the options bar read the same table; the config loader does not yet validate `keys.*` against it.")]
+}
+
+impl.Bind(ref.component("cli")) {
+    owns = [impl.glob("crates/botd/**")]
+}

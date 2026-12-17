@@ -1,0 +1,1089 @@
+//! Pins the stored form of every event variant and of every rejection.
+//!
+//! Stored events are kept forever, and a command receipt keeps its rejection,
+//! so a change to any payload must fail here. If the change is intended, bump
+//! `EVENT_SCHEMA_VERSION`, add an upcasting step to `Event::decode`, keep the
+//! old golden file as a fixture the new build must still decode, and
+//! regenerate this one with
+//! `BOTD_UPDATE_GOLDEN=1 cargo test -p botd-domain --test stored_format`.
+//!
+//! The samples must reach every variant of every enum a payload holds, and
+//! every optional field, which `the_samples_reach_all_stored_vocabulary`
+//! checks.
+
+mod support;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use botd_domain::{
+    ApprovalAction, Attachment, Capability, ClosedStatus, ContentHash, DecodeError,
+    EVENT_SCHEMA_VERSION, Event, Feature, FileChange, FileChangeKind, ItemOutcome, ItemResult,
+    NativeThreadRef, PermissionMode, ProjectEvent, ProviderContent, ProviderInstanceId, Question,
+    QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution,
+    StreamId, ThreadEvent, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
+};
+use serde_json::{Value, json};
+use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
+
+/// The name each payload's `type` field carries. No wildcard, so a new
+/// variant does not compile until it is named here.
+fn variant(event: &Event) -> &'static str {
+    match event {
+        Event::Project { event, .. } => match event {
+            ProjectEvent::ProjectCreated { .. } => "project_created",
+            ProjectEvent::ProjectRenamed { .. } => "project_renamed",
+            ProjectEvent::ProjectRemoved => "project_removed",
+        },
+        Event::Thread { event, .. } => match event {
+            ThreadEvent::ThreadCreated { .. } => "thread_created",
+            ThreadEvent::ThreadRenamed { .. } => "thread_renamed",
+            ThreadEvent::ThreadArchived => "thread_archived",
+            ThreadEvent::ThreadUnarchived => "thread_unarchived",
+            ThreadEvent::PermissionModeSet { .. } => "permission_mode_set",
+            ThreadEvent::ModelSet { .. } => "model_set",
+            ThreadEvent::NativeThreadBound { .. } => "native_thread_bound",
+            ThreadEvent::TurnQueued { .. } => "turn_queued",
+            ThreadEvent::TurnCancelled { .. } => "turn_cancelled",
+            ThreadEvent::TurnStarting { .. } => "turn_starting",
+            ThreadEvent::TurnRunning { .. } => "turn_running",
+            ThreadEvent::InterruptRequested { .. } => "interrupt_requested",
+            ThreadEvent::ItemRecorded { .. } => "item_recorded",
+            ThreadEvent::ItemClosed { .. } => "item_closed",
+            ThreadEvent::RequestOpened { .. } => "request_opened",
+            ThreadEvent::RequestResolved { .. } => "request_resolved",
+            ThreadEvent::UsageRecorded { .. } => "usage_recorded",
+            ThreadEvent::PromptDropped { .. } => "prompt_dropped",
+            ThreadEvent::TurnFinishing { .. } => "turn_finishing",
+            ThreadEvent::TurnSettled { .. } => "turn_settled",
+        },
+    }
+}
+
+/// Every enum variant and optional field the samples could reach, and those they did.
+#[derive(Default)]
+struct Vocab {
+    all: BTreeSet<&'static str>,
+    seen: BTreeSet<&'static str>,
+}
+
+/// Records which variant `$value` is. The arms are the only list of
+/// variants: the match has no wildcard, so a new variant does not compile
+/// until it is listed, and once listed it is part of `all` and needs a sample.
+macro_rules! tag {
+    ($vocab:expr, $value:expr, $ty:ident { $($variant:ident),* $(,)? }) => {{
+        $vocab.all.extend([$(concat!(stringify!($ty), "::", stringify!($variant))),*]);
+        let name = match $value {
+            $($ty::$variant { .. } => concat!(stringify!($ty), "::", stringify!($variant))),*
+        };
+        $vocab.seen.insert(name);
+    }};
+}
+
+impl Vocab {
+    /// Records an optional field or a flag, which some sample must set.
+    fn field(&mut self, name: &'static str, set: bool) {
+        self.all.insert(name);
+        if set {
+            self.seen.insert(name);
+        }
+    }
+
+    fn event(&mut self, event: &Event) {
+        tag!(self, event, Event { Project, Thread });
+        match event {
+            Event::Project { event, .. } => tag!(
+                self,
+                event,
+                ProjectEvent {
+                    ProjectCreated,
+                    ProjectRenamed,
+                    ProjectRemoved
+                }
+            ),
+            Event::Thread { event, .. } => self.thread_event(event),
+        }
+    }
+
+    fn thread_event(&mut self, event: &ThreadEvent) {
+        tag!(
+            self,
+            event,
+            ThreadEvent {
+                ThreadCreated,
+                ThreadRenamed,
+                ThreadArchived,
+                ThreadUnarchived,
+                PermissionModeSet,
+                ModelSet,
+                NativeThreadBound,
+                TurnQueued,
+                TurnCancelled,
+                TurnStarting,
+                TurnRunning,
+                InterruptRequested,
+                ItemRecorded,
+                ItemClosed,
+                RequestOpened,
+                RequestResolved,
+                UsageRecorded,
+                PromptDropped,
+                TurnFinishing,
+                TurnSettled,
+            }
+        );
+        match event {
+            ThreadEvent::ThreadCreated {
+                model,
+                permission_mode,
+                ..
+            }
+            | ThreadEvent::TurnStarting {
+                model,
+                permission_mode,
+                ..
+            } => {
+                self.field("ModelSelection.options", !model.options.is_empty());
+                self.permission_mode(*permission_mode);
+            }
+            ThreadEvent::PermissionModeSet { mode } => self.permission_mode(*mode),
+            ThreadEvent::ModelSet { model } => {
+                self.field("ModelSelection.options", !model.options.is_empty());
+            }
+            ThreadEvent::TurnQueued { message, .. } => {
+                self.field("UserMessage.attachments", !message.attachments.is_empty());
+            }
+            ThreadEvent::ItemRecorded {
+                content, outcome, ..
+            } => {
+                self.content(content);
+                self.field("ItemRecorded.outcome", outcome.is_some());
+                self.field("ItemRecorded in progress", outcome.is_none());
+                if let Some(outcome) = outcome {
+                    self.outcome(outcome);
+                }
+            }
+            ThreadEvent::ItemClosed { outcome, .. } => self.outcome(outcome),
+            ThreadEvent::RequestOpened { details, .. } => self.details(details),
+            ThreadEvent::RequestResolved { resolution, .. } => self.resolution(resolution),
+            ThreadEvent::TurnFinishing { outcome, .. } => tag!(
+                self,
+                outcome,
+                TurnOutcome {
+                    Completed,
+                    Interrupted,
+                    Failed
+                }
+            ),
+            ThreadEvent::TurnSettled { checkpoint, .. } => tag!(
+                self,
+                checkpoint,
+                TurnCheckpoint {
+                    Captured,
+                    Failed,
+                    NotCaptured
+                }
+            ),
+            ThreadEvent::ThreadRenamed { .. }
+            | ThreadEvent::ThreadArchived
+            | ThreadEvent::ThreadUnarchived
+            | ThreadEvent::TurnCancelled { .. }
+            | ThreadEvent::TurnRunning { .. }
+            | ThreadEvent::InterruptRequested { .. }
+            | ThreadEvent::UsageRecorded { .. }
+            | ThreadEvent::NativeThreadBound { .. }
+            | ThreadEvent::PromptDropped { .. } => {}
+        }
+    }
+
+    fn permission_mode(&mut self, mode: PermissionMode) {
+        tag!(
+            self,
+            mode,
+            PermissionMode {
+                ApprovalRequired,
+                AutoAcceptEdits,
+                Auto,
+                FullAccess
+            }
+        );
+    }
+
+    fn outcome(&mut self, outcome: &ItemOutcome) {
+        tag!(
+            self,
+            outcome.status,
+            ClosedStatus {
+                Completed,
+                Failed,
+                Interrupted
+            }
+        );
+        self.field("ItemOutcome.result", outcome.result.is_some());
+        self.field("ItemOutcome without a result", outcome.result.is_none());
+        if let Some(result) = &outcome.result {
+            self.result(result);
+        }
+    }
+
+    fn content(&mut self, content: &ProviderContent) {
+        tag!(
+            self,
+            content,
+            ProviderContent {
+                AssistantMessage,
+                Reasoning,
+                Command,
+                FileChange,
+                Tool,
+                Plan
+            }
+        );
+        if let ProviderContent::FileChange { files } = content {
+            for file in files {
+                tag!(
+                    self,
+                    file.change,
+                    FileChangeKind {
+                        Add,
+                        Modify,
+                        Delete
+                    }
+                );
+            }
+        }
+    }
+
+    fn result(&mut self, result: &ItemResult) {
+        tag!(self, result, ItemResult { Command, Tool });
+        match result {
+            ItemResult::Command { exit_code, .. } => {
+                self.field("ItemResult::Command.exit_code", exit_code.is_some());
+            }
+            ItemResult::Tool { is_error, .. } => {
+                self.field("ItemResult::Tool.is_error", *is_error);
+                self.field("ItemResult::Tool without is_error", !*is_error);
+            }
+        }
+    }
+
+    fn details(&mut self, details: &RequestDetails) {
+        tag!(self, details, RequestDetails { Approval, Question });
+        match details {
+            RequestDetails::Approval {
+                action, options, ..
+            } => {
+                tag!(
+                    self,
+                    action,
+                    ApprovalAction {
+                        Command,
+                        FileChange,
+                        FileRead,
+                        Tool,
+                        Other
+                    }
+                );
+                self.options(options);
+            }
+            RequestDetails::Question { questions } => {
+                for q in questions {
+                    self.field("Question.options", !q.options.is_empty());
+                    self.field("Question.multi_select", q.multi_select);
+                    self.field("Question.free_text", q.free_text);
+                    self.options(&q.options);
+                }
+            }
+        }
+    }
+
+    fn options(&mut self, options: &[RequestOption]) {
+        for o in options {
+            self.field("RequestOption.description", o.description.is_some());
+        }
+    }
+
+    fn resolution(&mut self, resolution: &RequestResolution) {
+        tag!(
+            self,
+            resolution,
+            RequestResolution {
+                Answered,
+                Withdrawn,
+                Expired
+            }
+        );
+        if let RequestResolution::Answered { answer } = resolution {
+            tag!(self, answer, RequestAnswer { Choose, Answers });
+            if let RequestAnswer::Answers { answers } = answer {
+                for a in answers.values() {
+                    self.field("QuestionAnswer.selected", !a.selected.is_empty());
+                    self.field("QuestionAnswer.text", a.text.is_some());
+                }
+            }
+        }
+    }
+
+    fn rejection(&mut self, rejection: &Rejection) {
+        tag!(
+            self,
+            rejection,
+            Rejection {
+                NotCreated,
+                AlreadyExists,
+                Removed,
+                TurnNotFound,
+                RequestNotFound,
+                WrongPhase,
+                AnotherTurnUnsettled,
+                NotNextInQueue,
+                RequestNotOpen,
+                AnswerDoesNotFit,
+                ItemNotFound,
+                ItemConflict,
+                ResultMissing,
+                ProgressNotStored,
+                EmptyMessage,
+                ProviderNotConfigured,
+                ProviderLacks,
+            }
+        );
+        if let Rejection::ProviderLacks { capability, .. } = rejection {
+            tag!(
+                self,
+                capability,
+                Capability {
+                    Feature,
+                    PermissionMode
+                }
+            );
+        }
+        if let Rejection::WrongPhase { phase, .. } = rejection {
+            tag!(
+                self,
+                phase,
+                TurnPhase {
+                    Queued,
+                    Starting,
+                    Running,
+                    WaitingOnUser,
+                    Finishing,
+                    Completed,
+                    Interrupted,
+                    Failed,
+                    Cancelled
+                }
+            );
+        }
+    }
+}
+
+fn project(event: ProjectEvent) -> Event {
+    Event::Project {
+        project: PROJECT,
+        event,
+    }
+}
+
+fn thread(event: ThreadEvent) -> Event {
+    Event::Thread {
+        thread: THREAD,
+        event,
+    }
+}
+
+fn item_recorded(content: ProviderContent, outcome: Option<ItemOutcome>) -> Event {
+    thread(ThreadEvent::ItemRecorded {
+        turn: turn(0),
+        item: item(1),
+        content,
+        outcome,
+    })
+}
+
+fn ended(status: ClosedStatus, result: Option<ItemResult>) -> ItemOutcome {
+    ItemOutcome { status, result }
+}
+
+fn option(id: &str, description: Option<&str>) -> RequestOption {
+    RequestOption {
+        id: id.to_owned(),
+        label: id.to_uppercase(),
+        description: description.map(str::to_owned),
+    }
+}
+
+fn approval_opened(
+    n: u8,
+    action: ApprovalAction,
+    summary: &str,
+    options: Vec<RequestOption>,
+) -> Event {
+    thread(ThreadEvent::RequestOpened {
+        turn: turn(0),
+        request: request(n),
+        details: RequestDetails::Approval {
+            action,
+            summary: summary.to_owned(),
+            options,
+        },
+    })
+}
+
+fn item_closed(status: ClosedStatus, result: Option<ItemResult>) -> Event {
+    thread(ThreadEvent::ItemClosed {
+        turn: turn(0),
+        item: item(1),
+        outcome: ItemOutcome { status, result },
+    })
+}
+
+/// The SHA-256 of `hello`.
+const HELLO_SHA256: &str =
+    "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+fn answered(n: u8, answer: RequestAnswer) -> Event {
+    thread(ThreadEvent::RequestResolved {
+        turn: turn(0),
+        request: request(n),
+        resolution: RequestResolution::Answered { answer },
+    })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "a data table with one sample per variant"
+)]
+fn samples() -> Vec<Event> {
+    let mut opus = model("opus");
+    opus.options = BTreeMap::from([("effort".to_owned(), "high".to_owned())]);
+    let claude = ProviderInstanceId("claude".to_owned());
+    let allow_deny = || vec![option("allow", None), option("deny", None)];
+    vec![
+        project(ProjectEvent::ProjectCreated {
+            title: "botd".to_owned(),
+            root: "/home/me/botd".to_owned(),
+        }),
+        project(ProjectEvent::ProjectRenamed {
+            title: "botd rust".to_owned(),
+        }),
+        project(ProjectEvent::ProjectRemoved),
+        thread(ThreadEvent::ThreadCreated {
+            project: PROJECT,
+            title: "fix the parser".to_owned(),
+            provider: claude.clone(),
+            model: opus.clone(),
+            permission_mode: PermissionMode::ApprovalRequired,
+        }),
+        thread(ThreadEvent::ThreadRenamed {
+            title: "parser".to_owned(),
+        }),
+        thread(ThreadEvent::ThreadArchived),
+        thread(ThreadEvent::ThreadUnarchived),
+        thread(ThreadEvent::PermissionModeSet {
+            mode: PermissionMode::AutoAcceptEdits,
+        }),
+        thread(ThreadEvent::PermissionModeSet {
+            mode: PermissionMode::Auto,
+        }),
+        thread(ThreadEvent::PermissionModeSet {
+            mode: PermissionMode::FullAccess,
+        }),
+        thread(ThreadEvent::ModelSet {
+            model: model("sonnet"),
+        }),
+        thread(ThreadEvent::TurnQueued {
+            turn: turn(0),
+            item: item(0),
+            message: UserMessage {
+                text: "make the tests pass".to_owned(),
+                attachments: vec![Attachment {
+                    hash: HELLO_SHA256.parse().unwrap(),
+                    name: "log.txt".to_owned(),
+                    media_type: "text/plain".to_owned(),
+                }],
+            },
+        }),
+        thread(ThreadEvent::TurnQueued {
+            turn: turn(1),
+            item: item(2),
+            message: message("and then commit"),
+        }),
+        thread(ThreadEvent::TurnCancelled { turn: turn(1) }),
+        thread(ThreadEvent::TurnStarting {
+            turn: turn(0),
+            provider: claude,
+            model: opus,
+            permission_mode: PermissionMode::ApprovalRequired,
+        }),
+        thread(ThreadEvent::TurnRunning { turn: turn(0) }),
+        thread(ThreadEvent::InterruptRequested { turn: turn(0) }),
+        item_recorded(
+            ProviderContent::AssistantMessage {
+                text: "Done.".to_owned(),
+            },
+            Some(ended(ClosedStatus::Completed, None)),
+        ),
+        item_recorded(
+            ProviderContent::Reasoning {
+                text: "Look at the lexer.".to_owned(),
+            },
+            Some(ended(ClosedStatus::Completed, None)),
+        ),
+        item_recorded(
+            ProviderContent::Command {
+                command: "cargo test".to_owned(),
+            },
+            None,
+        ),
+        item_recorded(
+            ProviderContent::Command {
+                command: "cargo fmt --check".to_owned(),
+            },
+            Some(ended(
+                ClosedStatus::Completed,
+                Some(ItemResult::Command {
+                    output: String::new(),
+                    exit_code: Some(0),
+                }),
+            )),
+        ),
+        item_recorded(
+            ProviderContent::Command {
+                command: "cargo build".to_owned(),
+            },
+            Some(ended(
+                ClosedStatus::Failed,
+                Some(ItemResult::Command {
+                    output: "error[E0425]: cannot find value `x`".to_owned(),
+                    exit_code: Some(101),
+                }),
+            )),
+        ),
+        item_recorded(
+            ProviderContent::Command {
+                command: "rm -rf target".to_owned(),
+            },
+            Some(ended(ClosedStatus::Failed, None)),
+        ),
+        item_recorded(
+            ProviderContent::FileChange {
+                files: vec![
+                    FileChange {
+                        path: "src/lexer.rs".to_owned(),
+                        change: FileChangeKind::Modify,
+                    },
+                    FileChange {
+                        path: "src/new.rs".to_owned(),
+                        change: FileChangeKind::Add,
+                    },
+                    FileChange {
+                        path: "src/old.rs".to_owned(),
+                        change: FileChangeKind::Delete,
+                    },
+                ],
+            },
+            None,
+        ),
+        item_recorded(
+            ProviderContent::Tool {
+                name: "mcp__search".to_owned(),
+                input: json!({"query": "lexer"}),
+            },
+            Some(ended(ClosedStatus::Interrupted, None)),
+        ),
+        item_recorded(
+            ProviderContent::Plan {
+                text: "1. read\n2. fix".to_owned(),
+            },
+            Some(ended(ClosedStatus::Completed, None)),
+        ),
+        item_closed(ClosedStatus::Interrupted, None),
+        item_closed(
+            ClosedStatus::Completed,
+            Some(ItemResult::Command {
+                output: "test result: ok".to_owned(),
+                exit_code: Some(0),
+            }),
+        ),
+        item_closed(
+            ClosedStatus::Failed,
+            Some(ItemResult::Command {
+                output: "Killed".to_owned(),
+                exit_code: None,
+            }),
+        ),
+        item_closed(ClosedStatus::Failed, None),
+        item_closed(
+            ClosedStatus::Completed,
+            Some(ItemResult::Tool {
+                output: json!(["src/lexer.rs"]),
+                is_error: false,
+            }),
+        ),
+        item_closed(
+            ClosedStatus::Failed,
+            Some(ItemResult::Tool {
+                output: json!("search index unavailable"),
+                is_error: true,
+            }),
+        ),
+        approval_opened(0, ApprovalAction::Command, "run cargo test", allow_deny()),
+        approval_opened(
+            2,
+            ApprovalAction::FileChange,
+            "edit src/lexer.rs",
+            vec![
+                option("allow", Some("Apply this edit")),
+                option("always", Some("Apply edits like this without asking")),
+            ],
+        ),
+        approval_opened(
+            3,
+            ApprovalAction::FileRead,
+            "read ../secrets.env",
+            allow_deny(),
+        ),
+        approval_opened(4, ApprovalAction::Tool, "call mcp__search", allow_deny()),
+        approval_opened(
+            5,
+            ApprovalAction::Other,
+            "fetch https://docs.rs",
+            allow_deny(),
+        ),
+        thread(ThreadEvent::RequestOpened {
+            turn: turn(0),
+            request: request(1),
+            details: RequestDetails::Question {
+                questions: vec![
+                    Question {
+                        id: "branch".to_owned(),
+                        prompt: "Which branch?".to_owned(),
+                        options: vec![option("main", Some("the default")), option("dev", None)],
+                        multi_select: false,
+                        free_text: true,
+                    },
+                    Question {
+                        id: "checks".to_owned(),
+                        prompt: "Which checks?".to_owned(),
+                        options: vec![option("fmt", None), option("clippy", None)],
+                        multi_select: true,
+                        free_text: false,
+                    },
+                    Question {
+                        id: "why".to_owned(),
+                        prompt: "Why?".to_owned(),
+                        options: vec![],
+                        multi_select: false,
+                        free_text: true,
+                    },
+                ],
+            },
+        }),
+        answered(0, choose("allow")),
+        answered(
+            1,
+            RequestAnswer::Answers {
+                answers: BTreeMap::from([
+                    (
+                        "branch".to_owned(),
+                        QuestionAnswer {
+                            selected: vec!["main".to_owned()],
+                            text: None,
+                        },
+                    ),
+                    (
+                        "checks".to_owned(),
+                        QuestionAnswer {
+                            selected: vec!["fmt".to_owned(), "clippy".to_owned()],
+                            text: None,
+                        },
+                    ),
+                    (
+                        "why".to_owned(),
+                        QuestionAnswer {
+                            selected: vec![],
+                            text: Some("release".to_owned()),
+                        },
+                    ),
+                ]),
+            },
+        ),
+        thread(ThreadEvent::RequestResolved {
+            turn: turn(0),
+            request: request(1),
+            resolution: RequestResolution::Withdrawn,
+        }),
+        thread(ThreadEvent::RequestResolved {
+            turn: turn(0),
+            request: request(1),
+            resolution: RequestResolution::Expired,
+        }),
+        thread(ThreadEvent::UsageRecorded {
+            turn: turn(0),
+            usage: Usage {
+                input_tokens: 1200,
+                cache_read_tokens: 900,
+                cache_write_tokens: 200,
+                output_tokens: 340,
+            },
+        }),
+        thread(ThreadEvent::TurnFinishing {
+            turn: turn(0),
+            outcome: TurnOutcome::Completed,
+        }),
+        thread(ThreadEvent::TurnFinishing {
+            turn: turn(0),
+            outcome: TurnOutcome::Interrupted,
+        }),
+        thread(ThreadEvent::TurnFinishing {
+            turn: turn(0),
+            outcome: TurnOutcome::Failed {
+                message: "rate limited".to_owned(),
+            },
+        }),
+        thread(ThreadEvent::TurnSettled {
+            turn: turn(0),
+            checkpoint: TurnCheckpoint::Captured {
+                commit: "9fceb02d0ae598e95dc970b74767f19372d61af8".to_owned(),
+            },
+        }),
+        thread(ThreadEvent::TurnSettled {
+            turn: turn(0),
+            checkpoint: TurnCheckpoint::Failed {
+                reason: "timeout".to_owned(),
+            },
+        }),
+        thread(ThreadEvent::TurnSettled {
+            turn: turn(0),
+            checkpoint: TurnCheckpoint::NotCaptured,
+        }),
+        thread(ThreadEvent::NativeThreadBound {
+            provider: ProviderInstanceId("claude-work".to_owned()),
+            native: NativeThreadRef("9b2c4d1e-session".to_owned()),
+        }),
+        thread(ThreadEvent::PromptDropped { turn: turn(0) }),
+    ]
+}
+
+fn rejection_samples() -> Vec<Rejection> {
+    let phases = [
+        TurnPhase::Queued,
+        TurnPhase::Starting,
+        TurnPhase::Running,
+        TurnPhase::WaitingOnUser,
+        TurnPhase::Finishing,
+        TurnPhase::Completed,
+        TurnPhase::Interrupted,
+        TurnPhase::Failed,
+        TurnPhase::Cancelled,
+    ];
+    let mut samples = vec![
+        Rejection::NotCreated,
+        Rejection::AlreadyExists,
+        Rejection::Removed,
+        Rejection::TurnNotFound { turn: turn(0) },
+        Rejection::RequestNotFound {
+            request: request(0),
+        },
+        Rejection::AnotherTurnUnsettled { turn: turn(0) },
+        Rejection::NotNextInQueue { turn: turn(1) },
+        Rejection::RequestNotOpen {
+            request: request(0),
+        },
+        Rejection::AnswerDoesNotFit {
+            request: request(0),
+        },
+        Rejection::ItemNotFound { item: item(1) },
+        Rejection::ItemConflict { item: item(1) },
+        Rejection::ResultMissing { item: item(1) },
+        Rejection::ProgressNotStored { item: item(1) },
+        Rejection::EmptyMessage,
+        Rejection::ProviderNotConfigured {
+            provider: ProviderInstanceId("claude-personal".to_owned()),
+        },
+        Rejection::ProviderLacks {
+            provider: ProviderInstanceId("codex".to_owned()),
+            capability: Capability::Feature {
+                feature: Feature::Interrupt,
+            },
+        },
+        Rejection::ProviderLacks {
+            provider: ProviderInstanceId("codex".to_owned()),
+            capability: Capability::PermissionMode {
+                mode: PermissionMode::AutoAcceptEdits,
+            },
+        },
+    ];
+    samples.extend(phases.into_iter().map(|phase| Rejection::WrongPhase {
+        turn: turn(0),
+        phase,
+    }));
+    samples
+}
+
+fn golden_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/{name}"))
+}
+
+/// Compares `actual` with a golden file, or rewrites it when asked to.
+fn assert_golden(name: &str, actual: &Value) {
+    let actual = serde_json::to_string_pretty(actual).unwrap() + "\n";
+    if std::env::var_os("BOTD_UPDATE_GOLDEN").is_some() {
+        std::fs::write(golden_path(name), &actual).unwrap();
+    }
+    let expected = std::fs::read_to_string(golden_path(name)).unwrap();
+    assert!(
+        actual == expected,
+        "the stored form in {name} changed; see this file's header"
+    );
+}
+
+fn read_golden(name: &str) -> Vec<Value> {
+    let golden: Value =
+        serde_json::from_str(&std::fs::read_to_string(golden_path(name)).unwrap()).unwrap();
+    golden.as_array().unwrap().clone()
+}
+
+/// What the store keeps for each sample: stream, schema version and payload.
+fn stored(events: &[Event]) -> Value {
+    Value::Array(
+        events
+            .iter()
+            .map(|e| {
+                json!({
+                    "stream": e.stream().to_string(),
+                    "schema_version": EVENT_SCHEMA_VERSION,
+                    "payload": e.encode().unwrap(),
+                })
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn the_samples_reach_all_stored_vocabulary() {
+    let mut vocab = Vocab::default();
+    for event in samples() {
+        vocab.event(&event);
+    }
+    for rejection in rejection_samples() {
+        vocab.rejection(&rejection);
+    }
+    let missing: Vec<_> = vocab.all.difference(&vocab.seen).collect();
+    assert!(missing.is_empty(), "no sample reaches {missing:?}");
+}
+
+#[test]
+fn every_payload_names_its_type() {
+    for event in samples() {
+        assert_eq!(event.encode().unwrap()["type"], variant(&event));
+    }
+}
+
+#[test]
+fn the_stored_form_matches_the_golden_file() {
+    assert_golden("events-v1.json", &stored(&samples()));
+}
+
+#[test]
+fn the_golden_file_decodes_to_the_samples() {
+    let decoded: Vec<Event> = read_golden("events-v1.json")
+        .iter()
+        .map(|row| {
+            Event::decode(
+                row["stream"].as_str().unwrap().parse().unwrap(),
+                u32::try_from(row["schema_version"].as_u64().unwrap()).unwrap(),
+                row["payload"].clone(),
+            )
+            .unwrap()
+        })
+        .collect();
+    assert_eq!(decoded, samples());
+}
+
+#[test]
+fn the_stored_form_of_rejections_matches_its_golden_file() {
+    let rejections = rejection_samples();
+    assert_golden(
+        "rejections-v1.json",
+        &serde_json::to_value(&rejections).unwrap(),
+    );
+    let decoded: Vec<Rejection> = read_golden("rejections-v1.json")
+        .into_iter()
+        .map(|row| serde_json::from_value(row).unwrap())
+        .collect();
+    assert_eq!(decoded, rejections);
+}
+
+#[test]
+fn usage_without_cache_counts_reads_them_as_zero() {
+    let usage: Usage =
+        serde_json::from_value(json!({"input_tokens": 5, "output_tokens": 2})).unwrap();
+    assert_eq!(
+        usage,
+        Usage {
+            input_tokens: 5,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            output_tokens: 2,
+        }
+    );
+}
+
+#[test]
+fn a_close_cannot_say_the_item_is_still_open() {
+    let payload = json!({
+        "type": "item_closed",
+        "turn": turn(0),
+        "item": item(1),
+        "status": "in_progress",
+    });
+    assert!(matches!(
+        Event::decode(StreamId::Thread(THREAD), EVENT_SCHEMA_VERSION, payload),
+        Err(DecodeError::Malformed(_))
+    ));
+}
+
+#[test]
+fn a_record_cannot_say_the_item_is_in_progress_and_ended() {
+    let payload = json!({
+        "type": "item_recorded",
+        "turn": turn(0),
+        "item": item(1),
+        "content": {"kind": "command", "command": "ls"},
+        "outcome": {"status": "in_progress"},
+    });
+    assert!(matches!(
+        Event::decode(StreamId::Thread(THREAD), EVENT_SCHEMA_VERSION, payload),
+        Err(DecodeError::Malformed(_))
+    ));
+}
+
+/// A tool result says whether it is an error, and the flag survives a round
+/// trip. A result that does not say is refused rather than read as a success.
+#[test]
+fn a_tool_result_keeps_whether_it_is_an_error() {
+    let failed = json!({"kind": "tool", "output": "boom", "is_error": true});
+    let result: ItemResult = serde_json::from_value(failed.clone()).unwrap();
+    assert_eq!(
+        result,
+        ItemResult::Tool {
+            output: json!("boom"),
+            is_error: true
+        }
+    );
+    assert_eq!(serde_json::to_value(&result).unwrap(), failed);
+    let unsaid = json!({"kind": "tool", "output": "boom"});
+    assert!(serde_json::from_value::<ItemResult>(unsaid).is_err());
+}
+
+#[test]
+fn a_content_hash_is_sha256_and_64_lowercase_hex_digits() {
+    let hash: ContentHash = HELLO_SHA256.parse().unwrap();
+    assert_eq!(hash.to_string(), HELLO_SHA256);
+    assert_eq!(hash.hex(), &HELLO_SHA256["sha256:".len()..]);
+    assert_eq!(ContentHash::from_sha256(*hash.sha256()), hash);
+    assert_eq!(serde_json::to_value(hash).unwrap(), json!(HELLO_SHA256));
+    let hex = &HELLO_SHA256["sha256:".len()..];
+    for bad in [
+        hex.to_owned(),
+        "sha256:ab12".to_owned(),
+        format!("sha256:{}", hex.to_uppercase()),
+        format!("sha512:{hex}"),
+        format!("sha256:{hex}0"),
+        format!("sha256:{}g", &hex[1..]),
+        format!("SHA256:{hex}"),
+        "sha256:../../botd.db".to_owned(),
+        String::new(),
+    ] {
+        assert!(bad.parse::<ContentHash>().is_err(), "{bad}");
+        let payload = json!({
+            "type": "turn_queued",
+            "turn": turn(0),
+            "item": item(0),
+            "message": {
+                "text": "see attached",
+                "attachments": [{"hash": bad, "name": "a", "media_type": "text/plain"}],
+            },
+        });
+        assert!(
+            matches!(
+                Event::decode(StreamId::Thread(THREAD), EVENT_SCHEMA_VERSION, payload),
+                Err(DecodeError::Malformed(_))
+            ),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn a_payload_from_a_newer_schema_is_refused() {
+    let payload = thread(ThreadEvent::ThreadArchived).encode().unwrap();
+    let stream = StreamId::Thread(THREAD);
+    assert!(matches!(
+        Event::decode(stream, EVENT_SCHEMA_VERSION + 1, payload.clone()),
+        Err(DecodeError::UnknownVersion(_))
+    ));
+    assert!(matches!(
+        Event::decode(stream, 0, payload),
+        Err(DecodeError::UnknownVersion(0))
+    ));
+}
+
+#[test]
+fn a_payload_on_the_wrong_stream_kind_is_refused() {
+    let payload = thread(ThreadEvent::ThreadArchived).encode().unwrap();
+    assert!(matches!(
+        Event::decode(StreamId::Project(PROJECT), EVENT_SCHEMA_VERSION, payload),
+        Err(DecodeError::Malformed(_))
+    ));
+}
+
+#[test]
+fn stream_ids_round_trip_through_their_string_form() {
+    for stream in [StreamId::Project(PROJECT), StreamId::Thread(THREAD)] {
+        let text = stream.to_string();
+        assert_eq!(text.parse::<StreamId>().unwrap(), stream);
+        let json = serde_json::to_string(&stream).unwrap();
+        assert_eq!(serde_json::from_str::<StreamId>(&json).unwrap(), stream);
+    }
+    assert_eq!(
+        StreamId::Thread(THREAD).to_string(),
+        "thread:00000000-0000-0000-0000-000000000007"
+    );
+    assert!(
+        "bot:00000000-0000-0000-0000-000000000007"
+            .parse::<StreamId>()
+            .is_err()
+    );
+    assert!("thread:nope".parse::<StreamId>().is_err());
+}
+
+/// The wire protocol carries a log id and a turn's settings as they serialize here.
+#[test]
+fn log_ids_and_turn_settings_have_a_plain_json_form() {
+    let id = botd_domain::LogId::from_u128(0x7);
+    let json = serde_json::to_value(id).unwrap();
+    assert_eq!(json, json!("00000000-0000-0000-0000-000000000007"));
+    assert_eq!(
+        serde_json::from_value::<botd_domain::LogId>(json).unwrap(),
+        id
+    );
+    assert_eq!(id.to_string().parse::<botd_domain::LogId>().unwrap(), id);
+
+    let settings = botd_domain::TurnSettings {
+        provider: ProviderInstanceId("claude".to_owned()),
+        model: model("opus"),
+        permission_mode: PermissionMode::Auto,
+    };
+    let json = serde_json::to_value(&settings).unwrap();
+    assert_eq!(
+        json,
+        json!({"provider": "claude", "model": {"model": "opus"}, "permission_mode": "auto"})
+    );
+    assert_eq!(
+        serde_json::from_value::<botd_domain::TurnSettings>(json).unwrap(),
+        settings
+    );
+}

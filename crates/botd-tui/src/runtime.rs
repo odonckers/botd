@@ -1,0 +1,319 @@
+//! The runtime: the terminal, the event loop and the effects.
+
+use std::io::{self, Stdout};
+use std::path::{Path, PathBuf};
+
+use botd_client::domain::{
+    ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
+};
+use botd_client::protocol::{CommandOutcome, ProjectSummary};
+use botd_client::{Client, CommandError, Subscription, ThreadMirror, command_id};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
+use tokio::sync::mpsc;
+
+use crate::model::{Command, Data, Effect, Event, Model};
+
+/// Runs the TUI on `client` until the user quits. `home` is the project
+/// folder offered first for a new session.
+pub async fn run(client: Client, home: String) -> io::Result<()> {
+    let mut terminal = Screen::enter()?;
+    let (events, mut inbox) = mpsc::unbounded_channel();
+    read_input(events.clone());
+    let mut shell = client.subscribe_shell();
+    let mut status = client.status();
+    let mut connection = status.borrow().clone();
+    let mut followed: Option<(ThreadId, Subscription<ThreadMirror>)> = None;
+    let size = terminal.0.size()?;
+    let mut model = Model::new(home, (size.width, size.height));
+    let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
+    let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
+
+    loop {
+        // Only the thread on screen is subscribed.
+        if followed.as_ref().map(|(id, _)| *id) != model.thread() {
+            followed = model.thread().map(|id| (id, client.subscribe_thread(id)));
+        }
+        {
+            let shell_view = shell.view();
+            let thread_view = followed.as_ref().map(|(_, s)| s.view());
+            let data = Data {
+                shell: &shell_view,
+                thread: thread_view.as_deref(),
+                status: &connection,
+            };
+            terminal
+                .0
+                .draw(|frame| crate::view::render(frame, &model, &data))?;
+        }
+        let event = tokio::select! {
+            event = inbox.recv() => event,
+            changed = shell.changed() => changed.ok().map(|()| Event::Changed),
+            changed = async {
+                match &mut followed {
+                    Some((_, subscription)) => subscription.changed().await,
+                    None => std::future::pending().await,
+                }
+            } => changed.ok().map(|()| Event::Changed),
+            changed = status.changed() => changed.ok().map(|()| Event::Changed),
+            _ = hangup.recv() => None,
+            _ = terminate.recv() => None,
+        };
+        let Some(event) = event else { break };
+        connection = status.borrow().clone();
+        let (effects, projects) = {
+            let shell_view = shell.view();
+            let thread_view = followed.as_ref().map(|(_, s)| s.view());
+            let data = Data {
+                shell: &shell_view,
+                thread: thread_view.as_deref(),
+                status: &connection,
+            };
+            let effects = crate::update(&mut model, event, &data);
+            let projects = data.shell().map(|s| s.projects.clone()).unwrap_or_default();
+            (effects, projects)
+        };
+        for effect in effects {
+            perform(&client, effect, &events, &projects);
+        }
+        if model.quit {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn signal(kind: tokio::signal::unix::SignalKind) -> io::Result<tokio::signal::unix::Signal> {
+    tokio::signal::unix::signal(kind)
+}
+
+/// Reads terminal input on its own thread, which blocks, and forwards it.
+fn read_input(events: mpsc::UnboundedSender<Event>) {
+    std::thread::spawn(move || {
+        loop {
+            let event = match event::read() {
+                Ok(event::Event::Key(key)) => Event::Key(key),
+                Ok(event::Event::Mouse(mouse)) => Event::Mouse(mouse),
+                Ok(event::Event::Paste(text)) => Event::Paste(text),
+                Ok(event::Event::Resize(width, height)) => Event::Resize(width, height),
+                Ok(_) => continue,
+                Err(_) => return,
+            };
+            if events.send(event).is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// The terminal in full-screen raw mode, restored when dropped and on a
+/// panic.
+struct Screen(Terminal<CrosstermBackend<Stdout>>);
+
+impl Screen {
+    fn enter() -> io::Result<Self> {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            restore();
+            previous(info);
+        }));
+        enable_raw_mode()?;
+        execute!(io::stdout(), EnterAlternateScreen)?;
+        // Optional: without them keys still reach every action.
+        let _ = execute!(io::stdout(), EnableMouseCapture);
+        let _ = execute!(io::stdout(), EnableBracketedPaste);
+        match Terminal::new(CrosstermBackend::new(io::stdout())) {
+            Ok(terminal) => Ok(Self(terminal)),
+            Err(e) => {
+                restore();
+                Err(e)
+            }
+        }
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        restore();
+        let _ = self.0.show_cursor();
+    }
+}
+
+fn restore() {
+    let _ = execute!(
+        io::stdout(),
+        DisableBracketedPaste,
+        DisableMouseCapture,
+        LeaveAlternateScreen,
+        ratatui::crossterm::cursor::Show
+    );
+    let _ = disable_raw_mode();
+}
+
+fn new_id() -> uuid::Uuid {
+    uuid::Uuid::now_v7()
+}
+
+/// Performs one effect in the background, reporting back as an event.
+fn perform(
+    client: &Client,
+    effect: Effect,
+    events: &mpsc::UnboundedSender<Event>,
+    projects: &[ProjectSummary],
+) {
+    let client = client.clone();
+    let events = events.clone();
+    match effect {
+        Effect::Send { thread, command } => {
+            tokio::spawn(async move {
+                let unsent = match &command {
+                    Command::Message(text) => Some(text.clone()),
+                    _ => None,
+                };
+                let (what, command) = match command {
+                    Command::Message(text) => (
+                        "sending the message",
+                        ThreadCommand::SendMessage {
+                            turn: TurnId::from_uuid(new_id()),
+                            item: ItemId::from_uuid(new_id()),
+                            message: UserMessage {
+                                text,
+                                attachments: Vec::new(),
+                            },
+                        },
+                    ),
+                    Command::Answer { request, answer } => (
+                        "answering",
+                        ThreadCommand::AnswerRequest { request, answer },
+                    ),
+                    Command::Interrupt(turn) => ("interrupting", ThreadCommand::Interrupt { turn }),
+                };
+                let outcome = client.thread_command(thread, command_id(), command).await;
+                if let Err(reason) = accepted(what, outcome) {
+                    let event = match unsent {
+                        Some(text) => Event::Unsent {
+                            thread,
+                            text,
+                            reason,
+                        },
+                        None => Event::Failed(reason),
+                    };
+                    let _ = events.send(event);
+                }
+            });
+        }
+        Effect::Start {
+            root,
+            title,
+            prompt,
+        } => {
+            let projects = projects.to_vec();
+            tokio::spawn(async move {
+                let event = match start(&client, &root, title, prompt, &projects).await {
+                    Ok(thread) => Event::Started { root, thread },
+                    Err(e) => Event::Failed(e),
+                };
+                let _ = events.send(event);
+            });
+        }
+    }
+}
+
+fn accepted(what: &str, outcome: Result<CommandOutcome, CommandError>) -> Result<(), String> {
+    match outcome {
+        Ok(CommandOutcome::Accepted { .. }) => Ok(()),
+        Ok(CommandOutcome::Rejected { rejection }) => {
+            Err(format!("{what} was refused: {rejection}"))
+        }
+        Err(e) => Err(format!("{what} failed: {e}")),
+    }
+}
+
+/// Registers the project if the server lacks it, creates the session and
+/// sends its first message, as `bot new` does.
+async fn start(
+    client: &Client,
+    root: &str,
+    title: String,
+    prompt: String,
+    projects: &[ProjectSummary],
+) -> Result<ThreadId, String> {
+    // Asked each time: the defaults are live configuration.
+    let server = client
+        .describe_server()
+        .await
+        .map_err(|e| format!("asking the server for its defaults failed: {e}"))?;
+    let provider = server
+        .defaults
+        .provider
+        .ok_or("the server has no provider to run a session on")?;
+    let root = resolve(root)?;
+    let root_text = root.to_string_lossy().into_owned();
+    let project = if let Some(known) = projects.iter().find(|p| Path::new(&p.root) == root) {
+        known.id
+    } else {
+        let id = ProjectId::from_uuid(new_id());
+        let create = ProjectCommand::Create {
+            title: root
+                .file_name()
+                .map_or_else(|| root_text.clone(), |n| n.to_string_lossy().into_owned()),
+            root: root_text,
+        };
+        accepted(
+            "registering the project",
+            client.project_command(id, command_id(), create).await,
+        )?;
+        id
+    };
+    let thread = ThreadId::from_uuid(new_id());
+    let create = ThreadCommand::Create {
+        project,
+        title,
+        provider,
+        model: server.defaults.model,
+        permission_mode: server.defaults.permission_mode,
+    };
+    accepted(
+        "starting the session",
+        client.thread_command(thread, command_id(), create).await,
+    )?;
+    let send = ThreadCommand::SendMessage {
+        turn: TurnId::from_uuid(new_id()),
+        item: ItemId::from_uuid(new_id()),
+        message: UserMessage {
+            text: prompt,
+            attachments: Vec::new(),
+        },
+    };
+    accepted(
+        "sending the first message",
+        client.thread_command(thread, command_id(), send).await,
+    )?;
+    Ok(thread)
+}
+
+/// The folder a typed path names, with `~` for the home folder.
+fn resolve(root: &str) -> Result<PathBuf, String> {
+    let path = match root.strip_prefix('~') {
+        Some(rest) => {
+            let home = std::env::var_os("HOME").ok_or("HOME is not set, so ~ means nothing")?;
+            PathBuf::from(home).join(rest.trim_start_matches('/'))
+        }
+        None => PathBuf::from(root),
+    };
+    let path = path
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if path.is_dir() {
+        Ok(path)
+    } else {
+        Err(format!("{} is not a folder", path.display()))
+    }
+}

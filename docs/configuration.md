@@ -1,0 +1,555 @@
+---
+title: Configuration
+description: Where botd keeps its files, how settings are layered, and every key in its config files.
+---
+
+Where botd keeps its files, how settings are layered, and every key in `config.toml`, bot and profile files, and `.botd.toml`.
+
+> **Draft specification.** This page describes software that is still being built. Names, defaults and behavior can change. The reference tables are generated from the schema in `crates/botd-config`, and a test fails when they differ from it.
+
+All settings live in TOML files under the XDG config directory. No setting is stored in the database. The settings screen and `bot config set` edit the same files and keep your comments.
+
+## Directory layout
+
+botd uses the XDG base directories on Linux and macOS alike. When a variable is unset, the default in brackets applies.
+
+<!-- generated from the schema: layout -->
+
+| Path                                              | Contents                                                                              | Safe to delete?                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `$XDG_CONFIG_HOME/botd/config.toml` (`~/.config`) | Settings. See [config.toml](#configtoml).                                             | Yes. Every key has a default.               |
+| `$XDG_CONFIG_HOME/botd/.config.toml.lock`         | The lock `bot config set` and `unset` hold while they edit `config.toml`.             | Yes, when no edit is running.               |
+| `$XDG_CONFIG_HOME/botd/bots/*.toml`               | One file per bot. See [Bot files](#bot-files).                                        | Yes. The bot stops existing.                |
+| `$XDG_CONFIG_HOME/botd/profiles/*.toml`           | One file per profile. See [Profile files](#profile-files).                            | Yes. The profile stops existing.            |
+| `$XDG_CONFIG_HOME/botd/workflows/*.toml`          | One file per workflow.                                                                | Yes. The workflow stops existing.           |
+| `$XDG_DATA_HOME/botd/botd.db` (`~/.local/share`)  | Every thread, turn, task and decision, as an event log.                               | No. This is your history.                   |
+| `$XDG_DATA_HOME/botd/server.lock`                 | The lock that keeps a second server from opening the database.                        | Not while the server runs.                  |
+| `$XDG_DATA_HOME/botd/attachments/`                | Files and images you attached, stored by content hash.                                | No. Threads refer to them.                  |
+| `$XDG_DATA_HOME/botd/worktrees/`                  | Git worktrees botd created for threads.                                               | No. Remove worktrees from botd instead.     |
+| `$XDG_DATA_HOME/botd/bots/<name>/`                | Each bot's home directory, where it keeps its own notes.                              | Only if you want the bot to lose its notes. |
+| `$XDG_DATA_HOME/botd/server/`                     | The server's TLS certificate and private key.                                         | Every paired device must pair again.        |
+| `$XDG_DATA_HOME/botd/client/credentials.toml`     | Device tokens and pinned certificates for the hosts this client paired with.          | You must pair with those hosts again.       |
+| `$XDG_STATE_HOME/botd/log/` (`~/.local/state`)    | Logs.                                                                                 | Yes.                                        |
+| `$XDG_STATE_HOME/botd/processes.toml`             | The provider processes the server started, so a later start can stop any left behind. | Not while the server runs.                  |
+| `$XDG_STATE_HOME/botd/tui.toml`                   | The last open thread and panel sizes.                                                 | Yes. The TUI opens at the home view.        |
+| `$XDG_CACHE_HOME/botd/` (`~/.cache`)              | Provider probe results and model catalogs.                                            | Yes. They are rebuilt.                      |
+| `$XDG_RUNTIME_DIR/botd/server.sock`               | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.       | Not while the server runs.                  |
+| `$XDG_RUNTIME_DIR/botd/server.json`               | The running server's process id, socket path and TCP address.                         | Not while the server runs.                  |
+
+<!-- end of generated table -->
+
+Secrets (the private key, token hashes, saved device tokens) are written readable only by you. botd writes nowhere else, except inside a project's git repository (worktrees and refs under `refs/botd/`) and wherever a provider CLI writes on its own. One exception: when you make `config.toml` a symbolic link, `bot config set` and `unset` write through to the file it points to. They create no directory outside the botd directories.
+
+## Layering and reload
+
+Each process reads these layers in order. A later layer overrides an earlier one key by key.
+
+1. Built-in defaults.
+2. `config.toml`.
+3. The project's `.botd.toml`, for project-scoped keys only.
+4. `BOTD_*` environment variables. See [Environment variables](#environment-variables).
+5. Command-line flags, including `-c table.key=value`, which you can repeat.
+
+**Each machine's file configures that machine.** A server reads its own `config.toml`. A client reads `[hosts]`, `[tui]`, `[keys]` and `[notifications]` from its own file. When the client and the server run on the same machine, one file holds both. A client changes a remote server's settings only by asking that server to edit its own file.
+
+**Unknown keys are errors.** A key the schema does not define, or a value of the wrong type, is reported with its file, line and the nearest valid key. A server does not start with an invalid file. A running server that sees an invalid edit keeps its last valid configuration and shows the error in connected clients. A project file that sets a key that is not project-scoped, or whose overrides break a rule between keys, is ignored as a whole, and the client shows why. So is a project file that is a symbolic link, is not a regular file, is larger than 1 MiB or is not UTF-8. botd reads no configuration file larger than 1 MiB, and `config.toml` must also be a regular file or a link to one.
+
+**Reload.** The server and the TUI watch their files. A key marked **live** applies at once. A key marked **boot** applies at the next start. **Not yet available:** `bot config get` shows a changed boot key as pending until the restart. Provider keys that are live apply to the next session that starts. Sessions already running keep the old value. **Not yet available:** the server does not watch `config.toml` yet, so a change to a server key, a provider key included, applies at the next start.
+
+### The `bot config` command
+
+| Command                           | What it does                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `bot config path [kind]`       | Prints a directory: `config`, `data`, `state`, `cache` or `runtime`. With no kind, prints all five.     |
+| `bot config get <key>`         | Prints the effective value and the layer it came from.                                                  |
+| `bot config set <key> <value>` | Validates the value, then writes it to the file in place. An invalid value changes nothing.             |
+| `bot config unset <key>`       | Removes the key from the file, so the default applies.                                                  |
+| `bot config check [file]`      | Validates `config.toml`, or the given bot, profile or `.botd.toml` file, and prints every error.        |
+| `bot config schema`            | Prints the schema as JSON Schema, for editor completion. `--format markdown` prints this page's tables. |
+
+Keys are written as `table.key`, for example `threads.permission_mode` or `providers.work.binary`. A table value such as `providers.work.env_files` is set whole, as a TOML inline table: `bot config set providers.work.env_files '{ ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic-work" }'`. Do not put a secret in the arguments of `bot config set` or a `-c` flag: other processes on the machine can read them, and your shell may keep them in its history. Write the secret to a file only you can read and name the file in `env_files`, or edit `config.toml` in your editor. When `bot config set` writes a secret value, it makes `config.toml` readable only by you and says so. `get`, `set` and `unset` act on this machine's file. **Not yet available:** for server tables they act on the file of the host you name with `--host`, or the default host.
+
+`set` and `unset` hold a lock on `.config.toml.lock` beside `config.toml` while they edit, so two edits at once both land. When another edit holds the lock, they print `waiting for another bot config edit to finish` and wait. When `config.toml` is a symlink, they write to the file it points to, and create that file if it does not exist yet and its directory does. They create no directory outside the botd directories. They refuse to change a file you cannot write, unless the edit changes nothing. A new `config.toml` is readable only by you.
+
+`bot config` exits with status 2 for a usage error, such as an unknown key or an invalid value in an argument or a `-c` flag, and with status 3 when a configuration file or `BOTD_*` variable is invalid. `bot config check` on a workflow file exits with status 2, because workflow files have no schema yet.
+
+## config.toml
+
+Every table is optional. An empty file is valid.
+
+### `[server]`
+
+Read by the server.
+
+<!-- generated from the schema: config.server -->
+
+| Key                       | Type             | Default      | Applies | Project-scoped | Meaning                                                                                                                                               |
+| ------------------------- | ---------------- | ------------ | ------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listen`                  | array of strings | `[]`         | boot    | no             | TCP addresses to listen on with TLS, in addition to the local socket, such as `"0.0.0.0:7443"`. Empty means no TCP listener.                          |
+| `name`                    | string           | `""`         | live    | no             | The name clients show for this server. Empty means the machine's host name.                                                                           |
+| `default_device_role`     | string           | `"operator"` | live    | no             | The role a newly paired device gets: `operator` (can do everything) or `observer` (can read, cannot change anything). `bot pair --role` overrides it. |
+| `keep_awake`              | boolean          | `true`       | live    | no             | Keep the machine from sleeping while any turn is running.                                                                                             |
+| `provider_probe_interval` | duration         | `"5m"`       | live    | no             | How often the server checks each provider's install and sign-in state. From `10s` to `1d`.                                                            |
+| `log_level`               | string           | `"info"`     | live    | no             | `error`, `warn`, `info`, `debug` or `trace`.                                                                                                          |
+| `log_retention`           | duration         | `"14d"`      | live    | no             | Log files older than this are deleted. From `1h` to `3650d`.                                                                                          |
+
+<!-- end of generated table -->
+
+```toml
+[server]
+listen = ["100.64.0.12:7443"]   # a tailnet address
+name = "home-mac"
+default_device_role = "observer"
+```
+
+### `[store]`
+
+Read by the server.
+
+<!-- generated from the schema: config.store -->
+
+| Key          | Type   | Default  | Applies | Project-scoped | Meaning                                                                                                                                                                                                                       |
+| ------------ | ------ | -------- | ------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `durability` | string | `"full"` | boot    | no             | `full` flushes each commit to disk before it is acknowledged, so an accepted task survives a power cut. `normal` leaves it to SQLite's write-ahead log, which is faster and can lose the last moments of work on a power cut. |
+
+<!-- end of generated table -->
+
+```toml
+[store]
+durability = "normal"
+```
+
+### `[threads]`
+
+Read by the server. Applies to new threads, including worker threads, unless a profile or bot file sets its own value.
+
+<!-- generated from the schema: config.threads -->
+
+| Key                     | Type   | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                  |
+| ----------------------- | ------ | ------------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `default_model`         | string | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                      |
+| `default_model_options` | table  | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.        |
+| `permission_mode`       | string | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                 |
+| `run_in`                | string | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                   |
+| `follow_up`             | string | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued. |
+| `idle_compaction`       | string | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                      |
+
+<!-- end of generated table -->
+
+Permission modes, from most to least careful:
+
+| Mode                | The agent asks before                        |
+| ------------------- | -------------------------------------------- |
+| `approval_required` | Editing files and running commands.          |
+| `auto_accept_edits` | Running commands. File edits go ahead.       |
+| `auto`              | Only what the provider's own reviewer flags. |
+| `full_access`       | Nothing.                                     |
+
+Every turn's file changes are checkpointed, so you can revert edits in any mode.
+
+```toml
+[threads]
+default_model = "claude/opus"
+default_model_options = { effort = "high" }
+permission_mode = "auto"
+run_in = "worktree"
+```
+
+### `[worktrees]`
+
+Read by the server. Worktrees are created under `$XDG_DATA_HOME/botd/worktrees/`.
+
+<!-- generated from the schema: config.worktrees -->
+
+| Key                       | Type     | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                    |
+| ------------------------- | -------- | ------------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start_from_origin`       | boolean  | `true`        | live    | yes            | Branch a new worktree from the remote's copy of the base branch instead of the local one.                                                                                  |
+| `submodules`              | string   | `"recursive"` | live    | yes            | Submodules to check out in a new worktree: `recursive`, `top_level` or `none`.                                                                                             |
+| `remove_on_thread_delete` | boolean  | `false`       | live    | yes            | Remove a thread's worktree and branch when you delete the thread.                                                                                                          |
+| `remove_after`            | duration | `""`          | live    | yes            | Remove a worktree this long after its thread was last active. Empty means never. A worktree with uncommitted changes is never removed automatically. From `1h` to `3650d`. |
+
+<!-- end of generated table -->
+
+```toml
+[worktrees]
+submodules = "none"
+remove_on_thread_delete = true
+remove_after = "30d"
+```
+
+### `[git]`
+
+Read by the server.
+
+<!-- generated from the schema: config.git -->
+
+| Key                   | Type     | Default              | Applies | Project-scoped | Meaning                                                                                                                           |
+| --------------------- | -------- | -------------------- | ------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `fetch_interval`      | duration | `"5m"`               | live    | no             | How often to fetch each open project's remote in the background. Empty turns background fetch off. From `30s` to `7d`.            |
+| `branch_naming`       | string   | `"static"`           | live    | yes            | How worktree branches are named: `static` (prefix and a short id) or `generated` (a model names it from the first message).       |
+| `branch_prefix`       | string   | `"botd"`             | live    | yes            | Prefix for new branches, followed by `/`.                                                                                         |
+| `branch_instructions` | string   | `""`                 | live    | yes            | Extra instructions for `generated` branch names.                                                                                  |
+| `writer_model`        | string   | `""`                 | live    | yes            | `instance/model` used to write commit messages, pull request text and generated branch names. Empty means the thread's own model. |
+| `commit_style`        | string   | `"repo_conventions"` | live    | yes            | `repo_conventions` (follow the repository's history), `conventional_commits`, or `custom`.                                        |
+| `commit_instructions` | string   | `""`                 | live    | yes            | Instructions for commit and pull request text. Required when `commit_style` is `custom`.                                          |
+| `follow_pr_template`  | boolean  | `true`               | live    | yes            | Fill in the repository's pull request template when it has one.                                                                   |
+
+<!-- end of generated table -->
+
+```toml
+[git]
+branch_naming = "generated"
+branch_prefix = "od"
+commit_style = "conventional_commits"
+writer_model = "claude/haiku"
+```
+
+### `[providers.<instance>]`
+
+Read by the server. Each table is one provider instance: one account on one provider CLI. Two instances of the same driver share no session, credential, model catalog or environment, so you can keep a work account and a personal account apart.
+
+Two instances exist without any configuration: `claude` (driver `claude`) and `codex` (driver `codex`). A table with either name changes it. An instance with no table runs only when its CLI is on `PATH`, so with Claude Code installed, `bot new` works with no config file and runs on Claude Code's own default model. Any other name needs a `driver`. Claude Code and Codex are the only drivers so far. Other providers are not available yet.
+
+<!-- generated from the schema: config.providers -->
+
+| Key             | Type                    | Default                 | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------- | ----------------------- | ----------------------- | ------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `driver`        | string                  | the instance name       | boot    | no             | `claude` or `codex`. Required for any instance not named `claude` or `codex`.                                                                                                                                                                                                                                                                                                                                   |
+| `enabled`       | boolean                 | `true`                  | live    | no             | Turn the instance off without deleting its table. Threads on a disabled instance stay readable.                                                                                                                                                                                                                                                                                                                 |
+| `display_name`  | string                  | `""`                    | live    | no             | Label in the model picker. Empty means the instance name.                                                                                                                                                                                                                                                                                                                                                       |
+| `binary`        | string                  | `"claude"` or `"codex"` | live    | no             | The executable, as a path or a name looked up on `PATH`.                                                                                                                                                                                                                                                                                                                                                        |
+| `home`          | string                  | `""`                    | live    | no             | The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: an absolute path or one under `~/`. Empty means the CLI's default. Set it to give an instance its own sign-in.                                                                                                                                                                                                                   |
+| `args`          | array of strings        | `[]`                    | live    | no             | Extra arguments for the CLI, one array item per argument. The Claude Code driver does not pass them yet.                                                                                                                                                                                                                                                                                                        |
+| `env`           | table of secret strings | `{}`                    | live    | no             | Environment variables to set. Its values are secret: botd shows the names and redacts every value, in `bot config` output, in logs and on the wire.                                                                                                                                                                                                                                                             |
+| `inherit_env`   | array of strings        | `[]`                    | live    | no             | Names of variables to pass through from the server's own environment. Nothing else is passed except the basics (`PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `TERM`, `TMPDIR`) and the proxy and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, in either case, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`). Names a credential: holds a file path or a variable name, never the credential itself. |
+| `env_files`     | table of strings        | `{}`                    | live    | no             | Variables whose value is read from a file, such as an API key. The file must be yours, and no other user may read or write it: the instance is not started otherwise. Names a credential: holds a file path or a variable name, never the credential itself.                                                                                                                                                    |
+| `hidden_models` | array of strings        | `[]`                    | live    | no             | Model ids to leave out of the model picker.                                                                                                                                                                                                                                                                                                                                                                     |
+| `idle_timeout`  | duration                | `"5m"`                  | live    | no             | Close a session's process after this long with no turn running. The thread resumes in a new process on the next message. From `10s` to `7d`.                                                                                                                                                                                                                                                                    |
+
+<!-- end of generated table -->
+
+```toml
+[providers.claude]
+binary = "/opt/homebrew/bin/claude"
+
+[providers.claude-work]
+driver = "claude"
+display_name = "Claude (work)"
+home = "~/.config/claude-work"
+env_files = { ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic-work" }
+
+[providers.codex]
+args = ["-c", "model_reasoning_summary=detailed"]
+inherit_env = ["HTTPS_PROXY"]
+hidden_models = ["gpt-4.1"]
+```
+
+### `[hosts.<name>]`
+
+Read by the client. Each table is a server this client can reach, with the routes to try in order. The pinned certificate and device token for a host are kept in `$XDG_DATA_HOME/botd/client/credentials.toml`, not here. `bot host add` writes these tables for you.
+
+A host named `local` always exists. It reaches the server on this machine through the local socket. `bot` and `bot run` use the host marked `default`, or `local` when none is.
+
+<!-- generated from the schema: config.hosts -->
+
+| Key         | Type            | Default                                            | Applies | Project-scoped | Meaning                                                                                                                    |
+| ----------- | --------------- | -------------------------------------------------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `routes`    | array of tables | `[{ kind = "socket" }]` for `local`, else required | boot    | no             | Routes to try in order. The first that connects is used. See the route keys below.                                         |
+| `default`   | boolean         | `false`                                            | boot    | no             | Connect to this host when none is named. At most one host may set it.                                                      |
+| `autostart` | boolean         | `true`                                             | boot    | no             | When a `socket` route finds no server running, start one in the background and wait for it. Has no effect on other routes. |
+
+<!-- end of generated table -->
+
+Route keys:
+
+<!-- generated from the schema: config.hosts.routes -->
+
+| Key       | Type             | Used by  | Meaning                                                                                                                                   |
+| --------- | ---------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`    | string           | all      | `socket`, `bridge` or `tcp`.                                                                                                              |
+| `path`    | string           | `socket` | Socket path. Empty means this machine's default socket.                                                                                   |
+| `command` | array of strings | `bridge` | A command whose standard input and output become the connection. `bot host add --ssh <host>` writes `["ssh", "<host>", "bot", "bridge"]`. |
+| `address` | string           | `tcp`    | `host:port` of a server's TCP listener. Needs pairing first.                                                                              |
+
+<!-- end of generated table -->
+
+```toml
+[hosts.home]
+default = true
+routes = [
+  { kind = "bridge", command = ["ssh", "home-mac", "bot", "bridge"] },
+  { kind = "tcp", address = "home-mac.tailnet.ts.net:7443" },
+]
+
+[hosts.local]
+autostart = false
+```
+
+### `[tui]`
+
+Read by the client.
+
+<!-- generated from the schema: config.tui -->
+
+| Key                      | Type    | Default      | Applies | Project-scoped | Meaning                                                                                                     |
+| ------------------------ | ------- | ------------ | ------- | -------------- | ----------------------------------------------------------------------------------------------------------- |
+| `rex`                    | string  | `"auto"`     | boot    | no             | Rex integration: `auto` detects Rex from its environment variables and a status query. `off` never uses it. |
+| `mouse`                  | boolean | `true`       | live    | no             | Capture mouse clicks and scrolling. Turn it off to let the terminal select text.                            |
+| `layout`                 | string  | `"auto"`     | live    | no             | `wide` (panels side by side), `narrow` (one panel at a time with a tab bar), or `auto`.                     |
+| `narrow_below`           | integer | `100`        | live    | no             | With `layout = "auto"`, use the narrow layout when the terminal is narrower than this many columns.         |
+| `tool_calls`             | string  | `"show_all"` | live    | no             | Tool calls in the transcript: `show_all`, `hide_successful` or `hide_all`.                                  |
+| `diff_layout`            | string  | `"unified"`  | live    | no             | `unified` or `split` (old and new side by side, in the wide layout only).                                   |
+| `diff_ignore_whitespace` | boolean | `false`      | live    | no             | Hide changes that only touch whitespace.                                                                    |
+| `word_wrap`              | boolean | `true`       | live    | no             | Wrap long lines in the transcript. Off, long lines scroll sideways.                                         |
+| `time_format`            | string  | `"24h"`      | live    | no             | `24h` or `12h`.                                                                                             |
+| `thread_sort`            | string  | `"updated"`  | live    | no             | Order threads within a project by `updated` or `created`.                                                   |
+| `confirm_destructive`    | boolean | `true`       | live    | no             | Ask before deleting a thread, reverting a checkpoint or cancelling a task.                                  |
+
+<!-- end of generated table -->
+
+```toml
+[tui]
+mouse = false
+narrow_below = 80
+tool_calls = "hide_successful"
+```
+
+### `[keys]`
+
+Read by the client. Bindings are grouped by context: `[keys.global]` applies everywhere, and each panel or overlay has its own context. The key reference that lists every action, its contexts and its default keys is generated from the client and returns with it.
+
+<!-- generated from the schema: config.keys -->
+
+| Key                       | Type                       | Default                   | Applies | Project-scoped | Meaning                                                                      |
+| ------------------------- | -------------------------- | ------------------------- | ------- | -------------- | ---------------------------------------------------------------------------- |
+| `keys.<context>.<action>` | string or array of strings | the action's default keys | live    | no             | The keys bound to an action in a context. An empty array unbinds the action. |
+
+<!-- end of generated table -->
+
+#### Custom keys
+
+- A key is a name with optional modifiers joined by `+`: `ctrl+k`, `alt+enter`, `shift+tab`, `f5`, `space`, `esc`. A single character, such as `?` or `G`, needs no `shift`.
+- A sequence is keys separated by spaces, such as `"g g"`.
+- Setting an action replaces all of its default keys in that context. Actions you do not set keep their defaults.
+- Two actions bound to the same key in one context is an error that names both.
+- **Not yet available:** The TUI checks every context and action name against its action table when it starts. An unknown name is then an error with its file, line and column and the nearest known name, like an unknown key. The TUI does not pass its action table yet, so every name is accepted. The server and `bot config check` do not have the action table, so they accept any name.
+- A project's scripts are actions too, named `script.<name>`, in the `threads` and `transcript` contexts. They have no default keys.
+
+```toml
+[keys.global]
+help = ["?", "f1"]
+command_palette = "ctrl+p"
+
+[keys.composer]
+send = "ctrl+enter"
+newline = "enter"
+
+[keys.threads]
+"script.test" = "t"
+```
+
+### `[notifications]`
+
+Read by the client. The TUI notifies you about events from every thread and bot on the hosts it is connected to, while it runs.
+
+<!-- generated from the schema: config.notifications -->
+
+| Key                 | Type             | Default                                        | Applies | Project-scoped | Meaning                                                                                                                    |
+| ------------------- | ---------------- | ---------------------------------------------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `events`            | array of strings | `["decision", "task_finished", "task_failed"]` | live    | no             | What to notify about: `decision` (something waits on you), `task_finished`, `task_failed`, `turn_finished`, `turn_failed`. |
+| `bell`              | boolean          | `true`                                         | live    | no             | Ring the terminal bell.                                                                                                    |
+| `desktop`           | boolean          | `false`                                        | live    | no             | Show an operating system notification, through `osascript` on macOS or `notify-send` on Linux.                             |
+| `skip_when_visible` | boolean          | `true`                                         | live    | no             | Do not notify about the thread that is on screen.                                                                          |
+
+<!-- end of generated table -->
+
+Under Rex, the pane's status already shows what waits on you, on every device that views it, whatever these keys say.
+
+```toml
+[notifications]
+events = ["decision", "task_failed"]
+desktop = true
+```
+
+### `[schedule]`
+
+Read by the server. Scheduled tasks themselves are created from the TUI, the command line or a bot, and are stored with your threads.
+
+<!-- generated from the schema: config.schedule -->
+
+| Key        | Type    | Default      | Applies | Project-scoped | Meaning                                                                                                       |
+| ---------- | ------- | ------------ | ------- | -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `enabled`  | boolean | `true`       | live    | no             | Off, no scheduled task fires. Tasks are kept.                                                                 |
+| `missed`   | string  | `"run_once"` | live    | no             | A fire time missed while the server was down: `run_once` runs it once after start, `skip` waits for the next. |
+| `timezone` | string  | `""`         | live    | no             | IANA time zone for daily times, such as `Europe/Amsterdam`. Empty means the server machine's time zone.       |
+
+<!-- end of generated table -->
+
+```toml
+[schedule]
+missed = "skip"
+timezone = "America/New_York"
+```
+
+### `[bots]`
+
+Read by the server. Each bot is its own file. See [Bot files](#bot-files).
+
+<!-- generated from the schema: config.bots -->
+
+| Key       | Type   | Default | Applies | Project-scoped | Meaning                                                                                                                                                                |
+| --------- | ------ | ------- | ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default` | string | `""`    | live    | no             | The bot that receives `bot run` when none is named. Empty means `bot run` must name one. The name is checked against `bots/` when it is used, not when the file loads. |
+
+<!-- end of generated table -->
+
+```toml
+[bots]
+default = "chief"
+```
+
+## Bot files
+
+`$XDG_CONFIG_HOME/botd/bots/<name>.toml`. The file name without `.toml` is the bot's name: lowercase letters, digits and `-`. A bot is a long-lived agent with one standing thread. Its working directory is its home, `$XDG_DATA_HOME/botd/bots/<name>/`, where it keeps its own notes. Changes apply from its next turn.
+
+<!-- generated from the schema: bot -->
+
+| Key               | Type   | Default                         | Meaning                                                                                                |
+| ----------------- | ------ | ------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `description`     | string | `""`                            | Shown beside the bot in the TUI and in `bot run --help`.                                               |
+| `instructions`    | string | required                        | Standing instructions, given to the agent ahead of everything else in its thread.                      |
+| `model`           | string | `threads.default_model`         | `instance/model`.                                                                                      |
+| `model_options`   | table  | `threads.default_model_options` | Model options by id.                                                                                   |
+| `permission_mode` | string | `threads.permission_mode`       | The bot's own permission mode. Worker threads it starts take theirs from their profile or `[threads]`. |
+
+<!-- end of generated table -->
+
+```toml ~/.config/botd/bots/chief.toml
+description = "Takes any coding task, plans it, and runs workers."
+model = "claude/opus"
+model_options = { effort = "high" }
+instructions = """
+You coordinate work on my projects. Break each task into steps,
+start a worker thread per step with the profile that fits, and raise
+a decision when you need me. Report the outcome when done.
+"""
+```
+
+## Profile files
+
+`$XDG_CONFIG_HOME/botd/profiles/<name>.toml`. A profile is a preset for a worker thread, which you start yourself, fan out to several profiles at once, or let a bot start. The file name without `.toml` is the profile's name. Changes apply to threads started afterwards.
+
+<!-- generated from the schema: profile -->
+
+| Key               | Type    | Default                         | Meaning                                                                                               |
+| ----------------- | ------- | ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `description`     | string  | `""`                            | Shown in the profile picker and to bots choosing a profile.                                           |
+| `instructions`    | string  | required                        | Given to the agent ahead of the prompt.                                                               |
+| `model`           | string  | `threads.default_model`         | `instance/model`.                                                                                     |
+| `model_options`   | table   | `threads.default_model_options` | Model options by id.                                                                                  |
+| `permission_mode` | string  | `threads.permission_mode`       | As in `[threads]`.                                                                                    |
+| `plan`            | boolean | `false`                         | Start in plan mode, where the agent proposes a plan before it edits. Needs a provider with plan mode. |
+| `run_in`          | string  | `threads.run_in`                | `project` or `worktree`.                                                                              |
+
+<!-- end of generated table -->
+
+```toml ~/.config/botd/profiles/reviewer.toml
+description = "Reads the working tree changes and reports bugs, without editing."
+model = "codex/gpt-5-codex"
+permission_mode = "approval_required"
+plan = true
+instructions = "You are a code reviewer. Report bugs and missing tests, most serious first. Do not edit files."
+```
+
+## Workflow files
+
+`$XDG_CONFIG_HOME/botd/workflows/<name>.toml`. A workflow is a declarative file of steps. Its format is not specified yet.
+
+## Project file: .botd.toml
+
+A project may carry `.botd.toml` at its repository root. It holds scripts, worktree setup, and project-scoped overrides of `[threads]`, `[worktrees]` and `[git]`. Only keys marked project-scoped in the tables above are allowed. Anything else makes botd ignore the whole file and say why.
+
+A project file arrives with a clone or a pull, so botd never runs its commands unseen. A script or setup command runs only after you approved that exact command text for that project on that server. When the command text changes, botd asks again.
+
+<!-- generated from the schema: project -->
+
+| Key                                 | Type             | Default  | Meaning                                                                                                                                |
+| ----------------------------------- | ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts.<name>.command`            | string           | required | A shell command, run with `sh -c` in the thread's folder (the project or its worktree). `<name>` is lowercase letters, digits and `-`. |
+| `scripts.<name>.description`        | string           | `""`     | Shown in the command palette.                                                                                                          |
+| `worktree.setup`                    | array of strings | `[]`     | Commands run in order in each new worktree, before the agent starts.                                                                   |
+| `worktree.wait_for_setup`           | boolean          | `true`   | Hold the thread's first turn until setup finishes. Off, the agent starts while setup runs.                                             |
+| `worktree.teardown`                 | array of strings | `[]`     | Commands run in a worktree just before botd removes it.                                                                                |
+| `threads.*`, `worktrees.*`, `git.*` | as above         | inherit  | Project-scoped keys from those tables.                                                                                                 |
+
+<!-- end of generated table -->
+
+Scripts and setup commands get `BOTD_PROJECT_ROOT` (the main checkout) and `BOTD_WORKTREE_PATH` (the folder they run in) in their environment.
+
+```toml ~/code/shop/.botd.toml
+[scripts.test]
+command = "cargo test --workspace"
+description = "Run the test suite"
+
+[scripts.dev]
+command = "cargo run -- serve"
+
+[worktree]
+setup = ["cp ../shop/.env .env", "cargo fetch"]
+
+[threads]
+run_in = "worktree"
+
+[git]
+branch_prefix = "shop"
+commit_style = "conventional_commits"
+```
+
+## Environment variables
+
+Any key in a table that is not a map can be set as `BOTD_<TABLE>_<KEY>`, in upper case. The first part after `BOTD_` is the table, and the rest is the key. Values are parsed as the key's type. Arrays are comma-separated, or a TOML array when the value starts with `[`. A value that starts with `[` and is not a TOML array is an error. For example:
+
+```sh
+BOTD_STORE_DURABILITY=full
+BOTD_SERVER_LISTEN=0.0.0.0:7443,[::]:7443
+BOTD_SERVER_LISTEN='["[::]:7443"]'
+BOTD_TUI_REX=off
+```
+
+Keys under `[providers.<instance>]`, `[hosts.<name>]` and `[keys.<context>]` cannot be set this way, because their names may contain underscores. A `BOTD_` variable that starts with a table name but names an unknown key is an error, like an unknown key in the file. botd sets `BOTD_PROJECT_ROOT` and `BOTD_WORKTREE_PATH` for the commands it runs. These name no table and are not configuration.
+
+botd also reads the XDG base directory variables:
+
+<!-- generated from the schema: xdg -->
+
+| Variable          | Default          | What it moves                                                                                   |
+| ----------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
+| `XDG_CONFIG_HOME` | `~/.config`      | `botd/` with `config.toml` and the preset folders.                                              |
+| `XDG_DATA_HOME`   | `~/.local/share` | `botd/` with the database and worktrees.                                                        |
+| `XDG_STATE_HOME`  | `~/.local/state` | `botd/` with logs and TUI layout.                                                               |
+| `XDG_CACHE_HOME`  | `~/.cache`       | `botd/` with provider caches.                                                                   |
+| `XDG_RUNTIME_DIR` | none             | `botd/` with the socket and the runtime record. Unset, these go to `$XDG_STATE_HOME/botd/run/`. |
+
+<!-- end of generated table -->
+
+## Decisions for the owner
+
+Each line is a choice this draft made, with the alternative.
+
+- `threads.permission_mode` defaults to `auto`, the provider's own automatic mode, which the owner chose. The alternatives are `auto_accept_edits`, `approval_required` and `full_access`.
+- `threads.permission_mode` is not project-scoped, so a cloned repository cannot raise its own agents' access. The alternative is to let a project file only lower it.
+- `client.autostart` from the network spec is `[hosts.<name>].autostart`, because `config_file` names no `[client]` table. The alternative is a `[client]` table.
+- `[notifications]` is read by the client, which sees every event it would notify about. The alternative is a server-side table, which needs a command hook to reach you with no client attached.
+- No notification command hook, because a command such as `curl` to a push service breaks the no-egress rule. The alternative is a `notifications.command` key.
+- Instances `claude` and `codex` exist without configuration. The alternative is that only declared instances exist.
+- Host `local` always exists, and one host may set `default = true`. The alternative is a single `default_host` key outside the `[hosts]` map.
+- Provider `args` is a TOML array. The alternative is a shell-style string.
+- Provider secrets come from `env_files` and `inherit_env`. The alternative is a secret store or keychain references.
+- The worktree folder is fixed under the XDG data directory. The alternative is a `worktrees.directory` key.
+- Automatic worktree removal never removes uncommitted changes, with no setting. The alternative is a `keep_when` choice.
+- Branch naming has two modes, `static` and `generated`. The alternative is a third, `custom`, meaning generated with instructions.
+- `git.fetch_interval` defaults to `"5m"`. The alternative is 30 seconds.
+- `[tui]`, `[keys]` and `[notifications]` keys apply live, because the client watches its own file. The alternative is boot, which makes the settings screen need a restart.
+- `-c table.key=value` is the generic flag for the command-line layer. The alternative is one flag per key.
+- `server.log_retention` and `server.default_device_role` are new keys this draft added.
+- Left out, each could be added later: a title model and title instructions, auto-settling and snoozing threads, resuming threads after a usage limit, MCP servers and disabled skills (the provider CLIs keep their own), continuing interrupted turns after a restart (the spec settles them as interrupted), pulling the base branch, sparse checkout and custom worktree layout commands, scripts that run when a thread settles, pull request merge method, removing agent credits, a bot's maximum number of workers, Claude's auto-compact window, interface language, and hidden thread tags.

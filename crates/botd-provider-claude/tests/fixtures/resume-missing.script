@@ -1,0 +1,5 @@
+# What CLI 2.1.348 does when --resume names no conversation: it exits
+# before it answers initialize.
+stderr No conversation found with session ID: 6f1c2d3e-0000-4000-8000-000000000001
+emit {"type":"result","subtype":"error_during_execution","duration_ms":0,"duration_api_ms":0,"is_error":true,"num_turns":0,"stop_reason":null,"session_id":"6f1c2d3e-0000-4000-8000-000000000001","total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"permission_denials":[]}
+exit 1

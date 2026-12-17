@@ -1,0 +1,22 @@
+//! The ratatui terminal user interface.
+//!
+//! One model ([`Model`]), one update function ([`update()`]) that does no
+//! I/O, and views ([`render`]) that draw the model and the client's
+//! mirrors. [`run`] is the small runtime around them: it owns the
+//! terminal, feeds events in, performs the effects that come out, and
+//! keeps exactly the thread on screen subscribed.
+
+mod action;
+mod model;
+mod runtime;
+mod transcript;
+mod update;
+mod view;
+
+pub use action::{ACTIONS, Action, Context};
+pub use model::{
+    Command, Data, Draft, DraftKey, Effect, Event, Focus, Model, Overlay, Picker, Screen,
+};
+pub use runtime::run;
+pub use update::{title_from, update};
+pub use view::render;

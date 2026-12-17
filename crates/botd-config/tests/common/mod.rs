@@ -1,0 +1,71 @@
+#![allow(dead_code)]
+
+use std::path::Path;
+
+use botd_config::schema::{DefaultValue, KeyDef};
+use botd_config::value::{Kind, StrRule};
+use botd_config::{Effective, Sources, XdgPaths};
+
+/// Paths rooted in `home`, with no XDG variables set.
+pub fn paths_in(home: &Path) -> XdgPaths {
+    XdgPaths::resolve(home, |_| None).expect("absolute home")
+}
+
+pub fn load(paths: &XdgPaths) -> Result<Effective, botd_config::Error> {
+    botd_config::load(&Sources {
+        paths,
+        project_root: None,
+        env: &[],
+        flags: &[],
+        key_names: None,
+    })
+}
+
+/// A concrete key for a schema path such as `providers.<instance>.binary`.
+/// The names chosen need no other key to be valid.
+pub fn concrete(path: &str) -> String {
+    path.replace("<instance>", "claude")
+        .replace("<name>", "local")
+        .replace("<context>", "global")
+        .replace("<action>", "help")
+}
+
+fn string_sample(rule: StrRule, default: Option<&str>) -> String {
+    let text = match rule {
+        StrRule::Any | StrRule::Secret => "sample",
+        StrRule::OneOf(values) => values
+            .iter()
+            .find(|v| Some(format!("\"{v}\"").as_str()) != default)
+            .unwrap(),
+        StrRule::Duration { .. } => "2h",
+        StrRule::DurationOrEmpty { .. } => "3d",
+        StrRule::HostPort => "127.0.0.1:9000",
+        StrRule::ModelRef => "claude/opus",
+        StrRule::EnvName => "SAMPLE_VAR",
+        StrRule::CredentialPath => "/run/secrets/sample",
+        StrRule::PathOrEmpty => "~/sample",
+        StrRule::NameOrEmpty => "chief",
+    };
+    format!("\"{text}\"")
+}
+
+/// A valid value for `def` that differs from its default, as canonical TOML.
+pub fn sample(def: &KeyDef) -> String {
+    let default = match def.default {
+        DefaultValue::Toml(toml) => Some(toml),
+        _ => None,
+    };
+    match def.kind {
+        Kind::Bool if default == Some("true") => "false".into(),
+        Kind::Bool => "true".into(),
+        Kind::Integer { .. } => "42".into(),
+        Kind::Str(rule) => string_sample(rule, default),
+        Kind::List(rule) => format!("[{}]", string_sample(rule, None)),
+        Kind::Map(rule) => format!("{{ SAMPLE = {} }}", string_sample(rule, None)),
+        Kind::Options => r#"{ effort = "high" }"#.into(),
+        Kind::Routes => {
+            r#"[{ kind = "bridge", command = ["ssh", "box", "bot", "bridge"] }]"#.into()
+        }
+        Kind::Binding => r#"["ctrl+k", "g g"]"#.into(),
+    }
+}
