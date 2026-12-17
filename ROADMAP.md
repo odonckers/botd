@@ -115,7 +115,7 @@ botmemd runs beside botd, and any front end can see what a bot remembers.
 
 You can configure a bot, chat with it, and hand it work from the command line. The bot files the work as tasks, starts threads for them, and asks you for decisions.
 
-- The event store in PostgreSQL: the same events, read models, receipts and pending effects in one Postgres transaction per command, the managed database process, `[store] database`, and a one-time import of an existing `botd.db`.
+- The event store in PostgreSQL: the same events, read models, receipts and pending effects in one Postgres transaction per command, the managed database process, `[store] database`, a one-time import of an existing `botd.db`, and `bot backup`.
 - Bot files, the bot's stream and its standing thread, with a priming before and a record after each of its turns.
 - The task record: brief, subtasks, journal, outcome, and its wire messages.
 - The activity log: the PostgreSQL schema with a role and row-level security per bot, and recording prompts, replies, tool calls and waits.
