@@ -147,3 +147,45 @@ async fn a_stream_that_ends_inside_a_length_is_an_error() {
     let clean = codec::read::<ClientFrame>(&mut [0u8; 0].as_slice()).await;
     assert!(matches!(clean, Ok(None)), "{clean:?}");
 }
+
+#[test]
+fn a_curate_memory_request_reads_as_the_frames_page_writes_it() {
+    use botd_domain::{BotName, MemoryCall, MemoryId, Mind};
+    let example = br#"{"type":"request","id":8,"body":{"method":"curate_memory","bot":"scout","mind":"bot","call":{"call":"pin","id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"}}}"#;
+    let expected = ClientFrame::Request(RequestFrame {
+        id: CallId(8),
+        body: RequestBody::CurateMemory {
+            bot: BotName::new("scout").unwrap(),
+            mind: Mind::Bot,
+            call: MemoryCall::Pin {
+                id: "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
+                    .parse::<MemoryId>()
+                    .unwrap(),
+            },
+        },
+    });
+    assert_eq!(
+        codec::decode::<ClientFrame>(example).unwrap(),
+        Decoded::Frame(expected)
+    );
+    // The mind defaults to the bot's, and `person` is never a bot.
+    let bare = br#"{"type":"request","id":9,"body":{"method":"curate_memory","bot":"scout","call":{"call":"export"}}}"#;
+    assert!(matches!(
+        codec::decode::<ClientFrame>(bare).unwrap(),
+        Decoded::Frame(ClientFrame::Request(RequestFrame {
+            body: RequestBody::CurateMemory {
+                mind: Mind::Bot,
+                ..
+            },
+            ..
+        }))
+    ));
+    let person = br#"{"type":"request","id":10,"body":{"method":"curate_memory","bot":"person","call":{"call":"export"}}}"#;
+    assert!(matches!(
+        codec::decode::<ClientFrame>(person).unwrap(),
+        Decoded::BadRequest {
+            code: ErrorCode::Malformed,
+            ..
+        }
+    ));
+}

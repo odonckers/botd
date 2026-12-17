@@ -3,7 +3,7 @@
 
 use std::process::ExitCode;
 
-use botd::serve;
+use botd::{serve, service, status};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -26,13 +26,17 @@ struct Cli {
 enum Command {
     /// Install the server as a user service.
     #[command(subcommand)]
-    Service(serve::Service),
+    Service(service::Service),
+    /// Show whether botd and botmemd are installed and running, and where
+    /// their sockets and data are.
+    Status,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         None => serve::serve(&cli.config),
-        Some(Command::Service(command)) => serve::service(&command),
+        Some(Command::Service(command)) => service::service(&command, &cli.config),
+        Some(Command::Status) => status::status(&cli.config),
     }
 }

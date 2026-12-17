@@ -179,6 +179,7 @@ impl Env {
             interrupt_timeout: setup.interrupt_timeout,
             call_timeout: setup.call_timeout,
             session_idle_timeout: setup.session_idle_timeout,
+            memory: Err("no memory in these tests".to_owned()),
         })
         .await
         .unwrap()

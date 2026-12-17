@@ -17,7 +17,7 @@ botd has no release yet. Build it from source with Cargo.
 cargo +1.99.1 install --locked --git https://github.com/odonckers/botd botd
 ```
 
-The `botd` package installs both commands: `botd`, the daemon, and `bot`, the client.
+The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./memory/botmemd.md) bots remember with.
 
 When another installed package already has a `bot` command, `cargo install` stops and names it. Remove that package with `cargo uninstall`, or add `--force` to replace its command.
 
@@ -52,5 +52,7 @@ bot new "explain this repository"
 ```sh
 botd service install
 ```
+
+This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are.
 
 With Claude Code installed and signed in, no config file is needed. To change a default, see [Configuration](./configuration.md).

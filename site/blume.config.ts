@@ -44,6 +44,7 @@ export default defineConfig({
         items: [
           "/configuration",
           { label: "Wire protocol", root: "/protocol", items: ["/protocol/framing", "/protocol/frames"] },
+          { label: "Memory", root: "/memory", items: ["/memory/protocol", "/memory/botmemd"] },
         ],
       },
       {

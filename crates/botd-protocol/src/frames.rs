@@ -1,9 +1,10 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    CommandId, Delta, ItemId, ItemResult, LogId, ModelSelection, PermissionMode, ProjectCommand,
-    ProjectId, ProviderCapabilities, ProviderInstanceId, Rejection, Sequence, StreamVersion,
-    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    BotName, CommandId, Delta, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind,
+    ModelSelection, PermissionMode, ProjectCommand, ProjectId, ProviderCapabilities,
+    ProviderInstanceId, Rejection, Sequence, StreamVersion, ThreadCommand, ThreadEvent, ThreadId,
+    ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -99,6 +100,14 @@ pub enum RequestBody {
     /// Fetches the output body of a command or tool item, which a thread
     /// snapshot leaves out.
     ItemOutput { thread: ThreadId, item: ItemId },
+    /// Passes a curation call to the memory server as the bot's agent. An
+    /// observer may send only the calls that read; an agent none.
+    CurateMemory {
+        bot: BotName,
+        #[serde(default)]
+        mind: Mind,
+        call: MemoryCall,
+    },
 }
 
 /// What a subscription follows.
@@ -207,6 +216,10 @@ pub enum ResponseBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result: Option<ItemResult>,
     },
+    /// What the memory server answered a `curate_memory` request.
+    Memory {
+        answer: MemoryAnswer,
+    },
 }
 
 /// What a command did.
@@ -300,6 +313,11 @@ pub enum ErrorCode {
     UnknownMethod,
     /// The answer or snapshot does not fit in one frame.
     TooLarge,
+    /// The memory server does not offer the call, by its capabilities.
+    Unsupported,
+    /// No memory server is configured, or it cannot be reached or did not
+    /// answer in time.
+    MemoryUnavailable,
     /// A code this build does not know, from a newer peer. The message
     /// still says what went wrong.
     #[serde(other)]

@@ -476,6 +476,7 @@ ael.Component("cli") {
         ael.Use(ref.component("tui")) { purpose = "The default command." }
         ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
         ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
+        ael.Use(ref.component("botmemd")) { purpose = "The `botmemd` entry point, its user service, and `botd status` asking whether it answers on its socket." }
     ]
 }
 
@@ -560,6 +561,9 @@ ael.Component("botmemd") {
     parent = ref.component("workspace")
     runtime = "process_entry_point"
     implements = [ref.interface("memory_protocol")]
+    uses = [
+        ael.Use(ref.component("config")) { purpose = "Its settings from the `[botmemd]` table and its paths from the XDG layout." }
+    ]
     satisfies = [ref.requirement("memory_works_out_of_the_box"), ref.requirement("see_and_fix_memory")]
     preserves = [ref.invariant("memory_files_are_the_record")]
     forbids = [
@@ -983,4 +987,47 @@ impl.Bind(ref.invariant("every_action_is_in_the_action_table")) {
 
 impl.Bind(ref.component("cli")) {
     owns = [impl.glob("crates/botd/**")]
+}
+
+impl.Bind(ref.component("botmemd")) {
+    owns = [impl.glob("crates/botmemd/**")]
+}
+
+impl.Bind(ref.invariant("memory_files_are_the_record")) {
+    verified_by = [
+        impl.symbol("remember_writes_a_file_that_is_indexed_before_it_returns", file = "crates/botmemd/tests/daemon.rs", purpose = "A remembered memory is a Markdown file in its mind's folder, owner-only, and the next priming finds it.")
+        impl.symbol("a_hand_edit_is_what_the_next_priming_shows", file = "crates/botmemd/tests/daemon.rs", purpose = "A file edited, added with no id, or removed by hand is what the next priming shows; a file that does not parse is skipped.")
+        impl.symbol("a_deleted_index_is_rebuilt_from_the_files", file = "crates/botmemd/tests/daemon.rs", purpose = "Deleting index.db while botmemd runs, or while it is stopped, loses no memory.")
+        impl.symbol("a_cited_memory_outranks_an_equal_uncited_one", file = "crates/botmemd/tests/daemon.rs", purpose = "Cited refs are resolved against the priming log and written into the episode's front matter as cited_ids, from which the ranking reads.")
+    ]
+}
+
+impl.Bind(ref.component("botmemd").operation("prime")) {
+    verified_by = [
+        impl.symbol("the_priming_example_renders_byte_for_byte", file = "crates/botmemd/tests/block.rs", purpose = "Priming 0.6-draft's example layer renders to its exact bytes.")
+        impl.symbol("budgets_leave_out_whole_memories", file = "crates/botmemd/tests/daemon.rs", purpose = "Standing stops at the first memory that does not fit; cued and recent skip it and try the next; left_out counts the rest.")
+        impl.symbol("standing_is_the_same_whatever_the_event_and_unchanged_when_its_hash_is_sent", file = "crates/botmemd/tests/daemon.rs", purpose = "Standing text and hash do not depend on the event, a current hash gets unchanged alone, context_hash is the hash of the three texts, and the log holds the decision but not the event.")
+        impl.symbol("a_cited_memory_outranks_an_equal_uncited_one", file = "crates/botmemd/tests/daemon.rs", purpose = "A citation raises a match above an equal one.")
+        impl.symbol("the_person_gets_no_priming_and_a_call_needs_a_valid_agent", file = "crates/botmemd/tests/daemon.rs", purpose = "The person's agent gets 403 on prime and remember.")
+    ]
+}
+
+impl.Bind(ref.component("botmemd").operation("remember")) {
+    verified_by = [impl.symbol("remember_writes_a_file_that_is_indexed_before_it_returns", file = "crates/botmemd/tests/daemon.rs", purpose = "The file is written and indexed before the call returns.")]
+}
+
+impl.Bind(ref.component("botmemd").operation("curate")) {
+    verified_by = [
+        impl.symbol("forget_moves_the_file_to_forgotten", file = "crates/botmemd/tests/daemon.rs", purpose = "Forgetting moves the file to forgotten/ and the memory leaves every list and layer.")
+        impl.symbol("edit_and_pin_change_the_file_and_keep_what_they_do_not_touch", file = "crates/botmemd/tests/daemon.rs", purpose = "Edits and pins rewrite the file, keep keys botmemd does not know, and pinning twice changes nothing.")
+        impl.symbol("export_then_import_into_another_mind_is_idempotent", file = "crates/botmemd/tests/daemon.rs", purpose = "An export imported into another mind twice leaves the files as the first import wrote them; two files with one id answer 409 and write nothing.")
+        impl.symbol("list_pages_newest_first_and_searches_best_match_first", file = "crates/botmemd/tests/daemon.rs", purpose = "Listing pages newest first, filters by kind, and searches best match first.")
+    ]
+}
+
+impl.Bind(ref.component("botmemd").operation("service")) {
+    verified_by = [
+        impl.symbol("service_install_writes_a_user_unit_for_botd_and_botmemd", file = "crates/botd/tests/session.rs", purpose = "botd service install writes botmemd's unit too, and not when memory.server names another server.")
+        impl.symbol("botd_status_shows_botmemd_running_on_its_socket", file = "crates/botd/tests/session.rs", purpose = "botd status shows botmemd's unit, socket and data folder, and running only when its socket answers; a second botmemd exits 4.")
+    ]
 }

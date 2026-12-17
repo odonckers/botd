@@ -34,6 +34,15 @@ const LAYOUT: &[(Location, &str, &str)] = &[
     (Location::Cache, "XDG_CACHE_HOME", ""),
     (Location::Socket, "XDG_RUNTIME_DIR", "server.sock"),
     (Location::RuntimeRecord, "XDG_RUNTIME_DIR", "server.json"),
+    (
+        Location::MemoryTokens,
+        "XDG_DATA_HOME",
+        "client/memory-tokens.toml",
+    ),
+    (Location::MemoryMinds, "XDG_DATA_HOME", "memory/minds"),
+    (Location::MemoryLog, "XDG_STATE_HOME", "memory"),
+    (Location::MemoryIndex, "XDG_CACHE_HOME", "memory"),
+    (Location::MemorySocket, "XDG_RUNTIME_DIR", "memory.sock"),
 ];
 
 /// botd's directory under a base-directory variable, by the XDG Base Directory

@@ -111,6 +111,7 @@ fn string_schema(rule: StrRule) -> Json {
         StrRule::EnvName => Some("^[A-Za-z_][A-Za-z0-9_]*$"),
         StrRule::CredentialPath => Some("^(/|~/)"),
         StrRule::PathOrEmpty => Some("^((/|~/).*)?$"),
+        StrRule::MemoryServer => Some("^(botmemd|off|/.*|~/.*|https?://.+)$"),
         StrRule::NameOrEmpty => Some("^[a-z0-9-]*$"),
     };
     let mut fields = vec![("type", s("string"))];
