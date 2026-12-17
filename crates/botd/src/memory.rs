@@ -247,7 +247,6 @@ impl Curator {
         if let Ok(id) = given.parse() {
             return Ok(id);
         }
-        let wanted = given.to_ascii_lowercase();
         let mut found = Vec::new();
         let mut cursor = None;
         loop {
@@ -261,7 +260,7 @@ impl Curator {
                 memories
                     .iter()
                     .map(|m| m.id)
-                    .filter(|id| id.to_string().starts_with(&wanted)),
+                    .filter(|id| starts(*id, given)),
             );
             match next {
                 Some(next) if found.len() < 2 => cursor = Some(next),
@@ -326,6 +325,13 @@ impl Curator {
         }
         Err(fail(format!("{} files were not imported", refused.len())))
     }
+}
+
+/// Whether `given` is the start of `id`, either written with or without
+/// its dashes, as a priming's ref is.
+fn starts(id: MemoryId, given: &str) -> bool {
+    let digits = |s: &str| s.replace('-', "").to_ascii_lowercase();
+    digits(&id.to_string()).starts_with(&digits(given))
 }
 
 fn unexpected(answer: &MemoryAnswer) -> Failed {
@@ -546,6 +552,15 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
+
+    #[test]
+    fn an_id_is_found_by_its_start_with_or_without_dashes() {
+        let id: MemoryId = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f".parse().unwrap();
+        for given in ["01938a6e", "01938a6e-7c", "01938a6e7c", "01938A6E7C2B7F"] {
+            assert!(starts(id, given), "{given}");
+        }
+        assert!(!starts(id, "01938a6e7d"));
+    }
 
     #[test]
     fn an_exported_file_is_the_owners_alone_and_a_symlink_is_not_followed() {
