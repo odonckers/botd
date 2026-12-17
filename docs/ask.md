@@ -5,7 +5,7 @@ description: Ask a quick question from the terminal or a launcher with bot ask, 
 
 Not every question needs a bot. When you want to know how a flag works, what an error means or what a folder holds, `bot ask` answers in the terminal and gets out of the way. It sends nothing to a bot, so nothing is filed as a task and nothing goes into a bot's memory.
 
-> **Draft.** `bot ask` and `bot sessions` are planned for milestone 3, not built yet. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **Not yet available:** `bot sessions --grep` waits for the activity log, and `bot attach --session` for the terminal work, both later in milestone 3. Use `bot ask -r <id> -i` to open a session in the TUI meanwhile. `tools` is honored by the Claude adapter; the Codex adapter is not built yet.
 
 ## Ask once
 
@@ -27,7 +27,7 @@ Every ask is a session, so you can carry on whenever you like:
 
 | Command                    | What it does                                                         |
 | -------------------------- | -------------------------------------------------------------------- |
-| `bot ask -c "and on main?"` | Continue your last ask with another question.                        |
+| `bot ask --continue "and on main?"` | Continue your last ask with another question.                |
 | `bot ask -r <id> "…"`      | Continue any session, ask or not, by its id or a unique prefix.      |
 | `bot ask -i "…"`           | Ask, then open the session in the TUI.                               |
 | `bot ask --mode continue "…"` | Ask, then wait in the terminal for the next question. An empty line ends it. |

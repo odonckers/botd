@@ -1,6 +1,6 @@
 -- user_version 1
--- meta event_schema_version 1
--- meta read_model_version 2
+-- meta event_schema_version 2
+-- meta read_model_version 3
 
 CREATE TRIGGER command_receipts_no_delete BEFORE DELETE ON command_receipts
 BEGIN SELECT RAISE(ABORT, 'command receipts are permanent'); END;
@@ -109,7 +109,9 @@ CREATE TABLE rm_threads (
     queued_turns INTEGER NOT NULL,
     item_count INTEGER NOT NULL,
     active_turn TEXT,
-    active_phase TEXT
+    active_phase TEXT,
+    tools TEXT NOT NULL,
+    origin TEXT NOT NULL
 ) STRICT;
 
 CREATE TABLE rm_turns (

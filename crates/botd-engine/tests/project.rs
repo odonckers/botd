@@ -6,7 +6,7 @@ use botd_domain::{
     CommandId, Event, ProjectCommand, ProjectEvent, ProjectStream, Rejection, TurnPhase,
 };
 use botd_engine::{EngineError, Outcome};
-use support::{Env, PROJECT, create_thread, send, turn, wait_phase};
+use support::{Env, PROJECT, THREAD, create_thread, send, turn, wait_phase};
 
 #[test]
 fn fake_provider() {
@@ -143,4 +143,32 @@ async fn a_threads_session_runs_in_its_project_folder() {
 /// A version 5 UUID, the kind the engine derives its own ids as.
 fn uuid_v5() -> uuid::Uuid {
     uuid::Uuid::from_u128(0x0000_0000_0000_5000_8000_0000_0000_0001)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_of_the_asks_project_runs_in_a_folder_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let asks = env.asks();
+    std::fs::create_dir_all(&asks).unwrap();
+    let (engine, _) = env.start(SCRIPT).await;
+    let created = engine
+        .dispatch_project(
+            PROJECT,
+            CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0004),
+            create(asks.to_str().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(created, Outcome::Accepted { .. }), "{created:?}");
+    create_thread(&engine).await;
+    send(&engine, 0, "hi").await;
+    wait_phase(&engine, turn(0), TurnPhase::Completed).await;
+
+    let pid = *env.logged_pids().first().expect("the fake logged its pid");
+    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
+    let own = asks.join(THREAD.to_string());
+    assert_eq!(cwd, own.canonicalize().unwrap());
+    engine.shutdown().await;
 }

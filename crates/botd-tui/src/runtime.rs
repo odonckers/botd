@@ -24,6 +24,12 @@ use crate::model::{Command, Data, Effect, Event, Model};
 /// Runs the TUI on `client` until the user quits. `home` is the project
 /// folder offered first for a new session.
 pub async fn run(client: Client, home: String) -> io::Result<()> {
+    run_on(client, home, None).await
+}
+
+/// Runs the TUI with `thread` on screen, or with the picker open when
+/// there is none.
+pub async fn run_on(client: Client, home: String, thread: Option<ThreadId>) -> io::Result<()> {
     let mut terminal = Screen::enter()?;
     let (events, mut inbox) = mpsc::unbounded_channel();
     read_input(events.clone());
@@ -33,6 +39,10 @@ pub async fn run(client: Client, home: String) -> io::Result<()> {
     let mut followed: Option<(ThreadId, Subscription<ThreadMirror>)> = None;
     let size = terminal.0.size()?;
     let mut model = Model::new(home, (size.width, size.height));
+    if let Some(thread) = thread {
+        model.screen = crate::Screen::Thread(thread);
+        model.overlay = None;
+    }
     let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
 
@@ -279,6 +289,8 @@ async fn start(
         provider,
         model: server.defaults.model,
         permission_mode: server.defaults.permission_mode,
+        tools: botd_client::domain::Tools::all(),
+        origin: botd_client::domain::ThreadOrigin::Session,
     };
     accepted(
         "starting the session",

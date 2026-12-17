@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::id::{ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, TurnId};
 use crate::vocab::{
     ItemOutcome, ModelSelection, PermissionMode, ProviderContent, RequestAnswer, RequestDetails,
-    TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
 };
 
 /// What a client asks of a thread.
@@ -19,6 +19,11 @@ pub enum ThreadCommand {
         provider: ProviderInstanceId,
         model: ModelSelection,
         permission_mode: PermissionMode,
+        /// The kinds of tool the agent may use. Fixed for the thread's life.
+        #[serde(default)]
+        tools: Tools,
+        #[serde(default)]
+        origin: ThreadOrigin,
     },
     Rename {
         title: String,

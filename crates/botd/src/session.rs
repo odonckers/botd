@@ -60,6 +60,14 @@ pub(crate) fn run(
     flags: &[String],
     body: impl AsyncFnOnce(Client) -> Result<(), Failed>,
 ) -> ExitCode {
+    run_configured(flags, async move |client, _, _| body(client).await)
+}
+
+/// Like [`run`], with this machine's paths and configuration for the body.
+pub(crate) fn run_configured(
+    flags: &[String],
+    body: impl AsyncFnOnce(Client, XdgPaths, Config) -> Result<(), Failed>,
+) -> ExitCode {
     let (paths, config) = match crate::serve::load("bot", flags) {
         Ok((paths, effective)) => (paths, effective.config),
         Err(code) => return code,
@@ -76,7 +84,7 @@ pub(crate) fn run(
             Ok(client) => client,
             Err(e) => return fail(e).0,
         };
-        match body(client).await {
+        match body(client, paths, config).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(Failed(code)) => code,
         }
@@ -125,7 +133,7 @@ fn daemon() -> Option<PathBuf> {
 }
 
 /// The shell, once its first snapshot arrived.
-async fn shell(client: &Client) -> Result<ShellSnapshot, Failed> {
+pub(crate) async fn shell(client: &Client) -> Result<ShellSnapshot, Failed> {
     let mut shell = client.subscribe_shell();
     let view = tokio::time::timeout(
         PATIENCE,
@@ -141,7 +149,7 @@ async fn shell(client: &Client) -> Result<ShellSnapshot, Failed> {
     }
 }
 
-fn accepted(
+pub(crate) fn accepted(
     what: &str,
     outcome: Result<CommandOutcome, botd_client::CommandError>,
 ) -> Result<(), Failed> {
@@ -154,7 +162,7 @@ fn accepted(
     }
 }
 
-fn new_id() -> uuid::Uuid {
+pub(crate) fn new_id() -> uuid::Uuid {
     uuid::Uuid::now_v7()
 }
 
@@ -175,24 +183,7 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
             .ok_or_else(|| fail("the server has no provider instance to run a session on"))?;
         let shell = shell(&client).await?;
         let root_text = root.to_string_lossy().into_owned();
-        let known = shell.projects.iter().find(|p| Path::new(&p.root) == root);
-        let project = if let Some(project) = known {
-            project.id
-        } else {
-            let id = ProjectId::from_uuid(new_id());
-            let title = root
-                .file_name()
-                .map_or_else(|| root_text.clone(), |n| n.to_string_lossy().into_owned());
-            let create = ProjectCommand::Create {
-                title,
-                root: root_text.clone(),
-            };
-            accepted(
-                "registering the project",
-                client.project_command(id, command_id(), create).await,
-            )?;
-            id
-        };
+        let project = ensure_project(&client, &shell, &root).await?;
         let thread = ThreadId::from_uuid(new_id());
         let title = args
             .title
@@ -204,6 +195,8 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
             provider,
             model: info.defaults.model.clone(),
             permission_mode: info.defaults.permission_mode,
+            tools: botd_client::domain::Tools::all(),
+            origin: botd_client::domain::ThreadOrigin::Session,
         };
         accepted(
             "starting the session",
@@ -229,6 +222,32 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
     })
 }
 
+/// The project rooted at `root`, registered first if the server lacks it.
+/// It is named for the root's last component.
+pub(crate) async fn ensure_project(
+    client: &Client,
+    shell: &ShellSnapshot,
+    root: &Path,
+) -> Result<ProjectId, Failed> {
+    if let Some(known) = shell.projects.iter().find(|p| Path::new(&p.root) == root) {
+        return Ok(known.id);
+    }
+    let root_text = root.to_string_lossy().into_owned();
+    let id = ProjectId::from_uuid(new_id());
+    let title = root
+        .file_name()
+        .map_or_else(|| root_text.clone(), |n| n.to_string_lossy().into_owned());
+    let create = ProjectCommand::Create {
+        title,
+        root: root_text,
+    };
+    accepted(
+        "registering the project",
+        client.project_command(id, command_id(), create).await,
+    )?;
+    Ok(id)
+}
+
 /// Opens the TUI on the local server, starting one if none answers.
 pub fn tui(flags: &[String]) -> ExitCode {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
@@ -247,7 +266,7 @@ pub fn tui(flags: &[String]) -> ExitCode {
 
 /// The prompt from the arguments, or from standard input when it is not a
 /// terminal. `None` when there is none.
-fn prompt(words: &[String]) -> std::io::Result<Option<String>> {
+pub(crate) fn prompt(words: &[String]) -> std::io::Result<Option<String>> {
     let text = if words.is_empty() && !std::io::stdin().is_terminal() {
         let mut text = String::new();
         std::io::stdin().read_to_string(&mut text)?;
@@ -259,7 +278,7 @@ fn prompt(words: &[String]) -> std::io::Result<Option<String>> {
     Ok((!text.is_empty()).then(|| text.to_owned()))
 }
 
-fn project_folder(given: Option<&Path>) -> Result<PathBuf, String> {
+pub(crate) fn project_folder(given: Option<&Path>) -> Result<PathBuf, String> {
     let start = match given {
         Some(path) => path.to_owned(),
         None => {
@@ -365,7 +384,11 @@ fn list(shell: &ShellSnapshot) {
 }
 
 /// Builds an answer from the words given, matching option ids and labels.
-fn answer(details: &RequestDetails, text: &str, pairs: &[String]) -> Result<RequestAnswer, String> {
+pub(crate) fn answer(
+    details: &RequestDetails,
+    text: &str,
+    pairs: &[String],
+) -> Result<RequestAnswer, String> {
     let pick = |options: &[botd_client::domain::RequestOption], value: &str| {
         options
             .iter()

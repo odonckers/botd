@@ -179,8 +179,8 @@ fn write_thread(db: &Connection, thread: &Thread) -> rusqlite::Result<()> {
     db.prepare_cached(
         "INSERT OR REPLACE INTO rm_threads (thread_id, project_id, title, provider, model,
              permission_mode, archived, created_at, last_activity_at, turn_count, queued_turns,
-             item_count, active_turn, active_phase)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             item_count, active_turn, active_phase, tools, origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?
     .execute(params![
         thread.id().to_string(),
@@ -197,6 +197,8 @@ fn write_thread(db: &Connection, thread: &Thread) -> rusqlite::Result<()> {
         int(thread.items().len())?,
         active.map(|t| t.id().to_string()),
         active.map(|t| tag(&t.phase())).transpose()?,
+        json(thread.tools())?,
+        tag(&thread.origin())?,
     ])?;
     Ok(())
 }

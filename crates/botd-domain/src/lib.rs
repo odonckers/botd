@@ -47,5 +47,6 @@ pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
     ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
     ProviderContent, Question, QuestionAnswer, RequestAnswer, RequestDetails, RequestOption,
-    RequestResolution, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    RequestResolution, ThreadOrigin, ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage,
+    UserMessage,
 };

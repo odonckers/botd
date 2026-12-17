@@ -21,7 +21,8 @@ use botd_domain::{
     EVENT_SCHEMA_VERSION, Event, Feature, FileChange, FileChangeKind, ItemOutcome, ItemResult,
     NativeThreadRef, PermissionMode, ProjectEvent, ProviderContent, ProviderInstanceId, Question,
     QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution,
-    StreamId, ThreadEvent, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
+    StreamId, ThreadEvent, ThreadOrigin, ToolKind, Tools, TurnCheckpoint, TurnOutcome, TurnPhase,
+    Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -105,6 +106,22 @@ impl Vocab {
         }
     }
 
+    fn created(&mut self, tools: &Tools, origin: ThreadOrigin) {
+        tag!(self, origin, ThreadOrigin { Session, Ask });
+        for kind in tools.iter() {
+            tag!(
+                self,
+                kind,
+                ToolKind {
+                    Web,
+                    Read,
+                    Edit,
+                    Shell
+                }
+            );
+        }
+    }
+
     fn thread_event(&mut self, event: &ThreadEvent) {
         tag!(
             self,
@@ -132,6 +149,9 @@ impl Vocab {
                 TurnSettled,
             }
         );
+        if let ThreadEvent::ThreadCreated { tools, origin, .. } = event {
+            self.created(tools, *origin);
+        }
         match event {
             ThreadEvent::ThreadCreated {
                 model,
@@ -385,6 +405,9 @@ fn project(event: ProjectEvent) -> Event {
     }
 }
 
+/// A thread started by `bot ask`, sampled from version 2 on.
+const ASK: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xa5);
+
 fn thread(event: ThreadEvent) -> Event {
     Event::Thread {
         thread: THREAD,
@@ -474,7 +497,21 @@ fn samples() -> Vec<Event> {
             provider: claude.clone(),
             model: opus.clone(),
             permission_mode: PermissionMode::ApprovalRequired,
+            tools: Tools::all(),
+            origin: ThreadOrigin::Session,
         }),
+        Event::Thread {
+            thread: ASK,
+            event: ThreadEvent::ThreadCreated {
+                project: PROJECT,
+                title: "what does git rerere do".to_owned(),
+                provider: claude.clone(),
+                model: opus.clone(),
+                permission_mode: PermissionMode::Auto,
+                tools: [ToolKind::Web, ToolKind::Read].into_iter().collect(),
+                origin: ThreadOrigin::Ask,
+            },
+        },
         thread(ThreadEvent::ThreadRenamed {
             title: "parser".to_owned(),
         }),
@@ -883,12 +920,11 @@ fn every_payload_names_its_type() {
 
 #[test]
 fn the_stored_form_matches_the_golden_file() {
-    assert_golden("events-v1.json", &stored(&samples()));
+    assert_golden("events-v2.json", &stored(&samples()));
 }
 
-#[test]
-fn the_golden_file_decodes_to_the_samples() {
-    let decoded: Vec<Event> = read_golden("events-v1.json")
+fn decode_golden(name: &str) -> Vec<Event> {
+    read_golden(name)
         .iter()
         .map(|row| {
             Event::decode(
@@ -898,8 +934,33 @@ fn the_golden_file_decodes_to_the_samples() {
             )
             .unwrap()
         })
-        .collect();
-    assert_eq!(decoded, samples());
+        .collect()
+}
+
+#[test]
+fn the_golden_file_decodes_to_the_samples() {
+    assert_eq!(decode_golden("events-v2.json"), samples());
+}
+
+/// Version 1 had no tool kinds or origin on a new thread. Its threads
+/// read as sessions that may use every kind of tool.
+#[test]
+fn version_1_events_decode_as_sessions_with_every_tool() {
+    let as_v1 = samples()
+        .into_iter()
+        .filter(|e| e.stream() != StreamId::Thread(ASK))
+        .map(|mut event| {
+            if let Event::Thread {
+                event: ThreadEvent::ThreadCreated { tools, origin, .. },
+                ..
+            } = &mut event
+            {
+                *tools = Tools::all();
+                *origin = ThreadOrigin::Session;
+            }
+            event
+        });
+    assert_eq!(decode_golden("events-v1.json"), as_v1.collect::<Vec<_>>());
 }
 
 #[test]

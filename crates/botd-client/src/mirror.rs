@@ -216,6 +216,8 @@ mod tests {
                 options: std::collections::BTreeMap::default(),
             },
             permission_mode: PermissionMode::ApprovalRequired,
+            tools: botd_domain::Tools::all(),
+            origin: botd_domain::ThreadOrigin::Session,
         };
         mirror
             .apply(Sequence(2), &record(2, Some(created)))

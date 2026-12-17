@@ -105,10 +105,12 @@ case "$1" in
 esac
 printf '%s\n' "$@" > '{args}'
 env > '{env}'
+pwd > '{cwd}'
 {SCRIPT_ENV}='{script}' exec '{exe}' --exact standin --nocapture --test-threads=1
 "#,
             args = home.path().join("args").display(),
             env = home.path().join("env").display(),
+            cwd = home.path().join("cwd").display(),
             script = script.display(),
             exe = std::env::current_exe().unwrap().display(),
         );
@@ -476,4 +478,73 @@ fn a_relative_home_is_refused_at_config_check() {
         let check = home.bot(&["config", "check"]);
         assert!(check.status.success(), "{good}: {}", text(&check).1);
     }
+}
+
+/// `bot ask` with no config asks with web tools only, in a folder of its
+/// own under the data directory, prints only the reply when its output is
+/// not a terminal, and leaves a session `bot sessions --asks` lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quick_ask_prints_the_reply_and_keeps_its_session() {
+    let home = Home::new();
+    let server = home.serve(&[]).await;
+    let ask = home.bot(&["ask", "what", "is", "botd?"]);
+    let (out, err) = text(&ask);
+    assert!(ask.status.success(), "{err}\n{}", server.log());
+    assert_eq!(out.trim(), REPLY);
+    assert!(err.contains("bot ask -r"), "{err}");
+
+    let args = home.args();
+    assert!(
+        args.iter().any(|a| a == "--tools=WebSearch,WebFetch"),
+        "{args:?}"
+    );
+    assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
+    let cwd = lines(&home.path().join("cwd")).concat();
+    let asks = home.paths().path(Location::Asks);
+    assert!(
+        Path::new(&cwd).parent() == Some(asks.as_path()),
+        "{cwd} not in {}",
+        asks.display()
+    );
+
+    let listed = home.bot(&["sessions", "--asks", "--json"]);
+    let (out, err) = text(&listed);
+    assert!(listed.status.success(), "{err}");
+    let threads: Vec<Value> = serde_json::from_str(&out).unwrap();
+    assert_eq!(threads.len(), 1, "{out}");
+    assert_eq!(threads[0]["origin"], "ask");
+    let id = threads[0]["id"].as_str().unwrap();
+    assert!(Path::new(&cwd).ends_with(id), "{cwd} for {id}");
+
+    let session = home.new_session("say hello");
+    server.settled(session).await;
+    let all = home.bot(&["sessions"]);
+    let (out, _) = text(&all);
+    assert_eq!(out.lines().count(), 2, "{out}");
+    let only_asks = home.bot(&["sessions", "--asks"]);
+    let (out, _) = text(&only_asks);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.contains(id) && out.contains("ask"), "{out}");
+    server.stop();
+}
+
+/// `bot ask --here` reads the folder it is run in: the ask runs there,
+/// with read tools beside the web ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quick_ask_here_runs_in_this_folder_and_may_read_it() {
+    let home = Home::new();
+    let server = home.serve(&[]).await;
+    let ask = home.bot(&["ask", "--here", "what is this?"]);
+    let (out, err) = text(&ask);
+    assert!(ask.status.success(), "{err}\n{}", server.log());
+    assert_eq!(out.trim(), REPLY);
+    let args = home.args();
+    assert!(
+        args.iter()
+            .any(|a| a == "--tools=WebSearch,WebFetch,Read,Glob,Grep"),
+        "{args:?}"
+    );
+    let cwd = lines(&home.path().join("cwd")).concat();
+    assert_eq!(Path::new(&cwd), home.path().canonicalize().unwrap());
+    server.stop();
 }

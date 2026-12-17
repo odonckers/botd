@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use botd_domain::{
     ModelSelection, NativeThreadRef, PermissionMode, ProviderCapabilities, ProviderInstanceId,
-    RequestAnswer, RequestId, ThreadId, TurnId, UserMessage,
+    RequestAnswer, RequestId, ThreadId, Tools, TurnId, UserMessage,
 };
 use tokio::sync::mpsc;
 
@@ -197,6 +197,9 @@ pub struct EnsureThread {
     pub thread: ThreadId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
+    /// The kinds of tool the agent may use. An adapter that cannot hold the
+    /// agent to them fails the call, and never emulates the limit.
+    pub tools: Tools,
     /// The conversation to resume, from an earlier session.
     pub resume: Option<NativeThreadRef>,
 }

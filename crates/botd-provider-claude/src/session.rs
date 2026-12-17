@@ -281,6 +281,7 @@ impl ClaudeSession {
                     &request.model,
                     effort,
                     request.permission_mode,
+                    &request.tools,
                     inner.launch.bypass,
                 ),
                 cwd: inner.launch.cwd.clone(),

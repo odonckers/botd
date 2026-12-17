@@ -672,6 +672,8 @@ proptest! {
             provider: ProviderInstanceId("claude".to_owned()),
             model: model("opus"),
             permission_mode: PermissionMode::Auto,
+            tools: botd_domain::Tools::all(),
+            origin: botd_domain::ThreadOrigin::Session,
         };
         stream.apply(&created, Timestamp(0)).unwrap();
         for event in &events {

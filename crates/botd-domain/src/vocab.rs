@@ -1,6 +1,6 @@
 //! Thread settings and transcript vocabulary shared by adapters, the engine and clients.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,81 @@ pub enum PermissionMode {
     Auto,
     /// Nothing is asked.
     FullAccess,
+}
+
+/// A kind of tool an agent may use, in botd's own terms. Each provider
+/// adapter maps a set of kinds to its CLI's own controls.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    /// Searching the web and fetching pages.
+    Web,
+    /// Reading files.
+    Read,
+    /// Changing files.
+    Edit,
+    /// Running commands.
+    Shell,
+}
+
+impl ToolKind {
+    pub const ALL: [Self; 4] = [Self::Web, Self::Read, Self::Edit, Self::Shell];
+}
+
+/// The kinds of tool a thread's agent may use. A thread that names none
+/// may use every kind, as every thread could before kinds existed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
+pub struct Tools(BTreeSet<ToolKind>);
+
+impl Tools {
+    pub fn all() -> Self {
+        ToolKind::ALL.into_iter().collect()
+    }
+
+    pub fn is_all(&self) -> bool {
+        self.0.len() == ToolKind::ALL.len()
+    }
+
+    pub fn contains(&self, kind: ToolKind) -> bool {
+        self.0.contains(&kind)
+    }
+
+    #[must_use]
+    pub fn with(mut self, kind: ToolKind) -> Self {
+        self.0.insert(kind);
+        self
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ToolKind> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl FromIterator<ToolKind> for Tools {
+    fn from_iter<I: IntoIterator<Item = ToolKind>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+/// What started a thread, so it can be found again by how it began.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadOrigin {
+    /// A session started from the TUI or with `bot new`.
+    #[default]
+    Session,
+    /// A quick question asked with `bot ask`.
+    Ask,
 }
 
 /// A model and its per-model options, such as reasoning effort.

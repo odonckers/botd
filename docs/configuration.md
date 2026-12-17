@@ -450,8 +450,6 @@ default = "writer"
 
 Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [Quick questions](./ask.md).
 
-**Not yet available:** `bot ask` comes in milestone 3. The keys are checked today, and nothing reads them yet.
-
 <!-- generated from the schema: config.ask -->
 
 | Key             | Type             | Default                                                          | Applies | Project-scoped | Meaning                                                                                                                                                     |

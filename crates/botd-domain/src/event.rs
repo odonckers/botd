@@ -14,7 +14,7 @@ use crate::project::ProjectEvent;
 use crate::thread::ThreadEvent;
 
 /// The payload schema version this build writes.
-pub const EVENT_SCHEMA_VERSION: u32 = 1;
+pub const EVENT_SCHEMA_VERSION: u32 = 2;
 
 /// One domain event and the stream it belongs to.
 ///
@@ -58,7 +58,9 @@ impl Event {
         if schema_version == 0 || schema_version > EVENT_SCHEMA_VERSION {
             return Err(DecodeError::UnknownVersion(schema_version));
         }
-        // Upcasting steps go here, one per version: `if schema_version < 2 { payload = v1_to_v2(stream, payload); }`.
+        // Upcasting steps go here, one per version: `if schema_version < 3 { payload = v2_to_v3(stream, payload); }`.
+        // Version 2 added `tools` and `origin` to `thread_created`. Their serde
+        // defaults are the step from version 1.
         match stream {
             StreamId::Project(project) => Ok(Self::Project {
                 project,

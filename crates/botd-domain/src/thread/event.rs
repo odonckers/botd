@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::id::{ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, TurnId};
 use crate::vocab::{
     ItemOutcome, ModelSelection, PermissionMode, ProviderContent, RequestDetails,
-    RequestResolution, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    RequestResolution, ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
 };
 
 /// What happened to a thread. Stored forever.
@@ -19,6 +19,12 @@ pub enum ThreadEvent {
         provider: ProviderInstanceId,
         model: ModelSelection,
         permission_mode: PermissionMode,
+        /// Absent in events recorded before tool kinds existed, which
+        /// allowed every kind.
+        #[serde(default)]
+        tools: Tools,
+        #[serde(default)]
+        origin: ThreadOrigin,
     },
     ThreadRenamed {
         title: String,

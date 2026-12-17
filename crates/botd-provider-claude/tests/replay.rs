@@ -216,6 +216,7 @@ fn ensure(resume: Option<&str>) -> EnsureThread {
         thread: THREAD,
         model: model("sonnet"),
         permission_mode: PermissionMode::ApprovalRequired,
+        tools: botd_provider::domain::Tools::all(),
         resume: resume.map(|r| NativeThreadRef(r.to_owned())),
     }
 }
