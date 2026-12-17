@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::{ApiError, Code};
-use crate::file::{MemoryFile, derived_id};
+use crate::file::{MemoryFile, import_id};
 use crate::index::Index;
 use crate::log::PrimingLog;
 use crate::memory::{Kind, Memory, Mind, SourceType, WrittenBy};
@@ -372,16 +372,24 @@ impl Store {
 
     /// `POST /v1/import`. Every file is checked before any is written. A
     /// file whose id the mind holds replaces that memory in its own file;
-    /// one with no id gets the id derived from its path, so importing the
-    /// same folder again changes nothing.
+    /// one with no id gets an id derived from its path, apart from the ids
+    /// of files written by hand, and keeps its recorded time, so importing
+    /// the same folder again changes nothing.
     pub fn import(&mut self, mind: &Mind, body: &Value) -> Result<Value> {
         let files = object(body)?
             .get("files")
             .and_then(Value::as_array)
             .ok_or_else(|| bad("`files` must be a list."))?;
+        self.refresh(&[mind])?;
+        let recorded: HashMap<Uuid, OffsetDateTime> = self
+            .index
+            .memories(&[mind])?
+            .into_iter()
+            .map(|m| (m.id, m.recorded_at))
+            .collect();
         let mut accepted: Vec<(Uuid, String)> = Vec::new();
         let mut refused = Vec::new();
-        let now = OffsetDateTime::now_utc();
+        let now = times::now();
         for file in files {
             let path = file.get("path").and_then(Value::as_str);
             let content = file.get("content").and_then(Value::as_str);
@@ -403,8 +411,11 @@ impl Store {
                     if let Ok(Some(id)) = f.id() {
                         accepted.push((id, content.to_owned()));
                     } else {
-                        let id = derived_id(mind, path);
+                        let id = import_id(mind, path);
                         f.set_str("id", &id.to_string());
+                        if f.front.get("recorded_at").is_none() {
+                            f.set_time("recorded_at", Some(*recorded.get(&id).unwrap_or(&now)));
+                        }
                         accepted.push((id, f.render()));
                     }
                 }
@@ -417,7 +428,6 @@ impl Store {
                 format!("Two files have the id {id}; nothing was imported."),
             ));
         }
-        self.refresh(&[mind])?;
         let dir = self.mind_dir(mind);
         for (id, text) in &accepted {
             let name = self

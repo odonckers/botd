@@ -203,6 +203,15 @@ pub fn derived_id(mind: &Mind, name: &str) -> Uuid {
     )
 }
 
+/// The id of an imported file that names none: stable for its path in
+/// the import, and never the id of a file written by hand in the mind.
+pub fn import_id(mind: &Mind, path: &str) -> Uuid {
+    Uuid::new_v5(
+        &Uuid::NAMESPACE_URL,
+        format!("botmemd:import/{}/{path}", mind.as_str()).as_bytes(),
+    )
+}
+
 fn ids(front: &DocumentMut, key: &str) -> Result<Vec<Uuid>, Unreadable> {
     let Some(item) = front.get(key) else {
         return Ok(Vec::new());

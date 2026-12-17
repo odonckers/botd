@@ -773,3 +773,27 @@ fn pin_and_edit_keep_the_recorded_time_of_a_file_that_does_not_set_it() {
     assert_eq!(edited["recorded_at"], recorded);
     assert_eq!(edited["id"], id);
 }
+
+#[test]
+fn importing_a_file_with_no_id_never_replaces_a_hand_written_file_of_that_name() {
+    let botmemd = Botmemd::start();
+    fs::create_dir_all(botmemd.mind("scout")).unwrap();
+    let mine = botmemd.mind("scout").join("mine.md");
+    let text = "+++\nkind = \"trait\"\n+++\nPatient.\n";
+    fs::write(&mine, text).unwrap();
+    let import = json!({"files": [{"path": "mine.md", "content": "+++\nkind = \"trait\"\n+++\nHasty.\n"}]});
+
+    let first = botmemd.ok("POST", "/v1/import", "scout", Some(&import));
+    assert_eq!(first["imported"], 1);
+    assert_eq!(fs::read_to_string(&mine).unwrap(), text);
+    let mut contents: Vec<String> = memories(&botmemd, "/v1/memories")
+        .iter()
+        .map(|m| m["content"].as_str().unwrap().to_owned())
+        .collect();
+    contents.sort();
+    assert_eq!(contents, ["Hasty.", "Patient."]);
+
+    let second = botmemd.ok("POST", "/v1/import", "scout", Some(&import));
+    assert_eq!(second["imported"], 1);
+    assert_eq!(memories(&botmemd, "/v1/memories").len(), 2, "idempotent");
+}

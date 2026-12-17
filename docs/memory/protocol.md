@@ -173,7 +173,7 @@ Each file is one memory in the [file format](#the-file-format). `path` is relati
 
 Adds a folder of Markdown files to a mind, in the body form `export` answers with. Call: `import`. The query takes `mind`.
 
-A file whose `id` the mind already holds replaces that memory, so importing the same folder twice changes nothing after the first time. A file with no `id` gets one the server derives from its `path`, so a second import replaces it too. The server answers with what it did:
+A file whose `id` the mind already holds replaces that memory, so importing the same folder twice changes nothing after the first time. A file with no `id` gets one the server derives from its `path`, so a second import replaces it too. That id is never one the server gives a file already in the mind, so an import never replaces a file a person wrote there by hand. The server answers with what it did:
 
 ```json
 {"imported": 12, "refused": [{"path": "notes/draft.md", "message": "The front matter is not TOML."}]}
