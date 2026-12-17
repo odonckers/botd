@@ -1,10 +1,12 @@
 [package]
 name = "botd-server"
+description = "The botd server: hosts the engine and serves the wire protocol on a local socket"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 # The peer's process group, to tell an agent from an operator, and the host

@@ -23,25 +23,26 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
-publish = false
+repository = "https://github.com/odonckers/botd"
+homepage = "https://botd.sh"
 
 # Path dependencies between members. Which crate may depend on which is set by
 # `uses` and `forbids` in .ael/system.k and enforced by `ael check`.
 [workspace.dependencies]
-botd-domain = { path = "crates/botd-domain" }
-botd-config = { path = "crates/botd-config" }
-botd-store = { path = "crates/botd-store" }
-botd-provider = { path = "crates/botd-provider" }
-botd-provider-claude = { path = "crates/botd-provider-claude" }
-botd-provider-codex = { path = "crates/botd-provider-codex" }
-botd-vcs = { path = "crates/botd-vcs" }
-botd-memory = { path = "crates/botd-memory" }
-botd-engine = { path = "crates/botd-engine" }
-botd-protocol = { path = "crates/botd-protocol" }
-botd-server = { path = "crates/botd-server" }
-botd-client = { path = "crates/botd-client" }
-botd-tui = { path = "crates/botd-tui" }
-botmemd = { path = "crates/botmemd" }
+botd-domain = { path = "crates/botd-domain", version = "0.1.0" }
+botd-config = { path = "crates/botd-config", version = "0.1.0" }
+botd-store = { path = "crates/botd-store", version = "0.1.0" }
+botd-provider = { path = "crates/botd-provider", version = "0.1.0" }
+botd-provider-claude = { path = "crates/botd-provider-claude", version = "0.1.0" }
+botd-provider-codex = { path = "crates/botd-provider-codex", version = "0.1.0" }
+botd-vcs = { path = "crates/botd-vcs", version = "0.1.0" }
+botd-memory = { path = "crates/botd-memory", version = "0.1.0" }
+botd-engine = { path = "crates/botd-engine", version = "0.1.0" }
+botd-protocol = { path = "crates/botd-protocol", version = "0.1.0" }
+botd-server = { path = "crates/botd-server", version = "0.1.0" }
+botd-client = { path = "crates/botd-client", version = "0.1.0" }
+botd-tui = { path = "crates/botd-tui", version = "0.1.0" }
+botmemd = { path = "crates/botmemd", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
