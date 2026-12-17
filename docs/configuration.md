@@ -119,6 +119,16 @@ Read by the server.
 durability = "normal"
 ```
 
+> **Not yet available.** The store still uses SQLite. Milestone 3 moves it, and the activity log, to PostgreSQL, and adds these keys. Until then the server rejects them as unknown.
+
+| Key            | Type   | Default     | Meaning                                                                                                                                                                                                                  |
+| -------------- | ------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `database`     | string | `"managed"` | `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only, started before anything else and shown in `botd status`. A `postgres://` URL uses your own server; its password comes from a file or an environment variable, never this file. |
+| `postgres_bin` | string | `""`        | The directory with `initdb` and `postgres` for the managed database. Empty means the first found on `PATH`.                                                                                                             |
+| `inline_limit` | size   | `"64KiB"`   | The largest step body kept in the activity log's row. Larger bodies are stored as attachment files and linked.                                                                                                          |
+
+With PostgreSQL, `durability = "full"` is `synchronous_commit = on` and `"normal"` is `synchronous_commit = off`.
+
 ### `[threads]`
 
 Read by the server. Applies to new threads, including worker threads, unless a profile or bot file sets its own value.
@@ -474,7 +484,8 @@ The `[access]` table says what a bot may do beyond its own tasks. With no table,
 | `oversee`     | string           | `"none"`      | Whose tasks and threads it may read, message and stop: `none`, `reports` or `team`.                                                                                            |
 | `sessions`    | string           | `"none"`      | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open).                                                     |
 | `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker. |
-| `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`.                                         |
+| `configure`   | array of strings | `[]`          | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
+| `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                           |
 
 `talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager`, `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager) and `all`.
 

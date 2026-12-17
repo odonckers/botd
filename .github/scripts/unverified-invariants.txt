@@ -21,3 +21,6 @@ webhooks_are_authenticated
 bot_reach_is_checked
 created_bots_never_exceed_their_maker
 notifications_never_answer
+access_changes_need_the_user
+activity_reads_are_scoped
+secrets_stay_out_of_the_record

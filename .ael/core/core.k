@@ -10,7 +10,7 @@ import ael.ref
 
 ael.Interface("event_log_format") {
     title = "Event log format"
-    statement = "The SQLite schema and the JSON encoding of stored events: an append-only event table ordered by one global sequence, read-model tables, command receipts, and attachment files beside the database."
+    statement = "The PostgreSQL schema and the JSON encoding of stored events: an append-only event table ordered by one global sequence, read-model tables, command receipts, pending effects, the steps table, the `activity` and `spans` views, the role per bot with its row-level security policies, and attachment files beside the database."
     mechanism = "format"
     compatibility = "Forward-only migrations. A stored event is never rewritten or deleted by an upgrade. A newer binary reads every event an older one wrote, by upcasting old shapes when it decodes them."
     preserves = [ref.invariant("log_is_append_only"), ref.invariant("read_models_are_rebuildable")]
@@ -42,7 +42,7 @@ ael.Invariant("effects_survive_crashes") {
 
 ael.Invariant("events_and_read_models_commit_together") {
     title = "Events and read models commit together"
-    statement = "A command's receipt, its events, the read-model changes they cause and the pending effects they owe commit in one SQLite transaction, and subscribers are notified only after it commits."
+    statement = "A command's receipt, its events, the read-model changes they cause and the pending effects they owe commit in one PostgreSQL transaction, and subscribers are notified only after it commits."
     rationale = "A crash between two transactions would leave a read model ahead of or behind the log, and a subscriber told before commit could show state that was rolled back."
     category = "consistency"
     scope = [ref.component("store"), ref.component("engine")]
@@ -125,7 +125,7 @@ ael.Operation(ref.component("store"), "commit") {
         CommandIdTaken = "The command id already has a receipt on another stream. Nothing is written. A client reused an id, and telling it the command was accepted would be false."
         Unencodable = "An event of the batch has no stored form, for example a payload with no type. Nothing is written. This is a bug in the caller."
         EffectIdTaken = "A pending effect in the batch uses a command id that is already pending, already has a receipt, or is the batch's own command. Nothing is written."
-        StorageFailure = "SQLite reported an error. The outcome is unknown, because a commit that fails late can still be found committed after a restart. The caller retries with the same command id, which returns the stored outcome if the batch did commit, and never decides the command again under a new id."
+        StorageFailure = "PostgreSQL reported an error or could not be reached. The outcome is unknown, because a commit that fails late can still be found committed after a restart. The caller retries with the same command id, which returns the stored outcome if the batch did commit, and never decides the command again under a new id."
     }
     preserves = [
         ref.invariant("log_is_append_only")
@@ -162,7 +162,7 @@ ael.Operation(ref.component("store"), "migrate_and_rebuild") {
 
 ael.Config(ref.component("store"), "durability") {
     title = "store.durability"
-    statement = "Whether each commit is flushed to disk before it is acknowledged (`full`, the default, which survives power loss) or left to SQLite's WAL checkpoint (`normal`, which survives a process crash but can lose the last commits on power loss)."
+    statement = "Whether each commit is flushed to disk before it is acknowledged (`full`, the default, PostgreSQL's `synchronous_commit = on`, which survives power loss) or not (`normal`, `synchronous_commit = off`, which survives a crash of botd but can lose the last commits when PostgreSQL or the machine stops suddenly)."
     set_at = "boot"
     values = ["normal", "full"]
     default = "full"
@@ -170,11 +170,11 @@ ael.Config(ref.component("store"), "durability") {
 
 ael.Decision("event_log_is_the_truth") {
     title = "The event log is the source of truth"
-    statement = "botd keeps every domain event forever in its own SQLite log and derives all read models from it. Streaming text and live command output are not events."
+    statement = "botd keeps every domain event forever in its own log in PostgreSQL and derives all read models from it. Streaming text and live command output are not events."
     rationale = "A full log gives exact client resume from any sequence, a rebuild path when a read-model bug ships, and an audit trail of what agents did. Keeping high-volume streaming out of the log keeps it small enough to retain."
     rejected_alternatives = {
         read_models_as_truth_with_pruned_log = "Pruning events after about a day only works when events are whole-row upserts, and then a read-model bug cannot be repaired by replay and a client past the prune boundary must reload everything."
-        non_sql_embedded_store = "Read models need indexed queries and the user should be able to inspect the data with standard SQLite tools."
+        non_sql_embedded_store = "Read models need indexed queries and the user should be able to inspect the data with standard SQL tools."
         store_streaming_deltas_as_events = "Token-level deltas would dominate the log and make full retention impractical."
     }
     motivated_by = [ref.requirement("durable_threads"), ref.requirement("multi_client_attach")]
@@ -578,4 +578,106 @@ ael.Decision("checkpoints_are_hidden_git_commits") {
     }
     motivated_by = [ref.requirement("workspace_safety_net")]
     governs = [ref.component("vcs")]
+}
+
+# ---- Activity log -------------------------------------------------------------
+# Every step botd takes, with a timestamp, in the same PostgreSQL database as
+# the event log, readable by each bot only for itself and the bots it oversees.
+
+ael.Requirement("everything_is_on_the_record") {
+    title = "Everything is on the record"
+    statement = "Every prompt sent, reply received, tool call, wait for a model, decision, message, memory call, script run, routine run, webhook, setting change and refusal is recorded with a timestamp and the bot, session, thread, task and turn it belongs to, and can be queried by the user and, for its own history, by the bot."
+    rationale = "The user wants to see exactly what a bot did and when, and a bot should be able to check what it actually did instead of trusting its memory."
+}
+
+ael.State(ref.component("store"), "steps") {
+    title = "Steps"
+    statement = "Append-only table of the finer steps that are not domain events: one row per step with a UUIDv7 id, the time it happened, the bot (none for plain sessions and the daemon), the session, thread, task and turn, a kind such as `prompt.sent`, `tool.call` or `config.changed`, the actor, a one-line summary and a JSON body. A step that takes time is a `start` row and an `end` row sharing a span id. A body over `store.inline_limit` is stored as an attachment and linked. The `activity` view joins steps with domain events as `event.<type>` rows, and the `spans` view pairs starts with ends."
+    form = "log"
+    persistence = "disk"
+    access = "owner_only"
+    concurrency = "append_only"
+    consistency = "Steps are written in batches after they happen, so a reader can see a step a moment late. A step that belongs to a command commits with that command."
+    preserves = [ref.invariant("activity_reads_are_scoped"), ref.invariant("secrets_stay_out_of_the_record")]
+}
+
+ael.Invariant("activity_reads_are_scoped") {
+    title = "A bot reads only its own record"
+    statement = "A query from a bot's agent runs on a connection logged in as that bot's own database role, in a read-only transaction with a statement timeout and a row limit, and row-level security on the event and step tables shows it only rows of its own bot and of the bots its `oversee` reaches. A plain session's agent sees only its own session's rows. Only the user reads everything."
+    rationale = "Bots must not stumble into each other's history. Enforcing it in the database, rather than in botd's query code, keeps it true for any query, including raw SQL. It is protection against mistakes and the `bot` path; an agent with unrestricted file access runs as the user and needs the provider's sandbox to keep it out of botd's data directory."
+    category = "security"
+    scope = [ref.component("store"), ref.component("server")]
+}
+
+ael.Invariant("recording_never_blocks_a_turn") {
+    title = "Recording never blocks a turn"
+    statement = "Recording a step returns at once. Steps wait in a bounded queue for one writer that inserts them in batches, and an insert that is retried changes nothing. When the queue is full the oldest unwritten steps are dropped and a `log.dropped` step records how many."
+    rationale = "The record exists to explain the work. It must never be the reason the work slows or stops."
+    category = "liveness"
+    scope = [ref.component("store"), ref.component("engine")]
+}
+
+ael.Invariant("secrets_stay_out_of_the_record") {
+    title = "Secrets stay out of the record"
+    statement = "No thread token, device token, database password or value of a config key marked secret is written to a step or an event. Adapters redact them from prompts, tool input and tool output before recording."
+    rationale = "The record is kept forever and bots can read it. A secret in it would leak to every reader for good."
+    category = "security"
+    scope = [ref.component("store"), ref.component("engine"), ref.component("provider_claude"), ref.component("provider_codex")]
+}
+
+ael.Operation(ref.component("store"), "record_step") {
+    title = "Record a step"
+    statement = "Queues one step for the writer, minting its id and time. Called by the engine, the server, the provider adapters through the engine, and the memory client."
+    writes = [ref.component("store").state("steps")]
+    effects = ["io"]
+    post = ["The call returns before the step is written.", "Writing the same step twice leaves one row."]
+    preserves = [ref.invariant("recording_never_blocks_a_turn"), ref.invariant("secrets_stay_out_of_the_record")]
+    satisfies = [ref.requirement("everything_is_on_the_record")]
+}
+
+ael.Operation(ref.component("store"), "query_activity") {
+    title = "Query the activity log"
+    statement = "Answers a filtered read of the `activity` and `spans` views (by bot, session, thread, task, kind, time range and full-text match, newest or oldest first, paged), or a read-only SQL statement, as the caller's role: the admin role for the user, the bot's or session's role for an agent."
+    reads = [ref.component("store").state("steps"), ref.component("store").state("event_log")]
+    effects = ["io", "blocking"]
+    post = ["A statement that writes, or that runs past its timeout, is refused and changes nothing."]
+    errors = {
+        NotReadOnly = "The SQL tried to write or to change its role. Nothing ran."
+        TimedOut = "The query ran past its statement timeout and was cancelled."
+    }
+    preserves = [ref.invariant("activity_reads_are_scoped")]
+    satisfies = [ref.requirement("everything_is_on_the_record")]
+}
+
+ael.Config(ref.component("store"), "database") {
+    title = "store.database"
+    statement = "`managed`, where botd runs its own PostgreSQL cluster in `$XDG_DATA_HOME/botd/postgres/` on a Unix socket only, or a `postgres://` URL of the user's own server, whose password comes from a file or an environment variable, never from the config. With a URL, botd needs a role that can create roles, or the user runs the SQL `botd store setup --print` writes."
+    set_at = "boot"
+    default = "managed"
+}
+
+ael.Config(ref.component("store"), "postgres_bin") {
+    title = "store.postgres_bin"
+    statement = "The directory holding `initdb` and `postgres` for the managed cluster. Empty means the first found on `PATH`."
+    set_at = "boot"
+}
+
+ael.Config(ref.component("store"), "inline_limit") {
+    title = "store.inline_limit"
+    statement = "The largest step body kept in the row. A larger body is stored as an attachment by content hash and the row links to it."
+    set_at = "dynamic"
+    default = "64KiB"
+}
+
+ael.Decision("one_postgres_database") {
+    title = "All storage is one PostgreSQL database"
+    statement = "The event log, read models, receipts, pending effects and the activity log of finer steps live in one PostgreSQL database, which botd runs itself by default. While it is unreachable botd accepts no new work and says why in `botd status` and in every front end. An existing SQLite `botd.db` is imported once, in sequence order, and kept."
+    rationale = "The user wants the full record in PostgreSQL so it can be queried, joined and searched in one place, and wants each bot kept to its own history by the database itself. Database roles and row-level security give that for any query. One database means one thing to run, back up and query."
+    rejected_alternatives = {
+        postgres_beside_sqlite = "Keeps the finished SQLite store and lets botd run without PostgreSQL, but means two databases, a copy of every event, and two things to back up. The user chose one database."
+        activity_in_sqlite = "No new process, but SQLite has no roles, so per-bot isolation would rest on botd's query code and raw SQL could not be offered to agents safely."
+        database_url_for_agents = "Each agent would hold a password, and a statement could switch to another role with `set role`."
+    }
+    motivated_by = [ref.requirement("everything_is_on_the_record"), ref.requirement("durable_threads")]
+    governs = [ref.component("store"), ref.interface("event_log_format")]
 }
