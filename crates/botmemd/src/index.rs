@@ -1,0 +1,404 @@
+//! The search index, a cache of the files in SQLite. It is rebuilt from the
+//! files when it is missing or out of date, and each mind's folder is
+//! checked against it before every call.
+
+use std::collections::HashMap;
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension as _, params};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::file::MemoryFile;
+use crate::memory::{Memory, Mind};
+
+/// Bumped whenever the schema changes; an index of another version is
+/// deleted and built again.
+const VERSION: i32 = 1;
+
+const SCHEMA: &str = "
+CREATE TABLE file (
+    mind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mtime INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    ino INTEGER NOT NULL,
+    -- 0: indexed; 1: does not parse; 2: another file holds its id.
+    state INTEGER NOT NULL,
+    PRIMARY KEY (mind, name)
+);
+CREATE TABLE memory (
+    rowid INTEGER PRIMARY KEY,
+    mind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    text TEXT NOT NULL,
+    changed INTEGER NOT NULL,
+    UNIQUE (mind, id),
+    UNIQUE (mind, name)
+);
+CREATE VIRTUAL TABLE fts USING fts5(content, tokenize = 'unicode61 remove_diacritics 0');
+";
+
+const INDEXED: i64 = 0;
+const UNREADABLE: i64 = 1;
+const DUPLICATE: i64 = 2;
+
+pub struct Index {
+    path: PathBuf,
+    conn: Connection,
+    ino: u64,
+}
+
+fn sql(e: rusqlite::Error) -> io::Error {
+    io::Error::other(e)
+}
+
+/// A file's stamp: when a stamp changes, the file is read again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    mtime: i64,
+    size: i64,
+    ino: i64,
+}
+
+impl Stamp {
+    fn of(meta: &fs::Metadata) -> Self {
+        Self {
+            mtime: meta.mtime() * 1_000_000_000 + meta.mtime_nsec(),
+            size: meta.size().cast_signed(),
+            ino: meta.ino().cast_signed(),
+        }
+    }
+}
+
+impl Index {
+    /// Opens the index at `path`, building it anew when it is missing, of
+    /// another version or unreadable.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        }
+        if let Ok(Some(index)) = Self::open_current(path) {
+            return Ok(index);
+        }
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            match fs::remove_file(PathBuf::from(name)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        let conn = Connection::open(path).map_err(sql)?;
+        conn.execute_batch(SCHEMA).map_err(sql)?;
+        conn.pragma_update(None, "user_version", VERSION)
+            .map_err(sql)?;
+        let ino = fs::metadata(path)?.ino();
+        Ok(Self {
+            path: path.to_owned(),
+            conn,
+            ino,
+        })
+    }
+
+    fn open_current(path: &Path) -> io::Result<Option<Self>> {
+        let Ok(meta) = fs::metadata(path) else {
+            return Ok(None);
+        };
+        let conn = Connection::open(path).map_err(sql)?;
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(sql)?;
+        Ok((version == VERSION).then(|| Self {
+            path: path.to_owned(),
+            conn,
+            ino: meta.ino(),
+        }))
+    }
+
+    /// Opens the index again when its file was deleted or replaced.
+    pub fn reopen_if_gone(&mut self) -> io::Result<()> {
+        if fs::metadata(&self.path).is_ok_and(|m| m.ino() == self.ino) {
+            return Ok(());
+        }
+        *self = Self::open(&self.path)?;
+        Ok(())
+    }
+
+    /// Brings one mind up to date with its folder: files added, changed or
+    /// removed since the last call. A file that does not parse, or whose id
+    /// another file in the mind holds, is skipped and named in the log once.
+    pub fn sync(&mut self, minds: &Path, mind: &Mind) -> io::Result<()> {
+        let dir = minds.join(mind.as_str());
+        let disk = memory_files(&dir)?;
+
+        let tx = self.conn.transaction().map_err(sql)?;
+        let indexed: HashMap<String, (Stamp, i64)> = {
+            let mut query = tx
+                .prepare("SELECT name, mtime, size, ino, state FROM file WHERE mind = ?1")
+                .map_err(sql)?;
+            query
+                .query_map([mind.as_str()], |row| {
+                    Ok((
+                        row.get(0)?,
+                        (
+                            Stamp {
+                                mtime: row.get(1)?,
+                                size: row.get(2)?,
+                                ino: row.get(3)?,
+                            },
+                            row.get(4)?,
+                        ),
+                    ))
+                })
+                .map_err(sql)?
+                .collect::<Result<_, _>>()
+                .map_err(sql)?
+        };
+        for name in indexed.keys().filter(|name| !disk.contains_key(*name)) {
+            remove_memory(&tx, mind, name)?;
+            tx.execute(
+                "DELETE FROM file WHERE mind = ?1 AND name = ?2",
+                params![mind.as_str(), name],
+            )
+            .map_err(sql)?;
+        }
+        let mut changed: Vec<(&String, Stamp, bool)> = disk
+            .iter()
+            .filter_map(|(name, stamp)| match indexed.get(name) {
+                Some((old, state)) if old == stamp => {
+                    (*state == DUPLICATE).then_some((name, *stamp, false))
+                }
+                _ => Some((name, *stamp, true)),
+            })
+            .collect();
+        changed.sort_by(|a, b| a.0.cmp(b.0));
+        for (name, stamp, is_new) in changed {
+            remove_memory(&tx, mind, name)?;
+            let state = index_file(&tx, &dir, mind, name, stamp, is_new)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO file (mind, name, mtime, size, ino, state)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    mind.as_str(),
+                    name,
+                    stamp.mtime,
+                    stamp.size,
+                    stamp.ino,
+                    state
+                ],
+            )
+            .map_err(sql)?;
+        }
+        tx.commit().map_err(sql)
+    }
+
+    /// Every memory in these minds.
+    pub fn memories(&self, minds: &[&Mind]) -> io::Result<Vec<Memory>> {
+        let mut query = self
+            .conn
+            .prepare("SELECT mind, name, text, changed FROM memory WHERE mind = ?1")
+            .map_err(sql)?;
+        let mut out = Vec::new();
+        for mind in minds {
+            let rows = query
+                .query_map([mind.as_str()], |row| {
+                    Ok((
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                })
+                .map_err(sql)?;
+            for row in rows {
+                let (name, text, changed) = row.map_err(sql)?;
+                let changed = OffsetDateTime::from_unix_timestamp_nanos(i128::from(changed))
+                    .unwrap_or(OffsetDateTime::UNIX_EPOCH);
+                // The text parsed when it was indexed.
+                if let Ok(memory) =
+                    MemoryFile::parse(&text).and_then(|f| f.memory(mind, &name, changed))
+                {
+                    out.push(memory);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The memories in these minds that hold any of `words`, with their
+    /// BM25 relevance, higher is better.
+    pub fn search(&self, minds: &[&Mind], words: &[String]) -> io::Result<Vec<(Uuid, f64)>> {
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let expression = words
+            .iter()
+            .map(|w| format!("\"{w}\""))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let mut query = self
+            .conn
+            .prepare(
+                "SELECT m.id, bm25(fts, 1.0) FROM fts JOIN memory m ON m.rowid = fts.rowid
+                 WHERE fts MATCH ?1 AND m.mind = ?2",
+            )
+            .map_err(sql)?;
+        let mut out = Vec::new();
+        for mind in minds {
+            let rows = query
+                .query_map(params![expression, mind.as_str()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+                })
+                .map_err(sql)?;
+            for row in rows {
+                let (id, score) = row.map_err(sql)?;
+                if let Ok(id) = Uuid::parse_str(&id) {
+                    out.push((id, -score));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Each indexed file of a mind, by name, with its text.
+    pub fn files(&self, mind: &Mind) -> io::Result<Vec<(String, String)>> {
+        let mut query = self
+            .conn
+            .prepare("SELECT name, text FROM memory WHERE mind = ?1 ORDER BY name")
+            .map_err(sql)?;
+        query
+            .query_map([mind.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(sql)?
+            .collect::<Result<_, _>>()
+            .map_err(sql)
+    }
+
+    /// The name of the file that holds a memory.
+    pub fn file_of(&self, mind: &Mind, id: Uuid) -> io::Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT name FROM memory WHERE mind = ?1 AND id = ?2",
+                params![mind.as_str(), id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sql)
+    }
+}
+
+/// Reads one file into the index, and answers its state.
+fn index_file(
+    tx: &rusqlite::Transaction<'_>,
+    dir: &Path,
+    mind: &Mind,
+    name: &str,
+    stamp: Stamp,
+    is_new: bool,
+) -> io::Result<i64> {
+    let path = dir.join(name);
+    let read = fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|_| "The file is not UTF-8.".to_owned()))
+        .and_then(|text| {
+            let changed = OffsetDateTime::from_unix_timestamp_nanos(i128::from(stamp.mtime))
+                .unwrap_or(OffsetDateTime::UNIX_EPOCH);
+            let file = MemoryFile::parse(&text).map_err(|e| e.0)?;
+            let memory = file.memory(mind, name, changed).map_err(|e| e.0)?;
+            Ok((text, memory))
+        });
+    Ok(match read {
+        Err(message) => {
+            if is_new {
+                eprintln!("botmemd: skipped {}: {message}", path.display());
+            }
+            UNREADABLE
+        }
+        Ok((text, memory)) => {
+            let inserted = tx
+                .execute(
+                    "INSERT OR IGNORE INTO memory (mind, id, name, text, changed)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        mind.as_str(),
+                        memory.id.to_string(),
+                        name,
+                        text,
+                        stamp.mtime
+                    ],
+                )
+                .map_err(sql)?;
+            if inserted == 0 {
+                if is_new {
+                    eprintln!(
+                        "botmemd: skipped {}: another file in the mind has id {}.",
+                        path.display(),
+                        memory.id
+                    );
+                }
+                DUPLICATE
+            } else {
+                tx.execute(
+                    "INSERT INTO fts (rowid, content) VALUES (?1, ?2)",
+                    params![tx.last_insert_rowid(), memory.content],
+                )
+                .map_err(sql)?;
+                INDEXED
+            }
+        }
+    })
+}
+
+/// The memory files in a mind's folder, with their stamps: every `.md`
+/// file at its top level whose name does not start with a dot.
+fn memory_files(dir: &Path) -> io::Result<HashMap<String, Stamp>> {
+    let mut files = HashMap::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(files),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.starts_with('.') || !is_md(&name) {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(entry.path())
+            && meta.is_file()
+        {
+            files.insert(name, Stamp::of(&meta));
+        }
+    }
+    Ok(files)
+}
+
+/// Whether a file name ends in `.md`, in any case.
+pub fn is_md(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+fn remove_memory(tx: &rusqlite::Transaction<'_>, mind: &Mind, name: &str) -> io::Result<()> {
+    let rowid: Option<i64> = tx
+        .query_row(
+            "SELECT rowid FROM memory WHERE mind = ?1 AND name = ?2",
+            params![mind.as_str(), name],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql)?;
+    if let Some(rowid) = rowid {
+        tx.execute("DELETE FROM fts WHERE rowid = ?1", [rowid])
+            .map_err(sql)?;
+        tx.execute("DELETE FROM memory WHERE rowid = ?1", [rowid])
+            .map_err(sql)?;
+    }
+    Ok(())
+}

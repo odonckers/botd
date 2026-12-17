@@ -173,7 +173,7 @@ Each file is one memory in the [file format](#the-file-format). `path` is relati
 
 Adds a folder of Markdown files to a mind, in the body form `export` answers with. Call: `import`. The query takes `mind`.
 
-A file whose `id` the mind already holds replaces that memory, so importing the same folder twice changes nothing after the first time. A file with no `id` gets a new one. The server answers with what it did:
+A file whose `id` the mind already holds replaces that memory, so importing the same folder twice changes nothing after the first time. A file with no `id` gets one the server derives from its `path`, so a second import replaces it too. The server answers with what it did:
 
 ```json
 {"imported": 12, "refused": [{"path": "notes/draft.md", "message": "The front matter is not TOML."}]}
@@ -183,7 +183,7 @@ Every file is checked before any is written. Two files with one id answer `409` 
 
 ## The file format
 
-`export` and `import` move memories as Markdown files with TOML front matter between `+++` lines. The body after the closing line is the memory's content, as it is.
+`export` and `import` move memories as Markdown files with TOML front matter between `+++` lines. The body after the closing line is the memory's content, as it is, less the one line feed that ends the file. A server writes that line feed after the content.
 
 ```markdown
 +++

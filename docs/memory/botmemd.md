@@ -31,7 +31,7 @@ botmemd listens on `$XDG_RUNTIME_DIR/botd/memory.sock` (or `$XDG_STATE_HOME/botd
 
 The files are the record. The index is built from them: when it is missing, out of date, or older than a file, botmemd reads the files again. Before each call, botmemd checks each mind's folder for files added, changed or removed, so an edit you make by hand is what the next priming sees.
 
-Each file is in the memory protocol's [file format](./protocol.md#the-file-format): TOML front matter between `+++` lines, then the content. A new file is named `<id>.md`. You can name your own files anything that ends in `.md`, and leave `id` out: botmemd then derives a stable id from the file's path. A file that does not parse is skipped and named in botmemd's log.
+Each file is in the memory protocol's [file format](./protocol.md#the-file-format): TOML front matter between `+++` lines, then the content. A new file is named `<id>.md`. You can name your own files anything that ends in `.md`, and leave `id` out: botmemd then derives a stable id from the file's path. botmemd reads the files at the top of a mind's folder, and skips names that start with a dot. A file that does not parse, or whose id another file in the mind already has, is skipped and named in botmemd's log.
 
 When a turn's record cites refs, botmemd resolves them against that priming's line in `primings.jsonl` and writes the ids into the episode's front matter as `cited_ids`. Citation counts are read from those.
 
@@ -39,7 +39,7 @@ When a turn's record cites refs, botmemd resolves them against that priming's li
 
 botmemd fills Priming's three layers in order: standing, cued, recent. A memory shown in one layer is not shown in a later one. A memory whose `valid_to` has passed is shown in no layer, except an intent, which stays and is marked overdue.
 
-Every memory in the agent's mind and in the person's mind may be shown, since you are the only reader of every channel.
+Every memory in the agent's mind and in the person's mind may be shown, since you are the only reader of every channel. When both minds hold a memory with the same id, as after importing one mind into the other, the priming shows the agent's.
 
 ### Standing
 
@@ -66,6 +66,8 @@ The layer holds facts, episodes and intents. It takes, in this order:
 2. the newest memory about a person in the event's `subject_ids`,
 3. the other matches, best first,
 4. the other memories about those people, newest first.
+
+A match's `why` is `matches_event`. A memory about the people is `about_these_people`, or `open_promise` when it is an intent.
 
 A memory that does not fit is skipped, and the smaller ones after it are tried.
 

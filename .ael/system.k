@@ -550,6 +550,9 @@ ael.Component("botmemd") {
     parent = ref.component("workspace")
     runtime = "process_entry_point"
     implements = [ref.interface("memory_protocol")]
+    uses = [
+        ael.Use(ref.component("config")) { purpose = "Its settings from the `[botmemd]` table and its paths from the XDG layout." }
+    ]
     satisfies = [ref.requirement("memory_works_out_of_the_box"), ref.requirement("see_and_fix_memory")]
     preserves = [ref.invariant("memory_files_are_the_record")]
     forbids = [
@@ -973,4 +976,8 @@ impl.Bind(ref.invariant("every_action_is_in_the_action_table")) {
 
 impl.Bind(ref.component("cli")) {
     owns = [impl.glob("crates/botd/**")]
+}
+
+impl.Bind(ref.component("botmemd")) {
+    owns = [impl.glob("crates/botmemd/**")]
 }
