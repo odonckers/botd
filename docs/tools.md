@@ -17,9 +17,10 @@ diff     = "ydiff -s"
 git      = "lazygit"
 markdown = "leaf --watch {file}"
 files    = "yazi"
+browser  = "carbonyl {url}"
 ```
 
-The command runs in the directory of the thread on screen, its worktree when it has one. `{file}` is the file you picked, and `{base}` is the commit the thread started from. When a setting is unset, the action that uses it is hidden.
+The command runs in the directory of the thread on screen, its worktree when it has one. `{file}` is the file you picked, `{url}` the link you picked, and `{base}` the commit the thread started from. When a setting is unset, the action that uses it is hidden.
 
 ## Diffs
 
@@ -45,6 +46,18 @@ Bots write plans, notes and reports in Markdown, and tasks can carry Markdown fi
 | --- | --- |
 | [leaf](https://github.com/RivoLink/leaf) | A Markdown previewer in the terminal that reloads on save with `--watch` and reads standard input. Our default suggestion. |
 | [glow](https://github.com/charmbracelet/glow) | Renders Markdown in the terminal, with a file browser. |
+
+## The web
+
+Links in a conversation or on a task open in your terminal browser when you set `tools.browser`, and in your usual browser otherwise.
+
+| Tool | Why |
+| --- | --- |
+| [Carbonyl](https://github.com/fathyb/carbonyl) | Chromium running in the terminal, so modern pages work. |
+| [Browsh](https://www.brow.sh) | A text browser that renders pages with Firefox behind it. |
+| [w3m](https://github.com/tats/w3m) | A quick, plain text browser for documentation and simple pages. |
+
+Bots can browse too. [agent-browser](https://github.com/vercel-labs/agent-browser) is a command line a bot drives one command at a time, reading each page as compact text. Install it, or wrap it in a script, and bots can use it like any other tool.
 
 ## Files and editing
 
