@@ -22,6 +22,7 @@
 // Test support panics, with a message, when it cannot do its job.
 #![allow(clippy::missing_panics_doc)]
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
@@ -225,16 +226,14 @@ fn start_cluster() -> Target {
     // end of a pipe whose write end the cluster keeps open until then, and a
     // static is never dropped.
     static CLUSTER: OnceLock<Cluster> = OnceLock::new();
-    let root = std::env::temp_dir().join(format!("botd-t-{}", std::process::id()));
-    let spec = ClusterSpec {
-        data_dir: root.join("data"),
-        socket_dir: root.join("s"),
-        bin_dir: None,
-        log: root.join("postgres.log"),
-        throwaway: Some(root.clone()),
-    };
-    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{}: {e}", root.display()));
-    let cluster = Cluster::start(&spec).unwrap_or_else(|e| {
+    // The watchdog removes the directory when the server has stopped.
+    let root = tempfile::Builder::new()
+        .prefix("botd-t-")
+        .tempdir()
+        .unwrap_or_else(|e| panic!("cannot make a directory for the test cluster: {e}"))
+        .keep();
+    let cluster = Cluster::start(&ClusterSpec::throwaway(&root)).unwrap_or_else(|e| {
+        let _ = std::fs::remove_dir_all(&root);
         panic!(
             "tests need a PostgreSQL server. {e}\n\
              Install PostgreSQL 16 or newer and run as a user other than root, or set \
@@ -257,8 +256,8 @@ fn start_cluster() -> Target {
 pub fn require_postgres() -> bool {
     let why = if rustix::process::getuid().is_root() {
         "initdb refuses to run as root"
-    } else if !Cluster::installed(None) {
-        "PostgreSQL 16 or newer is not installed or not on PATH"
+    } else if postgres_bin_dir().is_none() {
+        "PostgreSQL 16 or newer is not installed where botd looks for it"
     } else {
         return true;
     };
@@ -268,6 +267,13 @@ pub fn require_postgres() -> bool {
     );
     eprintln!("skipped: {why}");
     false
+}
+
+/// The directory of the PostgreSQL a cluster runs when nothing names one, for
+/// a test that starts a `postgres` of its own.
+#[must_use]
+pub fn postgres_bin_dir() -> Option<PathBuf> {
+    Cluster::found_bin_dir()
 }
 
 /// What a server error says, which `Display` for the client's error leaves out.

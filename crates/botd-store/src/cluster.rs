@@ -8,12 +8,16 @@
 //!
 //! # Login
 //!
-//! The cluster is made with `--auth-local=trust --auth-host=reject`, and
-//! its only role is a superuser named `botd`. Trust is safe here because
-//! nothing else can reach the server: it has no TCP listener, the socket
-//! directory is `0700`, and the socket file itself is `0700`. Peer
-//! authentication would also check the caller's user name, but it needs
-//! that name in the role, and botd cannot read it without the C library.
+//! The cluster is made with `--auth-local=scram-sha-256 --auth-host=reject`
+//! and one role, a superuser named `botd`, whose password `initdb` takes from a
+//! file botd wrote first: 64 random hex digits, mode `0600`, beside the
+//! cluster and outside it. The socket is in a directory only its owner can
+//! enter, but every process of that user can, including the agents botd runs.
+//! With trust login each of them would be a superuser by connecting; with a
+//! password it takes reading the file as well. That keeps out a process that
+//! only finds the socket, and a tool that tries it. It does not keep out an
+//! agent running with the user's full rights, which can read the file too.
+//! Roles with less than superuser rights are for later.
 //!
 //! # Shutdown
 //!
@@ -24,14 +28,35 @@
 //! killed botd leaves no server behind. The script is in its own process
 //! group, so a signal sent to botd's group does not reach it first.
 //!
-//! A `postgres` that outlives that anyway, because someone killed the
-//! script, is stopped by the next [`Cluster::start`] with `pg_ctl stop`
-//! before it starts a fresh one. Reusing it is not an option: botd would
-//! not be its parent and could not stop it.
+//! [`Cluster::stop`] waits for the server to end and says if it did not.
+//! Dropping a [`Cluster`] only starts the shutdown and returns, so it never
+//! holds up the thread that drops it: an async caller stops it on a blocking
+//! thread, and drop is a last resort.
+//!
+//! # A server that was left running
+//!
+//! A `postgres` that outlives its script, because someone killed the script,
+//! is stopped by the next [`Cluster::start`] with `pg_ctl stop` before it
+//! starts a fresh one. Reusing it is not an option: botd would not be its
+//! parent and could not stop it. `postmaster.pid` names a process, but after
+//! a reboot or a long time that number can belong to any process at all, so
+//! `pg_ctl` is only asked to stop a process whose command line, which `ps`
+//! reports, is a `postgres` run on this data directory. Any other process
+//! is left alone and the file is removed as stale.
+//!
+//! # Which PostgreSQL
+//!
+//! `store.postgres_bin` names the directory with `postgres`, `initdb` and
+//! `pg_ctl`. When it is empty the first directory with all three whose
+//! `postgres` is version 16 or newer is used, looking on `PATH`, then where
+//! `pg_config --bindir` points, then in Debian's `/usr/lib/postgresql/*/bin`
+//! and Homebrew's `postgresql@*/bin`, the newest version first. A cluster
+//! belongs to the major version that made it: a different one is refused with
+//! the two versions named, because `postgres` cannot open it.
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Seek as _, SeekFrom};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -43,6 +68,9 @@ use crate::target::Target;
 /// The role and the database the cluster is made with.
 const ROLE: &str = "botd";
 const DATABASE: &str = "botd";
+
+/// The oldest major version of PostgreSQL botd runs.
+const MIN_MAJOR: u32 = 16;
 
 /// How long a start may take before botd gives up. A start after a crash
 /// replays the log first.
@@ -67,18 +95,22 @@ const LOG_TAIL: u64 = 2048;
 /// Runs `"$@"` in the background and waits on it, and ends it when stdin
 /// closes. Its first argument is a directory to remove afterwards, or empty.
 ///
-/// `cat` holds the lifeline on file descriptor 3, because a background
-/// command's own stdin is `/dev/null`. SIGINT asks `postgres` for a fast
+/// A background command's own stdin is `/dev/null`, so the lifeline moves to
+/// file descriptor 3. A subshell watches it with `read`, a builtin, so that
+/// killing the subshell leaves nothing behind that still holds the pipe:
+/// with `cat`, a `postgres` that ended on its own left a `cat` waiting until
+/// botd let go. When the pipe closes, SIGINT asks `postgres` for a fast
 /// shutdown. The script's status is `postgres`'s.
 const WATCHDOG: &str = r#"cleanup=$1; shift
 exec 3<&0 </dev/null
 "$@" >&2 3<&- &
 pg=$!
-( cat <&3 >/dev/null; kill -s INT "$pg" 2>/dev/null ) &
+( read -r _ <&3; kill -s INT "$pg" 2>/dev/null ) &
 watcher=$!
 wait "$pg"
 status=$?
 kill "$watcher" 2>/dev/null
+wait "$watcher" 2>/dev/null
 if [ -n "$cleanup" ]; then rm -rf "$cleanup"; fi
 exit "$status""#;
 
@@ -94,31 +126,115 @@ const THROWAWAY_SETTINGS: &[&str] = &[
     "max_connections=300",
 ];
 
-/// Where the cluster lives and which `postgres` runs it.
+/// Where the cluster lives and which `postgres` runs it. Made by one of the
+/// constructors, which are the only ways to ask for a cluster that skips
+/// `fsync` or whose directory is deleted when it stops.
 #[derive(Clone, Debug)]
 pub struct ClusterSpec {
-    /// The cluster's directory, `$XDG_DATA_HOME/botd/postgres`. Created by
-    /// `initdb` on the first start.
-    pub data_dir: PathBuf,
-    /// The directory of the Unix socket. Created owner-only if missing.
-    pub socket_dir: PathBuf,
-    /// The directory with `initdb`, `postgres` and `pg_ctl`; `None` looks
-    /// for `postgres` on `PATH`.
-    pub bin_dir: Option<PathBuf>,
-    /// Where `postgres` writes its log. Appended to, and moved aside at the
-    /// start when it is large.
-    pub log: PathBuf,
-    /// A cluster for tests: no `fsync` anywhere, so a crash can corrupt it,
-    /// and the watchdog deletes this directory once `postgres` has
-    /// stopped. It must hold the data directory and the log.
-    pub throwaway: Option<PathBuf>,
+    data_dir: PathBuf,
+    socket_dir: PathBuf,
+    log: PathBuf,
+    bin_dir: Option<PathBuf>,
+    /// Where the password is kept, for a cluster that logs in with one.
+    password_file: Option<PathBuf>,
+    /// No `fsync` anywhere, so a crash can corrupt it, and the watchdog
+    /// deletes this directory once `postgres` has stopped. It holds the
+    /// whole cluster.
+    throwaway_root: Option<PathBuf>,
+}
+
+impl ClusterSpec {
+    /// A cluster that keeps its data, as botd runs it.
+    ///
+    /// `data_dir` is the cluster's directory, made by `initdb` on the first
+    /// start. `password_file` holds the password botd logs in with: made
+    /// with the cluster, readable by its owner only, and kept outside
+    /// `data_dir`. `socket_dir` holds the Unix socket and is made owner-only
+    /// if it is missing. `log` is where `postgres` writes, appended to and
+    /// moved aside at the start when it is large.
+    #[must_use]
+    pub const fn durable(
+        data_dir: PathBuf,
+        password_file: PathBuf,
+        socket_dir: PathBuf,
+        log: PathBuf,
+    ) -> Self {
+        Self {
+            data_dir,
+            socket_dir,
+            log,
+            bin_dir: None,
+            password_file: Some(password_file),
+            throwaway_root: None,
+        }
+    }
+
+    /// The directory with `initdb`, `postgres` and `pg_ctl`. `None` looks
+    /// for a PostgreSQL as the module docs say.
+    #[must_use]
+    pub fn with_bin_dir(mut self, bin_dir: Option<PathBuf>) -> Self {
+        self.bin_dir = bin_dir;
+        self
+    }
+
+    /// A cluster that keeps its data, as [`durable`](Self::durable) does,
+    /// laid out inside `root`, for tests of the cluster itself. Nothing
+    /// removes `root`.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn in_dir(root: &Path) -> Self {
+        Self::durable(
+            root.join("data"),
+            root.join("password"),
+            root.join("s"),
+            root.join("postgres.log"),
+        )
+    }
+
+    /// A cluster for tests, laid out inside `root` and deleted with it. It
+    /// skips every promise of durability, logs in without a password, and
+    /// the watchdog removes `root` once `postgres` has stopped, however it
+    /// stopped. `root` is a directory the caller made for this and nothing
+    /// else.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn throwaway(root: &Path) -> Self {
+        let mut spec = Self::in_dir(root);
+        spec.password_file = None;
+        spec.throwaway_root = Some(root.to_owned());
+        spec
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn socket_dir(&self) -> &Path {
+        &self.socket_dir
+    }
+
+    pub fn log(&self) -> &Path {
+        &self.log
+    }
 }
 
 /// Why a cluster did not start or stop.
 #[derive(Debug)]
 pub enum ClusterError {
-    /// `initdb`, `postgres` or `pg_ctl` was not found.
+    /// No PostgreSQL of version 16 or newer, with `initdb`, `postgres` and
+    /// `pg_ctl`, was found where the text says it looked.
     NotInstalled(String),
+    /// botd runs as root, which `initdb` and `postgres` refuse.
+    Root,
+    /// The cluster was made by another major version of PostgreSQL than the
+    /// one that would run it. `postgres` cannot open it; `pg_upgrade` can
+    /// convert it.
+    WrongVersion {
+        data_dir: PathBuf,
+        cluster: u32,
+        binaries: u32,
+        bin_dir: PathBuf,
+    },
     Io {
         what: String,
         error: io::Error,
@@ -131,62 +247,92 @@ impl fmt::Display for ClusterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotInstalled(why) | Self::Failed(why) => f.write_str(why),
+            Self::Root => f.write_str("initdb and postgres refuse to run as root"),
+            Self::WrongVersion {
+                data_dir,
+                cluster,
+                binaries,
+                bin_dir,
+            } => write!(
+                f,
+                "the cluster in {} was made by PostgreSQL {cluster}, and the PostgreSQL in {} \
+                 is version {binaries}, which cannot open it. Run PostgreSQL {cluster}'s \
+                 binaries, or convert the cluster with pg_upgrade",
+                data_dir.display(),
+                bin_dir.display()
+            ),
             Self::Io { what, error } => write!(f, "{what}: {error}"),
         }
     }
 }
 
-impl std::error::Error for ClusterError {}
+impl std::error::Error for ClusterError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
 
 fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ClusterError {
     let what = what.into();
     move |error| ClusterError::Io { what, error }
 }
 
-/// A running cluster. Dropping it shuts the server down.
+/// A running cluster. [`stop`](Self::stop) shuts the server down and waits;
+/// dropping it starts the shutdown and returns.
 pub struct Cluster {
     target: Target,
-    running: Option<Running>,
+    running: Running,
 }
 
 struct Running {
     /// The watchdog script, which ends when `postgres` does.
-    script: Child,
+    script: Option<Child>,
     /// The write end of the lifeline. Closing it stops `postgres`.
     lifeline: Option<ChildStdin>,
 }
 
+/// The programs of one PostgreSQL installation, and its version.
 struct Binaries {
+    dir: PathBuf,
     postgres: PathBuf,
     initdb: PathBuf,
     pg_ctl: PathBuf,
+    major: u32,
 }
 
 impl Cluster {
-    /// Whether `initdb`, `postgres` and `pg_ctl` can be found.
+    /// The directory of the PostgreSQL that [`start`](Self::start) runs when
+    /// the spec names none, if there is one.
     #[cfg(feature = "testing")]
-    pub(crate) fn installed(bin_dir: Option<&Path>) -> bool {
-        Binaries::find(bin_dir).is_ok()
+    pub(crate) fn found_bin_dir() -> Option<PathBuf> {
+        Binaries::find(None).ok().map(|bins| bins.dir)
     }
 
     /// Creates the cluster if it does not exist, stops one that a crashed
     /// server left running, starts it, and waits until it accepts
     /// connections and the `botd` database exists.
     ///
-    /// Blocks.
+    /// Blocks: see [`Target::connect`].
     pub fn start(spec: &ClusterSpec) -> Result<Self, ClusterError> {
+        if rustix::process::getuid().is_root() {
+            return Err(ClusterError::Root);
+        }
         check_paths(spec)?;
         let bins = Binaries::find(spec.bin_dir.as_deref())?;
         private_dir(&spec.socket_dir)?;
         initialize(&bins, spec)?;
         stop_leftover(&bins, &spec.data_dir)?;
+        let password = read_password(spec)?;
 
         let log = open_log(&spec.log)?;
         let mut script = Command::new("/bin/sh")
             .arg("-c")
             .arg(WATCHDOG)
             .arg("botd-postgres")
-            .arg(spec.throwaway.as_deref().unwrap_or(Path::new("")))
+            .arg(spec.throwaway_root.as_deref().unwrap_or(Path::new("")))
             .arg(&bins.postgres)
             .arg("-D")
             .arg(&spec.data_dir)
@@ -199,7 +345,11 @@ impl Cluster {
             .args(["-c", "unix_socket_permissions=0700"])
             .args(["-c", "port=5432"])
             .args(["-c", "log_checkpoints=off"])
-            .args(if spec.throwaway.is_some() {
+            // The default, POSIX shared memory, is removed by systemd when
+            // the user has no session left, which kills a server that a
+            // user-level service runs.
+            .args(["-c", "dynamic_shared_memory_type=mmap"])
+            .args(if spec.throwaway_root.is_some() {
                 THROWAWAY_SETTINGS
             } else {
                 &[]
@@ -213,17 +363,17 @@ impl Cluster {
             .spawn()
             .map_err(io_error("starting postgres"))?;
         let lifeline = script.stdin.take();
-        let mut running = Running { script, lifeline };
-
+        let target = Target::socket(&spec.socket_dir, ROLE, DATABASE, password.as_deref());
         // On an error, dropping `running` closes the lifeline and stops what started.
-        wait_until_ready(&mut running.script, spec)?;
-        Ok(Self {
-            target: Target::socket(&spec.socket_dir, ROLE, DATABASE),
-            running: Some(running),
-        })
+        let mut running = Running {
+            script: Some(script),
+            lifeline,
+        };
+        wait_until_ready(&mut running, &target, spec)?;
+        Ok(Self { target, running })
     }
 
-    /// The `botd` database on the cluster's socket.
+    /// The `botd` database on the cluster's socket, logged in as the cluster's role.
     pub fn target(&self) -> &Target {
         &self.target
     }
@@ -235,30 +385,33 @@ impl Cluster {
     }
 
     /// Asks the server for a fast shutdown, which ends every connection
-    /// and flushes what is committed, and waits until it has stopped.
+    /// and flushes what is committed, and waits until it has stopped. Blocks
+    /// for as long as that takes, up to a minute, so an async caller runs it
+    /// on a blocking thread.
     pub fn stop(mut self) -> Result<(), ClusterError> {
-        match self.running.take() {
-            Some(running) => running.shut_down(),
-            None => Ok(()),
-        }
-    }
-}
-
-impl Drop for Cluster {
-    fn drop(&mut self) {
-        if let Some(running) = self.running.take() {
-            let _ = running.shut_down();
-        }
+        self.running.shut_down()
     }
 }
 
 impl Running {
-    fn shut_down(mut self) -> Result<(), ClusterError> {
+    /// Closes the lifeline, which makes the watchdog ask `postgres` to
+    /// shut down.
+    fn signal(&mut self) {
         drop(self.lifeline.take());
+    }
+
+    fn shut_down(&mut self) -> Result<(), ClusterError> {
+        self.signal();
+        let Some(script) = self.script.as_mut() else {
+            return Ok(());
+        };
         let deadline = Instant::now() + STOP_TIMEOUT;
         loop {
-            match self.script.try_wait() {
-                Ok(Some(_)) => return Ok(()),
+            match script.try_wait() {
+                Ok(Some(_)) => {
+                    self.script = None;
+                    return Ok(());
+                }
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -274,45 +427,159 @@ impl Running {
     }
 }
 
+impl Drop for Running {
+    /// The last resort, for a cluster that nobody stopped: start the
+    /// shutdown, which the watchdog carries out, and reap the script on a
+    /// thread of its own, so that the thread that drops this never waits.
+    fn drop(&mut self) {
+        self.signal();
+        if let Some(mut script) = self.script.take() {
+            let _ = std::thread::Builder::new()
+                .name("botd-postgres-reaper".to_owned())
+                .spawn(move || script.wait());
+        }
+    }
+}
+
 impl Binaries {
     /// `postgres`, `initdb` and `pg_ctl` from one directory, so their
-    /// versions agree: `bin_dir` if given, else the first directory of
-    /// `PATH` that has a `postgres`. A relative entry of `PATH` is skipped,
-    /// so what runs does not depend on the working directory.
+    /// versions agree: `bin_dir` if given, else the first directory the
+    /// module docs list that has all three and a `postgres` of version 16 or
+    /// newer.
     fn find(bin_dir: Option<&Path>) -> Result<Self, ClusterError> {
-        let dir = match bin_dir {
-            Some(dir) => dir.to_owned(),
-            None => std::env::var_os("PATH")
-                .into_iter()
-                .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
-                .find(|dir| dir.is_absolute() && is_executable(&dir.join("postgres")))
-                .ok_or_else(|| {
-                    ClusterError::NotInstalled(
-                        "PostgreSQL is not installed: there is no `postgres` on PATH. Install \
-                         PostgreSQL 16 or newer, or set `store.postgres_bin` to the directory \
-                         that holds it"
-                            .to_owned(),
-                    )
-                })?,
-        };
-        let program = |name: &str| {
-            let path = dir.join(name);
-            if is_executable(&path) {
-                Ok(path)
+        if let Some(dir) = bin_dir {
+            let bins = Self::in_dir(dir).ok_or_else(|| {
+                ClusterError::NotInstalled(format!(
+                    "{} does not hold executable `postgres`, `initdb` and `pg_ctl` programs",
+                    dir.display()
+                ))
+            })?;
+            return if bins.major >= MIN_MAJOR {
+                Ok(bins)
             } else {
-                Err(ClusterError::NotInstalled(format!(
-                    "{} is not an executable file; `store.postgres_bin` must name the directory \
-                     with `postgres`, `initdb` and `pg_ctl`",
-                    path.display()
-                )))
+                Err(ClusterError::NotInstalled(too_old(&bins)))
+            };
+        }
+        let mut oldest_enough_not = None;
+        for dir in search_dirs() {
+            let Some(bins) = Self::in_dir(&dir) else {
+                continue;
+            };
+            if bins.major >= MIN_MAJOR {
+                return Ok(bins);
             }
-        };
-        Ok(Self {
-            postgres: program("postgres")?,
+            oldest_enough_not.get_or_insert(bins);
+        }
+        let mut why = format!(
+            "PostgreSQL {MIN_MAJOR} or newer was not found. botd looked on PATH, where \
+             `pg_config --bindir` points, in /usr/lib/postgresql/*/bin and in Homebrew's \
+             postgresql@*/bin"
+        );
+        if let Some(bins) = oldest_enough_not {
+            why = format!("{why}. {}", too_old(&bins));
+        }
+        Err(ClusterError::NotInstalled(why))
+    }
+
+    fn in_dir(dir: &Path) -> Option<Self> {
+        let program = |name: &str| Some(dir.join(name)).filter(|path| is_executable(path));
+        let postgres = program("postgres")?;
+        let major = major_version(&postgres)?;
+        Some(Self {
+            dir: dir.to_owned(),
             initdb: program("initdb")?,
             pg_ctl: program("pg_ctl")?,
+            postgres,
+            major,
         })
     }
+}
+
+fn too_old(bins: &Binaries) -> String {
+    format!(
+        "the PostgreSQL in {} is version {}, and botd needs {MIN_MAJOR} or newer",
+        bins.dir.display(),
+        bins.major
+    )
+}
+
+/// The directories that may hold a PostgreSQL, in the order they are tried.
+fn search_dirs() -> Vec<PathBuf> {
+    let path: Vec<PathBuf> = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        // A relative entry of `PATH` is skipped, so what runs does not depend
+        // on the working directory.
+        .filter(|dir| dir.is_absolute())
+        .collect();
+    let pg_config = path
+        .iter()
+        .map(|dir| dir.join("pg_config"))
+        .find(|program| is_executable(program))
+        .and_then(|program| {
+            let output = Command::new(program)
+                .arg("--bindir")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            let dir = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+            (output.status.success() && dir.is_absolute()).then_some(dir)
+        });
+    let mut dirs = path;
+    dirs.extend(pg_config);
+    dirs.extend(versioned_dirs(Path::new("/usr/lib/postgresql"), "", "bin"));
+    for brew in ["/opt/homebrew/opt", "/usr/local/opt"] {
+        dirs.extend(versioned_dirs(Path::new(brew), "postgresql@", "bin"));
+        dirs.push(Path::new(brew).join("postgresql").join("bin"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|dir| seen.insert(dir.clone()));
+    dirs
+}
+
+/// `<parent>/<prefix><version>/<child>` for every version directory in
+/// `parent`, the newest version first.
+fn versioned_dirs(parent: &Path, prefix: &str, child: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut versions: Vec<(u32, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let version = name.to_str()?.strip_prefix(prefix)?.parse().ok()?;
+            Some((version, entry.path().join(child)))
+        })
+        .collect();
+    versions.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
+    versions.into_iter().map(|(_, dir)| dir).collect()
+}
+
+/// The major version of a `postgres` program, from `postgres --version`.
+fn major_version(postgres: &Path) -> Option<u32> {
+    let output = Command::new(postgres)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| parse_major(&String::from_utf8_lossy(&output.stdout)))?
+}
+
+/// The major version in `postgres (PostgreSQL) 16.4 (Debian 16.4-1)`, which
+/// is also what a release candidate or a development build, `17beta1` or
+/// `18devel`, starts with.
+fn parse_major(version: &str) -> Option<u32> {
+    let number = version.split_once("(PostgreSQL) ")?.1;
+    let digits = number.len()
+        - number
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .len();
+    number[..digits].parse().ok()
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -322,7 +589,11 @@ fn is_executable(path: &Path) -> bool {
 /// The paths must be absolute, and the socket's must fit a socket address
 /// and survive being written into a `postgres` option.
 fn check_paths(spec: &ClusterSpec) -> Result<(), ClusterError> {
-    for dir in [&spec.data_dir, &spec.socket_dir] {
+    for dir in [&spec.data_dir, &spec.socket_dir]
+        .into_iter()
+        .chain(&spec.password_file)
+        .chain(&spec.throwaway_root)
+    {
         if !dir.is_absolute() {
             return Err(ClusterError::Failed(format!(
                 "{} is not an absolute path",
@@ -359,13 +630,17 @@ fn private_dir(dir: &Path) -> Result<(), ClusterError> {
         .map_err(io_error(format!("restricting {}", dir.display())))
 }
 
-/// Runs `initdb` into a directory beside the cluster and renames it into
-/// place, so a crash during `initdb` leaves no half-made cluster to refuse
-/// or to trust. Does nothing when the cluster exists.
+/// Makes the cluster if it does not exist, or checks that the PostgreSQL
+/// about to run it is the version that made it.
+///
+/// The cluster is made by `initdb` in a directory beside it, which is then
+/// renamed into place, so a crash during `initdb` leaves no half-made cluster
+/// to refuse or to trust. The password is written first: a crash after that
+/// leaves a password for no cluster, which the next start replaces.
 fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
     let data = &spec.data_dir;
     if data.join("PG_VERSION").exists() {
-        return Ok(());
+        return check_version(bins, data);
     }
     let parent = data.parent().ok_or_else(|| {
         ClusterError::Failed(format!("{} has no parent directory", data.display()))
@@ -381,11 +656,21 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
         .arg("-D")
         .arg(&staging)
         .args(["-U", ROLE])
-        .args(["--auth-local=trust", "--auth-host=reject"])
         // Fixed, so a cluster does not depend on the environment that
         // happened to start botd for the first time.
         .args(["--encoding=UTF8", "--locale=C"]);
-    if spec.throwaway.is_some() {
+    match (&spec.password_file, &spec.throwaway_root) {
+        (Some(file), _) => {
+            write_password(file)?;
+            initdb
+                .args(["--auth-local=scram-sha-256", "--auth-host=reject"])
+                .arg(format!("--pwfile={}", file.display()));
+        }
+        (None, _) => {
+            initdb.args(["--auth-local=trust", "--auth-host=reject"]);
+        }
+    }
+    if spec.throwaway_root.is_some() {
         initdb.arg("--no-sync");
     }
     let output = initdb
@@ -414,25 +699,101 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
         .map_err(io_error(format!("syncing {}", parent.display())))
 }
 
+/// Refuses a cluster that the PostgreSQL in `bins` did not make.
+fn check_version(bins: &Binaries, data: &Path) -> Result<(), ClusterError> {
+    let file = data.join("PG_VERSION");
+    let text =
+        fs::read_to_string(&file).map_err(io_error(format!("reading {}", file.display())))?;
+    let cluster = text.trim().split('.').next().and_then(|n| n.parse().ok());
+    match cluster {
+        Some(cluster) if cluster == bins.major => Ok(()),
+        Some(cluster) => Err(ClusterError::WrongVersion {
+            data_dir: data.to_owned(),
+            cluster,
+            binaries: bins.major,
+            bin_dir: bins.dir.clone(),
+        }),
+        None => Err(ClusterError::Failed(format!(
+            "{} does not hold a PostgreSQL version",
+            file.display()
+        ))),
+    }
+}
+
+/// Writes a new random password to `path`, readable by its owner only, and
+/// flushes it, because a cluster made with it is lost without it.
+fn write_password(path: &Path) -> Result<(), ClusterError> {
+    let password = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let parent = path.parent().ok_or_else(|| {
+        ClusterError::Failed(format!("{} has no parent directory", path.display()))
+    })?;
+    private_dir(parent)?;
+    let what = format!("writing {}", path.display());
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(io_error(&what))?;
+    // `mode` applies only to a file that is new.
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+        .and_then(|()| writeln!(file, "{password}"))
+        .and_then(|()| file.sync_all())
+        .map_err(io_error(what))
+}
+
+/// The password botd logs in with, for a cluster that has one.
+fn read_password(spec: &ClusterSpec) -> Result<Option<String>, ClusterError> {
+    let Some(file) = &spec.password_file else {
+        return Ok(None);
+    };
+    let text = fs::read_to_string(file).map_err(io_error(format!(
+        "reading {}, without which botd cannot log in to the cluster in {}",
+        file.display(),
+        spec.data_dir.display()
+    )))?;
+    match text.trim() {
+        "" => Err(ClusterError::Failed(format!("{} is empty", file.display()))),
+        password => Ok(Some(password.to_owned())),
+    }
+}
+
 /// Stops a `postgres` that a crashed server left running on the data
 /// directory, with a fast shutdown, and waits for it. A `postmaster.pid`
-/// that names no running server is left for `postgres` to replace.
+/// that does not name such a server is removed.
+///
+/// The number in the file is the last server's. After a reboot, or just long
+/// enough, it names whatever process has it now, and `pg_ctl` would send that
+/// process an interrupt. So the process is asked what it is first.
 fn stop_leftover(bins: &Binaries, data: &Path) -> Result<(), ClusterError> {
-    if !data.join("postmaster.pid").exists() {
-        return Ok(());
-    }
-    let running = Command::new(&bins.pg_ctl)
-        .arg("-D")
-        .arg(data)
-        .arg("status")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(io_error(format!("running {}", bins.pg_ctl.display())))?
-        .success();
-    if !running {
-        return Ok(());
+    let pid_file = data.join("postmaster.pid");
+    let text = match fs::read_to_string(&pid_file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_error(format!("reading {}", pid_file.display()))(e)),
+    };
+    let ours = match text
+        .lines()
+        .next()
+        .and_then(|line| line.trim().parse().ok())
+    {
+        Some(pid) => command_of(pid)
+            .map_err(io_error("asking ps about the process in postmaster.pid"))?
+            .is_some_and(|command| is_postmaster_of(&command, data)),
+        None => false,
+    };
+    if !ours {
+        return match fs::remove_file(&pid_file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                Err(io_error(format!("removing {}", pid_file.display()))(e))
+            }
+            _ => Ok(()),
+        };
     }
     let output = Command::new(&bins.pg_ctl)
         .arg("-D")
@@ -451,6 +812,52 @@ fn stop_leftover(bins: &Binaries, data: &Path) -> Result<(), ClusterError> {
             String::from_utf8_lossy(&output.stderr).trim()
         )))
     }
+}
+
+/// The command line of process `pid`, `None` when there is no such process.
+/// Asks `ps`, which Linux and macOS both have, and on a Linux without it
+/// reads `/proc`.
+fn command_of(pid: u32) -> io::Result<Option<String>> {
+    let ps = Command::new("ps")
+        .args(["-ww", "-o", "command=", "-p"])
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    match ps {
+        Ok(output) => {
+            let command = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            Ok((output.status.success() && !command.is_empty()).then_some(command))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            match fs::read(format!("/proc/{pid}/cmdline")) {
+                Ok(bytes) => Ok(Some(
+                    String::from_utf8_lossy(&bytes)
+                        .trim_end_matches('\0')
+                        .replace('\0', " "),
+                )),
+                // `/proc` is there and has no such process.
+                Err(_) if Path::new("/proc/self").exists() => Ok(None),
+                // No `ps`, and no `/proc` to ask instead.
+                Err(_) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether `command`, a process's command line, is a `postgres` run on the
+/// data directory `data`: `.../postgres -D <data> ...`.
+fn is_postmaster_of(command: &str, data: &Path) -> bool {
+    let Some((program, args)) = command.split_once(" -D ") else {
+        return false;
+    };
+    let program = program.rsplit('/').next().unwrap_or(program);
+    let data = data.to_string_lossy();
+    matches!(program, "postgres" | "postmaster")
+        && args
+            .strip_prefix(data.as_ref())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 /// Opens the log for appending, owner-only, after moving a large one aside.
@@ -473,15 +880,23 @@ fn open_log(path: &Path) -> Result<File, ClusterError> {
 
 /// Polls until the server accepts a connection, then makes sure the `botd`
 /// database exists. Fails at once when the script ends first.
-fn wait_until_ready(script: &mut Child, spec: &ClusterSpec) -> Result<(), ClusterError> {
-    let admin = Target::socket(&spec.socket_dir, ROLE, "postgres");
+fn wait_until_ready(
+    running: &mut Running,
+    target: &Target,
+    spec: &ClusterSpec,
+) -> Result<(), ClusterError> {
+    let admin = target.with_database("postgres");
     let deadline = Instant::now() + START_TIMEOUT;
     let mut pause = Duration::from_millis(20);
     let mut last: String;
     let mut client = loop {
-        if let Some(status) = script
-            .try_wait()
+        if let Some(status) = running
+            .script
+            .as_mut()
+            .map(Child::try_wait)
+            .transpose()
             .map_err(io_error("waiting for postgres"))?
+            .flatten()
         {
             return Err(ClusterError::Failed(format!(
                 "postgres stopped while starting ({status}). The end of {}:\n{}",
@@ -531,4 +946,105 @@ fn log_tail(path: &Path) -> String {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
     read().unwrap_or_else(|e| format!("(the log cannot be read: {e})"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_major_version_is_what_postgres_prints_first() {
+        for (text, major) in [
+            (
+                "postgres (PostgreSQL) 16.4 (Debian 16.4-1.pgdg120+1)",
+                Some(16),
+            ),
+            ("postgres (PostgreSQL) 17beta1\n", Some(17)),
+            ("postgres (PostgreSQL) 18devel", Some(18)),
+            ("postgres (PostgreSQL) 9.6.24", Some(9)),
+            ("postgres (PostgreSQL) ", None),
+            ("something else 16", None),
+        ] {
+            assert_eq!(parse_major(text), major, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_postgres_run_on_the_data_directory_is_ours() {
+        let data = Path::new("/home/u/.local/share/botd/postgres");
+        for (command, ours) in [
+            (
+                "/usr/lib/postgresql/16/bin/postgres -D /home/u/.local/share/botd/postgres -c listen_addresses=",
+                true,
+            ),
+            ("postgres -D /home/u/.local/share/botd/postgres", true),
+            (
+                "/opt/pg/bin/postmaster -D /home/u/.local/share/botd/postgres -c x=y",
+                true,
+            ),
+            // Another cluster, a path that only starts alike, and other programs.
+            (
+                "/usr/lib/postgresql/16/bin/postgres -D /home/u/.local/share/botd/postgres2",
+                false,
+            ),
+            ("/usr/lib/postgresql/16/bin/postgres -D /tmp/other", false),
+            ("sleep 300", false),
+            (
+                "/bin/sh -c postgres -D /home/u/.local/share/botd/postgres",
+                false,
+            ),
+            (
+                "vim /home/u/.local/share/botd/postgres/postmaster.pid",
+                false,
+            ),
+            ("", false),
+        ] {
+            assert_eq!(is_postmaster_of(command, data), ours, "{command}");
+        }
+    }
+
+    #[test]
+    fn this_process_is_found_by_its_number_and_a_dead_one_is_not() {
+        let me = command_of(std::process::id()).unwrap().unwrap();
+        assert!(me.contains("botd_store"), "{me}");
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        assert_eq!(command_of(pid).unwrap().as_deref(), Some("sleep 30"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(command_of(pid).unwrap(), None);
+    }
+
+    #[test]
+    fn versioned_directories_come_newest_first() {
+        let root = std::env::temp_dir().join(format!("botd-v-{}", uuid::Uuid::new_v4().simple()));
+        for name in [
+            "9.6",
+            "14",
+            "16",
+            "17",
+            "postgresql@15",
+            "postgresql@17",
+            "notes",
+        ] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let found = |prefix| versioned_dirs(&root, prefix, "bin");
+        assert_eq!(
+            found(""),
+            [
+                root.join("17/bin"),
+                root.join("16/bin"),
+                root.join("14/bin")
+            ]
+        );
+        assert_eq!(
+            found("postgresql@"),
+            [
+                root.join("postgresql@17/bin"),
+                root.join("postgresql@15/bin")
+            ]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }

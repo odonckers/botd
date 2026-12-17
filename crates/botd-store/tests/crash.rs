@@ -306,6 +306,11 @@ fn killing_during_migration_leaves_no_partial_schema() {
             Duration::from_millis(random_below(80)),
         );
         let session = parent.session();
+        // The server does not notice that the child is gone until its current
+        // command ends, and a CREATE DATABASE then still completes. Wait for
+        // the child's connections to end, or a database appears after the
+        // listing, and after the parent is dropped.
+        wait_for_children_to_disconnect(&session, parent.target().database());
         let children = session.column(&format!(
             "SELECT datname FROM pg_database WHERE datname LIKE '{}\\_%' ORDER BY 1",
             parent.target().database()
@@ -350,6 +355,24 @@ fn killing_during_migration_leaves_no_partial_schema() {
         seen.0, seen.1, seen.2
     );
     assert!(seen.0 + seen.1 > 0, "no kill landed inside an open");
+}
+
+/// Waits until no connection but `session`'s is open to `parent` or to a
+/// database named after it.
+fn wait_for_children_to_disconnect(session: &Session, parent: &str) {
+    let open = format!(
+        "SELECT pid FROM pg_stat_activity WHERE pid <> pg_backend_pid() \
+         AND backend_type = 'client backend' \
+         AND (datname = '{parent}' OR datname LIKE '{parent}\\_%')"
+    );
+    let until = Instant::now() + Duration::from_secs(30);
+    while !session.column(&open).is_empty() {
+        assert!(
+            Instant::now() < until,
+            "the killed child's connections never ended"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Every table, column and index of the database, as text.

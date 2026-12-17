@@ -141,13 +141,13 @@ async fn database(
                     ))
                 })?),
             };
-            let spec = ClusterSpec {
-                data_dir: paths.path(Location::Database),
-                socket_dir: paths.dir(Dir::Runtime).to_owned(),
-                bin_dir,
-                log: paths.path(Location::Logs).join("postgres.log"),
-                throwaway: None,
-            };
+            let spec = ClusterSpec::durable(
+                paths.path(Location::Database),
+                paths.path(Location::DatabasePassword),
+                paths.dir(Dir::Runtime).to_owned(),
+                paths.path(Location::Logs).join("postgres.log"),
+            )
+            .with_bin_dir(bin_dir);
             // The cluster's client runs its own runtime, which a thread of
             // this one cannot host.
             let cluster = tokio::task::spawn_blocking(move || Cluster::start(&spec))

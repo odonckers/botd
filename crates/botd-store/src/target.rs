@@ -57,8 +57,9 @@ impl Target {
         Ok(Self { config })
     }
 
-    /// A database on the Unix socket in `dir`, as the managed cluster serves it.
-    pub(crate) fn socket(dir: &Path, user: &str, database: &str) -> Self {
+    /// A database on the Unix socket in `dir`, as the managed cluster serves
+    /// it, logged in with `password` when the cluster has one.
+    pub(crate) fn socket(dir: &Path, user: &str, database: &str, password: Option<&str>) -> Self {
         let mut config = Config::new();
         config
             .host_path(dir)
@@ -66,6 +67,9 @@ impl Target {
             .user(user)
             .dbname(database)
             .connect_timeout(CONNECT_TIMEOUT);
+        if let Some(password) = password {
+            config.password(password);
+        }
         Self { config }
     }
 
@@ -235,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_socket_directory_survives_the_round_trip_through_a_url() {
-        let target = Target::socket(Path::new("/run/user/1000/botd"), "botd", "botd");
+        let target = Target::socket(Path::new("/run/user/1000/botd"), "botd", "botd", None);
         let again = Target::from_url(&target.url()).unwrap();
         assert_eq!(again.url(), target.url());
         assert_eq!(again.to_string(), "botd@/run/user/1000/botd/botd");
