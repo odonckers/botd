@@ -126,7 +126,7 @@ ael.Operation(ref.component("tui"), "render") {
     effects = { forbids = ["io", "blocking"] }
     post = [
         "At 40 columns the task pane and the picker each open with one tap in the options bar, and every action of the focused pane is in the options bar as a tap target."
-        "A frame is drawn only when the model or the visible part of the mirror changed. Nothing animates continuously."
+        "A frame is drawn only when the model or the visible part of the mirror changed, or to turn the spinner of a working task on screen. Nothing else animates, and the spinner stops when no task on screen is working."
     ]
     preserves = [ref.invariant("no_literal_colors")]
     satisfies = [ref.requirement("usable_at_phone_width"), ref.requirement("terminal_native_client")]
@@ -143,6 +143,22 @@ ael.Operation(ref.component("tui"), "drive_terminal") {
     ]
     preserves = [ref.invariant("terminal_is_restored"), ref.invariant("optional_terminal_features_degrade")]
     satisfies = [ref.requirement("any_terminal_rex_first")]
+}
+
+ael.Config(ref.component("tui"), "border") {
+    title = "tui.border"
+    statement = "The lines drawn around the conversation, the composer, the task pane and the overlays. `none` draws no lines but keeps the same layout, so titles stay on each pane's top edge."
+    set_at = "dynamic"
+    values = ["rounded", "plain", "thick", "double", "none"]
+    default = "rounded"
+}
+
+ael.Config(ref.component("tui"), "panes") {
+    title = "tui.panes"
+    statement = "How the panes sit together: `boxed` draws a box around each pane, `relaxed` the same boxes with a space around each from 80 columns, and `compact` only one line between panes."
+    set_at = "dynamic"
+    values = ["boxed", "relaxed", "compact"]
+    default = "boxed"
 }
 
 ael.Config(ref.component("tui"), "rex") {
@@ -167,7 +183,7 @@ ael.Decision("model_update_view") {
 
 ael.Decision("focused_layout") {
     title = "One conversation, its tasks, and a floating picker"
-    statement = "The screen shows one bot or session at a time. The main pane holds its conversation and composer. A pane on the right lists the bot's tasks with their status and threads, or for a session the files it changed, with the decisions waiting on the user at the top. There is no list on the left. A picker floats over the middle of the screen to switch between bots and sessions, start a session, or jump to a decision, and a decision can be answered there without opening its thread. The last line is a context options bar. Movement inside any pane uses vim motions with counts. Text entry in the composer is plain insert-style editing with a normal mode for motions."
+    statement = "The screen shows one bot or session at a time. The main pane holds its conversation and composer. A pane on the right holds the decisions waiting on the user, then a card for each task: its state, what it is doing now, and the tree of threads working on it, since a thread can start threads. Until bots hand out tasks a session stands as its own task, with the subagents its agent started as its threads. Enter on a task opens its menu: its details, its chat, or any of its threads. The conversation draws the threads its agent started as a tree where it started them. A command palette, `^x P`, finds and runs any action of the table, apart from the picker, `^x p`, that switches between bots and sessions. There is no list on the left. A picker floats over the middle of the screen to switch between bots and sessions, start a session, or jump to a decision, and a decision can be answered there without opening its thread. The last line is a context options bar. Movement inside any pane uses vim motions with counts. The composer edits as vim does, with insert, normal and visual modes, operators, text objects, a register and undo. A prefix key, ^x by default, as tmux's prefix, moves focus between panes by direction from anywhere, typing included, and the focused pane is drawn in the accent color."
     rationale = "The user wants a focused client: what they are talking to and the work it is doing, with nothing else on screen. A picker reaches everything else in two keys without a sidebar that takes width at every size, which matters most at phone width."
     rejected_alternatives = {
         left_sidebar_of_threads = "Takes width from the conversation at every size and grows with every bot and session."

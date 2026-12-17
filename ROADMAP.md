@@ -187,6 +187,7 @@ You start with chief, set up more bots by talking to it, and hand them work from
 - `bot ask` and `bot sessions`: quick questions as plain sessions, the `[ask]` settings, the `asks` project, resuming any session by id, and `tools` in profiles, mapped by each provider adapter.
 - The agent tool endpoint: start a thread, message a thread, raise a decision, create a subtask, report a task, file a capture.
 - The decision queue in the TUI and on the command line.
+- A TUI that feels finished: the terminal's own colors, bordered panes with `[tui] border` (rounded, plain, thick, double or none), a `^x` prefix that moves focus between panes by direction from anywhere, and a composer that edits as vim does, with visual mode, operators, text objects, paste, undo and shift-enter for new lines. The task pane shows a card per task with a spinner, what it is doing and its thread tree, opens a task's details, chat or threads, and `[tui] panes` picks boxed, relaxed or compact spacing.
 - Bot access in bot files: `reports_to`, `talk_to`, `delegate_to`, `escalate`, `sessions`, `oversee`, `create_bots`, and the `message_bot`, `hand_off_task`, `escalate` and `create_bot` tools, with `max_hops`.
 - Approval gates with `ask_before`, in bot files, profiles and `[threads]`.
 - Addresses and origins from the start: every event, step, message, decision and artifact names its author by address, how it came in, and whom it acts for, so shared bots later need no change to the store.

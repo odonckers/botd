@@ -2,20 +2,23 @@
 //! the update function hit-tests pointer events against the same layout
 //! the frame is drawn from.
 
-use botd_client::domain::{FileChangeKind, ItemContent, PermissionMode, ProviderContent, ThreadId};
+use botd_client::domain::ThreadId;
 use botd_client::protocol::{ShellSnapshot, ThreadStatus};
 use botd_client::{Status, SyncState};
+use botd_config::value::{Border, Panes};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 use crate::action::{self, ACTIONS, Action, Context};
-use crate::model::{Data, Focus, Model, Overlay, Screen};
+use crate::model::{Data, Focus, Mode, Model, Overlay, Screen};
+use crate::theme::{self, Badge, Look, bold, dim, reversed};
 use crate::transcript;
 use crate::update::contexts;
+use crate::vim::selection;
 
 /// From this width the task pane sits beside the conversation.
 pub const WIDE: u16 = 80;
@@ -25,23 +28,16 @@ const COMPOSER_MAX_LINES: u16 = 6;
 /// a third of the width. The conversation shows it whole.
 const BAR_LABEL: u16 = 24;
 
-fn dim() -> Style {
-    Style::new().add_modifier(Modifier::DIM)
-}
-
-fn bold() -> Style {
-    Style::new().add_modifier(Modifier::BOLD)
-}
-
-fn reversed() -> Style {
-    Style::new().add_modifier(Modifier::REVERSED)
-}
-
 /// Where everything is for the model's size.
 #[derive(Debug, Default)]
 pub struct Layout {
-    pub header: Rect,
+    /// The conversation's box, with the session's title on its top edge,
+    /// and the lines of text inside it.
+    pub transcript_box: Rect,
     pub transcript: Rect,
+    /// The composer's box, with the mode on its top edge, and the rows of
+    /// text inside it.
+    pub composer_box: Rect,
     pub composer: Rect,
     /// The task pane: beside the conversation when wide, over it when
     /// narrow and opened.
@@ -63,6 +59,41 @@ pub fn side_visible(model: &Model) -> bool {
     is_wide(model) != model.side_toggled
 }
 
+/// A pane's box in the configured border style, with a column of room
+/// inside its lines.
+pub fn pane(look: Look) -> Block<'static> {
+    let block = Block::bordered().border_set(look.border_set());
+    if look.border == Border::None {
+        block
+    } else {
+        block.padding(Padding::horizontal(1))
+    }
+}
+
+/// A pane of the screen in the configured style: a box, or under
+/// `compact` only the line above it, and the line on its left when it is
+/// the task pane beside the conversation.
+pub fn panel(look: Look, side: bool) -> Block<'static> {
+    if look.panes != Panes::Compact {
+        return pane(look);
+    }
+    let borders = if side {
+        Borders::TOP | Borders::LEFT
+    } else {
+        Borders::TOP
+    };
+    Block::new()
+        .borders(borders)
+        .border_set(look.border_set())
+        .padding(Padding::horizontal(1))
+}
+
+/// The rows a panel's lines take, above and below its text.
+fn chrome(look: Look) -> u16 {
+    let probe = Rect::new(0, 0, 10, 10);
+    probe.height - panel(look, false).inner(probe).height
+}
+
 pub fn layout(model: &Model, data: &Data) -> Layout {
     let (width, height) = model.size;
     let entries = bar_entries(model, data);
@@ -72,40 +103,55 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
     let bar_height = n16(bar_lines).clamp(1, (height / 2).max(1)).min(height);
     let bar = Rect::new(0, height - bar_height, width, bar_height);
     let body = Rect::new(0, 0, width, height - bar_height);
+    // `relaxed` leaves a space around every pane.
+    let gap = u16::from(model.look.panes == Panes::Relaxed && width >= WIDE && body.height > 8);
+    let inset = Rect::new(
+        gap,
+        gap,
+        width.saturating_sub(2 * gap),
+        body.height.saturating_sub(2 * gap),
+    );
 
     let wide = is_wide(model);
     let side_open = side_visible(model);
     let (main, side) = if wide && side_open {
         let side_width = SIDE_WIDTH.min(width / 2);
+        let main_width = inset.width.saturating_sub(side_width + gap);
         (
-            Rect::new(0, 0, width - side_width, body.height),
-            Some(Rect::new(width - side_width, 0, side_width, body.height)),
+            Rect::new(inset.x, inset.y, main_width, inset.height),
+            Some(Rect::new(
+                inset.x + main_width + gap,
+                inset.y,
+                inset.width - main_width - gap,
+                inset.height,
+            )),
         )
     } else if side_open {
-        (body, Some(body))
+        (inset, Some(inset))
     } else {
-        (body, None)
+        (inset, None)
     };
 
-    let header = Rect::new(main.x, main.y, main.width, 1.min(main.height));
-    let composer_lines = model.draft_key().map_or(0, |_| {
+    // The composer grows with its text, up to a limit, and leaves the
+    // conversation at least its edges.
+    let composer_height = model.draft_key().map_or(0, |_| {
         let text = model.draft().map_or("", |d| d.text.as_str());
-        n16(
-            composer_wrap(text, 0, usize::from(main.width.saturating_sub(2)))
-                .0
-                .len(),
-        )
+        let inner = panel(model.look, false).inner(main).width;
+        let rows = n16(composer_wrap(text, 0, usize::from(inner.saturating_sub(2)))
+            .0
+            .len());
+        (rows.min(COMPOSER_MAX_LINES) + chrome(model.look)).min(main.height.saturating_sub(2 + gap))
     });
-    let composer_height = if composer_lines == 0 {
-        0
-    } else {
-        (composer_lines.min(COMPOSER_MAX_LINES) + 1).min(main.height.saturating_sub(2))
-    };
-    let transcript_height = main.height.saturating_sub(1 + composer_height);
-    let transcript = Rect::new(main.x, main.y + 1, main.width, transcript_height);
-    let composer = Rect::new(
+    let between = if composer_height > 0 { gap } else { 0 };
+    let transcript_box = Rect::new(
         main.x,
-        main.y + 1 + transcript_height,
+        main.y,
+        main.width,
+        main.height - composer_height - between,
+    );
+    let composer_box = Rect::new(
+        main.x,
+        main.y + transcript_box.height + between,
         main.width,
         composer_height,
     );
@@ -123,21 +169,29 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
             );
             (Some(box_), inner)
         }
-        Some(Overlay::Help { .. }) => {
-            let box_ = centered(body, 72, body.height);
-            let inner = Rect::new(
-                box_.x + 1,
-                box_.y + 1,
-                box_.width.saturating_sub(2),
-                box_.height.saturating_sub(2),
-            );
-            (Some(box_), inner)
+        Some(Overlay::Task { card, .. }) => {
+            let rows = crate::tasks::card(model, data, *card)
+                .map_or(2, |c| crate::side::menu(model, &c, 0).len());
+            let (box_, inner) = inside(centered(body, 48, n16(rows) + 2));
+            (
+                box_,
+                Rect::new(
+                    inner.x + 1,
+                    inner.y,
+                    inner.width.saturating_sub(2),
+                    inner.height,
+                ),
+            )
+        }
+        Some(Overlay::Help { .. } | Overlay::Details { .. }) => {
+            inside(centered(body, 72, body.height))
         }
     };
     Layout {
-        header,
-        transcript,
-        composer,
+        transcript: panel(model.look, false).inner(transcript_box),
+        transcript_box,
+        composer: panel(model.look, false).inner(composer_box),
+        composer_box,
         side,
         side_overlay: side.is_some() && !wide,
         bar,
@@ -149,6 +203,17 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
         overlay,
         overlay_rows,
     }
+}
+
+/// A box and the rows inside its lines.
+fn inside(box_: Rect) -> (Option<Rect>, Rect) {
+    let inner = Rect::new(
+        box_.x + 1,
+        box_.y + 1,
+        box_.width.saturating_sub(2),
+        box_.height.saturating_sub(2),
+    );
+    (Some(box_), inner)
 }
 
 /// A box at most `width` by `height`, centered in `area` with a margin.
@@ -245,7 +310,7 @@ fn n16(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
 }
 
-fn text_width(text: &str) -> u16 {
+pub fn text_width(text: &str) -> u16 {
     text.chars()
         .filter_map(UnicodeWidthChar::width)
         .sum::<usize>()
@@ -258,6 +323,8 @@ fn text_width(text: &str) -> u16 {
 pub enum Pick {
     Thread(ThreadId),
     New(String),
+    /// A command of the palette: an action of the table, in its context.
+    Run(Context, Action),
 }
 
 pub struct PickerRow {
@@ -271,6 +338,7 @@ pub struct PickerRow {
 /// in each other project, and one in a folder typed as the query.
 pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
     let query = match &model.overlay {
+        Some(Overlay::Picker(p)) if p.commands => return command_rows(&p.query),
         Some(Overlay::Picker(p)) => p.query.trim(),
         _ => "",
     };
@@ -340,17 +408,67 @@ pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
     rows
 }
 
+/// The contexts whose actions the command palette offers: the ones that
+/// work from any pane, and the task pane's.
+const PALETTE: [Context; 4] = [
+    Context::Panes,
+    Context::Global,
+    Context::Always,
+    Context::Side,
+];
+
+/// The command palette's rows for its query: every action of the table
+/// with a label in the options bar, once each, matched on its label, name
+/// and description.
+pub fn command_rows(query: &str) -> Vec<PickerRow> {
+    let lower = query.trim().to_lowercase();
+    let mut rows: Vec<PickerRow> = Vec::new();
+    for context in PALETTE {
+        for spec in ACTIONS.iter().filter(|s| s.context == context) {
+            let Some(label) = spec.bar else { continue };
+            if matches!(spec.action, Action::Panes | Action::Cancel)
+                || rows
+                    .iter()
+                    .any(|r| matches!(r.pick, Pick::Run(_, a) if a == spec.action))
+            {
+                continue;
+            }
+            let text = format!("{label} {} {}", spec.name, spec.description).to_lowercase();
+            if !lower.is_empty() && !text.contains(&lower) {
+                continue;
+            }
+            rows.push(PickerRow {
+                label: format!("{label:<10} {:<10}", action::key_label(spec.keys)),
+                detail: spec.description.to_owned(),
+                pick: Pick::Run(context, spec.action),
+            });
+        }
+    }
+    rows
+}
+
 fn folder_name(root: &str) -> String {
     std::path::Path::new(root)
         .file_name()
         .map_or_else(|| root.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
+/// One row of the composer: the byte offset of its first character and
+/// its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub start: usize,
+    pub text: String,
+}
+
 /// The composer's text broken into rows of at most `width` columns, and
 /// the row and column of the byte offset `cursor`.
-pub fn composer_wrap(text: &str, cursor: usize, width: usize) -> (Vec<String>, (usize, usize)) {
+pub fn composer_wrap(text: &str, cursor: usize, width: usize) -> (Vec<Row>, (usize, usize)) {
     let width = width.max(1);
-    let mut rows = vec![String::new()];
+    let mut rows = vec![Row {
+        start: 0,
+        text: String::new(),
+    }];
     let mut col = 0;
     let mut at = (0, 0);
     for (i, c) in text.char_indices() {
@@ -358,24 +476,33 @@ pub fn composer_wrap(text: &str, cursor: usize, width: usize) -> (Vec<String>, (
             at = (rows.len() - 1, col);
         }
         if c == '\n' {
-            rows.push(String::new());
+            rows.push(Row {
+                start: i + 1,
+                text: String::new(),
+            });
             col = 0;
             continue;
         }
         let w = c.width().unwrap_or(0);
         if col + w > width {
-            rows.push(String::new());
+            rows.push(Row {
+                start: i,
+                text: String::new(),
+            });
             col = 0;
             if i == cursor {
                 at = (rows.len() - 1, 0);
             }
         }
-        rows.last_mut().expect("never empty").push(c);
+        rows.last_mut().expect("never empty").text.push(c);
         col += w;
     }
     if cursor >= text.len() {
         if col >= width {
-            rows.push(String::new());
+            rows.push(Row {
+                start: text.len(),
+                text: String::new(),
+            });
             col = 0;
         }
         at = (rows.len() - 1, col);
@@ -432,14 +559,20 @@ pub fn max_scroll(model: &Model, data: &Data, layout: &Layout) -> u16 {
         .saturating_sub(layout.transcript.height)
 }
 
+/// Whether a spinner on screen needs its next frame: a working task in
+/// the task pane or the task menu. Nothing else animates.
+pub fn animating(model: &Model, data: &Data) -> bool {
+    let shown = side_visible(model) || matches!(model.overlay, Some(Overlay::Task { .. }));
+    shown && crate::tasks::working(&crate::tasks::cards(model, data))
+}
+
 pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
     let layout = layout(model, data);
-    header(frame, model, data, layout.header);
     if !layout.side_overlay {
         conversation(frame, model, data, &layout);
     }
     if let Some(side) = layout.side {
-        side_pane(frame, model, data, side, layout.side_overlay);
+        crate::side::draw(frame, model, data, side);
     }
     bar(frame, model, data, &layout);
     match &model.overlay {
@@ -450,18 +583,57 @@ pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
         }
         Some(Overlay::Help { scroll }) => {
             if let Some(area) = layout.overlay {
-                help_box(frame, *scroll, area, layout.overlay_rows);
+                help_box(frame, model.look, *scroll, area, layout.overlay_rows);
+            }
+        }
+        Some(Overlay::Task { card, selected }) => {
+            if let Some(area) = layout.overlay {
+                crate::side::draw_menu(
+                    frame,
+                    model,
+                    data,
+                    (*card, *selected),
+                    (area, layout.overlay_rows),
+                );
+            }
+        }
+        Some(Overlay::Details { target, scroll }) => {
+            if let Some(area) = layout.overlay {
+                crate::side::draw_details(
+                    frame,
+                    model,
+                    data,
+                    (*target, *scroll),
+                    (area, layout.overlay_rows),
+                );
             }
         }
         None => {}
     }
+    if !model.look.color {
+        theme::strip_colors(frame.buffer_mut());
+    }
 }
 
-fn header(frame: &mut Frame, model: &Model, data: &Data, area: Rect) {
-    if let Some(notice) = &model.notice {
-        frame.render_widget(Paragraph::new(Line::styled(notice.clone(), bold())), area);
-        return;
+/// The pane keys go to, if no overlay covers it.
+pub fn focused(model: &Model) -> Option<Focus> {
+    model.overlay.is_none().then_some(model.focus)
+}
+
+/// The edge of a pane: the accent when it has focus, quiet otherwise,
+/// and the prefix's color while the pane prefix waits for a key.
+pub fn edge(model: &Model, has_focus: bool) -> Style {
+    match (has_focus, model.panes) {
+        (true, true) => Badge::Pane
+            .style()
+            .remove_modifier(ratatui::style::Modifier::REVERSED),
+        (true, false) => theme::focused_border(),
+        (false, _) => theme::quiet_border(),
     }
+}
+
+/// The session's title, its project, and its state with the state's style.
+fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
     let shell = data.shell();
     let (title, project) = match &model.screen {
         Screen::Empty => ("bot".to_owned(), String::new()),
@@ -475,34 +647,62 @@ fn header(frame: &mut Frame, model: &Model, data: &Data, area: Rect) {
             (title, project)
         }
     };
-    let state = match data.status {
-        Status::Connecting => "connecting".to_owned(),
-        Status::Disconnected { .. } => "offline".to_owned(),
+    let (state, style) = match data.status {
+        Status::Connecting => ("connecting", theme::working()),
+        Status::Disconnected { .. } => ("offline", theme::error()),
         Status::Connected { .. } => match model.thread().and_then(|id| shell?.thread(id)) {
-            Some(t) if t.open_decisions > 0 => "waiting on you".to_owned(),
+            Some(t) if t.open_decisions > 0 => ("waiting on you", theme::attention()),
             Some(t) => match t.status {
-                ThreadStatus::Running => "working".to_owned(),
-                ThreadStatus::Waiting => "waiting".to_owned(),
-                ThreadStatus::Idle | ThreadStatus::Unknown => "idle".to_owned(),
+                ThreadStatus::Running => ("working", theme::working()),
+                ThreadStatus::Waiting => ("waiting", theme::working()),
+                ThreadStatus::Idle | ThreadStatus::Unknown => ("idle", dim()),
             },
-            None => String::new(),
+            None => ("", dim()),
         },
     };
-    let mut spans = vec![Span::styled(title, bold())];
-    if !project.is_empty() {
-        spans.push(Span::styled(format!(" · {project}"), dim()));
-    }
-    let used: u16 = spans.iter().map(|s| text_width(&s.content)).sum();
-    let room = area.width.saturating_sub(used);
-    let state_width = text_width(&state);
-    if !state.is_empty() && room > state_width + 1 {
-        spans.push(Span::raw(" ".repeat(usize::from(room - state_width))));
-        spans.push(Span::styled(state, dim()));
-    }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    (title, project, state.to_owned(), style)
 }
 
 fn conversation(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) {
+    let has_focus = focused(model) == Some(Focus::Transcript);
+    let room = layout.transcript_box.width.saturating_sub(4);
+    let (title, project, state, state_style) = heading(model, data);
+    let mut left = if let Some(notice) = &model.notice {
+        vec![Span::styled(
+            format!(" {} ", clip(notice, room)),
+            theme::error().add_modifier(ratatui::style::Modifier::BOLD),
+        )]
+    } else {
+        let title_style = if has_focus {
+            theme::accent().add_modifier(ratatui::style::Modifier::BOLD)
+        } else {
+            bold()
+        };
+        let mut spans = vec![Span::styled(
+            format!(" {} ", clip(&title, room)),
+            title_style,
+        )];
+        if !project.is_empty() {
+            spans.push(Span::styled(format!("· {project} "), dim()));
+        }
+        spans
+    };
+    if has_focus && model.panes {
+        left.insert(0, Span::styled(Badge::Pane.label(), Badge::Pane.style()));
+    }
+    let used: u16 = left.iter().map(|s| text_width(&s.content)).sum();
+    let mut block = panel(model.look, false)
+        .border_style(edge(model, has_focus))
+        .title_top(Line::from(left));
+    if model.notice.is_none()
+        && !state.is_empty()
+        && used + text_width(&state) + 6 <= layout.transcript_box.width
+    {
+        block = block
+            .title_top(Line::from(Span::styled(format!(" {state} "), state_style)).right_aligned());
+    }
+    frame.render_widget(block, layout.transcript_box);
+
     let area = layout.transcript;
     let lines = transcript_lines(model, data, area.width);
     let height = usize::from(area.height);
@@ -517,146 +717,129 @@ fn conversation(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) 
         let at = Rect::new(area.x + area.width - w, area.y + area.height - 1, w, 1);
         frame.render_widget(Paragraph::new(Span::styled(note, reversed())), at);
     }
-    composer(frame, model, layout.composer);
+    composer(frame, model, layout);
 }
 
-fn composer(frame: &mut Frame, model: &Model, area: Rect) {
+/// What the keys typed so far wait on, as vim's showcmd: a count, an
+/// operator, or a prefix such as `g`.
+fn pending_keys(model: &Model) -> String {
+    let mut keys = String::new();
+    if let Some((operator, count)) = model.vim.operator {
+        if count > 1 {
+            keys.push_str(&count.to_string());
+        }
+        keys.push(match operator {
+            crate::action::Operator::Delete => 'd',
+            crate::action::Operator::Change => 'c',
+            crate::action::Operator::Yank => 'y',
+        });
+    }
+    if let Some(count) = model.vim.count {
+        keys.push_str(&count.to_string());
+    }
+    if let Some(c) = model.vim.pending {
+        keys.push(c);
+    }
+    keys
+}
+
+fn composer(frame: &mut Frame, model: &Model, layout: &Layout) {
+    let area = layout.composer_box;
     if area.height == 0 {
         return;
     }
-    let focused = match model.focus {
-        Focus::Composer { insert } if model.overlay.is_none() => Some(insert),
+    let mode = match focused(model) {
+        Some(Focus::Composer(mode)) => Some(mode),
         _ => None,
     };
-    let mode = match focused {
-        Some(true) => " insert ",
-        Some(false) => " normal ",
-        None => "",
-    };
-    let rule_width = usize::from(area.width).saturating_sub(mode.len() + 2);
-    let rule = Line::from(vec![
-        Span::styled("─".repeat(2), dim()),
-        Span::styled(mode, bold()),
-        Span::styled("─".repeat(rule_width), dim()),
-    ]);
-    frame.render_widget(
-        Paragraph::new(rule),
-        Rect::new(area.x, area.y, area.width, 1),
-    );
-    let height = usize::from(area.height - 1);
-    if height == 0 {
+    let mut title = Vec::new();
+    if mode.is_some() && model.panes {
+        title.push(Span::styled(Badge::Pane.label(), Badge::Pane.style()));
+    } else if let Some(mode) = mode {
+        let badge = match mode {
+            Mode::Insert => Badge::Insert,
+            Mode::Normal if model.vim.operator.is_some() => Badge::Pending,
+            Mode::Normal => Badge::Normal,
+            Mode::Visual { lines: false, .. } => Badge::Visual,
+            Mode::Visual { lines: true, .. } => Badge::VisualLine,
+        };
+        title.push(Span::styled(badge.label(), badge.style()));
+    }
+    let mut block = panel(model.look, false)
+        .border_style(edge(model, mode.is_some()))
+        .title_top(Line::from(title));
+    let keys = pending_keys(model);
+    if mode.is_some() && !keys.is_empty() {
+        block =
+            block.title_top(Line::from(Span::styled(format!(" {keys} "), bold())).right_aligned());
+    }
+    frame.render_widget(block, area);
+
+    let text_area = layout.composer;
+    let height = usize::from(text_area.height);
+    if height == 0 || text_area.width == 0 {
         return;
     }
     let draft = model.draft().cloned().unwrap_or_default();
-    let width = usize::from(area.width.saturating_sub(2));
+    let width = usize::from(text_area.width.saturating_sub(2));
     let (rows, (row, col)) = composer_wrap(&draft.text, draft.cursor, width);
     let first = (row + 1).saturating_sub(height);
+    let selected = match mode {
+        Some(Mode::Visual { anchor, lines }) => {
+            Some(selection(&draft.text, anchor, draft.cursor, lines))
+        }
+        _ => None,
+    };
+    let text_style = if mode.is_some() { Style::new() } else { dim() };
+    let prompt = if mode.is_some() {
+        theme::user()
+    } else {
+        bold()
+    };
     let mut lines = Vec::new();
-    for (n, text) in rows.iter().enumerate().skip(first).take(height) {
+    for (n, row) in rows.iter().enumerate().skip(first).take(height) {
         let prefix = if n == 0 { "› " } else { "  " };
-        let style = if focused.is_some() {
-            Style::new()
-        } else {
-            dim()
-        };
-        lines.push(Line::from(vec![
-            Span::styled(prefix, bold()),
-            Span::styled(text.clone(), style),
-        ]));
+        let mut spans = vec![Span::styled(prefix, prompt)];
+        match selected {
+            Some(span) => {
+                let mut at = row.start;
+                for c in row.text.chars() {
+                    let inside =
+                        at >= span.start && at < span.end.max(span.start + usize::from(span.lines));
+                    let style = if inside {
+                        theme::selection()
+                    } else {
+                        text_style
+                    };
+                    spans.push(Span::styled(c.to_string(), style));
+                    at += c.len_utf8();
+                }
+            }
+            None => spans.push(Span::styled(row.text.clone(), text_style)),
+        }
+        lines.push(Line::from(spans));
     }
-    if draft.text.is_empty() && focused.is_none() {
+    if draft.text.is_empty() && mode.is_none() {
         lines = vec![Line::from(vec![
             Span::styled("› ", bold()),
             Span::styled("press i to write", dim()),
         ])];
     }
-    let text_area = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
     frame.render_widget(Paragraph::new(lines), text_area);
-    if let Some(insert) = focused {
-        let x = area.x + 2 + u16::try_from(col).unwrap_or(0);
+    if let Some(mode) = mode {
+        let x = text_area.x + 2 + u16::try_from(col).unwrap_or(0);
         let y = text_area.y + u16::try_from(row - first).unwrap_or(0);
-        if insert {
+        if mode == Mode::Insert {
             frame.set_cursor_position(Position::new(x, y));
-        } else if let Some(cell) = frame.buffer_mut().cell_mut(Position::new(x, y)) {
+        } else if text_area.contains(Position::new(x, y))
+            && let Some(cell) = frame.buffer_mut().cell_mut(Position::new(x, y))
+        {
             cell.set_style(reversed());
         }
     }
 }
 
-/// The task pane's rows: decisions waiting, then what the session changed,
-/// then the session's settings.
-pub fn side_lines(model: &Model, data: &Data, width: u16) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::styled("Decisions", bold())];
-    let empty = ShellSnapshot::default();
-    let shell = data.shell().unwrap_or(&empty);
-    if shell.decisions.is_empty() {
-        lines.push(Line::styled("  none waiting", dim()));
-    }
-    let focused = model.focus == Focus::Side && model.overlay.is_none();
-    for (n, decision) in shell.decisions.iter().enumerate() {
-        let thread = shell
-            .thread(decision.thread)
-            .map_or("?", |t| t.title.as_str());
-        let text = clip(&format!("! {thread}"), width);
-        let style = if focused && n == model.side_selected {
-            reversed()
-        } else {
-            Style::new()
-        };
-        lines.push(Line::styled(text, style));
-    }
-    lines.push(Line::default());
-    lines.push(Line::styled("Changed files", bold()));
-    let mut files: Vec<(String, FileChangeKind)> = Vec::new();
-    if let Some(thread) = data.mirror(model).and_then(|m| m.stream.thread()) {
-        for item in thread.items() {
-            if let ItemContent::Provider(ProviderContent::FileChange { files: changed }) =
-                item.content()
-            {
-                for f in changed {
-                    files.retain(|(p, _)| p != &f.path);
-                    files.push((f.path.clone(), f.change));
-                }
-            }
-        }
-    }
-    if files.is_empty() {
-        lines.push(Line::styled("  none yet", dim()));
-    }
-    for (path, kind) in files {
-        let mark = match kind {
-            FileChangeKind::Add => "A",
-            FileChangeKind::Modify => "M",
-            FileChangeKind::Delete => "D",
-        };
-        lines.push(Line::raw(clip(&format!("{mark} {path}"), width)));
-    }
-    if let Some(summary) = model.thread().and_then(|id| shell.thread(id)) {
-        lines.push(Line::default());
-        lines.push(Line::styled("Session", bold()));
-        if let Some(project) = shell.project(summary.project) {
-            lines.push(Line::styled(clip(&project.root, width), dim()));
-        }
-        lines.push(Line::styled(
-            clip(
-                &format!("{} · {}", summary.provider.0, summary.model.model.0),
-                width,
-            ),
-            dim(),
-        ));
-        let mode = match summary.permission_mode {
-            PermissionMode::ApprovalRequired => "approval required",
-            PermissionMode::AutoAcceptEdits => "accepts edits",
-            PermissionMode::Auto => "auto",
-            PermissionMode::FullAccess => "full access",
-        };
-        lines.push(Line::styled(clip(mode, width), dim()));
-        lines.push(Line::styled(format!("turns: {}", summary.turns), dim()));
-    }
-    lines
-}
-
-fn clip(text: &str, width: u16) -> String {
+pub fn clip(text: &str, width: u16) -> String {
     let width = usize::from(width);
     let mut out = String::new();
     let mut used = 0;
@@ -673,40 +856,15 @@ fn clip(text: &str, width: u16) -> String {
     out
 }
 
-fn side_block(overlay: bool) -> Block<'static> {
-    if overlay {
-        Block::new()
-            .borders(Borders::TOP)
-            .title(Span::styled(" Tasks ", bold()))
-    } else {
-        Block::new().borders(Borders::LEFT)
-    }
-}
-
-/// Where the task pane's rows, [`side_lines`], are drawn inside `area`.
-pub fn side_rows(area: Rect, overlay: bool) -> Rect {
-    let inner = side_block(overlay).inner(area);
-    Rect::new(
-        inner.x + 1,
-        inner.y,
-        inner.width.saturating_sub(1),
-        inner.height,
-    )
-}
-
-fn side_pane(frame: &mut Frame, model: &Model, data: &Data, area: Rect, overlay: bool) {
-    frame.render_widget(Clear, area);
-    frame.render_widget(side_block(overlay), area);
-    let rows = side_rows(area, overlay);
-    frame.render_widget(Paragraph::new(side_lines(model, data, rows.width)), rows);
-}
-
 fn bar(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) {
     frame.render_widget(Clear, layout.bar);
     let entries = bar_entries(model, data);
     for ((rect, _), entry) in layout.bar_targets.iter().zip(&entries) {
         let line = Line::from(vec![
-            Span::styled(entry.key.clone(), reversed()),
+            Span::styled(
+                entry.key.clone(),
+                theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
+            ),
             Span::raw(" "),
             Span::raw(entry.label.clone()),
         ]);
@@ -723,10 +881,19 @@ fn picker_box(
     rows_area: Rect,
 ) {
     frame.render_widget(Clear, area);
-    let block = Block::bordered().title(Span::styled(" Sessions ", bold()));
+    let block = pane(model.look)
+        .border_style(theme::focused_border())
+        .title(Span::styled(
+            if picker.commands {
+                " Commands "
+            } else {
+                " Sessions "
+            },
+            theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
+        ));
     frame.render_widget(block, area);
     let query = Line::from(vec![
-        Span::styled("› ", bold()),
+        Span::styled("› ", theme::user()),
         Span::raw(picker.query.clone()),
     ]);
     let query_area = Rect::new(area.x + 1, area.y + 1, area.width.saturating_sub(2), 1);
@@ -749,7 +916,9 @@ fn picker_box(
         }
         let text = clip(&text, rows_area.width);
         let style = if n == picker.selected {
-            reversed()
+            theme::chosen()
+        } else if row.label.starts_with('!') {
+            theme::attention()
         } else {
             Style::new()
         };
@@ -765,16 +934,7 @@ fn picker_box(
 /// `width`. Narrow, each description goes under its keys.
 pub fn help_lines(width: u16) -> Vec<Line<'static>> {
     const KEYS: usize = 12;
-    let order = [
-        Context::Global,
-        Context::Transcript,
-        Context::Request,
-        Context::ComposerInsert,
-        Context::ComposerNormal,
-        Context::Side,
-        Context::Picker,
-        Context::Help,
-    ];
+    let order = Context::ALL;
     let width = usize::from(width);
     let side_by_side = width >= 2 + KEYS + 24;
     let mut lines = Vec::new();
@@ -782,7 +942,10 @@ pub fn help_lines(width: u16) -> Vec<Line<'static>> {
         if !lines.is_empty() {
             lines.push(Line::default());
         }
-        lines.push(Line::styled(context.title(), bold()));
+        lines.push(Line::styled(
+            context.title(),
+            theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
+        ));
         for spec in ACTIONS.iter().filter(|s| s.context == context) {
             let keys = action::key_label(spec.keys);
             let indent = if side_by_side { 2 + KEYS } else { 4 };
@@ -804,10 +967,15 @@ pub fn help_lines(width: u16) -> Vec<Line<'static>> {
     lines
 }
 
-fn help_box(frame: &mut Frame, scroll: u16, area: Rect, inner: Rect) {
+fn help_box(frame: &mut Frame, look: Look, scroll: u16, area: Rect, inner: Rect) {
     frame.render_widget(Clear, area);
     frame.render_widget(
-        Block::bordered().title(Span::styled(" Keys ", bold())),
+        pane(look)
+            .border_style(theme::focused_border())
+            .title(Span::styled(
+                " Keys ",
+                theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
+            )),
         area,
     );
     let lines = help_lines(inner.width);

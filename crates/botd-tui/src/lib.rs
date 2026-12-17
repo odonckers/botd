@@ -7,16 +7,24 @@
 //! keeps exactly the thread on screen subscribed.
 
 mod action;
+mod edit;
 mod model;
 mod runtime;
+mod side;
+mod tasks;
+mod theme;
 mod transcript;
 mod update;
 mod view;
+mod vim;
 
-pub use action::{ACTIONS, Action, Context};
+pub use action::{ACTIONS, Action, Context, Keys, Motion, Operator, key_label};
 pub use model::{
-    Command, Data, Draft, DraftKey, Effect, Event, Focus, Model, Overlay, Picker, Screen,
+    Command, Data, Draft, DraftKey, Effect, Event, Focus, Mode, Model, Overlay, Picker, Register,
+    Screen,
 };
 pub use runtime::{run, run_on};
+pub use tasks::{CardId, Target};
+pub use theme::Look;
 pub use update::{title_from, update};
 pub use view::render;

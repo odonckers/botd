@@ -4,11 +4,14 @@
 //! is, cursors, drafts. What the server holds is read from the client's
 //! mirrors each time, through [`Data`], and never copied in.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use botd_client::domain::{RequestAnswer, RequestId, ThreadId, TurnId};
 use botd_client::{ShellMirror, Status, ThreadMirror, View};
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
+
+use crate::tasks::{CardId, Target};
+use crate::theme::Look;
 
 /// Where the main pane is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,15 +33,40 @@ pub enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
     Transcript,
-    Composer { insert: bool },
+    Composer(Mode),
     Side,
+}
+
+/// The composer's vim mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Insert,
+    Normal,
+    /// Selecting from `anchor`, a byte offset, to the cursor: characters,
+    /// or whole lines when `lines`.
+    Visual {
+        anchor: usize,
+        lines: bool,
+    },
 }
 
 /// What floats over the panes, taking keys first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
     Picker(Picker),
-    Help { scroll: u16 },
+    Help {
+        scroll: u16,
+    },
+    /// What a task offers: its details, its chat and its threads.
+    Task {
+        card: CardId,
+        selected: usize,
+    },
+    /// A task's or a thread's details.
+    Details {
+        target: Target,
+        scroll: u16,
+    },
 }
 
 /// The picker's query and the selected row.
@@ -46,13 +74,29 @@ pub enum Overlay {
 pub struct Picker {
     pub query: String,
     pub selected: usize,
+    /// The command palette, which lists commands, not sessions and bots.
+    pub commands: bool,
 }
 
-/// A composer's text and cursor, a byte offset on a char boundary.
+/// A composer's text and cursor, a byte offset on a char boundary, with
+/// its undo history.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Draft {
     pub text: String,
     pub cursor: usize,
+    pub undo: Vec<(String, usize)>,
+    pub redo: Vec<(String, usize)>,
+    /// The column `j` and `k` keep across shorter lines, as vim's
+    /// curswant. `usize::MAX` after `$` means the end of each line.
+    pub column: Option<usize>,
+}
+
+/// What `y`, `d` and `c` last took, for `p` to put back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Register {
+    pub text: String,
+    /// Whole lines, which paste on their own lines.
+    pub lines: bool,
 }
 
 /// Which draft the composer edits.
@@ -62,11 +106,13 @@ pub enum DraftKey {
     New(String),
 }
 
-/// The vim input state: a count being typed and a pending prefix key.
+/// The vim input state: a count being typed, a pending prefix key, and an
+/// operator waiting for its motion with the count typed before it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Vim {
     pub count: Option<u32>,
     pub pending: Option<char>,
+    pub operator: Option<(crate::action::Operator, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -79,12 +125,25 @@ pub struct Model {
     pub overlay: Option<Overlay>,
     /// Lines scrolled up from the end of the transcript. 0 follows it.
     pub scroll: u16,
+    /// The selected decision or task in the task pane, decisions first.
     pub side_selected: usize,
+    /// How many decisions the pane listed last, so the selection can
+    /// follow its task when decisions come and go.
+    pub seen_decisions: Option<usize>,
+    /// Tasks whose thread tree is folded away.
+    pub folded: HashSet<CardId>,
+    /// The frame of the working tasks' spinners.
+    pub spin: u8,
     /// The task pane is toggled away from its default for the width:
     /// hidden when wide, open over the main pane when narrow.
     pub side_toggled: bool,
     pub drafts: HashMap<DraftKey, Draft>,
     pub vim: Vim,
+    /// The pane prefix was pressed: the next key is looked up among the
+    /// pane keys.
+    pub panes: bool,
+    pub register: Register,
+    pub look: Look,
     pub size: (u16, u16),
     /// The open request last seen, so a new one can take focus once.
     pub seen_request: Option<RequestId>,
@@ -103,9 +162,15 @@ impl Model {
             overlay: Some(Overlay::Picker(Picker::default())),
             scroll: 0,
             side_selected: 0,
+            seen_decisions: None,
+            folded: HashSet::new(),
+            spin: 0,
             side_toggled: false,
             drafts: HashMap::new(),
             vim: Vim::default(),
+            panes: false,
+            register: Register::default(),
+            look: Look::default(),
             size,
             seen_request: None,
             notice: None,
@@ -145,6 +210,9 @@ pub enum Event {
     Resize(u16, u16),
     /// A mirror or the connection status changed.
     Changed,
+    /// The next spinner frame is due. The runtime sends it only while a
+    /// task on screen is working.
+    Tick,
     /// The session the runtime created for a draft.
     Started {
         root: String,

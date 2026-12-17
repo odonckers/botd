@@ -2,6 +2,7 @@
 
 use std::io::{self, Stdout};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use botd_client::domain::{
     ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
@@ -12,24 +13,39 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
 };
 use tokio::sync::mpsc;
 
 use crate::model::{Command, Data, Effect, Event, Model};
+use crate::theme::Look;
+
+/// How often a working task's spinner turns.
+const SPIN: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Whether the terminal took the keyboard protocol that reports
+/// shift-enter, so it is undone on the way out.
+static ENHANCED_KEYS: AtomicBool = AtomicBool::new(false);
 
 /// Runs the TUI on `client` until the user quits. `home` is the project
 /// folder offered first for a new session.
-pub async fn run(client: Client, home: String) -> io::Result<()> {
-    run_on(client, home, None).await
+pub async fn run(client: Client, home: String, look: Look) -> io::Result<()> {
+    run_on(client, home, None, look).await
 }
 
 /// Runs the TUI with `thread` on screen, or with the picker open when
 /// there is none.
-pub async fn run_on(client: Client, home: String, thread: Option<ThreadId>) -> io::Result<()> {
+pub async fn run_on(
+    client: Client,
+    home: String,
+    thread: Option<ThreadId>,
+    look: Look,
+) -> io::Result<()> {
     let mut terminal = Screen::enter()?;
     let (events, mut inbox) = mpsc::unbounded_channel();
     read_input(events.clone());
@@ -39,10 +55,14 @@ pub async fn run_on(client: Client, home: String, thread: Option<ThreadId>) -> i
     let mut followed: Option<(ThreadId, Subscription<ThreadMirror>)> = None;
     let size = terminal.0.size()?;
     let mut model = Model::new(home, (size.width, size.height));
+    model.look = look;
     if let Some(thread) = thread {
         model.screen = crate::Screen::Thread(thread);
         model.overlay = None;
     }
+    // One clock for the spinner, so other events do not hold it back.
+    let mut spin = tokio::time::interval(SPIN);
+    spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
 
@@ -51,7 +71,7 @@ pub async fn run_on(client: Client, home: String, thread: Option<ThreadId>) -> i
         if followed.as_ref().map(|(id, _)| *id) != model.thread() {
             followed = model.thread().map(|id| (id, client.subscribe_thread(id)));
         }
-        {
+        let spinning = {
             let shell_view = shell.view();
             let thread_view = followed.as_ref().map(|(_, s)| s.view());
             let data = Data {
@@ -62,7 +82,8 @@ pub async fn run_on(client: Client, home: String, thread: Option<ThreadId>) -> i
             terminal
                 .0
                 .draw(|frame| crate::view::render(frame, &model, &data))?;
-        }
+            crate::view::animating(&model, &data)
+        };
         let event = tokio::select! {
             event = inbox.recv() => event,
             changed = shell.changed() => changed.ok().map(|()| Event::Changed),
@@ -73,6 +94,7 @@ pub async fn run_on(client: Client, home: String, thread: Option<ThreadId>) -> i
                 }
             } => changed.ok().map(|()| Event::Changed),
             changed = status.changed() => changed.ok().map(|()| Event::Changed),
+            _ = spin.tick(), if spinning => Some(Event::Tick),
             _ = hangup.recv() => None,
             _ = terminate.recv() => None,
         };
@@ -139,6 +161,18 @@ impl Screen {
         // Optional: without them keys still reach every action.
         let _ = execute!(io::stdout(), EnableMouseCapture);
         let _ = execute!(io::stdout(), EnableBracketedPaste);
+        // Shift-enter reaches the TUI only through the keyboard protocol
+        // kitty, Ghostty, WezTerm, foot and Rex share. Without it, alt-enter
+        // and ^j still start a new line.
+        if supports_keyboard_enhancement().unwrap_or(false)
+            && execute!(
+                io::stdout(),
+                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+            )
+            .is_ok()
+        {
+            ENHANCED_KEYS.store(true, Ordering::SeqCst);
+        }
         match Terminal::new(CrosstermBackend::new(io::stdout())) {
             Ok(terminal) => Ok(Self(terminal)),
             Err(e) => {
@@ -157,6 +191,9 @@ impl Drop for Screen {
 }
 
 fn restore() {
+    if ENHANCED_KEYS.swap(false, Ordering::SeqCst) {
+        let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+    }
     let _ = execute!(
         io::stdout(),
         DisableBracketedPaste,
