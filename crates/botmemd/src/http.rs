@@ -78,7 +78,7 @@ fn respond(answer: Answer) -> Response<Full<Bytes>> {
     let (status, body) = match answer {
         Ok(ok) => ok,
         Err(e) => (
-            StatusCode::from_u16(e.code.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            e.code.status(),
             Some(json!({"error": {"code": e.code.as_str(), "message": e.message}})),
         ),
     };

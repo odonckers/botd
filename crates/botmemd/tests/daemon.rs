@@ -14,6 +14,7 @@ use tokio::sync::oneshot;
 struct Botmemd {
     _home: tempfile::TempDir,
     layout: Layout,
+    settings: Settings,
     runtime: tokio::runtime::Runtime,
     stop: Option<oneshot::Sender<()>>,
 }
@@ -23,9 +24,18 @@ impl Botmemd {
         let home = tempfile::tempdir().unwrap();
         let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
+        let config = botd_config::load(&botd_config::Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[],
+            key_names: None,
+        })
+        .unwrap();
         let mut botmemd = Self {
             _home: home,
             layout: Layout::new(&paths),
+            settings: Settings::from(&config.config.botmemd),
             runtime,
             stop: None,
         };
@@ -37,7 +47,7 @@ impl Botmemd {
         self.stop();
         let daemon = {
             let _guard = self.runtime.enter();
-            Daemon::start(&self.layout, Settings::default()).unwrap()
+            Daemon::start(&self.layout, self.settings.clone()).unwrap()
         };
         let (stop, stopped) = oneshot::channel();
         self.runtime.spawn(daemon.run(async {
@@ -145,7 +155,7 @@ fn the_socket_is_the_owners_alone_and_a_second_botmemd_is_refused() {
     );
 
     let _guard = botmemd.runtime.enter();
-    let second = Daemon::start(&botmemd.layout, Settings::default());
+    let second = Daemon::start(&botmemd.layout, botmemd.settings.clone());
     assert!(matches!(second, Err(StartError::AlreadyRunning { .. })));
     assert!(botmemd::answers(socket));
 }

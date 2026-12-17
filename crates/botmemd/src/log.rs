@@ -1,8 +1,8 @@
 //! The priming log: one JSON line per priming, never the event's text.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -17,8 +17,12 @@ pub struct PrimingLog {
 }
 
 impl PrimingLog {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
+    /// The log at `path`, its folder created owner-only.
+    pub fn open(path: PathBuf) -> io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            crate::private_dir(dir)?;
+        }
+        Ok(Self { path })
     }
 
     /// Appends a priming and flushes it to disk.
@@ -29,9 +33,6 @@ impl PrimingLog {
         context_hash: &str,
         layers: &Layers,
     ) -> io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        }
         let items: Vec<Value> = [&layers.standing, &layers.cued, &layers.recent]
             .into_iter()
             .zip(["standing", "cued", "recent"])

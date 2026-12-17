@@ -3,9 +3,9 @@
 //! is what the call sees.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -52,7 +52,7 @@ impl Store {
         Ok(Self {
             minds: layout.minds.clone(),
             index: Index::open(&layout.index)?,
-            log: PrimingLog::new(layout.log.clone()),
+            log: PrimingLog::open(layout.log.clone())?,
             settings,
         })
     }
@@ -337,10 +337,7 @@ impl Store {
         let name = self.find(mind, id)?.name;
         let dir = self.mind_dir(mind);
         let forgotten = dir.join("forgotten");
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&forgotten)?;
+        crate::private_dir(&forgotten)?;
         let stem = name.strip_suffix(".md").unwrap_or(&name);
         let mut target = forgotten.join(&name);
         let mut n = 1;
@@ -584,7 +581,7 @@ fn valid_to(value: Option<&Value>) -> Result<Option<OffsetDateTime>> {
 /// Writes a file whole or not at all: a temporary file in the same folder,
 /// flushed, renamed over the name, and the folder flushed.
 fn write_atomic(dir: &Path, name: &str, text: &str) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    crate::private_dir(dir)?;
     let temp = dir.join(format!(".{name}.{}.tmp", Uuid::now_v7().simple()));
     let written = (|| {
         let mut file = OpenOptions::new()

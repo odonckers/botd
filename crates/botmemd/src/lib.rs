@@ -40,20 +40,6 @@ pub struct Settings {
     pub search_chars: usize,
 }
 
-const DAY: u64 = 24 * 60 * 60;
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            citation_weight: 50,
-            citation_half_life: Duration::from_secs(30 * DAY),
-            recent_window: Duration::from_secs(14 * DAY),
-            due_window: Duration::from_secs(7 * DAY),
-            search_chars: 1000,
-        }
-    }
-}
-
 impl From<&botd_config::schema::Botmemd> for Settings {
     fn from(table: &botd_config::schema::Botmemd) -> Self {
         Self {
@@ -190,7 +176,7 @@ impl Daemon {
 }
 
 /// Creates `dir` readable only by its owner, or narrows an existing one.
-fn private_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
