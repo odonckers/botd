@@ -26,8 +26,8 @@ use std::time::Duration;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
 use botd_engine::{
-    Durability, Engine, EngineConfig, EngineError, MemoryClient, MemoryTarget, NoCheckpoints,
-    ProcessLedger, ProviderDriver, ServerInstanceId,
+    Durability, Engine, EngineConfig, EngineError, MemoryClient, MemoryDeadlines, MemoryTarget,
+    NoCheckpoints, ProcessLedger, ProviderDriver, ServerInstanceId,
 };
 use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
 use tokio::net::{UnixListener, UnixStream};
@@ -79,8 +79,12 @@ impl std::fmt::Display for ServeError {
 
 impl std::error::Error for ServeError {}
 
-/// How long a call to the memory server may take.
-const MEMORY_DEADLINE: Duration = Duration::from_secs(10);
+/// How long a call to the memory server may take. Export and import
+/// carry a whole mind, up to a frame's 16 MiB, so they may take longer.
+const MEMORY_DEADLINES: MemoryDeadlines = MemoryDeadlines {
+    call: Duration::from_secs(10),
+    bulk: Duration::from_mins(2),
+};
 
 /// The memory server `memory.server` names, or why there is none.
 fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
@@ -99,7 +103,7 @@ fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
             tokens: paths.path(Location::MemoryTokens),
         },
     };
-    let client = MemoryClient::new(target, MEMORY_DEADLINE);
+    let client = MemoryClient::new(target, MEMORY_DEADLINES);
     if let Err(why) = &client {
         tracing::warn!(%why, "bots have no memory");
     }

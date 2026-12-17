@@ -6,10 +6,15 @@ use std::time::Duration;
 
 use botd_domain::{BotName, MemoryAnswer, MemoryCall, MemoryQuery, Mind};
 use botd_engine::{
-    Durability, Engine, EngineConfig, MemoryClient, MemoryError, MemoryTarget, NoCheckpoints,
-    ProcessLedger, ServerInstanceId,
+    Durability, Engine, EngineConfig, MemoryClient, MemoryDeadlines, MemoryError, MemoryTarget,
+    NoCheckpoints, ProcessLedger, ServerInstanceId,
 };
 use botd_memory::fake::FakeMemoryServer;
+
+const DEADLINES: MemoryDeadlines = MemoryDeadlines {
+    call: Duration::from_secs(5),
+    bulk: Duration::from_secs(5),
+};
 
 async fn start(dir: &std::path::Path, memory: Result<MemoryClient, String>) -> Engine {
     let ledger = ProcessLedger::open(&dir.join("processes"), ServerInstanceId::random()).unwrap();
@@ -40,7 +45,7 @@ async fn a_curation_call_reaches_the_memory_server_as_the_bot() {
         "fact",
         "Owen keeps the seed list in the shared drive.",
     );
-    let client = MemoryClient::new(MemoryTarget::Socket(socket), Duration::from_secs(5));
+    let client = MemoryClient::new(MemoryTarget::Socket(socket), DEADLINES);
     let engine = start(dir.path(), client).await;
     let scout = BotName::new("scout").unwrap();
 
@@ -81,7 +86,7 @@ async fn without_a_memory_server_curation_is_unavailable_and_says_why() {
     // Configured, but nothing listens.
     let gone = MemoryClient::new(
         MemoryTarget::Socket(dir.path().join("nobody.sock")),
-        Duration::from_secs(5),
+        DEADLINES,
     );
     let engine2_dir = tempfile::tempdir().unwrap();
     let engine2 = start(engine2_dir.path(), gone).await;

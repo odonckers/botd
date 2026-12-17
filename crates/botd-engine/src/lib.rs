@@ -46,7 +46,9 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 // engine and reads its answers without naming the crates below it.
 #[cfg(feature = "fake")]
 pub use botd_memory::fake as fake_memory;
-pub use botd_memory::{Client as MemoryClient, Target as MemoryTarget};
+pub use botd_memory::{
+    Client as MemoryClient, Deadlines as MemoryDeadlines, Target as MemoryTarget,
+};
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
 pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};

@@ -9,9 +9,12 @@ use botd_domain::{
 };
 
 use crate::fake::{ALL_CALLS, FakeMemoryServer};
-use crate::{Client, Error, PrimeEvent, PrimeRequest, Remember, Target};
+use crate::{Client, Deadlines, Error, PrimeEvent, PrimeRequest, Remember, Target};
 
-const DEADLINE: Duration = Duration::from_secs(5);
+const DEADLINE: Deadlines = Deadlines {
+    call: Duration::from_secs(5),
+    bulk: Duration::from_secs(5),
+};
 
 fn scout() -> BotName {
     BotName::new("scout").unwrap()
@@ -302,11 +305,64 @@ async fn a_server_that_is_not_there_or_does_not_answer_is_unavailable() {
     // A listener that takes the connection and never answers.
     let silent = dir.path().join("silent.sock");
     let _listener = tokio::net::UnixListener::bind(&silent).unwrap();
-    let client = Client::new(Target::Socket(silent), Duration::from_millis(200)).unwrap();
+    let deadlines = Deadlines {
+        call: Duration::from_millis(200),
+        bulk: Duration::from_millis(200),
+    };
+    let client = Client::new(Target::Socket(silent), deadlines).unwrap();
     let started = tokio::time::Instant::now();
     let late = client.curate(&scout(), Mind::Bot, MemoryCall::Export).await;
     assert!(matches!(late, Err(Error::Unavailable(_))), "{late:?}");
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// A server that answers its capabilities at once and every other call
+/// after `delay`, with `answer`.
+fn slow_server(socket: &Path, delay: Duration, answer: &'static str) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut byte = [0; 1];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).await.unwrap_or(0) == 1
+                {
+                    head.push(byte[0]);
+                }
+                let body = if head.starts_with(b"GET /v1/capabilities ") {
+                    r#"{"protocol":"0.1","priming":"0.6-draft","server":{"name":"slow","version":"1"},"calls":["read","export"]}"#
+                } else {
+                    tokio::time::sleep(delay).await;
+                    answer
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+}
+
+#[tokio::test]
+async fn export_and_import_get_a_longer_deadline_than_other_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("slow.sock");
+    slow_server(&socket, Duration::from_millis(400), r#"{"files":[]}"#);
+    let deadlines = Deadlines {
+        call: Duration::from_millis(100),
+        bulk: Duration::from_secs(5),
+    };
+    let client = Client::new(Target::Socket(socket), deadlines).unwrap();
+    let exported = client.curate(&scout(), Mind::Bot, MemoryCall::Export).await;
+    assert_eq!(exported, Ok(MemoryAnswer::Exported { files: Vec::new() }));
+    let id = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f".parse().unwrap();
+    let read = client
+        .curate(&scout(), Mind::Bot, MemoryCall::Read { id })
+        .await;
+    assert!(matches!(read, Err(Error::Unavailable(_))), "{read:?}");
 }
 
 #[test]

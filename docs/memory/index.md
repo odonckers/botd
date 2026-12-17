@@ -46,6 +46,8 @@ bot memory import scout ./scout-memory
 
 Add `--person` to work on your own mind, which every bot reads. A call the server does not offer is reported, not faked.
 
+An export or an import travels between `bot` and botd in one message of botd's [wire protocol](../protocol/framing.md), which holds at most 16 MiB, so a mind larger than that cannot be exported or imported with `bot memory`. With botmemd, copy the mind's folder instead. botd gives the memory server two minutes to answer an export or an import, and ten seconds for any other call.
+
 With botmemd, you can also open the files themselves. An edit you make by hand is what the next priming sees.
 
 ## When the server is down

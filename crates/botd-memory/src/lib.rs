@@ -74,23 +74,32 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// A memory server, as one target and a deadline for every call.
+/// How long a call may take.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Deadlines {
+    /// Every call but export and import.
+    pub call: Duration,
+    /// Export and import, which carry a whole mind.
+    pub bulk: Duration,
+}
+
+/// A memory server, as one target and the deadlines of its calls.
 #[derive(Clone, Debug)]
 pub struct Client {
     route: Route,
-    deadline: Duration,
+    deadlines: Deadlines,
 }
 
 impl Client {
     /// A client of the server at `target`. Refuses an `https://` URL,
     /// which this build cannot reach yet, and `http://` to any host but a
     /// loopback address.
-    pub fn new(target: Target, deadline: Duration) -> Result<Self, String> {
+    pub fn new(target: Target, deadlines: Deadlines) -> Result<Self, String> {
         let route = match target {
             Target::Socket(path) => Route::Socket(path),
             Target::Http { url, tokens } => Route::http(&url, tokens)?,
         };
-        Ok(Self { route, deadline })
+        Ok(Self { route, deadlines })
     }
 
     /// What the server offers.
@@ -266,13 +275,16 @@ impl Client {
             message: String,
         }
         let call_name = route_name(&call);
-        let reply = tokio::time::timeout(self.deadline, transport::send(&self.route, agent, call))
+        let deadline = if call.path.starts_with("/v1/export") || call.path.starts_with("/v1/import")
+        {
+            self.deadlines.bulk
+        } else {
+            self.deadlines.call
+        };
+        let reply = tokio::time::timeout(deadline, transport::send(&self.route, agent, call))
             .await
             .map_err(|_| {
-                Error::Unavailable(format!(
-                    "no answer within {} s",
-                    self.deadline.as_secs_f32()
-                ))
+                Error::Unavailable(format!("no answer within {} s", deadline.as_secs_f32()))
             })??;
         if reply.status.is_success() {
             return Ok(reply.body.to_vec());
