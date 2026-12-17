@@ -12,6 +12,8 @@ homepage.workspace = true
 # The synchronous client: the store's API is synchronous and the engine owns
 # it on one thread. See `Target::connect` for where it may run.
 postgres = "0.19.15"
+# Whether the user is root, which `initdb` refuses, without `unsafe`.
+rustix = { version = "1.1.6", features = ["process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10.9"
@@ -20,19 +22,17 @@ uuid = { version = "1.29.3", default-features = false, features = ["v4", "std"] 
 
 [features]
 # `botd_store::testing`: a fresh database for each test. The tests of the
-# crates that open a store turn it on as a dev-dependency. This crate's own
-# tests include the module's source instead (tests/support), because a crate
-# may not list itself as a dependency.
+# crates that open a store turn it on as a dev-dependency, and so do this
+# crate's own, through the dev-dependency on itself below.
 testing = []
-
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 proptest = "1.12.0"
-rustix = { version = "1.1.6", features = ["process"] }
 tempfile = "3.27.0"
+botd-store = { path = ".", features = ["testing"] }
 
 [[bench]]
 name = "commit"

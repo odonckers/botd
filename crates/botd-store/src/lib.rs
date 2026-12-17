@@ -15,11 +15,6 @@
 //! The API is synchronous. The client blocks, and the engine owns the store on
 //! one thread.
 
-// `testing` names this crate by its own name, so that this crate's tests can
-// include its source and the crates that depend on it can use it, alike.
-#[cfg(feature = "testing")]
-extern crate self as botd_store;
-
 mod attachments;
 mod batch;
 mod cluster;

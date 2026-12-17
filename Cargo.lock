@@ -272,6 +272,7 @@ name = "botd-store"
 version = "0.1.0"
 dependencies = [
  "botd-domain",
+ "botd-store",
  "postgres",
  "proptest",
  "rustix",

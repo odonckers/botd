@@ -16,8 +16,8 @@
 //! A test inside a Tokio runtime can use everything here.
 //!
 //! This module is behind the `testing` feature. A crate whose tests open a
-//! store turns it on as a dev-dependency. This crate's own tests include the
-//! file's source, because a crate cannot depend on itself.
+//! store turns it on as a dev-dependency, and this crate's own tests do the
+//! same through a dev-dependency on itself.
 
 // Test support panics, with a message, when it cannot do its job.
 #![allow(clippy::missing_panics_doc)]
@@ -26,7 +26,7 @@ use std::sync::OnceLock;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
-use botd_store::{Cluster, ClusterSpec, Target};
+use crate::{Cluster, ClusterSpec, Target};
 use postgres::{Client, SimpleQueryMessage};
 
 /// The URL of a superuser on the server tests use, if the environment names one.
@@ -221,6 +221,10 @@ fn admin_target() -> &'static Target {
 
 /// Starts a cluster that lives until this process ends.
 fn start_cluster() -> Target {
+    // The server stops when this process ends: the watchdog holds the read
+    // end of a pipe whose write end the cluster keeps open until then, and a
+    // static is never dropped.
+    static CLUSTER: OnceLock<Cluster> = OnceLock::new();
     let root = std::env::temp_dir().join(format!("botd-t-{}", std::process::id()));
     let spec = ClusterSpec {
         data_dir: root.join("data"),
@@ -237,11 +241,33 @@ fn start_cluster() -> Target {
              {DATABASE_URL_VARIABLE} to the URL of a superuser on a server that is running"
         )
     });
-    let target = cluster.admin_target();
-    // The server stops when this process ends: the watchdog holds the read
-    // end of a pipe whose write end the cluster keeps open until then.
-    std::mem::forget(cluster);
-    target
+    CLUSTER.get_or_init(|| cluster).admin_target()
+}
+
+/// Whether this machine can start a managed cluster, for the tests of the
+/// cluster itself and of a server that runs one. Call it first and return
+/// when it says `false`: it has said why on stderr.
+///
+/// One policy for every such test. Where `CI` is set a machine that cannot
+/// is a failure, because a skipped test there is a test nobody runs. Anywhere
+/// else, as root (which `initdb` refuses, whatever
+/// `BOTD_TEST_DATABASE_URL` names) or with no PostgreSQL 16 or newer to be
+/// found, the test is skipped.
+#[must_use]
+pub fn require_postgres() -> bool {
+    let why = if rustix::process::getuid().is_root() {
+        "initdb refuses to run as root"
+    } else if !Cluster::installed(None) {
+        "PostgreSQL 16 or newer is not installed or not on PATH"
+    } else {
+        return true;
+    };
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "CI needs a PostgreSQL it can start: {why}"
+    );
+    eprintln!("skipped: {why}");
+    false
 }
 
 /// What a server error says, which `Display` for the client's error leaves out.

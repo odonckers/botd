@@ -164,7 +164,8 @@ struct Binaries {
 
 impl Cluster {
     /// Whether `initdb`, `postgres` and `pg_ctl` can be found.
-    pub fn installed(bin_dir: Option<&Path>) -> bool {
+    #[cfg(feature = "testing")]
+    pub(crate) fn installed(bin_dir: Option<&Path>) -> bool {
         Binaries::find(bin_dir).is_ok()
     }
 

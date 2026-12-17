@@ -11,25 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use botd_store::testing::require_postgres;
 use botd_store::{Cluster, ClusterSpec};
 
 const CHILD_ROOT: &str = "BOTD_TEST_CLUSTER_CHILD";
-
-fn runnable() -> bool {
-    if rustix::process::getuid().is_root() {
-        eprintln!("skipped: initdb refuses to run as root");
-        return false;
-    }
-    if !Cluster::installed(None) {
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "CI needs PostgreSQL on PATH"
-        );
-        eprintln!("skipped: PostgreSQL is not on PATH");
-        return false;
-    }
-    true
-}
 
 fn spec(root: &Path) -> ClusterSpec {
     ClusterSpec {
@@ -44,17 +29,12 @@ fn spec(root: &Path) -> ClusterSpec {
 /// A scratch directory short enough for a socket path, which `tempdir` under
 /// a long `TMPDIR` might not be.
 fn scratch() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("botd-c-{}", uuid_like()));
+    let root = std::env::temp_dir().join(format!(
+        "botd-c-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    ));
     std::fs::create_dir_all(&root).unwrap();
     root
-}
-
-fn uuid_like() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos();
-    format!("{:x}{:x}", std::process::id(), nanos)
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
@@ -67,7 +47,7 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 
 #[test]
 fn a_cluster_is_made_once_serves_a_socket_only_and_keeps_its_data() {
-    if !runnable() {
+    if !require_postgres() {
         return;
     }
     let root = scratch();
@@ -123,7 +103,7 @@ fn a_cluster_is_made_once_serves_a_socket_only_and_keeps_its_data() {
 /// stops that one and starts its own.
 #[test]
 fn a_postgres_left_running_by_a_dead_server_is_stopped_by_the_next_start() {
-    if !runnable() {
+    if !require_postgres() {
         return;
     }
     let root = scratch();
@@ -192,7 +172,7 @@ fn cluster_child() {
 /// server, and a throwaway cluster's directory goes with it.
 #[test]
 fn a_killed_server_takes_its_postgres_down_with_it() {
-    if !runnable() {
+    if !require_postgres() {
         return;
     }
     let root = scratch();

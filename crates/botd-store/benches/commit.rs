@@ -29,13 +29,8 @@ use botd_domain::{
     ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId,
     TurnOutcome, TurnPhase, UserMessage,
 };
+use botd_store::testing::TestDatabase;
 use botd_store::{Batch, Decision, Durability, EffectKind, NewEffect, Store};
-use testing::TestDatabase;
-
-// The crate's own test database, from its source.
-#[allow(dead_code)]
-#[path = "../src/testing.rs"]
-mod testing;
 
 /// Batches each configuration commits per run.
 const BATCHES: usize = 1024;

@@ -610,16 +610,7 @@ async fn memory_is_curated_through_the_server_as_the_bot() {
 /// socket in its runtime directory, and stops it with the server.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_default_database_is_a_postgres_the_server_runs_and_stops() {
-    if rustix::process::getuid().is_root() {
-        eprintln!("skipped: initdb refuses to run as root");
-        return;
-    }
-    if !botd_engine::Cluster::installed(None) {
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "CI needs PostgreSQL on PATH"
-        );
-        eprintln!("skipped: PostgreSQL is not on PATH");
+    if !botd_engine::testing::require_postgres() {
         return;
     }
     let server = Running::start_on(None).await;

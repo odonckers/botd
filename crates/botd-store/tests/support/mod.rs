@@ -18,11 +18,7 @@ use botd_store::{
     Batch, Committed, Decision, Durability, EffectKind, NewEffect, Outcome, Store, Stream,
 };
 
-/// This crate's own `testing` module, from its source: a crate cannot
-/// depend on itself with a feature on.
-#[path = "../../src/testing.rs"]
-pub mod testing;
-pub use testing::{Session, TestDatabase};
+pub use botd_store::testing::{Session, TestDatabase};
 
 pub const PROJECT: ProjectId = ProjectId::from_u128(0x9);
 

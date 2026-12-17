@@ -2,6 +2,8 @@
 # Fails when a workspace crate depends on another workspace crate (normal, dev
 # or build, renamed or not) that its component does not list under `uses` in
 # .ael/. `ael check` reads imports, not manifests, so this covers what links.
+# A crate's dev-dependency on itself, to turn on its own test feature, is not
+# an edge.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -26,6 +28,7 @@ cargo metadata --format-version 1 --no-deps | jq -r --arg root "$root/" --slurpf
   | $p.dependencies[] | select(.path)
   | (.path | ltrimstr($root)) as $to
   | component($from) as $fc | component($to) as $tc
+  | select($from != $to)
   | select(($uses[$fc] // []) | index($tc) | not)
   | "undeclared crate edge: \($from) (\($fc)) -> \($to) (\($tc)) [\(.kind // "normal")]"
 ' > "$out"
