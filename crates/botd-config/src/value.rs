@@ -55,6 +55,9 @@ pub enum StrRule {
     CredentialPath,
     /// An absolute path or one under `~/`, or `""` for none.
     PathOrEmpty,
+    /// `botmemd`, `off`, an absolute path or a path under `~/` to a Unix
+    /// socket, or an `http://` or `https://` URL.
+    MemoryServer,
     /// A preset name (lowercase letters, digits and `-`), or `""` for none.
     NameOrEmpty,
     /// Any string, and a secret: shown only as [`REDACTED`]. See [`SecretString`].
@@ -223,6 +226,13 @@ impl StrRule {
             }
             Self::CredentialPath => s.starts_with('/') || s.starts_with("~/"),
             Self::PathOrEmpty => s.is_empty() || Self::CredentialPath.check(s).is_ok(),
+            Self::MemoryServer => {
+                matches!(s, "botmemd" | "off")
+                    || Self::CredentialPath.check(s).is_ok()
+                    || ["http://", "https://"]
+                        .iter()
+                        .any(|scheme| s.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty()))
+            }
             Self::NameOrEmpty => s.is_empty() || Name::new(s).is_ok(),
         };
         if ok {
@@ -245,6 +255,9 @@ impl StrRule {
             Self::EnvName => "an environment variable name",
             Self::CredentialPath => "an absolute path or a path under `~/`",
             Self::PathOrEmpty => "an absolute path, a path under `~/`, or empty",
+            Self::MemoryServer => {
+                "`botmemd`, `off`, a socket path, or an `http://` or `https://` URL"
+            }
             Self::NameOrEmpty => "a name of lowercase letters, digits and `-`, or empty",
         }
     }
@@ -361,6 +374,51 @@ impl ConfigValue for u16 {
         Self::KIND.check(value)?;
         let n = value.as_integer().ok_or_else(|| expected("an integer"))?;
         Self::try_from(n).map_err(|e| e.to_string())
+    }
+}
+
+/// A whole percentage from 0 to 1000.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Percent(u16);
+
+impl Percent {
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl ConfigValue for Percent {
+    const KIND: Kind = Kind::Integer { min: 0, max: 1000 };
+    fn parse(value: &Value) -> Result<Self, String> {
+        Self::KIND.check(value)?;
+        let n = value.as_integer().ok_or_else(|| expected("an integer"))?;
+        u16::try_from(n).map(Self).map_err(|e| e.to_string())
+    }
+}
+
+/// Where the memory server is. See `memory.server`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryServer {
+    /// botmemd's socket in this machine's runtime directory.
+    Botmemd,
+    /// No memory.
+    Off,
+    /// A Unix socket, as written: absolute or under `~/`.
+    Socket(CredentialPath),
+    /// An `http://` or `https://` URL.
+    Url(String),
+}
+
+impl Scalar for MemoryServer {
+    const RULE: StrRule = StrRule::MemoryServer;
+    fn parse_str(s: &str) -> Result<Self, String> {
+        Self::RULE.check(s)?;
+        Ok(match s {
+            "botmemd" => Self::Botmemd,
+            "off" => Self::Off,
+            _ if s.starts_with("http://") || s.starts_with("https://") => Self::Url(s.to_owned()),
+            _ => Self::Socket(CredentialPath::parse_str(s)?),
+        })
     }
 }
 

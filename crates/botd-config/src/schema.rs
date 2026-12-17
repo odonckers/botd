@@ -367,6 +367,35 @@ table! {
 }
 
 table! {
+    /// `[memory]`. Read by the server.
+    Memory {
+        /// Where the memory server is: `botmemd` (its socket in this machine's runtime
+        /// directory), the path of a Unix socket, or an `http://` or `https://` URL. `off`
+        /// turns memory off. Over TCP the address must be HTTPS unless it is loopback. Tokens
+        /// for a server over TCP are not config: `bot memory login <bot>` stores them in
+        /// `client/memory-tokens.toml`.
+        server: MemoryServer = r#""botmemd""#, Boot, Machine;
+    }
+}
+
+table! {
+    /// `[botmemd]`. Read by botmemd at start. How it fills a priming; see the botmemd page.
+    Botmemd {
+        /// Percent of weight each fresh citation adds to a match in the cued layer. `0` ranks
+        /// by text alone.
+        citation_weight: Percent = "50", Boot, Machine;
+        /// How long until a citation counts half.
+        citation_half_life: Duration<DAY, { 3650 * DAY }> = r#""30d""#, Boot, Machine;
+        /// How far back the recent layer reaches for the bot's episodes.
+        recent_window: Duration<HOUR, { 3650 * DAY }> = r#""14d""#, Boot, Machine;
+        /// How soon an intent must fall due to stand in the recent layer.
+        due_window: Duration<HOUR, { 3650 * DAY }> = r#""7d""#, Boot, Machine;
+        /// How many characters of the event the cued layer searches with.
+        search_chars: u16 = "1000", Boot, Machine;
+    }
+}
+
+table! {
     /// A bot file, `bots/<name>.toml`.
     BotFile {
         /// Shown beside the bot in the TUI and in `bot run --help`.
@@ -524,6 +553,8 @@ pub const CONFIG: Node = Node::Table {
         ("notifications", keys(Notifications::KEYS)),
         ("schedule", keys(Schedule::KEYS)),
         ("bots", keys(Bots::KEYS)),
+        ("memory", keys(Memory::KEYS)),
+        ("botmemd", keys(Botmemd::KEYS)),
     ],
     extends: None,
 };

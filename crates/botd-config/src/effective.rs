@@ -250,6 +250,12 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
         ["hosts", name, "routes"] => format!("{:?}", config.hosts.get(name)?.routes),
         ["hosts", name, "default"] => host(name)?.default.to_string(),
         ["hosts", name, "autostart"] => host(name)?.autostart.to_string(),
+        ["memory", "server"] => format!("{:?}", config.memory.server),
+        ["botmemd", "citation_weight"] => config.botmemd.citation_weight.get().to_string(),
+        ["botmemd", "citation_half_life"] => format!("{:?}", config.botmemd.citation_half_life),
+        ["botmemd", "recent_window"] => format!("{:?}", config.botmemd.recent_window),
+        ["botmemd", "due_window"] => format!("{:?}", config.botmemd.due_window),
+        ["botmemd", "search_chars"] => config.botmemd.search_chars.to_string(),
         _ => return None,
     })
 }

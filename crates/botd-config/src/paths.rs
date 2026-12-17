@@ -129,16 +129,30 @@ locations! {
     ClientCredentials: Data, "client/credentials.toml", "client/credentials.toml",
         "Device tokens and pinned certificates for the hosts this client paired with.",
         "You must pair with those hosts again.";
+    MemoryTokens: Data, "client/memory-tokens.toml", "client/memory-tokens.toml",
+        "Tokens for a memory server reached over TCP, one per bot.",
+        "You must run `bot memory login` again.";
+    /// botmemd's minds. A mind's folder is `<this>/<mind>/`.
+    MemoryMinds: Data, "memory/minds", "memory/minds/<mind>/",
+        "botmemd's memories, one Markdown file each, and `forgotten/` in each mind.",
+        "No. These are the memories.";
+    MemoryLog: State, "memory", "memory/",
+        "botmemd's log of primings, one line each.",
+        "Yes. Citations in later turns no longer match earlier primings.";
     Logs: State, "log", "log/", "Logs.", "Yes.";
     ProcessLedger: State, "processes.toml", "processes.toml",
         "The provider processes the server started, so a later start can stop any left behind.",
         "Not while the server runs.";
     TuiState: State, "tui.toml", "tui.toml", "Panel sizes.", "Yes. Panels go back to their default sizes.";
     Cache: Cache, "", "", "Provider probe results and model catalogs.", "Yes. They are rebuilt.";
+    MemoryIndex: Cache, "memory", "memory/",
+        "botmemd's search index and citation counts.", "Yes. They are rebuilt from the files.";
     Socket: Runtime, "server.sock", "server.sock",
         "The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.", "Not while the server runs.";
     RuntimeRecord: Runtime, "server.json", "server.json",
         "The running server's process id, socket path and TCP address.", "Not while the server runs.";
+    MemorySocket: Runtime, "memory.sock", "memory.sock",
+        "botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.", "Not while botmemd runs.";
 }
 
 /// The resolved botd directories: `$XDG_*/botd` for each [`Dir`].

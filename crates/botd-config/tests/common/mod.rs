@@ -45,6 +45,7 @@ fn string_sample(rule: StrRule, default: Option<&str>) -> String {
         StrRule::CredentialPath => "/run/secrets/sample",
         StrRule::PathOrEmpty => "~/sample",
         StrRule::NameOrEmpty => "chief",
+        StrRule::MemoryServer => "http://127.0.0.1:4673",
     };
     format!("\"{text}\"")
 }
