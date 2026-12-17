@@ -115,6 +115,21 @@ Some steps should wait for you. botd lets you say which, and then gets the quest
 - **Any front end can take over.** A front end can register as a notifier over the wire protocol, for example a phone app or a menu bar app, and botd sends it the same asks the TUI gets, with a way to answer. Notification is part of the open protocol, so another daemon or front end can do the same.
 - **Answering is never automatic.** A notification can offer the answers, but only a person on a paired device or the local socket can give one. A notifier script sees the question, never a token that can answer it.
 
+## Many daemons, shared bots
+
+botd is not only one daemon on one laptop. You run one on your own machine for your own bots, perhaps another on a home server that is always on, and a team runs one for bots everybody shares. Bots and people on different daemons talk to each other where both sides allow it, and everyone follows a shared bot's thread from the front end they like.
+
+- **An address for everyone.** Every person and every bot has one address of the form `name@daemon`, such as `chief@owen-mac`, `chief@nas` or `support@acme`. A daemon proves who it is with its own key, made on first start, so a name can never be taken over by another machine. The address is what every message, event, log row, decision and artifact names, on every daemon and in every front end.
+- **Every message says where it came from.** A message carries its author (the person or bot that wrote it), how it came in (typed in a front end, and on which device; sent by a bot's tool call; run by a routine, a script or a webhook), and whom it acts for: the chain of people and bots that led to it, starting with a person or a routine. You can always tell a message Owen typed from one his chief wrote for him, and both from one a routine sent at 6 AM. The activity log stores these as fields, not prose, so `bot log --from owen@acme` works.
+- **Daemons link like devices pair.** You link two daemons once, with a one-time code, and each pins the other's key. After that their bots can reach each other as their files allow: `talk_to = ["support@acme"]` in a bot file on your machine, and a rule on acme that lets `owen@acme`'s bots in. Each side checks its own rules, logs the exchange, and counts the hop toward `max_hops`, so a chain cannot loop between daemons either. A link carries only messages, hand-offs and their replies. It never carries memory, the activity log, or a provider sign-in.
+- **People are members of a daemon.** A shared daemon has members, each a person with an address and their own paired devices. A bot file says which members may message it, read its threads, hand it tasks and answer its decisions. Your own daemon has one member, you, as it does today.
+- **One thread, many front ends.** A shared bot's thread is a stream on its daemon. Every member's front end subscribes to it over the wire protocol and sees the same messages, with the same authors, as they arrive: you in the TUI, a friend in a GUI they wrote, a phone app. A front end can follow several daemons at once, so the picker shows your own bots and the shared ones side by side.
+- **A home server is just another daemon.** Today's setup, botd on a Mac and another on a NAS reached over Tailscale, is two daemons with one member, linked to each other. Your front ends attach to either one with remote attach, and your Mac's chief can hand work to a bot on the NAS that never sleeps. Tailscale gives the route and its encryption; botd still pins keys and checks device tokens, so it does not depend on Tailscale being set up right.
+- **The work runs on the daemon that owns the bot.** A bot's turns, memory and activity log stay on its own daemon. Messaging a shared bot never runs your provider account on someone else's machine, and never runs theirs on yours.
+- **Provider accounts keep their terms.** A Claude or ChatGPT plan login serves only the person who signed in, so a daemon with one member can use one. A daemon that more than one person messages runs its bots on an API key or a cloud account the team holds, and botd refuses to start a shared bot on a plan login.
+- **Memory follows the reader.** botmemd serves one person, so a shared daemon points its bots at a memory server built for many readers, such as Mordant. The memory protocol already names who is reading, so a shared bot recalls only what each reader may see.
+- **Open like the rest.** Addresses, message origins, daemon links and membership are part of the published protocols, so another daemon can join a botd team, and any front end can follow any daemon it is allowed into.
+
 ## Milestones
 
 Each milestone has a tracking issue. Each one ends with something you can run.
@@ -160,6 +175,7 @@ You start with chief, set up more bots by talking to it, and hand them work from
 - The decision queue in the TUI and on the command line.
 - Bot access in bot files: `reports_to`, `talk_to`, `delegate_to`, `escalate`, `sessions`, `oversee`, `create_bots`, and the `message_bot`, `hand_off_task`, `escalate` and `create_bot` tools, with `max_hops`.
 - Approval gates with `ask_before`, in bot files, profiles and `[threads]`.
+- Addresses and origins from the start: every event, step, message, decision and artifact names its author by address, how it came in, and whom it acts for, so shared bots later need no change to the store.
 
 ### 4. Living in the terminal
 
@@ -198,6 +214,7 @@ Anyone can write a front end or a server from the docs alone.
 - The wire protocol and agent tool specifications, with overview, concepts, reference pages and validation cases.
 - The conformance suite, runnable against any server.
 - Remote attach: `bot bridge` over SSH, and paired TCP with TLS.
+- A daemon's own key and name, and the address format in the protocol specifications.
 
 ### 8. Breadth
 
@@ -210,3 +227,14 @@ Anyone can write a front end or a server from the docs alone.
 - User documentation in `docs/` for the Rust daemon and the protocol specifications.
 - A Homebrew formula in `odonckers/tap`.
 - Tag 0.1.0, with Owen's go-ahead.
+
+### 10. Many daemons and shared bots
+
+Your bots reach bots on your other daemons and on a team's, and everyone follows a shared bot from their own front end.
+
+- Linking two daemons, with a one-time code and pinned keys, and `bot links` to list and remove links.
+- Cross-daemon `message_bot`, `hand_off_task` and `escalate`, checked on both sides, with hops counted across daemons.
+- Members of a daemon, their devices, and the bot-file rules for who may message, read, hand tasks to and answer a bot.
+- Shared threads: many members' front ends subscribed to one bot's thread, and a picker that spans daemons.
+- A refusal to run a shared bot on a plan login, and the docs for running a team daemon on an API key.
+- The daemon link and membership specifications, with validation cases.
