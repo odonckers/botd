@@ -308,7 +308,7 @@ impl Cluster {
     /// the spec names none, if there is one.
     #[cfg(feature = "testing")]
     pub(crate) fn found_bin_dir() -> Option<PathBuf> {
-        Binaries::find(None).ok().map(|bins| bins.dir)
+        Binaries::find(None, None).ok().map(|bins| bins.dir)
     }
 
     /// Creates the cluster if it does not exist, stops one that a crashed
@@ -321,7 +321,7 @@ impl Cluster {
             return Err(ClusterError::Root);
         }
         check_paths(spec)?;
-        let bins = Binaries::find(spec.bin_dir.as_deref())?;
+        let bins = Binaries::find(spec.bin_dir.as_deref(), Some(&spec.data_dir))?;
         private_dir(&spec.socket_dir)?;
         initialize(&bins, spec)?;
         stop_leftover(&bins, &spec.data_dir)?;
@@ -445,8 +445,10 @@ impl Binaries {
     /// `postgres`, `initdb` and `pg_ctl` from one directory, so their
     /// versions agree: `bin_dir` if given, else the first directory the
     /// module docs list that has all three and a `postgres` of version 16 or
-    /// newer.
-    fn find(bin_dir: Option<&Path>) -> Result<Self, ClusterError> {
+    /// newer. When `data_dir` already holds a cluster, the first such
+    /// directory whose `postgres` is the cluster's major version wins, so a
+    /// newer PostgreSQL beside the one that made the cluster does not hide it.
+    fn find(bin_dir: Option<&Path>, data_dir: Option<&Path>) -> Result<Self, ClusterError> {
         if let Some(dir) = bin_dir {
             let bins = Self::in_dir(dir).ok_or_else(|| {
                 ClusterError::NotInstalled(format!(
@@ -460,15 +462,30 @@ impl Binaries {
                 Err(ClusterError::NotInstalled(too_old(&bins)))
             };
         }
+        let cluster = data_dir.and_then(|data| cluster_major(data).ok().flatten());
+        Self::find_among(search_dirs(), cluster)
+    }
+
+    fn find_among(dirs: Vec<PathBuf>, cluster: Option<u32>) -> Result<Self, ClusterError> {
+        let mut enough = Vec::new();
         let mut oldest_enough_not = None;
-        for dir in search_dirs() {
+        for dir in dirs {
             let Some(bins) = Self::in_dir(&dir) else {
                 continue;
             };
             if bins.major >= MIN_MAJOR {
-                return Ok(bins);
+                enough.push(bins);
+            } else {
+                oldest_enough_not.get_or_insert(bins);
             }
-            oldest_enough_not.get_or_insert(bins);
+        }
+        // Where none matches the cluster, the newest is kept, so that the
+        // version check names both versions.
+        let chosen = cluster
+            .and_then(|major| enough.iter().position(|bins| bins.major == major))
+            .unwrap_or(0);
+        if chosen < enough.len() {
+            return Ok(enough.swap_remove(chosen));
         }
         let mut why = format!(
             "PostgreSQL {MIN_MAJOR} or newer was not found. botd looked on PATH, where \
@@ -699,24 +716,38 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
         .map_err(io_error(format!("syncing {}", parent.display())))
 }
 
+/// The major version of the cluster in `data`, or `None` when it holds no
+/// cluster yet.
+fn cluster_major(data: &Path) -> Result<Option<u32>, ClusterError> {
+    let file = data.join("PG_VERSION");
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io_error(format!("reading {}", file.display()))(e)),
+    };
+    text.trim()
+        .split('.')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .map(Some)
+        .ok_or_else(|| {
+            ClusterError::Failed(format!(
+                "{} does not hold a PostgreSQL version",
+                file.display()
+            ))
+        })
+}
+
 /// Refuses a cluster that the PostgreSQL in `bins` did not make.
 fn check_version(bins: &Binaries, data: &Path) -> Result<(), ClusterError> {
-    let file = data.join("PG_VERSION");
-    let text =
-        fs::read_to_string(&file).map_err(io_error(format!("reading {}", file.display())))?;
-    let cluster = text.trim().split('.').next().and_then(|n| n.parse().ok());
-    match cluster {
-        Some(cluster) if cluster == bins.major => Ok(()),
-        Some(cluster) => Err(ClusterError::WrongVersion {
+    match cluster_major(data)? {
+        Some(cluster) if cluster != bins.major => Err(ClusterError::WrongVersion {
             data_dir: data.to_owned(),
             cluster,
             binaries: bins.major,
             bin_dir: bins.dir.clone(),
         }),
-        None => Err(ClusterError::Failed(format!(
-            "{} does not hold a PostgreSQL version",
-            file.display()
-        ))),
+        _ => Ok(()),
     }
 }
 
@@ -1013,6 +1044,48 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(command_of(pid).unwrap(), None);
+    }
+
+    /// A directory with `postgres`, `initdb` and `pg_ctl` programs, of which
+    /// only `postgres` does anything: it prints `major` as its version.
+    fn fake_installation(root: &Path, major: u32) -> PathBuf {
+        let dir = root.join(major.to_string());
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["postgres", "initdb", "pg_ctl"] {
+            let program = dir.join(name);
+            fs::write(
+                &program,
+                format!("#!/bin/sh\necho 'postgres (PostgreSQL) {major}.1'\n"),
+            )
+            .unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn an_existing_cluster_gets_the_installation_of_its_own_version() {
+        let root = tempfile::tempdir().unwrap();
+        let sixteen = fake_installation(root.path(), 16);
+        let seventeen = fake_installation(root.path(), 17);
+        let dirs = vec![seventeen.clone(), sixteen.clone()];
+        let found = |cluster| Binaries::find_among(dirs.clone(), cluster).unwrap().dir;
+        assert_eq!(found(Some(16)), sixteen);
+        assert_eq!(found(Some(17)), seventeen);
+        // A new cluster takes the first, and one that no installation can open
+        // still gets one, so that the version check names both versions.
+        assert_eq!(found(None), seventeen);
+        assert_eq!(found(Some(15)), seventeen);
+    }
+
+    #[test]
+    fn the_cluster_version_is_read_from_pg_version() {
+        let data = tempfile::tempdir().unwrap();
+        assert_eq!(cluster_major(data.path()).unwrap(), None);
+        fs::write(data.path().join("PG_VERSION"), "16\n").unwrap();
+        assert_eq!(cluster_major(data.path()).unwrap(), Some(16));
+        fs::write(data.path().join("PG_VERSION"), "nonsense").unwrap();
+        assert!(cluster_major(data.path()).is_err());
     }
 
     #[test]
