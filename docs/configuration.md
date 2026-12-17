@@ -371,6 +371,28 @@ events = ["decision", "task_failed"]
 desktop = true
 ```
 
+### `[notify]`
+
+> **Not yet available.** The server does not route notifications yet. Until it does, the TUI notifies with the keys above.
+
+Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in a background tab or idle; the TUI learns this from terminal focus events and your input, and from Rex's tab. When no front end is in use, the server tries these notifiers in order until one succeeds. `[notifications]` still decides how a front end in use shows what it is sent.
+
+| Key          | Type             | Default                                        | Meaning                                                                                                                                                  |
+| ------------ | ---------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `events`     | array of strings | `["decision", "task_finished", "task_failed"]` | What to notify about, as in `[notifications]`.                                                                                                           |
+| `idle_after` | duration         | `"5m"`                                         | How long a focused front end may go without input before it counts as idle.                                                                             |
+| `notifiers`  | array of tables  | `[{ kind = "system" }]`                        | Each has `kind` and an optional `events`. `system` uses the operating system's notifications. `command` runs `command` with the notification as JSON on standard input. `webhook` posts the JSON to `url`, signed with `secret` (a file path or environment variable name). |
+
+A notification carries the question, its choices and the decision's id, never a token, so a notifier can show an ask but cannot answer it. Nothing leaves the machine unless you add a `command` or `webhook` notifier. Any front end can also register as a notifier over the wire protocol.
+
+```text
+[notify]
+notifiers = [
+  { kind = "system" },
+  { kind = "command", events = ["decision"], command = ["~/.config/botd/scripts/ntfy-push"] },
+]
+```
+
 ### `[schedule]`
 
 Read by the server. Scheduled tasks themselves are created from the TUI, the command line or a bot, and are stored with your threads.
@@ -408,6 +430,8 @@ Read by the server. Each bot is its own file. See [Bot files](#bot-files).
 default = "chief"
 ```
 
+**Not yet available:** `max_hops` (integer, default `6`, live) is the most bot-to-bot steps (messages, hand-offs and escalations) that may follow one action of yours, a routine or a schedule. A step past it is refused and shown to you.
+
 ## Bot files
 
 `$XDG_CONFIG_HOME/botd/bots/<name>.toml`. The file name without `.toml` is the bot's name: lowercase letters, digits and `-`. A bot is a long-lived agent with one standing thread. Its working directory is its home, `$XDG_DATA_HOME/botd/bots/<name>/`, where it keeps its own notes. Changes apply from its next turn.
@@ -434,6 +458,39 @@ start a worker thread per step with the profile that fits, and raise
 a decision when you need me. Report the outcome when done.
 """
 ```
+
+### Access
+
+> **Not yet available.** The `[access]` table is specified but not built yet. The server rejects it as an unknown key until it is.
+
+The `[access]` table says what a bot may do beyond its own tasks. With no table, a bot reaches no other bot, starts worker threads for its own tasks, and opens no session. Nothing here limits you: you can message any bot.
+
+| Key           | Type             | Default       | Meaning                                                                                                                                                                         |
+| ------------- | ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reports_to`  | string           | `""`          | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, is an error that names the bots involved.                                       |
+| `talk_to`     | array of strings | `[]`          | Bots it may message on its own. A bot may always answer a message it received.                                                                                                  |
+| `delegate_to` | array of strings | `["reports"]` | Bots it may hand tasks to. The outcome comes back to it, and its own task waits for it.                                                                                        |
+| `escalate`    | boolean          | `true`        | Whether it may take a question or blocker to the bot it reports to. A bot that reports to you escalates as a decision in your queue.                                           |
+| `oversee`     | string           | `"none"`      | Whose tasks and threads it may read, message and stop: `none`, `reports` or `team`.                                                                                            |
+| `sessions`    | string           | `"none"`      | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open).                                                     |
+| `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker. |
+| `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`.                                         |
+
+`talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager`, `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager) and `all`.
+
+```text
+# ~/.config/botd/bots/writer.toml
+description = "Drafts posts and docs."
+instructions = "You write. Ask the researcher for facts, and take anything you cannot settle to chief."
+
+[access]
+reports_to = "chief"
+talk_to = ["peers"]
+delegate_to = []
+ask_before = ["send"]
+```
+
+`ask_before` is also a key in profile files and in `[threads]`, where it gates the threads those settings start, plain sessions included.
 
 ## Profile files
 
