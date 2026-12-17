@@ -1238,3 +1238,50 @@ ael.Decision("agents_use_the_same_bot") {
     motivated_by = [ref.requirement("agents_use_bot")]
     governs = [ref.component("server"), ref.component("cli")]
 }
+
+# ---------------------------------------------------------------------------
+# chief, the first bot.
+# A new install has one bot to talk to, and the rest of botd is set up by
+# talking to it.
+# ---------------------------------------------------------------------------
+
+ael.Requirement("a_bot_from_the_start") {
+    title = "A bot to talk to from the first start"
+    statement = "On a machine where Claude Code or Codex is installed and signed in, the first start of botd leaves the user one bot, `chief`, that is the default for plain `bot`, `bot attach`, `bot run` and `bot capture`. Nothing else is required. More bots, routines, scripts, memory and settings can be set up by asking chief, by having any agent or shell run `bot`, or by editing the TOML files."
+    rationale = "The user wants a bot to work with on the first run, with no file to write first, and wants setting botd up to be a conversation."
+}
+
+ael.Invariant("chief_is_written_once") {
+    title = "chief's file is written once"
+    statement = "botd writes `bots/chief.toml` only at a start that finds no `bots/` directory, and creates the directory in the same step. It never rewrites, restores or recreates the file, so an edit, rename or deletion by the user stands."
+    rationale = "A default that comes back after the user removed it, or overwrites what they changed, is hidden work the user did not ask for."
+    category = "consistency"
+    scope = [ref.component("server"), ref.component("config")]
+}
+
+ael.Operation(ref.component("config"), "write_chief") {
+    title = "Write chief's file"
+    statement = "At server start, before bot files are loaded, writes `bots/chief.toml` when the `bots/` directory does not exist. The file is the one shown in the configuration docs: a description, standing instructions that make chief the place to ask for work and for setup, and its `[access]` table."
+    interface = ref.interface("config_file")
+    effects = ["io"]
+    post = [
+        "With a `bots/` directory present, nothing is written, whatever it holds."
+        "The file is created atomically, so a crash leaves no file or the whole file, and the next start writes it only if the directory is still absent."
+    ]
+    preserves = [ref.invariant("chief_is_written_once")]
+    satisfies = [ref.requirement("a_bot_from_the_start")]
+}
+
+ael.Decision("chief_is_a_plain_bot_file") {
+    title = "chief is an ordinary bot file"
+    statement = "chief is the bot file botd writes on first start, and `[bots] default` is `chief` unless the user sets it. The file names no model, so chief runs on the first enabled provider instance. Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot, oversee the bots below it and manage sessions. No code checks a bot's name: chief has only the access its file gives it, `access_changes_need_the_user` holds for it like any other bot, and the user may edit, rename or delete it."
+    rationale = "A real file keeps the promise that everything is out in the open, gives the user a working example of a bot file, and lets setup run through the same checked `bot` surface as everything else."
+    rejected_alternatives = {
+        built_in_bot = "A bot defined in code could not be read or edited where the other bots are, and its access would be a rule outside the files."
+        no_default_bot = "The user would have to write a bot file before botd did anything a bot does."
+        named_coordinator = "Every bot is the coordinator of the tasks handed to it, so a bot named coordinator makes the word ambiguous in the docs, the TUI and bots' own instructions."
+        setup_wizard = "A fixed list of questions in the CLI repeats what chief can do in conversation, and goes stale as settings grow."
+    }
+    motivated_by = [ref.requirement("a_bot_from_the_start"), ref.requirement("agents_use_bot")]
+    governs = [ref.component("server"), ref.component("config")]
+}

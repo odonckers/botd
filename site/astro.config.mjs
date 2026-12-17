@@ -40,6 +40,7 @@ export default defineConfig({
       sidebar: [
         'about',
         'install',
+        'setup',
         'configuration',
         'tools',
         {
