@@ -937,6 +937,20 @@ fn wait_until_ready(
         }
         match admin.connect() {
             Ok(client) => break client,
+            // A server that is up and refuses the login will refuse it again:
+            // waiting does not make the password right.
+            Err(e) if is_login_refusal(&e) => {
+                return Err(ClusterError::Failed(format!(
+                    "postgres refused botd's login: {}. The password in {} is not the \
+                     cluster's",
+                    e.as_db_error()
+                        .map_or_else(|| e.to_string(), |db| db.message().to_owned()),
+                    spec.password_file.as_deref().map_or_else(
+                        || "its password file".to_owned(),
+                        |f| f.display().to_string()
+                    ),
+                )));
+            }
             Err(e) => last = e.to_string(),
         }
         if Instant::now() >= deadline {
@@ -964,6 +978,14 @@ fn wait_until_ready(
             .map_err(database_error)?;
     }
     Ok(())
+}
+
+/// Whether the server answered a login with an error of SQLSTATE class 28,
+/// invalid authorization: the wrong password or no right to log in.
+fn is_login_refusal(error: &postgres::Error) -> bool {
+    error
+        .code()
+        .is_some_and(|state| state.code().starts_with("28"))
 }
 
 /// The last few lines of the log, for an error.

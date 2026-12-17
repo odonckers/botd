@@ -218,6 +218,35 @@ fn logging_in_takes_the_password_in_the_file_beside_the_cluster() {
     assert!(error.to_string().contains("password"), "{error}");
 }
 
+/// A password file that is not the cluster's is refused by the server at
+/// once, and waiting for the server to accept it would take the whole start
+/// timeout.
+#[test]
+fn a_wrong_password_fails_the_start_at_once() {
+    if !require_postgres() {
+        return;
+    }
+    let root = scratch();
+    let spec = ClusterSpec::in_dir(root.path());
+    Cluster::start(&spec).unwrap().stop().unwrap();
+    std::fs::write(root.path().join("password"), format!("{:064}\n", 7)).unwrap();
+
+    let began = Instant::now();
+    let error = Cluster::start(&spec).err().expect("the login is refused");
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "took {:?}",
+        began.elapsed()
+    );
+    let text = error.to_string();
+    assert!(text.contains("refused botd's login"), "{text}");
+    assert!(text.contains("password"), "{text}");
+    // The server that was started for the attempt is gone with the error.
+    wait_for("the server to stop", || {
+        !spec.socket_dir().join(".s.PGSQL.5432").exists()
+    });
+}
+
 /// A server that was killed and left its `postgres` running: the next start
 /// stops that one and starts its own.
 #[test]
