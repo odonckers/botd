@@ -5,7 +5,7 @@ description: "botmemd, the memory server that ships with botd and runs beside it
 
 botmemd is the memory server that comes with botd. It runs as its own process, beside `botd`, and speaks the [memory protocol](./protocol.md). botd uses it unless `memory.server` names another server.
 
-It is deliberately simple. It serves one person and their bots on one machine, keeps every memory as a Markdown file you can read and edit, and fills each priming by the rules on this page. For memory shared between people, or memory that consolidates and fades, use a server built for it, such as [Mordant](https://github.com/TextorHQ/mordant).
+It is deliberately simple. It serves one person and their bots on one machine, keeps every memory as a Markdown file you can read and edit, and fills each priming by the rules on this page. For memory shared between people, or memory that consolidates and fades, use a server built for it.
 
 ## Running it
 

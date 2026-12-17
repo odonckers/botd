@@ -17,7 +17,7 @@ botd uses the XDG base directories on Linux and macOS alike. When a variable is 
 | ------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `$XDG_CONFIG_HOME/botd/config.toml` (`~/.config`) | Settings. See [config.toml](#configtoml).                                             | Yes. Every key has a default.                                                |
 | `$XDG_CONFIG_HOME/botd/.config.toml.lock`         | The lock `bot config set` and `unset` hold while they edit `config.toml`.             | Yes, when no edit is running.                                                |
-| `$XDG_CONFIG_HOME/botd/bots/*.toml`               | One file per bot. See [Bot files](#bot-files).                                        | Yes. The bot stops existing.                                                 |
+| `$XDG_CONFIG_HOME/botd/bots/*.toml`               | One file per bot, and its soul as `<name>.soul.md`. See [Bot files](#bot-files).      | Yes. The bot stops existing.                                                 |
 | `$XDG_CONFIG_HOME/botd/profiles/*.toml`           | One file per profile. See [Profile files](#profile-files).                            | Yes. The profile stops existing.                                             |
 | `$XDG_CONFIG_HOME/botd/workflows/*.toml`          | One file per workflow.                                                                | Yes. The workflow stops existing.                                            |
 | `$XDG_DATA_HOME/botd/botd.db` (`~/.local/share`)  | Every thread, turn, task and decision, as an event log.                               | No. This is your history.                                                    |
@@ -514,6 +514,8 @@ recent_window = "30d"
 
 `$XDG_CONFIG_HOME/botd/bots/<name>.toml`. The file name without `.toml` is the bot's name: lowercase letters, digits and `-`. A bot is a long-lived agent with one standing thread. Its working directory is its home, `$XDG_DATA_HOME/botd/bots/<name>/`, where it keeps its own notes. Changes apply from its next turn.
 
+A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Souls](./souls.md).
+
 <!-- generated from the schema: bot -->
 
 | Key               | Type   | Default                         | Meaning                                                                                                |
@@ -530,7 +532,7 @@ recent_window = "30d"
 
 > **Not yet available.** chief arrives with bots, in milestone 3.
 
-The first time botd starts and finds no `bots/` directory, it writes one bot file, `chief.toml`, and `[bots] default` already names it. chief is an ordinary bot. Edit it, rename it or delete it, and botd leaves your change alone: it never writes the file again. To get the original back, delete the whole `bots/` directory while botd is stopped.
+The first time botd starts and finds no `bots/` directory, it writes one bot file, `chief.toml`, and its soul, [`chief.soul.md`](./souls.md#chiefs-soul), and `[bots] default` already names it. chief is an ordinary bot. Edit it, rename it or delete it, and botd leaves your change alone: it never writes the file again. To get the original back, delete the whole `bots/` directory while botd is stopped.
 
 ```text
 # ~/.config/botd/bots/chief.toml
@@ -572,6 +574,7 @@ The `[access]` table says what a bot may do beyond its own tasks. With no table,
 | `sessions`    | string           | `"none"`      | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open).                                                     |
 | `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker. |
 | `configure`   | array of strings | `[]`          | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
+| `soul`        | string           | `"ask"`       | What happens when the bot changes its own [soul](./souls.md): `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it). |
 | `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                           |
 
 `talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager`, `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager) and `all`.

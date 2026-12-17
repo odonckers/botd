@@ -728,9 +728,9 @@ ael.Decision("bots_are_provider_agents") {
 ael.Decision("memory_through_priming") {
     title = "Bots remember through Priming"
     statement = "Each bot is its own agent on the memory server, with its own token and grant. Before each turn of a thread the bot owns, the engine asks for a priming with the bot's token, the channel its replies are read in and the turn's prompt as the event, and puts the priming's text ahead of the prompt. After the turn settles, the engine records it with `remember`, citing the priming's decision id and the memory refs the reply named. Plain sessions get no memory."
-    rationale = "A priming reaches the model every turn without the model deciding to look, and the memory server, not botd, decides what each reader may see. botmemd and Mordant implement it."
+    rationale = "A priming reaches the model every turn without the model deciding to look, and the memory server, not botd, decides what each reader may see. botmemd implements it, and Priming is specified in botd's own docs so the whole memory contract lives beside the bots that use it."
     rejected_alternatives = {
-        memory_as_a_tool_only = "The model must decide to look and guess what to look for. In Mordant's own eval, a scripted model calling memory as a tool had the memories it needed in front of it in 55% of runs, against 86% with a priming."
+        memory_as_a_tool_only = "The model must decide to look and guess what to look for, and often answers as if it knew nothing."
         memory_file_in_the_home_directory = "Grows with every memory, cannot tell who will read a reply, and puts everything into every prompt."
         memory_store_inside_botd = "Would tie every bot to one implementation. botd ships botmemd instead, as a separate server behind the same protocol."
     }
@@ -1261,7 +1261,7 @@ ael.Invariant("chief_is_written_once") {
 
 ael.Operation(ref.component("config"), "write_chief") {
     title = "Write chief's file"
-    statement = "At server start, before bot files are loaded, writes `bots/chief.toml` when the `bots/` directory does not exist. The file is the one shown in the configuration docs: a description, standing instructions that make chief the place to ask for work and for setup, and its `[access]` table."
+    statement = "At server start, before bot files are loaded, writes `bots/chief.toml` when the `bots/` directory does not exist. The file is the one shown in the configuration docs: a description, standing instructions that make chief the place to ask for work and for setup, and its `[access]` table. In the same step it writes `bots/chief.soul.md`, the soul shown in the souls docs."
     interface = ref.interface("config_file")
     effects = ["io"]
     post = [
@@ -1358,4 +1358,29 @@ ael.Decision("tool_kinds_are_provider_neutral") {
     }
     motivated_by = [ref.requirement("quick_questions")]
     governs = [ref.component("config"), ref.component("cli"), ref.component("provider_api")]
+}
+
+ael.Decision("soul_is_declared_not_remembered") {
+    title = "A bot's soul is a config file, not a memory"
+    statement = "A bot's soul is `bots/<name>.soul.md`, or the file its `soul` key names, read from the config directory at each turn and placed first, ahead of the instructions and the priming. It reaches the model as the user's instructions, not as evidence. It never goes to the memory server."
+    rationale = "The soul is who the user declared the bot to be, so it lives with the bot file, survives a change of memory server, and changes only in the open. What a bot learns about itself stays in memory as traits, which it may propose to move into the soul."
+    rejected_alternatives = {
+        soul_as_pinned_memory = "Would tie the bot's identity to one memory server, mark it as evidence rather than instruction, and let it fade or be forgotten."
+        soul_inside_the_bot_file = "A long Markdown text in a TOML string is hard to read and edit, and cannot be shared between bots."
+        bot_edits_its_soul_freely = "A bot could drift from who the user wants it to be with no one seeing it happen."
+    }
+    motivated_by = [ref.requirement("bots_have_souls")]
+    governs = [ref.component("engine"), ref.component("config")]
+}
+
+ael.Operation(ref.component("engine"), "start_bot_turn_with_soul") {
+    title = "Start a bot's turn with its soul"
+    statement = "Before each turn of a thread a bot runs in, reads the bot's soul file and puts it first in the prompt, then the bot's instructions, then the priming, then the event. Worker threads the bot starts get no soul."
+    effects = ["io"]
+    post = [
+        "A missing default soul file means no soul. A missing file that the `soul` key names is an error that names the file."
+        "A soul over 16,000 characters is never cut: the turn runs with no soul, and the error names the file."
+        "A change the bot makes to its own soul is written only as its `[access] soul` setting allows, and each change, with its diff, is recorded in the activity log."
+    ]
+    satisfies = [ref.requirement("bots_have_souls")]
 }

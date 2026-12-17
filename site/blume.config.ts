@@ -38,13 +38,13 @@ export default defineConfig({
   navigation: {
     sidebar: [
       { label: "Get started", items: ["/about", "/install", "/setup"] },
-      { label: "Guides", items: ["/ask", "/tools"] },
+      { label: "Guides", items: ["/souls", "/ask", "/tools"] },
       {
         label: "Reference",
         items: [
           "/configuration",
           { label: "Wire protocol", root: "/protocol", items: ["/protocol/framing", "/protocol/frames"] },
-          { label: "Memory", root: "/memory", items: ["/memory/protocol", "/memory/botmemd"] },
+          { label: "Memory", root: "/memory", items: ["/memory/priming", "/memory/protocol", "/memory/botmemd"] },
         ],
       },
       {

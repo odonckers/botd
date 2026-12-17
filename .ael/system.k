@@ -91,13 +91,19 @@ ael.Requirement("any_terminal_rex_first") {
 
 ael.Requirement("bots_remember") {
     title = "Bots remember"
-    statement = "Each bot has a persistent memory that outlives its threads and its provider sessions. botd does not keep that memory itself. It reaches a memory server through the Priming standard and the memory protocol: before each turn of a thread the bot owns it asks for a priming and puts it in front of the turn, and after the turn it records what happened. botmemd, shipped with botd, is the server it uses unless the user names another, such as Mordant."
+    statement = "Each bot has a persistent memory that outlives its threads and its provider sessions. botd does not keep that memory itself. It reaches a memory server through the Priming standard and the memory protocol: before each turn of a thread the bot owns it asks for a priming and puts it in front of the turn, and after the turn it records what happened. botmemd, shipped with botd, is the server it uses unless the user names another."
     rationale = "A bot is worth delegating to only if it knows what it learned last week. Memory must work with no setup, and must be replaceable whole, because better memory servers will come."
+}
+
+ael.Requirement("bots_have_souls") {
+    title = "Bots have souls"
+    statement = "A bot may have a soul: a Markdown file the user writes beside its bot file, saying how it sounds, what it values and what it will not do. botd puts it ahead of the bot's instructions and its priming in every thread the bot runs in. A bot changes its own soul only as its `[access] soul` setting allows, and every change is recorded with its diff."
+    rationale = "A voice and values that hold across every thread make a bot worth talking to, and other bot systems found a plain soul file works. It belongs to the bot's declaration, open in the config directory, not hidden in memory or in code."
 }
 
 ael.Requirement("memory_works_out_of_the_box") {
     title = "Memory works out of the box, and can be swapped"
-    statement = "Installing botd installs botmemd, a memory daemon that runs as its own user service beside `botd`, and botd is configured to use it. Setting `memory.server` to any server that speaks Priming and the memory protocol, such as Mordant, replaces it, and botmemd can then be turned off."
+    statement = "Installing botd installs botmemd, a memory daemon that runs as its own user service beside `botd`, and botd is configured to use it. Setting `memory.server` to any server that speaks Priming and the memory protocol replaces it, and botmemd can then be turned off."
     rationale = "The user wants something useful from the first run without hiding a backing process, and wants to move to a better memory system without changing botd."
 }
 
@@ -542,7 +548,7 @@ ael.Component("git_cli") {
 
 ael.Component("memory_server") {
     title = "Memory server"
-    statement = "Any memory server that speaks Priming and the memory protocol, run by the user on their machine or on a host they choose: botmemd by default, or Mordant."
+    statement = "Any memory server that speaks Priming and the memory protocol, run by the user on their machine or on a host they choose: botmemd by default, or another."
     external = True
     runtime = "local_http_service"
     implements = [ref.interface("memory_protocol")]
@@ -552,7 +558,7 @@ ael.Interface("memory_protocol") {
     title = "Memory protocol"
     statement = "HTTP with JSON bodies. On an owner-only Unix socket a request names its agent in the `Memory-Agent` header and needs no token. Over TCP it carries a bearer token per agent, and must use HTTPS unless the address is loopback. `POST /v1/prime` takes and answers Priming's request and answer. `POST /v1/memories` is Priming's `remember`. The curation calls list, read, edit, pin, unpin and forget a mind's memories, and export and import them as a folder of Markdown files with front matter. A server says which calls it supports at `GET /v1/capabilities`, so a client hides what a server lacks."
     mechanism = "wire"
-    compatibility = "Calls and fields are only added to. A client ignores fields it does not know. Mordant's routes are the model, so its paths and fields keep their meaning."
+    compatibility = "Calls and fields are only added to. A client ignores fields it does not know."
 }
 
 ael.Component("botmemd") {
@@ -601,10 +607,10 @@ ael.Component("rex") {
 
 ael.Decision("ship_botmemd_beside_botd") {
     title = "Ship a memory daemon of our own, beside botd"
-    statement = "botd ships botmemd, a separate process with its own user service, and points `memory.server` at it. It is deliberately simple: plain files, a full-text index, and weights by citation and age. Mordant and other servers stay first-class replacements through the same protocols."
+    statement = "botd ships botmemd, a separate process with its own user service, and points `memory.server` at it. It is deliberately simple: plain files, a full-text index, and weights by citation and age. Other servers stay first-class replacements through the same protocols."
     rationale = "Memory is the first thing a bot needs. Requiring the user to install and run another project first makes memory optional in practice, and a separate process keeps botd itself free of a memory store."
     rejected_alternatives = {
-        require_mordant = "Memory would be missing for anyone who has not set Mordant up."
+        require_another_server = "Memory would be missing for anyone who has not set another memory server up."
         memory_store_inside_botd = "Ties every bot to one implementation and hides memory inside botd's database."
         opaque_database_only = "Users could not read or fix what a bot remembers without the server running."
     }

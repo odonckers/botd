@@ -8,7 +8,7 @@ botd is a backing daemon for bots that anyone, a person or an agent, can attach 
 
 - **Server.** `botd`, a long-lived daemon that owns bots, tasks, threads and sessions, provider adapters, the event store, git, checkpoints, scheduled tasks and workflows. Several clients can attach at once, locally or over the network.
 - **Bots, tasks and sessions.** A bot is a named agent with memory. A task is a described chunk of work; the bot it is handed to coordinates it and starts as many threads as it needs. A session is one agent on one project, with no bot or task.
-- **Memory.** Bots remember through a memory server the user runs (Mordant first), reached with the Priming standard.
+- **Memory.** Bots remember through a memory server, botmemd by default, reached with Priming and the memory protocol. Both are specified in `docs/memory/`, and souls in `docs/souls.md`, so a bot's declaration, its soul and its memory are all defined here.
 - **Protocols.** The wire protocol and the agent tool endpoint are open specifications. A change a front end or another server could observe is written into the specification first.
 - **TUI.** `bot`, the ratatui client and command line that connects to a local or remote server. Rex is the first-class terminal. Every other terminal must work with standard sequences.
 - **Storage and config.** XDG directories under the name `botd`. The store format is botd's own. Every config key is documented in the config spec.

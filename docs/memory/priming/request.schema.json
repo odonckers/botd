@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "channel_id": {
+      "description": "Channel to work in. Defaults to the grant's default channel.",
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000,
+          "description": "What just arrived, in the words it came in. A memory server searches with it and does not keep it."
+        },
+        "kind": {
+          "default": "message",
+          "description": "message: a person wrote to you. routine: a task you run on a schedule. event: something else happened.",
+          "type": "string",
+          "enum": [
+            "message",
+            "routine",
+            "event"
+          ]
+        },
+        "subject_ids": {
+          "default": [],
+          "description": "IDs of the people this is about, from list_channels. Memories about them come with the priming.",
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "budget": {
+      "description": "Tokens are estimated as characters divided by four, rounded up. A layer that does not fit is cut, never shrunk.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "standing": {
+          "default": 1500,
+          "description": "Tokens for the standing layer: who you are, your skills, and what the person keeps in mind.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20000
+        },
+        "cued": {
+          "default": 1500,
+          "description": "Tokens for the cued layer: what the event brings to mind.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20000
+        },
+        "recent": {
+          "default": 500,
+          "description": "Tokens for the recent layer: your latest episodes and what falls due soon.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20000
+        }
+      }
+    },
+    "standing_hash": {
+      "description": "The hash of the standing layer you already hold. If it is still current, the reply says so and leaves the text out.",
+      "type": "string",
+      "maxLength": 100
+    }
+  },
+  "required": [
+    "event"
+  ],
+  "title": "Priming request, 0.6-draft",
+  "description": "What a harness sends before a model turn. Defaults are filled in by the server."
+}

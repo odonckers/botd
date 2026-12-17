@@ -16,7 +16,7 @@ botd is a backing daemon for bots that anyone, a person or an agent, can attach 
 ## Goals
 
 - **Always running.** One daemon owns your bots, tasks and sessions, and keeps working when nothing is attached.
-- **Bots that remember.** Memory comes from a memory server you run, [Mordant](https://github.com/TextorHQ/mordant) first, through the open Priming standard.
+- **Bots that remember.** Memory comes from botmemd, a small memory server that ships with botd, or any server that speaks the open [Priming](docs/memory/priming.md) standard.
 - **Open protocols.** The protocols between the daemon, its front ends and its agents are published specifications. Anyone can write another front end, or another daemon.
 - **Terminal first.** A focused TUI with vim motions, mouse and tap everywhere. No browser, no Electron, no Node.
 - **Your subscriptions.** botd drives the agents you are already signed in to, starting with Claude Code and Codex.

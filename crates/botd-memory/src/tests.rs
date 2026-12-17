@@ -481,7 +481,7 @@ async fn over_tcp_the_bot_is_named_by_its_bearer_token_under_the_urls_path() {
     });
     let client = Client::new(
         Target::Http {
-            url: format!("http://127.0.0.1:{port}/mordant/"),
+            url: format!("http://127.0.0.1:{port}/memory/"),
             tokens,
         },
         DEADLINE,
@@ -505,7 +505,7 @@ async fn over_tcp_the_bot_is_named_by_its_bearer_token_under_the_urls_path() {
     assert_eq!(id.to_string(), "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f");
     let head = server.await.unwrap();
     assert!(
-        head.starts_with("post /mordant/v1/memories http/1.1\r\n"),
+        head.starts_with("post /memory/v1/memories http/1.1\r\n"),
         "{head}"
     );
     assert!(head.contains("authorization: bearer t0ken\r\n"), "{head}");

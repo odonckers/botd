@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="640" height="608" viewBox="0 0 640 608" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="why-title why-desc" id="why-root">
+        <title id="why-title">Why memory comes first</title>
+        <desc id="why-desc">Two ways to give a model memory. As a tool, the model may or may not call the memory server, which returns everything the agent may read, and the harness filters after the model has seen it. With the priming, the harness asks the memory server before every turn, and it returns only what every reader of the channel may already see.</desc>
+        <defs>
+      <style>#why-root { --color-paper: #f5f4f2; --color-ink: #0b0a0a; --color-muted: #45413f; --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; --font-serif: ui-serif, 'Iowan Old Style', 'Palatino Linotype', Georgia, serif; --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+      #why-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #why-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#why-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="why-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#45413f"/></marker>
+          <marker id="why-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#161414"/></marker>
+          <marker id="why-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#161414"/></marker>
+          <marker id="why-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#45413f" stroke-width="1.2"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f4f2"/>
+<text x="24" y="48" fill="#45413f" font-size="8" font-weight="500" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" letter-spacing="0.18em">MEMORY AS A TOOL</text>
+<line x1="84" y1="128" x2="84" y2="164" stroke="#45413f" stroke-width="1.2" marker-end="url(#why-arrow)"/>
+<rect x="92" y="142" width="72" height="12" rx="2" fill="#f5f4f2"/>
+<text x="128" y="151" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">STRAIGHT IN</text>
+<line x1="84" y1="224" x2="84" y2="260" stroke="#45413f" stroke-width="1.2" marker-end="url(#why-arrow)"/>
+<rect x="92" y="238" width="40" height="12" rx="2" fill="#f5f4f2"/>
+<text x="112" y="247" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">DRAFT</text>
+<line x1="84" y1="320" x2="84" y2="356" stroke="#45413f" stroke-width="1.2" marker-end="url(#why-arrow)"/>
+<rect x="92" y="334" width="56" height="12" rx="2" fill="#f5f4f2"/>
+<text x="120" y="343" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">FILTERED</text>
+<line x1="144" y1="186" x2="204" y2="186" stroke="#45413f" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#why-arrow)"/>
+<line x1="208" y1="206" x2="148" y2="206" stroke="#45413f" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#why-arrow)"/>
+<rect x="148" y="166" width="56" height="12" rx="2" fill="#f5f4f2"/>
+<text x="176" y="175" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">MAY CALL</text>
+<rect x="148" y="214" width="56" height="12" rx="2" fill="#f5f4f2"/>
+<text x="176" y="223" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">ALL HITS</text>
+<rect x="24" y="72" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="24" y="72" width="120" height="56" rx="6" fill="#0b0a0a" stroke="#0b0a0a" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="84" y="98" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Event</text>
+<text x="84" y="113" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">a message</text>
+<rect x="24" y="168" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="24" y="168" width="120" height="56" rx="6" fill="#f5f4f2" stroke="#0b0a0a" stroke-width="1"/>
+<text x="84" y="194" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Model</text>
+<text x="84" y="209" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">reads the event</text>
+<rect x="24" y="264" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="24" y="264" width="120" height="56" rx="6" fill="#f5f4f2" stroke="#0b0a0a" stroke-width="1"/>
+<text x="84" y="290" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Harness</text>
+<text x="84" y="305" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">filters, after</text>
+<rect x="24" y="360" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="24" y="360" width="120" height="56" rx="6" fill="#0b0a0a" stroke="#0b0a0a" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="84" y="392" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Reply</text>
+<rect x="208" y="168" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="208" y="168" width="120" height="56" rx="6" fill="#0b0a0a" stroke="#0b0a0a" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02" stroke-opacity="0.45"/>
+<text x="268" y="194" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Memory server</text>
+<text x="268" y="209" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">for the agent</text>
+<circle cx="324" cy="164" r="9" fill="#0b0a0a"/>
+<text x="324" y="168" fill="#f5f4f2" font-size="10" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">1</text>
+<circle cx="140" cy="260" r="9" fill="#0b0a0a"/>
+<text x="140" y="264" fill="#f5f4f2" font-size="10" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">2</text>
+<line x1="344" y1="32" x2="344" y2="520" stroke="#d6d2ce" stroke-width="1"/>
+<text x="376" y="48" fill="#45413f" font-size="8" font-weight="500" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" letter-spacing="0.18em">PRIMING</text>
+<line x1="436" y1="128" x2="436" y2="164" stroke="#45413f" stroke-width="1.2" marker-end="url(#why-arrow)"/>
+<rect x="444" y="142" width="52" height="12" rx="2" fill="#f5f4f2"/>
+<text x="470" y="151" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">ARRIVES</text>
+<line x1="436" y1="224" x2="436" y2="260" stroke="#45413f" stroke-width="1.2" marker-end="url(#why-arrow)"/>
+<rect x="444" y="238" width="68" height="12" rx="2" fill="#f5f4f2"/>
+<text x="478" y="247" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">EVERY TURN</text>
+<line x1="436" y1="320" x2="436" y2="356" stroke="#45413f" stroke-width="1.2" marker-end="url(#why-arrow)"/>
+<rect x="444" y="334" width="56" height="12" rx="2" fill="#f5f4f2"/>
+<text x="472" y="343" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">ADMITTED</text>
+<line x1="436" y1="416" x2="436" y2="452" stroke="#45413f" stroke-width="1.2" marker-end="url(#why-arrow)"/>
+<rect x="444" y="430" width="68" height="12" rx="2" fill="#f5f4f2"/>
+<text x="478" y="439" fill="#45413f" font-size="8" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">CITES REFS</text>
+<rect x="376" y="72" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="376" y="72" width="120" height="56" rx="6" fill="#0b0a0a" stroke="#0b0a0a" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="436" y="98" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Event</text>
+<text x="436" y="113" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">a message</text>
+<rect x="376" y="168" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="376" y="168" width="120" height="56" rx="6" fill="#f5f4f2" stroke="#0b0a0a" stroke-width="1"/>
+<text x="436" y="194" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Harness</text>
+<text x="436" y="209" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">asks first</text>
+<rect x="376" y="264" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="376" y="264" width="120" height="56" rx="6" fill="#e2dfdb" stroke="#161414" stroke-width="1"/>
+<text x="436" y="290" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Memory server</text>
+<text x="436" y="305" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">checks readers</text>
+<rect x="376" y="360" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="376" y="360" width="120" height="56" rx="6" fill="#f5f4f2" stroke="#0b0a0a" stroke-width="1"/>
+<text x="436" y="386" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Model</text>
+<text x="436" y="401" fill="#45413f" font-size="9" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">memory, then event</text>
+<rect x="376" y="456" width="120" height="56" rx="6" fill="#f5f4f2"/>
+<rect x="376" y="456" width="120" height="56" rx="6" fill="#0b0a0a" stroke="#0b0a0a" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="436" y="488" fill="#0b0a0a" font-size="12" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">Reply</text>
+<circle cx="416" cy="244" r="9" fill="#0b0a0a"/>
+<text x="416" y="248" fill="#f5f4f2" font-size="10" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">1</text>
+<circle cx="492" cy="260" r="9" fill="#0b0a0a"/>
+<text x="492" y="264" fill="#f5f4f2" font-size="10" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">2</text>
+<line x1="24" y1="536" x2="616" y2="536" stroke="#d6d2ce" stroke-width="1"/>
+<circle cx="33" cy="560" r="9" fill="#0b0a0a"/>
+<text x="33" y="564" fill="#f5f4f2" font-size="10" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">1</text>
+<text x="52" y="564" fill="#0b0a0a" font-size="12" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">When memory is asked: if the model thinks to, or every turn, first.</text>
+<circle cx="33" cy="588" r="9" fill="#0b0a0a"/>
+<text x="33" y="592" fill="#f5f4f2" font-size="10" font-weight="600" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">2</text>
+<text x="52" y="592" fill="#0b0a0a" font-size="12" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">Who filters: the harness, after the model has read it, or the memory server.</text>
+
+      </svg>
