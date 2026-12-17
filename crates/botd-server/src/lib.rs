@@ -26,8 +26,8 @@ use std::time::Duration;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
 use botd_engine::{
-    Durability, Engine, EngineConfig, EngineError, NoCheckpoints, ProcessLedger, ProviderDriver,
-    ServerInstanceId,
+    Durability, Engine, EngineConfig, EngineError, MemoryClient, MemoryTarget, NoCheckpoints,
+    ProcessLedger, ProviderDriver, ServerInstanceId,
 };
 use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
 use tokio::net::{UnixListener, UnixStream};
@@ -78,6 +78,33 @@ impl std::fmt::Display for ServeError {
 }
 
 impl std::error::Error for ServeError {}
+
+/// How long a call to the memory server may take.
+const MEMORY_DEADLINE: Duration = Duration::from_secs(10);
+
+/// The memory server `memory.server` names, or why there is none.
+fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
+    use botd_config::value::MemoryServer;
+    let target = match &config.memory.server {
+        MemoryServer::Off => return Err("memory.server is `off`".to_owned()),
+        MemoryServer::Botmemd => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
+        MemoryServer::Socket(path) => {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            MemoryTarget::Socket(path.resolve(home.as_deref()).ok_or_else(|| {
+                format!("memory.server is {}, and HOME is not set", path.as_str())
+            })?)
+        }
+        MemoryServer::Url(url) => MemoryTarget::Http {
+            url: url.clone(),
+            tokens: paths.path(Location::MemoryTokens),
+        },
+    };
+    let client = MemoryClient::new(target, MEMORY_DEADLINE);
+    if let Err(why) = &client {
+        tracing::warn!(%why, "bots have no memory");
+    }
+    client
+}
 
 fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
     let what = what.into();
@@ -156,6 +183,7 @@ impl Server {
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
+            memory: memory(paths, config),
         })
         .await
         .map_err(ServeError::Engine)?;

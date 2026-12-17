@@ -147,6 +147,7 @@ impl Harness {
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
+            memory: Err("no memory in these tests".to_owned()),
         })
         .await
         .unwrap();

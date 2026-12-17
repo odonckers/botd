@@ -34,8 +34,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
-    CommandId, Delta, LogId, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent,
-    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    BotName, CommandId, Delta, LogId, MemoryAnswer, MemoryCall, Mind, ProjectCommand, ProjectId,
+    ProviderInstanceId, RecordedEvent, StreamId, ThreadCommand, ThreadId, Timestamp,
+    TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
 use botd_store::{MAX_PAGE, OpenError, Reader, StoreError};
@@ -43,6 +44,9 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
 // engine and reads its answers without naming the crates below it.
+#[cfg(feature = "fake")]
+pub use botd_memory::fake as fake_memory;
+pub use botd_memory::{Client as MemoryClient, Target as MemoryTarget};
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
 pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
@@ -79,6 +83,8 @@ pub struct EngineConfig {
     /// How long a session may go with no turn in flight before it is
     /// closed. The thread's next turn opens a new one.
     pub session_idle_timeout: Duration,
+    /// The memory server bots remember through, or why there is none.
+    pub memory: Result<MemoryClient, String>,
 }
 
 /// Captures turn-end checkpoints. The seam for `botd-vcs`: until it is
@@ -179,6 +185,26 @@ impl fmt::Display for EngineError {
 
 impl std::error::Error for EngineError {}
 
+/// Why a curation call got no answer from the memory server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryError {
+    /// The memory server does not offer the call, by its capabilities.
+    Unsupported(String),
+    /// No memory server is configured, or it cannot be reached.
+    MemoryUnavailable(String),
+}
+
+impl fmt::Display for MemoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported(call) => write!(f, "the memory server does not offer `{call}`"),
+            Self::MemoryUnavailable(why) => write!(f, "memory is unavailable: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for MemoryError {}
+
 /// The provider call deadlines, from [`EngineConfig`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Timeouts {
@@ -197,6 +223,7 @@ pub(crate) struct Shared {
     committed: broadcast::Sender<Arc<[RecordedEvent]>>,
     deltas: broadcast::Sender<Delta>,
     actors: Mutex<Actors>,
+    memory: Result<MemoryClient, String>,
 }
 
 /// The thread actors, by thread.
@@ -344,6 +371,7 @@ impl Engine {
                     stopping: false,
                     slots: HashMap::new(),
                 }),
+                memory: config.memory,
             }),
         };
         match engine.recover(reaped).await {
@@ -477,6 +505,30 @@ impl Engine {
             return Err(EngineError::Unavailable);
         }
         project::dispatch(&self.shared, project, id, command).await
+    }
+
+    /// Passes a curation call to the memory server as `bot`'s agent and
+    /// returns what it answered, a refusal included. Who may send which
+    /// call is the caller's to enforce.
+    pub async fn curate_memory(
+        &self,
+        bot: &BotName,
+        mind: Mind,
+        call: MemoryCall,
+    ) -> Result<MemoryAnswer, MemoryError> {
+        let memory = self
+            .shared
+            .memory
+            .as_ref()
+            .map_err(|why| MemoryError::MemoryUnavailable(why.clone()))?;
+        match memory.curate(bot, mind, call).await {
+            Ok(answer) => Ok(answer),
+            Err(botd_memory::Error::Refused { code, message }) => {
+                Ok(MemoryAnswer::Refused { code, message })
+            }
+            Err(botd_memory::Error::Unsupported { call }) => Err(MemoryError::Unsupported(call)),
+            Err(botd_memory::Error::Unavailable(why)) => Err(MemoryError::MemoryUnavailable(why)),
+        }
     }
 
     /// The id of the log this engine writes. A new database has a new one.
