@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test binary uses part of the support")]
 
 //! Shared by the store's integration tests: fixtures, a dump of the
 //! read-model tables, and a check of the log's integrity.
