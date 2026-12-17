@@ -5,3 +5,85 @@
 .sl-markdown-content table code {
   white-space: nowrap;
 }
+
+/*
+  An old terminal: black, white and grays, no hue anywhere. Starlight's
+  accent and its aside colors all map onto the same gray ramp.
+*/
+:root,
+::backdrop {
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #ececec;
+  --sl-color-gray-2: #c4c4c4;
+  --sl-color-gray-3: #8f8f8f;
+  --sl-color-gray-4: #5c5c5c;
+  --sl-color-gray-5: #383838;
+  --sl-color-gray-6: #1c1c1c;
+  --sl-color-black: #0a0a0a;
+
+  --sl-color-accent-low: #262626;
+  --sl-color-accent: #a3a3a3;
+  --sl-color-accent-high: #f5f5f5;
+  --sl-color-text-invert: #0a0a0a;
+
+  --sl-color-backdrop-overlay: rgb(0 0 0 / 0.7);
+}
+
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+  --sl-color-white: #0a0a0a;
+  --sl-color-gray-1: #1c1c1c;
+  --sl-color-gray-2: #383838;
+  --sl-color-gray-3: #5c5c5c;
+  --sl-color-gray-4: #8f8f8f;
+  --sl-color-gray-5: #c4c4c4;
+  --sl-color-gray-6: #ececec;
+  --sl-color-gray-7: #f5f5f5;
+  --sl-color-black: #ffffff;
+
+  --sl-color-accent-low: #e5e5e5;
+  --sl-color-accent: #0a0a0a;
+  --sl-color-accent-high: #262626;
+  --sl-color-text-invert: #ffffff;
+
+  --sl-color-backdrop-overlay: rgb(0 0 0 / 0.4);
+}
+
+/* Asides (note, tip, caution, danger) tell themselves apart by icon and title, not hue. */
+:root,
+:root[data-theme='light'] {
+  --sl-color-orange-low: var(--sl-color-accent-low);
+  --sl-color-orange: var(--sl-color-gray-3);
+  --sl-color-orange-high: var(--sl-color-white);
+  --sl-color-green-low: var(--sl-color-accent-low);
+  --sl-color-green: var(--sl-color-gray-3);
+  --sl-color-green-high: var(--sl-color-white);
+  --sl-color-blue-low: var(--sl-color-accent-low);
+  --sl-color-blue: var(--sl-color-gray-3);
+  --sl-color-blue-high: var(--sl-color-white);
+  --sl-color-purple-low: var(--sl-color-accent-low);
+  --sl-color-purple: var(--sl-color-gray-3);
+  --sl-color-purple-high: var(--sl-color-white);
+  --sl-color-red-low: var(--sl-color-accent-low);
+  --sl-color-red: var(--sl-color-white);
+  --sl-color-red-high: var(--sl-color-white);
+}
+
+/* Links read as text that is underlined, as in a man page. */
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--sl-color-white);
+  text-decoration-color: var(--sl-color-gray-3);
+}
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  text-decoration-color: currentColor;
+}
+
+::selection {
+  background: var(--sl-color-white);
+  color: var(--sl-color-black);
+}
+
+/* The logo is drawn light on dark. Flip it on a light page. */
+:root[data-theme='light'] .site-title img {
+  filter: invert(1);
+}

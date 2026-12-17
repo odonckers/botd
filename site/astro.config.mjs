@@ -4,6 +4,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { satteri } from '@astrojs/markdown-satteri';
 import { mdLinks } from './src/md-links.mjs';
+import { monoDark, monoLight } from './src/mono-themes.mjs';
 
 export default defineConfig({
   site: 'https://botd.sh',
@@ -18,6 +19,7 @@ export default defineConfig({
       editLink: { baseUrl: 'https://github.com/odonckers/botd/edit/main/docs/' },
       lastUpdated: false,
       customCss: ['./src/styles/site.css'],
+      expressiveCode: { themes: [monoDark, monoLight], useStarlightUiThemeColors: true },
       sidebar: [
         'about',
         'install',
