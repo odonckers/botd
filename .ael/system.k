@@ -807,6 +807,68 @@ impl.Bind(ref.invariant("log_is_append_only")) {
     ]
 }
 
+impl.Bind(ref.component("store").state("steps")) {
+    code = [
+        impl.symbol("STEPS_MIGRATION", file = "crates/botd-store/src/schema.rs", purpose = "Migration 2: the append-only steps table with its shape checks, the activity view over steps and events, and the spans view over start and end rows.")
+        impl.symbol("PreparedStep", purpose = "A step with its secrets redacted and its body encoded, which only a Recorder makes, so no step reaches a queue or a batch unredacted.")
+        impl.symbol("StepSink", purpose = "Where a step body goes: in its row, or in the attachments folder by content hash when it is over store.inline_limit.")
+    ]
+    verified_by = [
+        impl.symbol("a_database_at_schema_1_is_migrated_to_the_steps_table", file = "crates/botd-store/tests/activity.rs", purpose = "A schema 1 database with events opens, gains the steps table and views, and keeps its events.")
+        impl.symbol("a_step_cannot_be_rewritten_or_removed", file = "crates/botd-store/tests/activity.rs", purpose = "Updating, deleting or truncating a step aborts.")
+        impl.symbol("the_table_refuses_rows_that_break_its_shape", file = "crates/botd-store/tests/activity.rs", purpose = "A step whose id is not a version 7 UUID, whose phase and span disagree, or that holds a body and an attachment is refused.")
+        impl.symbol("the_activity_view_lists_steps_and_events_as_one_log", file = "crates/botd-store/tests/activity.rs", purpose = "The activity view returns steps and events as event.<type> rows with the same columns, in time order.")
+        impl.symbol("the_spans_view_pairs_starts_with_ends_and_shows_open_ones", file = "crates/botd-store/tests/activity.rs", purpose = "A span's start and end rows pair on the span id with a duration, and a span with no end is open.")
+        impl.symbol("a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it", file = "crates/botd-store/tests/activity.rs", purpose = "A batch's steps are written in the commit transaction and are gone when the commit is refused.")
+        impl.symbol("a_turn_leaves_its_steps_in_the_order_it_took_them", file = "crates/botd-engine/tests/activity.rs", purpose = "A turn through the fake provider leaves the turn, reply, tool call, prompt, wait and session steps in order, with the span pairs and the ids of its thread and turn.")
+    ]
+}
+
+impl.Bind(ref.component("store").operation("record_step")) {
+    code = [
+        impl.symbol("Recorder::record", purpose = "Redacts a step and queues it, and returns at once.")
+        impl.symbol("Recorder::prepare", purpose = "Redacts and encodes a step for a batch to commit with its command.")
+        impl.symbol("Recorder::record_prepared", purpose = "Queues a step prepared earlier. The writer skips an id already in the table.")
+        impl.symbol("Recorder", purpose = "The bounded queue and its one writer thread, which inserts in batches with ON CONFLICT DO NOTHING and drops the oldest unwritten steps when the queue is full.")
+        impl.symbol("Redactor", purpose = "Replaces every secret value, in its plain and its JSON-escaped form, in a step's summary, body strings and body keys.")
+    ]
+    verified_by = [
+        impl.symbol("a_step_written_twice_leaves_one_row", file = "crates/botd-store/tests/activity.rs", purpose = "The same prepared step queued three times, across a flush, leaves one row.")
+        impl.symbol("recording_does_not_wait_for_a_stalled_writer", file = "crates/botd-store/tests/activity.rs", purpose = "With the writer held on a lock, two thousand steps are recorded within seconds, and all of them are written once it is released.")
+        impl.symbol("a_memory_call_is_a_span_for_the_bot", file = "crates/botd-engine/tests/activity.rs", purpose = "A curation call the engine makes through the memory client is a start and an end step for its bot.")
+    ]
+}
+
+impl.Bind(ref.invariant("recording_never_blocks_a_turn")) {
+    verified_by = [
+        impl.symbol("recording_does_not_wait_for_a_stalled_writer", file = "crates/botd-store/tests/activity.rs", purpose = "Recording returns at once while the writer is stalled.")
+        impl.symbol("a_full_queue_drops_the_oldest_steps_and_writes_log_dropped", file = "crates/botd-store/tests/activity.rs", purpose = "An overflowing queue keeps the newest steps, drops the oldest, and a log.dropped step records how many.")
+        impl.symbol("a_flood_of_large_bodies_is_held_to_the_byte_bound", file = "crates/botd-store/tests/activity.rs", purpose = "The queue is bounded in bytes as well as in steps.")
+        impl.symbol("a_step_the_database_refuses_does_not_fail_the_command", file = "crates/botd-store/tests/activity.rs", purpose = "A step the table refuses is dropped and its command still commits.")
+        impl.symbol("the_writer_reconnects_after_its_connection_is_cut", file = "crates/botd-store/tests/activity.rs", purpose = "The writer connects again after its connection is cut, and nothing queued is lost.")
+    ]
+}
+
+impl.Bind(ref.invariant("secrets_stay_out_of_the_record")) {
+    verified_by = [
+        impl.file("crates/botd-store/src/redact.rs", purpose = "Unit tests of the redaction function: overlapping secrets, JSON escaping, nesting, keys, and a secret added later.")
+        impl.symbol("a_secret_never_reaches_the_table_by_either_path", file = "crates/botd-store/tests/activity.rs", purpose = "A secret is absent from the table whether the step went through the queue or a batch.")
+        impl.symbol("a_secret_is_kept_out_of_every_step", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret typed in a prompt appears in no step the turn leaves.")
+    ]
+    unverified = [
+        impl.Gap { reason = "Events are not redacted: a secret a provider puts in an item, or a user types in a message, is stored in the event log unchanged, and the Claude Code and Codex adapters do not yet redact before they emit. Thread and device tokens do not exist yet, so nothing adds them to the redactor; whoever mints one must call Engine::keep_out_of_the_record. A memory server's bot tokens are not added." }
+    ]
+}
+
+impl.Bind(ref.component("store").config("inline_limit")) {
+    code = [impl.symbol("StepSink::set_inline_limit", purpose = "Sets the largest step body kept in its row, for the writer and the commit path alike.")]
+    verified_by = [
+        impl.symbol("a_body_over_the_inline_limit_goes_to_an_attachment", file = "crates/botd-store/tests/activity.rs", purpose = "A body over the limit is written to the attachments folder by content hash and the row links it; one under it stays in the row; a changed limit applies to the next step.")
+        impl.symbol("a_body_over_the_inline_limit_is_an_attachment", file = "crates/botd-engine/tests/activity.rs", purpose = "A large tool output of a real turn is an attachment and reads back whole.")
+        impl.symbol("the_inline_limit_is_a_size_with_a_unit", file = "crates/botd-config/tests/load.rs", purpose = "The key defaults to 64KiB, takes B, KiB, MiB and GiB, and refuses a bare number, another spelling and a value past 1GiB.")
+    ]
+}
+
 impl.Bind(ref.component("provider_api")) {
     owns = [impl.glob("crates/botd-provider/**")]
     code = [
