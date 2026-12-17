@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 use uuid::Uuid;
 
-use crate::memory::{Kind, Memory, Mind, SourceType, WrittenBy};
+use crate::memory::{Memory, Mind, SourceType, WrittenBy, from_word, word};
 use crate::times;
 
 /// Why a file is not a memory, as one sentence for a person.
@@ -56,10 +56,10 @@ impl MemoryFile {
             content: memory.content.clone(),
         };
         file.set_str("id", &memory.id.to_string());
-        file.set_str("kind", memory.kind.as_str());
+        file.set_str("kind", &word(&memory.kind));
         file.set_time("recorded_at", Some(memory.recorded_at));
-        file.set_str("written_by", memory.written_by.as_str());
-        file.set_str("source_type", memory.source_type.as_str());
+        file.set_str("written_by", &word(&memory.written_by));
+        file.set_str("source_type", &word(&memory.source_type));
         file.set_bool("pinned", memory.pinned);
         file.set_ids("subject_ids", &memory.subject_ids);
         if let Some(channel) = memory.channel_id {
@@ -139,20 +139,20 @@ impl MemoryFile {
             .get("kind")
             .ok_or_else(|| unreadable("The front matter has no `kind`."))?
             .as_str()
-            .and_then(Kind::parse)
+            .and_then(from_word)
             .ok_or_else(|| unreadable("`kind` is not episode, fact, intent or trait."))?;
         let source_type = match front.get("source_type") {
             None => SourceType::UserStated,
             Some(item) => item
                 .as_str()
-                .and_then(SourceType::parse)
+                .and_then(from_word)
                 .ok_or_else(|| unreadable("`source_type` is not a source botmemd knows."))?,
         };
         let written_by = match front.get("written_by") {
             None => WrittenBy::Person,
             Some(item) => item
                 .as_str()
-                .and_then(WrittenBy::parse)
+                .and_then(from_word)
                 .ok_or_else(|| unreadable("`written_by` is not agent or person."))?,
         };
         let pinned = match front.get("pinned") {

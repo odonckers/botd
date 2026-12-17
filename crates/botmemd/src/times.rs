@@ -46,3 +46,23 @@ pub fn from_nanos(nanos: i64) -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos))
         .unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
+
+/// Serializes a time as [`format`] writes it.
+pub fn serialize<S: serde::Serializer>(t: &OffsetDateTime, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&format(*t))
+}
+
+/// Serializes a time as [`format`] writes it, or `null`.
+#[expect(
+    clippy::ref_option,
+    reason = "serde's serialize_with hands in a reference to the field"
+)]
+pub fn serialize_option<S: serde::Serializer>(
+    t: &Option<OffsetDateTime>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    match t {
+        Some(t) => s.serialize_some(&format(*t)),
+        None => s.serialize_none(),
+    }
+}

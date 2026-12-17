@@ -73,16 +73,11 @@ fn tokens_count_utf16_units_over_four_rounded_up() {
 #[test]
 fn context_hash_hashes_the_texts_as_json_stringify_writes_them() {
     let standing = "a \"quote\" \\ and\nline\t\u{1}\u{7f} é 😀 </";
-    let expected = priming::sha256_hex(
-        &serde_json::to_string(
-            &serde_json::json!({"cued": "c", "recent": "", "standing": standing}),
-        )
-        .unwrap(),
-    );
-    assert_eq!(priming::context_hash(standing, "c", ""), expected);
+    // node -e 'console.log(require("crypto").createHash("sha256")
+    //   .update(JSON.stringify({cued: "c", recent: "", standing})).digest("hex"))'
     assert_eq!(
-        priming::json_string("\u{1}\u{1f}\u{8}\u{c}"),
-        "\"\\u0001\\u001f\\b\\f\""
+        priming::context_hash(standing, "c", ""),
+        "1886a490b9a79542955dd3bb4f73068cfafd3785fc5f5c4c4b1d8fdf24d0d44e"
     );
     assert_eq!(
         priming::sha256_hex(""),

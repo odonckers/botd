@@ -2,6 +2,7 @@
 //! as a Markdown file, fills Priming's layers from them, and serves the
 //! memory protocol on an owner-only Unix socket. See `docs/memory/`.
 
+mod body;
 mod error;
 mod file;
 mod http;

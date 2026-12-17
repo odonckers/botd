@@ -7,11 +7,12 @@ use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::Incoming;
 use hyper::{Method, Request, Response, StatusCode};
-use serde_json::{Value, json};
+use serde::Serialize;
 use uuid::Uuid;
 
+use crate::body;
 use crate::error::{ApiError, Code};
-use crate::memory::{Kind, Mind};
+use crate::memory::{Kind, Mind, from_word};
 use crate::store::{ListQuery, Store};
 
 /// The largest body botmemd reads, for an import.
@@ -21,17 +22,39 @@ pub const CALLS: [&str; 9] = [
     "prime", "remember", "list", "read", "edit", "pin", "forget", "export", "import",
 ];
 
-pub fn capabilities() -> Value {
-    json!({
-        "protocol": "0.1",
-        "priming": "0.6-draft",
-        "server": {"name": "botmemd", "version": env!("CARGO_PKG_VERSION")},
-        "calls": CALLS,
-    })
+/// What `GET /v1/capabilities` answers.
+#[derive(Serialize)]
+struct Capabilities {
+    protocol: &'static str,
+    priming: &'static str,
+    server: Server,
+    calls: [&'static str; 9],
+}
+
+#[derive(Serialize)]
+struct Server {
+    name: &'static str,
+    version: &'static str,
+}
+
+const CAPABILITIES: Capabilities = Capabilities {
+    protocol: "0.1",
+    priming: "0.6-draft",
+    server: Server {
+        name: "botmemd",
+        version: env!("CARGO_PKG_VERSION"),
+    },
+    calls: CALLS,
+};
+
+/// What `POST /v1/memories` answers.
+#[derive(Serialize)]
+struct Created {
+    id: Uuid,
 }
 
 /// What a route answers: a status and a JSON body, or none for `204`.
-type Answer = Result<(StatusCode, Option<Value>), ApiError>;
+type Answer = Result<(StatusCode, Option<Vec<u8>>), ApiError>;
 
 pub async fn handle(
     store: Arc<Mutex<Store>>,
@@ -75,18 +98,19 @@ pub async fn handle(
 }
 
 fn respond(answer: Answer) -> Response<Full<Bytes>> {
+    #[derive(Serialize)]
+    struct ErrorBody {
+        error: ApiError,
+    }
     let (status, body) = match answer {
         Ok(ok) => ok,
-        Err(e) => (
-            e.code.status(),
-            Some(json!({"error": {"code": e.code.as_str(), "message": e.message}})),
-        ),
+        Err(error) => (error.code.status(), Some(json(&ErrorBody { error }))),
     };
     let mut response = Response::builder().status(status);
     let body = match body {
-        Some(value) => {
+        Some(bytes) => {
             response = response.header("content-type", "application/json");
-            Full::new(Bytes::from(value.to_string()))
+            Full::new(Bytes::from(bytes))
         }
         None => Full::new(Bytes::new()),
     };
@@ -105,7 +129,7 @@ fn route(
 ) -> Answer {
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     if let (&Method::GET, ["v1", "capabilities"]) = (method, segments.as_slice()) {
-        return ok(capabilities());
+        return ok(&CAPABILITIES);
     }
     let agent = agent.and_then(Mind::parse).ok_or_else(|| {
         ApiError::bad_request(
@@ -113,42 +137,45 @@ fn route(
         )
     })?;
     let query = parse_query(query);
-    let json = || -> Result<Value, ApiError> {
-        serde_json::from_slice(body).map_err(|_| ApiError::bad_request("The body is not JSON."))
-    };
     match (method, segments.as_slice()) {
-        (&Method::POST, ["v1", "prime"]) => ok(store.prime(&agent, &json()?)?),
+        (&Method::POST, ["v1", "prime"]) => ok(&store.prime(&agent, body::parse(body)?)?),
         (&Method::POST, ["v1", "memories"]) => {
-            let id = store.remember(&agent, &json()?)?;
-            Ok((StatusCode::CREATED, Some(json!({"id": id.to_string()}))))
+            let id = store.remember(&agent, body::parse(body)?)?;
+            Ok((StatusCode::CREATED, Some(json(&Created { id }))))
         }
         (&Method::GET, ["v1", "memories"]) => {
-            ok(store.list(&mind(&agent, &query)?, &list_query(&query)?)?)
+            ok(&store.list(&mind(&agent, &query)?, &list_query(&query)?)?)
         }
         (&Method::GET, ["v1", "memories", id]) => {
-            ok(store.read(&mind(&agent, &query)?, memory_id(id)?)?)
+            ok(&store.read(&mind(&agent, &query)?, memory_id(id)?)?)
         }
         (&Method::PATCH, ["v1", "memories", id]) => {
-            ok(store.edit(&mind(&agent, &query)?, memory_id(id)?, &json()?)?)
+            ok(&store.edit(&mind(&agent, &query)?, memory_id(id)?, body::parse(body)?)?)
         }
         (&Method::DELETE, ["v1", "memories", id]) => {
             store.forget(&mind(&agent, &query)?, memory_id(id)?)?;
             Ok((StatusCode::NO_CONTENT, None))
         }
-        (&Method::PUT | &Method::DELETE, ["v1", "memories", id, "pin"]) => ok(store.pin(
+        (&Method::PUT | &Method::DELETE, ["v1", "memories", id, "pin"]) => ok(&store.pin(
             &mind(&agent, &query)?,
             memory_id(id)?,
             method == Method::PUT,
         )?),
-        (&Method::GET, ["v1", "export"]) => ok(store.export(&mind(&agent, &query)?)?),
-        (&Method::POST, ["v1", "import"]) => ok(store.import(&mind(&agent, &query)?, &json()?)?),
+        (&Method::GET, ["v1", "export"]) => ok(&store.export(&mind(&agent, &query)?)?),
+        (&Method::POST, ["v1", "import"]) => {
+            ok(&store.import(&mind(&agent, &query)?, body::parse(body)?)?)
+        }
         _ => Err(ApiError::new(Code::NotFound, "No such route.")),
     }
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "every route answers an Answer")]
-fn ok(value: Value) -> Answer {
-    Ok((StatusCode::OK, Some(value)))
+fn ok(value: &impl Serialize) -> Answer {
+    Ok((StatusCode::OK, Some(json(value))))
+}
+
+fn json(value: &impl Serialize) -> Vec<u8> {
+    serde_json::to_vec(value).expect("answers serialize")
 }
 
 fn memory_id(segment: &str) -> Result<Uuid, ApiError> {
@@ -176,7 +203,7 @@ fn list_query(query: &[(String, String)]) -> Result<ListQuery, ApiError> {
     };
     for (key, value) in query {
         match key.as_str() {
-            "kind" => list.kinds.push(Kind::parse(value).ok_or_else(|| {
+            "kind" => list.kinds.push(from_word::<Kind>(value).ok_or_else(|| {
                 ApiError::bad_request("`kind` must be episode, fact, intent or trait.")
             })?),
             "pinned" => {

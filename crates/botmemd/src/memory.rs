@@ -1,13 +1,31 @@
 //! What a memory is: its kind, where it came from, and the mind it is in.
 
-use serde_json::{Map, Value, json};
+use serde::de::DeserializeOwned;
+use serde::de::value::{Error as WordError, StrDeserializer};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::times;
 
+/// The protocol's word for a value serde writes as a string, such as a
+/// [`Kind`].
+pub fn word(value: &impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(Value::String(word)) => word,
+        _ => unreachable!("a unit variant serializes as its word"),
+    }
+}
+
+/// The value a word names, or `None` for a word it does not know.
+pub fn from_word<T: DeserializeOwned>(word: &str) -> Option<T> {
+    T::deserialize(StrDeserializer::<WordError>::new(word)).ok()
+}
+
 /// What sort of memory it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Episode,
     Fact,
@@ -15,29 +33,9 @@ pub enum Kind {
     Trait,
 }
 
-impl Kind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Episode => "episode",
-            Self::Fact => "fact",
-            Self::Intent => "intent",
-            Self::Trait => "trait",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "episode" => Self::Episode,
-            "fact" => Self::Fact,
-            "intent" => Self::Intent,
-            "trait" => Self::Trait,
-            _ => return None,
-        })
-    }
-}
-
 /// Where a memory came from, which sets the trust Priming shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SourceType {
     UserStated,
     Conversation,
@@ -50,33 +48,6 @@ pub enum SourceType {
 }
 
 impl SourceType {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::UserStated => "user_stated",
-            Self::Conversation => "conversation",
-            Self::Inferred => "inferred",
-            Self::Consolidated => "consolidated",
-            Self::Tool => "tool",
-            Self::Web => "web",
-            Self::OtherAgent => "other_agent",
-            Self::Imported => "imported",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "user_stated" => Self::UserStated,
-            "conversation" => Self::Conversation,
-            "inferred" => Self::Inferred,
-            "consolidated" => Self::Consolidated,
-            "tool" => Self::Tool,
-            "web" => Self::Web,
-            "other_agent" => Self::OtherAgent,
-            "imported" => Self::Imported,
-            _ => return None,
-        })
-    }
-
     pub fn trust(self) -> &'static str {
         match self {
             Self::UserStated => "t1_verified_user",
@@ -87,32 +58,17 @@ impl SourceType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WrittenBy {
     Agent,
     Person,
 }
 
-impl WrittenBy {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Agent => "agent",
-            Self::Person => "person",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "agent" => Some(Self::Agent),
-            "person" => Some(Self::Person),
-            _ => None,
-        }
-    }
-}
-
 /// A mind's name: an agent's, or `person`. It is also the name of the
 /// mind's folder.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
 pub struct Mind(String);
 
 impl Mind {
@@ -140,8 +96,9 @@ impl Mind {
     }
 }
 
-/// One memory, as its file says.
-#[derive(Debug, Clone, PartialEq)]
+/// One memory, as its file says. It serializes as the memory protocol's
+/// memory object.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Memory {
     pub id: Uuid,
     pub mind: Mind,
@@ -150,14 +107,18 @@ pub struct Memory {
     pub pinned: bool,
     pub channel_id: Option<Uuid>,
     pub subject_ids: Vec<Uuid>,
+    #[serde(serialize_with = "times::serialize_option")]
     pub valid_to: Option<OffsetDateTime>,
     pub source_type: SourceType,
     pub written_by: WrittenBy,
+    #[serde(serialize_with = "times::serialize")]
     pub recorded_at: OffsetDateTime,
     /// The file's change time.
+    #[serde(serialize_with = "times::serialize")]
     pub updated_at: OffsetDateTime,
     pub payload: Map<String, Value>,
     /// The memories a turn's reply cited, for an episode.
+    #[serde(skip)]
     pub cited_ids: Vec<Uuid>,
 }
 
@@ -170,24 +131,5 @@ impl Memory {
 
     pub fn overdue(&self, now: OffsetDateTime) -> bool {
         self.kind == Kind::Intent && self.valid_to.is_some_and(|end| end < now)
-    }
-
-    /// The memory protocol's memory object.
-    pub fn to_json(&self) -> Value {
-        json!({
-            "id": self.id.to_string(),
-            "mind": self.mind.as_str(),
-            "kind": self.kind.as_str(),
-            "content": self.content,
-            "pinned": self.pinned,
-            "channel_id": self.channel_id.map(|id| id.to_string()),
-            "subject_ids": self.subject_ids.iter().map(Uuid::to_string).collect::<Vec<_>>(),
-            "valid_to": self.valid_to.map(times::format),
-            "source_type": self.source_type.as_str(),
-            "written_by": self.written_by.as_str(),
-            "recorded_at": times::format(self.recorded_at),
-            "updated_at": times::format(self.updated_at),
-            "payload": self.payload,
-        })
     }
 }

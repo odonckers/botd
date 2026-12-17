@@ -3,8 +3,10 @@
 use std::io;
 
 use hyper::StatusCode;
+use serde::Serialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Code {
     BadRequest,
     Forbidden,
@@ -24,20 +26,11 @@ impl Code {
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::BadRequest => "bad_request",
-            Self::Forbidden => "forbidden",
-            Self::NotFound => "not_found",
-            Self::Conflict => "conflict",
-            Self::Internal => "internal",
-        }
-    }
 }
 
-/// An error answer: a code and one sentence for a person.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An error answer: a code and one sentence for a person. It serializes
+/// as the body's `error`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ApiError {
     pub code: Code,
     pub message: String,

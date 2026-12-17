@@ -8,21 +8,18 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use serde_json::{Map, Value, json};
-use time::OffsetDateTime;
+use serde::Serialize;
+use serde_json::Value;
 use uuid::Uuid;
 
+use crate::body::{self, EditBody, ImportBody, LayerBudget, PrimeBody, RememberBody};
 use crate::error::{ApiError, Code};
-use crate::file::{MemoryFile, import_id, toml_holds};
+use crate::file::{MemoryFile, import_id};
 use crate::index::{Found, Index};
 use crate::log::PrimingLog;
-use crate::memory::{Kind, Memory, Mind, SourceType, WrittenBy};
-use crate::priming::{self, Budget, Filled, Request};
+use crate::memory::{Kind, Memory, Mind, SourceType, WrittenBy, word};
+use crate::priming::{self, Budget, PrimeAnswer, Request};
 use crate::{Layout, Settings, times};
-
-const MAX_TEXT: usize = 20_000;
-const MAX_SUBJECTS: usize = 50;
-const MAX_BUDGET: u64 = 20_000;
 
 pub struct Store {
     minds: PathBuf,
@@ -43,8 +40,37 @@ pub struct ListQuery {
 
 type Result<T> = std::result::Result<T, ApiError>;
 
-fn bad(message: impl Into<String>) -> ApiError {
-    ApiError::bad_request(message)
+/// What `GET /v1/memories` answers.
+#[derive(Debug, Serialize)]
+pub struct Page {
+    pub memories: Vec<Memory>,
+    pub next: Option<String>,
+}
+
+/// What `GET /v1/export` answers.
+#[derive(Debug, Serialize)]
+pub struct Exported {
+    pub files: Vec<ExportedFile>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExportedFile {
+    pub path: String,
+    pub content: String,
+}
+
+/// What `POST /v1/import` answers.
+#[derive(Debug, Serialize)]
+pub struct Imported {
+    pub imported: usize,
+    pub refused: Vec<Refused>,
+}
+
+/// A file an import left out, and why.
+#[derive(Debug, Serialize)]
+pub struct Refused {
+    pub path: String,
+    pub message: String,
 }
 
 impl Store {
@@ -70,19 +96,28 @@ impl Store {
     }
 
     /// `POST /v1/prime`.
-    pub fn prime(&mut self, agent: &Mind, body: &Value) -> Result<Value> {
+    pub fn prime(&mut self, agent: &Mind, body: PrimeBody) -> Result<PrimeAnswer> {
         if agent.is_person() {
             return Err(ApiError::new(
                 Code::Forbidden,
                 "A priming is only for an agent, not for the person.",
             ));
         }
-        let (text, request, standing_hash) = prime_request(body)?;
+        let budget = |layer: Option<LayerBudget>, default| layer.map_or(default, |b| b.0);
+        let given = body.budget.unwrap_or_default();
+        let request = Request {
+            subject_ids: body.event.subject_ids.map(|s| s.0).unwrap_or_default(),
+            budget: Budget {
+                standing: budget(given.standing, 1500),
+                cued: budget(given.cued, 1500),
+                recent: budget(given.recent, 500),
+            },
+        };
         let person = Mind::person();
         let minds = [agent, &person];
         self.refresh(&minds)?;
         let memories = self.index.memories(&minds)?;
-        let words = priming::words(&text, self.settings.search_chars);
+        let words = priming::words(&body.event.text.0, self.settings.search_chars);
         let matches = self.index.search(&minds, &words)?;
         let layers = priming::fill(
             agent,
@@ -92,8 +127,6 @@ impl Store {
             &self.settings,
             times::now(),
         );
-
-        let hash = priming::sha256_hex(&layers.standing.text);
         let context_hash = priming::context_hash(
             &layers.standing.text,
             &layers.cued.text,
@@ -102,77 +135,26 @@ impl Store {
         let decision_id = Uuid::now_v7();
         self.log
             .append(decision_id, agent, &context_hash, &layers)?;
-
-        let items = |filled: &Filled| -> Vec<Value> {
-            filled
-                .items
-                .iter()
-                .map(|(item, tokens)| item.to_json(*tokens))
-                .collect()
-        };
-        let standing = if standing_hash.as_deref() == Some(hash.as_str()) {
-            json!({"hash": hash, "unchanged": true})
-        } else {
-            json!({
-                "hash": hash,
-                "unchanged": false,
-                "text": layers.standing.text,
-                "items": items(&layers.standing),
-            })
-        };
-        Ok(json!({
-            "standing": standing,
-            "cued": {"text": layers.cued.text, "items": items(&layers.cued)},
-            "recent": {"text": layers.recent.text, "items": items(&layers.recent)},
-            "left_out": {
-                "standing": layers.standing.left_out,
-                "cued": layers.cued.left_out,
-                "recent": layers.recent.left_out,
-            },
-            "token_estimate": priming::TOKEN_ESTIMATE,
-            "decision_id": decision_id.to_string(),
-            "context_hash": context_hash,
-            "policy_version": priming::POLICY_VERSION,
-        }))
+        let standing_hash = body.standing_hash.map(|h| h.0);
+        Ok(PrimeAnswer::new(
+            layers,
+            decision_id,
+            context_hash,
+            standing_hash.as_deref(),
+        ))
     }
 
     /// `POST /v1/memories`: a new file in the agent's mind, indexed before
     /// the call returns.
-    pub fn remember(&mut self, agent: &Mind, body: &Value) -> Result<Uuid> {
+    pub fn remember(&mut self, agent: &Mind, body: RememberBody) -> Result<Uuid> {
         if agent.is_person() {
             return Err(ApiError::new(
                 Code::Forbidden,
                 "The person's memory is written by editing or importing, not by remember.",
             ));
         }
-        let body = object(body)?;
-        let content = text(body.get("content"), "content")?.to_owned();
-        let kind = kind(body.get("kind"))?;
-        let channel_id = match body.get("channel_id").filter(|v| !v.is_null()) {
-            None => None,
-            Some(v) => Some(uuid(v, "channel_id")?),
-        };
-        let subject_ids = uuids(body.get("subject_ids"), "subject_ids")?;
-        let valid_to = valid_to(body.get("valid_to"))?;
-        let source_type = match body.get("source_type").filter(|v| !v.is_null()) {
-            None => SourceType::Inferred,
-            Some(v) => v
-                .as_str()
-                .and_then(SourceType::parse)
-                .ok_or_else(|| bad("`source_type` is not a source botmemd knows."))?,
-        };
-        let payload = match body.get("payload").filter(|v| !v.is_null()) {
-            None => Map::new(),
-            Some(v) => v
-                .as_object()
-                .cloned()
-                .ok_or_else(|| bad("`payload` must be an object."))?,
-        };
-        if !payload.values().all(toml_holds) {
-            return Err(bad(
-                "`payload` cannot hold null or an integer outside the signed 64-bit range.",
-            ));
-        }
+        let kind = body.kind.0;
+        let payload = body.payload.map(|p| p.0).unwrap_or_default();
         let cited_ids = match (kind, payload.get("prime").and_then(Value::as_str)) {
             (Kind::Episode, Some(decision)) => {
                 let cited: Vec<String> = payload
@@ -191,12 +173,12 @@ impl Store {
             id: Uuid::now_v7(),
             mind: agent.clone(),
             kind,
-            content,
+            content: body.content.0,
             pinned: false,
-            channel_id,
-            subject_ids,
-            valid_to,
-            source_type,
+            channel_id: body.channel_id.map(|c| c.0),
+            subject_ids: body.subject_ids.map(|s| s.0).unwrap_or_default(),
+            valid_to: body.valid_to.map(|v| v.0),
+            source_type: body.source_type.map_or(SourceType::Inferred, |s| s.0),
             written_by: WrittenBy::Agent,
             recorded_at: now,
             updated_at: now,
@@ -220,7 +202,7 @@ impl Store {
     }
 
     /// `GET /v1/memories`.
-    pub fn list(&mut self, mind: &Mind, query: &ListQuery) -> Result<Value> {
+    pub fn list(&mut self, mind: &Mind, query: &ListQuery) -> Result<Page> {
         self.refresh(&[mind])?;
         let mut memories: Vec<Memory> = self
             .index
@@ -244,18 +226,17 @@ impl Store {
         }
         let end = query.offset.saturating_add(query.limit);
         let next = (end < memories.len()).then(|| end.to_string());
-        let page: Vec<Value> = memories
-            .iter()
+        let memories = memories
+            .into_iter()
             .skip(query.offset)
             .take(query.limit)
-            .map(Memory::to_json)
             .collect();
-        Ok(json!({"memories": page, "next": next}))
+        Ok(Page { memories, next })
     }
 
     /// `GET /v1/memories/{id}`.
-    pub fn read(&mut self, mind: &Mind, id: Uuid) -> Result<Value> {
-        Ok(self.find(mind, id)?.memory.to_json())
+    pub fn read(&mut self, mind: &Mind, id: Uuid) -> Result<Memory> {
+        Ok(self.find(mind, id)?.memory)
     }
 
     /// Rewrites a memory's file with `change` applied to it, keeping every
@@ -265,7 +246,7 @@ impl Store {
         mind: &Mind,
         id: Uuid,
         change: impl FnOnce(&mut MemoryFile),
-    ) -> Result<Value> {
+    ) -> Result<Memory> {
         let Found { name, memory } = self.find(mind, id)?;
         let dir = self.mind_dir(mind);
         let text = fs::read_to_string(dir.join(&name))?;
@@ -280,54 +261,29 @@ impl Store {
     }
 
     /// `PATCH /v1/memories/{id}`.
-    pub fn edit(&mut self, mind: &Mind, id: Uuid, body: &Value) -> Result<Value> {
-        let body = object(body)?;
-        if let Some(key) = body
-            .keys()
-            .find(|k| !["content", "kind", "subject_ids", "valid_to"].contains(&k.as_str()))
-        {
-            return Err(bad(format!(
-                "`{key}` cannot be edited; the body holds content, kind, subject_ids and valid_to."
-            )));
-        }
-        let content = match body.get("content") {
-            None => None,
-            Some(v) => Some(text(Some(v), "content")?.to_owned()),
-        };
-        let kind = match body.get("kind") {
-            None => None,
-            Some(v) => Some(kind(Some(v))?),
-        };
-        let subject_ids = match body.get("subject_ids") {
-            None => None,
-            Some(v) => Some(uuids(Some(v), "subject_ids")?),
-        };
-        let valid_to = match body.get("valid_to") {
-            None => None,
-            Some(v) => Some(valid_to(Some(v))?),
-        };
+    pub fn edit(&mut self, mind: &Mind, id: Uuid, body: EditBody) -> Result<Memory> {
         self.rewrite(mind, id, |file| {
-            if let Some(content) = content {
-                file.content = content;
+            if let Some(content) = body.content {
+                file.content = content.0;
             }
-            if let Some(kind) = kind {
-                file.set_str("kind", kind.as_str());
+            if let Some(kind) = body.kind {
+                file.set_str("kind", &word(&kind.0));
             }
-            if let Some(ids) = subject_ids {
-                file.set_ids("subject_ids", &ids);
+            if let Some(ids) = body.subject_ids {
+                file.set_ids("subject_ids", &ids.0);
             }
-            if let Some(valid_to) = valid_to {
-                file.set_time("valid_to", valid_to);
+            if let Some(valid_to) = body.valid_to {
+                file.set_time("valid_to", valid_to.map(|v| v.0));
             }
         })
     }
 
     /// `PUT` and `DELETE /v1/memories/{id}/pin`. Doing either twice
     /// changes nothing.
-    pub fn pin(&mut self, mind: &Mind, id: Uuid, pinned: bool) -> Result<Value> {
+    pub fn pin(&mut self, mind: &Mind, id: Uuid, pinned: bool) -> Result<Memory> {
         let memory = self.find(mind, id)?.memory;
         if memory.pinned == pinned {
-            return Ok(memory.to_json());
+            return Ok(memory);
         }
         self.rewrite(mind, id, |file| file.set_bool("pinned", pinned))
     }
@@ -353,15 +309,15 @@ impl Store {
     }
 
     /// `GET /v1/export`: each memory's file as it is on disk.
-    pub fn export(&mut self, mind: &Mind) -> Result<Value> {
+    pub fn export(&mut self, mind: &Mind) -> Result<Exported> {
         self.refresh(&[mind])?;
-        let files: Vec<Value> = self
+        let files = self
             .index
             .files(mind)?
             .into_iter()
-            .map(|(path, content)| json!({"path": path, "content": content}))
+            .map(|(path, content)| ExportedFile { path, content })
             .collect();
-        Ok(json!({"files": files}))
+        Ok(Exported { files })
     }
 
     /// `POST /v1/import`. Every file is checked before any is written. A
@@ -369,29 +325,23 @@ impl Store {
     /// one with no id gets an id derived from its path, apart from the ids
     /// of files written by hand, and keeps its recorded time, so importing
     /// the same folder again changes nothing.
-    pub fn import(&mut self, mind: &Mind, body: &Value) -> Result<Value> {
-        let files = object(body)?
-            .get("files")
-            .and_then(Value::as_array)
-            .ok_or_else(|| bad("`files` must be a list."))?;
+    pub fn import(&mut self, mind: &Mind, body: ImportBody) -> Result<Imported> {
         self.refresh(&[mind])?;
         let dir = self.mind_dir(mind);
         let mut accepted: Vec<(Uuid, String, String)> = Vec::new();
         let mut refused = Vec::new();
         let now = times::now();
-        for file in files {
-            let path = file.get("path").and_then(Value::as_str);
-            let content = file.get("content").and_then(Value::as_str);
-            let (Some(path), Some(content)) = (path, content) else {
-                return Err(bad("Each file must have a string `path` and `content`."));
+        for body::File { path, content } in body.files.0 {
+            let refuse = |message: &str| Refused {
+                path: path.clone(),
+                message: message.to_owned(),
             };
-            let refuse = |message: &str| json!({"path": path, "message": message});
-            if !relative_md(path) {
+            if !relative_md(&path) {
                 refused.push(refuse("The path is not a relative path to a .md file."));
                 continue;
             }
-            let parsed = MemoryFile::parse(content).and_then(|f| {
-                f.memory(mind, path, now)?;
+            let parsed = MemoryFile::parse(&content).and_then(|f| {
+                f.memory(mind, &path, now)?;
                 Ok(f)
             });
             let mut f = match parsed {
@@ -404,7 +354,7 @@ impl Store {
             // `memory` above checked the id.
             let (id, adds_id) = match f.id() {
                 Ok(Some(id)) => (id, false),
-                _ => (import_id(mind, path), true),
+                _ => (import_id(mind, &path), true),
             };
             let held = self.index.memory(mind, id)?;
             let text = if adds_id {
@@ -415,7 +365,7 @@ impl Store {
                 }
                 f.render()
             } else {
-                content.to_owned()
+                content.clone()
             };
             // A new memory gets `<id>.md`, unless another file has that name.
             let name = if let Some(held) = held {
@@ -445,70 +395,11 @@ impl Store {
             }
         }
         self.index.sync(&self.minds, mind)?;
-        Ok(json!({"imported": accepted.len(), "refused": refused}))
+        Ok(Imported {
+            imported: accepted.len(),
+            refused,
+        })
     }
-}
-
-/// A priming request, checked: the event's text, what the priming asks
-/// for, and the standing hash the harness holds.
-fn prime_request(body: &Value) -> Result<(String, Request, Option<String>)> {
-    let body = object(body)?;
-    if let Some(channel) = body.get("channel_id").filter(|v| !v.is_null()) {
-        uuid(channel, "channel_id")?;
-    }
-    let event = body
-        .get("event")
-        .and_then(Value::as_object)
-        .ok_or_else(|| bad("`event` must be an object."))?;
-    let text = text(event.get("text"), "event.text")?.to_owned();
-    if let Some(kind) = event.get("kind")
-        && !matches!(kind.as_str(), Some("message" | "routine" | "event"))
-    {
-        return Err(bad("`event.kind` must be message, routine or event."));
-    }
-    let subject_ids = uuids(event.get("subject_ids"), "event.subject_ids")?;
-    let budget = body.get("budget").filter(|v| !v.is_null());
-    let budget = match budget {
-        None => Map::new(),
-        Some(b) => b
-            .as_object()
-            .cloned()
-            .ok_or_else(|| bad("`budget` must be an object."))?,
-    };
-    let layer_budget = |name: &str, default: usize| -> Result<usize> {
-        match budget.get(name) {
-            None => Ok(default),
-            Some(v) => v
-                .as_u64()
-                .filter(|n| *n <= MAX_BUDGET)
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| {
-                    bad(format!(
-                        "`budget.{name}` must be a whole number from 0 to 20000."
-                    ))
-                }),
-        }
-    };
-    let request = Request {
-        subject_ids,
-        budget: Budget {
-            standing: layer_budget("standing", 1500)?,
-            cued: layer_budget("cued", 1500)?,
-            recent: layer_budget("recent", 500)?,
-        },
-    };
-    let standing_hash = match body.get("standing_hash").filter(|v| !v.is_null()) {
-        None => None,
-        Some(v) => Some(
-            v.as_str()
-                .filter(|s| s.chars().count() <= 100)
-                .ok_or_else(|| {
-                    bad("`standing_hash` must be a string of at most 100 characters.")
-                })?,
-        ),
-    };
-
-    Ok((text, request, standing_hash.map(str::to_owned)))
 }
 
 fn relative_md(path: &str) -> bool {
@@ -516,66 +407,6 @@ fn relative_md(path: &str) -> bool {
     crate::index::is_md(path)
         && !path.contains('\\')
         && p.components().all(|c| matches!(c, Component::Normal(_)))
-}
-
-fn object(body: &Value) -> Result<&Map<String, Value>> {
-    body.as_object()
-        .ok_or_else(|| bad("The body must be a JSON object."))
-}
-
-fn text<'a>(value: Option<&'a Value>, name: &str) -> Result<&'a str> {
-    value
-        .and_then(Value::as_str)
-        .filter(|s| (1..=MAX_TEXT).contains(&s.chars().count()))
-        .ok_or_else(|| {
-            bad(format!(
-                "`{name}` must be a string of 1 to 20000 characters."
-            ))
-        })
-}
-
-fn kind(value: Option<&Value>) -> Result<Kind> {
-    value
-        .and_then(Value::as_str)
-        .and_then(Kind::parse)
-        .ok_or_else(|| bad("`kind` must be episode, fact, intent or trait."))
-}
-
-fn uuid(value: &Value, name: &str) -> Result<Uuid> {
-    value
-        .as_str()
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .ok_or_else(|| bad(format!("`{name}` must be a UUID.")))
-}
-
-fn uuids(value: Option<&Value>, name: &str) -> Result<Vec<Uuid>> {
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(Vec::new());
-    };
-    let wrong = || bad(format!("`{name}` must be a list of up to 50 UUIDs."));
-    let list = value
-        .as_array()
-        .filter(|l| l.len() <= MAX_SUBJECTS)
-        .ok_or_else(wrong)?;
-    list.iter()
-        .map(|v| {
-            v.as_str()
-                .and_then(|s| Uuid::parse_str(s).ok())
-                .ok_or_else(wrong)
-        })
-        .collect()
-}
-
-/// `valid_to`: a time, or `null` for none.
-fn valid_to(value: Option<&Value>) -> Result<Option<OffsetDateTime>> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_str()
-            .and_then(times::parse)
-            .map(Some)
-            .ok_or_else(|| bad("`valid_to` must be an ISO 8601 time with an offset, or null.")),
-    }
 }
 
 /// Writes a file whole or not at all: a temporary file in the same folder,
