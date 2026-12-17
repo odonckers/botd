@@ -1,89 +1,274 @@
-/* Ghostty's docs set reference text in a monospace face. So does botd. */
+/* Hallmark · v2.0.0 · redesign: restyle · theme: brand (botd, grays with ANSI colors) · genre: modern-minimal · signature: the winking face whose eyes are cursors · copy: verbatim */
+/* critique: a modern docs site with a friendly face. Grays, the ANSI colors for meaning, soft rounded panels, and one mark that winks. */
+
+/* Type is the reader's own: Starlight's system fonts for text and code. Only the logo is drawn in JetBrains Mono. */
 :root {
-  --sl-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --botd-radius: 0.625rem;
+  --botd-radius-sm: 0.375rem;
+}
+
+/*
+  Black, white and grays, with the ANSI colors for meaning. Links and
+  notes are blue, tips green, cautions yellow, danger red, and code is
+  colored as a terminal would color it. Each color has a bright value for
+  dark pages and a deep one for light pages, and every color and text
+  gray clears 4.5:1 on its own background. One gray ramp, named by
+  lightness, and two mappings onto Starlight: dark, and light.
+*/
+:root {
+  --botd-gray-100: #ffffff;
+  --botd-gray-96: #f5f5f5;
+  --botd-gray-93: #ececec;
+  --botd-gray-90: #e5e5e5;
+  --botd-gray-77: #c4c4c4;
+  --botd-gray-64: #a3a3a3;
+  --botd-gray-56: #8f8f8f;
+  --botd-gray-36: #5c5c5c;
+  --botd-gray-22: #383838;
+  --botd-gray-15: #262626;
+  --botd-gray-11: #1c1c1c;
+  --botd-gray-4: #0a0a0a;
+  --botd-scrim-dark: rgb(0 0 0 / 0.7);
+  --botd-scrim-light: rgb(0 0 0 / 0.4);
+
+  /* The xterm 256-color values a dark terminal shows, and deeper ones for paper. */
+  --botd-ansi-red-bright: #ff5f5f;
+  --botd-ansi-green-bright: #5fd75f;
+  --botd-ansi-yellow-bright: #ffd75f;
+  --botd-ansi-blue-bright: #5fafff;
+  --botd-ansi-magenta-bright: #d787ff;
+  --botd-ansi-cyan-bright: #5fd7d7;
+  --botd-ansi-red-deep: #c41a16;
+  --botd-ansi-green-deep: #157030;
+  --botd-ansi-yellow-deep: #8a5a00;
+  --botd-ansi-blue-deep: #0b5cad;
+  --botd-ansi-magenta-deep: #8b2fb0;
+  --botd-ansi-cyan-deep: #0b6e78;
+}
+
+:root,
+::backdrop {
+  --sl-color-white: var(--botd-gray-100);
+  --sl-color-gray-1: var(--botd-gray-93);
+  --sl-color-gray-2: var(--botd-gray-77);
+  --sl-color-gray-3: var(--botd-gray-56);
+  --sl-color-gray-4: var(--botd-gray-36);
+  --sl-color-gray-5: var(--botd-gray-22);
+  --sl-color-gray-6: var(--botd-gray-11);
+  --sl-color-black: var(--botd-gray-4);
+
+  --sl-color-accent-low: var(--botd-gray-15);
+  --sl-color-accent: var(--botd-gray-64);
+  --sl-color-accent-high: var(--botd-gray-96);
+  --sl-color-text-invert: var(--botd-gray-4);
+
+  --sl-color-bg-nav: var(--sl-color-black);
+  --sl-color-bg-sidebar: var(--sl-color-black);
+  --sl-color-hairline-shade: var(--sl-color-gray-5);
+  --sl-color-backdrop-overlay: var(--botd-scrim-dark);
+
+  --botd-red: var(--botd-ansi-red-bright);
+  --botd-green: var(--botd-ansi-green-bright);
+  --botd-yellow: var(--botd-ansi-yellow-bright);
+  --botd-blue: var(--botd-ansi-blue-bright);
+  --botd-magenta: var(--botd-ansi-magenta-bright);
+  --botd-cyan: var(--botd-ansi-cyan-bright);
+}
+
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+  --sl-color-white: var(--botd-gray-4);
+  --sl-color-gray-1: var(--botd-gray-11);
+  --sl-color-gray-2: var(--botd-gray-22);
+  --sl-color-gray-3: var(--botd-gray-36);
+  --sl-color-gray-4: var(--botd-gray-56);
+  --sl-color-gray-5: var(--botd-gray-77);
+  --sl-color-gray-6: var(--botd-gray-93);
+  --sl-color-gray-7: var(--botd-gray-96);
+  --sl-color-black: var(--botd-gray-100);
+
+  --sl-color-accent-low: var(--botd-gray-90);
+  --sl-color-accent: var(--botd-gray-4);
+  --sl-color-accent-high: var(--botd-gray-15);
+  --sl-color-text-invert: var(--botd-gray-100);
+
+  --sl-color-bg-nav: var(--sl-color-black);
+  --sl-color-bg-sidebar: var(--sl-color-black);
+  --sl-color-hairline-shade: var(--sl-color-gray-5);
+  --sl-color-backdrop-overlay: var(--botd-scrim-light);
+
+  --botd-red: var(--botd-ansi-red-deep);
+  --botd-green: var(--botd-ansi-green-deep);
+  --botd-yellow: var(--botd-ansi-yellow-deep);
+  --botd-blue: var(--botd-ansi-blue-deep);
+  --botd-magenta: var(--botd-ansi-magenta-deep);
+  --botd-cyan: var(--botd-ansi-cyan-deep);
+}
+
+/* Asides take their ANSI color: note blue, tip green, caution yellow, danger red. */
+:root,
+:root[data-theme='light'] {
+  --sl-color-blue: var(--botd-blue);
+  --sl-color-blue-high: var(--botd-blue);
+  --sl-color-blue-low: color-mix(in srgb, var(--botd-blue) 12%, var(--sl-color-black));
+  --sl-color-green: var(--botd-green);
+  --sl-color-green-high: var(--botd-green);
+  --sl-color-green-low: color-mix(in srgb, var(--botd-green) 12%, var(--sl-color-black));
+  --sl-color-purple: var(--botd-green);
+  --sl-color-purple-high: var(--botd-green);
+  --sl-color-purple-low: color-mix(in srgb, var(--botd-green) 12%, var(--sl-color-black));
+  --sl-color-orange: var(--botd-yellow);
+  --sl-color-orange-high: var(--botd-yellow);
+  --sl-color-orange-low: color-mix(in srgb, var(--botd-yellow) 12%, var(--sl-color-black));
+  --sl-color-red: var(--botd-red);
+  --sl-color-red-high: var(--botd-red);
+  --sl-color-red-low: color-mix(in srgb, var(--botd-red) 12%, var(--sl-color-black));
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+.sl-markdown-content :is(h1, h2, h3, h4, h5, h6),
+h1#_top,
+.hero h1 {
+  text-wrap: balance;
 }
 .sl-markdown-content table code {
   white-space: nowrap;
 }
 
 /*
-  An old terminal: black, white and grays, no hue anywhere. Starlight's
-  accent and its aside colors all map onto the same gray ramp.
+  The current page in the sidebar and the primary button invert ink and
+  paper. Corners are softly rounded throughout.
 */
-:root,
-::backdrop {
-  --sl-color-white: #ffffff;
-  --sl-color-gray-1: #ececec;
-  --sl-color-gray-2: #c4c4c4;
-  --sl-color-gray-3: #8f8f8f;
-  --sl-color-gray-4: #5c5c5c;
-  --sl-color-gray-5: #383838;
-  --sl-color-gray-6: #1c1c1c;
-  --sl-color-black: #0a0a0a;
-
-  --sl-color-accent-low: #262626;
-  --sl-color-accent: #a3a3a3;
-  --sl-color-accent-high: #f5f5f5;
-  --sl-color-text-invert: #0a0a0a;
-
-  --sl-color-backdrop-overlay: rgb(0 0 0 / 0.7);
+nav.sidebar [aria-current='page'],
+nav.sidebar [aria-current='page']:hover,
+nav.sidebar [aria-current='page']:focus {
+  background: var(--sl-color-white);
+  color: var(--sl-color-black);
+}
+nav.sidebar a,
+starlight-toc a {
+  border-radius: var(--botd-radius-sm);
+}
+.sl-link-button,
+site-search button,
+.sl-menu-button,
+mobile-starlight-toc .toggle,
+.pagefind-ui__search-input,
+.sl-markdown-content blockquote,
+.starlight-aside {
+  border-radius: var(--botd-radius);
+}
+.sl-markdown-content :not(pre) > code,
+.sl-markdown-content kbd {
+  border-radius: var(--botd-radius-sm);
+}
+.sl-link-button.primary {
+  background: var(--sl-color-white);
+  border-color: var(--sl-color-white);
+  color: var(--sl-color-black);
+}
+.sl-link-button {
+  transition: opacity 120ms ease-out, transform 120ms ease-out;
+}
+.sl-link-button:hover {
+  opacity: 0.88;
+}
+.sl-link-button:active {
+  transform: translateY(1px);
 }
 
-:root[data-theme='light'],
-[data-theme='light'] ::backdrop {
-  --sl-color-white: #0a0a0a;
-  --sl-color-gray-1: #1c1c1c;
-  --sl-color-gray-2: #383838;
-  --sl-color-gray-3: #5c5c5c;
-  --sl-color-gray-4: #8f8f8f;
-  --sl-color-gray-5: #c4c4c4;
-  --sl-color-gray-6: #ececec;
-  --sl-color-gray-7: #f5f5f5;
-  --sl-color-black: #ffffff;
-
-  --sl-color-accent-low: #e5e5e5;
-  --sl-color-accent: #0a0a0a;
-  --sl-color-accent-high: #262626;
-  --sl-color-text-invert: #ffffff;
-
-  --sl-color-backdrop-overlay: rgb(0 0 0 / 0.4);
+/* Focus is a blue ring that appears at once. */
+:where(a, button, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--botd-blue);
+  outline-offset: 2px;
 }
 
-/* Asides (note, tip, caution, danger) tell themselves apart by icon and title, not hue. */
-:root,
-:root[data-theme='light'] {
-  --sl-color-orange-low: var(--sl-color-accent-low);
-  --sl-color-orange: var(--sl-color-gray-3);
-  --sl-color-orange-high: var(--sl-color-white);
-  --sl-color-green-low: var(--sl-color-accent-low);
-  --sl-color-green: var(--sl-color-gray-3);
-  --sl-color-green-high: var(--sl-color-white);
-  --sl-color-blue-low: var(--sl-color-accent-low);
-  --sl-color-blue: var(--sl-color-gray-3);
-  --sl-color-blue-high: var(--sl-color-white);
-  --sl-color-purple-low: var(--sl-color-accent-low);
-  --sl-color-purple: var(--sl-color-gray-3);
-  --sl-color-purple-high: var(--sl-color-white);
-  --sl-color-red-low: var(--sl-color-accent-low);
-  --sl-color-red: var(--sl-color-white);
-  --sl-color-red-high: var(--sl-color-white);
-}
-
-/* Links read as text that is underlined, as in a man page. */
+/* Links in the text are blue, the one color the page uses for "you can go here". */
 .sl-markdown-content a:not(:where(.not-content *)) {
-  color: var(--sl-color-white);
-  text-decoration-color: var(--sl-color-gray-3);
+  color: var(--botd-blue);
+  text-decoration-color: color-mix(in srgb, var(--botd-blue) 40%, transparent);
+  text-underline-offset: 0.2em;
 }
 .sl-markdown-content a:not(:where(.not-content *)):hover {
   text-decoration-color: currentColor;
 }
-
-::selection {
-  background: var(--sl-color-white);
-  color: var(--sl-color-black);
+nav.sidebar a:not([aria-current='page']):hover,
+starlight-toc a:hover {
+  background: var(--sl-color-gray-6);
+  color: var(--sl-color-white);
 }
 
-/* The logo is drawn light on dark. Flip it on a light page. */
-:root[data-theme='light'] .site-title img {
-  filter: invert(1);
+/* Notes are soft panels: a tint of their color and a hairline, no heavy bar. */
+.sl-markdown-content blockquote,
+.starlight-aside {
+  border: 1px solid color-mix(in srgb, var(--sl-color-asides-border, var(--sl-color-gray-4)) 45%, transparent);
+  padding: 0.875rem 1.125rem;
+}
+.sl-markdown-content blockquote {
+  background: var(--sl-color-gray-7, var(--sl-color-gray-6));
+  border-color: var(--sl-color-hairline);
+}
+
+.sl-markdown-content kbd {
+  border: 1px solid var(--sl-color-gray-5);
+  padding: 0.05em 0.4em;
+  background: var(--sl-color-gray-6);
+  color: var(--sl-color-white);
+}
+
+.hero h1 {
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+/*
+  The face. Every few seconds the bot blinks its block-cursor eye. Point
+  at it and the winking eye opens: it is paying attention.
+*/
+.hero-html {
+  justify-content: center;
+}
+.botd-face {
+  inline-size: min(16rem, 60vw);
+  block-size: auto;
+  color: var(--sl-color-white);
+}
+.botd-face .tile {
+  fill: currentColor;
+}
+.botd-face .eye {
+  fill: var(--sl-color-black);
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+.botd-face .block {
+  animation: botd-blink 5s ease-in-out infinite;
+}
+.botd-face .under {
+  transition: transform 180ms cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.hero-html:hover .botd-face .under {
+  transform: scaleY(2.25);
+}
+@keyframes botd-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .botd-face .block {
+    animation: none;
+  }
+  .botd-face .under {
+    transition: none;
+  }
 }

@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="./docs/logo.svg" width="96" height="96" alt="botd, a robot whose face is a terminal prompt" />
-</p>
-
-<h1 align="center">botd</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/lockup-dark.svg" />
+    <img src="./docs/brand/lockup-light.svg" height="64" alt="botd" />
+  </picture>
+</h1>
 
 <p align="center">A backing daemon for bots that anyone can attach to.</p>
 
