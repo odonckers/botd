@@ -241,6 +241,14 @@ pub struct Budget {
     pub recent: usize,
 }
 
+/// A memory in one mind that the search found, with its relevance.
+#[derive(Debug, Clone)]
+pub struct Hit {
+    pub mind: Mind,
+    pub id: Uuid,
+    pub relevance: f64,
+}
+
 /// One layer, filled.
 #[derive(Debug, Clone, Default)]
 pub struct Filled {
@@ -257,11 +265,11 @@ pub struct Layers {
 }
 
 /// Fills the three layers from the memories of `agent`'s and the person's
-/// minds. `matches` are the search's hits, by id, with their relevance.
+/// minds. `matches` are the search's hits in either mind.
 pub fn fill(
     agent: &Mind,
     mut memories: Vec<Memory>,
-    matches: &[(Uuid, f64)],
+    matches: &[Hit],
     request: &Request,
     settings: &Settings,
     now: OffsetDateTime,
@@ -370,7 +378,7 @@ impl Pool<'_> {
     /// matches best first, then the other memories about the people.
     fn cued(
         &self,
-        matches: &[(Uuid, f64)],
+        matches: &[Hit],
         weights: &HashMap<Uuid, f64>,
         subjects: &[Uuid],
         taken: &HashSet<Uuid>,
@@ -379,9 +387,11 @@ impl Pool<'_> {
         let by_id: HashMap<Uuid, &Memory> = self.shown.iter().map(|m| (m.id, *m)).collect();
         let mut ranked: Vec<(&Memory, f64)> = matches
             .iter()
-            .filter_map(|(id, relevance)| {
-                let m = *by_id.get(id)?;
-                cueable(m).then(|| (m, relevance * weights.get(id).copied().unwrap_or(1.0)))
+            .filter_map(|hit| {
+                // A hit in the copy of an id that is not shown ranks nothing.
+                let m = *by_id.get(&hit.id).filter(|m| m.mind == hit.mind)?;
+                let weight = weights.get(&hit.id).copied().unwrap_or(1.0);
+                cueable(m).then_some((m, hit.relevance * weight))
             })
             .collect();
         ranked.sort_by(|(a, x), (b, y)| {

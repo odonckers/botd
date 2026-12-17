@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::file::MemoryFile;
 use crate::memory::{Memory, Mind};
+use crate::priming::Hit;
 
 /// Bumped whenever the schema changes; an index of another version is
 /// deleted and built again.
@@ -235,7 +236,7 @@ impl Index {
 
     /// The memories in these minds that hold any of `words`, with their
     /// BM25 relevance, higher is better.
-    pub fn search(&self, minds: &[&Mind], words: &[String]) -> io::Result<Vec<(Uuid, f64)>> {
+    pub fn search(&self, minds: &[&Mind], words: &[String]) -> io::Result<Vec<Hit>> {
         if words.is_empty() {
             return Ok(Vec::new());
         }
@@ -261,7 +262,11 @@ impl Index {
             for row in rows {
                 let (id, score) = row.map_err(sql)?;
                 if let Ok(id) = Uuid::parse_str(&id) {
-                    out.push((id, -score));
+                    out.push(Hit {
+                        mind: (*mind).clone(),
+                        id,
+                        relevance: -score,
+                    });
                 }
             }
         }

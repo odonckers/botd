@@ -231,8 +231,12 @@ impl Store {
         memories.sort_by_key(|m| std::cmp::Reverse((m.recorded_at, m.id)));
         if let Some(q) = &query.q {
             let words = priming::words(q, usize::MAX);
-            let scores: HashMap<Uuid, f64> =
-                self.index.search(&[mind], &words)?.into_iter().collect();
+            let scores: HashMap<Uuid, f64> = self
+                .index
+                .search(&[mind], &words)?
+                .into_iter()
+                .map(|hit| (hit.id, hit.relevance))
+                .collect();
             memories.retain(|m| scores.contains_key(&m.id));
             // Stable, so equal scores stay newest first.
             memories.sort_by(|a, b| scores[&b.id].total_cmp(&scores[&a.id]));

@@ -858,3 +858,20 @@ fn a_duplicate_shows_on_the_call_after_its_conflict_is_resolved() {
     .unwrap();
     assert_eq!(memories(&botmemd, "/v1/memories").len(), 2);
 }
+
+#[test]
+fn an_id_in_both_minds_is_cued_by_the_agents_copy_alone() {
+    let botmemd = Botmemd::start();
+    let id = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
+    let file = |text: &str| format!("+++\nid = \"{id}\"\nkind = \"fact\"\n+++\n{text}\n");
+    fs::create_dir_all(botmemd.mind("scout")).unwrap();
+    fs::write(botmemd.mind("scout").join("a.md"), file("Nothing to see.")).unwrap();
+    fs::write(
+        botmemd.mind("person").join("p.md"),
+        file("The orchard gate sticks."),
+    )
+    .unwrap();
+
+    let priming = botmemd.prime("scout", &event("orchard"));
+    assert_eq!(ids(&priming["cued"]), Vec::<String>::new(), "{priming}");
+}
