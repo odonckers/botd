@@ -9,7 +9,7 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 - **The daemon.** `botd` runs in the background as a user service (launchd or systemd). It owns every bot, task, thread and session, and keeps working when no front end is attached.
 - **Bots.** A bot is a named, long-lived agent with a memory of its own. You chat with it in its standing thread. You hand it tasks.
 - **Tasks.** A task is a described chunk of work. The bot it is handed to is its coordinator, and starts as many threads as the task needs. Every thread a bot works in belongs to a task.
-- **Memory.** A bot's memory lives in a memory server that you run, [Mordant](https://github.com/TextorHQ/mordant) first. Before each turn, botd asks for a priming through the open [Priming standard](https://github.com/TextorHQ/mordant/blob/main/docs/priming.md). After each turn, it records what happened.
+- **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at [Mordant](https://github.com/TextorHQ/mordant) or any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](https://github.com/TextorHQ/mordant/blob/main/docs/priming.md). After each turn, it records what happened.
 - **Sessions.** A plain session is one agent on one project, with no bot or task. It is for ordinary work.
 - **The TUI.** It shows one bot or session at a time, with its conversation in the middle and its tasks on the right. A picker floats over the middle to switch. There is no sidebar.
 - **The command line.** `bot new` starts a session. `bot run --bot <name> <prompt>` hands a bot a task. `bot capture <thought>` hands a bot a loose thought to file. All three return as soon as the daemon has the work.
@@ -18,7 +18,7 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 ## Two promises
 
 - **Any work, not only code.** Code is the first use, but a bot takes any project: a folder of notes, a trip, a household budget, a book. A project is a directory, and Git is used when the directory has it. Nothing in a task, its artifacts or the archive assumes code, so features that need Git (checkpoints, diffs, worktrees) are offered only where Git is present.
-- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, profiles and workflows are one file each. Each bot's notes are plain files in its home directory. The daemon is one user service you can see with `botd status`, and it starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every task, decision and turn is in the event log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
+- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, profiles and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every task, decision and turn is in the event log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
 
 ## How you work with it
 
@@ -40,6 +40,17 @@ Tasks are the backbone of the protocol. Everything a bot does is recorded agains
 - **Finished tasks are archived, not lost.** A task that is done, failed or cancelled leaves the task pane after a delay you set, and moves to the archive. It stays read-only in the event log with its subtasks, journal, artifacts and threads. Nothing is deleted.
 - **Bots research the archive.** The daemon keeps a full-text index of every task: brief, journal, outcome, artifacts and thread messages. A bot searches it with the `search_tasks` and `read_task` tools, so you can ask the coordinator what was decided about something months ago. You can search it with `bot tasks search <query>`, and front ends with a wire request.
 
+## Memory
+
+Memory comes first, because a bot is only worth handing work to if it remembers. It is also the part most likely to improve fast, so it sits behind open protocols and can be swapped whole.
+
+- **botmemd, built in.** `botmemd` is a memory daemon that installs with botd and runs as its own user service, beside `botd`. `botd status` shows it. botd is configured to use it out of the box, so memory works with no setup.
+- **Swap it with one setting.** `[memory] server` names the memory server. Set it to Mordant's address, or any server that speaks the protocols below, and botmemd can be turned off. Nothing in botd depends on botmemd itself.
+- **Open protocols.** botd speaks [Priming](https://github.com/TextorHQ/mordant/blob/main/docs/priming.md) to ask for a priming before each turn of a bot's thread. Priming leaves some things open, so we publish the rest here as the memory protocol: the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin and forget memories and to export and import them. `bot memory` and the TUI use those calls, so you can see and fix what a bot remembers, whichever server holds it. Mordant's routes are the model, so it can implement the protocol with little change.
+- **Plain files.** botmemd keeps each memory as a Markdown file with front matter, in one folder per bot under `$XDG_DATA_HOME/botmemd/`. You can read, edit, grep and back them up. Its search index lives in `$XDG_CACHE_HOME/botmemd/` and is rebuilt from the files when it is missing.
+- **Simple, stated retrieval.** botmemd fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting. Mordant goes further, and botmemd does not try to match it.
+- **One person.** botmemd serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it, such as Mordant.
+
 ## Milestones
 
 Each milestone has a tracking issue. Each one ends with something you can run.
@@ -59,17 +70,27 @@ You can install botd, run the daemon, start a Claude Code session with `bot new`
 - The TUI: the main pane, the task pane, the picker, the options bar and key help.
 - `bot new` and `bot decide`.
 
-### 2. Bots and tasks
+### 2. Memory
+
+botmemd runs beside botd, and any front end can see what a bot remembers.
+
+- The memory protocol specification: the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin, forget, export and import.
+- `botmemd`: plain-file storage, the rebuildable search index, the three layers, `botmemd service install`, and `botd status` showing it.
+- The `botd-memory` client, with `[memory] server` set to botmemd by default and Mordant as the documented alternative.
+- `bot memory` to list, read, edit, pin and forget.
+- An attention item when the memory server cannot be reached.
+
+### 3. Bots and tasks
 
 You can configure a bot, chat with it, and hand it work from the command line. The bot files the work as tasks, starts threads for them, and asks you for decisions.
 
-- Bot files, the bot's stream and its standing thread.
+- Bot files, the bot's stream and its standing thread, with a priming before and a record after each of its turns.
 - The task record: brief, subtasks, journal, outcome, and its wire messages.
 - `bot run`, `bot capture`, and the inbox that holds captures until the bot files them.
 - The agent tool endpoint: start a thread, message a thread, raise a decision, create a subtask, report a task, file a capture.
 - The decision queue in the TUI and on the command line.
 
-### 3. Living in the terminal
+### 4. Living in the terminal
 
 You keep a tab per bot, and your own tools open beside it.
 
@@ -80,7 +101,7 @@ You keep a tab per bot, and your own tools open beside it.
 - The suggested tools page on the docs site.
 - `botd status`, `bot paths` and `bot log`, so you can see what the daemon runs, where its files are, and what it did.
 
-### 4. Artifacts and the archive
+### 5. Artifacts and the archive
 
 Work stays attached to its task, and finished tasks stay searchable.
 
@@ -88,15 +109,6 @@ Work stays attached to its task, and finished tasks stay searchable.
 - Optional forge settings that refresh the state of GitHub and GitLab pull requests.
 - Archiving finished tasks after a delay, and `bot tasks archive`.
 - The task search index, the `search_tasks` and `read_task` tools, `bot tasks search`, and the wire request.
-
-### 5. Memory
-
-Your bots remember across tasks.
-
-- The `botd-memory` Priming client.
-- One Mordant agent and grant per bot.
-- Prime before each turn of a bot's thread, and record after it.
-- An attention item when the memory server cannot be reached.
 
 ### 6. Open protocol specifications
 
