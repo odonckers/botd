@@ -684,6 +684,7 @@ choice! {
     }
     Driver { Claude = "claude", Codex = "codex" }
     Rex { Auto = "auto", Off = "off" }
+    Border { Rounded = "rounded", Plain = "plain", Thick = "thick", Double = "double", None = "none" }
     Layout { Wide = "wide", Narrow = "narrow", Auto = "auto" }
     ToolCalls { ShowAll = "show_all", HideSuccessful = "hide_successful", HideAll = "hide_all" }
     DiffLayout { Unified = "unified", Split = "split" }

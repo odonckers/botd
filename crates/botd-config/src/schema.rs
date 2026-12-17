@@ -292,6 +292,9 @@ table! {
         rex: Rex = r#""auto""#, Boot, Machine;
         /// Capture mouse clicks and scrolling. Turn it off to let the terminal select text.
         mouse: bool = "true", Live, Machine;
+        /// The lines drawn around the conversation, the composer and the task pane: `rounded`,
+        /// `plain`, `thick`, `double`, or `none` for no lines at all.
+        border: Border = r#""rounded""#, Live, Machine;
         /// `wide` (panels side by side), `narrow` (one panel at a time with a tab bar), or `auto`.
         layout: Layout = r#""auto""#, Live, Machine;
         /// With `layout = "auto"`, use the narrow layout when the terminal is narrower than this
