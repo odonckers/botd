@@ -261,7 +261,7 @@ impl Store {
         id: Uuid,
         change: impl FnOnce(&mut MemoryFile),
     ) -> Result<Value> {
-        self.refresh(&[mind])?;
+        let recorded_at = self.find(mind, id)?.recorded_at;
         let name = self
             .index
             .file_of(mind, id)?
@@ -269,6 +269,10 @@ impl Store {
         let dir = self.mind_dir(mind);
         let text = fs::read_to_string(dir.join(&name))?;
         let mut file = MemoryFile::parse(&text).map_err(|e| ApiError::new(Code::Internal, e.0))?;
+        // Unset, it is the file's change time, which the rewrite moves.
+        if file.front.get("recorded_at").is_none() {
+            file.set_time("recorded_at", Some(recorded_at));
+        }
         change(&mut file);
         write_atomic(&dir, &name, &file.render())?;
         self.read(mind, id)

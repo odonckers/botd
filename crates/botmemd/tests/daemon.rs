@@ -735,3 +735,41 @@ fn a_cited_memory_outranks_an_equal_uncited_one() {
     let after = botmemd.prime("scout", &event("orchard"));
     assert_eq!(ids(&after["cued"]), [older, newer]);
 }
+
+fn memories(botmemd: &Botmemd, path: &str) -> Vec<Value> {
+    botmemd.ok("GET", path, "scout", None)["memories"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn pin_and_edit_keep_the_recorded_time_of_a_file_that_does_not_set_it() {
+    let botmemd = Botmemd::start();
+    fs::write(
+        botmemd.mind("person").join("gate.md"),
+        "+++\nkind = \"fact\"\n+++\nThe orchard key hangs by the door.\n",
+    )
+    .unwrap();
+    let listed = memories(&botmemd, "/v1/memories?mind=person");
+    let id = listed[0]["id"].as_str().unwrap();
+    let recorded = listed[0]["recorded_at"].clone();
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let pinned = botmemd.ok(
+        "PUT",
+        &format!("/v1/memories/{id}/pin?mind=person"),
+        "scout",
+        None,
+    );
+    assert_eq!(pinned["recorded_at"], recorded);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let edited = botmemd.ok(
+        "PATCH",
+        &format!("/v1/memories/{id}?mind=person"),
+        "scout",
+        Some(&json!({"content": "The key moved."})),
+    );
+    assert_eq!(edited["recorded_at"], recorded);
+    assert_eq!(edited["id"], id);
+}

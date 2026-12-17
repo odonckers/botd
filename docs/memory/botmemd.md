@@ -31,7 +31,7 @@ botmemd listens on `$XDG_RUNTIME_DIR/botd/memory.sock` (or `$XDG_STATE_HOME/botd
 
 The files are the record. The index is built from them: when it is missing, out of date, or older than a file, botmemd reads the files again. Before each call, botmemd checks each mind's folder for files added, changed or removed, so an edit you make by hand is what the next priming sees.
 
-Each file is in the memory protocol's [file format](./protocol.md#the-file-format): TOML front matter between `+++` lines, then the content. A new file is named `<id>.md`. You can name your own files anything that ends in `.md`, and leave `id` out: botmemd then derives a stable id from the file's path. botmemd reads the files at the top of a mind's folder, and skips names that start with a dot. A file that does not parse, or whose id another file in the mind already has, is skipped and named in botmemd's log.
+Each file is in the memory protocol's [file format](./protocol.md#the-file-format): TOML front matter between `+++` lines, then the content. A new file is named `<id>.md`. You can name your own files anything that ends in `.md`, and leave `id` out: botmemd then derives a stable id from the file's path. A file with no `recorded_at` was recorded when it last changed, so before an edit or a pin rewrites it, botmemd writes that time into its front matter. botmemd reads the files at the top of a mind's folder, and skips names that start with a dot. A file that does not parse, or whose id another file in the mind already has, is skipped and named in botmemd's log.
 
 When a turn's record cites refs, botmemd resolves them against that priming's line in `primings.jsonl` and writes the ids into the episode's front matter as `cited_ids`. Citation counts are read from those.
 
