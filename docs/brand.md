@@ -25,7 +25,7 @@ The name is always lowercase: botd, bot, botmemd. In the lockup it is set in Jet
 
 ## Type
 
-The site uses the reader's own system fonts for text and code. Only the logo uses a set face, JetBrains Mono, released under the SIL Open Font License.
+The site uses Blume's default faces: Inter for text, and JetBrains Mono for code, the same face as the logo. Both are released under the SIL Open Font License, and the site serves them itself.
 
 ## Color
 
