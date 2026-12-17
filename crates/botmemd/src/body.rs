@@ -18,6 +18,9 @@ use crate::times;
 pub fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ApiError> {
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|_| ApiError::bad_request("The body is not JSON."))?;
+    if !value.is_object() {
+        return Err(ApiError::bad_request("The body must be a JSON object."));
+    }
     serde_json::from_value(value).map_err(|e| {
         let message = e.to_string();
         ApiError::bad_request(if message.ends_with('.') {

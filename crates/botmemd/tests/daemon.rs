@@ -504,14 +504,9 @@ fn export_then_import_into_another_mind_is_idempotent() {
         ids.sort();
         ids
     };
-    // The trait with no id gets one derived from its path, and keeps it.
-    let pip_ids = mind_ids("pip");
-    assert_eq!(pip_ids.len(), 3);
-    let scout_ids = mind_ids("scout");
-    assert_eq!(
-        pip_ids.iter().filter(|id| scout_ids.contains(id)).count(),
-        2
-    );
+    // The export names every id, the trait's derived one too, so each
+    // memory keeps its id in the other mind.
+    assert_eq!(mind_ids("pip"), mind_ids("scout"));
 
     let twice = json!({"files": [
         {"path": "a.md", "content": "+++\nid = \"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f\"\nkind = \"fact\"\n+++\nA\n"},
@@ -932,4 +927,73 @@ fn a_file_changed_far_in_the_future_is_still_read() {
         .unwrap();
     let listed = memories(&botmemd, "/v1/memories?mind=person");
     assert_eq!(listed[0]["content"], "Later.");
+}
+
+#[test]
+fn a_change_to_the_kept_copy_of_a_duplicate_keeps_it() {
+    let botmemd = Botmemd::start();
+    let dir = botmemd.mind("scout");
+    fs::create_dir_all(&dir).unwrap();
+    let id = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
+    let file = |text: &str| format!("+++\nid = \"{id}\"\nkind = \"fact\"\n+++\n{text}\n");
+    fs::write(dir.join("c.md"), file("First.")).unwrap();
+    assert_eq!(memories(&botmemd, "/v1/memories")[0]["content"], "First.");
+    fs::write(dir.join("a.md"), file("Second.")).unwrap();
+    assert_eq!(memories(&botmemd, "/v1/memories")[0]["content"], "First.");
+
+    let path = format!("/v1/memories/{id}");
+    let edited = botmemd.ok(
+        "PATCH",
+        &path,
+        "scout",
+        Some(&json!({"content": "Edited."})),
+    );
+    assert_eq!(edited["content"], "Edited.");
+    assert_eq!(
+        botmemd.ok("GET", &path, "scout", None)["content"],
+        "Edited."
+    );
+}
+
+#[test]
+fn a_body_that_is_not_an_object_is_refused() {
+    let botmemd = Botmemd::start();
+    let id = botmemd.remember("scout", &json!({"content": "Kept.", "kind": "fact"}));
+    let path = format!("/v1/memories/{id}");
+    for (method, path, body) in [
+        ("PATCH", path.as_str(), json!(["rewritten by array"])),
+        ("PATCH", path.as_str(), json!([])),
+        ("POST", "/v1/memories", json!(["x", "fact"])),
+        ("POST", "/v1/prime", json!([null, {"text": "a"}])),
+        ("POST", "/v1/import", json!([[["a.md", "x"]]])),
+    ] {
+        let (status, answer) = botmemd.call(method, path, Some("scout"), Some(&body));
+        assert_eq!(status, 400, "{method} {path} {body}: {answer}");
+        assert_eq!(
+            answer["error"]["message"],
+            "The body must be a JSON object."
+        );
+    }
+    assert_eq!(botmemd.ok("GET", &path, "scout", None)["content"], "Kept.");
+}
+
+#[test]
+fn exporting_and_importing_back_into_the_same_mind_adds_no_copy() {
+    let botmemd = Botmemd::start();
+    fs::write(
+        botmemd.mind("person").join("gate.md"),
+        "+++\nkind = \"fact\"\n+++\nThe gate sticks.\n",
+    )
+    .unwrap();
+    let before = memories(&botmemd, "/v1/memories?mind=person");
+    assert_eq!(before.len(), 1);
+
+    let export = botmemd.ok("GET", "/v1/export?mind=person", "scout", None);
+    botmemd.ok("POST", "/v1/import?mind=person", "scout", Some(&export));
+    botmemd.ok("POST", "/v1/import?mind=person", "scout", Some(&export));
+
+    let after = memories(&botmemd, "/v1/memories?mind=person");
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0]["id"], before[0]["id"]);
+    assert_eq!(after[0]["recorded_at"], before[0]["recorded_at"]);
 }

@@ -329,7 +329,7 @@
         "crates::botmemd::tests::daemon::export_then_import_into_another_mind_is_idempotent": {
           "file": "crates/botmemd/tests/daemon.rs",
           "signature_hash": "cacff983681778382d2a368143137030b24cf7a04d37cd70e20cf8694770ed50",
-          "body_hash": "10be263e35de24c220216302b7f3f574127bacad8f865abc4b105dcb24fac33e"
+          "body_hash": "ab03582497b44316461b3f32ef374e465e22ed2c08aa25f7a3b51413fa08b0a0"
         },
         "crates::botmemd::tests::daemon::forget_moves_the_file_to_forgotten": {
           "file": "crates/botmemd/tests/daemon.rs",

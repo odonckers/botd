@@ -216,9 +216,11 @@ impl Index {
                 _ => Some((name, *stamp, true)),
             })
             .collect();
-        changed.sort_by(|a, b| a.0.cmp(b.0));
-        // Every old row goes first, so an id a changed file let go of is
-        // free for the duplicate that waits on it, in this same call.
+        // Files that changed go before duplicates being retried, so a kept
+        // copy that changed stays kept. Every old row goes first, so an id a
+        // changed file let go of is free for the duplicate that waits on it,
+        // in this same call.
+        changed.sort_by(|a, b| (!a.2, a.0).cmp(&(!b.2, b.0)));
         for (name, ..) in &changed {
             remove_memory(&tx, mind, name)?;
         }

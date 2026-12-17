@@ -315,9 +315,35 @@ impl Store {
             .index
             .files(mind)?
             .into_iter()
-            .map(|(path, content)| ExportedFile { path, content })
-            .collect();
+            .map(|(path, content)| {
+                let content = self.with_id(mind, &path, content)?;
+                Ok(ExportedFile { path, content })
+            })
+            .collect::<io::Result<_>>()?;
         Ok(Exported { files })
+    }
+
+    /// An exported file names its id and recorded time, so importing it back
+    /// into its own mind replaces it in place instead of adding a copy under
+    /// an import id.
+    fn with_id(&self, mind: &Mind, name: &str, content: String) -> io::Result<String> {
+        let Ok(mut file) = MemoryFile::parse(&content) else {
+            return Ok(content);
+        };
+        if !matches!(file.id(), Ok(None)) {
+            return Ok(content);
+        }
+        let Ok(parsed) = file.memory(mind, name, times::now()) else {
+            return Ok(content);
+        };
+        let Some(Found { memory, .. }) = self.index.memory(mind, parsed.id)? else {
+            return Ok(content);
+        };
+        file.set_str("id", &memory.id.to_string());
+        if file.front.get("recorded_at").is_none() {
+            file.set_time("recorded_at", Some(memory.recorded_at));
+        }
+        Ok(file.render())
     }
 
     /// `POST /v1/import`. Every file is checked before any is written. A
