@@ -14,7 +14,7 @@ use botd_domain::{
 use postgres::Transaction;
 use serde::Serialize;
 
-use crate::codec::{StoredContent, int, int4, json, params, tag};
+use crate::codec::{StoredContent, int, int4, json, nul_free, params, tag};
 use crate::error::StoreError;
 
 /// A stream state the store can load and commit: [`ProjectStream`] or
@@ -127,8 +127,8 @@ impl sealed::StreamState for ProjectStream {
                  created_at = EXCLUDED.created_at",
             params![
                 p.id().to_string(),
-                p.title(),
-                p.root(),
+                nul_free(p.title()),
+                nul_free(p.root()),
                 p.is_removed(),
                 p.created_at().0
             ],
@@ -233,8 +233,8 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
         params![
             thread.id().to_string(),
             thread.project().to_string(),
-            thread.title(),
-            thread.provider().0,
+            nul_free(thread.title()),
+            nul_free(&thread.provider().0),
             json(thread.model())?,
             tag(&thread.permission_mode())?,
             thread.is_archived(),

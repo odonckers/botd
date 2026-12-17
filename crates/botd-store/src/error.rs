@@ -109,7 +109,18 @@ fn postgres_kind(e: &postgres::Error) -> ErrorKind {
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
-            Repr::Postgres(e) => write!(f, "postgres: {e}"),
+            // `postgres::Error` prints "db error" and keeps the server's
+            // message and SQLSTATE in its source, which a log line drops.
+            Repr::Postgres(e) => match e.as_db_error() {
+                Some(db) => write!(
+                    f,
+                    "postgres: {} (SQLSTATE {}): {}",
+                    db.severity(),
+                    db.code().code(),
+                    db.message()
+                ),
+                None => write!(f, "postgres: {e}"),
+            },
             Repr::Io(e) => write!(f, "io: {e}"),
             Repr::Corrupt(m) => write!(f, "stored data is unreadable: {m}"),
             Repr::Replaced => f.write_str("the database was replaced; open it again"),

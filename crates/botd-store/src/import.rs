@@ -79,6 +79,35 @@ pub(crate) fn run(tx: &mut Transaction<'_>, path: &Path) -> Result<Option<Import
     })
 }
 
+/// The error for a rebuild that failed after the copy succeeded: the import
+/// is what the caller asked for, so the error names it and its file, and the
+/// storage error says what PostgreSQL refused.
+pub(crate) fn after_copy(path: &Path, error: StoreError) -> OpenError {
+    OpenError::Import {
+        path: path.to_owned(),
+        error: Box::new(AfterCopy(error)),
+    }
+}
+
+#[derive(Debug)]
+struct AfterCopy(StoreError);
+
+impl std::fmt::Display for AfterCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "its events were copied, but the read models could not be rebuilt from them: {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for AfterCopy {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// Why a copy stopped: the old file is wrong, or PostgreSQL said no.
 enum Failure {
     Legacy(Box<dyn std::error::Error + Send + Sync>),
@@ -190,7 +219,7 @@ fn copy_events(tx: &mut Transaction<'_>, old: &Connection) -> Result<u64, Failur
         line.int(row.get(5)?);
         line.text(&row.get::<_, String>(6)?);
         line.text(&row.get::<_, String>(7)?);
-        line.write_to(&mut writer)?;
+        line.write_to(&mut writer, || format!("event {sequence}"))?;
     }
     Ok(writer.finish()?)
 }
@@ -207,13 +236,16 @@ fn copy_receipts(tx: &mut Transaction<'_>, old: &Connection) -> Result<u64, Fail
     )?;
     let mut line = Line::default();
     while let Some(row) = rows.next()? {
-        line.text(&row.get::<_, String>(0)?);
+        let command_id: String = row.get(0)?;
+        line.text(&command_id);
         line.text(&row.get::<_, String>(1)?);
         line.int(row.get(2)?);
         line.opt_int(row.get(3)?);
         line.opt_int(row.get(4)?);
         line.opt_text(row.get::<_, Option<String>>(5)?.as_deref());
-        line.write_to(&mut writer)?;
+        line.write_to(&mut writer, || {
+            format!("the receipt of command `{}`", command_id.escape_debug())
+        })?;
     }
     Ok(writer.finish()?)
 }
@@ -236,6 +268,17 @@ fn copy_pending_effects(tx: &mut Transaction<'_>, old: &Connection) -> Result<u6
     while let Some(row) = rows.next()? {
         let position: i64 = row.get(0)?;
         highest = highest.max(position);
+        let mut texts = Vec::new();
+        for column in [1, 2, 3, 4, 6] {
+            texts.push(row.get::<_, String>(column)?);
+        }
+        texts.extend(row.get::<_, Option<String>>(10)?);
+        if texts.iter().any(|text| text.contains('\0')) {
+            return Err(wrong(format!(
+                "the pending effect at position {position} holds a NUL character in a text \
+                 column, which PostgreSQL cannot store"
+            )));
+        }
         tx.execute(
             "INSERT INTO pending_effects (position, command_id, source_command, target, kind,
                  schema_version, payload, created_at, attempts, last_attempt_at, last_error)
@@ -279,6 +322,9 @@ fn copy_pending_effects(tx: &mut Transaction<'_>, old: &Connection) -> Result<u6
 struct Line {
     bytes: Vec<u8>,
     started: bool,
+    /// A text field of this line holds a NUL, which neither `COPY` nor a
+    /// `text` column takes.
+    nul: bool,
 }
 
 impl Line {
@@ -308,6 +354,7 @@ impl Line {
 
     fn text(&mut self, s: &str) {
         self.field();
+        self.nul |= s.contains('\0');
         for byte in s.bytes() {
             match byte {
                 b'\\' => self.bytes.extend_from_slice(b"\\\\"),
@@ -326,12 +373,26 @@ impl Line {
         }
     }
 
-    /// Ends the line, writes it, and starts the next one empty.
-    fn write_to(&mut self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    /// Ends the line, writes it, and starts the next one empty. A line with
+    /// a NUL in it is refused, naming `row`, because PostgreSQL cannot store
+    /// one. A JSON payload escapes its NULs, so only a field that was never
+    /// JSON can hold one.
+    fn write_to(
+        &mut self,
+        out: &mut impl std::io::Write,
+        row: impl FnOnce() -> String,
+    ) -> Result<(), Failure> {
+        let nul = std::mem::take(&mut self.nul);
         self.bytes.push(b'\n');
         let written = out.write_all(&self.bytes);
         self.bytes.clear();
         self.started = false;
-        written
+        if nul {
+            return Err(wrong(format!(
+                "{} holds a NUL character in a text column, which PostgreSQL cannot store",
+                row()
+            )));
+        }
+        Ok(written?)
     }
 }

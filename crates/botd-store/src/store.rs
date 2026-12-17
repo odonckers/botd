@@ -99,7 +99,10 @@ impl Store {
         if imported.is_some()
             || meta_version(&mut tx, META_READ_MODEL_VERSION)? < READ_MODEL_VERSION
         {
-            rebuild_in(&mut tx)?;
+            rebuild_in(&mut tx).map_err(|error| match legacy {
+                Some(path) if imported.is_some() => import::after_copy(path, error),
+                _ => error.into(),
+            })?;
         }
         let log_id = read_log_id(&mut tx)?;
         tx.commit().map_err(StoreError::from)?;

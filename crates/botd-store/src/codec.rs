@@ -1,5 +1,6 @@
 //! How values become column values and back.
 
+use std::borrow::Cow;
 use std::str::FromStr;
 
 use botd_domain::{ItemContent, ProviderContent, UserMessage};
@@ -23,6 +24,20 @@ impl From<StoredContent> for ItemContent {
             StoredContent::User(m) => Self::UserMessage(m),
             StoredContent::Provider(p) => Self::Provider(p),
         }
+    }
+}
+
+/// Text for a read model's `text` column. PostgreSQL cannot keep a NUL there,
+/// so each one becomes U+FFFD, the character for text that cannot be shown.
+/// New events with a NUL in such a field are refused at commit; an event
+/// that botd's SQLite store wrote before then may hold one, and the log keeps
+/// it exactly. A commit and a rebuild both write rows through this, so they
+/// agree.
+pub(crate) fn nul_free(text: &str) -> Cow<'_, str> {
+    if text.contains('\0') {
+        Cow::Owned(text.replace('\0', "\u{FFFD}"))
+    } else {
+        Cow::Borrowed(text)
     }
 }
 

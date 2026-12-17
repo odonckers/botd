@@ -411,6 +411,117 @@ fn a_botd_db_that_cannot_be_imported_leaves_postgres_as_it_was() {
     drop(open(&db));
 }
 
+/// Runs `sql` on the old file, with its append-only triggers out of the way.
+fn rewrite_legacy(path: &Path, sql: &str) {
+    let old = Connection::open(path).unwrap();
+    old.execute_batch("DROP TRIGGER events_no_update").unwrap();
+    old.execute_batch(sql).unwrap();
+    old.close().unwrap();
+}
+
+/// The old store took any text, a `\u0000` in a title included, and a rebuild
+/// of the new one could not write it to a `text` column.
+#[test]
+fn a_title_with_a_nul_in_an_old_event_is_imported_and_rebuilds_the_same() {
+    let (_source, _store, _dir, path) = legacy();
+    rewrite_legacy(
+        &path,
+        r"UPDATE events SET payload = replace(payload, 'fix the parser', 'fix\u0000the parser')
+           WHERE type = 'thread_created'",
+    );
+    let payload = |db: &TestDatabase| {
+        db.session()
+            .column("SELECT payload FROM events WHERE type = 'thread_created' ORDER BY sequence")
+    };
+
+    let db = TestDatabase::new();
+    let store = Store::open_importing(db.target(), Durability::Full, &path).unwrap();
+    assert!(store.imported().is_some());
+    drop(store);
+
+    let stored = payload(&db);
+    assert!(stored.len() >= 2, "{stored:?}");
+    for text in &stored {
+        assert!(
+            text.contains(r"fix\u0000the parser"),
+            "kept as written: {text}"
+        );
+    }
+    assert_eq!(
+        db.session()
+            .column("SELECT title FROM rm_threads ORDER BY thread_id"),
+        ["fix\u{FFFD}the parser"; 2],
+        "the read model cannot hold the NUL"
+    );
+    assert_rebuild_equal(&db);
+    // The next start has nothing left to do, and the database opens.
+    drop(open(&db));
+}
+
+/// A NUL that is raw in the old file, not escaped in JSON, is in a column the
+/// new store could never read back, and the import says where it is.
+#[test]
+fn a_raw_nul_in_an_old_event_is_refused_naming_the_event() {
+    let (_source, _store, _dir, path) = legacy();
+    rewrite_legacy(
+        &path,
+        "UPDATE events SET type = 'thread_' || char(0) WHERE sequence = 4",
+    );
+    let db = TestDatabase::new();
+    let error = Store::open_importing(db.target(), Durability::Full, &path)
+        .err()
+        .expect("a raw NUL is refused");
+    match &error {
+        OpenError::Import { path: named, .. } => assert_eq!(named, &path),
+        other => panic!("{other:?}"),
+    }
+    let text = error.to_string();
+    assert!(text.contains("event 4"), "{text}");
+    assert!(text.contains("NUL"), "{text}");
+    assert_eq!(count(&db.session(), "SELECT count(*) FROM events"), 0);
+}
+
+/// Whatever PostgreSQL refuses while the read models are built after the
+/// copy, the error says it was the import, which file, and the server's own
+/// words, not `db error`.
+#[test]
+fn a_rebuild_that_fails_after_the_copy_names_the_import_and_what_postgres_said() {
+    let (_source, _store, _dir, path) = legacy();
+    let db = TestDatabase::new();
+    drop(open(&db));
+    db.session().run(|client| {
+        client
+            .batch_execute(
+                "CREATE FUNCTION refuse_version() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN RAISE EXCEPTION 'the read models are refused' USING ERRCODE = '54000'; END
+                 $$;
+                 CREATE TRIGGER refuse_version BEFORE INSERT OR UPDATE ON meta
+                     FOR EACH ROW WHEN (NEW.key = 'read_model_version')
+                     EXECUTE FUNCTION refuse_version();",
+            )
+            .unwrap();
+    });
+
+    let error = Store::open_importing(db.target(), Durability::Full, &path)
+        .err()
+        .expect("the rebuild fails");
+    match &error {
+        OpenError::Import { path: named, .. } => assert_eq!(named, &path),
+        other => panic!("{other:?}"),
+    }
+    let text = error.to_string();
+    assert!(text.contains("importing"), "{text}");
+    assert!(text.contains("botd.db"), "{text}");
+    assert!(text.contains("read models"), "{text}");
+    assert!(text.contains("54000"), "{text}");
+    assert!(text.contains("the read models are refused"), "{text}");
+    assert_eq!(
+        count(&db.session(), "SELECT count(*) FROM events"),
+        0,
+        "all of it is rolled back"
+    );
+}
+
 #[test]
 fn a_file_that_is_not_a_database_is_an_import_error() {
     let dir = tempfile::tempdir().unwrap();
