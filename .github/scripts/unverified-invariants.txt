@@ -24,4 +24,4 @@ notifications_never_answer
 access_changes_need_the_user
 activity_reads_are_scoped
 secrets_stay_out_of_the_record
-invariant.untrusted_projects_load_no_agent_config
+untrusted_projects_load_no_agent_config
