@@ -9,10 +9,10 @@
 # 3. Creates the GitHub release with the archives and notes from git-cliff.
 # 4. Waits for Owen to approve the `release` environment.
 # 5. Pushes Formula/botd.rb to the Homebrew tap, odonckers/homebrew-tap.
-# 6. Publishes every crate to crates.io with trusted publishing (no token).
+# 6. Publishes every crate to crates.io.
 #
-# The `release` environment, and the TAP_DEPLOY_KEY secret in it, come from
-# odonckers/infra. See "Releasing" in CONTRIBUTING.md.
+# The `release` environment, and the TAP_DEPLOY_KEY and CARGO_REGISTRY_TOKEN
+# secrets in it, come from odonckers/infra. See "Releasing" in CONTRIBUTING.md.
 
 name: Release
 
@@ -168,28 +168,16 @@ jobs:
     needs: [tag, release]
     runs-on: ubuntu-latest
     environment: release
+    # A new crate's first publish waits out crates.io's rate limit on new
+    # crates, which takes about two hours for all 15.
+    timeout-minutes: 180
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.tag.outputs.tag }}
-      # Trusted publishing only works for crates that exist. The first
-      # release is published by hand (CONTRIBUTING.md).
-      - id: listed
-        run: |
-          if curl -fsS -o /dev/null -A "botd-release (https://github.com/odonckers/botd)" https://crates.io/api/v1/crates/botd; then
-            echo "listed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::botd isn't on crates.io yet. Publish this version by hand once, then add trusted publishing (CONTRIBUTING.md)."
-          fi
-      - if: steps.listed.outputs.listed == 'true'
-        run: rustup toolchain install
-      - if: steps.listed.outputs.listed == 'true'
-        id: auth
-        uses: rust-lang/crates-io-auth-action@v1
-      - if: steps.listed.outputs.listed == 'true'
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+      - run: rustup toolchain install
+      - env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: .github/scripts/publish-crates.sh
