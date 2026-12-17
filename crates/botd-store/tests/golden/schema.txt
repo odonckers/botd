@@ -1,7 +1,21 @@
 -- meta event_schema_version 2
 -- meta read_model_version 3
--- meta schema_version 1
+-- meta schema_version 2
 
+column activity.id uuid
+column activity.at timestamp with time zone
+column activity.bot text collate C
+column activity.session text collate C
+column activity.thread text collate C
+column activity.task text collate C
+column activity.turn text collate C
+column activity.kind text
+column activity.phase text
+column activity.span uuid
+column activity.origin jsonb
+column activity.summary text
+column activity.body jsonb
+column activity.body_attachment text
 column command_receipts.command_id text not null
 column command_receipts.stream text not null
 column command_receipts.recorded_at bigint not null
@@ -78,6 +92,42 @@ column rm_turns.interrupt_requested boolean not null
 column rm_turns.usage text
 column rm_turns.outcome text
 column rm_turns.checkpoint text
+column spans.span uuid
+column spans.kind text
+column spans.bot text collate C
+column spans.session text collate C
+column spans.thread text collate C
+column spans.task text collate C
+column spans.turn text collate C
+column spans.origin jsonb
+column spans.summary text
+column spans.started timestamp with time zone
+column spans.ended timestamp with time zone
+column spans.duration interval
+column spans.open boolean
+column spans.start_id uuid
+column spans.end_id uuid
+column spans.start_body jsonb
+column spans.end_body jsonb
+column spans.start_attachment text
+column spans.end_attachment text
+column steps.id uuid not null
+column steps.at timestamp with time zone not null
+column steps.bot text collate C
+column steps.session text collate C
+column steps.thread text collate C
+column steps.task text collate C
+column steps.turn text collate C
+column steps.kind text not null
+column steps.phase text not null default 'point'::text
+column steps.span uuid
+column steps.origin jsonb not null
+column steps.summary text not null
+column steps.body jsonb
+column steps.body_attachment text
+
+view activity {security_invoker=true}
+view spans {security_invoker=true}
 
 constraint command_receipts command_receipts_check CHECK (((rejection IS NULL) = ((first_sequence IS NOT NULL) AND (end_sequence IS NOT NULL))))
 constraint command_receipts command_receipts_pkey PRIMARY KEY (command_id)
@@ -95,10 +145,26 @@ constraint rm_requests rm_requests_thread_id_request_id_key UNIQUE (thread_id, r
 constraint rm_threads rm_threads_pkey PRIMARY KEY (thread_id)
 constraint rm_turns rm_turns_pkey PRIMARY KEY (thread_id, ordinal)
 constraint rm_turns rm_turns_thread_id_turn_id_key UNIQUE (thread_id, turn_id)
+constraint steps steps_body CHECK (((body IS NULL) OR (body_attachment IS NULL)))
+constraint steps steps_id_is_v7 CHECK (((get_byte(uuid_send(id), 6) >> 4) = 7))
+constraint steps steps_phase CHECK ((phase = ANY (ARRAY['point'::text, 'start'::text, 'end'::text])))
+constraint steps steps_pkey PRIMARY KEY (id)
+constraint steps steps_span CHECK (((phase = 'point'::text) = (span IS NULL)))
 
+index CREATE INDEX events_recorded_at ON public.events USING btree (to_timestamp((((recorded_at)::numeric / 1000.0))::double precision))
+index CREATE INDEX events_thread ON public.events USING btree ((
+CASE
+    WHEN (stream ~~ 'thread:%'::text) THEN substr(stream, 8)
+    ELSE NULL::text
+END))
 index CREATE INDEX rm_threads_active ON public.rm_threads USING btree (thread_id) WHERE (active_turn IS NOT NULL)
 index CREATE INDEX rm_threads_activity ON public.rm_threads USING btree (last_activity_at, thread_id)
 index CREATE INDEX rm_threads_project ON public.rm_threads USING btree (project_id, last_activity_at, thread_id)
+index CREATE INDEX steps_at ON public.steps USING btree (at, id)
+index CREATE INDEX steps_bot ON public.steps USING btree (bot, at) WHERE (bot IS NOT NULL)
+index CREATE INDEX steps_kind ON public.steps USING btree (kind, at)
+index CREATE INDEX steps_span ON public.steps USING btree (span) WHERE (span IS NOT NULL)
+index CREATE INDEX steps_thread ON public.steps USING btree (thread, at) WHERE (thread IS NOT NULL)
 index CREATE UNIQUE INDEX command_receipts_pkey ON public.command_receipts USING btree (command_id)
 index CREATE UNIQUE INDEX events_pkey ON public.events USING btree (sequence)
 index CREATE UNIQUE INDEX events_stream_version_key ON public.events USING btree (stream, version)
@@ -114,11 +180,27 @@ index CREATE UNIQUE INDEX rm_requests_thread_id_request_id_key ON public.rm_requ
 index CREATE UNIQUE INDEX rm_threads_pkey ON public.rm_threads USING btree (thread_id)
 index CREATE UNIQUE INDEX rm_turns_pkey ON public.rm_turns USING btree (thread_id, ordinal)
 index CREATE UNIQUE INDEX rm_turns_thread_id_turn_id_key ON public.rm_turns USING btree (thread_id, turn_id)
+index CREATE UNIQUE INDEX steps_pkey ON public.steps USING btree (id)
 
 trigger CREATE TRIGGER command_receipts_no_truncate BEFORE TRUNCATE ON public.command_receipts FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('command receipts are permanent')
 trigger CREATE TRIGGER command_receipts_permanent BEFORE DELETE OR UPDATE ON public.command_receipts FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('command receipts are permanent')
 trigger CREATE TRIGGER events_append_only BEFORE DELETE OR UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('the event log is append-only')
 trigger CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON public.events FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('the event log is append-only')
+trigger CREATE TRIGGER steps_append_only BEFORE DELETE OR UPDATE ON public.steps FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('the activity log is append-only')
+trigger CREATE TRIGGER steps_no_truncate BEFORE TRUNCATE ON public.steps FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('the activity log is append-only')
+
+function CREATE OR REPLACE FUNCTION public.botd_event_sequence(id uuid)
+ RETURNS bigint
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+AS $function$ SELECT CASE WHEN id::text LIKE '00000000-0000-8000-8000-%'
+                      THEN ('x' || right(id::text, 12))::bit(48)::bigint END $function$
+
+function CREATE OR REPLACE FUNCTION public.botd_event_uuid(sequence bigint)
+ RETURNS uuid
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+AS $function$ SELECT ('00000000-0000-8000-8000-' || lpad(to_hex(sequence), 12, '0'))::uuid $function$
 
 function CREATE OR REPLACE FUNCTION public.botd_refuse_change()
  RETURNS trigger

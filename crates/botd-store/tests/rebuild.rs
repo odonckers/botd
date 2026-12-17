@@ -294,6 +294,7 @@ fn carry_out_effect(store: &mut Store, threads: &mut [ThreadStream], k: usize, a
     let batch = Batch {
         command: e.command,
         recorded_at: at,
+        steps: vec![],
         decision: Decision::Accept {
             events: vec![],
             effects: vec![],
@@ -325,6 +326,7 @@ fn run(store: &mut Store, script: &[Step]) {
                 let batch = Batch {
                     command: id,
                     recorded_at: at,
+                    steps: vec![],
                     decision: decision(project.decide(cmd), vec![]),
                 };
                 let c = store.commit(project, batch).expect("commit");
@@ -350,6 +352,7 @@ fn run(store: &mut Store, script: &[Step]) {
                 let batch = Batch {
                     command: id,
                     recorded_at: at,
+                    steps: vec![],
                     decision: decision(decided, effects),
                 };
                 let state =

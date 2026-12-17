@@ -705,6 +705,7 @@ impl Actor {
             let batch = Batch {
                 command,
                 recorded_at,
+                steps: vec![],
                 decision,
             };
             let result = self

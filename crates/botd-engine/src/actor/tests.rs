@@ -245,6 +245,7 @@ async fn a_thread_the_store_refuses_every_time_stops_and_the_rest_boot() {
                         Batch {
                             command,
                             recorded_at: now(),
+                            steps: vec![],
                             decision: Decision::Accept {
                                 events,
                                 effects: vec![],

@@ -42,6 +42,7 @@ pub(crate) async fn dispatch(
             let batch = Batch {
                 command: id,
                 recorded_at,
+                steps: vec![],
                 decision,
             };
             let committed = store.commit(state, batch).map_err(|e| match e {
