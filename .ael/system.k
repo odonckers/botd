@@ -428,7 +428,7 @@ ael.Component("tui") {
         ael.Use(ref.component("client")) { purpose = "Reads the mirror and sends commands." }
         ael.Use(ref.component("domain")) { purpose = "Read-model types." }
         ael.Use(ref.component("config")) { purpose = "Keymap and UI settings." }
-        ael.Use(ref.component("rex")) { purpose = "Optional program status and link opening when Rex is detected." }
+        ael.Use(ref.component("rex")) { purpose = "Optional program status, link opening, tab names, resume commands, new tabs and splits when Rex is detected." }
     ]
     satisfies = [
         ref.requirement("terminal_native_client")

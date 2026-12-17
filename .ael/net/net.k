@@ -21,7 +21,7 @@ ael.Interface("wire_protocol") {
 
 ael.Interface("agent_tools") {
     title = "Agent tool endpoint"
-    statement = "An MCP endpoint, served over HTTP on a loopback address, through which an agent running in a thread can start, message and watch worker threads, raise and withdraw decisions for the user, report task status and schedule wake-ups. Each thread gets its own bearer token, minted when its provider session opens and void when the session closes. A token acts only as its thread: in that thread's project, and for a bot's standing thread also in the projects of its open tasks."
+    statement = "An MCP endpoint, served over HTTP on a loopback address, through which an agent running in a thread can start, message and watch worker threads, raise and withdraw decisions for the user, report task status, create subtasks, file captures, attach artifacts, search and read tasks (`search_tasks`, `read_task`) and schedule wake-ups. Each thread gets its own bearer token, minted when its provider session opens and void when the session closes. A token acts only as its thread: in that thread's project, and for a bot's standing thread also in the projects of its open tasks."
     mechanism = "wire"
     compatibility = "Tool names and input schemas are only added to. A turn keeps working when the endpoint is unreachable."
 }
@@ -124,7 +124,14 @@ ael.Operation(ref.component("server"), "serve_requests") {
     title = "Serve requests"
     statement = "Maps each request to an engine command or query, enforces the connection's role, and returns the outcome under the request id."
     interface = ref.interface("wire_protocol")
-    calls = [ref.component("engine").operation("dispatch")]
+    calls = [
+        ref.component("engine").operation("dispatch")
+        ref.component("engine").operation("submit_task")
+        ref.component("engine").operation("capture")
+        ref.component("engine").operation("attach_artifact")
+        ref.component("engine").operation("archive_task")
+        ref.component("engine").operation("search_tasks")
+    ]
     reads = [ref.component("server").state("connections")]
     post = [
         "An observer's request that would change state is refused before it reaches the engine."
@@ -186,6 +193,10 @@ ael.Operation(ref.component("server"), "serve_agent_tools") {
         ref.component("engine").operation("raise_decision")
         ref.component("engine").operation("report_task")
         ref.component("engine").operation("deliver_to_thread")
+        ref.component("engine").operation("create_subtask")
+        ref.component("engine").operation("file_capture")
+        ref.component("engine").operation("attach_artifact")
+        ref.component("engine").operation("search_tasks")
     ]
     effects = ["io"]
     pre = ["The request carries a thread token that the engine minted and has not voided."]

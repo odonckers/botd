@@ -6,3 +6,4 @@ field_changed operation.engine::report_task errors
 field_changed operation.engine::report_task post
 field_changed operation.engine::start_worker post
 field_changed operation.tui::drive_terminal post
+field_changed operation.store::commit post

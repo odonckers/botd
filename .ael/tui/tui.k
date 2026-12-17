@@ -102,7 +102,7 @@ ael.Operation(ref.component("tui"), "open_tool") {
     statement = "Runs the command the user configured for a kind of tool (diff, Git, Markdown, files or editor) in the directory of the thread on screen, its worktree when it has one, with `{file}` and `{base}` filled in. Under Rex it opens in a split on the right of the current block. Elsewhere the TUI hands the terminal to the tool and takes it back when the tool exits."
     effects = ["io"]
     post = [
-        "An action whose tool is not configured, or that needs Git where the directory is not a repository, is not shown."
+        "An action whose tool is not configured, that needs Git where the directory is not a repository, or whose directory is on a server on another machine, is not shown."
         "The terminal is restored to the TUI's modes after a tool that took the screen exits, however it exits."
     ]
     preserves = [

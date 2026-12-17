@@ -64,7 +64,7 @@ ael.Invariant("handoff_is_durable_before_acknowledged") {
 
 ael.Invariant("decision_queue_is_complete") {
     title = "The decision queue is complete"
-    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command awaiting approval, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, and a task still open after its bot went idle with no worker running and no decision open, and a memory server that cannot be reached)."
+    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command awaiting approval, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, a task still open after its bot went idle with no worker running and no decision open, a capture still unfiled after its bot went idle, and a memory server that cannot be reached)."
     rationale = "A request that is visible only inside its thread is a thread silently stuck. The queue is only useful if an empty queue means nothing is waiting."
     category = "liveness"
     scope = [ref.component("engine"), ref.component("store")]
@@ -112,7 +112,7 @@ ael.Invariant("archive_keeps_everything") {
 
 ael.Invariant("every_capture_is_filed") {
     title = "Every capture is filed"
-    statement = "A capture stays in its bot's inbox until the bot files it as a note on a task, a subtask or a new task. A capture still unfiled after the bot went idle is an attention item in the decision queue."
+    statement = "A capture is in its bot's set of unfiled captures from the commit that stores it until the bot files it as a note on a task, a subtask or a new task, whether or not the inbox item that carried it was delivered. A capture still unfiled after the bot went idle is an attention item in the decision queue."
     rationale = "A thought the user handed off and that silently went nowhere is worse than one they never sent."
     category = "liveness"
     scope = [ref.component("engine")]
@@ -122,7 +122,7 @@ ael.Invariant("every_capture_is_filed") {
 
 ael.State(ref.component("engine"), "bot") {
     title = "Bot stream"
-    statement = "Each bot is its own event stream with its own single writer. It owns the bot's tasks: their creation, cancellation and reported outcome are decided here and nowhere else."
+    statement = "Each bot is its own event stream with its own single writer. It owns the bot's tasks and its unfiled captures: their creation, cancellation, filing and reported outcome are decided here and nowhere else."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -133,7 +133,7 @@ ael.State(ref.component("engine"), "bot") {
 
 ael.State(ref.component("engine"), "task") {
     title = "Task lifecycle"
-    statement = "One piece of work handed to a bot: a title, a brief (what to do and how to tell it is done), an optional project, where it came from, the bot that owns it, an optional parent task, a journal of status reports, its artifacts and its outcome. A project is any directory, and need not be a repository. Its phase is decided on the bot's stream. Its subtasks, worker threads, count of open decisions and whether it needs the user are a read model folded from the log across streams, never written by a command."
+    statement = "One piece of work handed to a bot: a title, a brief (what to do and how to tell it is done), an optional project, where it came from, the bot that owns it, an optional parent task, a journal of status reports, its artifacts and its outcome. A project is any directory, and need not be a repository. Its phase is decided on the bot's stream. A task handed off starts queued; a subtask, or a task a bot made when it filed a capture, starts working, since the bot has already taken it. Its subtasks, worker threads, count of open decisions and whether it needs the user are a read model folded from the log across streams, never written by a command."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -168,14 +168,14 @@ ael.State(ref.component("engine"), "task") {
         ael.Transition {
             from = "queued"
             to = "cancelled"
-            via = [ref.component("engine").operation("submit_task")]
-            condition = "The user cancelled it."
+            via = [ref.component("engine").operation("submit_task"), ref.component("engine").operation("report_task")]
+            condition = "The user cancelled it, or its parent was cancelled or failed."
         }
         ael.Transition {
             from = "working"
             to = "cancelled"
-            via = [ref.component("engine").operation("submit_task")]
-            condition = "The user cancelled it. Interrupting its workers and withdrawing its open decisions are pending effects."
+            via = [ref.component("engine").operation("submit_task"), ref.component("engine").operation("report_task")]
+            condition = "The user cancelled it, or its parent was cancelled or failed. Interrupting its workers and withdrawing its open decisions are pending effects."
         }
         ael.Transition {
             from = "done"
@@ -195,6 +195,24 @@ ael.State(ref.component("engine"), "task") {
             via = [ref.component("engine").operation("archive_task")]
             condition = "The archive delay passed, or the user archived it."
         }
+        ael.Transition {
+            from = "archived"
+            to = "done"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The user unarchived a task that had finished done."
+        }
+        ael.Transition {
+            from = "archived"
+            to = "failed"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The user unarchived a task that had failed."
+        }
+        ael.Transition {
+            from = "archived"
+            to = "cancelled"
+            via = [ref.component("engine").operation("archive_task")]
+            condition = "The user unarchived a task that had been cancelled."
+        }
     ]
     preserves = [
         ref.invariant("work_is_traceable_to_a_task")
@@ -206,7 +224,7 @@ ael.State(ref.component("engine"), "task") {
 
 ael.State(ref.component("engine"), "artifact") {
     title = "Task artifact"
-    statement = "A typed record on a task of something its work produced or used: a file (by path in the task's project, or stored by content hash in the attachments directory), a pull or merge request (forge, URL and number), a branch, a commit, or a link. Each has a title and who attached it. A pull request's state is refreshed only from a forge the user configured."
+    statement = "A typed record on a task of something its work produced or used: a file (its path in the task's project, and a copy stored by content hash in the attachments directory when it was attached or updated, so the record does not change when the project does), a pull or merge request (forge, URL and number), a branch, a commit, or a link. Each has a title and who attached it. A pull request's state is refreshed only from a forge the user configured."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -217,7 +235,7 @@ ael.State(ref.component("engine"), "artifact") {
 
 ael.State(ref.component("store"), "task_index") {
     title = "Task search index"
-    statement = "A full-text index over every task, active or archived: its title, brief, journal, outcome, artifact titles, the text of its Markdown file artifacts, and the messages of its threads. It is a read model, rebuilt from the log and the attachments when it is missing or its version changes."
+    statement = "A full-text index over every task, active or archived: its title, brief, journal, outcome, artifact titles, the text of the stored copies of its Markdown file artifacts, and the messages of its threads. It is updated in the same transaction as the events that change it, and rebuilt from the log and the attachments directory, never from project files, when it is missing or its version changes."
     form = "store"
     persistence = "disk"
     access = "owner_only"
@@ -331,6 +349,7 @@ ael.Operation(ref.component("engine"), "capture") {
     errors = {
         NoSuchBot = "The named bot is not configured. Nothing is stored and the reply lists the configured names."
         NoDefaultBot = "None was named and no default is configured. Nothing is stored."
+        ProjectNotFound = "The project name is unknown, or the path does not exist on the server. Nothing is stored and the reply lists known projects."
     }
     preserves = [ref.invariant("handoff_is_durable_before_acknowledged"), ref.invariant("commands_are_idempotent"), ref.invariant("every_capture_is_filed")]
     satisfies = [ref.requirement("capture_from_anywhere")]
@@ -341,7 +360,7 @@ ael.Operation(ref.component("engine"), "file_capture") {
     statement = "Records where a bot filed a capture, through the agent tool endpoint: as a note in an existing task's journal, as a new subtask of a task, or as a new task. Creating the task or subtask happens in the same commit."
     interface = ref.interface("agent_tools")
     calls = [ref.component("store").operation("commit")]
-    writes = [ref.component("engine").state("task"), ref.component("engine").state("bot"), ref.component("engine").state("inbox")]
+    writes = [ref.component("engine").state("task"), ref.component("engine").state("bot")]
     pre = ["The caller is the standing thread of the bot that owns the capture."]
     post = ["The capture names the task it went to, and leaves the bot's unfiled captures."]
     errors = {
