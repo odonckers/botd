@@ -41,6 +41,10 @@ bot
 
 `bot` starts `botd` in the background when none is running. To run it as a user service instead, run `botd service install`. With [Claude Code](https://code.claude.com) installed and signed in, no config file is needed.
 
+## Works well with
+
+botd does not redraw what your terminal already does well. `bot` opens your own diff viewer, Git client and Markdown reader beside the conversation. We suggest [ydiff](https://github.com/ymattw/ydiff) for diffs, [lazygit](https://github.com/jesseduffield/lazygit) for Git and [leaf](https://github.com/RivoLink/leaf) for Markdown. See [Tools that work well with botd](./docs/tools.md) for the full list.
+
 ## License
 
 MIT. See [LICENSE](./LICENSE).
