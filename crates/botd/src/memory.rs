@@ -300,11 +300,7 @@ impl Curator {
         };
         for file in &files {
             let path = within(dir, &file.path).map_err(fail)?;
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| fail(format!("{}: {e}", parent.display())))?;
-            }
-            std::fs::write(&path, &file.content)
+            write_private(&path, &file.content)
                 .map_err(|e| fail(format!("{}: {e}", path.display())))?;
         }
         eprintln!("exported {} memories to {}", files.len(), dir.display());
@@ -421,6 +417,28 @@ fn within(dir: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(dir.join(path))
 }
 
+/// Writes an exported file readable by its owner only, in folders that
+/// are too. A symlink where the file goes is refused, not followed.
+fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if let Some(parent) = path.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open(path)?;
+    // An existing file keeps its mode through open.
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(content.as_bytes())
+}
+
 /// Every Markdown file under `dir`, at its path relative to `dir`.
 fn folder(dir: &Path) -> Result<Vec<MemoryFile>, String> {
     let mut files = Vec::new();
@@ -521,4 +539,28 @@ fn read_token(bot: &BotName) -> std::io::Result<String> {
         stdin.lock().read_to_string(&mut text)?;
     }
     Ok(text.trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    #[test]
+    fn an_exported_file_is_the_owners_alone_and_a_symlink_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes/a.md");
+        write_private(&path, "one").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "kept").unwrap();
+        let link = dir.path().join("b.md");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        assert!(write_private(&link, "two").is_err());
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "kept");
+    }
 }
