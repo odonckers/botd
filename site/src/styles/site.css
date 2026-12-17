@@ -1,52 +1,87 @@
-/* Ghostty's docs set reference text in a monospace face. So does botd. */
+/* Hallmark · v2.0.0 · redesign: restyle · theme: brand (botd, black white and grays) · genre: modern-minimal · signature: the blinking block cursor after the name · copy: verbatim */
+/* critique: an old terminal, not a dashboard. Reverse video is the only accent, and every block has square corners like a cursor. */
+
+/*
+  Type. IBM Plex Mono sets the name, headings, navigation and code; IBM
+  Plex Sans sets the reading text. Both are served from botd.sh itself,
+  so a visit to the docs asks no font host for anything.
+*/
 :root {
-  --sl-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
-}
-.sl-markdown-content table code {
-  white-space: nowrap;
+  --botd-font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --botd-font-text: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --sl-font: var(--botd-font-text);
+  --sl-font-mono: var(--botd-font-mono);
+  --botd-radius: 0;
+  --botd-blink: 1.06s;
 }
 
 /*
   An old terminal: black, white and grays, no hue anywhere. Starlight's
-  accent and its aside colors all map onto the same gray ramp.
+  accent and its aside colors all map onto the same gray ramp. Every
+  text step clears 4.5:1 on its own background. One ramp, named by
+  lightness, and two mappings onto Starlight: dark, and light.
 */
 :root,
 ::backdrop {
-  --sl-color-white: #ffffff;
-  --sl-color-gray-1: #ececec;
-  --sl-color-gray-2: #c4c4c4;
-  --sl-color-gray-3: #8f8f8f;
-  --sl-color-gray-4: #5c5c5c;
-  --sl-color-gray-5: #383838;
-  --sl-color-gray-6: #1c1c1c;
-  --sl-color-black: #0a0a0a;
+  --botd-gray-100: #ffffff;
+  --botd-gray-96: #f5f5f5;
+  --botd-gray-93: #ececec;
+  --botd-gray-90: #e5e5e5;
+  --botd-gray-77: #c4c4c4;
+  --botd-gray-64: #a3a3a3;
+  --botd-gray-56: #8f8f8f;
+  --botd-gray-36: #5c5c5c;
+  --botd-gray-22: #383838;
+  --botd-gray-15: #262626;
+  --botd-gray-11: #1c1c1c;
+  --botd-gray-4: #0a0a0a;
+  --botd-scrim-dark: rgb(0 0 0 / 0.7);
+  --botd-scrim-light: rgb(0 0 0 / 0.4);
+}
 
-  --sl-color-accent-low: #262626;
-  --sl-color-accent: #a3a3a3;
-  --sl-color-accent-high: #f5f5f5;
-  --sl-color-text-invert: #0a0a0a;
+:root,
+::backdrop {
+  --sl-color-white: var(--botd-gray-100);
+  --sl-color-gray-1: var(--botd-gray-93);
+  --sl-color-gray-2: var(--botd-gray-77);
+  --sl-color-gray-3: var(--botd-gray-56);
+  --sl-color-gray-4: var(--botd-gray-36);
+  --sl-color-gray-5: var(--botd-gray-22);
+  --sl-color-gray-6: var(--botd-gray-11);
+  --sl-color-black: var(--botd-gray-4);
 
-  --sl-color-backdrop-overlay: rgb(0 0 0 / 0.7);
+  --sl-color-accent-low: var(--botd-gray-15);
+  --sl-color-accent: var(--botd-gray-64);
+  --sl-color-accent-high: var(--botd-gray-96);
+  --sl-color-text-invert: var(--botd-gray-4);
+
+  --sl-color-bg-nav: var(--sl-color-black);
+  --sl-color-bg-sidebar: var(--sl-color-black);
+  --sl-color-hairline-shade: var(--sl-color-gray-5);
+  --sl-color-backdrop-overlay: var(--botd-scrim-dark);
 }
 
 :root[data-theme='light'],
 [data-theme='light'] ::backdrop {
-  --sl-color-white: #0a0a0a;
-  --sl-color-gray-1: #1c1c1c;
-  --sl-color-gray-2: #383838;
-  --sl-color-gray-3: #5c5c5c;
-  --sl-color-gray-4: #8f8f8f;
-  --sl-color-gray-5: #c4c4c4;
-  --sl-color-gray-6: #ececec;
-  --sl-color-gray-7: #f5f5f5;
-  --sl-color-black: #ffffff;
+  --sl-color-white: var(--botd-gray-4);
+  --sl-color-gray-1: var(--botd-gray-11);
+  --sl-color-gray-2: var(--botd-gray-22);
+  --sl-color-gray-3: var(--botd-gray-36);
+  --sl-color-gray-4: var(--botd-gray-56);
+  --sl-color-gray-5: var(--botd-gray-77);
+  --sl-color-gray-6: var(--botd-gray-93);
+  --sl-color-gray-7: var(--botd-gray-96);
+  --sl-color-black: var(--botd-gray-100);
 
-  --sl-color-accent-low: #e5e5e5;
-  --sl-color-accent: #0a0a0a;
-  --sl-color-accent-high: #262626;
-  --sl-color-text-invert: #ffffff;
+  --sl-color-accent-low: var(--botd-gray-90);
+  --sl-color-accent: var(--botd-gray-4);
+  --sl-color-accent-high: var(--botd-gray-15);
+  --sl-color-text-invert: var(--botd-gray-100);
 
-  --sl-color-backdrop-overlay: rgb(0 0 0 / 0.4);
+  --sl-color-bg-nav: var(--sl-color-black);
+  --sl-color-bg-sidebar: var(--sl-color-black);
+  --sl-color-hairline-shade: var(--sl-color-gray-5);
+  --sl-color-backdrop-overlay: var(--botd-scrim-light);
 }
 
 /* Asides (note, tip, caution, danger) tell themselves apart by icon and title, not hue. */
@@ -69,21 +104,122 @@
   --sl-color-red-high: var(--sl-color-white);
 }
 
-/* Links read as text that is underlined, as in a man page. */
-.sl-markdown-content a:not(:where(.not-content *)) {
-  color: var(--sl-color-white);
-  text-decoration-color: var(--sl-color-gray-3);
-}
-.sl-markdown-content a:not(:where(.not-content *)):hover {
-  text-decoration-color: currentColor;
+html,
+body {
+  overflow-x: clip;
 }
 
+/* Headings, the sidebar, the table of contents and buttons speak in mono, like a terminal. */
+.sl-markdown-content :is(h1, h2, h3, h4, h5, h6),
+h1#_top,
+.hero h1,
+nav.sidebar,
+starlight-toc,
+mobile-starlight-toc,
+.sl-link-button,
+.pagination-links {
+  font-family: var(--botd-font-mono);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+nav.sidebar a,
+starlight-toc a,
+mobile-starlight-toc a {
+  font-weight: 400;
+}
+nav.sidebar :is([aria-current='page'], .large) {
+  font-weight: 600;
+}
+.sl-markdown-content table code {
+  white-space: nowrap;
+}
+
+/*
+  Reverse video is the one accent: the current page in the sidebar, the
+  primary button and selected text all invert, as a terminal shows a
+  selection. Blocks are square, like a cursor.
+*/
+nav.sidebar [aria-current='page'],
+nav.sidebar [aria-current='page']:hover,
+nav.sidebar [aria-current='page']:focus {
+  background: var(--sl-color-white);
+  color: var(--sl-color-black);
+  border-radius: var(--botd-radius);
+}
+.sl-link-button,
+site-search button,
+.sl-menu-button,
+mobile-starlight-toc .toggle,
+site-search kbd,
+.pagefind-ui__search-input,
+.expressive-code .frame,
+.sl-markdown-content :not(pre) > code,
+.sl-markdown-content blockquote,
+.starlight-aside {
+  border-radius: var(--botd-radius);
+}
+.sl-link-button.primary {
+  background: var(--sl-color-white);
+  border-color: var(--sl-color-white);
+  color: var(--sl-color-black);
+}
+.sl-link-button {
+  transition: opacity 120ms ease-out;
+}
+.sl-link-button:hover {
+  opacity: 0.85;
+}
+.sl-link-button:active {
+  opacity: 0.7;
+}
 ::selection {
   background: var(--sl-color-white);
   color: var(--sl-color-black);
 }
 
-/* The logo is drawn light on dark. Flip it on a light page. */
-:root[data-theme='light'] .site-title img {
-  filter: invert(1);
+/* Focus is a plain outline that appears at once. */
+:where(a, button, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--sl-color-white);
+  outline-offset: 2px;
+  border-radius: var(--botd-radius);
+}
+
+/* Links read as text that is underlined, as in a man page. */
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--sl-color-white);
+  text-decoration-color: var(--sl-color-gray-3);
+  text-underline-offset: 0.2em;
+}
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  text-decoration-color: currentColor;
+}
+
+/* The home page: the name ends in a block cursor that blinks, as at a prompt. */
+.hero h1::after {
+  content: '';
+  display: inline-block;
+  inline-size: 0.6em;
+  block-size: 0.95em;
+  margin-inline-start: 0.08em;
+  vertical-align: -0.12em;
+  background: currentColor;
+  animation: botd-blink var(--botd-blink) steps(1, end) infinite;
+}
+@keyframes botd-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero h1::after {
+    animation: none;
+  }
+}
+.hero h1 {
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+.hero img {
+  inline-size: min(14rem, 50vw);
 }
