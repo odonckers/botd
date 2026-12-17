@@ -16,3 +16,5 @@ secrets_are_owner_only_files
 terminal_is_restored
 botd_git_runs_no_repository_code
 unknown_config_is_an_error
+scripts_run_only_when_trusted
+webhooks_are_authenticated

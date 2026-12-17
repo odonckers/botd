@@ -50,7 +50,7 @@ ael.Invariant("events_and_read_models_commit_together") {
 
 ael.State(ref.component("store"), "event_log") {
     title = "Event log"
-    statement = "Append-only table of domain events, each with a global sequence, a stream (project, thread or bot) id, a per-stream version, a type, a schema version and a JSON payload."
+    statement = "Append-only table of domain events, each with a global sequence, a stream (project, thread, bot or routine) id, a per-stream version, a type, a schema version and a JSON payload."
     form = "log"
     persistence = "disk"
     access = "owner_only"
@@ -204,7 +204,7 @@ ael.Tradeoff("full_log_versus_disk_use") {
 
 ael.Invariant("single_writer_per_stream") {
     title = "One writer per stream"
-    statement = "At most one task decides and commits events for a given stream (a project, a thread or a bot) at a time, and it decides against that stream's latest committed state."
+    statement = "At most one task decides and commits events for a given stream (a project, a thread, a bot or a routine) at a time, and it decides against that stream's latest committed state."
     rationale = "Client commands, provider events and scheduled work all change a thread. Serializing them per stream removes lost updates without a global lock. State that several streams feed, such as a task's open decisions, is a read model folded from the log in sequence order and is never decided by two writers."
     category = "consistency"
     scope = [ref.component("engine")]
@@ -396,8 +396,8 @@ ael.Operation(ref.component("engine"), "recover") {
 
 ael.Operation(ref.component("engine"), "run_schedule") {
     title = "Run scheduled tasks"
-    statement = "Fires each due scheduled task once per fire time by dispatching a start-turn command whose id is derived from the task and the fire time."
-    calls = [ref.component("engine").operation("dispatch")]
+    statement = "Fires each due scheduled task once per fire time by dispatching a start-turn command whose id is derived from the task and the fire time, and each routine with a schedule trigger through `fire_routine`."
+    calls = [ref.component("engine").operation("dispatch"), ref.component("engine").operation("fire_routine")]
     post = [
         "A fire time that was missed while the server was down runs at most once after restart."
         "A task with a run still in flight does not start a second one."

@@ -55,7 +55,7 @@ ael.Requirement("workspace_safety_net") {
 
 ael.Requirement("orchestration_beyond_chat") {
     title = "Orchestration beyond one chat"
-    statement = "Bots, their tasks and worker threads, profiles (named presets for worker threads) and scheduled tasks are server features that any client can start, watch and stop. Workflows, fan-out of one prompt to several profiles, shared terminal sessions and pull-request features are intended and not yet specified."
+    statement = "Bots, their tasks and worker threads, profiles (named presets for worker threads), scheduled tasks, routines and scripts are server features that any client can start, watch and stop. Workflows, fan-out of one prompt to several profiles, shared terminal sessions and pull-request features are intended and not yet specified."
     rationale = "Orchestration that lives in a client dies with that client."
 }
 
@@ -149,7 +149,7 @@ ael.Constraint("provider_cli_protocols") {
 
 ael.Invariant("no_unsolicited_egress") {
     title = "No unsolicited network egress"
-    statement = "botd opens no outbound network connection of its own. Network traffic comes only from provider and git child processes, listeners the user configured, bridges the user configured, and the configured memory server (botmemd's local socket by default)."
+    statement = "botd opens no outbound network connection of its own. Network traffic comes only from provider and git child processes, listeners the user configured (the webhook listener among them), bridges the user configured, and the configured memory server (botmemd's local socket by default)."
     rationale = "No telemetry, no update pings and no hosted relay. The user can verify this by reading the config."
     category = "security"
     scope = [ref.component("workspace")]
