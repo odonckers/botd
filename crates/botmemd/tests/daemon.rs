@@ -834,3 +834,27 @@ fn import_refuses_a_file_whose_name_another_file_holds() {
         held
     );
 }
+
+#[test]
+fn a_duplicate_shows_on_the_call_after_its_conflict_is_resolved() {
+    let botmemd = Botmemd::start();
+    let dir = botmemd.mind("scout");
+    fs::create_dir_all(&dir).unwrap();
+    let file = |id: &str, text: &str| format!("+++\nid = \"{id}\"\nkind = \"fact\"\n+++\n{text}\n");
+    let shared = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
+    fs::write(dir.join("c.md"), file(shared, "First.")).unwrap();
+    assert_eq!(memories(&botmemd, "/v1/memories").len(), 1);
+    fs::write(dir.join("a.md"), file(shared, "Second.")).unwrap();
+    assert_eq!(
+        memories(&botmemd, "/v1/memories").len(),
+        1,
+        "a.md is hidden"
+    );
+
+    fs::write(
+        dir.join("c.md"),
+        file("01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e90", "First, moved."),
+    )
+    .unwrap();
+    assert_eq!(memories(&botmemd, "/v1/memories").len(), 2);
+}

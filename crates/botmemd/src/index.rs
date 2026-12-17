@@ -177,8 +177,12 @@ impl Index {
             })
             .collect();
         changed.sort_by(|a, b| a.0.cmp(b.0));
-        for (name, stamp, is_new) in changed {
+        // Every old row goes first, so an id a changed file let go of is
+        // free for the duplicate that waits on it, in this same call.
+        for (name, ..) in &changed {
             remove_memory(&tx, mind, name)?;
+        }
+        for (name, stamp, is_new) in changed {
             let state = index_file(&tx, &dir, mind, name, stamp, is_new)?;
             tx.execute(
                 "INSERT OR REPLACE INTO file (mind, name, mtime, size, ino, state)
