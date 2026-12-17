@@ -177,6 +177,7 @@ ael.Operation(ref.component("server"), "manage_devices") {
         "A pairing code works once and expires after five minutes."
         "Pairing succeeds only when the client's proof matches the server's own certificate, so the user does not have to compare fingerprints by hand."
         "Revoking a device closes its live connections at once."
+        "Creating a code says that a paired device runs turns on the owner's provider accounts and is for the owner's own use."
     ]
     errors = {
         InvalidCode = "The code is unknown, used or expired. Attempts are rate limited."

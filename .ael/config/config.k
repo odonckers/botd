@@ -56,6 +56,14 @@ ael.Invariant("project_commands_need_approval") {
     scope = [ref.component("config"), ref.component("engine")]
 }
 
+ael.Invariant("untrusted_projects_load_no_agent_config") {
+    title = "Untrusted projects load no agent configuration"
+    statement = "A provider session loads a project's own agent configuration (Claude Code's project settings, their hooks and `.mcp.json` servers) only after the user trusted that project on that server. Trust is an event in the log, given by answering a decision or with `bot project trust`, and taken back the same way. Opening the first session in an untrusted project that has such configuration raises a decision in the queue; the session does not wait for it and runs without that configuration."
+    rationale = "A provider CLI run headless shows no trust prompt and runs a repository's hooks and MCP servers at once. A cloned repository must not run code as the user before the user has looked at it."
+    category = "security"
+    scope = [ref.component("config"), ref.component("engine"), ref.component("provider_claude")]
+}
+
 ael.Invariant("config_holds_no_secrets") {
     title = "Config holds no secrets"
     statement = "The schema marks every key that names a credential. Such a key holds a file path or an environment variable name, the secret is read only by the process that needs it, and its value never appears in `bot config` output, in logs or on the wire. A free-form environment table such as `providers.<instance>.env` can hold whatever the user writes there, so the schema marks its values secret as well: botd shows the variable names and redacts every value in `bot config` output, in logs and on the wire."
