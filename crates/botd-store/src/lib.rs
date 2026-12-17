@@ -16,18 +16,21 @@
 
 mod attachments;
 mod batch;
+mod cluster;
 mod codec;
 mod error;
 mod read;
 mod schema;
 mod store;
 mod stream;
+mod target;
 
 pub use attachments::Attachments;
 pub use batch::{
     Batch, Committed, Decision, EffectKind, EffectPosition, NewEffect, Outcome, PendingEffect,
     Receipt,
 };
+pub use cluster::{Cluster, ClusterError, ClusterSpec};
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use read::{
     ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView, TurnView,
@@ -35,3 +38,4 @@ pub use read::{
 pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION};
 pub use store::{Durability, ReadHandle, RebuildReport, SqliteSettings, Store};
 pub use stream::Stream;
+pub use target::{Target, TargetError};
