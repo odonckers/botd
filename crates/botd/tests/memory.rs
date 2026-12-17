@@ -9,18 +9,30 @@ use std::process::{Command, Output, Stdio};
 
 use botd_config::{Location, Sources, XdgPaths};
 use botd_engine::fake_memory::{ALL_CALLS, FakeMemoryServer};
+use botd_engine::testing::TestDatabase;
 use botd_server::Server;
 use tokio::sync::oneshot;
 
 struct Home {
     dir: tempfile::TempDir,
+    /// The database every server of this home runs on.
+    db: TestDatabase,
 }
 
 impl Home {
     fn new() -> Self {
-        Self {
+        let home = Self {
             dir: tempfile::tempdir().unwrap(),
-        }
+            db: TestDatabase::new(),
+        };
+        let dir = home.path().join("config/botd");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.toml"),
+            format!("[store]\ndatabase = \"{}\"\n", home.db.url()),
+        )
+        .unwrap();
+        home
     }
 
     fn path(&self) -> &Path {

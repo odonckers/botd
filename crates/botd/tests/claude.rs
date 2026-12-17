@@ -15,6 +15,7 @@ use std::time::Duration;
 use botd_client::domain::{ItemContent, ProviderContent, ThreadId, TurnPhase};
 use botd_client::{Client, ConnectOptions, ThreadMirror, View};
 use botd_config::{Location, XdgPaths};
+use botd_engine::testing::TestDatabase;
 use serde_json::Value;
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -86,13 +87,17 @@ fn play(script: &str) -> ! {
 /// holding the stand-in `claude`.
 struct Home {
     dir: tempfile::TempDir,
+    /// The database every server of this home runs on.
+    db: TestDatabase,
 }
 
 impl Home {
     fn new() -> Self {
         let home = Self {
             dir: tempfile::tempdir().unwrap(),
+            db: TestDatabase::new(),
         };
+        home.config("");
         let bin = home.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
         let script = home.path().join("turn.script");
@@ -166,10 +171,12 @@ pwd > '{cwd}'
             .expect("run bot")
     }
 
+    /// Writes the config file: `text`, and the test database.
     fn config(&self, text: &str) {
         let dir = self.path().join("config/botd");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("config.toml"), text).unwrap();
+        let store = format!("\n[store]\ndatabase = \"{}\"\n", self.db.url());
+        std::fs::write(dir.join("config.toml"), format!("{text}{store}")).unwrap();
     }
 
     /// Starts `botd`, run from inside a parent Claude Code session
