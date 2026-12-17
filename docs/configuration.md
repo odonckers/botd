@@ -31,7 +31,7 @@ botd uses the XDG base directories on Linux and macOS alike. When a variable is 
 | `$XDG_DATA_HOME/botd/client/credentials.toml`     | Device tokens and pinned certificates for the hosts this client paired with.          | You must pair with those hosts again.       |
 | `$XDG_STATE_HOME/botd/log/` (`~/.local/state`)    | Logs.                                                                                 | Yes.                                        |
 | `$XDG_STATE_HOME/botd/processes.toml`             | The provider processes the server started, so a later start can stop any left behind. | Not while the server runs.                  |
-| `$XDG_STATE_HOME/botd/tui.toml`                   | The last open thread and panel sizes.                                                 | Yes. The TUI opens at the home view.        |
+| `$XDG_STATE_HOME/botd/tui.toml`                   | Panel sizes.                                                                          | Yes. Panels go back to their default sizes. |
 | `$XDG_CACHE_HOME/botd/` (`~/.cache`)              | Provider probe results and model catalogs.                                            | Yes. They are rebuilt.                      |
 | `$XDG_RUNTIME_DIR/botd/server.sock`               | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.       | Not while the server runs.                  |
 | `$XDG_RUNTIME_DIR/botd/server.json`               | The running server's process id, socket path and TCP address.                         | Not while the server runs.                  |

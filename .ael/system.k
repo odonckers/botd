@@ -65,6 +65,18 @@ ael.Requirement("xdg_config_and_storage") {
     rationale = "The user wants a standard, inspectable layout and a config file that is the whole truth."
 }
 
+ael.Requirement("lives_beside_terminal_tools") {
+    title = "Lives beside the terminal's own tools"
+    statement = "The client leaves tabs and splits to the terminal and opens the user's own tools for diffs, Git, Markdown and files instead of drawing its own. Each `bot` instance shows the bot, session or thread its command named, whatever directory it started in and whatever other instances show."
+    rationale = "The user works in the terminal ecosystem and wants a tab per bot with tools such as ydiff, lazygit and leaf beside it. A client that switches what it shows because of another tab, or that rebuilds tools the user already chose, gets in the way."
+}
+
+ael.Requirement("any_work_not_only_code") {
+    title = "Any work, not only code"
+    statement = "A project is any directory. Bots, tasks, artifacts, memory and the archive assume nothing about code, and features that need Git (checkpoints, worktrees, diffs, revert) are offered only where the directory is a Git repository."
+    rationale = "Coding is the first use, but the user hands bots any kind of project."
+}
+
 ael.Requirement("terminal_native_client") {
     title = "Terminal-native client"
     statement = "The client is a full-screen terminal application that shows one bot or session at a time: its conversation in the main pane, its tasks in a pane on the right, and a picker that floats over the middle to switch between bots and sessions. It has a context options bar, vim motions, a key help screen, and every action reachable by key and by pointer."
@@ -73,7 +85,7 @@ ael.Requirement("terminal_native_client") {
 
 ael.Requirement("any_terminal_rex_first") {
     title = "Any terminal, Rex first"
-    statement = "The client works in any terminal that supports standard sequences, and adds Rex features (program status, opening links on the viewing device) when it detects Rex."
+    statement = "The client works in any terminal that supports standard sequences, and adds Rex features (program status, opening links on the viewing device, tab names, resume commands, new tabs and splits) when it detects Rex."
     rationale = "Rex is the user's terminal, including its phone app, but botd must not require it."
 }
 
