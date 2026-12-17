@@ -260,7 +260,7 @@
     "interface.event_log_format": {
       "verifier_files": {
         "crates/botd-domain/tests/stored_format.rs": {
-          "content_hash": "c72176b7a5471f82a0b5a2cbd25d5af49888a400ab330def40f71544db4bbcfa"
+          "content_hash": "55f61dafb84c27fe41751d52ac11e0803e66d89e02ac4d44162e731e33c9bbe8"
         }
       },
       "verifier_symbols": {
@@ -315,7 +315,7 @@
     "state.engine::thread_run": {
       "verifier_files": {
         "crates/botd-domain/tests/properties.rs": {
-          "content_hash": "38ebbf56155d6b74996df6ac8058b5f36221ca1201763f57f831f11fed8a836e"
+          "content_hash": "911d3ddf6aefc1267a7277f60437c9cb50459b71aebc75960bac51c454955fb8"
         }
       }
     },
