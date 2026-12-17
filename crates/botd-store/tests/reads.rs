@@ -25,6 +25,8 @@ fn thread(store: &mut Store, n: u8, project: ProjectId, at: i64, start: bool) {
         provider: ProviderInstanceId("claude".to_owned()),
         model: model("opus"),
         permission_mode: PermissionMode::Auto,
+        tools: botd_domain::Tools::all(),
+        origin: botd_domain::ThreadOrigin::Session,
     });
     let (state, _) = commit(store, ThreadStream::new(t), batch(id(1), at, create));
     if start {

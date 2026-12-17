@@ -23,12 +23,16 @@ impl ThreadStream {
                     provider,
                     model,
                     permission_mode,
+                    tools,
+                    origin,
                 } => Ok(vec![ThreadEvent::ThreadCreated {
                     project: *project,
                     title: title.clone(),
                     provider: provider.clone(),
                     model: model.clone(),
                     permission_mode: *permission_mode,
+                    tools: tools.clone(),
+                    origin: *origin,
                 }]),
                 _ => Err(Rejection::NotCreated),
             };
@@ -40,12 +44,16 @@ impl ThreadStream {
                 provider,
                 model,
                 permission_mode,
+                tools,
+                origin,
             } => {
                 let same = thread.project == *project
                     && &thread.title == title
                     && &thread.provider == provider
                     && &thread.model == model
-                    && thread.permission_mode == *permission_mode;
+                    && thread.permission_mode == *permission_mode
+                    && &thread.tools == tools
+                    && thread.origin == *origin;
                 if same {
                     Ok(vec![])
                 } else {

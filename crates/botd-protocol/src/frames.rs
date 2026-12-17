@@ -246,6 +246,9 @@ pub struct ServerInfo {
     pub name: String,
     pub providers: Vec<ProviderInfo>,
     pub defaults: ThreadDefaults,
+    /// The root of the `asks` project on the server's machine. A thread in
+    /// a project with this root runs in a folder of its own under it.
+    pub asks: String,
 }
 
 /// One provider instance the server can run threads on.

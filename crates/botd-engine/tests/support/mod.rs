@@ -125,6 +125,10 @@ impl Env {
         self.root.join("fake.log")
     }
 
+    pub fn asks(&self) -> PathBuf {
+        self.workdir().join("asks")
+    }
+
     pub fn workdir(&self) -> PathBuf {
         self.root.join("work")
     }
@@ -176,6 +180,7 @@ impl Env {
             drivers: vec![Arc::new(driver)],
             checkpoints: setup.checkpoints,
             workdir: self.workdir(),
+            asks: self.asks(),
             interrupt_timeout: setup.interrupt_timeout,
             call_timeout: setup.call_timeout,
             session_idle_timeout: setup.session_idle_timeout,
@@ -275,6 +280,8 @@ async fn create(engine: &Engine, thread: ThreadId, id: CommandId, provider: &str
                     options: std::collections::BTreeMap::default(),
                 },
                 permission_mode: PermissionMode::ApprovalRequired,
+                tools: botd_domain::Tools::all(),
+                origin: botd_domain::ThreadOrigin::Session,
             },
         )
         .await

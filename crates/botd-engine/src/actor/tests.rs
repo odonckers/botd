@@ -29,6 +29,8 @@ fn create() -> ThreadCommand {
             options: BTreeMap::default(),
         },
         permission_mode: PermissionMode::ApprovalRequired,
+        tools: botd_domain::Tools::all(),
+        origin: botd_domain::ThreadOrigin::Session,
     }
 }
 
@@ -144,6 +146,7 @@ impl Harness {
             drivers,
             checkpoints: Arc::new(NoCheckpoints),
             workdir: dir.path().to_owned(),
+            asks: dir.path().join("asks"),
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),

@@ -818,6 +818,10 @@
             "model": {
               "$ref": "#/$defs/ModelSelection"
             },
+            "origin": {
+              "$ref": "#/$defs/ThreadOrigin",
+              "default": "session"
+            },
             "permission_mode": {
               "$ref": "#/$defs/PermissionMode"
             },
@@ -829,6 +833,16 @@
             },
             "title": {
               "type": "string"
+            },
+            "tools": {
+              "description": "The kinds of tool the agent may use. Fixed for the thread's life.",
+              "$ref": "#/$defs/Tools",
+              "default": [
+                "web",
+                "read",
+                "edit",
+                "shell"
+              ]
             },
             "type": {
               "type": "string",
@@ -994,6 +1008,54 @@
       "description": "A thread: one durable conversation with one provider instance.",
       "type": "string",
       "format": "uuid"
+    },
+    "ThreadOrigin": {
+      "description": "What started a thread, so it can be found again by how it began.",
+      "oneOf": [
+        {
+          "description": "A session started from the TUI or with `bot new`.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "A quick question asked with `bot ask`.",
+          "type": "string",
+          "const": "ask"
+        }
+      ]
+    },
+    "ToolKind": {
+      "description": "A kind of tool an agent may use, in botd's own terms. Each provider\nadapter maps a set of kinds to its CLI's own controls.",
+      "oneOf": [
+        {
+          "description": "Searching the web and fetching pages.",
+          "type": "string",
+          "const": "web"
+        },
+        {
+          "description": "Reading files.",
+          "type": "string",
+          "const": "read"
+        },
+        {
+          "description": "Changing files.",
+          "type": "string",
+          "const": "edit"
+        },
+        {
+          "description": "Running commands.",
+          "type": "string",
+          "const": "shell"
+        }
+      ]
+    },
+    "Tools": {
+      "description": "The kinds of tool a thread's agent may use. A thread that names none\nmay use every kind, as every thread could before kinds existed.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ToolKind"
+      },
+      "uniqueItems": true
     },
     "TurnId": {
       "description": "One turn of a thread, started by one user message.",

@@ -193,6 +193,8 @@ impl Ui {
             provider: provider(),
             model: model_selection(),
             permission_mode: PermissionMode::ApprovalRequired,
+            tools: botd_client::domain::Tools::all(),
+            origin: botd_client::domain::ThreadOrigin::Session,
             status: ThreadStatus::Running,
             archived: false,
             turns: 1,
@@ -235,6 +237,8 @@ fn created() -> ThreadEvent {
         provider: provider(),
         model: model_selection(),
         permission_mode: PermissionMode::ApprovalRequired,
+        tools: botd_client::domain::Tools::all(),
+        origin: botd_client::domain::ThreadOrigin::Session,
     }
 }
 

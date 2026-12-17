@@ -103,6 +103,8 @@ fn summarize(thread: &Thread) -> ThreadSummary {
         provider: thread.provider().clone(),
         model: thread.model().clone(),
         permission_mode: thread.permission_mode(),
+        tools: thread.tools().clone(),
+        origin: thread.origin(),
         status,
         archived: thread.is_archived(),
         turns: count(|p| p != TurnPhase::Cancelled),

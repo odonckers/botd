@@ -3,8 +3,8 @@
 use botd_domain::{
     CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection, PermissionMode,
     ProjectId, ProviderInstanceId, RecordedEvent, RequestDetails, RequestId, RequestResolution,
-    Sequence, StreamId, StreamVersion, ThreadId, Timestamp, TurnCheckpoint, TurnId, TurnOutcome,
-    TurnPhase, TurnSettings, Usage,
+    Sequence, StreamId, StreamVersion, ThreadId, ThreadOrigin, Timestamp, Tools, TurnCheckpoint,
+    TurnId, TurnOutcome, TurnPhase, TurnSettings, Usage,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -46,6 +46,8 @@ pub struct ThreadView {
     pub provider: ProviderInstanceId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
+    pub tools: Tools,
+    pub origin: ThreadOrigin,
     pub archived: bool,
     pub created_at: Timestamp,
     pub last_activity_at: Timestamp,
@@ -392,7 +394,7 @@ impl Reader<'_> {
 
 const THREAD_COLUMNS: &str = "thread_id, project_id, title, provider, model, permission_mode,
     archived, created_at, last_activity_at, turn_count, queued_turns, item_count, active_turn,
-    active_phase";
+    active_phase, tools, origin";
 
 /// The SQL values of an activity cursor. `None` sorts after every thread:
 /// ids are lowercase hex, which sorts before `~`.
@@ -414,6 +416,8 @@ fn thread_view(row: &Row<'_>) -> Result<ThreadView, StoreError> {
         provider: ProviderInstanceId(row.get(3)?),
         model: from_json(row, 4)?,
         permission_mode: untag(row, 5)?,
+        tools: from_json(row, 14)?,
+        origin: untag(row, 15)?,
         archived: row.get(6)?,
         created_at: Timestamp(row.get(7)?),
         last_activity_at: Timestamp(row.get(8)?),

@@ -33,6 +33,8 @@ impl ThreadStream {
             provider,
             model,
             permission_mode,
+            tools,
+            origin,
         } = event
         {
             if self.thread.is_some() {
@@ -45,6 +47,8 @@ impl ThreadStream {
                 provider: provider.clone(),
                 model: model.clone(),
                 permission_mode: *permission_mode,
+                tools: tools.clone(),
+                origin: *origin,
                 native: None,
                 archived: false,
                 created_at: at,

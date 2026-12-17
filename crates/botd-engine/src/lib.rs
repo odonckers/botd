@@ -77,6 +77,9 @@ pub struct EngineConfig {
     pub checkpoints: Arc<dyn Checkpointer>,
     /// The folder provider sessions run in.
     pub workdir: PathBuf,
+    /// The root of the `asks` project. A thread in the project with this
+    /// root runs in a folder of its own under it, named for the thread.
+    pub asks: PathBuf,
     /// How long an interrupt may take before the session is closed.
     pub interrupt_timeout: Duration,
     /// The deadline of every other provider call: opening a session,
@@ -221,6 +224,7 @@ pub(crate) struct Shared {
     drivers: BTreeMap<ProviderInstanceId, Arc<dyn ProviderDriver>>,
     checkpoints: Arc<dyn Checkpointer>,
     workdir: PathBuf,
+    asks: PathBuf,
     timeouts: Timeouts,
     log_id: LogId,
     committed: broadcast::Sender<Arc<[RecordedEvent]>>,
@@ -362,6 +366,7 @@ impl Engine {
                     .collect(),
                 checkpoints: config.checkpoints,
                 workdir: config.workdir,
+                asks: config.asks,
                 timeouts: Timeouts {
                     interrupt: config.interrupt_timeout,
                     call: config.call_timeout,

@@ -3,7 +3,7 @@
 
 use std::ffi::{OsStr, OsString};
 
-use botd_provider::domain::{ModelSelection, PermissionMode};
+use botd_provider::domain::{ModelSelection, PermissionMode, ToolKind, Tools};
 
 use crate::Environment;
 
@@ -167,6 +167,32 @@ pub enum Conversation {
     Resume { session_id: String },
 }
 
+/// The CLI's built-in tools for one kind. A name the CLI lacks is ignored
+/// by `--tools`, so a tool missing from one version costs nothing.
+const fn tool_names(kind: ToolKind) -> &'static [&'static str] {
+    match kind {
+        ToolKind::Web => &["WebSearch", "WebFetch"],
+        ToolKind::Read => &["Read", "Glob", "Grep"],
+        ToolKind::Edit => &["Edit", "Write", "NotebookEdit"],
+        ToolKind::Shell => &["Bash", "PowerShell"],
+    }
+}
+
+/// The flags that hold the agent to `tools`, none when it may use every
+/// kind. `--tools` is an allowlist of built-in tools, so a tool the CLI
+/// adds later stays off. MCP servers are no kind botd names, so
+/// `--strict-mcp-config` with no config of its own turns them all off.
+pub fn tool_args(tools: &Tools) -> Vec<OsString> {
+    if tools.is_all() {
+        return Vec::new();
+    }
+    let names: Vec<&str> = tools.iter().flat_map(tool_names).copied().collect();
+    vec![
+        format!("--tools={}", names.join(",")).into(),
+        "--strict-mcp-config".into(),
+    ]
+}
+
 /// The arguments of one session process. No credential is ever among them:
 /// credentials reach the CLI through the instance's environment.
 ///
@@ -178,6 +204,7 @@ pub fn session_args(
     model: &ModelSelection,
     effort: Option<&str>,
     mode: PermissionMode,
+    tools: &Tools,
     bypass: bool,
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
@@ -209,6 +236,7 @@ pub fn session_args(
     if let Some(effort) = effort {
         args.extend(["--effort".into(), effort.into()]);
     }
+    args.extend(tool_args(tools));
     let (flag, id) = match conversation {
         Conversation::New { session_id } => ("--session-id", session_id),
         Conversation::Resume { session_id } => ("--resume", session_id),
@@ -324,10 +352,32 @@ mod tests {
             &selection(&[("effort", "high")]),
             Some("high"),
             PermissionMode::ApprovalRequired,
+            &Tools::all(),
             false,
         );
         let at = args.iter().position(|a| a == "--effort").expect("--effort");
         assert_eq!(args[at + 1], "high");
+    }
+
+    #[test]
+    fn every_kind_leaves_the_clis_tools_and_mcp_servers_alone() {
+        assert_eq!(tool_args(&Tools::all()), Vec::<OsString>::new());
+    }
+
+    #[test]
+    fn fewer_kinds_allow_only_their_built_in_tools_and_no_mcp_server() {
+        let web_and_read: Tools = [ToolKind::Web, ToolKind::Read].into_iter().collect();
+        assert_eq!(
+            tool_args(&web_and_read),
+            [
+                "--tools=WebSearch,WebFetch,Read,Glob,Grep",
+                "--strict-mcp-config"
+            ]
+        );
+        assert_eq!(
+            tool_args(&Tools::from_iter([])),
+            ["--tools=", "--strict-mcp-config"]
+        );
     }
 
     #[test]
@@ -340,6 +390,7 @@ mod tests {
                 &selection(&[]),
                 None,
                 PermissionMode::ApprovalRequired,
+                &Tools::all(),
                 bypass,
             )
         };

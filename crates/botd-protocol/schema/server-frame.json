@@ -2138,6 +2138,10 @@
       "description": "The server, as `describe_server` reports it.",
       "type": "object",
       "properties": {
+        "asks": {
+          "description": "The root of the `asks` project on the server's machine. A thread in\na project with this root runs in a folder of its own under it.",
+          "type": "string"
+        },
         "defaults": {
           "$ref": "#/$defs/ThreadDefaults"
         },
@@ -2154,7 +2158,8 @@
       "required": [
         "name",
         "providers",
-        "defaults"
+        "defaults",
+        "asks"
       ]
     },
     "ShellChange": {
@@ -2419,6 +2424,10 @@
             }
           ]
         },
+        "origin": {
+          "$ref": "#/$defs/ThreadOrigin",
+          "default": "session"
+        },
         "permission_mode": {
           "$ref": "#/$defs/PermissionMode"
         },
@@ -2437,6 +2446,15 @@
         },
         "title": {
           "type": "string"
+        },
+        "tools": {
+          "$ref": "#/$defs/Tools",
+          "default": [
+            "web",
+            "read",
+            "edit",
+            "shell"
+          ]
         },
         "turns": {
           "description": "Turns in order. A snapshot may leave out the oldest; the first\nturn's `ordinal` says how many came before it.",
@@ -2497,6 +2515,10 @@
             "model": {
               "$ref": "#/$defs/ModelSelection"
             },
+            "origin": {
+              "$ref": "#/$defs/ThreadOrigin",
+              "default": "session"
+            },
             "permission_mode": {
               "$ref": "#/$defs/PermissionMode"
             },
@@ -2508,6 +2530,16 @@
             },
             "title": {
               "type": "string"
+            },
+            "tools": {
+              "description": "Absent in events recorded before tool kinds existed, which\nallowed every kind.",
+              "$ref": "#/$defs/Tools",
+              "default": [
+                "web",
+                "read",
+                "edit",
+                "shell"
+              ]
             },
             "type": {
               "type": "string",
@@ -2913,6 +2945,21 @@
       "type": "string",
       "format": "uuid"
     },
+    "ThreadOrigin": {
+      "description": "What started a thread, so it can be found again by how it began.",
+      "oneOf": [
+        {
+          "description": "A session started from the TUI or with `bot new`.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "A quick question asked with `bot ask`.",
+          "type": "string",
+          "const": "ask"
+        }
+      ]
+    },
     "ThreadRecord": {
       "description": "One thread event as the log recorded it.",
       "type": "object",
@@ -3030,6 +3077,10 @@
           "format": "uint32",
           "minimum": 0
         },
+        "origin": {
+          "description": "How the thread was started: `session` or `ask`.",
+          "$ref": "#/$defs/ThreadOrigin"
+        },
         "permission_mode": {
           "$ref": "#/$defs/PermissionMode"
         },
@@ -3051,6 +3102,10 @@
         "title": {
           "type": "string"
         },
+        "tools": {
+          "description": "The kinds of tool the agent may use.",
+          "$ref": "#/$defs/Tools"
+        },
         "turns": {
           "description": "Turns that ever started or are queued, cancelled ones excluded.",
           "type": "integer",
@@ -3065,6 +3120,8 @@
         "provider",
         "model",
         "permission_mode",
+        "tools",
+        "origin",
         "status",
         "archived",
         "turns",
@@ -3093,6 +3150,39 @@
       "description": "Milliseconds since the Unix epoch, UTC. Always supplied by the caller.",
       "type": "integer",
       "format": "int64"
+    },
+    "ToolKind": {
+      "description": "A kind of tool an agent may use, in botd's own terms. Each provider\nadapter maps a set of kinds to its CLI's own controls.",
+      "oneOf": [
+        {
+          "description": "Searching the web and fetching pages.",
+          "type": "string",
+          "const": "web"
+        },
+        {
+          "description": "Reading files.",
+          "type": "string",
+          "const": "read"
+        },
+        {
+          "description": "Changing files.",
+          "type": "string",
+          "const": "edit"
+        },
+        {
+          "description": "Running commands.",
+          "type": "string",
+          "const": "shell"
+        }
+      ]
+    },
+    "Tools": {
+      "description": "The kinds of tool a thread's agent may use. A thread that names none\nmay use every kind, as every thread could before kinds existed.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ToolKind"
+      },
+      "uniqueItems": true
     },
     "Turn": {
       "description": "Read model of one turn.",

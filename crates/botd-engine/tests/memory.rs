@@ -25,6 +25,7 @@ async fn start(dir: &std::path::Path, memory: Result<MemoryClient, String>) -> E
         drivers: Vec::new(),
         checkpoints: Arc::new(NoCheckpoints),
         workdir: dir.to_owned(),
+        asks: dir.join("asks"),
         interrupt_timeout: Duration::from_secs(10),
         call_timeout: Duration::from_secs(10),
         session_idle_timeout: Duration::from_secs(600),

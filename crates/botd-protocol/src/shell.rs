@@ -3,7 +3,7 @@
 
 use botd_domain::{
     ModelSelection, PermissionMode, ProjectId, ProviderInstanceId, RequestDetails, RequestId,
-    ThreadId, Timestamp, TurnId,
+    ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,10 @@ pub struct ThreadSummary {
     pub provider: ProviderInstanceId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
+    /// The kinds of tool the agent may use.
+    pub tools: Tools,
+    /// How the thread was started: `session` or `ask`.
+    pub origin: ThreadOrigin,
     pub status: ThreadStatus,
     pub archived: bool,
     /// Turns that ever started or are queued, cancelled ones excluded.

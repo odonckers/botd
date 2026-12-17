@@ -204,6 +204,8 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
             provider,
             model: info.defaults.model.clone(),
             permission_mode: info.defaults.permission_mode,
+            tools: botd_client::domain::Tools::all(),
+            origin: botd_client::domain::ThreadOrigin::Session,
         };
         accepted(
             "starting the session",

@@ -11,7 +11,7 @@ use crate::id::{
 use crate::rejection::Rejection;
 use crate::vocab::{
     ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    RequestDetails, RequestResolution, TurnCheckpoint, TurnOutcome, Usage,
+    RequestDetails, RequestResolution, ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage,
 };
 
 /// The phases of `state.engine::thread_run`.
@@ -382,6 +382,8 @@ pub struct Thread {
     pub(super) provider: ProviderInstanceId,
     pub(super) model: ModelSelection,
     pub(super) permission_mode: PermissionMode,
+    pub(super) tools: Tools,
+    pub(super) origin: ThreadOrigin,
     pub(super) native: Option<NativeBinding>,
     pub(super) archived: bool,
     pub(super) created_at: Timestamp,
@@ -422,6 +424,15 @@ impl Thread {
     /// The permission mode the next turn starts with.
     pub const fn permission_mode(&self) -> PermissionMode {
         self.permission_mode
+    }
+
+    /// The kinds of tool the agent may use.
+    pub const fn tools(&self) -> &Tools {
+        &self.tools
+    }
+
+    pub const fn origin(&self) -> ThreadOrigin {
+        self.origin
     }
 
     /// The provider's name for the thread's conversation, once a provider

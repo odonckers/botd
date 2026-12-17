@@ -38,6 +38,8 @@ pub fn create() -> ThreadCommand {
         provider: ProviderInstanceId("claude".to_owned()),
         model: model("opus"),
         permission_mode: PermissionMode::ApprovalRequired,
+        tools: botd_domain::Tools::all(),
+        origin: botd_domain::ThreadOrigin::Session,
     }
 }
 

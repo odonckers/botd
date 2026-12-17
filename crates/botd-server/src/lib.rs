@@ -172,7 +172,7 @@ impl Server {
                 format!("opening the process ledger {}", ledger_dir.display()),
             ))?;
         let drivers = register(&ledger);
-        let info = server_info(config, &drivers);
+        let info = server_info(config, &drivers, &paths.path(Location::Asks));
         let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
         let (engine, boot) = Engine::start(EngineConfig {
             database: paths.path(Location::Database),
@@ -184,6 +184,7 @@ impl Server {
             drivers,
             checkpoints: Arc::new(NoCheckpoints),
             workdir,
+            asks: paths.path(Location::Asks),
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
@@ -393,7 +394,7 @@ fn private_dir(dir: &Path) -> Result<(), ServeError> {
 
 /// What `describe_server` answers: the registered instances and the
 /// settings a new thread takes from `[threads]`.
-fn server_info(config: &Config, drivers: &[Arc<dyn ProviderDriver>]) -> ServerInfo {
+fn server_info(config: &Config, drivers: &[Arc<dyn ProviderDriver>], asks: &Path) -> ServerInfo {
     let name = if config.server.name.is_empty() {
         rustix::system::uname()
             .nodename()
@@ -443,6 +444,7 @@ fn server_info(config: &Config, drivers: &[Arc<dyn ProviderDriver>]) -> ServerIn
             },
             permission_mode,
         },
+        asks: asks.to_string_lossy().into_owned(),
     }
 }
 

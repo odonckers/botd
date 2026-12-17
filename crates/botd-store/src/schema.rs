@@ -7,7 +7,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
 /// drops every `rm_` table and rebuilds them from the log.
-pub const READ_MODEL_VERSION: u32 = 2;
+pub const READ_MODEL_VERSION: u32 = 3;
 
 /// Forward-only migrations of the durable tables. Entry `n` takes the schema
 /// from version `n` to `n + 1`. Each runs in one transaction with the
@@ -90,7 +90,9 @@ CREATE TABLE rm_threads (
     queued_turns INTEGER NOT NULL,
     item_count INTEGER NOT NULL,
     active_turn TEXT,
-    active_phase TEXT
+    active_phase TEXT,
+    tools TEXT NOT NULL,
+    origin TEXT NOT NULL
 ) STRICT;
 
 CREATE INDEX rm_threads_activity ON rm_threads (last_activity_at, thread_id);

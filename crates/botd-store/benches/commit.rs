@@ -100,6 +100,8 @@ impl Bench {
                             options: BTreeMap::new(),
                         },
                         permission_mode: PermissionMode::ApprovalRequired,
+                        tools: botd_domain::Tools::all(),
+                        origin: botd_domain::ThreadOrigin::Session,
                     })
                     .unwrap();
                 let id = CommandId::from_u128(u128::MAX - t);
