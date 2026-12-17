@@ -61,6 +61,29 @@ Tokens are for thinking. Work that is the same every time should run as a script
 - **Webhooks.** botd can listen for webhooks from GitHub, GitLab or anything else that posts JSON, each at its own path with its own secret. It is off until you turn it on, and each hook names the routine it starts. A webhook that only feeds a script never wakes a model.
 - **Every run is recorded.** Each routine run and script call is an event with its output and exit status, attached to a task when it serves one. `bot routines` lists them with their last runs.
 
+## Bots working together
+
+You can arrange bots the way a team is arranged: a coordinator at the top, bots that report to it, and bots that report to them. Each bot's file says exactly whom it may reach and what it may do, and nothing is allowed that the file does not say.
+
+- **A tree, written in the bot files.** `reports_to` in a bot's `[access]` table names the bot above it. A bot with no `reports_to` reports to you. The tree is read from the files, so there is no separate org chart to keep in step, and a loop is a config error that names the bots in it.
+- **Four ways to reach another bot.** A bot can send a message to another bot's standing thread (`message_bot`), hand it a task (`hand_off_task`), take a question or a blocker up to the bot it reports to (`escalate`), and, if allowed, write a new bot (`create_bot`). Each one names which keys allow it: `talk_to`, `delegate_to`, `escalate` and `create_bots`. A bot may always answer a message it received.
+- **Groups instead of long lists.** Those lists take bot names or groups: `manager`, `reports` (the bots directly below), `team` (every bot below), `peers` (bots with the same manager) and `all`. Groups are worked out from the files each time, so adding a bot under a manager puts it in that manager's `reports` at once.
+- **Closed by default.** With no `[access]` table a bot reaches no other bot, starts worker threads for its own tasks as it does today, and opens no sessions. A bot that hands off work gets the outcome back in its inbox, and its own task waits for it.
+- **Sessions and threads.** `sessions` says whether a bot may open plain sessions on your projects (`start`), and also message and stop sessions it did not open (`manage`). `oversee` lets a manager read and steer the tasks and threads of the bots below it.
+- **New bots never outrank their maker.** A bot allowed to create bots writes an ordinary file in `bots/`, which you can read and edit. The new bot reports to its maker or below, and can reach nothing and do nothing its maker cannot. `create_bots = "ask"` shows you the whole file in the decision queue before it is written.
+- **No runaway chains.** Each message, hand-off and escalation carries a count of how many bot-to-bot steps led to it since you or a routine last acted. A step past `[bots] max_hops` is refused and shown to you. A task cannot be handed back to a bot that already holds a task it came from.
+- **All of it is in the log.** Every message, hand-off, escalation, new bot and refusal is an event, shown in both bots' tasks and in `bot log`. You can read any conversation between bots, and you can message any bot whatever its file says.
+
+## Approval gates, and asks that find you
+
+Some steps should wait for you. botd lets you say which, and then gets the question to wherever you are.
+
+- **Gates in the files.** `ask_before` lists the steps that wait for your yes: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script` and `send` (anything that leaves the machine through a script or a tool). It goes in a bot file's `[access]` table, in a profile, or in `[threads]` for plain sessions. A gated step is an approval in the decision queue, and the agent keeps working on other things until you answer.
+- **The daemon decides who to tell.** Notifications move from the TUI into the daemon, so they work when no front end is open. When something waits on you, botd tells the front ends you are using now. A front end reports whether it is in use: focused and touched in the last few minutes, open in a background tab, or idle. The TUI learns focus from the terminal's focus events, and Rex reports the tab.
+- **Fallbacks when you are away.** If no front end is in use, botd uses the notifiers you list under `[notify]`, in order: the operating system's own notifications (the freedesktop notification service on Linux, Notification Center on macOS), [ntfy](https://ntfy.sh) or any other service you reach through a script, or a webhook. Each notifier says which events it takes, and none sends anything off the machine until you add it.
+- **Any front end can take over.** A front end can register as a notifier over the wire protocol, for example a phone app or a menu bar app, and botd sends it the same asks the TUI gets, with a way to answer. Notification is part of the open protocol, so another daemon or front end can do the same.
+- **Answering is never automatic.** A notification can offer the answers, but only a person on a paired device or the local socket can give one. A notifier script sees the question, never a token that can answer it.
+
 ## Milestones
 
 Each milestone has a tracking issue. Each one ends with something you can run.
@@ -99,6 +122,8 @@ You can configure a bot, chat with it, and hand it work from the command line. T
 - `bot run`, `bot capture`, and the inbox that holds captures until the bot files them.
 - The agent tool endpoint: start a thread, message a thread, raise a decision, create a subtask, report a task, file a capture.
 - The decision queue in the TUI and on the command line.
+- Bot access in bot files: `reports_to`, `talk_to`, `delegate_to`, `escalate`, `sessions`, `oversee`, `create_bots`, and the `message_bot`, `hand_off_task`, `escalate` and `create_bot` tools, with `max_hops`.
+- Approval gates with `ask_before`, in bot files, profiles and `[threads]`.
 
 ### 4. Living in the terminal
 
@@ -110,6 +135,7 @@ You keep a tab per bot, and your own tools open beside it.
 - A Rex `init.lua` action for `bot capture`, shipped in the docs.
 - The suggested tools page on the docs site.
 - `botd status`, `bot paths` and `bot log`, so you can see what the daemon runs, where its files are, and what it did.
+- Notifications from the daemon: front ends report whether they are in use, the TUI from terminal focus events and Rex from the tab, and `[notify]` falls back to the system's notifications, ntfy or a webhook. Front ends can register as notifiers over the wire protocol.
 
 ### 5. Artifacts and the archive
 
