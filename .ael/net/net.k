@@ -80,7 +80,7 @@ ael.State(ref.component("server"), "connections") {
 
 ael.State(ref.component("server"), "device_registry") {
     title = "Paired devices"
-    statement = "The devices allowed to connect over TCP: a label, a role (operator or observer), a token hash, when it paired and when it last connected. Pending pairing codes live here until used or expired."
+    statement = "The devices allowed to connect over TCP: a label, the member it belongs to, a role (operator or observer), a token hash, when it paired and when it last connected. Pending pairing codes live here until used or expired."
     form = "store"
     persistence = "disk"
     access = "owner_only"
@@ -177,7 +177,8 @@ ael.Operation(ref.component("server"), "manage_devices") {
         "A pairing code works once and expires after five minutes."
         "Pairing succeeds only when the client's proof matches the server's own certificate, so the user does not have to compare fingerprints by hand."
         "Revoking a device closes its live connections at once."
-        "Creating a code says that a paired device runs turns on the owner's provider accounts and is for the owner's own use."
+        "Creating a code says that a paired device runs turns on the daemon's provider accounts and is for the use of the member it is paired to."
+        "A device belongs to one member, and every message sent from it names that member and the device."
     ]
     errors = {
         InvalidCode = "The code is unknown, used or expired. Attempts are rate limited."
@@ -361,7 +362,7 @@ ael.Decision("tcp_uses_pinned_tls_and_device_tokens") {
 ael.Decision("two_roles") {
     title = "Two roles: operator and observer"
     statement = "A device is an operator, which can do everything, or an observer, which can read and subscribe but send no command that changes state."
-    rationale = "The useful split is between a device the user drives and a display that only watches. Fine-grained scopes serve teams and hosted sharing that botd does not have."
+    rationale = "The useful split is between a device its member drives and a display that only watches. What a member may do with each bot on a shared daemon is set in bot files, not in device roles."
     rejected_alternatives = {
         fine_grained_scopes = "More configuration than a single-user tool needs, and each scope is a table that must stay complete."
         no_roles = "A wall display or a shared screen would hold a token that can approve commands."
