@@ -81,6 +81,8 @@ impl FromSql for FileState {
 pub struct Found {
     pub name: String,
     pub memory: Memory,
+    /// The ids its episode cited.
+    pub cited_ids: Vec<Uuid>,
 }
 
 pub struct Index {
@@ -243,8 +245,8 @@ impl Index {
         tx.commit().map_err(sql)
     }
 
-    /// Every memory in these minds.
-    pub fn memories(&self, minds: &[&Mind]) -> io::Result<Vec<Memory>> {
+    /// Every memory in these minds, with the ids each cited.
+    pub fn memories(&self, minds: &[&Mind]) -> io::Result<Vec<(Memory, Vec<Uuid>)>> {
         let mut query = self
             .conn
             .prepare("SELECT name, text, changed FROM memory WHERE mind = ?1")
@@ -255,7 +257,7 @@ impl Index {
                 .query_map([mind.as_str()], |row| found(mind, row))
                 .map_err(sql)?;
             for row in rows {
-                out.extend(row.map_err(sql)?.map(|f| f.memory));
+                out.extend(row.map_err(sql)?.map(|f| (f.memory, f.cited_ids)));
             }
         }
         Ok(out)
@@ -334,9 +336,13 @@ fn found(mind: &Mind, row: &Row<'_>) -> rusqlite::Result<Option<Found>> {
     let text: String = row.get(1)?;
     let changed = times::from_nanos(row.get(2)?);
     Ok(MemoryFile::parse(&text)
-        .and_then(|f| f.memory(mind, &name, changed))
+        .and_then(|f| Ok((f.memory(mind, &name, changed)?, f.cited_ids()?)))
         .ok()
-        .map(|memory| Found { name, memory }))
+        .map(|(memory, cited_ids)| Found {
+            name,
+            memory,
+            cited_ids,
+        }))
 }
 
 /// Reads one file into the index, and answers its state.

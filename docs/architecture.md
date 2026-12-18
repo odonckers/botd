@@ -100,6 +100,7 @@ flowchart LR
     cmp_harness_5f_codex["harness_codex"]
     cmp_harness_5f_pi["harness_pi"]
     cmp_memory["memory"]
+    cmp_memory_5f_server_5f_package["memory_server_package"]
     cmp_protocol["protocol"]
     cmp_server["server"]
     cmp_store["store"]
@@ -117,6 +118,7 @@ flowchart LR
     cmp_postgres["postgres"]
     cmp_rex["rex"]
   end
+  cmp_botmemd --> cmp_memory_5f_server_5f_package
   cmp_cli --> cmp_botmemd
   cmp_cli --> cmp_client
   cmp_cli --> cmp_engine
@@ -158,6 +160,6 @@ flowchart LR
 - **protocol** is the wire protocol's frames and their JSON Schema. **server** speaks it to front ends, and **client** speaks it for `bot`.
 - **engine** runs bots, tasks and turns. It reaches agents only through **harness_api**, the interface that every harness adapter implements: **harness_claude**, **harness_codex**, **harness_acp** and **harness_botd**, botd's own harness.
 - **store** keeps the event log, **memory** is the client for the memory server, **vcs** runs Git for checkpoints and worktrees, and **config** reads and checks the TOML files.
-- **cli** builds the `botd` and `bot` binaries and is the one place that wires adapters into the engine. **botmemd** is the memory daemon, a separate binary that shares only the config crate.
+- **cli** builds the `botd` and `bot` binaries and is the one place that wires adapters into the engine. **botmemd** is the memory daemon, a separate binary that shares only the config crate and **memory_server_package**, `botd-memory-server`, the package any Rust memory server can build on.
 
 To explore the spec yourself, install [ael](https://github.com/0xff-ai/ael) and run `ael map` for every part and its rules, or `ael inspect --mermaid <component>` for one part and its neighbors.
