@@ -388,7 +388,7 @@ async fn prune(client: &Client, before: ActivityBound) -> Result<(), Failed> {
     Ok(())
 }
 
-async fn ask(client: &Client, query: ActivityQuery) -> Result<ActivityAnswer, Failed> {
+pub(crate) async fn ask(client: &Client, query: ActivityQuery) -> Result<ActivityAnswer, Failed> {
     client.query_activity(query).await.map_err(|e| match e {
         CommandError::Server { message, .. } => fail(message),
         other => fail(other),
