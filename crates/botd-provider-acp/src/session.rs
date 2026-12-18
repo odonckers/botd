@@ -381,34 +381,31 @@ impl AcpSession {
             )));
         }
         let cwd = &inner.launch.cwd;
-        let (native, opened) = match &request.resume {
-            Some(NativeThreadRef(native)) => {
-                let has = &init.agent_capabilities;
-                let method = if has.session_capabilities.resume.is_some() {
-                    "session/resume"
-                } else if has.load_session {
-                    "session/load"
-                } else {
-                    inner.shut_down(Duration::ZERO).await;
-                    return Err(ProviderError::Failed(format!(
-                        "{} cannot load a session, so it cannot resume this thread in a new process",
-                        agent.name
-                    )));
-                };
-                let answer = self
-                    .open_or_stop(method, wire::existing_session(native, cwd))
-                    .await?;
-                (native.clone(), answer)
-            }
-            None => {
-                let answer = self
-                    .open_or_stop("session/new", wire::new_session(cwd))
-                    .await?;
-                let native = answer.session_id.clone().ok_or_else(|| {
-                    ProviderError::Failed("the agent opened a session with no id".to_owned())
-                })?;
-                (native, answer)
-            }
+        let (native, opened) = if let Some(NativeThreadRef(native)) = &request.resume {
+            let has = &init.agent_capabilities;
+            let method = if has.session_capabilities.resume.is_some() {
+                "session/resume"
+            } else if has.load_session {
+                "session/load"
+            } else {
+                inner.shut_down(Duration::ZERO).await;
+                return Err(ProviderError::Failed(format!(
+                    "{} cannot load a session, so it cannot resume this thread in a new process",
+                    agent.name
+                )));
+            };
+            let answer = self
+                .open_or_stop(method, wire::existing_session(native, cwd))
+                .await?;
+            (native.clone(), answer)
+        } else {
+            let answer = self
+                .open_or_stop("session/new", wire::new_session(cwd))
+                .await?;
+            let native = answer.session_id.clone().ok_or_else(|| {
+                ProviderError::Failed("the agent opened a session with no id".to_owned())
+            })?;
+            (native, answer)
         };
         let mode = opened
             .modes

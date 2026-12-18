@@ -87,7 +87,7 @@ impl Mapper {
             }
             Update::ToolCall(fields) | Update::ToolCallUpdate(fields) => {
                 state.settle_text(thread, &mut out);
-                state.tool(thread, fields, &mut out);
+                state.tool(thread, &fields, &mut out);
             }
             Update::Plan { entries } => {
                 state.settle_text(thread, &mut out);
@@ -238,12 +238,12 @@ impl TurnState {
         self.last_plan = text;
     }
 
-    fn tool(&mut self, thread: ThreadId, fields: ToolFields, out: &mut Vec<ProviderEvent>) {
+    fn tool(&mut self, thread: ThreadId, fields: &ToolFields, out: &mut Vec<ProviderEvent>) {
         let native = fields.tool_call_id.clone();
         let item = ids::item(thread, self.turn, &format!("tool:{native}"));
         let known = self.tools.contains_key(&native);
         let tool = self.tools.entry(native).or_insert_with(|| ToolState {
-            content: content_of(&fields),
+            content: content_of(fields),
             output: String::new(),
             raw_output: None,
             open: true,

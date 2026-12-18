@@ -171,7 +171,7 @@ struct RigSpec<'a> {
     home: Option<&'a str>,
 }
 
-impl<'a> RigSpec<'a> {
+impl RigSpec<'_> {
     fn vibe(scripts: Vec<String>) -> Self {
         Self {
             binary: "vibe-acp",

@@ -143,6 +143,7 @@ pub struct PromptResult {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_field_names, reason = "the names ACP gives them")]
 pub struct PromptUsage {
     #[serde(default)]
     pub input_tokens: u64,
@@ -163,6 +164,7 @@ pub struct SessionNotification {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(clippy::enum_variant_names, reason = "the names ACP gives them")]
 #[serde(
     tag = "sessionUpdate",
     rename_all = "snake_case",
