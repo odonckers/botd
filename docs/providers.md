@@ -3,7 +3,7 @@ title: Providers
 description: Where a bot's thinking comes from. botd drives a vendor's agent CLI, or runs the agent loop itself against a model API with your key. Mistral comes both ways.
 ---
 
-> **Partly available.** Claude Code and ACP agents, Mistral Vibe among them, work today. The `api` driver, and so `mistral-api`, arrives in milestone 13. This page is the specification.
+> **Partly available.** Claude Code and ACP agents, Mistral Vibe among them, work today. The `api` and `pi` drivers, and so `mistral-api`, arrive in milestone 13. This page is the specification.
 
 A provider is where a thread's model comes from. A provider instance is one account on one provider, configured as a `[providers.<instance>]` table in `config.toml`. A bot or a profile names a model as `instance/model`, so the same bot can run on Claude Code at work and on Mistral at home.
 
@@ -22,6 +22,7 @@ flowchart LR
   iface --> api[API driver]
   cli --> claude[claude]
   cli --> codex[codex app-server]
+  cli --> pi[pi --mode rpc]
   acp --> vibe[vibe-acp]
   acp --> others[other ACP agents]
   api --> loop[botd agent loop]
@@ -38,10 +39,11 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | `claude` | `claude`, stream-json | Claude Code's | The CLI's own sign-in, or an API key | Claude |
 | `codex` | `codex app-server` | Codex's | The CLI's own sign-in, or an API key | OpenAI |
+| `pi` | `pi --mode rpc` | pi's | pi's own sign-in, or an API key | Every model pi supports |
 | `acp` | Any [Agent Client Protocol](https://agentclientprotocol.com) agent | The agent's | The agent's own sign-in, or an API key | Mistral Vibe |
 | `api` | Nothing: botd calls the model API | botd's | An API key, or none for a local server | Mistral, then any OpenAI-compatible server |
 
-Instances named `claude`, `codex`, `mistral` and `mistral-api` need no `driver`: botd knows them. Any other name needs one, and an `acp` instance needs a `binary` too.
+Instances named `claude`, `codex`, `pi`, `mistral` and `mistral-api` need no `driver`: botd knows them. `claude` and `codex` exist without a table. The others exist once their table has at least one key. Any other name needs one, and an `acp` instance needs a `binary` too.
 
 ## Mistral
 
@@ -72,8 +74,14 @@ What botd maps, and how:
 | Interrupt | `session/cancel` |
 | Resume a thread | `session/resume` where Vibe offers it, else `session/load`, with the recorded session id |
 | Fork | not yet: `session/fork` copies the whole session, and a botd fork may cut at a turn |
-| `tools` | `enabled_tools`, set with `VIBE_ENABLED_TOOLS` for the process, which beats Vibe's user and project config: `web` is `web_fetch` and `web_search`, `read` is `read_file` and `grep`, `edit` is `edit` and `write_file`, `shell` is `bash` |
+| `tools` | `enabled_tools`, set with `VIBE_ENABLED_TOOLS` for the process, which beats Vibe's user and project config files (agent files are checked below): `web` is `web_fetch` and `web_search`, `read` is `read_file` and `grep`, `edit` is `edit` and `write_file`, `shell` is `bash` |
 | No telemetry | `VIBE_ENABLE_TELEMETRY=false`, always |
+
+botd checks three things Vibe could otherwise get past it:
+
+- **Tool limits.** A Vibe agent file can set its own tools, and Vibe lets it win. So when `tools` leaves out a kind, botd refuses the thread if any file in `$VIBE_HOME/agents/` or the project's `.vibe/agents/` sets `enabled_tools` or `disabled_tools`, and names the file.
+- **Project trust.** Vibe keeps its own list of trusted folders. When botd does not trust a project and Vibe does, botd refuses to open the session and says which entry to change.
+- **Sign-in at start.** botd learns Vibe's modes when the server starts, waiting 10 seconds at most. A Vibe that is signed out or silent then is logged as degraded and offers no permission mode until botd restarts.
 
 Vibe's approval options reach you unchanged, as with every provider. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot runs on an API key.
 
@@ -87,6 +95,33 @@ env_files = { MISTRAL_API_KEY = "~/.config/botd/keys/mistral" }
 ```
 
 botd lists the models from the API's own `/models` route and offers those that can call tools. `hidden_models` hides any of them. Nothing else is needed: no CLI, no sign-in.
+
+## pi
+
+[pi](https://github.com/badlogic/pi-mono) is a small, open coding agent with many providers and models. botd drives it through its RPC mode, as it drives Claude Code, for anyone who already uses pi or wants a model only pi reaches.
+
+```toml
+[providers.pi]
+# driver = "pi" and binary = "pi" are the defaults for this name.
+home = "~/.pi/agent"   # passed as PI_CODING_AGENT_DIR
+```
+
+| botd | pi |
+| --- | --- |
+| Turn | `prompt`, ended by `agent_settled` |
+| Steer | `steer` |
+| Interrupt | `abort` |
+| Model | `set_model`, from `get_available_models` |
+| A `thinking` model option | `set_thinking_level` |
+| Compact | `compact` |
+| Resume | sessions kept in a folder botd gives each instance with `--session-dir`, opened with `switch_session` |
+| Fork | `fork` at the turn's entry |
+| `tools` | `--tools`: `read` is `read`, `grep`, `find` and `ls`, `edit` is `edit` and `write`, `shell` is `bash`. pi has no web tool. |
+| No network of its own | `PI_OFFLINE=1`, always |
+
+pi can sign in to some vendors' consumer plans. A plan's terms decide whether a third-party agent may use it, and Anthropic's do not allow it for a Claude plan, so give a pi instance API keys, or sign-ins whose terms allow it. botd cannot see which pi uses.
+
+pi asks before nothing: its tools run with the permissions of its process. So a pi instance offers only `full_access`, and botd says so. For approvals, use the `api` driver, which works the same way with botd asking first.
 
 ## ACP agents
 
@@ -109,6 +144,8 @@ For agents botd knows, such as Mistral Vibe, a small table in the adapter maps b
 
 With `driver = "api"`, botd is the agent. It keeps the conversation, sends it to the model, runs the tools the model calls, and loops until the model answers without a tool call or the turn is interrupted.
 
+The loop is modeled on pi's: one small loop, a handful of tools, a short system prompt, and nothing hidden. It is written in Rust inside botd, not run as pi, because botd's store owns the conversation. That is what lets resume, fork and the activity log work the same on every model.
+
 ### Where the conversation lives
 
 The conversation is part of the thread, in botd's own store. So every thread operation is real, not emulated:
@@ -124,16 +161,16 @@ botd's own tools, one set for every model, one kind each. `tools` in a profile, 
 
 | Kind | Tools |
 | --- | --- |
-| `read` | `read_file`, `list_files`, `search_files` |
-| `edit` | `edit_file`, `write_file` |
-| `shell` | `run_command` |
-| `web` | `fetch_page`, and `search_web` where a search is configured |
+| `read` | `read`, `grep`, `find`, `ls` |
+| `edit` | `edit`, `write` |
+| `shell` | `bash` |
+| `web` | `fetch`, and `search` where a search script is configured |
 
 The agent tool endpoint's tools (`bot` commands, `message_bot`, memory and the rest) and the thread's skills are offered as they are to any provider.
 
-Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any provider process. Its environment is the instance's. botd runs no sandbox of its own at first, so `run_command` needs approval in every mode but `full_access`, and the docs say so plainly.
+Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any provider process. Its environment is the instance's. botd runs no sandbox of its own at first, so `bash` needs approval in every mode but `full_access`, and the docs say so plainly.
 
-`search_web` needs a search backend, and botd does not pick one for you. `[providers.<instance>] search` names a script that takes a query and prints results, in the same form as the [routine scripts](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts). With no script, `web` gives only `fetch_page`, and the instance's capabilities say so.
+`search` needs a search backend, and botd does not pick one for you. `[providers.<instance>] search` names a script that takes a query and prints results, in the same form as the [routine scripts](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts). With no script, `web` gives only `fetch`, and the instance's capabilities say so.
 
 ### Approvals
 
@@ -176,7 +213,7 @@ base_url = "http://127.0.0.1:11434/v1"   # Ollama
 - **Plan logins stay in their CLI.** A Claude, ChatGPT or Mistral plan is signed in to through the vendor's own CLI, by the one person who runs the server. botd drives that CLI unmodified and never touches the plan's tokens. The API driver never uses a plan login.
 - **API keys are yours to use directly.** The API driver sends your key only to the instance's `base_url`, from a key file in `env_files` or a variable in `inherit_env`. It never appears on a command line or in `bot log`.
 - **Shared bots run on keys.** A daemon with more than one member runs its bots on API keys or cloud accounts its owners hold, through any driver.
-- **Nothing else leaves the machine.** The API driver sends requests only to the configured `base_url` and, for `search_web`, through your search script. It reports nothing to anyone.
+- **Nothing else leaves the machine.** The API driver sends requests only to the configured `base_url` and, for `search`, through your search script. It reports nothing to anyone.
 
 ## Usage
 
