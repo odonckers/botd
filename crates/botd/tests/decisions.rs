@@ -172,7 +172,7 @@ async fn a_decision_is_told_listed_and_answered_from_the_command_line() {
 
     let told = until_line(&stderr, "waiting on you:");
     assert!(
-        told.contains("question: Ship ]0;owned  it? [yes, no]"),
+        told.contains("question from bot chief: Ship ]0;owned  it? [yes, no]"),
         "{told:?}"
     );
     assert!(told.contains(&decision), "{told:?}");
@@ -181,7 +181,7 @@ async fn a_decision_is_told_listed_and_answered_from_the_command_line() {
     let listed = until(&home, &["decide"], &decision);
     let line = listed.lines().find(|l| l.contains(&decision)).unwrap();
     assert!(
-        line.contains("question: Ship ]0;owned  it? [yes, no]"),
+        line.contains("question from bot chief: Ship ]0;owned  it? [yes, no]"),
         "{line:?}"
     );
     assert!(line.contains("(task "), "{line:?}");
