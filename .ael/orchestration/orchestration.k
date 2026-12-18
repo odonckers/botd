@@ -495,7 +495,8 @@ ael.Operation(ref.component("engine"), "start_worker") {
     writes = [ref.component("engine").state("inbox")]
     post = [
         "The new thread records the thread that started it and the task it serves."
-        "The worker's permission mode is never higher than its caller's, whatever the preset says."
+        "The worker's permission mode is never higher than its caller's, whatever the preset says. A preset that names no mode or model takes `[threads] permission_mode` and `default_model`, cut to the caller's mode."
+        "A worker started from a preset holds the steps in the preset's `ask_before`, and a worker a preset worker starts with no preset holds the steps its parent does. A preset that runs on another profile or model than the caller's waits for the user's yes, and the approval shows the mode, the tools, the profile and model, the held steps and the instructions, and is refused if the preset reads otherwise when it is approved."
         "In a Git repository a worker gets its own worktree unless the caller asks to share one, so reverting one worker cannot undo another's edits. Elsewhere workers share the project directory."
         "When the worker's turn ends, by settling or by being cancelled, its outcome becomes an inbox item for the thread that started it."
     ]
@@ -1115,19 +1116,22 @@ ael.Operation(ref.component("engine"), "create_bot") {
 }
 
 ael.Operation(ref.component("engine"), "manage_sessions") {
-    title = "Open, watch and steer sessions and threads"
-    statement = "Lets a bot open a plain session on a project for the user (`bot new`, the step `start_session`), list plain sessions (`bot sessions`), and read, message, interrupt or stop a session or a thread it did not start (`read_thread`, `message_thread`, `stop_thread`), as its `sessions` and `oversee` keys allow. A session a bot opened shows which bot opened it and why, in the picker and the session's first message."
+    title = "Open and list plain sessions for a bot"
+    statement = "Lets a bot's agent open a plain session on a project for the user (`bot new`, the tool `start_session`, step `start_session`) and list plain sessions (`bot sessions`, the tool `list_sessions`), as its `sessions` key allows. Both reach the engine as one `agent_command` request of the wire protocol, which carries a tool's name and arguments and is answered through the same code and the same error type as a call on the tool endpoint. A session a bot opened shows which bot opened it, in its first message and in the record of its thread. Reading, messaging, interrupting and stopping a session or a thread a bot did not start are not built."
     interface = ref.interface("wire_protocol")
     calls = [ref.component("store").operation("commit"), ref.component("engine").operation("dispatch"), ref.component("engine").operation("raise_decision")]
     writes = [ref.component("engine").state("inbox")]
     post = [
-        "`sessions = \"start\"` allows opening sessions. `\"manage\"` also allows listing, reading, messaging and stopping any plain session. `oversee` allows the same for the threads of the tasks of the bots it covers."
-        "A session a bot opens runs with a permission mode no higher than the bot's own, with no more tools, and with the bot's origin."
+        "`sessions = \"start\"` allows opening sessions. `\"manage\"` also allows listing the newest 100 plain sessions. `start_session` in `ask_before` never holds `list_sessions`."
+        "A session a bot opens runs with a permission mode no higher than the bot's own, with no more tools, on the bot's profile and model, and with the bot's origin. A bot has at most three open sessions it opened, and a fourth is refused."
         "A bot's worker thread may not open or list sessions."
-        "When `start_session` is in `ask_before`, the session opens only after the user approves the decision that shows the project and the prompt whole."
+        "The project is resolved to an absolute folder that exists, with symbolic links followed and no `..` part, and a project, a title or a prompt with a control character is refused before anything waits, opens or is logged as an access refusal."
+        "When `start_session` is in `ask_before`, the session opens only after the user approves the decision that shows the resolved project, the mode, the tools, the profile and model and the prompt whole, and it is refused if any of them has changed since."
     ]
     errors = {
-        NotAllowed = "The caller's `sessions` or `oversee` does not cover the session or thread."
+        NotAllowed = "The caller's `sessions` does not cover the call, a worker asked, or the bot already has three open sessions."
+        Invalid = "The call has a control character, an empty or too long text, or a project that is not an absolute folder without a `..` part."
+        ProjectNotFound = "The project is not a folder that exists."
     }
     preserves = [ref.invariant("bot_reach_is_checked")]
     satisfies = [ref.requirement("bots_work_together")]
