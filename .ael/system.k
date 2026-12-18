@@ -846,26 +846,35 @@ impl.Bind(ref.invariant("recording_never_blocks_a_turn")) {
         impl.symbol("a_flood_of_large_bodies_is_held_to_the_byte_bound", file = "crates/botd-store/tests/activity.rs", purpose = "The queue is bounded in bytes as well as in steps.")
         impl.symbol("a_step_the_database_refuses_does_not_fail_the_command", file = "crates/botd-store/tests/activity.rs", purpose = "A step the table refuses is dropped and its command still commits.")
         impl.symbol("the_writer_reconnects_after_its_connection_is_cut", file = "crates/botd-store/tests/activity.rs", purpose = "The writer connects again after its connection is cut, and nothing queued is lost.")
+        impl.symbol("a_body_that_cannot_be_attached_is_lost_and_never_fails_the_command", file = "crates/botd-store/tests/activity.rs", purpose = "A body whose attachment file cannot be written is marked lost in its row, on the writer's path and in a command's commit, and neither fails.")
     ]
 }
 
 impl.Bind(ref.invariant("secrets_stay_out_of_the_record")) {
     verified_by = [
-        impl.file("crates/botd-store/src/redact.rs", purpose = "Unit tests of the redaction function: overlapping secrets, JSON escaping, nesting, keys, and a secret added later.")
+        impl.file("crates/botd-store/src/redact.rs", purpose = "Unit tests of the redaction function: overlapping secrets, JSON escaping, nesting, keys, typed values, and a secret added later.")
         impl.symbol("a_secret_never_reaches_the_table_by_either_path", file = "crates/botd-store/tests/activity.rs", purpose = "A secret is absent from the table whether the step went through the queue or a batch.")
         impl.symbol("a_secret_is_kept_out_of_every_step", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret typed in a prompt appears in no step the turn leaves.")
+        impl.symbol("a_secret_a_provider_prints_never_reaches_the_event_log", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret a provider prints in a reply, a command and its output is in no event, no step and no state the turn leaves.")
+        impl.symbol("the_values_the_credential_keys_lead_to_are_secrets", file = "crates/botd-server/src/live.rs", purpose = "The values of the env table, of the variables inherit_env passes through and of the files env_files names are the secrets the engine is started with.")
     ]
     unverified = [
-        impl.Gap { reason = "Events are not redacted: a secret a provider puts in an item, or a user types in a message, is stored in the event log unchanged, and the Claude Code and Codex adapters do not yet redact before they emit. Thread and device tokens do not exist yet, so nothing adds them to the redactor; whoever mints one must call Engine::keep_out_of_the_record. A memory server's bot tokens are not added." }
+        impl.Gap { reason = "A message a user types is stored in the event log as typed, since it is also what the provider is sent, and the streaming deltas published to subscribers are not redacted, since they are never stored. Thread and device tokens do not exist yet, so nothing adds them to the redactor: whoever mints one adds it to ActivityConfig::secrets. A memory server's bot tokens are not added." }
     ]
 }
 
 impl.Bind(ref.component("store").config("inline_limit")) {
-    code = [impl.symbol("StepSink::set_inline_limit", purpose = "Sets the largest step body kept in its row, for the writer and the commit path alike.")]
+    code = [
+        impl.symbol("StepSink::set_inline_limit", purpose = "Sets the largest step body kept in its row, for the writer and the commit path alike.")
+        impl.symbol("LiveKeys::apply", file = "crates/botd-server/src/live.rs", purpose = "Applies the live keys of a configuration loaded again, which today is store.inline_limit.")
+        impl.symbol("follow", file = "crates/botd/src/reload.rs", purpose = "Loads the configuration again each time config.toml changes and hands it to the server.")
+    ]
     verified_by = [
         impl.symbol("a_body_over_the_inline_limit_goes_to_an_attachment", file = "crates/botd-store/tests/activity.rs", purpose = "A body over the limit is written to the attachments folder by content hash and the row links it; one under it stays in the row; a changed limit applies to the next step.")
         impl.symbol("a_body_over_the_inline_limit_is_an_attachment", file = "crates/botd-engine/tests/activity.rs", purpose = "A large tool output of a real turn is an attachment and reads back whole.")
         impl.symbol("the_inline_limit_is_a_size_with_a_unit", file = "crates/botd-config/tests/load.rs", purpose = "The key defaults to 64KiB, takes B, KiB, MiB and GiB, and refuses a bare number, another spelling and a value past 1GiB.")
+        impl.symbol("a_reloaded_inline_limit_applies_to_the_next_step", file = "crates/botd-server/tests/wire.rs", purpose = "A running server's step bodies follow a reloaded store.inline_limit.")
+        impl.symbol("a_changed_file_is_applied_and_a_bad_one_is_not", file = "crates/botd/src/reload.rs", purpose = "A changed config.toml is applied, one that does not load applies nothing, and the watch goes on.")
     ]
 }
 
@@ -965,7 +974,12 @@ impl.Bind(ref.component("engine").operation("dispatch")) {
 }
 
 impl.Bind(ref.component("engine").operation("ingest_provider_event")) {
+    code = [
+        impl.symbol("Actor::keep_secrets_out", purpose = "Replaces every secret in the events a provider or the engine decided, in the one place they become events.")
+        impl.symbol("Redactor::redact_json", file = "crates/botd-store/src/redact.rs", purpose = "Redacts an event by way of the JSON it serializes to, and says whether a secret was in it.")
+    ]
     verified_by = [
+        impl.symbol("a_secret_a_provider_prints_never_reaches_the_event_log", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret a provider prints in a reply, a command and its output is replaced in every event before it is stored.")
         impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "Provider items, a command, usage and the turn end are committed as events in order.")
         impl.symbol("streamed_text_reaches_subscribers_as_deltas", file = "crates/botd-engine/tests/session.rs", purpose = "Streamed text reaches a delta subscriber in order, for its thread and turn, and adds up to the message the item settles with.")
         impl.symbol("a_subscriber_sees_every_committed_event_once_in_order", file = "crates/botd-engine/tests/session.rs", purpose = "A subscriber sees each stored event once, in sequence order, and exactly the events the store holds.")

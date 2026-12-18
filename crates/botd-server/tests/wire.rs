@@ -733,18 +733,18 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
     let mut client = running.connect().await;
     // The thread does not exist, so the domain refuses, and the refusal's
     // step holds the command.
-    let refuse = async |client: &mut UnixStream, n: u128| {
-        let thread = botd_domain::ThreadId::from_u128(0x7000 + n);
+    let refuse = async |client: &mut UnixStream, n: u8| {
+        let thread = botd_domain::ThreadId::from_u128(0x7000 + u128::from(n));
         let rename = botd_domain::ThreadCommand::Rename {
             title: "x".to_owned(),
         };
         send(
             client,
             &request(
-                n as u64,
+                u64::from(n),
                 RequestBody::ThreadCommand {
                     thread,
-                    command_id: command(n),
+                    command_id: command(u128::from(n)),
                     command: rename,
                 },
             ),
