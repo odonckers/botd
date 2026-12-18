@@ -541,15 +541,15 @@ A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, 
 
 <!-- generated from the schema: bot -->
 
-| Key               | Type   | Default                         | Meaning                                                                                                                                          |
-| ----------------- | ------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`              | string | derived from the name           | The bot's stable id, which keeps its standing thread and its history when the file is renamed. Without it the id comes from the file name.       |
-| `description`     | string | `""`                            | Shown beside the bot in the TUI and in `bot run --help`.                                                                                         |
-| `instructions`    | string | required                        | Standing instructions, given to the agent ahead of everything else in its thread.                                                                |
-| `model`           | string | `threads.default_model`         | `instance/model`.                                                                                                                                |
-| `model_options`   | table  | `threads.default_model_options` | Model options by id.                                                                                                                             |
-| `permission_mode` | string | `threads.permission_mode`       | The bot's own permission mode. Worker threads it starts take theirs from their profile or `[threads]`.                                           |
-| `soul`            | string | `bots/<name>.soul.md`           | The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`. Empty means no soul. A file named here that does not exist is an error that names it. |
+| Key               | Type   | Default                         | Meaning                                                                                                                                                                                      |
+| ----------------- | ------ | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | string | derived from the name           | The bot's stable id, which keeps its standing thread and its history when the file is renamed. Without it the id comes from the file name. No two files may have one id.                     |
+| `description`     | string | `""`                            | Shown beside the bot in the TUI and in `bot run --help`.                                                                                                                                     |
+| `instructions`    | string | required                        | Standing instructions, given to the agent ahead of everything else in its thread.                                                                                                            |
+| `model`           | string | `threads.default_model`         | `instance/model`.                                                                                                                                                                            |
+| `model_options`   | table  | `threads.default_model_options` | Model options by id.                                                                                                                                                                         |
+| `permission_mode` | string | `threads.permission_mode`       | The bot's own permission mode. Worker threads it starts take theirs from their profile or `[threads]`.                                                                                       |
+| `soul`            | string | `bots/<name>.soul.md`           | The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`, and under it: no absolute path and no `..`. Empty means no soul. A file named here that does not exist is an error that names it. |
 
 <!-- end of generated table -->
 

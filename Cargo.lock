@@ -160,6 +160,7 @@ dependencies = [
  "proptest",
  "tempfile",
  "toml_edit",
+ "uuid",
 ]
 
 [[package]]
