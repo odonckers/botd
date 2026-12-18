@@ -9,6 +9,7 @@
 //! that cannot be reached or does not answer in time is
 //! [`Error::Unavailable`].
 
+pub mod check;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 mod observe;
@@ -41,7 +42,7 @@ pub use priming::{
 pub use tokens::Tokens;
 
 use crate::observe::{Watch, answer_value, call_value, value};
-use crate::transport::{Call, Route};
+use crate::transport::{Call, Caller, Route};
 
 /// Where the memory server is.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -319,11 +320,18 @@ impl Client {
         } else {
             self.deadlines.call
         };
-        let reply = tokio::time::timeout(deadline, transport::send(&self.route, agent, call))
-            .await
-            .map_err(|_| {
-                Error::Unavailable(format!("no answer within {} s", deadline.as_secs_f32()))
-            })??;
+        let reply = tokio::time::timeout(
+            deadline,
+            transport::send(
+                &self.route,
+                agent.map_or(Caller::Nobody, Caller::Agent),
+                call,
+            ),
+        )
+        .await
+        .map_err(|_| {
+            Error::Unavailable(format!("no answer within {} s", deadline.as_secs_f32()))
+        })??;
         if reply.status.is_success() {
             return Ok(reply.body.to_vec());
         }

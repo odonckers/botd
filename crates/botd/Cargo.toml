@@ -46,6 +46,8 @@ botd-tui.workspace = true
 botd-client.workspace = true
 botd-config.workspace = true
 botmemd.workspace = true
+# `bot memory check`, which speaks the memory protocol to a server itself.
+botd-memory.workspace = true
 tokio = { version = "1.54.1", features = ["io-std", "io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "time"] }
 # v7 ids for the projects, threads, turns and items a command creates.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
@@ -62,3 +64,6 @@ tempfile = "3"
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
 botd-engine = { workspace = true, features = ["fake", "testing"] }
+# A minimal memory server, and ones that break a rule, for `bot memory check`.
+botd-memory-server.workspace = true
+time = "0.3.55"

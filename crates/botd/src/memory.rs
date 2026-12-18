@@ -18,6 +18,8 @@ use clap::{Args, Subcommand};
 
 use crate::session::{Failed, fail, run};
 
+mod check;
+
 /// The largest page the memory protocol allows.
 const MOST: u16 = 500;
 
@@ -69,6 +71,17 @@ enum Command {
     /// Store the bot's token for a memory server reached over TCP, read
     /// from standard input.
     Login { bot: BotName },
+    /// Check that a memory server keeps the memory protocol and Priming.
+    /// It acts as the agent `botd-check`, and forgets what it wrote when
+    /// the server offers forget.
+    Check {
+        /// A socket path or an http:// URL. Default: the server
+        /// `memory.server` names.
+        server: Option<String>,
+        /// Print the report as one line of JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// A bot and one memory of its mind.
@@ -81,11 +94,15 @@ struct One {
 
 pub fn memory(args: MemoryArgs, flags: &[String]) -> ExitCode {
     let mind = if args.person { Mind::Person } else { Mind::Bot };
-    if let Command::Login { bot } = &args.command {
-        return match login(bot) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(Failed(code)) => code,
-        };
+    match &args.command {
+        Command::Login { bot } => {
+            return match login(bot) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(Failed(code)) => code,
+            };
+        }
+        Command::Check { server, json } => return check::run(server.clone(), *json, flags),
+        _ => {}
     }
     // Read before connecting, so a folder that cannot be read sends nothing.
     let files = match &args.command {
@@ -152,7 +169,9 @@ pub fn memory(args: MemoryArgs, flags: &[String]) -> ExitCode {
             }
             Command::Export { bot, dir } => curator.export(&bot, &dir).await,
             Command::Import { bot, dir } => curator.import(&bot, &dir, files).await,
-            Command::Login { .. } => unreachable!("handled without a server"),
+            Command::Login { .. } | Command::Check { .. } => {
+                unreachable!("handled without a server")
+            }
         }
     })
 }

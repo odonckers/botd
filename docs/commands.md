@@ -208,8 +208,37 @@ Sees and fixes what a bot remembers, through the memory server that [`memory.ser
 | `forget <bot> <id>` | Forget a memory. |
 | `export <bot> <dir>`, `import <bot> <dir>` | Write the mind to a folder as Markdown files, or add one. An imported file whose id the mind holds replaces that memory. |
 | `login <bot>` | Store the bot's token for a server reached over TCP, read from standard input, in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`. Tokens never go in `config.toml`. |
+| `check [<server>]` | Check a memory server against the memory protocol and Priming. See below. |
 
 An export or import travels in one message of the [wire protocol](./specs/wire/framing.md), at most 16 MiB; with botmemd, copy the mind's folder for anything larger. The server gets two minutes for an export or import, and ten seconds for any other call. This build reaches a server over TCP only with `http://` on a loopback address.
+
+### `bot memory check`
+
+```sh
+bot memory check                          # the server memory.server names
+bot memory check /run/user/1000/mymemory.sock
+bot memory check http://127.0.0.1:4673 --json
+```
+
+Checks a memory server against the [memory protocol](./specs/memory.md) and the promises of [Priming](./specs/priming.md) a client can see from outside. It talks to the server itself, not through botd. It sends every call the server lists, with good input and bad, and prints each rule on one line: `pass`, `FAIL` or `skip`, and why. It exits 0 when no rule fails and 1 when one does. `--json` prints the report as one line of JSON for scripts.
+
+| Rule | What it holds the server to |
+| --- | --- |
+| `capabilities` | `GET /v1/capabilities` names protocol `0.1`, Priming `0.6-draft`, the server, and only known calls, each once. |
+| `prime-and-remember` | Capabilities list `prime` and `remember`. `remember` answers `201` with an id, and `prime` answers `200`. |
+| `answer-schema` | A priming has every field [`answer.schema.json`](./specs/priming/answer.schema.json) requires, and each `ref` is the start of its id and names one memory. |
+| `memory-block` | Each layer's text is its items rendered by [the memory block](./specs/priming.md#the-memory-block) rules, byte for byte, and each item's `tokens` is right. |
+| `budget` | Each layer's items fit the budget sent. With every budget 0, each layer is empty and `left_out` counts the memory that filled it. |
+| `hashes` | `standing.hash` and `context_hash` are the SHA-256 Priming names. The current standing hash, sent with another event, gives `{hash, unchanged: true}` alone, and a stale one gives the text again. |
+| `decision-id` | Every priming has a decision id of its own. |
+| `remembered-is-found` | A remembered episode comes back in a priming whose event repeats its words, or in `list` where the server offers it. |
+| `agent-required` | On a socket, a call with no `Memory-Agent`, or a name that breaks the rule, gets `400`. Over TCP, no token or an unknown one gets `401`. |
+| `person-refused` | `prime` and `remember` as the person get `403`. Skipped over TCP, where the person signs in with a token of their own. |
+| `bad-body` | A body that is not JSON, an empty event, a budget over 20,000, an unknown kind or source type, and a `null` in a payload each get `400` with the protocol's error body. |
+| `listed-calls` | Each curation call the server lists answers good input, and refuses bad input: `404` for an unknown id, `400` for a bad query or body. Skipped when it lists none. |
+| `unlisted-calls` | Each curation call the server leaves out answers `501` with `unsupported`. Skipped when it lists them all. |
+
+The check acts as its own agent, `botd-check`, and never as one of your bots or as you. It writes a few memories in that agent's mind and forgets them at the end when the server offers `forget`. When it cannot, it says so and lists the ids it left. A server reached over TCP needs a token for `botd-check`, stored with `bot memory login botd-check`. It does not check the promises that need a second channel, such as a memory never reaching a channel whose readers may not see it.
 
 ## `bot log`
 
