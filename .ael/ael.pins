@@ -546,7 +546,7 @@
         "crates::botd-engine::tests::origins::a_worker_keeps_the_chain_of_the_task_it_works": {
           "file": "crates/botd-engine/tests/origins.rs",
           "signature_hash": "0bc0b3c4eb96e2bc0d0e0473face100d52083aff322c6194f3eeb2093a0b8b5c",
-          "body_hash": "4a3c4bc6c941b6a7b9a01e15f81d948b963e77091ee2b12980511ff6437f4704"
+          "body_hash": "c74ab69b47d32a62d77c0f5ea33d2393dce6a24560473595a2cee10b9988c241"
         },
         "crates::botd-engine::tests::origins::an_author_a_tool_call_claims_is_ignored": {
           "file": "crates/botd-engine/tests/origins.rs",

@@ -227,7 +227,18 @@ async fn a_worker_keeps_the_chain_of_the_task_it_works() {
     let task = working_task(&engine, ALICE, "alice", 1).await;
     let worker: ThreadId = running_worker(&engine, alice, task).await;
 
-    let running = rows(&engine, "alice@test", "event.turn_running").await;
+    // The turn is in flight before the provider reports it running.
+    let mut running = rows(&engine, "alice@test", "event.turn_running").await;
+    for _ in 0..100 {
+        if running
+            .iter()
+            .any(|r| r.thread.as_deref() == Some(&worker.to_string()))
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        running = rows(&engine, "alice@test", "event.turn_running").await;
+    }
     let on_worker: Vec<_> = running
         .iter()
         .filter(|r| r.thread.as_deref() == Some(&worker.to_string()))
