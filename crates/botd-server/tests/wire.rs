@@ -1761,23 +1761,20 @@ async fn a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools() {
     assert_eq!((listed.task, listed.parent), (Some(task), Some(bot.thread)));
     assert_eq!(listed.title, "Edit the parser.");
 
+    // A call whose arguments do not fit says why, and what the tool takes.
     for (arguments, named) in [
-        (serde_json::json!({}), "`prompt` is required"),
-        (
-            serde_json::json!({"prompt": 4}),
-            "`prompt` must be a string",
-        ),
-        (
-            serde_json::json!({"prompt": "x", "task": "nope"}),
-            "`task` must be an id",
-        ),
+        (serde_json::json!({}), "missing field `prompt`"),
+        (serde_json::json!({"prompt": 4}), "invalid type"),
+        (serde_json::json!({"prompt": "x", "task": "nope"}), "`task`"),
         (
             serde_json::json!({"prompt": "x", "task": task, "permission_mode": "root"}),
-            "`permission_mode` must be",
+            "unknown variant `root`",
         ),
     ] {
         let (refused, said) = tool(&bot, "start_worker", arguments).await;
-        assert!(refused && said.as_str().unwrap().contains(named), "{said}");
+        let said = said.as_str().unwrap();
+        assert!(refused && said.contains(named), "{said}");
+        assert!(said.contains("`prompt` (required)"), "{said}");
     }
     running.stop().await;
 }

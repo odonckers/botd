@@ -8,12 +8,12 @@ mod support;
 use std::path::Path;
 
 use botd_domain::{
-    BotCommand, BotId, BotStream, InboxSource, InboxState, ItemContent, PermissionMode, Rejection,
-    StreamId, Task, TaskId, TaskPhase, TaskReport, ThreadId, ThreadRole, TurnOutcome,
+    BotCommand, BotId, BotStream, InboxSource, InboxState, ItemContent, PermissionMode,
+    ProjectSelector, Rejection, StreamId, Task, TaskId, TaskPhase, ThreadId, ThreadRole,
+    TurnOutcome,
 };
-use botd_engine::{
-    BotDecl, Bots, Engine, Outcome, ProjectRef, StartWorker, SubmitError, TaskRequest, ToolError,
-};
+use botd_engine::{AgentTool, BotDecl, Bots, Engine, Outcome, SubmitError, TaskRequest, ToolError};
+use serde_json::{Value, json};
 use support::{Env, PATIENCE, Setup, command, state_of, wait_no_pending_effects, wait_until_on};
 
 #[test]
@@ -163,22 +163,67 @@ async fn working_task(engine: &Engine, bot: BotId, n: u128, prompt: &str) -> Tas
     task
 }
 
-fn call(prompt: &str, task: Option<TaskId>) -> StartWorker {
-    StartWorker {
-        prompt: prompt.to_owned(),
-        task,
-        title: None,
-        permission_mode: None,
-    }
+/// What `start_worker` is asked: a prompt, and perhaps the task.
+fn call(prompt: &str, task: Option<TaskId>) -> Value {
+    json!({"prompt": prompt, "task": task})
+}
+
+/// Calls a tool as `caller`.
+async fn tool(
+    engine: &Engine,
+    caller: ThreadId,
+    tool: AgentTool,
+    arguments: Value,
+) -> Result<Value, ToolError> {
+    engine.call_tool(caller, tool, Some(arguments)).await
+}
+
+/// The id a tool's answer holds under `key`.
+fn id_in<T: std::str::FromStr>(answer: &Value, key: &str) -> T {
+    answer[key]
+        .as_str()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_else(|| panic!("an id under `{key}` in {answer}"))
+}
+
+/// Starts a worker as `caller`, and answers its thread and its task.
+async fn start_worker(
+    engine: &Engine,
+    caller: ThreadId,
+    arguments: Value,
+) -> Result<(ThreadId, TaskId), ToolError> {
+    let answer = tool(engine, caller, AgentTool::StartWorker, arguments).await?;
+    Ok((id_in(&answer, "thread"), id_in(&answer, "task")))
+}
+
+/// Sends a message as `caller`.
+async fn message(
+    engine: &Engine,
+    caller: ThreadId,
+    thread: ThreadId,
+    text: &str,
+) -> Result<Value, ToolError> {
+    let arguments = json!({"thread": thread, "text": text});
+    tool(engine, caller, AgentTool::MessageThread, arguments).await
+}
+
+/// Reports on a task as `caller`, and answers the phase it is in.
+async fn report(
+    engine: &Engine,
+    caller: ThreadId,
+    task: TaskId,
+    kind: &str,
+    text: &str,
+) -> Result<Value, ToolError> {
+    let arguments = json!({"task": task, "report": kind, "text": text});
+    tool(engine, caller, AgentTool::ReportTask, arguments).await
 }
 
 /// Starts a worker for `task` as `caller` and waits until its turn runs.
 async fn running_worker(engine: &Engine, caller: ThreadId, task: TaskId) -> ThreadId {
-    let worker = engine
-        .start_worker(caller, call("Wait.", Some(task)))
+    let (worker, _) = start_worker(engine, caller, call("Wait.", Some(task)))
         .await
-        .unwrap()
-        .thread;
+        .unwrap();
     wait_until_on(engine, worker, "the worker's turn to run", |s| {
         s.thread().is_some_and(|t| t.in_flight_turn().is_some())
     })
@@ -356,20 +401,14 @@ async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
     )
     .await;
 
-    let started_worker = engine
-        .start_worker(
-            standing,
-            StartWorker {
-                prompt: "Write the parser.".to_owned(),
-                task: Some(submitted.task),
-                title: None,
-                permission_mode: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(started_worker.task, submitted.task);
-    let worker = started_worker.thread;
+    let (worker, served) = start_worker(
+        &engine,
+        standing,
+        call("Write the parser.", Some(submitted.task)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(served, submitted.task);
 
     let state = wait_until_on(&engine, worker, "the worker's turn to settle", |s| {
         s.thread().is_some_and(|t| {
@@ -474,9 +513,7 @@ async fn a_cancelled_task_takes_no_more_workers_and_cancels_to_no_effect() {
         .await
         .unwrap();
 
-    let more = engine
-        .start_worker(standing, call("More.", Some(task)))
-        .await;
+    let more = start_worker(&engine, standing, call("More.", Some(task))).await;
     assert!(refused(&more, "cancelled"), "{more:?}");
     // Cancelling it again records nothing.
     let again = engine
@@ -510,28 +547,20 @@ async fn a_worker_is_started_for_a_named_open_task_within_its_parents_mode() {
     let task = working_task(&engine, bot.id, 1, "Split me.").await;
 
     // A standing thread names the task, and one that is its bot's.
-    let unnamed = engine.start_worker(standing, call("Go.", None)).await;
+    let unnamed = start_worker(&engine, standing, call("Go.", None)).await;
     assert!(refused(&unnamed, &task.to_string()), "{unnamed:?}");
     let strange = TaskId::from_u128(0x99);
-    let strange = engine
-        .start_worker(standing, call("Go.", Some(strange)))
-        .await;
+    let strange = start_worker(&engine, standing, call("Go.", Some(strange))).await;
     assert!(refused(&strange, "not one of this bot's"), "{strange:?}");
-    let empty = engine.start_worker(standing, call("  ", Some(task))).await;
+    let empty = start_worker(&engine, standing, call("  ", Some(task))).await;
     assert!(matches!(empty, Err(ToolError::Refused(_))));
     // Nor may a worker run in a mode wider than its parent's.
-    let wide = StartWorker {
-        permission_mode: Some(PermissionMode::FullAccess),
-        ..call("Go.", Some(task))
-    };
-    let wide = engine.start_worker(standing, wide).await;
+    let wide = json!({"prompt": "Go.", "task": task, "permission_mode": "full_access"});
+    let wide = start_worker(&engine, standing, wide).await;
     assert!(refused(&wide, "wider"), "{wide:?}");
 
-    let narrow = StartWorker {
-        permission_mode: Some(PermissionMode::ApprovalRequired),
-        ..call("Go.", Some(task))
-    };
-    let worker = engine.start_worker(standing, narrow).await.unwrap().thread;
+    let narrow = json!({"prompt": "Go.", "task": task, "permission_mode": "approval_required"});
+    let (worker, _) = start_worker(&engine, standing, narrow).await.unwrap();
     let found = wait_until_on(&engine, worker, "the worker to exist", |s| {
         s.thread().is_some()
     })
@@ -552,32 +581,25 @@ async fn a_worker_serves_its_own_task_and_leaves_reporting_to_the_bot() {
     let worker = running_worker(&engine, standing, task).await;
 
     let other = TaskId::from_u128(0x99);
-    let other = engine.start_worker(worker, call("Go.", Some(other))).await;
+    let other = start_worker(&engine, worker, call("Go.", Some(other))).await;
     assert!(refused(&other, "serves task"), "{other:?}");
     // It may start a sibling for its own task, naming it or not.
-    let sibling = engine
-        .start_worker(worker, call("Help.", None))
+    let (_, served) = start_worker(&engine, worker, call("Help.", None))
         .await
         .unwrap();
-    assert_eq!(sibling.task, task);
-    let subtask = engine
-        .create_subtask(worker, task, "Part".to_owned(), "A part.".to_owned())
-        .await;
+    assert_eq!(served, task);
+    let subtask = json!({"parent": task, "title": "Part", "brief": "A part."});
+    let subtask = tool(&engine, worker, AgentTool::CreateSubtask, subtask).await;
     assert!(
         refused(&subtask, "Only the bot's own thread"),
         "{subtask:?}"
     );
-    let status = TaskReport::Status {
-        line: "x".to_owned(),
-    };
-    let report = engine.report_task(worker, task, status).await;
-    assert!(refused(&report, "Only the bot's own thread"), "{report:?}");
+    let status = report(&engine, worker, task, "status", "x").await;
+    assert!(refused(&status, "Only the bot's own thread"), "{status:?}");
 
     // A thread that belongs to no bot has no tools.
     support::create_thread(&engine).await;
-    let session = engine
-        .start_worker(support::THREAD, call("Go.", None))
-        .await;
+    let session = start_worker(&engine, support::THREAD, call("Go.", None)).await;
     assert!(refused(&session, "no bot"), "{session:?}");
     engine.shutdown().await;
 }
@@ -591,28 +613,21 @@ async fn messages_go_between_the_threads_of_one_bot_only() {
     let worker = running_worker(&engine, standing, task).await;
     support::create_thread(&engine).await;
 
-    engine
-        .message_thread(worker, standing, "Which flag?".to_owned())
+    message(&engine, worker, standing, "Which flag?")
         .await
         .unwrap();
-    engine
-        .message_thread(standing, worker, "The long one.".to_owned())
+    message(&engine, standing, worker, "The long one.")
         .await
         .unwrap();
-    let to_self = engine
-        .message_thread(standing, standing, "Hi.".to_owned())
-        .await;
+    let to_self = message(&engine, standing, standing, "Hi.").await;
     assert!(refused(&to_self, "itself"), "{to_self:?}");
-    let to_session = engine
-        .message_thread(standing, support::THREAD, "Hi.".to_owned())
-        .await;
+    let to_session = message(&engine, standing, support::THREAD, "Hi.").await;
     assert!(matches!(to_session, Err(ToolError::Refused(_))));
-    let blank = engine
-        .message_thread(standing, worker, " ".to_owned())
-        .await;
+    let blank = message(&engine, standing, worker, " ").await;
     assert!(matches!(blank, Err(ToolError::Refused(_))));
 
-    let from = |sender: ThreadId, text: &'static str| {
+    // Each reads who sent it, so that no one is taken for the person.
+    let from = |sender: ThreadId, text: String| {
         move |s: &botd_domain::ThreadStream| {
             s.thread().is_some_and(|t| {
                 t.inbox().iter().any(|e| {
@@ -626,14 +641,20 @@ async fn messages_go_between_the_threads_of_one_bot_only() {
         &engine,
         standing,
         "the worker's message",
-        from(worker, "Which flag?"),
+        from(
+            worker,
+            format!("Message from worker thread {worker} (task {task}):\n\nWhich flag?"),
+        ),
     )
     .await;
     wait_until_on(
         &engine,
         worker,
         "the bot's message",
-        from(standing, "The long one."),
+        from(
+            standing,
+            format!("Message from the bot's standing thread {standing}:\n\nThe long one."),
+        ),
     )
     .await;
     engine.shutdown().await;
@@ -654,29 +675,18 @@ async fn a_bot_reports_splits_and_ends_a_task_through_its_tools() {
     })
     .await;
 
-    let phase = engine
-        .report_task(
-            standing,
-            task,
-            TaskReport::Status {
-                line: "Reading the code.".to_owned(),
-            },
-        )
+    let phase = report(&engine, standing, task, "status", "Reading the code.")
         .await
         .unwrap();
-    assert_eq!(phase, TaskPhase::Working);
+    assert_eq!(phase["phase"], "working");
     let found = task_of(&engine, bot.id, task).await;
     assert_eq!(found.doing(), Some("Reading the code."));
 
-    let part = engine
-        .create_subtask(
-            standing,
-            task,
-            "A part".to_owned(),
-            "Just a part.".to_owned(),
-        )
+    let subtask = json!({"parent": task, "title": "A part", "brief": "Just a part."});
+    let part = tool(&engine, standing, AgentTool::CreateSubtask, subtask)
         .await
         .unwrap();
+    let part: TaskId = id_in(&part, "task");
     assert_eq!(
         task_of(&engine, bot.id, part).await.phase(),
         TaskPhase::Working
@@ -684,40 +694,18 @@ async fn a_bot_reports_splits_and_ends_a_task_through_its_tools() {
     assert_eq!(task_of(&engine, bot.id, part).await.parent(), Some(task));
 
     // The whole is done only when its parts are, and the refusal says which.
-    let early = engine
-        .report_task(
-            standing,
-            task,
-            TaskReport::Done {
-                summary: "All of it.".to_owned(),
-            },
-        )
-        .await;
+    let early = report(&engine, standing, task, "done", "All of it.").await;
     assert!(
         matches!(&early, Err(ToolError::Refused(w)) if w.contains(&part.to_string())),
         "{early:?}"
     );
-    engine
-        .report_task(
-            standing,
-            part,
-            TaskReport::Done {
-                summary: "The part.".to_owned(),
-            },
-        )
+    report(&engine, standing, part, "done", "The part.")
         .await
         .unwrap();
-    let phase = engine
-        .report_task(
-            standing,
-            task,
-            TaskReport::Done {
-                summary: "All of it.".to_owned(),
-            },
-        )
+    let phase = report(&engine, standing, task, "done", "All of it.")
         .await
         .unwrap();
-    assert_eq!(phase, TaskPhase::Done);
+    assert_eq!(phase["phase"], "done");
     let ended = task_of(&engine, bot.id, task).await;
     assert_eq!(
         ended.outcome(),
@@ -726,15 +714,7 @@ async fn a_bot_reports_splits_and_ends_a_task_through_its_tools() {
         })
     );
     assert_eq!(ended.doing(), None);
-    let late = engine
-        .report_task(
-            standing,
-            task,
-            TaskReport::Status {
-                line: "More.".to_owned(),
-            },
-        )
-        .await;
+    let late = report(&engine, standing, task, "status", "More.").await;
     assert!(
         matches!(&late, Err(ToolError::Refused(w)) if w.contains("done")),
         "{late:?}"
@@ -762,19 +742,9 @@ async fn a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session() {
         t.phase() == TaskPhase::Working
     })
     .await;
-    let worker = engine
-        .start_worker(
-            standing,
-            StartWorker {
-                prompt: "Wait.".to_owned(),
-                task: Some(task),
-                title: None,
-                permission_mode: None,
-            },
-        )
+    let (worker, _) = start_worker(&engine, standing, call("Wait.", Some(task)))
         .await
-        .unwrap()
-        .thread;
+        .unwrap();
     wait_until_on(&engine, worker, "the worker's turn to run", |s| {
         s.thread().is_some_and(|t| t.in_flight_turn().is_some())
     })
@@ -824,7 +794,9 @@ async fn a_task_names_its_project_by_title_or_path() {
 
     // A path that is a folder opens a project for it, once.
     let by_path = |n, path: &Path| TaskRequest {
-        project: Some(ProjectRef::Path(path.to_owned())),
+        project: Some(ProjectSelector::Path {
+            path: path.to_string_lossy().into_owned(),
+        }),
         ..request(&format!("Task {n}."))
     };
     let first = engine
@@ -853,7 +825,9 @@ async fn a_task_names_its_project_by_title_or_path() {
 
     // The title finds it.
     let named = TaskRequest {
-        project: Some(ProjectRef::Name("work-here".to_owned())),
+        project: Some(ProjectSelector::Name {
+            name: "work-here".to_owned(),
+        }),
         ..request("By name.")
     };
     let third = engine.submit_task(command(3), named).await.unwrap();
@@ -870,9 +844,15 @@ async fn a_task_names_its_project_by_title_or_path() {
         .tasks()
         .len();
     for project in [
-        ProjectRef::Name("nonesuch".to_owned()),
-        ProjectRef::Path(dir.path().join("missing")),
-        ProjectRef::Path("relative/path".into()),
+        ProjectSelector::Name {
+            name: "nonesuch".to_owned(),
+        },
+        ProjectSelector::Path {
+            path: dir.path().join("missing").to_string_lossy().into_owned(),
+        },
+        ProjectSelector::Path {
+            path: "relative/path".to_owned(),
+        },
     ] {
         let refused = engine
             .submit_task(
@@ -963,5 +943,375 @@ async fn a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_ba
         s.thread().is_some_and(|t| t.inbox()[0].attempts() >= 2)
     })
     .await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_queued_before_a_task_is_cancelled_is_never_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
+    let task = working_task(&engine, bot.id, 1, "Never finish.").await;
+    let worker = running_worker(&engine, standing, task).await;
+    message(&engine, standing, worker, "One more thing.")
+        .await
+        .unwrap();
+    let waiting = wait_until_on(&engine, worker, "the message to wait", |s| {
+        s.thread().is_some_and(|t| !t.inbox().is_empty())
+    })
+    .await;
+    let waiting = waiting.thread().unwrap();
+    assert_eq!(
+        waiting.inbox_state(&waiting.inbox()[0]),
+        InboxState::Pending
+    );
+
+    engine
+        .bot_command(bot.id, command(2), BotCommand::CancelTask { task })
+        .await
+        .unwrap();
+    let state = wait_until_on(&engine, worker, "the worker's turn to end", |s| {
+        s.thread()
+            .is_some_and(|t| t.turns().iter().all(|turn| turn.phase().is_settled()))
+    })
+    .await;
+    wait_no_pending_effects(&engine).await;
+    // The worker stopped, and the message was given up on, not read.
+    let state = state_of(&engine, worker)
+        .await
+        .thread()
+        .cloned()
+        .unwrap_or_else(|| panic!("the worker is a thread: {state:?}"));
+    assert_eq!(state.turns().len(), 1, "{:?}", state.turns());
+    assert_eq!(state.inbox_state(&state.inbox()[0]), InboxState::Dropped);
+    // A worker whose task ended takes no more calls, and nobody may message it.
+    let late = message(&engine, worker, standing, "Still here?").await;
+    assert!(refused(&late, "stopped"), "{late:?}");
+    let to_it = message(&engine, standing, worker, "Wake up.").await;
+    assert!(refused(&to_it, "not a worker"), "{to_it:?}");
+    engine.shutdown().await;
+}
+
+/// The first turn of a thread says its piece and ends, the second hangs.
+const SAYS_THEN_HANGS: &str = "
+started
+say Done.
+complete
+---
+started
+hang
+";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_queued_before_its_task_ended_is_not_read_afterwards() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, standing) = started(&env, SAYS_THEN_HANGS, dir.path()).await;
+    let task = working_task(&engine, bot.id, 1, "Hear back.").await;
+    // The standing thread is busy with a second turn, so what comes in waits.
+    support::send_on(&engine, standing, command(2), 7, "Stay busy.").await;
+    support::wait_phase_on(
+        &engine,
+        standing,
+        support::turn(7),
+        botd_domain::TurnPhase::Running,
+    )
+    .await;
+    let (worker, _) = start_worker(&engine, standing, call("Say it.", Some(task)))
+        .await
+        .unwrap();
+    wait_until_on(&engine, worker, "the worker's turn to settle", |s| {
+        s.thread().is_some_and(|t| {
+            !t.turns().is_empty() && t.turns().iter().all(|turn| turn.phase().is_settled())
+        })
+    })
+    .await;
+    let waiting = wait_until_on(&engine, standing, "the worker's result", |s| {
+        s.thread().is_some_and(|t| {
+            t.inbox()
+                .iter()
+                .any(|e| matches!(e.source(), InboxSource::WorkerResult { .. }))
+        })
+    })
+    .await;
+    let waiting = waiting.thread().unwrap();
+    let result = waiting
+        .inbox()
+        .iter()
+        .find(|e| matches!(e.source(), InboxSource::WorkerResult { .. }))
+        .unwrap();
+    assert_eq!(waiting.inbox_state(result), InboxState::Pending);
+
+    // The task ends, and then the standing thread is free to read.
+    engine
+        .bot_command(bot.id, command(3), BotCommand::CancelTask { task })
+        .await
+        .unwrap();
+    let outcome = engine
+        .dispatch(
+            standing,
+            command(4),
+            botd_domain::ThreadCommand::Interrupt {
+                turn: support::turn(7),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
+    wait_until_on(&engine, standing, "the result to be given up on", |s| {
+        s.thread().is_some_and(|t| {
+            t.inbox()
+                .iter()
+                .filter(|e| matches!(e.source(), InboxSource::WorkerResult { .. }))
+                .all(|e| t.inbox_state(e) == InboxState::Dropped)
+        })
+    })
+    .await;
+    wait_no_pending_effects(&engine).await;
+    let state = state_of(&engine, standing).await;
+    // Reading the task and the one turn left hanging: nothing more.
+    assert_eq!(state.thread().unwrap().turns().len(), 2);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_for_a_replaced_standing_thread_reaches_the_one_that_took_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, old) = started(&env, HANGS, dir.path()).await;
+    let task = working_task(&engine, bot.id, 1, "Outlive the thread.").await;
+    let worker = running_worker(&engine, old, task).await;
+
+    let moved = BotDecl {
+        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        ..bot.clone()
+    };
+    assert!(engine.set_bots(declared(&[&moved])).await.is_empty());
+    let new = standing_of(&engine, bot.id).await;
+    assert_ne!(new, old);
+    wait_until_on(&engine, old, "the old thread to be archived", |s| {
+        s.thread().is_some_and(botd_domain::Thread::is_archived)
+    })
+    .await;
+
+    // The worker's turn ends after the thread that started it was replaced.
+    let turn = state_of(&engine, worker).await.thread().unwrap().turns()[0].id();
+    engine
+        .dispatch(
+            worker,
+            command(5),
+            botd_domain::ThreadCommand::Interrupt { turn },
+        )
+        .await
+        .unwrap();
+    let state = wait_until_on(&engine, new, "the worker's result", |s| {
+        s.thread().is_some_and(|t| {
+            t.inbox()
+                .iter()
+                .any(|e| matches!(e.source(), InboxSource::WorkerResult { .. }))
+        })
+    })
+    .await;
+    let found = state
+        .thread()
+        .unwrap()
+        .inbox()
+        .iter()
+        .find(|e| matches!(e.source(), InboxSource::WorkerResult { .. }))
+        .unwrap();
+    assert_eq!(
+        found.source(),
+        InboxSource::WorkerResult {
+            task,
+            thread: worker
+        }
+    );
+    wait_no_pending_effects(&engine).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_may_message_only_its_parent_and_the_standing_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
+    let task = working_task(&engine, bot.id, 1, "Talk.").await;
+    let first = running_worker(&engine, standing, task).await;
+    let second = running_worker(&engine, standing, task).await;
+    // A worker reaches the thread that started it, and the bot's own.
+    let (child, _) = start_worker(&engine, first, call("Help.", None))
+        .await
+        .unwrap();
+    wait_until_on(&engine, child, "the child to exist", |s| {
+        s.thread().is_some()
+    })
+    .await;
+    message(&engine, child, first, "Parent?").await.unwrap();
+    message(&engine, child, standing, "Chief?").await.unwrap();
+    // Not a sibling, nor a thread it started.
+    let sibling = message(&engine, first, second, "Hi.").await;
+    assert!(
+        refused(&sibling, "only the thread that started it"),
+        "{sibling:?}"
+    );
+    let down = message(&engine, first, child, "Hi.").await;
+    assert!(
+        refused(&down, "only the thread that started it"),
+        "{down:?}"
+    );
+
+    // The same words in the same turn are one message.
+    message(&engine, standing, first, "Once.").await.unwrap();
+    message(&engine, standing, first, "Once.").await.unwrap();
+    let state = wait_until_on(&engine, first, "the message", |s| {
+        s.thread().is_some_and(|t| !t.inbox().is_empty())
+    })
+    .await;
+    let said = |t: &botd_domain::Thread| {
+        t.inbox()
+            .iter()
+            .filter(|e| e.text().ends_with("Once."))
+            .count()
+    };
+    assert_eq!(said(state.thread().unwrap()), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_an_agent_writes_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
+
+    // A title a client names is refused over its limit, and one made from a
+    // prompt is cut to it.
+    let long_title = TaskRequest {
+        title: Some("t".repeat(121)),
+        ..request("Go.")
+    };
+    let refused_title = engine.submit_task(command(1), long_title).await;
+    assert!(
+        matches!(
+            refused_title,
+            Err(SubmitError::Rejected(Rejection::TooLong {
+                field: botd_domain::TextField::Title,
+                limit: 120
+            }))
+        ),
+        "{refused_title:?}"
+    );
+    let long_prompt = engine
+        .submit_task(command(2), request(&"p".repeat(20_001)))
+        .await;
+    assert!(
+        matches!(
+            long_prompt,
+            Err(SubmitError::Rejected(Rejection::TooLong {
+                field: botd_domain::TextField::Brief,
+                ..
+            }))
+        ),
+        "{long_prompt:?}"
+    );
+    let cut = engine
+        .submit_task(command(3), request(&"w".repeat(500)))
+        .await
+        .unwrap();
+    let cut = task_of(&engine, bot.id, cut.task).await;
+    assert_eq!(cut.title().chars().count(), 120);
+    wait_task(&engine, bot.id, cut.id(), "the task to be taken", |t| {
+        t.phase() == TaskPhase::Working
+    })
+    .await;
+
+    // The tools say which text is too long, and by how much it may be.
+    let task = cut.id();
+    let title = json!({"prompt": "Go.", "task": task, "title": "t".repeat(121)});
+    let title = start_worker(&engine, standing, title).await;
+    assert!(
+        refused(&title, "title") && refused(&title, "120"),
+        "{title:?}"
+    );
+    let prompt = json!({"prompt": "p".repeat(20_001), "task": task});
+    let prompt = start_worker(&engine, standing, prompt).await;
+    assert!(
+        refused(&prompt, "prompt") && refused(&prompt, "20000"),
+        "{prompt:?}"
+    );
+    let line = report(&engine, standing, task, "status", &"s".repeat(501)).await;
+    assert!(
+        refused(&line, "status line") && refused(&line, "500"),
+        "{line:?}"
+    );
+    let sub = json!({"parent": task, "title": "t".repeat(121), "brief": "b"});
+    let sub = tool(&engine, standing, AgentTool::CreateSubtask, sub).await;
+    assert!(refused(&sub, "title"), "{sub:?}");
+    // Nothing the refusals carried was recorded.
+    let state = bot_state(&engine, bot.id).await;
+    let found = state.bot().unwrap();
+    assert_eq!(found.tasks().len(), 1);
+    assert_eq!(found.task(task).unwrap().doing(), None);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_whose_project_was_removed_gets_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, _) = started(&env, SAYS, dir.path()).await;
+    let work = dir.path().join("work-here");
+    std::fs::create_dir_all(&work).unwrap();
+    let by_path = |path: String| TaskRequest {
+        project: Some(ProjectSelector::Path { path }),
+        ..request("Work.")
+    };
+    let path = work.to_string_lossy().into_owned();
+
+    let first = engine
+        .submit_task(command(1), by_path(path.clone()))
+        .await
+        .unwrap();
+    let project = task_of(&engine, bot.id, first.task)
+        .await
+        .project()
+        .unwrap();
+    // A trailing slash is the same folder.
+    let slashed = engine
+        .submit_task(command(2), by_path(format!("{path}/")))
+        .await
+        .unwrap();
+    assert_eq!(
+        task_of(&engine, bot.id, slashed.task).await.project(),
+        Some(project)
+    );
+
+    // Once the project is removed, the folder is not under it any more.
+    let removed = engine
+        .dispatch_project(project, command(3), botd_domain::ProjectCommand::Remove)
+        .await
+        .unwrap();
+    assert!(matches!(removed, Outcome::Accepted { .. }), "{removed:?}");
+    let again = engine
+        .submit_task(command(4), by_path(path.clone()))
+        .await
+        .unwrap();
+    let fresh = task_of(&engine, bot.id, again.task)
+        .await
+        .project()
+        .unwrap();
+    assert_ne!(fresh, project);
+    let projects = engine.read(|r| r.projects(None, 100)).await.unwrap();
+    let live: Vec<_> = projects
+        .iter()
+        .filter(|p| p.root == path && !p.removed)
+        .collect();
+    assert_eq!(live.len(), 1, "{projects:?}");
+    assert_eq!(live[0].id, fresh);
+    // And it is the folder's project from then on.
+    let third = engine.submit_task(command(5), by_path(path)).await.unwrap();
+    assert_eq!(
+        task_of(&engine, bot.id, third.task).await.project(),
+        Some(fresh)
+    );
     engine.shutdown().await;
 }

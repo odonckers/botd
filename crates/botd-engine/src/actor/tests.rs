@@ -776,7 +776,7 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
                         steps: vec![],
                         decision: Decision::Accept {
                             events,
-                            effects: owed,
+                            effects: effects::rows(&owed),
                         },
                     },
                 )
@@ -804,4 +804,41 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
         .unwrap();
     assert!(pending.is_empty(), "{pending:?}");
     harness.engine.shutdown().await;
+}
+
+#[test]
+fn a_commit_refused_for_the_callers_mistake_answers_and_leaves_the_actor_going() {
+    let id = CommandId::from_u128(0xC0);
+    let ask = |failure: CommitFailure| {
+        let (reply, mut rx) = oneshot::channel();
+        let went_on = answer(id, Err(failure), reply).is_ok();
+        (went_on, rx.try_recv().expect("an answer"))
+    };
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::CommandIdTaken {
+        command: id,
+        stream: StreamId::Thread(OTHER),
+    }));
+    assert!(went_on);
+    assert!(
+        matches!(said, Err(EngineError::CommandIdTaken { .. })),
+        "{said:?}"
+    );
+
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::EffectIdTaken(id)));
+    assert!(went_on);
+    assert!(
+        matches!(said, Err(EngineError::ReservedCommandId(_))),
+        "{said:?}"
+    );
+
+    // Another command's effect id is not the caller's mistake, and neither is
+    // a store that failed: both stop the actor, and both say so.
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::EffectIdTaken(
+        CommandId::from_u128(0xC1),
+    )));
+    assert!(!went_on);
+    assert!(matches!(said, Err(EngineError::Refused(_))), "{said:?}");
+    let (went_on, said) = ask(CommitFailure::Storage);
+    assert!(!went_on);
+    assert!(matches!(said, Err(EngineError::Unavailable)), "{said:?}");
 }

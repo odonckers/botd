@@ -20,10 +20,11 @@ use std::time::Duration;
 
 use botd_config::bots::{Soul, SoulSource};
 use botd_domain::{
-    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, InboxId, InboxSource,
+    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, InboxSource,
     ItemContent, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId, ProjectStream,
-    ProviderContent, ProviderInstanceId, StepKind, Task, TaskPhase, Thread, ThreadCommand,
-    ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId, TurnOutcome, UserMessage,
+    ProviderContent, ProviderInstanceId, StepKind, TEXT_LIMIT, Task, TaskPhase, Thread,
+    ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId, TurnOutcome,
+    UserMessage,
 };
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
 use botd_provider::TurnInput;
@@ -333,10 +334,7 @@ impl Engine {
         let Some(command) = command else {
             return Ok(project);
         };
-        let outcome = stream::dispatch::<ProjectStream>(&self.shared, project, fresh_id(), {
-            move |s| Ok((s.decide(&command)?, Vec::new()))
-        })
-        .await?;
+        let outcome = self.project_fact(project, fresh_id(), command).await?;
         match outcome {
             Outcome::Accepted { .. } => Ok(project),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
@@ -350,7 +348,7 @@ impl Engine {
     /// owes. A refusal is an error: a bot's own facts are the engine's to
     /// get right.
     async fn dispatch_bot(&self, bot: BotId, command: BotEngineCommand) -> Result<(), EngineError> {
-        match self.bot_fact(bot, fresh_id(), command).await? {
+        match stream::bot_fact(&self.shared, bot, fresh_id(), move |s| s.decide(&command)).await? {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
                 "the bot's stream refused a fact: {rejection}"
@@ -398,11 +396,7 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
         commands.extend(
             bot.open_tasks()
                 .filter(|t| t.phase() == TaskPhase::Queued)
-                .map(|t| EngineCommand::QueueInbox {
-                    item: InboxId::from_uuid(t.id().as_uuid()),
-                    source: InboxSource::Task { task: t.id() },
-                    text: task_text(t),
-                }),
+                .map(|t| task_item(thread, t)),
         );
         let working: Vec<&Task> = bot
             .open_tasks()
@@ -410,9 +404,7 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
             .collect();
         if !working.is_empty() {
             commands.push(EngineCommand::QueueInbox {
-                item: InboxId::from_uuid(
-                    effects::derived("restart", thread, bot.id().as_uuid()).as_uuid(),
-                ),
+                item: effects::inbox_id(thread, "restart", bot.id().as_uuid()),
                 source: InboxSource::Restart,
                 text: restart_text(&working),
             });
@@ -434,8 +426,17 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
     }])
 }
 
+/// The command that puts a task in `thread`'s inbox, read as the task it is.
+pub(crate) fn task_item(thread: ThreadId, task: &Task) -> EngineCommand {
+    EngineCommand::QueueInbox {
+        item: effects::inbox_id(thread, "task", task.id().as_uuid()),
+        source: InboxSource::Task { task: task.id() },
+        text: task_text(task),
+    }
+}
+
 /// What a bot reads when it is handed a task.
-pub(crate) fn task_text(task: &Task) -> String {
+fn task_text(task: &Task) -> String {
     format!(
         "New task {id}: {title}\n\n{brief}\n\n\
          This task is yours. Start worker threads for it with start_worker (task \"{id}\"), \
@@ -448,19 +449,37 @@ pub(crate) fn task_text(task: &Task) -> String {
 }
 
 /// What a bot reads when its standing thread was replaced while it had work
-/// under way.
+/// under way. It lists the tasks while they fit in what an inbox item may
+/// hold, and says how many it left out.
 fn restart_text(working: &[&Task]) -> String {
-    let mut text = String::from(
-        "Your thread was restarted, so you have not seen what came before. \
-         These tasks are still yours and still open:\n",
-    );
+    let opening = "Your thread was restarted, so you have not seen what came before. \
+                   These tasks are still yours and still open:\n";
+    let closing = "\n\nReport on each, and carry on.";
+    // What is left for the list after the lines around it, and the one that
+    // says how many tasks it leaves out.
+    let room = TEXT_LIMIT - opening.len() - closing.len() - 100;
+    let mut list = String::new();
+    let mut listed = 0;
     for task in working {
-        let _ = write!(text, "\n- {}: {}", task.id(), task.title());
+        let mut line = format!("\n- {}: {}", task.id(), task.title());
         if let Some(doing) = task.doing() {
-            let _ = write!(text, " (last reported: {doing})");
+            let _ = write!(line, " (last reported: {doing})");
         }
+        if list.len() + line.len() > room {
+            break;
+        }
+        list.push_str(&line);
+        listed += 1;
     }
-    text.push_str("\n\nReport on each, and carry on.");
+    let mut text = format!("{opening}{list}");
+    if listed < working.len() {
+        let _ = write!(
+            text,
+            "\n\n{} more are open; `bot tasks` lists them.",
+            working.len() - listed
+        );
+    }
+    text.push_str(closing);
     text
 }
 
@@ -775,6 +794,76 @@ mod tests {
             decision_id: "d".to_owned(),
             refs: refs.iter().map(|r| (*r).to_owned()).collect(),
         }
+    }
+
+    /// A bot with `tasks` working tasks, each titled at the longest, and the
+    /// notice its new standing thread reads.
+    fn restart_notice(tasks: u128) -> (String, usize) {
+        let standing = ThreadId::from_u128(0x77);
+        let mut state = BotStream::new(BotId::from_u128(0xb0));
+        let declare = BotEngineCommand::Declare {
+            name: BotName::new("chief").unwrap(),
+            description: String::new(),
+            standing,
+            spec: ThreadSpec {
+                project: ProjectId::from_u128(1),
+                title: "chief".to_owned(),
+                provider: ProviderInstanceId("fake".to_owned()),
+                model: ModelSelection {
+                    model: botd_domain::ModelId("m".to_owned()),
+                    options: BTreeMap::new(),
+                },
+                permission_mode: PermissionMode::Auto,
+                tools: Tools::all(),
+                origin: ThreadOrigin::default(),
+            },
+        };
+        let mut facts = vec![declare];
+        for n in 0..tasks {
+            let task = botd_domain::TaskId::from_u128(0x1000 + n);
+            facts.push(BotEngineCommand::SubmitTask {
+                task,
+                title: "t".repeat(botd_domain::TITLE_LIMIT),
+                brief: "go".to_owned(),
+                project: None,
+            });
+            facts.push(BotEngineCommand::StartTask { task });
+        }
+        for fact in &facts {
+            for event in state.decide(fact).unwrap() {
+                state.apply(&event, botd_domain::Timestamp(1)).unwrap();
+            }
+        }
+        let commands = creation(&state, standing).unwrap();
+        let text = commands
+            .into_iter()
+            .find_map(|c| match c {
+                EngineCommand::QueueInbox {
+                    source: InboxSource::Restart,
+                    text,
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        let listed = text.matches("\n- ").count();
+        (text, listed)
+    }
+
+    #[test]
+    fn a_restart_notice_lists_what_an_inbox_item_holds_and_counts_the_rest() {
+        let (all, listed) = restart_notice(3);
+        assert_eq!(listed, 3);
+        assert!(!all.contains("more are open"), "{all}");
+
+        let (some, listed) = restart_notice(400);
+        assert!(listed > 3 && listed < 400, "{listed}");
+        assert!(some.chars().count() <= botd_domain::INBOX_LIMIT);
+        assert!(
+            some.contains(&format!("{} more are open", 400 - listed)),
+            "{some}"
+        );
+        assert!(some.ends_with("Report on each, and carry on."));
     }
 
     #[test]

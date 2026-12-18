@@ -32,6 +32,7 @@ mod activity;
 mod actor;
 mod bots;
 mod effects;
+mod projects;
 mod runner;
 mod steps;
 mod store;
@@ -47,8 +48,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, ProjectStream, ProviderInstanceId, RecordedEvent,
-    StepKind, StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StepKind,
+    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
 use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
@@ -75,8 +76,8 @@ pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
 pub use crate::bots::{BotDecl, BotFailure, Bots};
 pub use crate::steps::ActivityConfig;
-pub use crate::tasks::{ProjectRef, SubmitError, Submitted, TaskRequest};
-pub use crate::tools::{Audience, StartWorker, Started, ToolError};
+pub use crate::tasks::{SubmitError, Submitted, TaskRequest};
+pub use crate::tools::{AgentTool, Audience, ToolError};
 
 use crate::activity::ActivityLog;
 use crate::actor::Msg;
@@ -378,6 +379,22 @@ impl Shared {
     fn stopping(&self) -> bool {
         self.actors().stopping
     }
+
+    /// Has the actor of each thread an effect is owed to, other than
+    /// `except`, carry it out now. The effect is already pending in the
+    /// store, so an actor that is not reached picks it up when it starts.
+    /// Does not wait for them.
+    fn wake(self: &Arc<Self>, owed: &[effects::Effect], except: Option<ThreadId>) {
+        let targets: BTreeSet<ThreadId> = owed
+            .iter()
+            .map(|e| e.target)
+            .filter(|target| Some(*target) != except)
+            .collect();
+        for target in targets {
+            let (done, _) = oneshot::channel();
+            self.send(target, Msg::Resume { done });
+        }
+    }
 }
 
 /// The engine. Cloning shares it.
@@ -598,10 +615,7 @@ impl Engine {
         if self.shared.stopping() {
             return Err(EngineError::Unavailable);
         }
-        stream::dispatch::<ProjectStream>(&self.shared, project, id, move |s| {
-            Ok((s.decide(&command)?, Vec::new()))
-        })
-        .await
+        self.project_fact(project, id, command).await
     }
 
     /// Passes a curation call to the memory server as `bot`'s agent and

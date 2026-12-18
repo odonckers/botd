@@ -26,6 +26,24 @@ pub enum PermissionMode {
     FullAccess,
 }
 
+impl PermissionMode {
+    /// The name the wire and the config give the mode.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ApprovalRequired => "approval_required",
+            Self::AutoAcceptEdits => "auto_accept_edits",
+            Self::Auto => "auto",
+            Self::FullAccess => "full_access",
+        }
+    }
+}
+
+impl std::fmt::Display for PermissionMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// A kind of tool an agent may use, in botd's own terms. Each provider
 /// adapter maps a set of kinds to its CLI's own controls.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
