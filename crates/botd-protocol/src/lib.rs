@@ -22,7 +22,8 @@
 //!   [`ErrorCode::UnknownMethod`] error under its id, and the connection
 //!   stays open ([`codec::Decoded::BadRequest`]);
 //! - an unknown error code, resync reason, role or thread status reads as
-//!   `Unknown` (a role as an observer);
+//!   `Unknown` (a role as an observer), and a thread role as
+//!   [`ThreadRole::Unknown`](botd_domain::ThreadRole::Unknown);
 //! - an unknown shell change folds as nothing ([`ShellChange::Unknown`]);
 //! - a thread event this build cannot read takes its version and changes
 //!   nothing ([`ThreadRecord::event`] is `None`).
@@ -37,14 +38,14 @@ mod shell;
 
 pub use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
-    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, SpanRow,
+    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, ProjectSelector,
+    SpanRow,
 };
 pub use frames::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,
-    EventBody, EventFrame, ProjectSelector, ProviderInfo, RequestBody, RequestFrame, ResponseBody,
-    ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
-    SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
-    ThreadSnapshot,
+    EventBody, EventFrame, ProviderInfo, RequestBody, RequestFrame, ResponseBody, ResponseFrame,
+    ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo, SnapshotBody,
+    SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord, ThreadSnapshot,
 };
 pub use shell::{
     BotSummary, Decision, JournalEntry, ProjectSummary, ShellChange, ShellEvent, ShellSnapshot,

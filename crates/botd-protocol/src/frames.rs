@@ -3,8 +3,9 @@
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId, Delta,
     ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection, PermissionMode,
-    ProjectCommand, ProjectId, ProviderCapabilities, ProviderInstanceId, Rejection, Sequence,
-    StreamVersion, TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    ProjectCommand, ProjectId, ProjectSelector, ProviderCapabilities, ProviderInstanceId,
+    Rejection, Sequence, StreamVersion, TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream,
+    Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -139,19 +140,6 @@ pub enum RequestBody {
     /// ago, a date or an RFC 3339 instant. Never deletes an event. An
     /// operator only.
     PruneActivity { before: ActivityBound },
-}
-
-/// Where a submitted task's work happens, as a client names it.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ProjectSelector {
-    /// The title of a project the server knows. The oldest such project
-    /// when several share it.
-    Name { name: String },
-    /// An absolute path to a directory on the server's machine. It names
-    /// the project whose root it is, and the server opens one when there
-    /// is none.
-    Path { path: String },
 }
 
 /// What a subscription follows.

@@ -277,7 +277,7 @@ pub(crate) fn owed(
                         turn: *turn,
                     },
                 )),
-                ThreadRole::Session => {}
+                ThreadRole::Session | ThreadRole::Unknown => {}
             },
             _ => {}
         }

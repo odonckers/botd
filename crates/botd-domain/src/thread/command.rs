@@ -96,6 +96,14 @@ pub enum EngineCommand {
         turn: TurnId,
         prompt: ItemId,
     },
+    /// Gives up on an inbox item no turn carries, so it is never read.
+    /// Dropping one that is dropped holds.
+    DropInbox { item: InboxId },
+    /// Ends the thread's work, as when its task ends: each queued turn is
+    /// cancelled, the turn in flight is interrupted, and each inbox item
+    /// no turn carries is dropped. A thread with nothing to stop decides to
+    /// no events.
+    StopWork,
     /// Archives a thread the engine replaced, as a bot's standing thread
     /// that a newer one took the place of. A client archives with
     /// [`ThreadCommand::SetArchived`].

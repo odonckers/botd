@@ -420,6 +420,9 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
         return Some(commands);
     }
     let (task, worker) = bot.worker(thread)?;
+    // A task that ended let go of the message its workers start from, and a
+    // worker that was never made has nothing left to be made for.
+    let first = worker.first.clone()?;
     Some(vec![EngineCommand::CreateForBot {
         spec: worker.spec.clone(),
         role: ThreadRole::Worker {
@@ -427,7 +430,7 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
             task: task.id(),
             parent: worker.parent,
         },
-        first: Some(worker.first.clone()),
+        first: Some(first),
     }])
 }
 

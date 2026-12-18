@@ -142,6 +142,41 @@
     "type": "task_not_open"
   },
   {
+    "field": "title",
+    "limit": 120,
+    "type": "too_long"
+  },
+  {
+    "field": "status_line",
+    "limit": 500,
+    "type": "too_long"
+  },
+  {
+    "field": "brief",
+    "limit": 20000,
+    "type": "too_long"
+  },
+  {
+    "field": "prompt",
+    "limit": 20000,
+    "type": "too_long"
+  },
+  {
+    "field": "summary",
+    "limit": 20000,
+    "type": "too_long"
+  },
+  {
+    "field": "reason",
+    "limit": 20000,
+    "type": "too_long"
+  },
+  {
+    "field": "message",
+    "limit": 22000,
+    "type": "too_long"
+  },
+  {
     "task": "00000000-0000-0000-0000-00000000007a",
     "type": "no_such_task"
   },
@@ -151,6 +186,15 @@
     ],
     "task": "00000000-0000-0000-0000-00000000007a",
     "type": "open_subtasks"
+  },
+  {
+    "limit": 32,
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "too_many_workers"
+  },
+  {
+    "limit": 3,
+    "type": "workers_too_deep"
   },
   {
     "type": "no_standing_thread"

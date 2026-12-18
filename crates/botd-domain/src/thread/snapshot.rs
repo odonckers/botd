@@ -229,8 +229,10 @@ impl ThreadStream {
             .inbox()
             .iter()
             .filter(|e| {
-                thread.inbox_state(e) != super::InboxState::Delivered
-                    || e.carried_by.is_some_and(ours)
+                matches!(
+                    thread.inbox_state(e),
+                    super::InboxState::Pending | super::InboxState::InTurn
+                ) || e.carried_by.is_some_and(ours)
             })
             .cloned()
             .collect();

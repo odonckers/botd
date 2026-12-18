@@ -8,8 +8,16 @@
 use serde::{Deserialize, Serialize};
 
 use crate::id::{ProjectId, TaskId, ThreadId, Timestamp};
+use crate::text::TextField;
 use crate::thread::FirstTurn;
 use crate::vocab::ThreadSpec;
+
+/// The most worker threads a task may have.
+pub const MAX_WORKERS: usize = 32;
+
+/// How many levels below the bot's standing thread a worker may be: a worker
+/// it starts is at level 1, one that worker starts at level 2.
+pub const MAX_WORKER_DEPTH: usize = 3;
 
 /// Where a task is in its life.
 ///
@@ -80,6 +88,50 @@ pub enum TaskReport {
     },
 }
 
+/// The kind of a [`TaskReport`], as an agent names it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ReportKind {
+    Status,
+    Done,
+    Failed,
+}
+
+impl TaskReport {
+    /// The report of this kind that says `text`.
+    pub fn of(kind: ReportKind, text: String) -> Self {
+        match kind {
+            ReportKind::Status => Self::Status { line: text },
+            ReportKind::Done => Self::Done { summary: text },
+            ReportKind::Failed => Self::Failed { reason: text },
+        }
+    }
+
+    /// What the report says, and which text that is.
+    pub fn text(&self) -> (TextField, &str) {
+        match self {
+            Self::Status { line } => (TextField::StatusLine, line),
+            Self::Done { summary } => (TextField::Summary, summary),
+            Self::Failed { reason } => (TextField::Reason, reason),
+        }
+    }
+
+    /// How the task ends if this is the report that ends it. A status line
+    /// ends nothing.
+    pub fn outcome(&self) -> Option<TaskOutcome> {
+        match self {
+            Self::Status { .. } => None,
+            Self::Done { summary } => Some(TaskOutcome::Done {
+                summary: summary.clone(),
+            }),
+            Self::Failed { reason } => Some(TaskOutcome::Failed {
+                reason: reason.clone(),
+            }),
+        }
+    }
+}
+
 /// One line the bot reported on a task.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct JournalLine {
@@ -94,7 +146,10 @@ pub struct Worker {
     /// The thread that started it.
     pub parent: ThreadId,
     pub spec: ThreadSpec,
-    pub first: FirstTurn,
+    /// The message the thread starts from, which making the thread needs. It
+    /// is kept while the task is open and let go when the task ends: a
+    /// worker of an ended task is never made, and the message is in the log.
+    pub first: Option<FirstTurn>,
 }
 
 /// Read model of one task.
@@ -135,6 +190,19 @@ impl Task {
             workers: Vec::new(),
             created_at: at,
             updated_at: at,
+        }
+    }
+
+    /// Whether the task was filed as a part of `parent` with this title and
+    /// brief, which is what asking again to file it must come to.
+    pub(crate) fn filed_as(&self, parent: Option<TaskId>, title: &str, brief: &str) -> bool {
+        self.parent == parent && self.title == title && self.brief == brief
+    }
+
+    /// Lets go of the messages the task's workers start from.
+    pub(crate) fn release_workers(&mut self) {
+        for worker in &mut self.workers {
+            worker.first = None;
         }
     }
 

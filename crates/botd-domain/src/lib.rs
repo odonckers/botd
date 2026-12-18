@@ -21,6 +21,7 @@ mod project;
 mod read_model;
 mod rejection;
 mod task;
+mod text;
 mod thread;
 mod vocab;
 
@@ -48,7 +49,11 @@ pub use memory::{
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;
-pub use task::{JournalLine, Task, TaskOutcome, TaskPhase, TaskReport, Worker};
+pub use task::{
+    JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome, TaskPhase,
+    TaskReport, Worker,
+};
+pub use text::{INBOX_LIMIT, LINE_LIMIT, TEXT_LIMIT, TITLE_LIMIT, TextField, title_of};
 pub use thread::{
     EngineCommand, FirstTurn, InboxEntry, InboxState, Item, NativeBinding, Request, Thread,
     ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase, TurnSettings,
@@ -56,7 +61,7 @@ pub use thread::{
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
     InboxSource, ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    Priming, ProviderContent, Question, QuestionAnswer, RequestAnswer, RequestDetails,
-    RequestOption, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools,
-    TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    Priming, ProjectSelector, ProviderContent, Question, QuestionAnswer, RequestAnswer,
+    RequestDetails, RequestOption, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec,
+    ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
 };
