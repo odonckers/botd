@@ -410,6 +410,39 @@ async fn waiting_prints_what_the_bot_reports_and_ends_by_the_outcome() {
     stop(served).await;
 }
 
+/// A line the bot reports twice prints twice, each time it is reported, and
+/// the task is named by its id in either case.
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_prints_a_line_the_bot_says_twice_each_time_it_says_it() {
+    let home = Home::new();
+    let served = serve(&home).await;
+
+    let mut waiting = home.spawn(&["run", "--wait", "Say", "it", "twice."]);
+    let stdout = waiting.stdout.take().unwrap();
+    let (sent, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sent.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let next = || lines.recv_timeout(PATIENCE).expect("the next line");
+    let task: TaskId = next().parse().unwrap();
+    let agent = home.agent();
+    agent.report(task, "status", "Reading.");
+    assert_eq!(next(), "Reading.");
+    agent.report(task, "status", "Reading.");
+    assert_eq!(next(), "Reading.", "a repeat is printed as it is said");
+    agent.report(task, "done", "Finished.");
+    assert_eq!(next(), "Finished.");
+    assert!(waiting.wait().unwrap().success());
+
+    let shown = text(&home.bot(&["task", &task.to_string().to_uppercase()])).0;
+    assert!(shown.contains("Say it twice."), "{shown}");
+    stop(served).await;
+}
+
 /// The bot and the project are named as the page says, and what cannot be
 /// found is said.
 #[tokio::test(flavor = "multi_thread")]

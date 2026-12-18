@@ -1248,6 +1248,8 @@ impl.Bind(ref.component("cli").operation("run")) {
         impl.symbol("a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line", file = "crates/botd/tests/tasks.rs", purpose = "bot run prints the task's id and says which bot took it.")
         impl.symbol("waiting_prints_what_the_bot_reports_and_ends_by_the_outcome", file = "crates/botd/tests/tasks.rs", purpose = "--wait prints the status lines and the summary and exits 0 for a done task, and exits 1 with the reason for a failed or a cancelled one.")
         impl.symbol("the_bot_and_the_project_are_named_as_the_page_says", file = "crates/botd/tests/tasks.rs", purpose = "A project is named by a path or a title, an unknown bot, project or path fails with its name, and no prompt is refused.")
+        impl.symbol("waiting_prints_a_line_the_bot_says_twice_each_time_it_says_it", file = "crates/botd/tests/tasks.rs", purpose = "--wait prints a status line each time the bot reports it, a repeat included, and a task is named by its id in either case.")
+        impl.symbol("text_an_agent_wrote_is_printed_with_its_control_characters_as_spaces", file = "crates/botd/src/tasks.rs", purpose = "The titles, status lines, briefs, summaries and reasons an agent writes print with control characters as spaces, so they cannot move the cursor or retitle the window.")
     ]
     unverified = [impl.Gap { reason = "--wait prints no decisions, because decisions an agent raises are not built. A project cannot come from matching the current repository's remote, and a host other than the local one is not reached, so a path means a path on this machine. bot run takes no command id, so after a dropped connection the retry is a new task, though the server files one task for the same command id." }]
 }

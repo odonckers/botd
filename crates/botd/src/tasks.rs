@@ -3,14 +3,16 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use botd_client::domain::{BotCommand, BotName, TaskId, TaskPhase};
+use botd_client::domain::{BotCommand, BotName, TaskId, ThreadId};
 use botd_client::protocol::{
     ProjectSelector, ShellSnapshot, TaskDetail, TaskResult, TaskSummary, ThreadSummary,
 };
 use botd_client::{Client, NewTask, SyncState, command_id};
 use clap::Args;
 
+use crate::log::plain;
 use crate::session::{self, Failed, accepted, fail, project_folder, run, shell};
+use crate::time::utc;
 
 #[derive(Args)]
 pub struct Run {
@@ -143,43 +145,27 @@ fn folder(given: Option<&Path>) -> Result<ProjectSelector, String> {
     })
 }
 
-/// What decides whether the task has something new to print.
-#[derive(Clone, PartialEq, Eq)]
-struct Seen {
-    phase: TaskPhase,
-    doing: Option<String>,
-    needs_user: bool,
-}
-
-impl From<&TaskSummary> for Seen {
-    fn from(task: &TaskSummary) -> Self {
-        Self {
-            phase: task.phase,
-            doing: task.doing.clone(),
-            needs_user: task.needs_user,
-        }
-    }
-}
-
 /// Prints each status line as the bot reports it, then the outcome. Ends
 /// `Ok` when the task is done.
 async fn follow(client: &Client, task: TaskId) -> Result<(), Failed> {
     let mut shell = client.subscribe_shell();
-    let mut seen: Option<Seen> = None;
+    let mut seen: Option<TaskSummary> = None;
     let mut printed = 0;
     loop {
         let now = {
             let view = shell.view();
             match (&view.sync, &view.mirror) {
                 (SyncState::Failed(e), _) => return Err(fail(e)),
-                (_, Some(mirror)) => mirror.shell.task(task).map(Seen::from),
+                (_, Some(mirror)) => mirror.shell.task(task).cloned(),
                 _ => None,
             }
         };
+        // Any change to the summary may be a line to print, and a bot that
+        // says the same thing twice moves `updated_at` each time.
         if now.is_some() && now != seen {
             let detail = client.read_task(task).await.map_err(fail)?;
             for entry in detail.journal.iter().skip(printed) {
-                println!("{}", entry.line);
+                println!("{}", plain(&entry.line));
             }
             printed = detail.journal.len();
             if now.as_ref().is_some_and(|n| n.needs_user)
@@ -203,10 +189,12 @@ async fn follow(client: &Client, task: TaskId) -> Result<(), Failed> {
 fn outcome_of(outcome: &TaskResult) -> Result<(), Failed> {
     match outcome {
         TaskResult::Done { summary } => {
-            println!("{summary}");
+            for line in summary.lines() {
+                println!("{}", plain(line));
+            }
             Ok(())
         }
-        TaskResult::Failed { reason } => Err(fail(format!("the task failed: {reason}"))),
+        TaskResult::Failed { reason } => Err(fail(format!("the task failed: {}", plain(reason)))),
         TaskResult::Cancelled => Err(fail("the task was cancelled")),
     }
 }
@@ -290,14 +278,14 @@ fn render(shell: &ShellSnapshot, tasks: &[&TaskSummary]) -> Vec<String> {
             let mut line = format!(
                 "{}{}  {:<9}  {:<bot_width$}  {}",
                 "  ".repeat(depth),
-                short(shell, task.id),
+                task_id(shell, task.id),
                 task.phase.name(),
                 bot_name(shell, task),
-                task.title,
+                plain(&task.title),
             );
             if let Some(doing) = task.doing.as_deref().filter(|_| task.phase.is_open()) {
                 line.push_str("  - ");
-                line.push_str(doing);
+                line.push_str(&plain(doing));
             }
             if task.needs_user {
                 line.push_str("  (waiting on you)");
@@ -319,14 +307,23 @@ fn digits(id: impl std::fmt::Display) -> String {
     id.to_string().replace('-', "")
 }
 
-/// The start of `id`, at least [`SHORT`] digits and long enough that no other
-/// task's id starts the same way. Ids a bot makes in the same minute share
-/// their first eight digits, so eight are not always enough to name one.
-fn short(shell: &ShellSnapshot, id: TaskId) -> String {
+/// A task's id as the output shows it: see [`abbreviate`].
+fn task_id(shell: &ShellSnapshot, id: TaskId) -> String {
     abbreviate(shell.tasks.iter().map(|t| t.id), id)
 }
 
-fn abbreviate(all: impl Iterator<Item = TaskId>, id: TaskId) -> String {
+/// A thread's id as the output shows it, the way a task's is.
+fn thread_id(shell: &ShellSnapshot, id: ThreadId) -> String {
+    abbreviate(shell.threads.iter().map(|t| t.id), id)
+}
+
+/// The start of `id`, at least [`SHORT`] digits and long enough that no other
+/// id in `all` starts the same way. Ids made in the same minute share their
+/// first eight digits, so eight are not always enough to name one.
+fn abbreviate<I: std::fmt::Display + PartialEq + Copy>(
+    all: impl Iterator<Item = I>,
+    id: I,
+) -> String {
     let full = digits(id);
     let others: Vec<String> = all.filter(|o| *o != id).map(digits).collect();
     let len = (SHORT..full.len())
@@ -344,7 +341,7 @@ pub fn show(args: Task, flags: &[String]) -> ExitCode {
             let command = BotCommand::CancelTask { task: task.id };
             let outcome = client.bot_command(task.bot, command_id(), command).await;
             accepted("cancelling the task", outcome)?;
-            eprintln!("cancelled {}", short(&shell, task.id));
+            eprintln!("cancelled {}", task_id(&shell, task.id));
             return Ok(());
         }
         let detail = client.read_task(task.id).await.map_err(fail)?;
@@ -361,9 +358,10 @@ pub fn show(args: Task, flags: &[String]) -> ExitCode {
     })
 }
 
-/// The task whose id is `wanted` or starts with it, with or without hyphens.
+/// The task whose id is `wanted` or starts with it, with or without hyphens,
+/// in either case.
 fn find<'a>(shell: &'a ShellSnapshot, wanted: &str) -> Result<&'a TaskSummary, Failed> {
-    let typed = digits(wanted);
+    let typed = digits(wanted).to_ascii_lowercase();
     let matching: Vec<&TaskSummary> = shell
         .tasks
         .iter()
@@ -388,35 +386,38 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
             task.phase.name(),
             bot_name(shell, task)
         ),
-        task.title.clone(),
+        plain(&task.title),
     ];
     if let Some(project) = task.project.and_then(|p| shell.project(p)) {
-        lines.push(format!("project  {} ({})", project.title, project.root));
+        let (title, root) = (plain(&project.title), plain(&project.root));
+        lines.push(format!("project  {title} ({root})"));
     }
     if let Some(parent) = task.parent {
-        let title = shell.task(parent).map_or("", |t| t.title.as_str());
-        lines.push(format!("part of  {}  {title}", short(shell, parent)));
+        let title = shell
+            .task(parent)
+            .map_or(String::new(), |t| plain(&t.title));
+        lines.push(format!("part of  {}  {title}", task_id(shell, parent)));
     }
     if let Some(doing) = task.doing.as_deref().filter(|_| task.phase.is_open()) {
-        lines.push(format!("doing    {doing}"));
+        lines.push(format!("doing    {}", plain(doing)));
     }
     if task.needs_user {
         lines.push("waiting on you".to_owned());
     }
-    section(&mut lines, "brief", detail.brief.lines().map(str::to_owned));
+    section(&mut lines, "brief", detail.brief.lines().map(plain));
     section(
         &mut lines,
         "journal",
         detail
             .journal
             .iter()
-            .map(|e| format!("{}  {}", utc(e.at.0), e.line)),
+            .map(|e| format!("{}  {}", utc(e.at.0), plain(&e.line))),
     );
     if let Some(outcome) = &detail.outcome {
         lines.push(String::new());
         lines.push(match outcome {
-            TaskResult::Done { summary } => format!("outcome  done: {summary}"),
-            TaskResult::Failed { reason } => format!("outcome  failed: {reason}"),
+            TaskResult::Done { summary } => format!("outcome  done: {}", plain(summary)),
+            TaskResult::Failed { reason } => format!("outcome  failed: {}", plain(reason)),
             TaskResult::Cancelled => "outcome  cancelled".to_owned(),
         });
     }
@@ -424,8 +425,13 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
         &mut lines,
         "subtasks",
         detail.subtasks.iter().map(|id| match shell.task(*id) {
-            Some(t) => format!("{}  {:<9}  {}", short(shell, t.id), t.phase.name(), t.title),
-            None => short(shell, *id),
+            Some(t) => format!(
+                "{}  {:<9}  {}",
+                task_id(shell, t.id),
+                t.phase.name(),
+                plain(&t.title)
+            ),
+            None => task_id(shell, *id),
         }),
     );
     let workers: Vec<&ThreadSummary> = task
@@ -433,7 +439,11 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
         .iter()
         .filter_map(|id| shell.thread(*id))
         .collect();
-    section(&mut lines, "threads", thread_lines(&workers).into_iter());
+    section(
+        &mut lines,
+        "threads",
+        thread_lines(shell, &workers).into_iter(),
+    );
     lines
 }
 
@@ -450,16 +460,16 @@ fn section(lines: &mut Vec<String>, heading: &str, body: impl Iterator<Item = St
 }
 
 /// A task's threads, each under the thread that started it.
-fn thread_lines(workers: &[&ThreadSummary]) -> Vec<String> {
+fn thread_lines(shell: &ShellSnapshot, workers: &[&ThreadSummary]) -> Vec<String> {
     tree(workers, |t| t.id, |t| t.parent)
         .into_iter()
         .map(|(depth, thread)| {
             format!(
                 "{}{}  {:<7}  {}",
                 "  ".repeat(depth),
-                crate::log::short(&thread.id.to_string()),
+                thread_id(shell, thread.id),
                 status_word(thread),
-                thread.title
+                plain(&thread.title)
             )
         })
         .collect()
@@ -474,47 +484,11 @@ fn status_word(thread: &ThreadSummary) -> &'static str {
     }
 }
 
-/// A time as `2026-06-01 12:00:01`, in UTC, from milliseconds since the
-/// epoch.
-fn utc(ms: i64) -> String {
-    let seconds = ms.div_euclid(1000);
-    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    // Days since 1970-01-01 to a calendar date, by Howard Hinnant's method.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use botd_client::domain::TaskPhase;
 
-    #[test]
-    fn a_time_reads_in_utc_to_the_second() {
-        assert_eq!(utc(0), "1970-01-01 00:00:00");
-        assert_eq!(utc(1_800_000_000_999), "2027-01-15 08:00:00");
-        // A leap day, and the second before a year ends.
-        assert_eq!(utc(1_709_164_800_000), "2024-02-29 00:00:00");
-        assert_eq!(utc(1_735_689_599_000), "2024-12-31 23:59:59");
-        assert_eq!(utc(-1000), "1969-12-31 23:59:59");
-    }
+    use super::*;
 
     #[test]
     fn a_value_with_a_slash_or_a_leading_dot_or_tilde_is_a_path() {
@@ -544,6 +518,85 @@ mod tests {
         assert_eq!(abbreviate(all.into_iter(), first), "01a2880dc07173");
         assert_eq!(abbreviate(all.into_iter(), second), "01a2880dc0717a");
         assert_eq!(abbreviate([first].into_iter(), first), "01a2880d");
+    }
+
+    #[test]
+    fn a_thread_is_shortened_the_way_a_task_is() {
+        let first = ThreadId::from_u128(0x01a2_880d_c071_73dd_9e4f_4b23_1111_31b5);
+        let second = ThreadId::from_u128(0x01a2_880d_c071_7a10_8000_0000_0000_0001);
+        let all = [first, second];
+        assert_eq!(abbreviate(all.into_iter(), first), "01a2880dc07173");
+        assert_eq!(abbreviate(all.into_iter(), second), "01a2880dc0717a");
+    }
+
+    fn summary(id: u128, title: &str) -> TaskSummary {
+        TaskSummary {
+            id: TaskId::from_u128(id),
+            bot: botd_client::domain::BotId::from_u128(1),
+            title: title.to_owned(),
+            phase: TaskPhase::Working,
+            doing: Some("Reading.".to_owned()),
+            parent: None,
+            project: None,
+            open_decisions: 0,
+            needs_user: false,
+            threads: Vec::new(),
+            created_at: botd_client::domain::Timestamp(0),
+            updated_at: botd_client::domain::Timestamp(0),
+        }
+    }
+
+    #[test]
+    fn a_task_is_named_by_the_start_of_its_id_in_either_case() {
+        let shell = ShellSnapshot {
+            tasks: vec![
+                summary(0xab12_0000_0000_0000_0000_0000_0000_0001, "one"),
+                summary(0xcd34_0000_0000_0000_0000_0000_0000_0002, "two"),
+            ],
+            ..ShellSnapshot::default()
+        };
+        for typed in [
+            "ab12",
+            "AB12",
+            "aB12-0000",
+            "AB120000000000000000000000000001",
+        ] {
+            let found = find(&shell, typed).ok().map(|t| t.title.as_str());
+            assert_eq!(found, Some("one"), "{typed}");
+        }
+        assert!(find(&shell, "ef").is_err());
+        assert!(find(&shell, "").is_err(), "every id starts with nothing");
+    }
+
+    /// What an agent writes cannot move the cursor or set the window's title.
+    #[test]
+    fn text_an_agent_wrote_is_printed_with_its_control_characters_as_spaces() {
+        let hostile = "a\u{1b}]0;title\u{7}b\rc";
+        let mut task = summary(0xab12_0000_0000_0000_0000_0000_0000_0001, hostile);
+        task.doing = Some(hostile.to_owned());
+        let shell = ShellSnapshot {
+            tasks: vec![task.clone()],
+            ..ShellSnapshot::default()
+        };
+        let mut lines = render(&shell, &[&task]);
+        let detail = TaskDetail {
+            summary: task,
+            brief: format!("{hostile}\n{hostile}"),
+            journal: vec![botd_client::protocol::JournalEntry {
+                at: botd_client::domain::Timestamp(0),
+                line: hostile.to_owned(),
+            }],
+            outcome: Some(TaskResult::Failed {
+                reason: hostile.to_owned(),
+            }),
+            subtasks: Vec::new(),
+        };
+        lines.extend(describe(&shell, &detail));
+        assert!(lines.len() > 8, "{lines:?}");
+        for line in &lines {
+            assert!(!line.chars().any(char::is_control), "{line:?}");
+        }
+        assert!(lines[0].ends_with("a ]0;title b c"), "{:?}", lines[0]);
     }
 
     #[test]
