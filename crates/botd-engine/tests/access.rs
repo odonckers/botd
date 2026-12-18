@@ -6,7 +6,7 @@
 mod support;
 
 use botd_domain::{DecisionId, Hops, InboxSource, TaskId, ThreadId};
-use botd_engine::{ActivityViewer, AgentTool, ToolError};
+use botd_engine::{ActivityViewer, AgentTool, BotsConfig, ToolError};
 use serde_json::{Value, json};
 use support::standing::{declared, id_in, open_decisions, refused, running_worker, tool};
 use support::team::{
@@ -474,5 +474,98 @@ async fn a_bot_reads_the_log_as_itself_only_when_it_oversees_bots() {
         engine.activity_viewer(alice).await,
         ActivityViewer::Session(alice)
     );
+    engine.shutdown().await;
+}
+
+/// Tells the engine the members `tables` describe, as the bots `alice`, `bob`
+/// and `carol` in that order, and the names of the files that could not be
+/// read.
+async fn declare_except(
+    engine: &botd_engine::Engine,
+    root: &std::path::Path,
+    tables: [&str; 3],
+    broken: &[&str],
+) {
+    let all = [
+        member(root, "alice", ALICE, tables[0]),
+        member(root, "bob", BOB, tables[1]),
+        member(root, "carol", CAROL, tables[2]),
+    ];
+    let config = BotsConfig {
+        broken: broken
+            .iter()
+            .map(|name| botd_domain::BotName::new(name).unwrap())
+            .collect(),
+        ..declared(
+            &all.iter()
+                .filter(|b| !broken.contains(&b.name.as_str()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert!(engine.set_bots(config).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_whose_file_cannot_be_read_keeps_its_place_and_loses_its_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let table = "[access]\ntalk_to = [\"bob\"]\ncreate_bots = \"yes\"\n";
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), [table, "", ""]).await;
+    message_bot(&engine, alice, "bob", "Before.").await.unwrap();
+    wait_entry(&engine, bob, "the message", |e| message_from(e, ALICE)).await;
+
+    // Alice's file is edited into one that does not load. She is still the
+    // bot she was, and may do none of what her last file let her.
+    declare_except(&engine, dir.path(), [table, "", ""], &["alice"]).await;
+    let after = message_bot(&engine, alice, "bob", "After.").await;
+    assert!(refused(&after, "No bot you can reach"), "{after:?}");
+    let made = tool(
+        &engine,
+        alice,
+        AgentTool::CreateBot,
+        json!({"name": "scout", "instructions": "x"}),
+    )
+    .await;
+    assert!(refused(&made, "create_bots"), "{made:?}");
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reporting_loop_through_a_file_that_cannot_be_read_is_cut_at_that_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    // Bob reports to alice, and alice to the person.
+    let under = "[access]\nreports_to = \"alice\"\n";
+    let (engine, [alice, bob, _]) = team(&env, dir.path(), ["", under, ""]).await;
+
+    // Alice's file now says she reports to bob, and she may talk to her
+    // team, and bob's file stops loading, so its last line, under alice,
+    // closes the loop. It is the line of the file nobody can read that is
+    // cut: bob is not alice's to talk to, and is above her.
+    let over = "[access]\nreports_to = \"bob\"\ntalk_to = [\"team\"]\n";
+    declare_except(&engine, dir.path(), [over, under, ""], &["bob"]).await;
+    let team_talk = message_bot(&engine, alice, "bob", "Hello, team.").await;
+    assert!(
+        refused(&team_talk, "not in your `talk_to`"),
+        "{team_talk:?}"
+    );
+
+    // She still reports to him, and an escalation reaches him.
+    let escalated = tool(
+        &engine,
+        alice,
+        AgentTool::Escalate,
+        json!({"text": "Over to you."}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(escalated["to"], "bob");
+    wait_entry(
+        &engine,
+        bob,
+        "the escalation",
+        move |e| matches!(e.source(), InboxSource::Escalation { from, .. } if from == ALICE),
+    )
+    .await;
     engine.shutdown().await;
 }

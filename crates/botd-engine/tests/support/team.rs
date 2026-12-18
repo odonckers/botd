@@ -53,7 +53,19 @@ pub async fn team_with(
     tables: [&str; 3],
     adjust: impl FnOnce(&mut BotsConfig),
 ) -> (Engine, [ThreadId; 3]) {
-    let mut setup = Setup::new(HANGS);
+    team_scripted(env, root, tables, HANGS, adjust).await
+}
+
+/// [`team_with`] for a team whose agents follow `script` instead of hanging
+/// in their first turn alone.
+pub async fn team_scripted(
+    env: &Env,
+    root: &Path,
+    tables: [&str; 3],
+    script: &str,
+    adjust: impl FnOnce(&mut BotsConfig),
+) -> (Engine, [ThreadId; 3]) {
+    let mut setup = Setup::new(script);
     setup.tool_endpoint = Some("http://127.0.0.1:1/mcp".to_owned());
     let (engine, _) = env.start_setup(setup).await;
     let bots = [

@@ -105,20 +105,33 @@ impl Caller {
         )
     }
 
-    /// An id for what the same call from the same thread in the same turn
-    /// is, whatever `parts` of it say. The turn is part of it, so the same
-    /// words asked in another turn are another call. Each part comes with
-    /// its length, so parts cannot run together into the same call as other
+    /// An id for what the same call from the same thread is, whatever
+    /// `parts` of it say: see [`CallKey::source`].
+    pub(super) fn source(&self, parts: &[&[u8]]) -> Uuid {
+        self.key.source(self.thread, parts)
+    }
+
+    /// A new id for something this call makes: see [`CallKey::mint`].
+    pub(super) fn mint(&self, what: &str) -> Uuid {
+        self.key.mint(what)
+    }
+}
+
+impl CallKey {
+    /// An id for what the same call from `thread` in the same turn is,
+    /// whatever `parts` of it say. The turn is part of it, so the same words
+    /// asked in another turn are another call. Each part comes with its
+    /// length, so parts cannot run together into the same call as other
     /// parts. A step the person approved is one call, whatever turn it is
     /// carried out in.
-    pub(super) fn source(&self, parts: &[&[u8]]) -> Uuid {
-        let turn = match self.key {
-            CallKey::Approved(decision) => {
+    pub(super) fn source(self, thread: ThreadId, parts: &[&[u8]]) -> Uuid {
+        let turn = match self {
+            Self::Approved(decision) => {
                 return Uuid::new_v5(&NAMESPACE, decision.as_uuid().as_bytes());
             }
-            CallKey::Turn(turn) => turn.as_uuid(),
+            Self::Turn(turn) => turn.as_uuid(),
         };
-        let mut name = self.thread.as_uuid().as_bytes().to_vec();
+        let mut name = thread.as_uuid().as_bytes().to_vec();
         name.extend_from_slice(turn.as_bytes());
         for part in parts {
             name.extend_from_slice(&(part.len() as u64).to_le_bytes());
@@ -130,10 +143,10 @@ impl Caller {
     /// A new id for something this call makes. A call the person approved
     /// makes the same ids each time it is tried, so a try after one that
     /// died halfway does not make a second of it.
-    pub(super) fn mint(&self, what: &str) -> Uuid {
-        match self.key {
-            CallKey::Turn(_) => Uuid::now_v7(),
-            CallKey::Approved(decision) => {
+    pub(super) fn mint(self, what: &str) -> Uuid {
+        match self {
+            Self::Turn(_) => Uuid::now_v7(),
+            Self::Approved(decision) => {
                 let mut name = decision.as_uuid().as_bytes().to_vec();
                 name.extend_from_slice(what.as_bytes());
                 Uuid::new_v5(&NAMESPACE, &name)

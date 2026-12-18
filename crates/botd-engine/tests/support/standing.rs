@@ -32,6 +32,20 @@ started
 hang
 ";
 
+/// The first three turns of each thread start and wait to be interrupted: a
+/// bot whose turn is ended by a test is in another when the next step is
+/// taken.
+pub const HANGS_THREE_TIMES: &str = "
+started
+hang
+---
+started
+hang
+---
+started
+hang
+";
+
 /// The first turn of each thread says its piece and completes, and the second
 /// waits to be interrupted: what a bot reads in the first is done with by the
 /// time a tool is called in the second.
