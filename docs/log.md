@@ -21,7 +21,7 @@ e00e4b4b  2026-12-18 00:45:44.589    prompt.sent               68701036         
 3c707f73  2026-12-18 00:45:44.599  < turn                      68701036           turn completed
 ```
 
-The columns are the end of the step's id, its time in UTC, a mark, its kind, whose it is (the bot, then the end of the thread's id), and a one-line summary of at most 120 characters. The mark is `>` on the first row of a span, `<` on its last row, and blank on a step that takes no time. Control characters in a summary print as spaces, so a prompt or a reply cannot move your cursor or set your window title.
+The columns are the end of the step's id, its time in UTC, a mark, its kind, whose it is (the bot's name, then the end of the thread's id), and a one-line summary of at most 120 characters. The mark is `>` on the first row of a span, `<` on its last row, and blank on a step that takes no time. Control characters in a summary print as spaces, so a prompt or a reply cannot move your cursor or set your window title.
 
 When more steps match than fit, `bot log` prints the cursor of the next page on standard error. Pass it back with `--after`, and pass the same `--order`.
 
@@ -31,8 +31,8 @@ Every filter you give must hold for a step to match.
 
 | Flag | Matches |
 | --- | --- |
-| `--bot <name>` | Steps of this bot. |
-| `--session <id>` | Steps of this session. A session's id is its thread's id. |
+| `--bot <name or id>` | Steps of this bot. A step holds the bot's id, which a rename leaves as it is, so give the name the server lists or the id, and a bot the server no longer lists by its id. A name no bot has matches nothing, and `bot log` says so. Events have no bot: ask for the events of a bot's thread with `--thread`. |
+| `--session <id>` | Steps of this session. A session's id is its thread's id, and so is the session of every step in a bot's standing thread. |
 | `--thread <id>` | Steps of this thread, by its full id. |
 | `--task <id>` | Steps of this task. Nothing matches until tasks exist. |
 | `--kind <pattern>` | Steps of this kind. `*` stands for any run of characters, as in `tool.*`. Repeat the flag to match any one of several. |
@@ -105,7 +105,7 @@ bot log sql "select kind, count(*) as n from activity group by kind order by n d
 | `spans` | One row for each span, with `span`, `kind`, `bot`, `session`, `thread`, `task`, `turn`, `origin`, `summary`, `started`, `ended`, `duration`, `open`, `start_id`, `end_id`, `start_body`, `end_body`, `start_attachment` and `end_attachment`. |
 | `steps`, `events` | The tables behind `activity`. |
 
-`body` is `jsonb`, so a query can reach into it with `body->'message'->>'text'`. `--limit` sets the most rows to print, 1 to 1000. The default is 1000, and a note on standard error says when the statement had more.
+`bot` is a bot's id, not its name. `bot bots --json` lists both. `body` is `jsonb`, so a query can reach into it with `body->'message'->>'text'`. `--limit` sets the most rows to print, 1 to 1000. The default is 1000, and a note on standard error says when the statement had more.
 
 A statement that tries to write, to change its role, or to run a second statement fails and does nothing. A statement that runs longer than 10 seconds is cancelled.
 
@@ -127,7 +127,7 @@ bot log -f
 
 You read everything. An agent that runs `bot log` from its shell reads the steps and events of its own session and nothing else. The server tells which session by the provider process the connection comes from. The process ledger records the thread each provider process serves, and a connection from that process group, or from a descendant of it, reads as that thread. When the server cannot tell the thread, it refuses the request with `forbidden`.
 
-A bot's agent reads the steps of its bot and of the bots it oversees, the list its bot was last made with, and no others. A bot that oversees a bot that oversees a third does not read the third. Bots keep no threads yet, so a bot's agent reads steps only.
+The agent of a bot's standing thread reads that thread's steps and events, as any session's agent does, because every step of a thread names the thread as its session. The database also has a role for a bot, which reads the steps of the bot and of the bots it oversees, the list its bot was last made with, and no others. A bot that oversees a bot that oversees a third does not read the third. The server connects no agent as that role yet.
 
 PostgreSQL enforces this, so a mistake in a query cannot show an agent another session's history. An agent's statement runs in a read-only transaction as a role that sees only its own rows, and stops after 10 seconds. It cannot write, switch to another role, run a second statement or commit, and nothing it can lock holds botd's own writes up. It can read the `activity` and `spans` views and the `events` and `steps` tables, and no other table. The mechanism is described once, in the module documentation of the `log` module of `botd-store`.
 
@@ -160,6 +160,7 @@ A body too large for its row is a file in `$XDG_DATA_HOME/botd/attachments/`, na
 
 ## Not yet available
 
-- `--bot` and `--task` match no row until bots and tasks exist. Every step is still keyed to a session.
+- `--task` matches no row until tasks exist.
+- Events have no `bot`, so `--bot` lists steps only. A reader that wants a bot's events asks for the bot's standing thread with `--thread`.
 - `bot sessions --grep` does not search the log yet. Use `bot log --grep <text>`.
 - A step does not record which device or bot caused it. Its `origin` says only whether botd, you, or a provider's agent did it.
