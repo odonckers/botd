@@ -693,7 +693,7 @@ waits for my yes in the decision queue, so tell me when one is there.
 """
 ```
 
-The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. The file has no `[access]` table yet, because [Access](#access) is not built. When it is, chief gets the table shown in the specification: it will be able to change any setting through `bot`, but never its own access or another bot's without you. See [Set up botd](./setup.md).
+The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. The file has no `[access]` table yet, because [Access](#access) is not built. When it is, chief gets the table shown in the specification: it will be able to change any setting through `bot`, but never its own access or another bot's without you. See [Set up your bots](./setup.md).
 
 ### Access
 

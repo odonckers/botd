@@ -1,5 +1,5 @@
 ---
-title: Why botd is a daemon
+title: Why a daemon
 description: "botd runs agents as a service of the operating system, open to anyone through published protocols, with memory owned by the people whose data it is."
 ---
 
