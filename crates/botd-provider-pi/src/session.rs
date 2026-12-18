@@ -6,7 +6,6 @@
 //! speaks pi's RPC on the process's pipes, and a reader task maps what pi
 //! writes.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,7 +23,7 @@ use botd_provider::{
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
-use crate::launch::{self, TOKEN_ENV, ToolExtension};
+use crate::launch::{self, ToolExtension};
 use crate::process::Spawn;
 use crate::redact::Redactor;
 use crate::transport::{CallError, Reader, Transport};
@@ -348,14 +347,12 @@ impl PiSession {
         require_full_access(request.permission_mode)?;
         let inner = &self.inner;
         let launch = &inner.launch;
-        let mut extra: Vec<(OsString, OsString)> = Vec::new();
         let extension = match &launch.tools {
-            Some(endpoint) => {
-                extra.push((TOKEN_ENV.into(), endpoint.token.clone().into()));
-                Some(ToolExtension::create(&endpoint.url).map_err(|e| {
+            Some(endpoint) => Some(
+                ToolExtension::create(&endpoint.url, &endpoint.token).map_err(|e| {
                     ProviderError::Failed(format!("botd's tools could not be handed to pi: {e}"))
-                })?)
-            }
+                })?,
+            ),
             None => None,
         };
         let args = launch::argv(
@@ -369,13 +366,7 @@ impl PiSession {
             .map_err(|e| ProviderError::Failed(format!("{}: {e}", launch.session_dir.display())))?;
         let started = launch
             .spawn
-            .start(
-                args,
-                &launch.cwd,
-                Some(request.thread),
-                Stderr::Kept,
-                &extra,
-            )
+            .start(args, &launch.cwd, Some(request.thread), Stderr::Kept, &[])
             .await
             .map_err(ProviderError::Failed)?;
         let transport = Arc::clone(&started.transport);

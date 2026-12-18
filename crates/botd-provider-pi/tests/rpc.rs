@@ -1103,7 +1103,7 @@ async fn an_extension_dialog_is_dismissed_not_answered() {
 }
 
 #[tokio::test]
-async fn botds_tool_endpoint_reaches_pi_as_an_extension_with_the_token_in_the_environment() {
+async fn botds_tool_endpoint_reaches_pi_as_an_extension_with_the_token_in_a_private_file() {
     let rig = RigSpec::new(vec![start("s")]).build();
     let session = rig
         .open_with(
@@ -1116,55 +1116,47 @@ async fn botds_tool_endpoint_reaches_pi_as_an_extension_with_the_token_in_the_en
         .await;
     session.runtime.ensure_thread(ensure(None)).await.unwrap();
     let args = rig.args_of(1);
-    let at = args
-        .iter()
-        .position(|a| a == "builtin:mcp")
-        .expect("pi's mcp support");
-    assert_eq!(args[at - 1], "-e");
-    assert_eq!(args[at + 1], "-e");
-    let extension = PathBuf::from(&args[at + 2]);
+    // Only the extension botd wrote is loaded: no pi MCP support.
+    let at = args.iter().position(|a| a == "-e").expect("an extension");
+    assert_eq!(args.iter().filter(|a| *a == "-e").count(), 1);
+    assert!(!args.iter().any(|a| a.contains("builtin")));
+    let extension = PathBuf::from(&args[at + 1]);
     assert!(args.contains(&"--no-extensions".to_owned()));
+    assert!(!args.contains(&"--no-mcp".to_owned()));
     assert!(args.contains(&"--tools".to_owned()));
     assert!(args.iter().any(|a| a.ends_with(",mcp__botd__*")));
-    // The token is in the environment, and nowhere on disk or on a command line.
-    assert_eq!(rig.env_of(1)["BOTD_TOOLS_TOKEN"], "thread-token-0123");
+    // The token is neither in pi's environment nor on a command line nor in
+    // the extension: it is in a file of the private folder.
+    assert!(
+        rig.env_of(1)
+            .values()
+            .all(|v| !v.contains("thread-token-0123"))
+    );
     assert!(args.iter().all(|a| !a.contains("thread-token-0123")));
     let source = std::fs::read_to_string(&extension).unwrap();
-    assert!(source.contains("http://127.0.0.1:4317/mcp") && source.contains("${BOTD_TOOLS_TOKEN}"));
+    assert!(source.contains("http://127.0.0.1:4317/mcp"));
     assert!(!source.contains("thread-token-0123"));
+    let token = extension.with_file_name("token");
+    assert_eq!(
+        std::fs::read_to_string(&token).unwrap(),
+        "thread-token-0123"
+    );
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&extension), 0o600);
+    assert_eq!(mode(&token), 0o600);
     assert_eq!(mode(extension.parent().unwrap()), 0o700);
 
     // It goes with the session.
     session.runtime.close().await;
     assert!(!extension.exists());
 
-    // A thread with no endpoint has none, whatever the limit.
+    // A thread with no endpoint has no extension, whatever the limit.
     let rig = RigSpec::new(vec![start("s")]).build();
     let session = rig.open().await;
     session.runtime.ensure_thread(ensure(None)).await.unwrap();
-    assert!(!rig.env_of(1).contains_key("BOTD_TOOLS_TOKEN"));
-}
-
-#[tokio::test]
-async fn a_response_whose_error_is_not_a_string_still_settles_its_call() {
-    let script = format!(
-        "{}expect prompt\nreplyraw {{\"success\":false,\"error\":{{\"code\":7,\"message\":\"nope\"}}}}\n",
-        start("s")
-    );
-    let rig = RigSpec::new(vec![script]).build();
-    let session = started(&rig).await;
-    let why = failure(
-        tokio::time::timeout(WAIT, session.runtime.start_turn(turn("go")))
-            .await
-            .expect("the call is answered")
-            .unwrap_err(),
-    );
-    assert!(
-        why.starts_with("pi refused: ") && why.contains("nope"),
-        "{why}"
-    );
+    let args = rig.args_of(1);
+    assert!(args.contains(&"--no-mcp".to_owned()));
+    assert!(!args.contains(&"-e".to_owned()));
 }
 
 #[tokio::test]
@@ -1210,6 +1202,26 @@ async fn pis_words_in_a_failure_are_redacted_like_the_rest_of_its_output() {
     let shown = format!("{events:?}");
     assert!(shown.contains("fatal: [redacted] rejected"), "{shown}");
     assert!(!shown.contains("sk-the-instance-key"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_response_whose_error_is_not_a_string_still_settles_its_call() {
+    let script = format!(
+        "{}expect prompt\nreplyraw {{\"success\":false,\"error\":{{\"code\":7,\"message\":\"nope\"}}}}\n",
+        start("s")
+    );
+    let rig = RigSpec::new(vec![script]).build();
+    let session = started(&rig).await;
+    let why = failure(
+        tokio::time::timeout(WAIT, session.runtime.start_turn(turn("go")))
+            .await
+            .expect("the call is answered")
+            .unwrap_err(),
+    );
+    assert!(
+        why.starts_with("pi refused: ") && why.contains("nope"),
+        "{why}"
+    );
 }
 
 #[tokio::test]

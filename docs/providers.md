@@ -183,12 +183,14 @@ home = "~/.pi/agent"   # passed as PI_CODING_AGENT_DIR
 | Fork and rollback | Not offered. pi's `fork` switches the process's own session, and its entries do not map to botd's turns reliably. |
 | Attachments | Not sent yet. |
 | `tools` | `--tools`: `read` is `read`, `grep`, `find` and `ls`, `edit` is `edit` and `write`, `shell` is `bash`. pi has no web tool, so a thread allowed only `web` gets no built-in tool. |
-| The botd tools | An HTTP MCP server registered by a small extension file in a private temporary folder. The file holds the URL and a reference to `BOTD_TOOLS_TOKEN`, never the token, and botd removes it when the thread closes. |
+| The botd tools | A small extension file in a private temporary folder registers them as `mcp__botd__<tool>` and calls botd's endpoint over HTTP itself. The folder also holds the token in a file the extension reads once and deletes, so the token is never in pi's environment or in the extension, and botd removes the folder when the thread closes. |
 | No network of its own | `PI_OFFLINE=1`, always |
 
-A thread that limits tools or has the botd tools loads no extension of the user's and no MCP server pi has configured, so the allowlist holds. A thread with no botd tools starts pi with `--no-mcp`.
+A thread that limits tools or has the botd tools loads no extension of the user's, because an extension could widen the tool set while it runs. A thread with the botd tools loads only botd's extension. pi's MCP support is not loaded, so no server in `~/.pi/agent/mcp.json` or a trusted project's `.pi/mcp.json` starts, and a server named `botd` there changes nothing. A thread with no botd tools starts pi with `--no-mcp`.
 
-The token for the botd tools travels in the process environment, not on the command line. pi's `bash` tool can read its own environment, so botd replaces the token and every value the instance sets in `env` wherever it records text, arguments or results.
+Two things follow for a user of pi. Adding the endpoint turns the user's own pi extensions off for that thread. And an extension of the user's that replaces pi's MCP support is not told about `--no-mcp`, so where it loads, such as in a thread that does not limit tools and has no endpoint, it still starts the servers it knows.
+
+The token for the botd tools is on no command line and not in pi's environment. pi's `bash` tool can read its own environment, so botd replaces the token and every value the instance sets in `env` wherever it records text, arguments, results or pi's error output.
 
 botd starts pi with `--no-approve` when it has not trusted the project, so project prompts, skills and extensions stay unloaded. For a trusted project it leaves the decision to pi and never passes `--approve`. Context files such as `AGENTS.md` and `CLAUDE.md` still load. A pi extension that asks the user a question gets a cancelled answer, because botd has no surface for it yet.
 
