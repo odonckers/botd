@@ -751,6 +751,10 @@ async fn modes_ask_exactly_where_the_spec_says() {
     assert!(asks_before(PermissionMode::AutoAcceptEdits, "bash"));
     assert!(!asks_before(PermissionMode::FullAccess, "bash"));
     assert!(!asks_before(PermissionMode::FullAccess, "write"));
+    assert!(asks_before(PermissionMode::ApprovalRequired, "fetch"));
+    assert!(!asks_before(PermissionMode::AutoAcceptEdits, "fetch"));
+    assert!(!asks_before(PermissionMode::FullAccess, "fetch"));
+    assert!(!asks_before(PermissionMode::ApprovalRequired, "search"));
 
     // And through the loop: auto-accepted edits run with no request.
     let fake = Fake::start(scripted(vec![
@@ -1920,4 +1924,51 @@ async fn no_key_or_token_reaches_the_model_through_a_tool_result() {
     }
     assert!(sent.contains("[redacted]"), "{sent}");
     assert!(sent.contains("shell [redacted]"), "{sent}");
+}
+
+#[tokio::test]
+async fn a_fetch_in_approval_required_waits_for_the_user_and_a_denial_keeps_it_from_running() {
+    let chat = AtomicUsize::new(0);
+    let fake = Fake::start(move |req| {
+        if req.path == "/page" {
+            return Reply::Status(200, "the page text".to_owned());
+        }
+        let host = req.header("host").unwrap_or_default().to_owned();
+        match chat.fetch_add(1, Ordering::SeqCst) {
+            0 => call(
+                "call00001",
+                "fetch",
+                &json!({"url": format!("http://{host}/page")}),
+            ),
+            _ => say("I was denied"),
+        }
+    })
+    .await;
+    let rig = rig(&fake);
+    let mut session = rig.open().await;
+    let mode = PermissionMode::ApprovalRequired;
+    ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "read the page").await;
+    let (_, request, details) = until_request(&mut session.events).await;
+    let RequestDetails::Approval { summary, .. } = details else {
+        panic!("an approval");
+    };
+    assert_eq!(summary, format!("fetch http://{}/page", fake.addr));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(fake.all().iter().all(|r| r.path != "/page"));
+    session
+        .runtime
+        .answer(
+            THREAD,
+            request,
+            RequestAnswer::Choose {
+                option: "deny".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let events = until_end(&mut session.events).await;
+    assert_eq!(outcome(&events), TurnOutcome::Completed);
+    assert!(fake.all().iter().all(|r| r.path != "/page"));
+    assert!(history_text(&fake.chats()[1]).contains("denied"));
 }

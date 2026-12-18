@@ -539,6 +539,13 @@ impl TurnCtx {
                 ApprovalAction::FileChange,
                 files::describe_change(&self.inner.launch.cwd, name, input),
             ),
+            _ if name == "fetch" => (
+                ApprovalAction::Tool,
+                format!(
+                    "fetch {}",
+                    input.get("url").and_then(Value::as_str).unwrap_or_default()
+                ),
+            ),
             _ => (ApprovalAction::Tool, name.to_owned()),
         };
         self.emit(ProviderEvent::RequestOpened {
@@ -735,6 +742,9 @@ impl TurnCtx {
 }
 
 /// Whether a tool call waits for the user in this permission mode.
+/// `fetch` asks in `approval_required`: its address comes from the model,
+/// which may have read it in a page, and what it fetches is sent to the model
+/// too. `search` runs the user's own script and does not ask.
 pub fn needs_approval(mode: PermissionMode, tool: &str) -> bool {
     matches!(
         (mode, catalog::kind_of(tool)),
@@ -742,7 +752,7 @@ pub fn needs_approval(mode: PermissionMode, tool: &str) -> bool {
             PermissionMode::ApprovalRequired,
             Some(ToolKind::Edit | ToolKind::Shell)
         ) | (PermissionMode::AutoAcceptEdits, Some(ToolKind::Shell))
-    )
+    ) || (mode == PermissionMode::ApprovalRequired && tool == "fetch")
 }
 
 /// The server's own words for a refusal, or the status when it gave none.
