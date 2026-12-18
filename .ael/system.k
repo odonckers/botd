@@ -1133,6 +1133,7 @@ impl.Bind(ref.component("engine").state("task")) {
         impl.file("crates/botd-domain/tests/tasks.rs", purpose = "The bot stream's tasks: a submitted task is queued until the bot starts it, a report keeps a journal, a finished task takes no more reports, a parent is done only when every subtask is, failing or cancelling a task cancels what is below it, removing a bot fails its open tasks, and a worker is started once for an open task.")
         impl.file("crates/botd-protocol/tests/shell.rs", purpose = "The shell's task summaries fold by id, and a snapshot from a server before tasks reads with none.")
         impl.symbol("a_task_is_listed_as_it_is_filed_reported_and_ended", file = "crates/botd-server/src/summary.rs", purpose = "The shell lists a task from the bot's events: its phase, the line it is doing, its subtasks' parent and its threads.")
+        impl.symbol("a_workers_events_that_only_move_the_time_are_kept_but_not_sent", file = "crates/botd-server/src/summary.rs", purpose = "A worker's events that change only when its task was last active reach the next snapshot but are not sent as a change.")
     ]
 }
 
@@ -1276,6 +1277,7 @@ impl.Bind(ref.invariant("work_is_traceable_to_a_task")) {
         impl.symbol("a_worker_is_started_once_for_an_open_task_and_found_by_its_thread", file = "crates/botd-domain/tests/tasks.rs", purpose = "A worker thread is recorded once, for one open task of the bot, and found by its thread.")
         impl.symbol("a_worker_is_created_with_the_message_it_starts_from", file = "crates/botd-domain/tests/tasks.rs", purpose = "A worker thread carries its bot, its task and the thread that started it from its first event.")
         impl.symbol("a_workers_decisions_and_activity_reach_its_tasks_summary", file = "crates/botd-server/src/summary.rs", purpose = "A worker thread's summary names its task and parent, and its task's summary lists it.")
+        impl.symbol("the_standing_threads_decisions_count_while_it_works_the_task", file = "crates/botd-server/src/summary.rs", purpose = "A task needs the user while the bot's standing thread has a decision open in a turn that reads it, and not after the task ends.")
         impl.symbol("a_worker_runs_with_no_soul_and_its_result_reaches_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker records the task it serves and the thread that started it.")
     ]
     unverified = [impl.Gap { reason = "A task's artifacts and open decisions are not built, and a thread an agent starts through a tool other than start_worker does not exist yet." }]

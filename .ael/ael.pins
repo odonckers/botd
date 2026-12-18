@@ -412,7 +412,12 @@
         "crates::botd-server::src::summary::tests::a_workers_decisions_and_activity_reach_its_tasks_summary": {
           "file": "crates/botd-server/src/summary.rs",
           "signature_hash": "a9b18ed283b2e0a500ba478339de9a771ddf2d0d7fb1ba0b9f3483f8990d303e",
-          "body_hash": "661e79b3fe76380cb8b61ab79443f64d4a2730afc8b9cdf951f91736802d8161"
+          "body_hash": "fa1585b6880e542ebf82dc9c7373b496cfaccb17495729708e823ce2fcdd8add"
+        },
+        "crates::botd-server::src::summary::tests::the_standing_threads_decisions_count_while_it_works_the_task": {
+          "file": "crates/botd-server/src/summary.rs",
+          "signature_hash": "7e1a10d2fdaf956fe946d34987c72ce01a1d2a782da14e60ac69a638d9b7aa41",
+          "body_hash": "85c58b3d28ac455cad6ae86d6ab7207e28f975b7f8c87414fab0e98a045f52c3"
         }
       }
     },
@@ -674,7 +679,12 @@
         "crates::botd-server::src::summary::tests::a_task_is_listed_as_it_is_filed_reported_and_ended": {
           "file": "crates/botd-server/src/summary.rs",
           "signature_hash": "ee3d4eb1b2f72464c8d23461c8a63acb0505fac6437066f5c04a6838f02fd000",
-          "body_hash": "67a2614f7f0bdbee6dd5b710c379b0457edc5c0e8b97f555fda525888cf6dbb3"
+          "body_hash": "6ac9dbe908e21cf2c72eae68de661a664f42fb86eec65629781bdced07f8b6af"
+        },
+        "crates::botd-server::src::summary::tests::a_workers_events_that_only_move_the_time_are_kept_but_not_sent": {
+          "file": "crates/botd-server/src/summary.rs",
+          "signature_hash": "399125121a94db352f0c5e695edccaa8dd776d5b0fd6eec9c5e34e43a743aa74",
+          "body_hash": "34f5a046f068ce682930fe024b8f129931c9c84ed349975f27138766c4bd3293"
         }
       }
     },
