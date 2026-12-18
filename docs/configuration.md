@@ -350,6 +350,20 @@ narrow_below = 80
 tool_calls = "hide_successful"
 ```
 
+#### Borders, spacing and color
+
+`border` sets the lines around each pane, and `panes` how the panes sit together:
+
+- `boxed` draws a box around each pane.
+- `relaxed` draws the same boxes with a space around each one. Below 80 columns it falls back to `boxed`.
+- `compact` draws no boxes, only one line between panes, with each title on the line above its pane.
+
+`border = "none"` draws no lines but keeps the same layout, so each pane's title stays on its top edge and the focused pane still shows in color.
+
+The options bar shows each key in bold cyan and what it does in your terminal's text color, with no background, as lazygit does.
+
+The TUI draws only with your terminal's sixteen named colors and its own foreground and background, so it follows your terminal's theme, light or dark. It never sets a color of its own. To turn color off and keep only bold, dim and reverse, set `NO_COLOR` to any value, as [no-color.org](https://no-color.org) describes.
+
 ### `[keys]`
 
 Read by the client. Bindings are grouped by context: `[keys.global]` applies everywhere, and each panel or overlay has its own context. The key reference that lists every action, its contexts and its default keys is generated from the client and returns with it.
@@ -361,6 +375,95 @@ Read by the client. Bindings are grouped by context: `[keys.global]` applies eve
 | `keys.<context>.<action>` | string or array of strings | the action's default keys | live    | no             | The keys bound to an action in a context. An empty array unbinds the action. |
 
 <!-- end of generated table -->
+
+#### Default keys
+
+The TUI keeps your hands on the keyboard and works the same in every terminal. Its keys come in layers. You only need three ideas to use all of them:
+
+1. **The focused pane owns the keys.** The conversation, the composer and the task pane each have their own keys. The focused pane is drawn in your terminal's cyan, and its title is bold.
+2. **^x moves between panes, from anywhere.** Press ^x, let go, then press a direction, as with tmux's prefix. It works while you type, so you never have to leave insert mode to switch panes.
+3. **The composer is vim.** It starts in insert mode. Esc goes to normal mode, where motions, operators, text objects, visual mode, paste and undo work as in vim.
+
+The options bar at the bottom always lists the keys of the layer you are in, and `^x ?` shows every key. You can tap anything in the bar.
+
+> **Not built yet.** Rebinding keys: the TUI does not read `[keys]` yet, so the keys below are the ones it uses.
+
+#### Moving between panes
+
+Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists the pane keys. The next key does one thing and leaves the prefix:
+
+| After ^x        | What it does                                        |
+| --------------- | --------------------------------------------------- |
+| `h` `j` `k` `l` | Focus the pane to the left, below, above or right.  |
+| arrows          | The same as `h` `j` `k` `l`.                        |
+| `w` or tab      | Focus the next pane.                                |
+| `p` or space    | Switch to a session or bot, or start a session.     |
+| `P` or `:`      | Open the command palette.                           |
+| `t`             | Show or hide the task pane.                         |
+| `?`             | Show every key.                                     |
+| `q`             | Quit `bot`. The daemon and its sessions keep going. |
+| esc, any other  | Leave the prefix and do nothing.                    |
+
+The task pane is on the right and the composer is below the conversation, so `^x l` goes to the tasks, `^x h` comes back, `^x j` goes to the composer and `^x k` goes up to the conversation. At phone width, `^x l` opens the task pane over the conversation and `^x h` closes it.
+
+Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
+
+#### Switching and the command palette
+
+Two lists float over the middle of the screen, as in VS Code:
+
+- **`^x p` switches.** It lists the sessions and bots you can switch to, decisions waiting first, and starts a new session in any project or in a folder you type.
+- **`^x P` runs a command.** It lists every command `bot` has, with its keys and what it does. Type to filter, then press enter to run one. Use it to find a command without learning its keys.
+
+#### The task pane
+
+The pane on the right shows the decisions waiting on you, then a card for each task. A card's top edge shows the task's state and title: a turning spinner while it works, `!` when it waits on you, `○` when idle. Under it is what the task is doing now, such as the command it runs, and then the tree of threads working on it. A thread can start other threads, so the tree can go several levels deep.
+
+On a bot, such as `chief`, the cards are the bot's tasks: open ones first, then the last five it finished. Each task's worker threads sit under the thread that started them, and its subtasks sit under it with their own workers. A plain session has no tasks, so it is its own one task, with the threads it started and the subagents its agent ran under it. A task's chat is its first worker thread, or the bot's own thread before it has one.
+
+| In the task pane  | What it does                                            |
+| ----------------- | ------------------------------------------------------- |
+| `j` `k` `gg` `G`  | Select a decision or a task.                            |
+| enter             | Open a decision's session, or the selected task's menu. |
+| `d`               | Show the task's details: state, plan, changed files.    |
+| `c`               | Open the task's chat with the composer ready.           |
+| `l` `h`           | Show or fold away the task's thread tree.               |
+| esc               | Go back to the conversation.                            |
+
+The task menu lists Details, Chat and every thread in the tree. Pick one with `j` `k` and enter, or press `d` or `c`. A thread botd runs opens in the main pane; a subagent opens its details, with what it was asked and what it reported. Taps work too: tap a task to open its menu, or a thread to open it. When the pane has focus, its bottom edge shows which row you are on, as `1 of 3`.
+
+The conversation shows the same tree where the agent reached other threads and tasks: `⑂ started 2 threads`, or `⑂ reached 3 threads and tasks` when it also filed subtasks or messaged threads. Each branch shows the call's state and what it reached, such as `started Read the login code`, `filed Release note` or `messaged Also check the logout page`, and a subagent shows the first line of what it reported.
+
+The spinner is the only thing that moves on screen, and only while a task you can see is working.
+
+#### Writing in the composer
+
+| In insert mode         | What it does                                       |
+| ---------------------- | -------------------------------------------------- |
+| enter                  | Send the message, or answer the open question.     |
+| shift-enter            | Start a new line.                                  |
+| alt-enter or ^j        | Start a new line, in every terminal.               |
+| ^w                     | Delete the word before the cursor.                 |
+| ^u                     | Delete to the start of the line.                   |
+| esc                    | Go to normal mode.                                 |
+| ^c                     | Interrupt the running turn.                        |
+
+Shift-enter needs a terminal that reports it. Kitty, Ghostty, WezTerm, foot and Rex do, through the keyboard protocol they share, and `bot` turns it on when the terminal answers that it has it. Elsewhere, use alt-enter or ^j.
+
+In normal mode, the composer takes vim's keys:
+
+- **Motions**, with counts: `h` `j` `k` `l`, `w` `b` `e` and `W` `B` `E`, `0` `^` `$`, `gg` `G`, and `f` `t` `F` `T` with a character.
+- **Operators** with a motion or a text object: `d` delete, `c` change, `y` copy. `dd`, `cc` and `yy` take whole lines.
+- **Text objects** after an operator or in visual mode: `iw` `aw`, `iW` `aW`, `ip` `ap`, quotes with `i"` `a"`, `i'` and ``i` ``, and brackets with `i(` or `ib`, `i[`, `i{` or `iB`, and `i<`.
+- **Shorthands**: `x` `X`, `D` `C`, `s` `S`, `Y`, `r` with a character, `J` to join lines, and `~` to switch case.
+- **Insert**: `i` `a` `I` `A`, and `o` `O` to open a line below or above.
+- **Paste and undo**: `p` `P` put back what was deleted or copied, `u` undoes and ^r redoes. Everything typed in one stay in insert mode is one change.
+- **Visual mode**: `v` selects characters and `V` whole lines. Move to grow the selection, `o` jumps to its other end, then `d`, `c`, `y`, `p`, `J` or `~` act on it.
+- **Enter** sends, and **esc** drops a count or a half-typed command. Esc does not leave the composer: `^x k` does.
+
+The composer's title shows the mode: `INSERT` in green, `NORMAL` in blue, `VISUAL` in magenta. Keys typed toward a command, such as `2d`, show on the right of its title until the command is done.
+
+> **Not built yet.** `.` to repeat, search with `/`, marks, macros and named registers. Copy and paste stay inside `bot`; the system clipboard is not used yet.
 
 #### Custom keys
 
@@ -471,7 +574,7 @@ default = "writer"
 
 ### `[ask]`
 
-Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [Quick questions](./ask.md).
+Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [Ask a quick question](./ask.md).
 
 <!-- generated from the schema: config.ask -->
 
@@ -496,7 +599,7 @@ tools = ["web", "read"]
 
 ### `[memory]`
 
-Read by the server at start. Which memory server bots use. See [Memory](./memory/index.md).
+Read by the server at start. Which memory server bots use. See [Manage a bot's memory](./memory.md).
 
 <!-- generated from the schema: config.memory -->
 
@@ -513,7 +616,7 @@ server = "http://127.0.0.1:4673"
 
 ### `[botmemd]`
 
-Read by botmemd at start. How it fills a priming. The formula these keys feed is on the [botmemd](./memory/botmemd.md#how-a-priming-is-filled) page.
+Read by botmemd at start. How it fills a priming. The formula these keys feed is on the [botmemd](./botmemd.md#how-a-priming-is-filled) page.
 
 <!-- generated from the schema: config.botmemd -->
 
@@ -539,9 +642,9 @@ recent_window = "30d"
 
 A bot's `id` keeps its standing thread and its history when you rename the file. botd writes one into chief's file. Without an `id` key, the id comes from the file name, so renaming the file makes a new bot: add `id = "…"` (any lowercase UUID) before you rename one.
 
-A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Souls](./souls.md).
+A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Give a bot a soul](./souls.md).
 
-A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](./skills.md) and [Marketplace](./marketplace.md). Neither is built yet.
+A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](https://github.com/odonckers/botd/blob/main/plans/skills.md) and [Marketplace](https://github.com/odonckers/botd/blob/main/plans/marketplace.md). Neither is built yet.
 
 An `[access]` table in the file says whom the bot may reach and what it may do. See [Access](#access).
 
@@ -623,7 +726,7 @@ ask_before = ["hand_off_task"]
 
 **The tree.** `reports_to` names the bot above this one. A file whose `reports_to` names a bot with no file, or that is part of a loop, is not used, and the server log names the bots involved. A bot whose file stops loading keeps its place in the tree, its soul and its instructions, and reaches no bot until the file loads again: `talk_to` and `delegate_to` read as empty, `oversee` as `none`, `create_bots` as `no` and `escalate` as off, and its `ask_before` holds as it did. So an edit that was meant to narrow a bot's access and has a typo narrows it all the way, and the log says which file is broken.
 
-**Which keys act.** Every key of the table acts, through the tools on the [agent tool endpoint](./protocol/agent-tools.md) and `bot log`. `oversee` and `escalate` also give reach: a bot may message the bot it reports to, if `escalate` is on, and every bot it oversees, about a task they share, whatever its `talk_to` says.
+**Which keys act.** Every key of the table acts, through the tools on the [agent tool endpoint](./specs/agent-tools.md) and `bot log`. `oversee` and `escalate` also give reach: a bot may message the bot it reports to, if `escalate` is on, and every bot it oversees, about a task they share, whatever its `talk_to` says.
 
 **Not built yet.** The table is specified with four more keys, which the server rejects as unknown keys until the commands they govern exist, so that no file says more than botd does:
 
@@ -632,7 +735,7 @@ ask_before = ["hand_off_task"]
 | `sessions` | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open). |
 | `configure` | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
 | `soul` | What happens when the bot changes its own [soul](./souls.md): `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it). |
-| `skills` | What happens when the bot writes or changes a [skill](./skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
+| `skills` | What happens when the bot writes or changes a [skill](https://github.com/odonckers/botd/blob/main/plans/skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
 
 The steps `start_session`, `run_script`, `send` and `configure` of `ask_before`, and `ask_before` in a profile file, wait for the same reason.
 
@@ -746,25 +849,3 @@ botd also reads the XDG base directory variables:
 | `XDG_RUNTIME_DIR` | none             | `botd/` with the socket and the runtime record. Unset, these go to `$XDG_STATE_HOME/botd/run/`. |
 
 <!-- end of generated table -->
-
-## Decisions for the owner
-
-Each line is a choice this draft made, with the alternative.
-
-- `threads.permission_mode` defaults to `auto`, the provider's own automatic mode, which the owner chose. The alternatives are `auto_accept_edits`, `approval_required` and `full_access`.
-- `threads.permission_mode` is not project-scoped, so a cloned repository cannot raise its own agents' access. The alternative is to let a project file only lower it.
-- `client.autostart` from the network spec is `[hosts.<name>].autostart`, because `config_file` names no `[client]` table. The alternative is a `[client]` table.
-- `[notifications]` is read by the client, which sees every event it would notify about. The alternative is a server-side table, which needs a command hook to reach you with no client attached.
-- No notification command hook, because a command such as `curl` to a push service breaks the no-egress rule. The alternative is a `notifications.command` key.
-- Instances `claude` and `codex` exist without configuration. The alternative is that only declared instances exist.
-- Host `local` always exists, and one host may set `default = true`. The alternative is a single `default_host` key outside the `[hosts]` map.
-- Provider `args` is a TOML array. The alternative is a shell-style string.
-- Provider secrets come from `env_files` and `inherit_env`. The alternative is a secret store or keychain references.
-- The worktree folder is fixed under the XDG data directory. The alternative is a `worktrees.directory` key.
-- Automatic worktree removal never removes uncommitted changes, with no setting. The alternative is a `keep_when` choice.
-- Branch naming has two modes, `static` and `generated`. The alternative is a third, `custom`, meaning generated with instructions.
-- `git.fetch_interval` defaults to `"5m"`. The alternative is 30 seconds.
-- `[tui]`, `[keys]` and `[notifications]` keys apply live, because the client watches its own file. The alternative is boot, which makes the settings screen need a restart.
-- `-c table.key=value` is the generic flag for the command-line layer. The alternative is one flag per key.
-- `server.log_retention` and `server.default_device_role` are new keys this draft added.
-- Left out, each could be added later: a title model and title instructions, auto-settling and snoozing threads, resuming threads after a usage limit, MCP servers and disabled skills (the provider CLIs keep their own), continuing interrupted turns after a restart (the spec settles them as interrupted), pulling the base branch, sparse checkout and custom worktree layout commands, scripts that run when a thread settles, pull request merge method, removing agent credits, a bot's maximum number of workers, Claude's auto-compact window, interface language, and hidden thread tags.

@@ -3,7 +3,7 @@ title: Priming
 description: The open standard for what a bot reads before it thinks, which botd asks a memory server for before every turn.
 ---
 
-> **Draft specification.** Priming version `0.6-draft`. It can change in any way before 1.0. The reference server is [botmemd](./botmemd.md), and the reference harness is botd. It travels over HTTP as part of the [memory protocol](./protocol.md), and over MCP as the extension `com.textorhq/priming`.
+> **Draft specification.** Priming version `0.6-draft`. It can change in any way before 1.0. The reference server is [botmemd](../botmemd.md), and the reference harness is botd. It travels over HTTP as part of the [memory protocol](./memory.md), and over MCP as the extension `com.textorhq/priming`.
 
 Priming is a proposed open standard for the memory an agent reads before it thinks. Before every model turn, the harness the agent runs in asks a memory server one question: what should the model know, here, for these people? The server answers with memory in three layers, as text ready for the prompt, and it promises that every memory in the answer is one that every person who will read the reply may already see.
 
@@ -127,7 +127,7 @@ sequenceDiagram
 | `budget.standing`, `budget.cued`, `budget.recent` | integers, 0 to 20,000; defaults 1500, 1500 and 500 | Tokens for each layer. See [Budgets](#budgets). |
 | `standing_hash` | string, up to 100 characters, optional | The hash of the standing text the harness holds. |
 
-The full rules are in [`priming/request.schema.json`](priming/request.schema.json).
+The full rules are in [`priming/request.schema.json`](./priming/request.schema.json).
 
 ## The answer
 
@@ -169,7 +169,7 @@ Each item:
 | `overdue` | True for an `intent` whose `valid_to` had passed when the priming was made. Always false for any other kind. |
 | `tokens` | The tokens of this item's block. See [Budgets](#budgets). |
 
-A server MAY add fields to the answer and to items. A harness MUST ignore fields it does not know. The full rules are in [`priming/answer.schema.json`](priming/answer.schema.json).
+A server MAY add fields to the answer and to items. A harness MUST ignore fields it does not know. The full rules are in [`priming/answer.schema.json`](./priming/answer.schema.json).
 
 ### What each layer holds
 
@@ -181,7 +181,7 @@ What goes in each layer is the server's choice, inside the promises. This is wha
 | Cued | What the event brings to mind. | Facts, episodes and intents that share a word with the event, ranked by full-text relevance weighted by how often and how lately they were cited, and memories about the people in `subject_ids`, with the intents among them as open promises. The best match and the newest memory about the people come first. |
 | Recent | What the agent did lately and what falls due soon. | The agent's own episodes of the last 14 days, newest first, then intents that fall due within 7 days or are overdue. |
 
-An intent stays in recall after its due date until it is replaced or forgotten, and the priming marks it overdue. [botmemd's page](./botmemd.md#how-a-priming-is-filled) has the rest of its rules, and every weight is a setting.
+An intent stays in recall after its due date until it is replaced or forgotten, and the priming marks it overdue. [botmemd's page](../botmemd.md#how-a-priming-is-filled) has the rest of its rules, and every weight is a setting.
 
 ## The memory block
 
@@ -315,7 +315,7 @@ A memory that does not fit MUST be left out whole, never shortened, and counted 
 | H5 | The harness MUST NOT keep memory of its own between turns. A copy of the standing text, held under its hash, is a cache, not memory. |
 | | The harness SHOULD ask the model to name the refs its answer rests on, and SHOULD show a person which memories a reply used. |
 
-A server sees only the calls, so it cannot check these. botd is a harness, and [the memory protocol](./protocol.md#how-botd-uses-it) says how it keeps them.
+A server sees only the calls, so it cannot check these. botd is a harness, and [the memory protocol](./memory.md#how-botd-uses-it) says how it keeps them.
 
 ## How it travels
 
@@ -352,14 +352,14 @@ A harness that sees the extension MUST ask for a priming itself before every mod
 
 ### Over HTTP
 
-The request is the JSON body of a `POST`, and the answer is the JSON response. The [memory protocol](./protocol.md#post-v1prime) serves it at `POST /v1/prime`:
+The request is the JSON body of a `POST`, and the answer is the JSON response. The [memory protocol](./memory.md#post-v1prime) serves it at `POST /v1/prime`:
 
 ```sh
 curl -X POST "$URL/v1/prime" -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"event":{"text":"Can you send Alice the seed list?"}}'
 ```
 
-The answer is `200` with a priming. The memory protocol fixes the path, the route for `remember` (`POST /v1/memories`), and the [errors](./protocol.md#errors).
+The answer is `200` with a priming. The memory protocol fixes the path, the route for `remember` (`POST /v1/memories`), and the [errors](./memory.md#errors).
 
 ## Versions
 

@@ -1,5 +1,5 @@
 ---
-title: How botd fits together
+title: Layers and protocols
 description: "The layers of botd, from the front ends you attach with down to the agents, memory and storage it drives, and the open protocols that join them."
 ---
 
@@ -44,36 +44,16 @@ flowchart TB
 
 ## Bots, tasks, threads and sessions
 
-```mermaid
-flowchart LR
-  botd(["botd"])
-  botd --> chief["bot: chief"]
-  botd --> writer["bot: writer"]
-  botd --> session["plain session"]
-  chief --> standing["standing thread: where you talk to it"]
-  chief --> task["task: a brief and an outcome"]
-  task --> subtask["subtask"]
-  task --> t1["thread"]
-  subtask --> t2["thread"]
-  t1 --> t3["thread it started"]
-  writer --> wtask["task"]
-  wtask --> t4["thread"]
-```
-
-- A **bot** is a named agent with a soul and a memory. You talk to it in its standing thread.
-- A **task** is a described chunk of work handed to one bot. The bot splits it into subtasks and starts as many **threads** as it needs. A thread can start threads of its own.
-- A **session** is one agent on one project, with no bot, task or memory. `bot new` and `bot ask` start one.
-
-Every thread, whoever started it, runs one agent turn at a time and records each step in the event log.
+The engine runs bots, the tasks handed to them, the threads that do the work, and plain sessions. [Concepts](./concepts.md) draws how they relate and defines each one.
 
 ## The protocols
 
 | Between | Protocol | What it carries | Specification |
 | --- | --- | --- | --- |
-| Front end and daemon | Wire protocol | Requests, snapshots, events and streamed output, as length-prefixed JSON over a socket, TLS or any byte stream | [Wire protocol](./protocol/index.md) |
-| Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, message a thread, create a subtask, report a task, and later raise a decision and file a capture. MCP over HTTP on loopback, one token per thread | [Agent tool endpoint](./protocol/agent-tools.md) |
-| Daemon and memory server | Priming | What a bot reads before each turn, and the record of the turn after it | [Priming](./memory/priming.md) |
-| Anyone and memory server | Memory protocol | Priming over HTTP, plus the calls to list, read, edit, pin and forget memories | [Memory protocol](./memory/protocol.md) |
+| Front end and daemon | Wire protocol | Requests, snapshots, events and streamed output, as length-prefixed JSON over a socket, TLS or any byte stream | [Wire protocol](./specs/wire/index.md) |
+| Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, message a thread, raise a decision, file a capture, create a subtask and report a task. MCP over HTTP on loopback, one token per thread | [Agent tool endpoint](./specs/agent-tools.md) |
+| Daemon and memory server | Priming | What a bot reads before each turn, and the record of the turn after it | [Priming](./specs/priming.md) |
+| Anyone and memory server | Memory protocol | Priming over HTTP, plus the calls to list, read, edit, pin and forget memories | [Memory protocol](./specs/memory.md) |
 | Daemon and agent | Provider adapters | Each agent's own stdio protocol: `claude` stream-json, `codex app-server` JSON-RPC | In the code, behind one Rust interface |
 | Daemon and daemon | Daemon links | Messages and hand-offs between bots on linked daemons | Planned for milestone 10 |
 

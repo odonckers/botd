@@ -1,9 +1,7 @@
 ---
-title: Tasks
+title: Hand work to a bot
 description: A task is work you hand to a bot. This page says how to hand it over, what the bot does with it, and how to follow it with bot run, bot tasks and bot task.
 ---
-
-> **What works today.** `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, decisions an agent raises, and the task tree on the wire. Files, archiving and search arrive later in milestone 3 and after. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
 
 A task is a described chunk of work that one [bot](./bots.md) owns. You hand the bot the work in your own words. The bot files it as a task, starts threads to do it, and reports as it goes.
 
@@ -44,14 +42,14 @@ stateDiagram-v2
 
 1. **Filed.** botd records the task on the bot, in the `queued` phase, and puts it in the inbox of the bot's standing thread. The inbox keeps it, in order, until the thread is free to read it. A restart does not lose it. The thread reads it as a turn of its own, which you see queued in the thread: cancel that turn, as you cancel any queued turn, and the task is dropped from the inbox instead of read.
 2. **Taken.** When the standing thread starts the turn that carries the task, the task is `working`.
-3. **Worked.** The bot reads the task like any message. It can start worker threads with `start_worker`, split the task with `create_subtask`, ask you something with `raise_decision`, and report with `report_task`. See [the agent tool endpoint](./protocol/agent-tools.md). A worker thread is an ordinary agent thread of the task's project. It has no soul and no memory, and takes its instructions from its prompt.
+3. **Worked.** The bot reads the task like any message. It can start worker threads with `start_worker`, split the task with `create_subtask`, ask you something with `raise_decision`, and report with `report_task`. See [the agent tool endpoint](./specs/agent-tools.md). A worker thread is an ordinary agent thread of the task's project. It has no soul and no memory, and takes its instructions from its prompt.
 4. **Reported.** When a worker's turn ends, the bot's thread is told what the worker said, in its inbox. The bot decides what comes next, and reports the task `done` or `failed`. A task is done only when every one of its subtasks is.
 
 A task that fails or is cancelled cancels the subtasks under it, and its worker threads stop: their queued turns are cancelled, their running turn is interrupted, and whatever waited in their inboxes is dropped. Every decision that is open for a task that ends is withdrawn, so a task can finish while one is open. A message or a worker's result that waits in the bot's inbox for a task that has ended is dropped too, and the bot is not told. A bot whose file is removed fails its open tasks.
 
 A bot may also hand a task to another bot, if its [access](./configuration.md#access) says so. The other bot coordinates it like any task, under a hand-off that records the bot and the task it came from, and the bot that handed it off reads the outcome when it ends. A task cannot be reported done while a task handed off from it is open. Failing or cancelling a task does not end the tasks it handed off, which go on until their own bot or you end them. See [bots working together](./bots.md#bots-working-together).
 
-A bot's threads are limited, so a runaway agent cannot fill the log: a task has at most 32 worker threads, a worker is at most 3 levels below the bot's thread, and each text an agent writes is capped (a title at 120 characters, a status line at 500, a brief, summary, reason or message at 20,000). [The agent tool endpoint](./protocol/agent-tools.md) says what happens at each limit.
+A bot's threads are limited, so a runaway agent cannot fill the log: a task has at most 32 worker threads, a worker is at most 3 levels below the bot's thread, and each text an agent writes is capped (a title at 120 characters, a status line at 500, a brief, summary, reason or message at 20,000). [The agent tool endpoint](./specs/agent-tools.md) says what happens at each limit.
 
 ## Hand a bot a thought
 
@@ -98,4 +96,4 @@ bot task 0193b0a1          # one task in full: brief, journal, outcome, subtasks
 bot task 0193b0a1 --cancel
 ```
 
-`bot tasks` shows each task on a line: the start of its id, its phase, its bot, its title and, for an open task, the latest status line the bot reported. The oldest task comes first. Subtasks are indented under their parent, and a task that is waiting on you is marked. `--bot <name>` shows one bot's tasks. `bot task` also lists the task's threads, each under the thread that started it and shown by the same rule as the tasks, and takes `--json`. Text the bot wrote is shown with its control characters, escape sequences among them, as spaces, so a task cannot move your cursor or retitle your window. The commands read tasks from the [wire protocol](./protocol/frames.md#tasks), so a front end of your own can show the same.
+`bot tasks` shows each task on a line: the start of its id, its phase, its bot, its title and, for an open task, the latest status line the bot reported. The oldest task comes first. Subtasks are indented under their parent, and a task that is waiting on you is marked. `--bot <name>` shows one bot's tasks. `bot task` also lists the task's threads, each under the thread that started it and shown by the same rule as the tasks, and takes `--json`. Text the bot wrote is shown with its control characters, escape sequences among them, as spaces, so a task cannot move your cursor or retitle your window. The commands read tasks from the [wire protocol](./specs/wire/frames.md#tasks), so a front end of your own can show the same.
