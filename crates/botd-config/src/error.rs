@@ -33,6 +33,8 @@ pub enum Origin {
     Default,
     ConfigFile(Pos),
     ProjectFile(Pos),
+    /// A `[[folders]]` entry of `config.toml`.
+    Folder(Pos),
     /// A `BOTD_*` environment variable, by name.
     Env(String),
     /// A `-c key=value` command-line flag, by its key: the value is left
@@ -55,7 +57,7 @@ impl fmt::Display for Origin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Default => f.write_str("default"),
-            Self::ConfigFile(pos) | Self::ProjectFile(pos) => pos.fmt(f),
+            Self::ConfigFile(pos) | Self::ProjectFile(pos) | Self::Folder(pos) => pos.fmt(f),
             Self::Env(var) => write!(f, "${var}"),
             Self::Flag(key) if key.is_empty() => f.write_str("-c"),
             Self::Flag(key) => write!(f, "-c {key}"),
@@ -110,6 +112,9 @@ impl fmt::Display for Diagnostic {
                     Some(s) => write!(f, "; did you mean `{s}`?"),
                     None => Ok(()),
                 }
+            }
+            Problem::NotProjectScoped if matches!(self.origin, Origin::Folder(_)) => {
+                write!(f, "{key} cannot be set in a `[[folders]]` entry")
             }
             Problem::NotProjectScoped => write!(
                 f,

@@ -88,6 +88,48 @@ env_files = { ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic" }
 
 `home` gives the profile its own Claude Code config directory, so it does not pick up your plan sign-in. Choose the profile in the model picker. [Configuration](./configuration.md#profilesprofile) lists every key.
 
+### Two sign-ins, picked by folder
+
+If you have two Claude logins of your own, such as work and personal, give each its own profile and let the folder a project sits in choose which one it uses.
+
+Make one profile for each login. Each needs its own `home`, the config directory botd passes to Claude Code as `CLAUDE_CONFIG_DIR`:
+
+```toml
+[profiles.claude-work]
+harness = "claude"
+display_name = "Claude (work)"
+home = "~/.config/claude-work"
+
+[profiles.claude-personal]
+harness = "claude"
+display_name = "Claude (personal)"
+home = "~/.config/claude-personal"
+```
+
+Sign in to each one yourself, with `claude` and the same directory, before botd starts a session on it:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.config/claude-work claude
+CLAUDE_CONFIG_DIR=~/.config/claude-personal claude
+```
+
+Then set the default model by folder. The model is `profile/model`, so naming the profile picks the sign-in:
+
+```toml
+[threads]
+default_model = "claude-personal/opus"
+
+[[folders]]
+path = "~/work"
+
+[folders.threads]
+default_model = "claude-work/opus"
+```
+
+Every project under `~/work` now starts its threads on the work login, and every other project on the personal one. A project can still choose a model in its own `.botd.toml`, and you can pick another in the model picker. See [Settings by folder](./configuration.md#settings-by-folder-folders) for the rules.
+
+Both logins are yours, so this stays within [one person per plan](#one-person-per-plan).
+
 ### Projects you have not trusted
 
 Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers in its `.mcp.json`, with no trust prompt. botd runs Claude Code in a project you have not trusted without that project's own Claude Code settings, and every project starts untrusted. Read the project's settings, then run `bot project trust` in its folder. [`bot project`](./commands.md#bot-project) lists what is skipped until you do.
