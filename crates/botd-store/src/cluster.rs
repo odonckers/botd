@@ -239,12 +239,66 @@ impl ClusterSpec {
         ))
     }
 
+    /// Claims the paths for a cluster that does not exist yet, such as the
+    /// one a restore makes, or says what is in the way: a data directory that
+    /// holds anything, whether it is a cluster or not, or a password file.
+    /// Nothing is changed. The caller, which holds the server lock, starts
+    /// the cluster and keeps what it made, or takes it back with
+    /// [`NewCluster::remove`].
+    pub fn claim_new(&self) -> Result<NewCluster<'_>, ClusterError> {
+        let in_the_way = |path: &Path, what: &str| {
+            ClusterError::Failed(format!(
+                "{} {what}, and a new cluster never replaces anything. Move it aside to make a \
+                 new one",
+                path.display()
+            ))
+        };
+        match fs::read_dir(&self.data_dir) {
+            Ok(mut entries) => {
+                if entries.next().is_some() {
+                    return Err(in_the_way(&self.data_dir, "is not empty"));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(io_error(format!("looking in {}", self.data_dir.display()))(
+                    e,
+                ));
+            }
+        }
+        if let Some(file) = &self.password_file
+            && file.symlink_metadata().is_ok()
+        {
+            return Err(in_the_way(file, "exists"));
+        }
+        Ok(NewCluster(self))
+    }
+
     pub fn socket_dir(&self) -> &Path {
         &self.socket_dir
     }
 
     pub fn log(&self) -> &Path {
         &self.log
+    }
+}
+
+/// A claim on the paths of a cluster that does not exist yet, from
+/// [`ClusterSpec::claim_new`].
+#[derive(Debug)]
+pub struct NewCluster<'a>(&'a ClusterSpec);
+
+impl NewCluster<'_> {
+    /// Removes what making the cluster left: the data directory, the
+    /// directory `initdb` works in beside it, and the password file. The
+    /// claim found none of them, so all of it is from this run.
+    pub fn remove(self) {
+        let spec = self.0;
+        let _ = fs::remove_dir_all(&spec.data_dir);
+        let _ = fs::remove_dir_all(staging_dir(&spec.data_dir));
+        if let Some(file) = &spec.password_file {
+            let _ = fs::remove_file(file);
+        }
     }
 }
 
@@ -703,7 +757,7 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
         ClusterError::Failed(format!("{} has no parent directory", data.display()))
     })?;
     private_dir(parent)?;
-    let staging = data.with_extension("initdb");
+    let staging = staging_dir(data);
     if staging.exists() {
         fs::remove_dir_all(&staging)
             .map_err(io_error(format!("removing {}", staging.display())))?;
@@ -754,6 +808,12 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
     File::open(parent)
         .and_then(|dir| dir.sync_all())
         .map_err(io_error(format!("syncing {}", parent.display())))
+}
+
+/// The directory `initdb` makes the cluster in, beside `data`, before it is
+/// moved into place.
+fn staging_dir(data: &Path) -> PathBuf {
+    data.with_extension("initdb")
 }
 
 /// The major version of the cluster in `data`, or `None` when it holds no

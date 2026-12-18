@@ -14,7 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use botd_store::testing::{postgres_bin_dir, require_postgres};
-use botd_store::{Cluster, ClusterError, ClusterSpec, Target, Tools};
+use botd_store::{Cluster, ClusterError, ClusterSpec, Find, Target, Tools};
 
 const CHILD_ROOT: &str = "BOTD_TEST_CLUSTER_CHILD";
 
@@ -243,7 +243,7 @@ fn a_cluster_a_server_runs_is_dumped_by_another_process_without_leaking_its_pass
     );
     assert!(info.size > 0);
 
-    let tools = Tools::find(None, Some(spec.data_dir())).unwrap();
+    let tools = Tools::find(Find::ForCluster(&spec)).unwrap();
     let dump = root.path().join("database.dump");
     tools.dump(&attached, &dump).unwrap();
     let bytes = std::fs::read(&dump).unwrap();
@@ -554,5 +554,57 @@ fn a_killed_server_takes_its_postgres_down_with_it() {
     wait_for(
         "the orphaned postgres to stop and its directory to go",
         || !root.exists(),
+    );
+}
+
+/// What a restore claims before it makes a cluster, and takes back when it
+/// fails: nothing that was there before is touched.
+#[test]
+fn a_new_cluster_is_claimed_over_nothing_and_removed_with_what_it_made() {
+    let root = scratch();
+    let spec = ClusterSpec::in_dir(root.path());
+    let data = spec.data_dir().to_owned();
+    let staging = root.path().join("data.initdb");
+
+    // Nothing there, or an empty directory, is claimed.
+    spec.claim_new().unwrap();
+    std::fs::create_dir(&data).unwrap();
+    let claim = spec.claim_new().unwrap();
+
+    // What the run made: the cluster, initdb's own directory, the password.
+    std::fs::write(data.join("PG_VERSION"), "16\n").unwrap();
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::write(staging.join("half"), "x").unwrap();
+    std::fs::write(root.path().join("password"), "secret\n").unwrap();
+    claim.remove();
+    assert!(!data.exists() && !staging.exists());
+    assert!(!root.path().join("password").exists());
+    assert!(root.path().exists());
+}
+
+#[test]
+fn a_directory_that_holds_anything_or_a_password_is_in_the_way_and_left_alone() {
+    let root = scratch();
+    let spec = ClusterSpec::in_dir(root.path());
+    let data = spec.data_dir().to_owned();
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(data.join("mine.txt"), "not a cluster").unwrap();
+    let error = spec.claim_new().unwrap_err().to_string();
+    assert!(error.contains("is not empty"), "{error}");
+    assert_eq!(
+        std::fs::read(data.join("mine.txt")).unwrap(),
+        b"not a cluster"
+    );
+
+    std::fs::remove_dir_all(&data).unwrap();
+    std::fs::write(root.path().join("password"), "mine\n").unwrap();
+    let error = spec.claim_new().unwrap_err().to_string();
+    assert!(
+        error.contains("password") && error.contains("exists"),
+        "{error}"
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("password")).unwrap(),
+        b"mine\n"
     );
 }

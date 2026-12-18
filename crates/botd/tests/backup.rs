@@ -6,13 +6,13 @@
 
 use std::fs::File;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use botd_config::{Dir, Location, XdgPaths};
 use botd_engine::testing::require_postgres;
-use botd_store::{Attachments, Cluster, ClusterSpec};
+use botd_store::{Attachments, Cluster, ClusterSpec, Durability, Store, Target};
 use support::Home;
 
 mod support;
@@ -37,8 +37,10 @@ impl Home {
         self.run(env!("CARGO_BIN_EXE_botd"), args)
     }
 
-    /// Puts a table in the home's database and two files in its attachments.
+    /// Makes the store in the home's database, puts a table in it and two
+    /// files in the attachments.
     fn fill(&self) {
+        make_store(self.db.target());
         self.db
             .session()
             .execute("CREATE TABLE marker (n int); INSERT INTO marker VALUES (1), (2), (3)");
@@ -58,6 +60,11 @@ impl Home {
         .unwrap();
         folder
     }
+}
+
+/// What a server's first start leaves in a database: the store's tables.
+fn make_store(target: &Target) {
+    drop(Store::open(target, Durability::Full).unwrap());
 }
 
 fn text(output: &Output) -> (String, String) {
@@ -314,6 +321,7 @@ fn leave_a_managed_database(home: &Home) {
     let paths = home.paths();
     std::fs::create_dir_all(paths.path(Location::Logs)).unwrap();
     let cluster = Cluster::start(&managed_spec(&paths)).unwrap();
+    make_store(cluster.target());
     cluster
         .target()
         .connect()
@@ -404,7 +412,7 @@ fn the_managed_database_is_backed_up_and_restored_with_no_server_running() {
     ]);
     let (_, err) = text(&second);
     assert_eq!(second.status.code(), Some(1), "{err}");
-    assert!(err.contains("does not replace data"), "{err}");
+    assert!(err.contains("never replaces anything"), "{err}");
     assert_eq!(
         std::fs::read(into_paths.path(Location::DatabasePassword)).unwrap(),
         password
@@ -472,6 +480,7 @@ fn a_backup_beside_a_running_server_uses_its_cluster_and_leaves_it_running() {
     // This test is the server: it runs the cluster and holds the lock.
     let spec = managed_spec(&paths);
     let cluster = Cluster::start(&spec).unwrap();
+    make_store(cluster.target());
     cluster
         .target()
         .connect()
@@ -480,6 +489,8 @@ fn a_backup_beside_a_running_server_uses_its_cluster_and_leaves_it_running() {
         .unwrap();
     let lock = File::create(paths.path(Location::ServerLock)).unwrap();
     lock.lock().unwrap();
+    // A server answers on its socket: the lock alone is not one.
+    let listener = UnixListener::bind(paths.path(Location::Socket)).unwrap();
 
     let dest: PathBuf = home.path().join("backup");
     let made = home.bot(&[
@@ -515,6 +526,157 @@ fn a_backup_beside_a_running_server_uses_its_cluster_and_leaves_it_running() {
         !out.contains(password.trim()),
         "the password is in the status"
     );
+    drop(listener);
     drop(lock);
     cluster.stop().unwrap();
+}
+
+#[test]
+fn a_folder_named_with_a_trailing_slash_is_the_folder_and_not_one_inside_it() {
+    let home = Home::new();
+    home.fill();
+    let dest = home.path().join("out/botd-backup");
+    std::fs::create_dir(dest.parent().unwrap()).unwrap();
+    let named = format!("{}/", dest.display());
+
+    let made = home.bot(&["backup", &named]);
+    let (out, err) = text(&made);
+    assert!(made.status.success(), "{err}");
+    assert!(
+        out.starts_with(&format!("backup written to {}\n", dest.display())),
+        "{out}"
+    );
+    assert_eq!(names(&dest), ["attachments", "database.dump"]);
+    assert_eq!(names(dest.parent().unwrap()), ["botd-backup"]);
+
+    let nameless = home.bot(&["backup", "/"]);
+    assert_eq!(nameless.status.code(), Some(1));
+    assert!(text(&nameless).1.contains("does not name a new folder"));
+}
+
+#[test]
+fn a_backup_of_a_database_with_no_store_is_refused_and_leaves_nothing() {
+    let home = Home::new();
+    let dest = home.path().join("backup");
+    let made = home.bot(&["backup", dest.to_str().unwrap()]);
+    let (_, err) = text(&made);
+    assert_eq!(made.status.code(), Some(1), "{err}");
+    assert!(err.contains("holds no botd database yet"), "{err}");
+    assert!(!dest.exists());
+    assert!(!home.path().join("backup.partial").exists());
+}
+
+#[test]
+fn a_name_in_the_attachments_that_is_no_hash_is_warned_of_and_left_out() {
+    let home = Home::new();
+    home.fill();
+    let live = home.paths().path(Location::Attachments);
+    std::fs::write(live.join("notes.txt"), b"mine").unwrap();
+    let dest = home.path().join("backup");
+    let made = home.bot(&["backup", dest.to_str().unwrap()]);
+    let (out, err) = text(&made);
+    assert!(made.status.success(), "{err}");
+    assert!(err.contains("notes.txt"), "{err}");
+    assert!(out.contains("attachments  2 files"), "{out}");
+    assert!(!dest.join("attachments/notes.txt").exists());
+}
+
+#[test]
+fn a_restore_takes_a_folder_whose_name_starts_with_a_dash() {
+    let from = Home::new();
+    from.fill();
+    let dest = from.path().join("-backup");
+    assert!(
+        from.bot(&["backup", "--", dest.to_str().unwrap()])
+            .status
+            .success()
+    );
+
+    let into = Home::new();
+    std::fs::rename(&dest, into.path().join("-backup")).unwrap();
+    let restored = into.bot(&["restore", "--", "-backup"]);
+    assert!(restored.status.success(), "{}", text(&restored).1);
+    assert_eq!(
+        into.db.session().column("SELECT n FROM marker ORDER BY n"),
+        ["1", "2", "3"]
+    );
+}
+
+#[test]
+fn a_held_lock_with_no_server_behind_it_is_no_server_to_back_up_beside() {
+    let home = Home::new();
+    let paths = home.paths();
+    std::fs::create_dir_all(paths.path(Location::ServerLock).parent().unwrap()).unwrap();
+    // Another backup or a restore holds the lock, and no server answers.
+    let other = File::create(paths.path(Location::ServerLock)).unwrap();
+    other.lock().unwrap();
+    let dest = home.path().join("backup");
+    let made = home.bot(&[
+        "-c",
+        "store.database=managed",
+        "backup",
+        dest.to_str().unwrap(),
+    ]);
+    let (_, err) = text(&made);
+    assert_eq!(made.status.code(), Some(1), "{err}");
+    assert!(err.contains("is running on this data directory"), "{err}");
+    assert!(!dest.exists());
+    assert!(!paths.path(Location::DatabasePassword).exists());
+}
+
+#[test]
+fn a_restore_leaves_a_data_directory_that_holds_anything_exactly_as_it_was() {
+    if !require_postgres() {
+        return;
+    }
+    let from = Home::new();
+    leave_a_managed_database(&from);
+    let dest = from.path().join("backup");
+    assert!(
+        from.bot(&[
+            "-c",
+            "store.database=managed",
+            "backup",
+            dest.to_str().unwrap()
+        ])
+        .status
+        .success()
+    );
+
+    let into = Home::new();
+    let paths = into.paths();
+    let data = paths.path(Location::Database);
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("mine.txt"), "not a cluster").unwrap();
+    let refused = into.bot(&[
+        "-c",
+        "store.database=managed",
+        "restore",
+        dest.to_str().unwrap(),
+    ]);
+    let (_, err) = text(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{err}");
+    assert!(err.contains("is not empty"), "{err}");
+    assert_eq!(
+        std::fs::read(data.join("mine.txt")).unwrap(),
+        b"not a cluster"
+    );
+    assert!(!paths.path(Location::Attachments).exists());
+
+    // A password file with no cluster is in the way as well.
+    std::fs::remove_dir_all(&data).unwrap();
+    std::fs::write(paths.path(Location::DatabasePassword), "kept\n").unwrap();
+    let refused = into.bot(&[
+        "-c",
+        "store.database=managed",
+        "restore",
+        dest.to_str().unwrap(),
+    ]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(text(&refused).1.contains("exists"));
+    assert_eq!(
+        std::fs::read(paths.path(Location::DatabasePassword)).unwrap(),
+        b"kept\n"
+    );
+    assert!(!data.exists());
 }

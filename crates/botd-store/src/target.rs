@@ -33,6 +33,8 @@ pub struct Target {
 pub struct DatabaseInfo {
     /// The server's version, as `16.4` or `17.0 (Debian 17.0-1)`.
     pub version: String,
+    /// The server's major version, `16` for `16.4`.
+    pub major: u32,
     /// The database's size in bytes.
     pub size: u64,
 }
@@ -82,6 +84,12 @@ impl Target {
             config.password(password);
         }
         Self { config }
+    }
+
+    /// Whether this reaches its server over a Unix socket, as the managed
+    /// cluster is reached.
+    pub(crate) fn is_socket(&self) -> bool {
+        matches!(self.config.get_hosts().first(), Some(Host::Unix(_)))
     }
 
     /// The same server and role, another database.
@@ -151,12 +159,15 @@ impl Target {
     /// Blocks: see [`connect`](Self::connect).
     pub fn inspect(&self) -> Result<DatabaseInfo, StoreError> {
         let row = self.connect()?.query_one(
-            "SELECT current_setting('server_version'), pg_database_size(current_database())",
+            "SELECT current_setting('server_version'),
+                    current_setting('server_version_num')::integer / 10000,
+                    pg_database_size(current_database())",
             &[],
         )?;
         Ok(DatabaseInfo {
             version: row.get(0),
-            size: u64::try_from(row.get::<_, i64>(1)).unwrap_or_default(),
+            major: u32::try_from(row.get::<_, i32>(1)).unwrap_or_default(),
+            size: u64::try_from(row.get::<_, i64>(2)).unwrap_or_default(),
         })
     }
 

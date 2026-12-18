@@ -45,12 +45,12 @@ mod url;
 
 pub use activity::{DEFAULT_INLINE_LIMIT, NewStep, Phase, PreparedStep, SpanId, StepSink, Via};
 pub use attachments::{Attachments, Copied};
-pub use backup::{BackupError, Tools, ensure_empty};
+pub use backup::{BackupError, EmptyDatabase, Find, Tools, ensure_empty, ensure_store};
 pub use batch::{
     Batch, Committed, Decision, EffectKind, EffectPosition, NewEffect, Outcome, PendingEffect,
     Receipt,
 };
-pub use cluster::{Cluster, ClusterError, ClusterSpec};
+pub use cluster::{Cluster, ClusterError, ClusterSpec, NewCluster};
 pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;

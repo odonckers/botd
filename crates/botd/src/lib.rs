@@ -12,6 +12,7 @@ pub mod reload;
 pub mod serve;
 pub mod service;
 pub mod session;
+pub(crate) mod size;
 pub mod status;
 pub mod tasks;
 pub mod time;

@@ -11,10 +11,14 @@ use uuid::Uuid;
 const TEMP_PREFIX: &str = ".tmp-";
 
 /// What [`Attachments::import_from`] copied.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Copied {
+    /// Files now in this folder that the source holds, copied or already there.
     pub files: u64,
     pub bytes: u64,
+    /// Names in the source that are not a hash, which are not attachments
+    /// and were left alone.
+    pub skipped: Vec<String>,
 }
 
 /// The attachment folder. A file is named by the 64 lowercase hex digits of
@@ -71,17 +75,20 @@ impl Attachments {
         result
     }
 
-    /// Copies every file of the attachment folder `from` into this one, and
-    /// says how many and how many bytes. `from` may be the folder of a
+    /// Copies every attachment of the folder `from` into this one, and says
+    /// how many files and bytes are there now. `from` may be the folder of a
     /// running server: nothing in it is changed, and it is not opened with
     /// [`open`](Self::open), which removes the temporary files of a `put` in
     /// progress. A file `from` loses while this runs, because the activity
     /// log was pruned, is skipped. A folder that does not exist holds
     /// nothing.
     ///
-    /// Each file is stored by what its bytes hash to. One whose name is not
-    /// that hash is corrupt, and the copy fails with
-    /// [`io::ErrorKind::InvalidData`] naming it, so a backup never keeps
+    /// A file whose name is not a hash is no attachment: it is left out and
+    /// named in [`Copied::skipped`]. A file this folder has already is not
+    /// written again: files are immutable, and a reader checks one against
+    /// its name. Any other is stored by what its bytes hash to, and one whose
+    /// name is not that hash is corrupt, so the copy fails with
+    /// [`io::ErrorKind::InvalidData`] naming it, and a backup never keeps
     /// bytes that its restore would refuse.
     pub fn import_from(&self, from: &Path) -> io::Result<Copied> {
         let entries = match fs::read_dir(from) {
@@ -96,13 +103,22 @@ impl Attachments {
             if name.starts_with(TEMP_PREFIX) {
                 continue;
             }
+            if !is_hash_name(&name) {
+                copied.skipped.push(name);
+                continue;
+            }
             let file = match File::open(entry.path()) {
                 Ok(file) => file,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
             let bytes = file.metadata()?.len();
-            if self.put(file)?.hex() != name {
+            let present = self
+                .dir
+                .join(&name)
+                .metadata()
+                .is_ok_and(|m| m.len() == bytes);
+            if !present && self.put(file)?.hex() != name {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -154,6 +170,11 @@ impl Attachments {
     fn path(&self, hash: &ContentHash) -> PathBuf {
         self.dir.join(hash.hex())
     }
+}
+
+/// Whether `name` is the 64 lowercase hex digits of a SHA-256 digest.
+fn is_hash_name(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[cfg(unix)]

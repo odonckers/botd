@@ -133,6 +133,7 @@ fn a_folder_is_copied_whole_without_touching_the_source() {
 
     // Again changes nothing, and a folder that is not there holds nothing.
     assert_eq!(copy.import_from(&source).unwrap(), copied);
+    assert_eq!(copied.skipped, Vec::<String>::new());
     let nothing = copy.import_from(&dir.path().join("missing")).unwrap();
     assert_eq!((nothing.files, nothing.bytes), (0, 0));
 }
@@ -148,4 +149,49 @@ fn a_file_that_is_not_its_name_is_not_copied_silently() {
     let error = copy.import_from(&source).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     assert!(error.to_string().contains(&"0".repeat(64)), "{error}");
+}
+
+#[test]
+fn a_name_that_is_not_a_hash_is_left_out_and_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("live");
+    let live = Attachments::open(&source).unwrap();
+    live.put(&b"kept"[..]).unwrap();
+    std::fs::write(source.join("notes.txt"), b"not an attachment").unwrap();
+    // Upper case is not how a hash is written.
+    std::fs::write(source.join("A".repeat(64)), b"nor this").unwrap();
+
+    let copy = Attachments::open(dir.path().join("copy")).unwrap();
+    let copied = copy.import_from(&source).unwrap();
+    assert_eq!(copied.files, 1);
+    let mut skipped = copied.skipped.clone();
+    skipped.sort();
+    assert_eq!(skipped, ["A".repeat(64), "notes.txt".to_owned()]);
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("copy")).unwrap().count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_the_folder_already_has_is_not_written_again() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("live");
+    let live = Attachments::open(&source).unwrap();
+    let hash = live.put(&b"same bytes"[..]).unwrap();
+    let copy = Attachments::open(dir.path().join("copy")).unwrap();
+    copy.import_from(&source).unwrap();
+    let file = dir.path().join("copy").join(hash.hex());
+    let before = std::fs::metadata(&file).unwrap();
+
+    let again = copy.import_from(&source).unwrap();
+    assert_eq!((again.files, again.bytes), (1, 10));
+    let after = std::fs::metadata(&file).unwrap();
+    assert_eq!(
+        (before.ino(), before.mtime_nsec()),
+        (after.ino(), after.mtime_nsec()),
+        "the file was written again"
+    );
 }
