@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use botd_store::{
     Answer, Durability, Filter, LogError, LogReader, Order, Query, Store, Target, Viewer,
+    WRITE_LOCK,
 };
 use serde_json::{Value, json};
 use support::{Session, TestDatabase, count, open};
@@ -975,4 +976,43 @@ fn the_login_survives_a_reopen_and_keeps_its_password() {
         panic!("not rows");
     };
     assert_eq!(rows, Vec::<Value>::new());
+}
+
+/// Whether a writer could take the write lock now, from a connection of its own.
+fn write_lock_is_free(log: &Log) -> bool {
+    log.session.scalar(&format!(
+        "SELECT pg_try_advisory_xact_lock({WRITE_LOCK})::text"
+    )) == "true"
+}
+
+#[test]
+fn an_agent_cannot_take_a_session_lock() {
+    let mut log = populated();
+    for call in [
+        format!("pg_advisory_lock({WRITE_LOCK})"),
+        format!("pg_advisory_lock_shared({WRITE_LOCK})"),
+        format!("pg_try_advisory_lock({WRITE_LOCK})"),
+        "pg_try_advisory_lock_shared(1, 2)".to_owned(),
+    ] {
+        let refused = log.sql(&session("s1"), &format!("select {call}"));
+        assert!(
+            matches!(&refused, Err(LogError::Invalid(why)) if why.contains("permission denied")),
+            "{call}: {refused:?}"
+        );
+    }
+    assert!(write_lock_is_free(&log), "the write lock is free");
+}
+
+#[test]
+fn a_session_lock_a_question_takes_is_gone_when_it_ends() {
+    let mut log = populated();
+    // Where the right to take one could not be revoked, a statement takes it.
+    log.session
+        .execute("GRANT EXECUTE ON FUNCTION pg_advisory_lock(bigint) TO PUBLIC");
+    let take = format!("select pg_advisory_lock({WRITE_LOCK})");
+    assert_eq!(log.sql(&session("s1"), &take).unwrap().len(), 1);
+    assert!(write_lock_is_free(&log), "an agent's question let go");
+    // The user may take it, and the question still lets go.
+    assert_eq!(log.sql(&Viewer::Admin, &take).unwrap().len(), 1);
+    assert!(write_lock_is_free(&log), "the user's question let go");
 }

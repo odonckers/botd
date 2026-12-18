@@ -20,7 +20,12 @@
 //! 2. becomes read-only, which cannot be undone after a statement has run;
 //! 3. sets a statement timeout and `SET LOCAL ROLE` to that role;
 //! 4. runs the statement, and always rolls back, so the grant never outlives
-//!    the transaction.
+//!    the transaction;
+//! 5. lets go of every lock the session holds, on both connections. A
+//!    rollback ends a transaction's locks and none of the session's, so a
+//!    statement that took one with `pg_advisory_lock` would otherwise hold it
+//!    until its connection closed. The migration also revokes from `PUBLIC`
+//!    the right to take them, where it may.
 //!
 //! `RESET ROLE` and `SET ROLE botd` therefore land on a login that reads
 //! nothing, and `SET ROLE` to another bot's role is refused, because the
@@ -283,6 +288,7 @@ impl LogReader {
                 set_limits(&mut tx, timeout_ms)?;
                 let answer = plan.run(&mut tx);
                 tx.rollback()?;
+                release_locks(admin)?;
                 answer
             }
             Viewer::Bot { name, oversees } => {
@@ -383,10 +389,21 @@ impl LogReader {
         let answer = plan.run(&mut tx);
         // Always a rollback: the grant above lives only in this transaction.
         let ended = tx.rollback();
+        let released = release_locks(client);
         let answer = answer?;
         ended?;
+        released?;
         Ok(answer)
     }
+}
+
+/// Lets go of every lock the session holds. A rollback ends the
+/// transaction's locks and none of the session's, and a statement can take a
+/// session-level advisory lock where the migration could not revoke the
+/// right to. Run after every question, so no statement outlives itself.
+fn release_locks(client: &mut Client) -> Result<(), LogError> {
+    client.batch_execute("SELECT pg_advisory_unlock_all()")?;
+    Ok(())
 }
 
 /// Settings every question runs under.

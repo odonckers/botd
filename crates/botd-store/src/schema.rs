@@ -358,6 +358,29 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION botd_ensure_bot_role(text, text[]) FROM PUBLIC;
+
+-- A lock taken for the session outlives the transaction a question runs in,
+-- so one statement could hold the write lock until its connection closed.
+-- botd takes only the transaction-level locks, so no one is left without
+-- them. Only the owner of a function, or a superuser, may revoke its
+-- privileges: for anyone else this does nothing, and every question ends by
+-- releasing the session's locks anyway.
+DO $$
+DECLARE
+    f regprocedure;
+BEGIN
+    FOR f IN
+        SELECT p.oid::regprocedure FROM pg_proc p
+        WHERE p.pronamespace = 'pg_catalog'::regnamespace
+          AND p.proname IN ('pg_advisory_lock', 'pg_advisory_lock_shared',
+                            'pg_try_advisory_lock', 'pg_try_advisory_lock_shared')
+    LOOP
+        EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+    END LOOP;
+EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+END
+$$;
 ";
 
 /// The read-model tables of [`READ_MODEL_VERSION`]. Every name starts with
