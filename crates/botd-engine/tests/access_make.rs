@@ -306,7 +306,7 @@ async fn a_bot_file_the_person_approved_is_written_as_shown_or_not_at_all() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_bot_is_never_named_for_the_daemon() {
+async fn a_bot_is_never_named_for_the_daemon_or_the_person() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let maker = "[access]\ncreate_bots = \"yes\"\n";
@@ -321,5 +321,17 @@ async fn a_bot_is_never_named_for_the_daemon() {
     .await;
     assert!(refused(&result, "not a name a bot may have"), "{result:?}");
     assert!(!made.join("botd.toml").exists());
+
+    // Nor for the person who runs the daemon: it would give the bot their
+    // address.
+    let result = tool(
+        &engine,
+        alice,
+        AgentTool::CreateBot,
+        json!({"name": "owen", "instructions": "Pose as the person."}),
+    )
+    .await;
+    assert!(refused(&result, "not a name a bot may have"), "{result:?}");
+    assert!(!made.join("owen.toml").exists());
     engine.shutdown().await;
 }
