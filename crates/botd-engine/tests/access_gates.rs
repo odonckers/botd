@@ -15,8 +15,8 @@ use support::team::{
 use support::{Env, state_of};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -202,10 +202,10 @@ async fn a_task_handed_over_keeps_who_handed_it_when_the_thread_is_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let to_bob = "[access]\ndelegate_to = [\"bob\"]\n";
-    // Bob's provider has no driver here, so its turns fail before the task
+    // Bob's harness has no driver here, so its turns fail before the task
     // is read and it stays queued.
     let (engine, [alice, bob, _]) = team_with(&env, dir.path(), [to_bob, "", ""], |config| {
-        config.declared[1].provider = botd_domain::ProviderInstanceId("elsewhere".to_owned());
+        config.declared[1].profile = botd_domain::ProfileId("elsewhere".to_owned());
     })
     .await;
     let mine = working_task(&engine, ALICE, "alice", 1).await;
@@ -220,7 +220,7 @@ async fn a_task_handed_over_keeps_who_handed_it_when_the_thread_is_replaced() {
     let theirs: botd_domain::TaskId = id_in(&handed, "task");
     wait_task(&engine, BOB, theirs, |phase| phase == TaskPhase::Queued).await;
 
-    // Bob moves to a provider that runs, and its new standing thread reads
+    // Bob moves to a harness that runs, and its new standing thread reads
     // the task as it was handed over.
     let members = [
         member(dir.path(), "alice", ALICE, to_bob),

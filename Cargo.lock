@@ -166,10 +166,10 @@ dependencies = [
  "botd-client",
  "botd-config",
  "botd-engine",
- "botd-provider-acp",
- "botd-provider-api",
- "botd-provider-claude",
- "botd-provider-codex",
+ "botd-harness-acp",
+ "botd-harness-botd",
+ "botd-harness-claude",
+ "botd-harness-codex",
  "botd-server",
  "botd-store",
  "botd-tui",
@@ -222,8 +222,8 @@ version = "0.1.0"
 dependencies = [
  "botd-config",
  "botd-domain",
+ "botd-harness",
  "botd-memory",
- "botd-provider",
  "botd-store",
  "botd-vcs",
  "schemars",
@@ -233,6 +233,70 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "botd-harness"
+version = "0.1.0"
+dependencies = [
+ "botd-domain",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "botd-harness-acp"
+version = "0.1.0"
+dependencies = [
+ "botd-harness",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml_edit",
+ "uuid",
+]
+
+[[package]]
+name = "botd-harness-botd"
+version = "0.1.0"
+dependencies = [
+ "botd-harness",
+ "futures-util",
+ "globset",
+ "ignore",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "botd-harness-claude"
+version = "0.1.0"
+dependencies = [
+ "botd-harness",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "botd-harness-codex"
+version = "0.1.0"
+dependencies = [
+ "botd-harness",
 ]
 
 [[package]]
@@ -262,70 +326,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
-]
-
-[[package]]
-name = "botd-provider"
-version = "0.1.0"
-dependencies = [
- "botd-domain",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "botd-provider-acp"
-version = "0.1.0"
-dependencies = [
- "botd-provider",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "toml_edit",
- "uuid",
-]
-
-[[package]]
-name = "botd-provider-api"
-version = "0.1.0"
-dependencies = [
- "botd-provider",
- "futures-util",
- "globset",
- "ignore",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "botd-provider-claude"
-version = "0.1.0"
-dependencies = [
- "botd-provider",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "botd-provider-codex"
-version = "0.1.0"
-dependencies = [
- "botd-provider",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ mod support;
 use botd_domain::{
     APPROVAL_LIMIT, APPROVE, Attention, BotId, DENY, DecisionAnswer, DecisionEnd, DecisionId,
     DecisionKind, DecisionState, EngineCommand, Gate, GatedTool, Hops, INBOX_LIMIT, InboxSource,
-    InboxState, MAX_OPEN_DECISIONS, MAX_OPTIONS, OPTION_LIMIT, PermissionMode, ProviderInstanceId,
+    InboxState, MAX_OPEN_DECISIONS, MAX_OPTIONS, OPTION_LIMIT, PermissionMode, ProfileId,
     QUESTION_LIMIT, Raise, Rejection, TEXT_LIMIT, TaskId, TextField, ThreadCommand, ThreadEvent,
     ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream, Tools, Withdraw,
 };
@@ -29,7 +29,7 @@ fn worker() -> ThreadStream {
             spec: ThreadSpec {
                 project: PROJECT,
                 title: "port the lexer".to_owned(),
-                provider: ProviderInstanceId("claude".to_owned()),
+                profile: ProfileId("claude".to_owned()),
                 model: model("opus"),
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),

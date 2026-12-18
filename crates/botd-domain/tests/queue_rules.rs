@@ -6,7 +6,7 @@ mod support;
 
 use botd_domain::{
     Attention, BotId, DecisionId, EngineCommand, Hops, InboxId, InboxSource, JournalKind,
-    LINE_LIMIT, PermissionMode, ProviderInstanceId, Raise, Rejection, TaskId, TextField, ThreadId,
+    LINE_LIMIT, PermissionMode, ProfileId, Raise, Rejection, TaskId, TextField, ThreadId,
     ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream, Tools,
 };
 use support::{PROJECT, engine, item, model, turn};
@@ -39,7 +39,7 @@ fn standing() -> ThreadStream {
             spec: ThreadSpec {
                 project: PROJECT,
                 title: "chief".to_owned(),
-                provider: ProviderInstanceId("claude".to_owned()),
+                profile: ProfileId("claude".to_owned()),
                 model: model("opus"),
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),

@@ -3,8 +3,8 @@
 mod support;
 
 use botd_domain::{
-    BotEngineCommand, BotEvent, BotId, BotStream, PermissionMode, ProviderInstanceId, Rejection,
-    ThreadId, ThreadOrigin, ThreadSpec, Timestamp, Tools,
+    BotEngineCommand, BotEvent, BotId, BotStream, PermissionMode, ProfileId, Rejection, ThreadId,
+    ThreadOrigin, ThreadSpec, Timestamp, Tools,
 };
 use support::{PROJECT, model};
 
@@ -20,11 +20,11 @@ fn run(stream: &mut BotStream, command: &BotEngineCommand) -> Result<Vec<BotEven
     Ok(events)
 }
 
-fn spec(provider: &str) -> ThreadSpec {
+fn spec(profile: &str) -> ThreadSpec {
     ThreadSpec {
         project: PROJECT,
         title: "chief".to_owned(),
-        provider: ProviderInstanceId(provider.to_owned()),
+        profile: ProfileId(profile.to_owned()),
         model: model("opus"),
         permission_mode: PermissionMode::Auto,
         tools: Tools::all(),
@@ -32,14 +32,14 @@ fn spec(provider: &str) -> ThreadSpec {
     }
 }
 
-/// The file declares `name` and `description`, and a thread `n` on `provider`
+/// The file declares `name` and `description`, and a thread `n` on `harness`
 /// if the bot needs one.
-fn declare(name: &str, description: &str, n: u128, provider: &str) -> BotEngineCommand {
+fn declare(name: &str, description: &str, n: u128, profile: &str) -> BotEngineCommand {
     BotEngineCommand::Declare {
         name: name.parse().unwrap(),
         description: description.to_owned(),
         standing: ThreadId::from_u128(n),
-        spec: spec(provider),
+        spec: spec(profile),
     }
 }
 
@@ -96,14 +96,14 @@ fn a_new_name_or_description_changes_the_bot_and_not_its_thread() {
 }
 
 #[test]
-fn a_new_provider_opens_a_new_standing_thread() {
+fn a_new_harness_opens_a_new_standing_thread() {
     let mut bot = BotStream::new(BOT);
     run(&mut bot, &declare("chief", "", 1, "claude")).unwrap();
     let events = run(&mut bot, &declare("chief", "", 2, "codex")).unwrap();
     assert_eq!(events.len(), 1);
     let standing = bot.bot().unwrap().standing().unwrap();
     assert_eq!(standing.thread, ThreadId::from_u128(2));
-    assert_eq!(standing.provider().0, "codex");
+    assert_eq!(standing.profile().0, "codex");
 }
 
 #[test]

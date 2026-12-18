@@ -2,7 +2,7 @@
 //!
 //! A thread's events are decided by one writer at a time against
 //! [`ThreadStream`]. Client commands ([`ThreadCommand`]) and the facts the
-//! engine records from providers, settling and recovery ([`EngineCommand`])
+//! engine records from harnesses, settling and recovery ([`EngineCommand`])
 //! are separate types, so the wire can carry only the first.
 
 mod apply;

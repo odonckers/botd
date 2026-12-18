@@ -1,7 +1,7 @@
 //! How the actor commits: decide against its state, then write the events
 //! with the effects and the steps they stand for as one batch.
 //!
-//! Every fact that comes from a provider or from the engine passes through
+//! Every fact that comes from a harness or from the engine passes through
 //! [`Actor::commit`] before it is an event, so that is the one place its
 //! secrets are replaced. A client's command is the user's own words and is
 //! kept as they sent it.
@@ -39,7 +39,7 @@ pub(super) enum Id<'a> {
     /// as starting a turn or recovering one. A kept refusal would answer
     /// every later attempt at the step.
     Derived(CommandId),
-    /// Fresh, for a provider or engine fact no one retries.
+    /// Fresh, for a harness or engine fact no one retries.
     Fresh(CommandId),
 }
 
@@ -101,7 +101,7 @@ impl Actor {
             let (decision, owed, steps) = match decide(&self.state) {
                 Ok(mut events) => {
                     // What a client sent is theirs to say. Anything else
-                    // came from a provider or the engine, and may hold a
+                    // came from a harness or the engine, and may hold a
                     // secret the record must not keep.
                     if !matches!(id, Id::Client(..)) {
                         self.keep_secrets_out(&mut events)
@@ -198,7 +198,7 @@ impl Actor {
     }
 
     /// Replaces every secret in `events` with [`botd_store::REDACTED`], so
-    /// what a provider printed or a tool read never reaches the log.
+    /// what a harness printed or a tool read never reaches the log.
     ///
     /// An event that cannot be turned into JSON and back could not be stored
     /// either, which is what the error says.

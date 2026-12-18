@@ -1,5 +1,5 @@
 //! What a turn leaves in the activity log, through a real store and the
-//! fake provider as a real process.
+//! fake harness as a real process.
 
 mod support;
 
@@ -21,8 +21,8 @@ use support::{
 };
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 const SCRIPT: &str = "
@@ -212,7 +212,7 @@ async fn a_secret_is_kept_out_of_every_step() {
     );
 }
 
-/// What a provider prints, a command it runs and what the command prints
+/// What a harness prints, a command it runs and what the command prints
 /// are the places a secret from the environment ends up.
 const LEAKY: &str = "
 started
@@ -223,7 +223,7 @@ complete
 ";
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_secret_a_provider_prints_never_reaches_the_event_log() {
+async fn a_secret_a_harness_prints_never_reaches_the_event_log() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env
@@ -369,7 +369,7 @@ async fn a_refused_command_is_a_step_once_however_often_it_is_sent() {
                 spec: botd_domain::ThreadSpec {
                     project: support::PROJECT,
                     title: "other".to_owned(),
-                    provider: botd_domain::ProviderInstanceId(support::PROVIDER.to_owned()),
+                    profile: botd_domain::ProfileId(support::HARNESS.to_owned()),
                     model: botd_domain::ModelSelection {
                         model: botd_domain::ModelId("fake-model".to_owned()),
                         options: std::collections::BTreeMap::default(),

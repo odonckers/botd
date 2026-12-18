@@ -22,7 +22,7 @@ fn bot_after(facts: &[BotEngineCommand]) -> (BotStream, ThreadId) {
         spec: ThreadSpec {
             project: ProjectId::from_u128(1),
             title: "chief".to_owned(),
-            provider: ProviderInstanceId("fake".to_owned()),
+            profile: ProfileId("fake".to_owned()),
             model: ModelSelection {
                 model: botd_domain::ModelId("m".to_owned()),
                 options: BTreeMap::new(),

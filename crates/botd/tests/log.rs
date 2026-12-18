@@ -1,4 +1,4 @@
-//! `bot log` against a real server, with the fake provider as a real child
+//! `bot log` against a real server, with the fake harness as a real child
 //! process: the listing and its filters, spans, one step in full, a
 //! statement, the follow mode and a prune.
 
@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use botd_client::domain::{ProviderInstanceId, ThreadId};
+use botd_client::domain::{ProfileId, ThreadId};
 use botd_config::Sources;
-use botd_engine::ProviderDriver;
+use botd_engine::HarnessDriver;
 use botd_engine::fake::{FakeDriver, FakeProgram};
 use botd_server::Server;
 use serde_json::Value;
@@ -20,7 +20,7 @@ use tokio::sync::oneshot;
 mod support;
 
 #[test]
-fn fake_provider() {
+fn fake_harness() {
     if botd_engine::fake::is_child() {
         botd_engine::fake::run_child();
     }
@@ -116,7 +116,7 @@ fn kinds(rows: &[Value]) -> Vec<&str> {
         .collect()
 }
 
-/// A server in this process with the fake as its only provider.
+/// A server in this process with the fake as its only harness.
 async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     let paths = home.paths();
     let config = botd_config::load(&Sources {
@@ -129,18 +129,13 @@ async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>
     .unwrap()
     .config;
     let server = Server::start(&paths, &config, |ledger| {
-        let driver: Arc<dyn ProviderDriver> = Arc::new(FakeDriver::new(
-            ProviderInstanceId("fake".to_owned()),
+        let driver: Arc<dyn HarnessDriver> = Arc::new(FakeDriver::new(
+            ProfileId("fake".to_owned()),
             FakeProgram {
                 program: std::env::current_exe().unwrap(),
-                args: [
-                    "fake_provider",
-                    "--exact",
-                    "--nocapture",
-                    "--test-threads=1",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                args: ["fake_harness", "--exact", "--nocapture", "--test-threads=1"]
+                    .map(str::to_owned)
+                    .to_vec(),
             },
             SCRIPT,
             Some(home.path().join("fake.log")),

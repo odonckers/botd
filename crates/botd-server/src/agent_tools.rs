@@ -52,7 +52,7 @@ const LIMITS: Limits = Limits {
 };
 
 /// The listener, bound before the engine starts so that its address can go
-/// to the engine, which hands it to the providers.
+/// to the engine, which hands it to the harnesses.
 pub(crate) struct Endpoint {
     listener: TcpListener,
     url: String,

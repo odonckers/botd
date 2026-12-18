@@ -2,12 +2,12 @@
 //! person to act, held on the stream of the thread that raised it.
 //!
 //! A decision is durable. It is an event on the raising thread's stream, so
-//! it stays open across restarts of the provider and of the server until it
+//! it stays open across restarts of the harness and of the server until it
 //! is answered or withdrawn. The answer is an event on the same stream, with
 //! the inbox item that carries the answer to the thread in the same batch,
 //! so the answer cannot be recorded without reaching the thread.
 //!
-//! A provider's own approval or question is a [`Request`](super::Request)
+//! A harness's own approval or question is a [`Request`](super::Request)
 //! and stays bound to its live session. The decision queue is both.
 
 use std::fmt;

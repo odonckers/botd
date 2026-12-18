@@ -128,7 +128,7 @@ impl Engine {
                 .title
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| title_of(&call.prompt)),
-            provider: caller.view.provider.clone(),
+            profile: caller.view.profile.clone(),
             model: caller.view.model.clone(),
             permission_mode: mode,
             tools: caller.view.tools.clone(),

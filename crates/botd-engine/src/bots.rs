@@ -21,14 +21,14 @@ use botd_config::bots::{Soul, SoulSource};
 use botd_config::schema::Access;
 use botd_config::value::{AskStep, CreateBots, Oversee};
 use botd_domain::{
-    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, Hops, InboxSource,
-    ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId,
-    ProjectStream, ProviderContent, ProviderInstanceId, StepKind, TEXT_LIMIT, Task, TaskPhase,
-    Thread, ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId,
-    TurnOutcome, UserMessage,
+    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, HarnessContent, Hops,
+    InboxSource, ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProfileId,
+    ProjectCommand, ProjectId, ProjectStream, StepKind, TEXT_LIMIT, Task, TaskPhase, Thread,
+    ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId, TurnOutcome,
+    UserMessage,
 };
+use botd_harness::TurnInput;
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
-use botd_provider::TurnInput;
 use botd_store::{NewStep, Outcome};
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -67,9 +67,9 @@ pub struct BotDecl {
     pub name: BotName,
     pub description: String,
     pub instructions: String,
-    /// The provider instance, model and permission mode the standing
-    /// thread's turns use. Changing the instance replaces the thread.
-    pub provider: ProviderInstanceId,
+    /// The profile, model and permission mode the standing
+    /// thread's turns use. Changing the profile replaces the thread.
+    pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
     pub soul: SoulSource,
@@ -215,7 +215,7 @@ impl Engine {
     }
 
     /// Sees that the bot is registered under its name and description, and
-    /// has a standing thread on its provider instance, made as its file says.
+    /// has a standing thread on its profile, made as its file says.
     async fn declare(&self, bot: &BotDecl) -> Result<(), EngineError> {
         let home = bot.home.clone();
         tokio::task::spawn_blocking(move || private_dir(&home))
@@ -233,7 +233,7 @@ impl Engine {
                 spec: ThreadSpec {
                     project,
                     title: bot.name.as_str().to_owned(),
-                    provider: bot.provider.clone(),
+                    profile: bot.profile.clone(),
                     model: bot.model.clone(),
                     permission_mode: bot.permission_mode,
                     tools: Tools::all(),
@@ -539,9 +539,7 @@ pub(crate) fn result_text(worker: &Thread, turn: TurnId) -> String {
         .rev()
         .filter(|i| i.turn() == turn)
         .find_map(|i| match i.content() {
-            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => {
-                Some(text.as_str())
-            }
+            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => Some(text.as_str()),
             _ => None,
         });
     let outcome = match worker.turn(turn).and_then(botd_domain::Turn::outcome) {
@@ -630,7 +628,7 @@ impl Memory {
     }
 }
 
-/// A bot's turn as it goes to the provider, and what priming gave it.
+/// A bot's turn as it goes to the harness, and what priming gave it.
 pub(crate) struct Shaped {
     pub(crate) input: TurnInput,
     pub(crate) priming: Option<Priming>,
@@ -825,9 +823,7 @@ pub(crate) fn remember_job(state: &Thread, turn: TurnId, bot: BotName) -> Option
         .iter()
         .filter(|i| i.turn() == turn)
         .filter_map(|i| match i.content() {
-            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => {
-                Some(text.as_str())
-            }
+            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => Some(text.as_str()),
             _ => None,
         })
         .collect();

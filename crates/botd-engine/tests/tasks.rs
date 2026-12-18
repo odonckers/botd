@@ -1,5 +1,5 @@
 //! Tasks, worker threads and the thread inbox, through a real store and the
-//! fake provider: a task a client files is read by the bot's standing
+//! fake harness: a task a client files is read by the bot's standing
 //! thread, the bot starts workers and hears what they say, and ending a task
 //! stops its workers.
 
@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 use support::{Env, PATIENCE, Setup, command, state_of, wait_no_pending_effects, wait_until_on};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 /// Every fake turn says something and completes.
@@ -129,7 +129,7 @@ fn prompts(state: &botd_domain::ThreadStream) -> Vec<String> {
         .iter()
         .filter_map(|i| match i.content() {
             ItemContent::UserMessage(m) => Some(m.text.clone()),
-            ItemContent::Provider(_) => None,
+            ItemContent::Harness(_) => None,
         })
         .collect()
 }
@@ -370,7 +370,7 @@ async fn a_task_filed_as_the_server_stops_is_read_once_after_it_restarts() {
     })
     .await;
     // However far it got before the stop, the thread read the task once: a
-    // turn the stop cut short before the provider took its prompt is tried
+    // turn the stop cut short before the harness took its prompt is tried
     // again, and one that was read is not.
     let thread = state.thread().unwrap();
     assert_eq!(thread.inbox().len(), 1);
@@ -922,10 +922,10 @@ async fn a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_ba
     })
     .await;
 
-    // The bot moves to a provider this server has no driver for, so its new
-    // thread's turns fail before the provider takes a prompt.
+    // The bot moves to a harness this server has no driver for, so its new
+    // thread's turns fail before the harness takes a prompt.
     let moved = BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(engine.set_bots(declared(&[&moved])).await.is_empty());
@@ -1097,7 +1097,7 @@ async fn a_result_for_a_replaced_standing_thread_reaches_the_one_that_took_its_p
     let worker = running_worker(&engine, old, task).await;
 
     let moved = BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(engine.set_bots(declared(&[&moved])).await.is_empty());

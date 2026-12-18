@@ -301,10 +301,10 @@ async fn start(
         .describe_server()
         .await
         .map_err(|e| format!("asking the server for its defaults failed: {e}"))?;
-    let provider = server
+    let profile = server
         .defaults
-        .provider
-        .ok_or("the server has no provider to run a session on")?;
+        .profile
+        .ok_or("the server has no profile to run a session on")?;
     let root = resolve(root)?;
     let root_text = root.to_string_lossy().into_owned();
     let project = if let Some(known) = projects.iter().find(|p| Path::new(&p.root) == root) {
@@ -328,7 +328,7 @@ async fn start(
         spec: botd_client::domain::ThreadSpec {
             project,
             title,
-            provider,
+            profile,
             model: server.defaults.model,
             permission_mode: server.defaults.permission_mode,
             tools: botd_client::domain::Tools::all(),

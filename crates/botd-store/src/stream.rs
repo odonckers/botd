@@ -71,7 +71,7 @@ pub(crate) fn column_text(event: &Event) -> Vec<(&'static str, &str)> {
         Event::Thread {
             event: ThreadEvent::ThreadCreated { spec, .. },
             ..
-        } => vec![("title", &spec.title), ("provider", &spec.provider.0)],
+        } => vec![("title", &spec.title), ("profile", &spec.profile.0)],
         _ => Vec::new(),
     }
 }
@@ -254,19 +254,19 @@ impl sealed::StreamState for BotStream {
         let standing = bot.standing();
         db.execute(
             "INSERT INTO rm_bots (bot_id, name, description, standing_thread,
-                 standing_provider, removed, created_at)
+                 standing_profile, removed, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (bot_id) DO UPDATE SET name = EXCLUDED.name,
                  description = EXCLUDED.description,
                  standing_thread = EXCLUDED.standing_thread,
-                 standing_provider = EXCLUDED.standing_provider,
+                 standing_profile = EXCLUDED.standing_profile,
                  removed = EXCLUDED.removed, created_at = EXCLUDED.created_at",
             params![
                 bot.id().to_string(),
                 bot.name().as_str(),
                 nul_free(bot.description()),
                 standing.map(|s| s.thread.to_string()),
-                standing.map(|s| nul_free(&s.provider().0)),
+                standing.map(|s| nul_free(&s.profile().0)),
                 bot.is_removed(),
                 bot.created_at().0
             ],
@@ -283,12 +283,12 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
         .filter(|t| t.phase() == TurnPhase::Queued)
         .count();
     db.execute(
-        "INSERT INTO rm_threads (thread_id, project_id, title, provider, model,
+        "INSERT INTO rm_threads (thread_id, project_id, title, profile, model,
              permission_mode, archived, created_at, last_activity_at, turn_count, queued_turns,
              item_count, active_turn, active_phase, tools, origin, bot_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          ON CONFLICT (thread_id) DO UPDATE SET project_id = EXCLUDED.project_id,
-             title = EXCLUDED.title, provider = EXCLUDED.provider, model = EXCLUDED.model,
+             title = EXCLUDED.title, profile = EXCLUDED.profile, model = EXCLUDED.model,
              permission_mode = EXCLUDED.permission_mode, archived = EXCLUDED.archived,
              created_at = EXCLUDED.created_at, last_activity_at = EXCLUDED.last_activity_at,
              turn_count = EXCLUDED.turn_count, queued_turns = EXCLUDED.queued_turns,
@@ -299,7 +299,7 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
             thread.id().to_string(),
             thread.project().to_string(),
             nul_free(thread.title()),
-            nul_free(&thread.provider().0),
+            nul_free(&thread.profile().0),
             json(thread.model())?,
             tag(&thread.permission_mode())?,
             thread.is_archived(),
@@ -352,7 +352,7 @@ fn write_item(
 ) -> Result<(), StoreError> {
     let content = match item.content() {
         ItemContent::UserMessage(m) => StoredContent::User(m.clone()),
-        ItemContent::Provider(p) => StoredContent::Provider(p.clone()),
+        ItemContent::Harness(p) => StoredContent::Harness(p.clone()),
     };
     let (result_kind, exit_code, is_error) = match item.result() {
         None => (None, None, None),

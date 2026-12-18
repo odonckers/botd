@@ -12,26 +12,30 @@ use crate::read::{Links, read_text};
 #[allow(clippy::wildcard_imports)]
 use crate::schema::*;
 use crate::value::{
-    Api, CommitStyle, ConfigValue, Driver, EnvName, HttpUrl, KeyBinding, Name, Route, Routes,
+    Api, CommitStyle, ConfigValue, EnvName, HarnessKind, HttpUrl, KeyBinding, Name, Route, Routes,
 };
 
-/// A provider instance with its driver and binary resolved.
+/// A profile with its harness, binary and provider resolved.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ProviderInstance {
-    pub driver: Driver,
-    /// The program to run. Empty for an `api` instance, which runs none.
+pub struct Profile {
+    pub harness: HarnessKind,
+    /// The program to run. Empty for the `botd` harness, which runs none.
     pub binary: String,
-    /// The wire format of an `api` instance, and where it sends requests.
-    pub api: Option<ApiEndpoint>,
-    pub settings: Provider,
+    /// The provider a `botd` profile sends its model calls to, resolved.
+    /// `None` for every other harness.
+    pub provider: Option<Provider>,
+    pub settings: ProfileTable,
 }
 
-/// Where an `api` instance sends its requests, resolved.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApiEndpoint {
+/// An inference provider with its defaults resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Provider {
+    /// The provider's name, the key of its `[providers.<provider>]` table.
+    pub name: String,
     pub api: Api,
     /// Without a trailing slash.
     pub base_url: String,
+    pub settings: ProviderTable,
 }
 
 /// A host with its routes resolved.
@@ -49,9 +53,11 @@ pub struct Config {
     pub threads: Threads,
     pub worktrees: Worktrees,
     pub git: Git,
-    /// Always holds `claude` and `codex`. Holds `mistral` and
-    /// `mistral-api` only when their tables are written.
-    pub providers: BTreeMap<String, ProviderInstance>,
+    /// Always holds `claude` and `codex`. Holds `mistral` only when its
+    /// table is written.
+    pub profiles: BTreeMap<String, Profile>,
+    /// Only the providers whose tables are written.
+    pub providers: BTreeMap<String, Provider>,
     /// Always holds `local`.
     pub hosts: BTreeMap<String, HostEntry>,
     pub tui: Tui,
@@ -91,7 +97,7 @@ fn fixed<T>(
     build(&under(entries, &[table])).map_err(|e| vec![build_error(entries, &[table], e)])
 }
 
-/// The names of the entries of a map table, such as the instances under `providers`.
+/// The names of the entries of a map table, such as the profiles under `profiles`.
 fn names_in<'a>(entries: &'a Entries, table: &str) -> BTreeSet<&'a str> {
     entries
         .keys()
@@ -158,21 +164,23 @@ fn plan_token_refused(name: &str) -> String {
     )
 }
 
-/// The instances botd knows by name: each needs no `driver`, and has a default
-/// binary. A `driver` of another kind on one of these names gets that driver's
-/// own default binary.
+/// The profiles botd knows by name: each needs no `harness`, and has a
+/// default binary. A `harness` of another kind on one of these names gets
+/// that harness's own default binary.
 ///
 /// `claude` and `codex` exist with no configuration. `mistral` exists only
 /// when the user writes its table, because starting its agent to ask what it
 /// can do takes time and a user who never configured it did not ask for that.
-const BUILTIN_INSTANCES: [(&str, Driver, &str); 4] = [
-    ("claude", Driver::Claude, "claude"),
-    ("codex", Driver::Codex, "codex"),
-    ("mistral", Driver::Acp, "vibe-acp"),
-    ("mistral-api", Driver::Api, ""),
+const BUILTIN_PROFILES: [(&str, HarnessKind, &str); 3] = [
+    ("claude", HarnessKind::Claude, "claude"),
+    ("codex", HarnessKind::Codex, "codex"),
+    ("mistral", HarnessKind::Acp, "vibe-acp"),
 ];
 
-/// What an `api` instance's `api` and `base_url` default to.
+/// The providers botd knows by name, with the wire format each speaks.
+const BUILTIN_PROVIDERS: [(&str, Api); 2] = [("mistral", Api::Mistral), ("openai", Api::Openai)];
+
+/// What a provider's `base_url` defaults to.
 const fn default_base_url(api: Api) -> &'static str {
     match api {
         Api::Mistral => "https://api.mistral.ai/v1",
@@ -180,24 +188,54 @@ const fn default_base_url(api: Api) -> &'static str {
     }
 }
 
-fn build_providers(
-    c: &mut Conflicts<'_>,
-) -> Result<BTreeMap<String, ProviderInstance>, Vec<Diagnostic>> {
+fn build_providers(c: &mut Conflicts<'_>) -> Result<BTreeMap<String, Provider>, Vec<Diagnostic>> {
     let mut providers = BTreeMap::new();
-    for name in names_in(c.entries, "providers")
+    for name in names_in(c.entries, "providers") {
+        let prefix = ["providers", name];
+        let settings = ProviderTable::build(&under(c.entries, &prefix))
+            .map_err(|e| vec![build_error(c.entries, &prefix, e)])?;
+        let builtin = BUILTIN_PROVIDERS.iter().find(|(n, _)| *n == name);
+        let Some(api) = settings.api.or(builtin.map(|(_, api)| *api)) else {
+            let message = "is required for a provider not named `mistral` or `openai`: botd cannot guess the wire format";
+            c.report(&prefix, "api", message.into());
+            continue;
+        };
+        let base_url = settings
+            .base_url
+            .as_ref()
+            .map_or(default_base_url(api), HttpUrl::as_str)
+            .trim_end_matches('/')
+            .to_owned();
+        let provider = Provider {
+            name: name.to_owned(),
+            api,
+            base_url,
+            settings,
+        };
+        providers.insert(name.to_owned(), provider);
+    }
+    Ok(providers)
+}
+
+fn build_profiles(
+    c: &mut Conflicts<'_>,
+    providers: &BTreeMap<String, Provider>,
+) -> Result<BTreeMap<String, Profile>, Vec<Diagnostic>> {
+    let mut profiles = BTreeMap::new();
+    for name in names_in(c.entries, "profiles")
         .into_iter()
         .chain(["claude", "codex"])
     {
-        if providers.contains_key(name) {
+        if profiles.contains_key(name) {
             continue;
         }
-        let prefix = ["providers", name];
-        let settings = Provider::build(&under(c.entries, &prefix))
+        let prefix = ["profiles", name];
+        let settings = ProfileTable::build(&under(c.entries, &prefix))
             .map_err(|e| vec![build_error(c.entries, &prefix, e)])?;
-        let builtin = BUILTIN_INSTANCES.iter().find(|(n, _, _)| *n == name);
-        let Some(driver) = settings.driver.or(builtin.map(|(_, driver, _)| *driver)) else {
-            let message = "is required for an instance not named `claude`, `codex`, `mistral` or `mistral-api`";
-            c.report(&prefix, "driver", message.into());
+        let builtin = BUILTIN_PROFILES.iter().find(|(n, _, _)| *n == name);
+        let Some(harness) = settings.harness.or(builtin.map(|(_, harness, _)| *harness)) else {
+            let message = "is required for a profile not named `claude`, `codex` or `mistral`";
+            c.report(&prefix, "harness", message.into());
             continue;
         };
         let named = [
@@ -219,49 +257,53 @@ fn build_providers(
                 c.report(&prefix, key, plan_token_refused(token));
             }
         }
-        let default_binary = builtin.filter(|(_, builtin_driver, _)| *builtin_driver == driver);
-        let api = if driver == Driver::Api {
-            let Some(api) = settings
-                .api
-                .or_else(|| default_binary.map(|_| Api::Mistral))
-            else {
-                let message = "is required for an `api` instance not named `mistral-api`: botd cannot guess the wire format";
-                c.report(&prefix, "api", message.into());
+        let provider = match (harness, settings.provider.as_str()) {
+            (HarnessKind::Botd, "") => {
+                let message = "is required for a `botd` profile: it names the `[providers.<provider>]` table the profile's model calls go to";
+                c.report(&prefix, "provider", message.into());
                 continue;
-            };
-            let base_url = settings
-                .base_url
-                .as_ref()
-                .map_or(default_base_url(api), HttpUrl::as_str);
-            Some(ApiEndpoint {
-                api,
-                base_url: base_url.trim_end_matches('/').to_owned(),
-            })
-        } else {
-            None
+            }
+            (HarnessKind::Botd, wanted) => {
+                if let Some(provider) = providers.get(wanted) {
+                    Some(provider.clone())
+                } else {
+                    let message =
+                        format!("names `{wanted}`, but there is no `[providers.{wanted}]` table");
+                    c.report(&prefix, "provider", message);
+                    continue;
+                }
+            }
+            (_, "") => None,
+            (_, _) => {
+                let message =
+                    "is only for a `botd` profile: every other harness reaches its own models";
+                c.report(&prefix, "provider", message.into());
+                continue;
+            }
         };
-        if driver == Driver::Acp && settings.binary.is_none() && default_binary.is_none() {
-            let message = "is required for an `acp` instance not named `mistral`: botd cannot guess which agent to run";
+        let default_binary = builtin.filter(|(_, builtin_harness, _)| *builtin_harness == harness);
+        if harness == HarnessKind::Acp && settings.binary.is_none() && default_binary.is_none() {
+            let message = "is required for an `acp` profile not named `mistral`: botd cannot guess which agent to run";
             c.report(&prefix, "binary", message.into());
             continue;
         }
         let binary = settings.binary.clone().unwrap_or_else(|| {
-            if driver == Driver::Api {
+            if harness == HarnessKind::Botd {
                 return String::new();
             }
             default_binary
-                .map_or(driver.as_str(), |(_, _, binary)| binary)
+                .map_or(harness.as_str(), |(_, _, binary)| binary)
                 .to_owned()
         });
-        let instance = ProviderInstance {
-            driver,
+        let profile = Profile {
+            harness,
             binary,
-            api,
+            provider,
             settings,
         };
-        providers.insert(name.to_owned(), instance);
+        profiles.insert(name.to_owned(), profile);
     }
-    Ok(providers)
+    Ok(profiles)
 }
 
 fn build_hosts(c: &mut Conflicts<'_>) -> Result<BTreeMap<String, HostEntry>, Vec<Diagnostic>> {
@@ -329,13 +371,15 @@ pub(crate) fn build_config(entries: &Entries) -> Result<Config, Vec<Diagnostic>>
         entries,
         problems: Vec::new(),
     };
+    let providers = build_providers(&mut c)?;
     let config = Config {
         server: fixed(entries, "server", Server::build)?,
         store: fixed(entries, "store", Store::build)?,
         threads: fixed(entries, "threads", Threads::build)?,
         worktrees: fixed(entries, "worktrees", Worktrees::build)?,
         git: fixed(entries, "git", Git::build)?,
-        providers: build_providers(&mut c)?,
+        profiles: build_profiles(&mut c, &providers)?,
+        providers,
         hosts: build_hosts(&mut c)?,
         tui: fixed(entries, "tui", Tui::build)?,
         keys: build_keys(&mut c)?,
@@ -386,7 +430,7 @@ pub fn check_text(kind: FileKind, path: &Path, text: &str) -> Result<(), Vec<Dia
             build_config(&overrides).map(drop)
         }
         FileKind::Bot => BotDocument::parse(path, text).map(drop),
-        FileKind::Profile => ProfileFile::parse(path, text).map(drop),
+        FileKind::Preset => PresetFile::parse(path, text).map(drop),
     }
 }
 
@@ -436,8 +480,8 @@ impl BotDocument {
     }
 }
 
-impl ProfileFile {
+impl PresetFile {
     pub fn parse(path: &Path, text: &str) -> Result<Self, Vec<Diagnostic>> {
-        parse_root(FileKind::Profile, path, text, Self::build)
+        parse_root(FileKind::Preset, path, text, Self::build)
     }
 }

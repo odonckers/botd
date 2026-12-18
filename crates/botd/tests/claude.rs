@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
-use botd_client::domain::{ItemContent, ProviderContent, ThreadId, TurnPhase};
+use botd_client::domain::{HarnessContent, ItemContent, ThreadId, TurnPhase};
 use botd_client::{Client, ConnectOptions, ThreadMirror, View};
 use botd_config::Location;
 use serde_json::Value;
@@ -92,9 +92,9 @@ impl Home {
     }
 
     /// [`Self::with_claude`], whose stand-in first runs the shell commands
-    /// `before` gives, as the agent's own process, in the provider's
+    /// `before` gives, as the agent's own process, in the harness's
     /// process group. Their output must go to files: the stand-in's stdout
-    /// is the provider's protocol.
+    /// is the harness's protocol.
     fn with_claude_running(before: impl FnOnce(&Self) -> String) -> Self {
         let home = Self::new();
         let before = before(&home);
@@ -202,10 +202,10 @@ pwd > '{cwd}'
     }
 
     /// Serves with `key` as the `claude` instance's API key file, and checks
-    /// that the instance does not register, for `why`.
+    /// that the profile does not register, for `why`.
     async fn refuses_key(&self, key: &Path, why: &str) {
         self.write_config(&format!(
-            "[providers.claude]\nenv_files = {{ ANTHROPIC_API_KEY = \"{}\" }}\n",
+            "[profiles.claude]\nenv_files = {{ ANTHROPIC_API_KEY = \"{}\" }}\n",
             key.display()
         ));
         let server = self.serve(&[]).await;
@@ -214,10 +214,10 @@ pwd > '{cwd}'
         let new = self.bot(&["new", "--project", project.to_str().unwrap(), "hi"]);
         assert!(!new.status.success());
         let (_, err) = text(&new);
-        assert!(err.contains("no provider instance"), "{err}");
+        assert!(err.contains("no profile"), "{err}");
         let log = server.stop();
         assert!(
-            log.contains("provider instance `claude` is not available") && log.contains(why),
+            log.contains("profile `claude` is not available") && log.contains(why),
             "{log}"
         );
         assert!(!self.path().join("args").exists());
@@ -288,7 +288,7 @@ fn said(view: &View<ThreadMirror>) -> Vec<String> {
         .items()
         .iter()
         .filter_map(|i| match i.content() {
-            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => Some(text.clone()),
+            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => Some(text.clone()),
             _ => None,
         })
         .collect()
@@ -309,7 +309,7 @@ fn set(env: &[String], name: &str) -> Option<String> {
         .find_map(|line| Some(line.strip_prefix(name)?.strip_prefix('=')?.to_owned()))
 }
 
-/// With no config file at all, `claude` on `PATH` is the provider, at the
+/// With no config file at all, `claude` on `PATH` is the harness, at the
 /// CLI's own default model, and the child gets none of the parent
 /// session's variables.
 #[tokio::test(flavor = "multi_thread")]
@@ -330,7 +330,7 @@ async fn a_first_run_with_no_config_runs_a_session_on_claude() {
     assert!(!log.contains("not available"), "{log}");
 }
 
-/// Every variable the instance's configuration sets reaches the child,
+/// Every variable the profile's configuration sets reaches the child,
 /// `CLAUDE_CODE_*` ones included, with the basics and proxy settings, and
 /// nothing else of the server's.
 #[tokio::test(flavor = "multi_thread")]
@@ -341,7 +341,7 @@ async fn the_child_gets_what_the_instance_configures() {
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
     home.write_config(
         r#"
-[providers.claude]
+[profiles.claude]
 home = "~/.claude-work"
 inherit_env = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
 env = { CLAUDE_CODE_MAX_OUTPUT_TOKENS = "64000" }
@@ -375,7 +375,7 @@ env_files = { ANTHROPIC_API_KEY = "~/anthropic-key" }
     server.stop();
 }
 
-/// A credential file other users can read is refused, and the instance
+/// A credential file other users can read is refused, and the profile
 /// with it does not register.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_credential_file_others_can_read_is_refused() {
@@ -418,7 +418,7 @@ async fn a_credential_file_behind_a_link_is_read() {
     let link = home.path().join("key-link");
     std::os::unix::fs::symlink(&key, &link).unwrap();
     home.write_config(&format!(
-        "[providers.claude]\nenv_files = {{ ANTHROPIC_API_KEY = \"{}\" }}\n",
+        "[profiles.claude]\nenv_files = {{ ANTHROPIC_API_KEY = \"{}\" }}\n",
         link.display()
     ));
     let server = home.serve(&[]).await;
@@ -438,17 +438,17 @@ async fn a_credential_file_behind_a_link_is_read() {
 fn a_relative_home_is_refused_at_config_check() {
     let home = Home::with_claude();
     for bad in ["claude-work", "~", "./claude-work"] {
-        home.write_config(&format!("[providers.claude]\nhome = \"{bad}\"\n"));
+        home.write_config(&format!("[profiles.claude]\nhome = \"{bad}\"\n"));
         let check = home.bot(&["config", "check"]);
         let (_, err) = text(&check);
         assert!(!check.status.success(), "{bad}: {err}");
         assert!(
-            err.contains("providers.claude.home") && err.contains("absolute path"),
+            err.contains("profiles.claude.home") && err.contains("absolute path"),
             "{bad}: {err}"
         );
     }
     for good in ["~/.claude-work", "/srv/claude", ""] {
-        home.write_config(&format!("[providers.claude]\nhome = \"{good}\"\n"));
+        home.write_config(&format!("[profiles.claude]\nhome = \"{good}\"\n"));
         let check = home.bot(&["config", "check"]);
         assert!(check.status.success(), "{good}: {}", text(&check).1);
     }
@@ -523,7 +523,7 @@ async fn a_quick_ask_here_runs_in_this_folder_and_may_read_it() {
     server.stop();
 }
 
-/// What an agent runs from inside its provider process: `bot log` as the
+/// What an agent runs from inside its harness process: `bot log` as the
 /// session it serves, and the things it must not be able to do. The
 /// answers go to `agent/<pid>.*` files.
 fn agent_reads(home: &Home) -> String {

@@ -2,7 +2,7 @@
 //!
 //! Each `table!` block declares a Rust struct and, from the same lines, the
 //! [`KeyDef`] list that validation, `bot config`, the JSON Schema and the docs
-//! page read. [`CONFIG`], [`PROJECT`], [`BOT`] and [`PROFILE`] arrange the
+//! page read. [`CONFIG`], [`PROJECT`], [`BOT`] and [`PRESET`] arrange the
 //! tables into the shape of each file.
 
 use toml_edit::Value;
@@ -150,8 +150,8 @@ table! {
         default_device_role: DeviceRole = r#""operator""#, Live, Machine;
         /// Keep the machine from sleeping while any turn is running.
         keep_awake: bool = "true", Live, Machine;
-        /// How often the server checks each provider's install and sign-in state.
-        provider_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine;
+        /// How often the server checks each harness's install and sign-in state.
+        profile_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine;
         /// `error`, `warn`, `info`, `debug` or `trace`.
         log_level: LogLevel = r#""info""#, Live, Machine;
         /// Log files older than this are deleted.
@@ -189,13 +189,13 @@ table! {
 table! {
     /// `[threads]`. Read by the server. Applies to new threads.
     Threads {
-        /// `instance/model`, such as `claude/opus`. Empty means the first enabled provider
-        /// instance and its own default model.
+        /// `profile/model`, such as `claude/opus`. Empty means the first enabled profile
+        /// and its own default model.
         default_model: ModelRef = r#""""#, Live, Project;
-        /// Model options by id, such as `effort = "high"`. Each provider lists its options in the
-        /// model picker and in `bot providers`. An option the model lacks is ignored.
+        /// Model options by id, such as `effort = "high"`. Each harness lists its options in the
+        /// model picker. An option the model lacks is ignored.
         default_model_options: ModelOptions = "{}", Live, Project;
-        /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider
+        /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the harness
         /// lacks is shown as unavailable and never emulated.
         permission_mode: PermissionMode = r#""auto""#, Live, Machine;
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
@@ -205,7 +205,7 @@ table! {
         /// worktree and branch).
         run_in: RunIn = r#""project""#, Live, Project;
         /// A message sent while a turn runs: `steer` sends it into the running turn, `queue`
-        /// holds it for the next turn. When the provider declines a steer, the message is queued.
+        /// holds it for the next turn. When the harness declines a steer, the message is queued.
         follow_up: FollowUp = r#""steer""#, Live, Project;
         /// When to compact a long idle thread: `on_return` (when you send the next message),
         /// `before_cache_expires`, or `off`.
@@ -241,7 +241,7 @@ table! {
         branch_prefix: String = r#""botd""#, Live, Project;
         /// Extra instructions for `generated` branch names.
         branch_instructions: String = r#""""#, Live, Project;
-        /// `instance/model` used to write commit messages, pull request text and generated branch
+        /// `profile/model` used to write commit messages, pull request text and generated branch
         /// names. Empty means the thread's own model.
         writer_model: ModelRef = r#""""#, Live, Project;
         /// `repo_conventions` (follow the repository's history), `conventional_commits`, or `custom`.
@@ -254,25 +254,28 @@ table! {
 }
 
 table! {
-    /// `[providers.<instance>]`. Read by the server. One account on one provider CLI.
-    Provider {
-        /// `claude`, `codex`, `acp` or `api`. Required for any instance not named `claude`, `codex`,
-        /// `mistral` or `mistral-api`.
-        driver: Driver = (? "the instance name"), Boot, Machine;
-        /// Turn the instance off without deleting its table. Threads on a disabled instance stay
+    /// `[profiles.<profile>]`. Read by the server. One setup of one harness, with its own sign-in
+    /// and settings.
+    ProfileTable {
+        /// The harness the profile runs: `claude` (Claude Code), `codex`, `acp` (any Agent Client
+        /// Protocol agent) or `botd` (botd's own harness, which needs a `provider`). Required for
+        /// any profile not named `claude`, `codex` or `mistral`.
+        harness: HarnessKind = (? "the profile name"), Boot, Machine;
+        /// Turn the profile off without deleting its table. Threads on a disabled profile stay
         /// readable.
         enabled: bool = "true", Live, Machine;
-        /// Label in the model picker. Empty means the instance name.
+        /// Label in the model picker. Empty means the profile name.
         display_name: String = r#""""#, Live, Machine;
-        /// The executable, as a path or a name looked up on `PATH`.
+        /// The harness's executable, as a path or a name looked up on `PATH`. The `botd` harness
+        /// runs none.
         binary: String = (? r#"`"claude"`, `"codex"` or `"vibe-acp"`"#), Live, Machine;
-        /// The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
-        /// `VIBE_HOME`: an absolute path or one under `~/`. Empty means the CLI's default. Set it
-        /// to give an instance its own sign-in. An `acp` agent botd does not know has no such
+        /// The harness's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
+        /// `VIBE_HOME`: an absolute path or one under `~/`. Empty means the harness's default. Set
+        /// it to give a profile its own sign-in. An `acp` agent botd does not know has no such
         /// variable, so `home` is refused for it.
         home: MaybePath = r#""""#, Live, Machine;
-        /// Extra arguments for the CLI, one array item per argument. Only the `acp` driver passes
-        /// them, to start the agent in its ACP mode, as in `args = ["acp"]`.
+        /// Extra arguments for the harness, one array item per argument. Only the `acp` harness
+        /// passes them, to start the agent in its ACP mode, as in `args = ["acp"]`.
         args: Vec<String> = "[]", Live, Machine;
         /// Environment variables to set.
         env: std::collections::BTreeMap<String, SecretString> = "{}", Live, Machine;
@@ -284,35 +287,48 @@ table! {
         /// Variables whose value is read from a file, such as an API key. Never a Claude plan's
         /// token: a plan signs in through `claude` itself, and `CLAUDE_CODE_OAUTH_TOKEN` and the
         /// CLI's other plan-token variables are refused here, in `env` and in `inherit_env`.
-        /// The file must be yours, and no other user may read or write it: the instance is not
+        /// The file must be yours, and no other user may read or write it: the profile is not
         /// started otherwise.
         env_files: std::collections::BTreeMap<String, CredentialPath> = "{}", Live, Machine, credential;
-        /// The wire format of an `api` instance: `mistral` (Mistral's chat completions) or
-        /// `openai` (any OpenAI-compatible server, such as Ollama, LM Studio or vLLM).
-        /// Required for an `api` instance not named `mistral-api`. The `api` driver reads its key
-        /// from the instance's environment: `MISTRAL_API_KEY` for `mistral`, `OPENAI_API_KEY` for
-        /// `openai`, and none for a local server.
-        api: Api = (? r#"`"mistral"` for `mistral-api`"#), Boot, Machine;
-        /// Where an `api` instance sends its requests, such as `http://127.0.0.1:11434/v1`. The
-        /// key goes only there.
-        base_url: HttpUrl = (? r#"`"https://api.mistral.ai/v1"` for `mistral` and `"https://api.openai.com/v1"` for `openai`"#), Boot, Machine;
-        /// A script that gives an `api` instance's `web` tools a search: it gets the query as its
-        /// one argument and prints the results. Empty means the instance has `fetch` and no
+        /// The provider a `botd` profile sends its model calls to: the name of a
+        /// `[providers.<provider>]` table. Required for the `botd` harness, and refused for any
+        /// other, whose harness reaches its own models.
+        provider: NameRef = r#""""#, Boot, Machine;
+        /// A script that gives a `botd` profile's `web` tools a search: it gets the query as its
+        /// one argument and prints the results. Empty means the profile has `fetch` and no
         /// `search`. An absolute path or one under `~/`.
         search: MaybePath = r#""""#, Boot, Machine;
-        /// Hosts an `api` instance's `fetch` may reach although they are on this machine or its
+        /// Hosts a `botd` profile's `fetch` may reach although they are on this machine or its
         /// network: names or addresses, with no scheme or port, as in
         /// `["docs.internal", "10.0.0.7"]`. `fetch` refuses loopback, private, shared
         /// (`100.64.0.0/10`), link-local, unspecified and multicast addresses, so a page the model
-        /// reads cannot send it to a service on this machine. The host of `base_url` is always
-        /// allowed. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names, and botd can check
-        /// only addresses written in the URL.
+        /// reads cannot send it to a service on this machine. The host of the provider's
+        /// `base_url` is always allowed. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names,
+        /// and botd can check only addresses written in the URL.
         fetch_allow: Vec<String> = "[]", Boot, Machine;
         /// Model ids to leave out of the model picker.
         hidden_models: Vec<String> = "[]", Live, Machine;
         /// Close a session's process after this long with no turn running. The thread resumes in
         /// a new process on the next message.
         idle_timeout: Duration<10, { 7 * DAY }> = r#""5m""#, Live, Machine;
+    }
+}
+
+table! {
+    /// `[providers.<provider>]`. Read by the server. One inference provider and your API key for
+    /// it, which the `botd` harness sends its model calls to.
+    ProviderTable {
+        /// The provider's wire format: `mistral` (Mistral's chat completions) or `openai` (any
+        /// OpenAI-compatible server, such as Ollama, LM Studio or vLLM). Required for any
+        /// provider not named `mistral` or `openai`.
+        api: Api = (? "the provider name"), Boot, Machine;
+        /// Where requests go, such as `http://127.0.0.1:11434/v1`. The key goes only there.
+        base_url: HttpUrl = (? r#"`"https://api.mistral.ai/v1"` for `mistral` and `"https://api.openai.com/v1"` for `openai`"#), Boot, Machine;
+        /// A file that holds the API key: an absolute path or one under `~/`. Leave it out for a
+        /// server that needs no key, such as one on this machine. The file must be yours, and no
+        /// other user may read or write it: the profiles that use the provider are not started
+        /// otherwise.
+        key_file: CredentialPath = (? "no key"), Boot, Machine, credential;
     }
 }
 
@@ -432,14 +448,14 @@ table! {
         /// Where an ask runs: `scratch` (a folder of its own under botd's data directory) or
         /// `here` (the project around the current directory, as `bot new` finds it).
         run_in: AskIn = r#""scratch""#, Live, Machine;
-        /// A profile whose model, options, instructions, permission mode and tools an ask uses
+        /// A preset whose model, options, instructions, permission mode and tools an ask uses
         /// instead of the keys below. Empty means the keys below.
-        profile: NameRef = r#""""#, Live, Machine;
-        /// `instance/model`.
+        preset: NameRef = r#""""#, Live, Machine;
+        /// `profile/model`.
         model: ModelRef = (? "`threads.default_model`"), Live, Machine;
         /// Model options by id.
         model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
-        /// The kinds of tool an ask may use, as in a profile. `bot ask --here` adds `read`.
+        /// The kinds of tool an ask may use, as in a preset. `bot ask --here` adds `read`.
         tools: Vec<ToolClass> = r#"["web"]"#, Live, Machine;
         /// Given to the agent ahead of the first question.
         instructions: String = r#""Answer briefly, in plain text that reads well in a terminal.""#, Live, Machine;
@@ -485,12 +501,12 @@ table! {
         description: String = r#""""#, Live, Machine;
         /// Standing instructions, given to the agent ahead of everything else in its thread.
         instructions: String = (!), Live, Machine;
-        /// `instance/model`.
+        /// `profile/model`.
         model: ModelRef = (? "`threads.default_model`"), Live, Machine;
         /// Model options by id.
         model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
         /// The bot's own permission mode. Worker threads it starts take theirs from
-        /// their profile or `[threads]`.
+        /// their preset or `[threads]`.
         permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine;
         /// The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`, and under it: no absolute
         /// path and no `..`. Empty means no soul. A file named here that does not exist is an
@@ -540,26 +556,26 @@ impl Access {
 }
 
 table! {
-    /// A profile file, `profiles/<name>.toml`.
-    ProfileFile {
-        /// Shown in the profile picker and to bots choosing a profile.
+    /// A preset file, `presets/<name>.toml`.
+    PresetFile {
+        /// Shown in the preset picker and to bots choosing a preset.
         description: String = r#""""#, Live, Machine;
         /// Given to the agent ahead of the prompt.
         instructions: String = (!), Live, Machine;
-        /// `instance/model`.
+        /// `profile/model`.
         model: ModelRef = (? "`threads.default_model`"), Live, Machine;
         /// Model options by id.
         model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
         /// As in `[threads]`.
         permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine;
-        /// Start in plan mode, where the agent proposes a plan before it edits. Needs a provider
+        /// Start in plan mode, where the agent proposes a plan before it edits. Needs a harness
         /// with plan mode.
         plan: bool = "false", Live, Machine;
         /// `project` or `worktree`.
         run_in: RunIn = (? "`threads.run_in`"), Live, Machine;
         /// The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read
         /// files), `edit` (change files) and `shell` (run commands). botd never emulates a
-        /// limit: a thread whose provider cannot hold the agent to this list does not start.
+        /// limit: a thread whose harness cannot hold the agent to this list does not start.
         tools: Vec<ToolClass> = r#"["read", "edit", "shell", "web"]"#, Live, Machine;
     }
 }
@@ -653,11 +669,19 @@ pub const CONFIG: Node = Node::Table {
         ("worktrees", keys(Worktrees::KEYS)),
         ("git", keys(Git::KEYS)),
         (
+            "profiles",
+            Node::Map {
+                placeholder: "<profile>",
+                names: NameRule::Ident,
+                of: &keys(ProfileTable::KEYS),
+            },
+        ),
+        (
             "providers",
             Node::Map {
-                placeholder: "<instance>",
+                placeholder: "<provider>",
                 names: NameRule::Ident,
-                of: &keys(Provider::KEYS),
+                of: &keys(ProviderTable::KEYS),
             },
         ),
         (
@@ -716,8 +740,8 @@ pub const BOT: Node = Node::Table {
     extends: None,
 };
 
-/// `profiles/<name>.toml`.
-pub const PROFILE: Node = keys(ProfileFile::KEYS);
+/// `presets/<name>.toml`.
+pub const PRESET: Node = keys(PresetFile::KEYS);
 
 /// A child of a node, found by name.
 pub(crate) enum Child {
@@ -771,7 +795,7 @@ impl Node {
     }
 
     /// Every key under this node, with its dotted path. Map entries are shown
-    /// by their placeholder, such as `providers.<instance>.binary`.
+    /// by their placeholder, such as `profiles.<profile>.binary`.
     pub fn keys(&'static self) -> Vec<(String, &'static KeyDef)> {
         let mut out = Vec::new();
         self.collect("", &mut out);

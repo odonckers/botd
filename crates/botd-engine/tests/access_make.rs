@@ -15,8 +15,8 @@ use support::team::{ALICE, BOB, CAROL, answer, member, steps, team_making, wait_
 use support::{Env, PATIENCE};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 #[tokio::test(flavor = "multi_thread")]

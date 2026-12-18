@@ -8,7 +8,7 @@
 //! endpoint stays a transport. A refusal is a sentence for the agent, which
 //! says what is wrong and what it can do.
 //!
-//! A token is made when a bot thread's provider session opens and stops
+//! A token is made when a bot thread's harness session opens and stops
 //! working when the session closes ([`Tokens::grant`]). It lives only in
 //! memory, which is right: a restart closes every session.
 //!

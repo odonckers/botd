@@ -8,11 +8,11 @@ mod support;
 use std::collections::BTreeMap;
 
 use botd_domain::{
-    ApplyOutcome, ClosedStatus, CommandId, EVENT_SCHEMA_VERSION, EngineCommand, Event, Hops,
-    ItemContent, ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, Priming,
-    ProviderContent, ProviderInstanceId, ReadModel, RecordedEvent, RequestResolution, Sequence,
-    StreamVersion, Thread, ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint,
-    TurnId, TurnOutcome, TurnPhase, Usage,
+    ApplyOutcome, ClosedStatus, CommandId, EVENT_SCHEMA_VERSION, EngineCommand, Event,
+    HarnessContent, Hops, ItemContent, ItemOutcome, ItemResult, NativeThreadRef, PermissionMode,
+    Priming, ProfileId, ReadModel, RecordedEvent, RequestResolution, Sequence, StreamVersion,
+    Thread, ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint, TurnId,
+    TurnOutcome, TurnPhase, Usage,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -29,24 +29,24 @@ fn arb_turn() -> impl Strategy<Value = TurnId> {
     (0..TURNS).prop_map(turn)
 }
 
-fn arb_content() -> impl Strategy<Value = ProviderContent> {
+fn arb_content() -> impl Strategy<Value = HarnessContent> {
     prop_oneof![
-        Just(ProviderContent::AssistantMessage {
+        Just(HarnessContent::AssistantMessage {
             text: "a".to_owned()
         }),
-        Just(ProviderContent::AssistantMessage {
+        Just(HarnessContent::AssistantMessage {
             text: "b".to_owned()
         }),
-        Just(ProviderContent::Reasoning {
+        Just(HarnessContent::Reasoning {
             text: "r".to_owned()
         }),
-        Just(ProviderContent::Command {
+        Just(HarnessContent::Command {
             command: "ls".to_owned(),
         }),
-        Just(ProviderContent::Command {
+        Just(HarnessContent::Command {
             command: "ls -a".to_owned(),
         }),
-        Just(ProviderContent::Tool {
+        Just(HarnessContent::Tool {
             name: "grep".to_owned(),
             input: json!({"pattern": "x"}),
         }),
@@ -192,7 +192,7 @@ fn arb_engine() -> impl Strategy<Value = EngineCommand> {
         }),
         1 => Just(EngineCommand::ArchiveReplaced),
         1 => (0..2_u8, 0..2_u8).prop_map(|(p, n)| EngineCommand::BindNativeThread {
-            provider: ProviderInstanceId(format!("provider-{p}")),
+            profile: ProfileId(format!("profile-{p}")),
             native: NativeThreadRef(format!("native-{n}")),
         }),
     ]
@@ -224,7 +224,7 @@ fn arb_event() -> impl Strategy<Value = ThreadEvent> {
         }),
         arb_turn().prop_map(|turn| ThreadEvent::TurnStarting {
             turn,
-            provider: ProviderInstanceId("claude".to_owned()),
+            profile: ProfileId("claude".to_owned()),
             model: model("opus"),
             permission_mode: PermissionMode::Auto,
         }),
@@ -370,7 +370,7 @@ fn assert_invariants(thread: &Thread) {
                     .items()
                     .iter()
                     .all(|i| i.turn() != t.id() || i.id() == t.prompt()),
-                "cancelled turn {} has provider items",
+                "cancelled turn {} has harness items",
                 t.id()
             );
         }
@@ -506,7 +506,7 @@ fn commands_naming(t: TurnId) -> Vec<Cmd> {
         cmds.push(Cmd::Engine(EngineCommand::RecordItem {
             turn: t,
             item: item(i),
-            content: ProviderContent::AssistantMessage {
+            content: HarnessContent::AssistantMessage {
                 text: "late".to_owned(),
             },
             outcome: Some(ItemOutcome {
@@ -695,7 +695,7 @@ proptest! {
             spec: botd_domain::ThreadSpec {
                 project: PROJECT,
                 title: "t".to_owned(),
-                provider: ProviderInstanceId("claude".to_owned()),
+                profile: ProfileId("claude".to_owned()),
                 model: model("opus"),
                 permission_mode: PermissionMode::Auto,
                 tools: botd_domain::Tools::all(),

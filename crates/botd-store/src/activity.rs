@@ -98,8 +98,8 @@ pub enum Via {
     Daemon,
     /// A person did it through a client.
     User,
-    /// A provider's agent did it.
-    Provider,
+    /// A harness's agent did it.
+    Harness,
 }
 
 impl Via {
@@ -108,7 +108,7 @@ impl Via {
             "via": match self {
                 Self::Daemon => "daemon",
                 Self::User => "user",
-                Self::Provider => "provider",
+                Self::Harness => "harness",
             }
         })
     }

@@ -1,4 +1,4 @@
-//! The actor's decisions that no provider can show from outside: what an
+//! The actor's decisions that no harness can show from outside: what an
 //! effect still owes, which refusals a receipt keeps, and a thread whose
 //! batch the store refuses every time.
 
@@ -7,11 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    ModelId, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId, RequestAnswer,
-    RequestDetails, StreamId, StreamVersion, UserMessage,
+    ModelId, ModelSelection, PermissionMode, ProfileId, ProjectId, RequestAnswer, RequestDetails,
+    StreamId, StreamVersion, UserMessage,
 };
-use botd_provider::fake::{FakeDriver, FakeProgram};
-use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
+use botd_harness::fake::{FakeDriver, FakeProgram};
+use botd_harness::{HarnessDriver, ProcessLedger, ServerInstanceId};
 use botd_store::testing::TestDatabase;
 use botd_store::{Batch, Decision, Durability, Store};
 
@@ -28,7 +28,7 @@ fn create() -> ThreadCommand {
         spec: botd_domain::ThreadSpec {
             project: ProjectId::from_u128(0x1),
             title: "test".to_owned(),
-            provider: ProviderInstanceId("fake".to_owned()),
+            profile: ProfileId("fake".to_owned()),
             model: ModelSelection {
                 model: ModelId("m".to_owned()),
                 options: BTreeMap::default(),
@@ -114,7 +114,7 @@ fn an_answer_is_handed_out_only_while_its_turn_runs() {
         Some(Handout::Job(Job::Answer { turn: TURN, .. }))
     ));
 
-    // A restart settles the turn: the provider that asked is gone.
+    // A restart settles the turn: the harness that asked is gone.
     engine_fact(&mut state, &EngineCommand::RecoverTurn { turn: TURN });
     assert!(handout(THREAD, &state, &drivers, effect).is_none());
 }
@@ -141,7 +141,7 @@ impl Harness {
     /// An engine with the drivers `drivers` makes from the process ledger.
     async fn start_with(
         dir: tempfile::TempDir,
-        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn HarnessDriver>>,
     ) -> (Self, crate::Boot) {
         Self::start_on(dir, TestDatabase::new(), drivers).await
     }
@@ -150,7 +150,7 @@ impl Harness {
     async fn start_on(
         dir: tempfile::TempDir,
         db: TestDatabase,
-        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn HarnessDriver>>,
     ) -> (Self, crate::Boot) {
         let ledger =
             ProcessLedger::open(&dir.path().join("processes"), ServerInstanceId::random()).unwrap();
@@ -361,7 +361,7 @@ async fn a_session_end_ends_only_the_turn_it_names() {
     assert_eq!(
         turn.outcome(),
         Some(&botd_domain::TurnOutcome::Failed {
-            message: "the provider session ended".to_owned()
+            message: "the harness session ended".to_owned()
         })
     );
     actor.wind_down(&mut reports).await;
@@ -471,16 +471,16 @@ async fn a_thread_waiting_to_restart_answers_unavailable() {
     harness.engine.shutdown().await;
 }
 
-/// Runs this test binary as the fake provider when it was started as one.
+/// Runs this test binary as the fake harness when it was started as one.
 #[test]
-fn fake_provider() {
-    if botd_provider::fake::is_child() {
-        botd_provider::fake::run_child();
+fn fake_harness() {
+    if botd_harness::fake::is_child() {
+        botd_harness::fake::run_child();
     }
 }
 
 /// Reads the runner's reports, recording each binding, until it said how
-/// `effect` went and the provider ended the effect's turn, in either order.
+/// `effect` went and the harness ended the effect's turn, in either order.
 async fn until_ended(reports: &mut mpsc::Receiver<Report>, effect: Effect) {
     let Subject::Turn(turn) = effect.subject else {
         panic!("{effect:?}");
@@ -493,7 +493,7 @@ async fn until_ended(reports: &mut mpsc::Receiver<Report>, effect: Effect) {
                     let _ = recorded.send(());
                 }
                 Report::Done { effect: d, .. } if d == effect => done = true,
-                Report::Event(ProviderEvent::TurnEnded { turn: t, .. }) if t == turn => {
+                Report::Event(HarnessEvent::TurnEnded { turn: t, .. }) if t == turn => {
                     ended = true;
                 }
                 _ => {}
@@ -505,8 +505,8 @@ async fn until_ended(reports: &mut mpsc::Receiver<Report>, effect: Effect) {
         .expect("the turn never ended");
 }
 
-/// A turn for another provider instance does not run on the session the
-/// last turn left open: that session is closed and the instance opens its
+/// A turn for another profile does not run on the session the
+/// last turn left open: that session is closed and the profile opens its
 /// own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
@@ -517,7 +517,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
         let program = FakeProgram {
             program: std::env::current_exe().unwrap(),
             args: [
-                "actor::tests::fake_provider",
+                "actor::tests::fake_harness",
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",
@@ -529,19 +529,19 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
             .into_iter()
             .map(|(name, log)| {
                 Arc::new(FakeDriver::new(
-                    ProviderInstanceId(name.to_owned()),
+                    ProfileId(name.to_owned()),
                     program.clone(),
                     "started\nsay hi\n",
                     Some(log.clone()),
                     Arc::clone(ledger),
-                )) as Arc<dyn ProviderDriver>
+                )) as Arc<dyn HarnessDriver>
             })
             .collect()
     })
     .await;
     let (reports_tx, mut reports) = mpsc::channel(REPORT_MAILBOX);
     let runner = Runner::spawn(THREAD, Arc::clone(&harness.engine.shared), reports_tx);
-    let start = |n: u128, provider: &str| {
+    let start = |n: u128, profile: &str| {
         let turn = TurnId::from_u128(0x100 + n);
         let effect = Effect {
             id: effects::derived("test", THREAD, turn.as_uuid()),
@@ -552,7 +552,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
         let job = Job::StartTurn {
             role: botd_domain::ThreadRole::Session,
             effect,
-            provider: ProviderInstanceId(provider.to_owned()),
+            profile: ProfileId(profile.to_owned()),
             input: TurnInput {
                 thread: THREAD,
                 turn,
@@ -573,7 +573,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
 
     let (first, job) = start(1, "a");
     runner.job(job);
-    // The provider ends the turn, which leaves the session free.
+    // The harness ends the turn, which leaves the session free.
     until_ended(&mut reports, first).await;
     let (second, job) = start(2, "b");
     runner.job(job);
@@ -588,16 +588,16 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
     harness.engine.shutdown().await;
 }
 
-/// A provider with no interrupt has its session closed to stop a turn. A
-/// turn the provider had already reported ended keeps that end: the report
+/// A harness with no interrupt has its session closed to stop a turn. A
+/// turn the harness had already reported ended keeps that end: the report
 /// is passed on, not lost to the close.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
+async fn an_interrupt_does_not_drop_an_end_the_harness_already_reported() {
     let (harness, _) = Harness::start_with(tempfile::tempdir().unwrap(), |ledger| {
         let program = FakeProgram {
             program: std::env::current_exe().unwrap(),
             args: [
-                "actor::tests::fake_provider",
+                "actor::tests::fake_harness",
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",
@@ -608,14 +608,14 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
         let mut capabilities = FakeDriver::capabilities();
         capabilities.features.remove(&Feature::Interrupt);
         let driver = FakeDriver::new(
-            ProviderInstanceId("a".to_owned()),
+            ProfileId("a".to_owned()),
             program,
             "started\nsleep 300\nsay one\nsay two\nsay three\n",
             None,
             Arc::clone(ledger),
         )
         .declaring(capabilities);
-        vec![Arc::new(driver) as Arc<dyn ProviderDriver>]
+        vec![Arc::new(driver) as Arc<dyn HarnessDriver>]
     })
     .await;
     // Room for one report, so the runner waits on this test to read.
@@ -630,7 +630,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
     runner.job(Job::StartTurn {
         role: botd_domain::ThreadRole::Session,
         effect: effect(Kind::StartTurn),
-        provider: ProviderInstanceId("a".to_owned()),
+        profile: ProfileId("a".to_owned()),
         input: TurnInput {
             thread: THREAD,
             turn: TURN,
@@ -652,7 +652,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
                 let _ = recorded.send(());
             }
             Report::Done { .. } => break,
-            Report::Event(ProviderEvent::TurnEnded { .. }) => {
+            Report::Event(HarnessEvent::TurnEnded { .. }) => {
                 panic!("the turn ended before its start was reported")
             }
             _ => {}
@@ -669,7 +669,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
     let mut ended = None;
     loop {
         match next_report(&mut reports).await {
-            Report::Event(ProviderEvent::TurnEnded { outcome, .. }) => ended = Some(outcome),
+            Report::Event(HarnessEvent::TurnEnded { outcome, .. }) => ended = Some(outcome),
             Report::Ended { left_open } => {
                 assert_eq!(left_open, None, "the close ended a turn already ended");
             }
@@ -819,7 +819,7 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
                     spec: ThreadSpec {
                         project: ProjectId::from_u128(0x1),
                         title: "chief".to_owned(),
-                        provider: ProviderInstanceId("fake".to_owned()),
+                        profile: ProfileId("fake".to_owned()),
                         model: ModelSelection {
                             model: ModelId("fake-model".to_owned()),
                             options: BTreeMap::default(),

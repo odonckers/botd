@@ -29,7 +29,7 @@ pub(crate) struct Shell {
     threads: BTreeMap<ThreadId, ThreadSummary>,
     bots: BTreeMap<BotId, BotSummary>,
     tasks: BTreeMap<TaskId, TaskSummary>,
-    /// Open provider requests in the order they opened.
+    /// Open harness requests in the order they opened.
     decisions: Vec<Decision>,
     /// Open decisions agents raised and attention items, in the order they
     /// opened.
@@ -136,7 +136,7 @@ impl Shell {
 
 impl Shell {
     /// Brings the entries of the decision queue that are `thread`'s up to
-    /// date, the provider requests and the decisions agents raised, and
+    /// date, the harness requests and the decisions agents raised, and
     /// returns the tasks of the entries that opened or closed.
     fn queue_of(
         &mut self,
@@ -347,7 +347,7 @@ fn summarize(thread: &Thread) -> ThreadSummary {
         id: thread.id(),
         project: thread.project(),
         title: thread.title().to_owned(),
-        provider: thread.provider().clone(),
+        profile: thread.profile().clone(),
         model: thread.model().clone(),
         permission_mode: thread.permission_mode(),
         tools: thread.tools().clone(),
@@ -365,7 +365,7 @@ fn summarize(thread: &Thread) -> ThreadSummary {
     }
 }
 
-/// What waits on the person on `thread`: its open provider requests, and
+/// What waits on the person on `thread`: its open harness requests, and
 /// its open decisions and attention items.
 fn open_count(thread: &Thread) -> usize {
     thread.requests().iter().filter(|r| r.is_open()).count() + thread.open_decisions().count()
@@ -393,7 +393,7 @@ fn agent_decisions(thread: &Thread) -> impl Iterator<Item = AgentDecision> + '_ 
     })
 }
 
-/// The provider requests of `thread` that are open, as they stand at `at`.
+/// The harness requests of `thread` that are open, as they stand at `at`.
 fn open_requests(thread: &Thread, at: Timestamp) -> impl Iterator<Item = Decision> + '_ {
     thread
         .requests()

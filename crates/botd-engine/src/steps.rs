@@ -4,7 +4,7 @@
 //! decided and travels in the same batch, so the log never holds the event
 //! without its step or the step without its event ([`for_events`],
 //! [`refused`]). A step that belongs to no command, the prompt sent to a
-//! provider, a wait for the model, a session opening, goes through the
+//! harness, a wait for the model, a session opening, goes through the
 //! recorder's queue and reaches the database a moment later
 //! ([`Recorder::record`]).
 //!
@@ -17,13 +17,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    BotId, BotName, ClosedStatus, CommandId, ItemContent, ItemId, ItemOutcome, ItemResult,
-    ProviderContent, ProviderInstanceId, Rejection, RequestAnswer, RequestDetails,
-    RequestResolution, StepKind, StreamId, ThreadCommand, ThreadEvent, ThreadId, ThreadRole,
-    ThreadStream, TurnId, TurnOutcome,
+    BotId, BotName, ClosedStatus, CommandId, HarnessContent, ItemContent, ItemId, ItemOutcome,
+    ItemResult, ProfileId, Rejection, RequestAnswer, RequestDetails, RequestResolution, StepKind,
+    StreamId, ThreadCommand, ThreadEvent, ThreadId, ThreadRole, ThreadStream, TurnId, TurnOutcome,
 };
+use botd_harness::HarnessEvent;
 use botd_memory::{CallKind, Observation, Observer};
-use botd_provider::ProviderEvent;
 use botd_store::{
     Attachments, DEFAULT_INLINE_LIMIT, Durability, NewStep, PreparedStep, Recorder,
     RecorderSettings, Redactor, SpanId, StepSink, StoreError, Target, Via,
@@ -48,7 +47,7 @@ pub struct ActivityConfig {
     /// The largest step body, in bytes, that stays in its row
     /// (`store.inline_limit`).
     pub inline_limit: usize,
-    /// Values to keep out of every step and out of every event a provider
+    /// Values to keep out of every step and out of every event a harness
     /// leads to, besides the database password, which the engine adds
     /// itself: the values of config keys marked secret, and the values the
     /// keys that name a credential lead to. A thread or device token
@@ -165,23 +164,23 @@ pub(crate) fn memory_observer(recorder: &Recorder, bots: Arc<Registry>) -> Arc<d
 fn event_steps(
     event: &ThreadEvent,
     before: &ThreadStream,
-    opened: &mut BTreeMap<ItemId, ProviderContent>,
+    opened: &mut BTreeMap<ItemId, HarnessContent>,
 ) -> Vec<NewStep> {
     match event {
         ThreadEvent::TurnStarting {
             turn,
-            provider,
+            profile,
             model,
             permission_mode,
         } => vec![
             NewStep::start(
                 StepKind::Turn,
                 turn_span(*turn),
-                format!("turn started on {}", provider.0),
+                format!("turn started on {}", profile.0),
             )
             .in_turn(*turn)
             .with_body(json!({
-                "provider": provider,
+                "profile": profile,
                 "model": model,
                 "permission_mode": permission_mode,
             })),
@@ -229,7 +228,7 @@ fn event_steps(
                 decision_summary(details),
             )
             .in_turn(*turn)
-            .via(Via::Provider)
+            .via(Via::Harness)
             .with_body(json!({ "request": request, "details": details })),
         ],
         ThreadEvent::RequestResolved {
@@ -245,8 +244,8 @@ fn event_steps(
                 ),
                 RequestResolution::Withdrawn => (
                     StepKind::DecisionWithdrawn,
-                    Via::Provider,
-                    "the provider withdrew the request".to_owned(),
+                    Via::Harness,
+                    "the harness withdrew the request".to_owned(),
                 ),
                 RequestResolution::Expired => (
                     StepKind::DecisionExpired,
@@ -269,7 +268,7 @@ fn event_steps(
 }
 
 /// The steps of a decision an agent raised or botd did: the same kinds a
-/// provider's request has, on the span of the decision's id.
+/// harness's request has, on the span of the decision's id.
 fn decision_steps(event: &ThreadEvent) -> Vec<NewStep> {
     match event {
         ThreadEvent::DecisionRaised {
@@ -288,7 +287,7 @@ fn decision_steps(event: &ThreadEvent) -> Vec<NewStep> {
             .via(if kind.attention().is_some() {
                 Via::Daemon
             } else {
-                Via::Provider
+                Via::Harness
             })
             .with_body(json!({
                 "decision": decision,
@@ -324,13 +323,13 @@ fn decision_steps(event: &ThreadEvent) -> Vec<NewStep> {
 fn item_content(
     item: ItemId,
     before: &ThreadStream,
-    opened: &BTreeMap<ItemId, ProviderContent>,
-) -> Option<ProviderContent> {
+    opened: &BTreeMap<ItemId, HarnessContent>,
+) -> Option<HarnessContent> {
     if let Some(content) = opened.get(&item) {
         return Some(content.clone());
     }
     match before.thread()?.item(item)?.content() {
-        ItemContent::Provider(content) => Some(content.clone()),
+        ItemContent::Harness(content) => Some(content.clone()),
         ItemContent::UserMessage(_) => None,
     }
 }
@@ -395,40 +394,40 @@ fn decision_span(request: uuid::Uuid) -> SpanId {
 }
 
 /// Whether an item is a call that takes time and has an end.
-const fn is_call(content: &ProviderContent) -> bool {
+const fn is_call(content: &HarnessContent) -> bool {
     matches!(
         content,
-        ProviderContent::Command { .. }
-            | ProviderContent::Tool { .. }
-            | ProviderContent::FileChange { .. }
+        HarnessContent::Command { .. }
+            | HarnessContent::Tool { .. }
+            | HarnessContent::FileChange { .. }
     )
 }
 
-fn item_recorded(turn: TurnId, item: ItemId, content: &ProviderContent) -> Vec<NewStep> {
+fn item_recorded(turn: TurnId, item: ItemId, content: &HarnessContent) -> Vec<NewStep> {
     let step = match content {
-        ProviderContent::AssistantMessage { text } => {
+        HarnessContent::AssistantMessage { text } => {
             NewStep::point(StepKind::ReplyReceived, one_line(text))
                 .with_body(json!({ "item": item, "text": text }))
         }
-        ProviderContent::Command { command } => NewStep::start(
+        HarnessContent::Command { command } => NewStep::start(
             StepKind::ToolCall,
             item_span(item),
             format!("command: {}", one_line(command)),
         )
         .with_body(json!({ "item": item, "input": content })),
-        ProviderContent::Tool { name, .. } => {
+        HarnessContent::Tool { name, .. } => {
             NewStep::start(StepKind::ToolCall, item_span(item), format!("tool {name}"))
                 .with_body(json!({ "item": item, "input": content }))
         }
-        ProviderContent::FileChange { files } => NewStep::start(
+        HarnessContent::FileChange { files } => NewStep::start(
             StepKind::ToolCall,
             item_span(item),
             format!("file change: {}", plural(files.len(), "file")),
         )
         .with_body(json!({ "item": item, "input": content })),
-        ProviderContent::Reasoning { .. } | ProviderContent::Plan { .. } => return Vec::new(),
+        HarnessContent::Reasoning { .. } | HarnessContent::Plan { .. } => return Vec::new(),
     };
-    vec![step.in_turn(turn).via(Via::Provider)]
+    vec![step.in_turn(turn).via(Via::Harness)]
 }
 
 fn call_end(turn: TurnId, item: ItemId, outcome: &ItemOutcome) -> NewStep {
@@ -449,7 +448,7 @@ fn call_end(turn: TurnId, item: ItemId, outcome: &ItemOutcome) -> NewStep {
     };
     NewStep::end(StepKind::ToolCall, item_span(item), summary)
         .in_turn(turn)
-        .via(Via::Provider)
+        .via(Via::Harness)
         .with_body(json!({ "item": item, "output": outcome }))
 }
 
@@ -533,9 +532,9 @@ pub(crate) enum WaitEnd {
     Item,
     Request,
     TurnEnded,
-    /// The provider could not be started.
+    /// The harness could not be started.
     StartFailed,
-    /// The provider would not take a client's answer.
+    /// The harness would not take a client's answer.
     AnswerRefused,
     /// The session closed under the wait.
     SessionClosed,
@@ -556,12 +555,12 @@ impl WaitEnd {
     }
 }
 
-/// Tells when a provider is working out its next move, and the engine
+/// Tells when a harness is working out its next move, and the engine
 /// records the wait as a span.
 ///
-/// A wait opens when the prompt has been handed to the provider, when a
+/// A wait opens when the prompt has been handed to the harness, when a
 /// tool call ends with none left running, and when an answer to a request
-/// reached the provider. It ends with the next sign of life: output, an
+/// reached the harness. It ends with the next sign of life: output, an
 /// item, a request, or the turn's end.
 pub(crate) struct ModelWait {
     steps: Recorder,
@@ -586,7 +585,7 @@ impl ModelWait {
         }
     }
 
-    /// The prompt of `turn` reached the provider.
+    /// The prompt of `turn` reached the harness.
     pub(crate) fn prompted(&mut self, turn: TurnId) {
         self.end(WaitEnd::Superseded);
         self.turn = Some(turn);
@@ -595,24 +594,24 @@ impl ModelWait {
         self.begin(WaitStart::Prompt);
     }
 
-    /// The provider took a client's answer to a request.
+    /// The harness took a client's answer to a request.
     pub(crate) fn answered(&mut self) {
         self.asking = self.asking.saturating_sub(1);
         self.begin_when_idle(WaitStart::Answer);
     }
 
-    /// Whatever the provider was to answer never comes, for `why`.
+    /// Whatever the harness was to answer never comes, for `why`.
     pub(crate) fn stop(&mut self, why: WaitEnd) {
         self.end(why);
         self.turn = None;
     }
 
-    pub(crate) fn on_event(&mut self, event: &ProviderEvent) {
+    pub(crate) fn on_event(&mut self, event: &HarnessEvent) {
         let Some(turn) = self.turn else { return };
         let ours = |other: TurnId| other == turn;
         match event {
-            ProviderEvent::Delta(delta) if ours(delta.turn) => self.end(WaitEnd::Output),
-            ProviderEvent::Item {
+            HarnessEvent::Delta(delta) if ours(delta.turn) => self.end(WaitEnd::Output),
+            HarnessEvent::Item {
                 turn: of,
                 item,
                 outcome,
@@ -623,19 +622,19 @@ impl ModelWait {
                     self.running.insert(*item);
                 }
             }
-            ProviderEvent::ItemClosed { turn: of, item, .. } if ours(*of) => {
+            HarnessEvent::ItemClosed { turn: of, item, .. } if ours(*of) => {
                 self.running.remove(item);
                 self.begin_when_idle(WaitStart::ToolResult);
             }
-            ProviderEvent::RequestOpened { turn: of, .. } if ours(*of) => {
+            HarnessEvent::RequestOpened { turn: of, .. } if ours(*of) => {
                 self.end(WaitEnd::Request);
                 self.asking += 1;
             }
-            ProviderEvent::RequestWithdrawn { turn: of, .. } if ours(*of) => {
+            HarnessEvent::RequestWithdrawn { turn: of, .. } if ours(*of) => {
                 self.asking = self.asking.saturating_sub(1);
                 self.begin_when_idle(WaitStart::Withdrawn);
             }
-            ProviderEvent::TurnEnded { turn: of, .. } if ours(*of) => {
+            HarnessEvent::TurnEnded { turn: of, .. } if ours(*of) => {
                 self.end(WaitEnd::TurnEnded);
                 self.turn = None;
             }
@@ -676,7 +675,7 @@ impl ModelWait {
                     format!("the wait ended: {}", by.as_str().replace('_', " ")),
                 )
                 .in_turn(turn)
-                .via(Via::Provider)
+                .via(Via::Harness)
                 .with_body(json!({ "ended_by": by.as_str() })),
             ),
         );
@@ -757,7 +756,7 @@ fn memory_kind(kind: CallKind) -> StepKind {
 
 /// The prompt of a turn, as the person wrote it: what a bot's turn adds to it
 /// is the bot's own and is not part of the step.
-pub(crate) fn prompt_sent(whose: Whose, input: &botd_provider::TurnInput) -> NewStep {
+pub(crate) fn prompt_sent(whose: Whose, input: &botd_harness::TurnInput) -> NewStep {
     whose.attach(
         NewStep::point(StepKind::PromptSent, one_line(&input.message.text))
             .in_turn(input.turn)
@@ -769,37 +768,33 @@ pub(crate) fn prompt_sent(whose: Whose, input: &botd_provider::TurnInput) -> New
     )
 }
 
-/// What a provider instance's session opened on, for the session's steps.
-pub(crate) fn session_opened(
-    whose: Whose,
-    provider: &ProviderInstanceId,
-    cwd: &std::path::Path,
-) -> NewStep {
+/// What a profile's session opened on, for the session's steps.
+pub(crate) fn session_opened(whose: Whose, profile: &ProfileId, cwd: &std::path::Path) -> NewStep {
     whose.attach(
         NewStep::point(
             StepKind::SessionStarted,
-            format!("session opened on {}", provider.0),
+            format!("session opened on {}", profile.0),
         )
-        .with_body(json!({ "provider": provider, "cwd": cwd })),
+        .with_body(json!({ "profile": profile, "cwd": cwd })),
     )
 }
 
 pub(crate) fn session_closed(
     whose: Whose,
-    provider: &ProviderInstanceId,
+    profile: &ProfileId,
     left_open: Option<TurnId>,
     cleanly: bool,
 ) -> NewStep {
     let summary = match (left_open, cleanly) {
-        (Some(_), _) => format!("session on {} ended with a turn open", provider.0),
-        (None, true) => format!("session on {} closed", provider.0),
+        (Some(_), _) => format!("session on {} ended with a turn open", profile.0),
+        (None, true) => format!("session on {} closed", profile.0),
         (None, false) => format!(
             "session on {} dropped after it did not close in time",
-            provider.0
+            profile.0
         ),
     };
     let step = NewStep::point(StepKind::SessionStopped, summary).with_body(json!({
-        "provider": provider,
+        "profile": profile,
         "left_open": left_open,
         "closed_cleanly": cleanly,
     }));

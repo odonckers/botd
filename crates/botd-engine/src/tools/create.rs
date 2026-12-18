@@ -41,7 +41,7 @@ pub(super) struct CreateBot {
     instructions: String,
     /// A line that says what the bot is for.
     description: Option<String>,
-    /// `instance/model`. Defaults to the person's default model.
+    /// `profile/model`. Defaults to the person's default model.
     model: Option<Typed<ModelRef>>,
     /// The bot's permission mode. It may not be wider than yours, and
     /// defaults to yours.
