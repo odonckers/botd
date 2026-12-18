@@ -94,7 +94,7 @@ bot
 bot new "explain this repository"
 ```
 
-Before botd runs an agent with a project's own settings, hooks and MCP servers, you trust the project. See [Trust a project](./trust.md).
+Before botd runs an agent with a project's own settings, hooks and MCP servers, you trust the project. See [`bot project`](./commands.md#bot-project).
 
 ## Run the daemon
 

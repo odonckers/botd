@@ -1,5 +1,5 @@
 ---
-title: Give a bot a soul
+title: Souls
 description: Give a bot a voice, values and limits of its own in a plain Markdown file beside its bot file, and let it grow only with your say.
 ---
 
@@ -13,7 +13,7 @@ A bot is made of three things, each kept in its own place:
 | --- | --- | --- | --- |
 | Soul | Who the bot is: voice, values, limits. | `bots/<name>.soul.md` | You. The bot can propose changes. |
 | Instructions | What the bot does: its job and how it works. | `instructions` in `bots/<name>.toml` | You. |
-| Memory | What the bot has learned. | The [memory server](./memory.md) | The bot, every turn. You can see and fix it. |
+| Memory | What the bot has learned. | The [memory server](./botmemd.md) | The bot, every turn. You can see and fix it. |
 
 The soul and the instructions are the bot's declaration. They are files you can read, diff and back up, and they never change with the memory server. Memory is what the bot picks up along the way, and comes from whatever server [`memory.server`](./configuration.md#memory) names.
 

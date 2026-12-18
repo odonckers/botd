@@ -70,7 +70,7 @@ bot
 
 ## Works well with
 
-botd does not redraw what your terminal already does well. `bot` opens your own diff viewer, Git client and Markdown reader beside the conversation. We suggest [ydiff](https://github.com/ymattw/ydiff) for diffs, [lazygit](https://github.com/jesseduffield/lazygit) for Git and [leaf](https://github.com/RivoLink/leaf) for Markdown. See [Tools that work well with botd](./docs/tools.md) for the full list.
+botd does not redraw what your terminal already does well. `bot` opens your own diff viewer, Git client and Markdown reader beside the conversation. We suggest [ydiff](https://github.com/ymattw/ydiff) for diffs, [lazygit](https://github.com/jesseduffield/lazygit) for Git and [leaf](https://github.com/RivoLink/leaf) for Markdown. See [Working with bots](./docs/working-with-bots.md#your-own-tools) for the full list.
 
 ## License
 

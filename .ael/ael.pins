@@ -2416,7 +2416,7 @@
         "crates::botd-domain::src::activity::tests::the_kinds_of_step_are_the_ones_the_docs_list": {
           "file": "crates/botd-domain/src/activity.rs",
           "signature_hash": "2beb8b455d22ecbd5c261426d125539f28ff8c7e0167ff154d89dfed36d3657b",
-          "body_hash": "63c635efc432be314419ef612f869785dad6c4bacecb94d91ba654bbec22b285"
+          "body_hash": "bc6a84931d794e5135f6f3a5f17e4aad58b5bcf6dadc11a73bf4d25dd6227714"
         },
         "crates::botd-engine::tests::activity::a_memory_call_is_a_span_for_the_bot": {
           "file": "crates/botd-engine/tests/activity.rs",

@@ -20,7 +20,7 @@ botd runs in the background on your machine and drives the coding agents you alr
 
 - **Trying botd?** [Install](./install.md) it, then [hand your first task to a bot](./first-task.md).
 - **Deciding whether it is for you?** [Why botd is a daemon](./why.md) makes the case, and [Concepts](./concepts.md) names the parts.
-- **Getting something done?** The [Guides](./guides.md) cover asking quick questions, handing bots work, and reading what they did.
+- **Getting something done?** [Working with bots](./working-with-bots.md) shows how a day goes, and [Commands](./commands.md) lists every command `bot` has.
 - **Looking something up?** [Reference](./reference.md) has every setting and key.
 - **Building your own front end, daemon or memory server?** [Build on botd](./build/index.md) starts you off, and the [Specifications](./specs/index.md) define each protocol botd speaks.
 - **Contributing?** [Layers and protocols](./architecture.md) draws the layers, and [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
