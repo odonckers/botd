@@ -127,7 +127,7 @@ You read everything. An agent that runs `bot log` from its shell reads the steps
 
 A bot's agent reads the steps of its bot and of the bots it oversees, the list its bot was last made with, and no others. A bot that oversees a bot that oversees a third does not read the third. Bots keep no threads yet, so a bot's agent reads steps only.
 
-PostgreSQL enforces this, so a mistake in a query cannot show an agent another session's history. An agent's statement runs in a read-only transaction as a role that sees only its own rows, and stops after 10 seconds. It cannot write, switch to another role, run a second statement, commit, or hold a lock past its question. It can read the `activity` and `spans` views and the `events` and `steps` tables, and no other table. The mechanism is described once, in the module documentation of the `log` module of `botd-store`.
+PostgreSQL enforces this, so a mistake in a query cannot show an agent another session's history. An agent's statement runs in a read-only transaction as a role that sees only its own rows, and stops after 10 seconds. It cannot write, switch to another role, run a second statement or commit, and nothing it can lock holds botd's own writes up. It can read the `activity` and `spans` views and the `events` and `steps` tables, and no other table. The mechanism is described once, in the module documentation of the `log` module of `botd-store`.
 
 An agent cannot prune. An observer, which is a connection botd could not identify, cannot read the activity log or prune it.
 

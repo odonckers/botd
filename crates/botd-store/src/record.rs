@@ -2,9 +2,12 @@
 //!
 //! [`Recorder::record`] puts a step in a bounded queue and returns. One
 //! writer thread, with a connection of its own, takes the queue in batches
-//! and inserts each batch in one statement. A step has its id from the moment
-//! it is described and the insert skips an id it has, so a batch tried again
-//! after a failure whose outcome is unknown leaves one row per step.
+//! and inserts each batch in one statement, in a transaction that holds the
+//! write lock like any other writer's. The order rows commit in is then the
+//! order of their `written_at`, which `bot log -f` follows, and a prune never
+//! meets a body file whose row is not yet written. A step has its id from the
+//! moment it is described and the insert skips an id it has, so a batch tried
+//! again after a failure whose outcome is unknown leaves one row per step.
 //!
 //! When the queue is full the oldest queued step is dropped to make room, and
 //! the next batch starts with a `log.dropped` step that says how many went and
@@ -18,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 use postgres::Client;
 
 use crate::activity::{NewStep, PreparedStep, StepSink, insert};
-use crate::connection::{self, Durability};
+use crate::connection::{self, Durability, begin_write};
 use crate::error::StoreError;
 use crate::redact::Redactor;
 use crate::target::Target;
@@ -376,10 +379,24 @@ impl Writer {
             Some(client) if !client.is_closed() => client,
             slot => slot.insert(connection::open(&self.target, Some(self.durability))?),
         };
-        let result = insert(client, &self.sink, steps);
+        let result = write(client, &self.sink, steps);
         if client.is_closed() {
             self.client = None;
         }
         result
     }
+}
+
+/// Inserts the batch in a transaction that holds the write lock, as every
+/// writer's does.
+///
+/// Holding it makes the order the rows commit in the order of their
+/// `written_at`, so a reader that follows the log by it misses no row. It
+/// also makes the batch and a prune take turns, so the prune never removes a
+/// body file in the moment between the file being written and its row.
+fn write(client: &mut Client, sink: &StepSink, steps: &[PreparedStep]) -> Result<u64, StoreError> {
+    let mut tx = begin_write(client)?;
+    let inserted = insert(&mut tx, sink, steps)?;
+    tx.commit()?;
+    Ok(inserted)
 }

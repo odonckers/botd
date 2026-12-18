@@ -26,12 +26,13 @@
 //! 2. becomes read-only, which cannot be undone after a statement has run;
 //! 3. sets a statement timeout and `SET LOCAL ROLE` to that role;
 //! 4. runs the statement, and always rolls back, so the grant never outlives
-//!    the transaction;
-//! 5. lets go of every lock the session holds, on both connections. A
-//!    rollback ends a transaction's locks and none of the session's, so a
-//!    statement that took one with `pg_advisory_lock` would otherwise hold it
-//!    until its connection closed. The migration also revokes from `PUBLIC`
-//!    the right to take them, where it may.
+//!    the transaction.
+//!
+//! Nothing an agent's statement can take holds a writer up. The writers lock
+//! a table, [`WRITE_LOCK_TABLE`](crate::WRITE_LOCK_TABLE), that no reader role
+//! may lock, and take no advisory lock, which any role may take for any key.
+//! The migration also takes the functions that take one away from `PUBLIC`,
+//! where it may.
 //!
 //! `RESET ROLE` and `SET ROLE botd` therefore land on a login that reads
 //! nothing, and `SET ROLE` to another bot's role is refused, because the

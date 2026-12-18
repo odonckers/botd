@@ -58,7 +58,7 @@ pub use read::{
 };
 pub use record::{Recorder, RecorderSettings, RecorderStats};
 pub use redact::{MIN_SECRET_LEN, REDACTED, Redactor};
-pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK};
+pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK_TABLE};
 pub use store::{ReadHandle, RebuildReport, Store, StoreSettings};
 pub use stream::Stream;
 pub use target::{Target, TargetError};

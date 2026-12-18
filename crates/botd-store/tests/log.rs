@@ -9,7 +9,7 @@ use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
     ActivityQuery, ActivitySelect, ThreadId,
 };
-use botd_store::{Attachments, Durability, LogError, LogReader, Store, Target, Viewer, WRITE_LOCK};
+use botd_store::{Attachments, Durability, LogError, LogReader, Store, Target, Viewer};
 use serde_json::{Value, json};
 use support::{Session, TestDatabase, count, open};
 
@@ -998,43 +998,141 @@ fn the_login_survives_a_reopen_and_keeps_its_password() {
     assert_eq!(rows, Vec::new());
 }
 
-/// Whether a writer could take the write lock now, from a connection of its own.
-fn write_lock_is_free(log: &Log) -> bool {
-    log.session.scalar(&format!(
-        "SELECT pg_try_advisory_xact_lock({WRITE_LOCK})::text"
-    )) == "true"
-}
+/// Every function that takes an advisory lock, in the forms an agent can name.
+const ADVISORY_LOCKS: [&str; 8] = [
+    "pg_advisory_lock(bigint)",
+    "pg_advisory_lock_shared(bigint)",
+    "pg_try_advisory_lock(bigint)",
+    "pg_try_advisory_lock_shared(bigint)",
+    "pg_advisory_xact_lock(bigint)",
+    "pg_advisory_xact_lock_shared(bigint)",
+    "pg_try_advisory_xact_lock(bigint)",
+    "pg_try_advisory_xact_lock_shared(bigint)",
+];
 
 #[test]
-fn an_agent_cannot_take_a_session_lock() {
+fn an_agent_cannot_take_an_advisory_lock() {
     let mut log = populated();
-    for call in [
-        format!("pg_advisory_lock({WRITE_LOCK})"),
-        format!("pg_advisory_lock_shared({WRITE_LOCK})"),
-        format!("pg_try_advisory_lock({WRITE_LOCK})"),
-        "pg_try_advisory_lock_shared(1, 2)".to_owned(),
-    ] {
-        let refused = log.sql(&session("s1"), &format!("select {call}"));
+    for function in ADVISORY_LOCKS {
+        let name = function.trim_end_matches("(bigint)");
+        let refused = log.sql(&session("s1"), &format!("select {name}(1)"));
         assert!(
             matches!(&refused, Err(LogError::Invalid(why)) if why.contains("permission denied")),
-            "{call}: {refused:?}"
+            "{function}: {refused:?}"
         );
     }
-    assert!(write_lock_is_free(&log), "the write lock is free");
 }
 
+/// An agent can hold every lock a role can name, for as long as its
+/// statement may run, and not hold a writer up. The migration took away the
+/// right to take an advisory lock, so a database where it could not is made
+/// here by granting it back: the writers must not depend on the revoke.
 #[test]
-fn a_session_lock_a_question_takes_is_gone_when_it_ends() {
+fn an_agent_holding_locks_does_not_hold_up_a_commit() {
+    use botd_domain::{CommandId, ThreadStream};
+    use botd_store::WRITE_LOCK_TABLE;
+    use std::time::Instant;
+
+    let log = populated();
+    for function in ADVISORY_LOCKS {
+        log.session
+            .execute(&format!("GRANT EXECUTE ON FUNCTION {function} TO PUBLIC"));
+    }
+    let mut store = Store::open(log.db.target(), Durability::Full).unwrap();
+    let mut reader = LogReader::open(log.db.target()).unwrap();
+    // The write lock as it was before writers locked a table, the key that
+    // makes the table, and a few more, each taken in every way.
+    let keys = "array[422776693761::bigint, 422776693762, 0, 1, 7]";
+    let statement = format!(
+        "select count(*)::text, pg_sleep(3)::text from (
+             select pg_advisory_xact_lock(k), pg_advisory_xact_lock_shared(k),
+                    pg_advisory_lock(k), pg_advisory_lock_shared(k)
+             from unnest({keys}) k) held"
+    );
+    let agent = std::thread::spawn(move || {
+        let started = Instant::now();
+        let answer = reader.query(
+            &session("s1"),
+            &ActivityQuery::Sql {
+                statement,
+                limit: None,
+            },
+        );
+        (started.elapsed(), answer.map(|_| ()), reader)
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(
+        !agent.is_finished(),
+        "the agent's statement is still running"
+    );
+
+    // A commit and a second open of the database, with the agent holding
+    // all of it.
+    let started = Instant::now();
+    let thread = support::thread_id(1);
+    let fresh = ThreadStream::new(thread);
+    let decided = fresh.decide(&support::create_thread());
+    store
+        .commit(fresh, support::batch(CommandId::from_u128(77), 10, decided))
+        .expect("the commit was not held up");
+    drop(Store::open(log.db.target(), Durability::Full).expect("a second open was not held up"));
+    let waited = started.elapsed();
+    assert!(
+        waited < Duration::from_secs(2),
+        "the writers waited {waited:?} for an agent"
+    );
+    assert!(!agent.is_finished(), "the agent held its locks meanwhile");
+
+    let (elapsed, answer, mut reader) = agent.join().unwrap();
+    answer.expect("the agent's statement ran");
+    assert!(elapsed >= Duration::from_secs(3), "{elapsed:?}");
+
+    // The session-level locks it took are still held by its connection, and
+    // still hold nothing up.
+    let held = log
+        .session
+        .scalar("select count(*)::text from pg_locks where locktype = 'advisory' and granted");
+    assert_ne!(held, "0", "the agent's connection holds its session locks");
+    let again = ThreadStream::new(support::thread_id(2));
+    let decided = again.decide(&support::create_thread());
+    store
+        .commit(again, support::batch(CommandId::from_u128(78), 20, decided))
+        .expect("the commit was not held up by a session lock");
+    assert!(reader.query(&session("s1"), &ask(filter())).is_ok());
+    log.session.execute(&format!(
+        "BEGIN; LOCK TABLE {WRITE_LOCK_TABLE} IN EXCLUSIVE MODE NOWAIT; ROLLBACK"
+    ));
+}
+
+/// No lock mode of the write lock's table is open to a reader: `LOCK TABLE`
+/// needs `SELECT` for `ACCESS SHARE`, which the writers' `EXCLUSIVE` does not
+/// wait for, and `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` for any other.
+#[test]
+fn a_reader_holds_no_privilege_that_could_lock_the_write_table() {
+    use botd_store::WRITE_LOCK_TABLE;
+
     let mut log = populated();
-    // Where the right to take one could not be revoked, a statement takes it.
-    log.session
-        .execute("GRANT EXECUTE ON FUNCTION pg_advisory_lock(bigint) TO PUBLIC");
-    let take = format!("select pg_advisory_lock({WRITE_LOCK})");
-    assert_eq!(log.sql(&session("s1"), &take).unwrap().len(), 1);
-    assert!(write_lock_is_free(&log), "an agent's question let go");
-    // The user may take it, and the question still lets go.
-    assert_eq!(log.sql(&Viewer::Admin, &take).unwrap().len(), 1);
-    assert!(write_lock_is_free(&log), "the user's question let go");
+    for viewer in [session("s1"), bot("alpha", &[])] {
+        let has = log
+            .sql(
+                &viewer,
+                &format!(
+                    "select has_table_privilege('{WRITE_LOCK_TABLE}', p)::text, p
+                     from unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE',
+                                       'REFERENCES', 'TRIGGER']) p"
+                ),
+            )
+            .unwrap();
+        assert_eq!(has.len(), 7);
+        for row in has {
+            assert_eq!(row[0], json!("false"), "{viewer:?} may {}", row[1]);
+        }
+        let read = log.sql(&viewer, &format!("select * from {WRITE_LOCK_TABLE}"));
+        assert!(
+            matches!(&read, Err(LogError::Invalid(why)) if why.contains("permission denied")),
+            "{read:?}"
+        );
+    }
 }
 
 /// Alice oversees bob, and bob oversees carol. Each has a step.
@@ -1255,6 +1353,68 @@ fn prune_deletes_the_body_files_nothing_names_any_more() {
     // A file that is already gone is not an error, and not counted.
     let again = log.reader.prune(&bound("1d"), &files).unwrap();
     assert_eq!((again.steps, again.bodies), (0, 0));
+}
+
+/// A follower goes on from the last row it saw by when rows were written, so
+/// a row must not commit with an earlier time than a row already seen. The
+/// engine's commit holds the write lock from its first insert to its commit,
+/// and the recorder, which writes the other steps, waits for it as any writer
+/// does: a recorded step that did not would commit first with the earlier
+/// clock, and the follower, already past it, would never see the engine's.
+#[test]
+fn a_follower_misses_no_row_that_commits_while_another_is_in_flight() {
+    use botd_domain::StepKind;
+    use botd_store::{NewStep, Recorder, RecorderSettings, Redactor, StepSink, WRITE_LOCK_TABLE};
+
+    let mut log = Log::new();
+    let recorder = Recorder::start(
+        log.db.target(),
+        Durability::Full,
+        StepSink::inline_only(),
+        Redactor::new(),
+        RecorderSettings::default(),
+    )
+    .unwrap();
+    log.step("10:00:01", (None, Some("s1")), "first", "first");
+
+    let engine = log.db.session();
+    engine.execute(&format!(
+        "BEGIN; LOCK TABLE {WRITE_LOCK_TABLE} IN EXCLUSIVE MODE"
+    ));
+    engine.execute(
+        "INSERT INTO steps (id, at, session, thread, kind, origin, summary)
+         VALUES ('018f0000-0000-7000-8000-0000000000ff', now(), 's', 's', 'engine', '\"daemon\"', 'engine')",
+    );
+    recorder.record(NewStep::point(StepKind::PromptSent, "recorded"));
+    std::thread::sleep(Duration::from_millis(500));
+
+    let poll = |log: &mut Log, after: Option<ActivityCursor>| {
+        log.rows(
+            &Viewer::Admin,
+            ActivityFilter {
+                order_by: ActivityOrderBy::Written,
+                after,
+                ..filter()
+            },
+        )
+    };
+    let kinds = |rows: &[Value]| -> Vec<String> {
+        rows.iter()
+            .map(|r| r["kind"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let seen = poll(&mut log, None);
+    assert_eq!(kinds(&seen), ["first"], "the recorded step waits its turn");
+    let cursor = cursor(seen.last().unwrap(), "written");
+
+    engine.execute("COMMIT");
+    assert!(recorder.flush(Duration::from_secs(10)));
+    let next = poll(&mut log, Some(cursor));
+    assert_eq!(
+        kinds(&next),
+        ["engine", "prompt.sent"],
+        "the engine's step committed first and was written first"
+    );
 }
 
 #[test]

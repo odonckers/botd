@@ -16,13 +16,37 @@ pub const SCHEMA_VERSION: u32 = 3;
 /// drops every `rm_` table and rebuilds them from the log.
 pub const READ_MODEL_VERSION: u32 = 3;
 
-/// The key of the one advisory lock every write transaction takes before it
-/// reads anything, as `pg_advisory_xact_lock(WRITE_LOCK)`. It makes writers
-/// take turns, so a writer that assigns `max(sequence) + 1` sees every commit
-/// before it, and sequences have no gaps and follow commit order. Anything
-/// else that writes the log, such as an import, takes it the same way. It is
-/// the ASCII of `botd` and a one.
-pub const WRITE_LOCK: i64 = 0x0062_6f74_6401;
+/// The table every write transaction locks, in `EXCLUSIVE` mode, before it
+/// reads anything: `LOCK TABLE botd_write_lock IN EXCLUSIVE MODE`. It makes
+/// writers take turns, so a writer that assigns `max(sequence) + 1` sees every
+/// commit before it, and sequences have no gaps and follow commit order. The
+/// recorder, an import and a prune lock it the same way.
+///
+/// It is a table, and not an advisory lock, because a reader cannot name it.
+/// Any role may call `pg_advisory_xact_lock(key)` for any key, so an agent
+/// could take the key writers waited on and hold it as long as a statement
+/// may run, and every commit would time out waiting. A table lock needs a
+/// privilege on the table, and no reader role has one on this table, and
+/// `SELECT` on the others allows `ACCESS SHARE` alone, which `EXCLUSIVE` does
+/// not wait for. The table holds no rows and nothing reads it.
+pub const WRITE_LOCK_TABLE: &str = "botd_write_lock";
+
+/// The one advisory lock botd takes, and only to make [`WRITE_LOCK_TABLE`]:
+/// two opens of a database that has none could both try. An open takes it
+/// only while the table is missing, so once the table exists nothing waits on
+/// it, and a role that holds the key blocks no writer. See
+/// [`begin_migration`](crate::connection::begin_migration).
+pub(crate) const MAKE_WRITE_LOCK: i64 = 0x0062_6f74_6402;
+
+/// Makes [`WRITE_LOCK_TABLE`], for a database of any version. It is not a
+/// migration, because a migration runs holding the lock, so the table comes
+/// before the first one. It runs in the transaction that migrates, so a crash
+/// leaves no table in a database without a schema version. The column is only
+/// there so the schema listings in the tests show the table.
+pub(crate) const WRITE_LOCK_DDL: &str = "
+CREATE TABLE IF NOT EXISTS botd_write_lock (locked boolean);
+REVOKE ALL ON botd_write_lock FROM PUBLIC;
+";
 
 /// Forward-only migrations of the durable tables. Entry `n` takes the schema
 /// from version `n` to `n + 1`. Each runs in one transaction with the
@@ -248,9 +272,13 @@ CREATE FUNCTION botd_stream_thread(stream text) RETURNS text
 DROP INDEX events_thread;
 CREATE INDEX events_thread ON events (botd_stream_thread(stream));
 
--- When a row was written, by the database's clock, in the order the write lock
--- lets writers commit, so a reader that follows the log by it misses no row.
--- A row from before this migration has none, and the view reads its own time.
+-- When a row was written, by the database's clock. Every writer, the engine's
+-- commit and the recorder alike, holds the write lock from before it inserts
+-- until it commits, so a row that commits later is written later, and a reader
+-- that follows the log by this time, on from the last row it saw, misses none.
+-- Only the database host's clock stepping back could break that, by the size
+-- of the step, and for the rows written in it. A row from before this
+-- migration has none, and the view reads its own time.
 ALTER TABLE steps ADD COLUMN written_at timestamptz;
 ALTER TABLE steps ALTER COLUMN written_at SET DEFAULT clock_timestamp();
 ALTER TABLE events ADD COLUMN written_at timestamptz;
@@ -444,12 +472,13 @@ END
 $$;
 REVOKE ALL ON FUNCTION botd_ensure_bot_role(text, text[]) FROM PUBLIC;
 
--- A lock taken for the session outlives the transaction a question runs in,
--- so one statement could hold the write lock until its connection closed.
--- botd takes only the transaction-level locks, so no one is left without
--- them. Only the owner of a function, or a superuser, may revoke its
--- privileges: for anyone else this does nothing, and every question ends by
--- releasing the session's locks anyway.
+-- botd's writers lock a table no reader may lock, and take no advisory lock,
+-- so a reader that takes one blocks no writer. The functions that take one
+-- are still taken away from PUBLIC, where this role may: a lock only the
+-- owner can name is one less thing an agent's statement can hold, and a lock
+-- taken for the session would outlive the question that took it. Only the
+-- owner of a function, or a superuser, may revoke its privileges: for anyone
+-- else this does nothing. The release functions stay callable.
 DO $$
 DECLARE
     f regprocedure;
@@ -458,7 +487,9 @@ BEGIN
         SELECT p.oid::regprocedure FROM pg_proc p
         WHERE p.pronamespace = 'pg_catalog'::regnamespace
           AND p.proname IN ('pg_advisory_lock', 'pg_advisory_lock_shared',
-                            'pg_try_advisory_lock', 'pg_try_advisory_lock_shared')
+                            'pg_try_advisory_lock', 'pg_try_advisory_lock_shared',
+                            'pg_advisory_xact_lock', 'pg_advisory_xact_lock_shared',
+                            'pg_try_advisory_xact_lock', 'pg_try_advisory_xact_lock_shared')
     LOOP
         EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
     END LOOP;

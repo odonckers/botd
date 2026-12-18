@@ -20,6 +20,7 @@ column activity.written timestamp with time zone
 column botd_reach.reader name not null
 column botd_reach.kind text not null
 column botd_reach.id text not null collate C
+column botd_write_lock.locked boolean
 column command_receipts.command_id text not null
 column command_receipts.stream text not null
 column command_receipts.recorded_at bigint not null

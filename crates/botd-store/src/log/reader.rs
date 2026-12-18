@@ -39,34 +39,24 @@ impl Conn {
         Ok(self.client.insert(client))
     }
 
-    /// Runs `f` in a read-only transaction, which always ends in a rollback,
-    /// and lets go of the session's locks after it. With `role`, the
-    /// transaction becomes that role first: see the module docs.
+    /// Runs `f` in a read-only transaction, which always ends in a rollback.
+    /// With `role`, the transaction becomes that role first: see the module
+    /// docs.
     fn read<T>(
         &mut self,
         timeout_ms: u32,
         role: Option<&str>,
         f: impl FnOnce(&mut Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
-        let client = self.client()?;
-        let mut tx = client
+        let mut tx = self
+            .client()?
             .build_transaction()
             .isolation_level(IsolationLevel::RepeatableRead)
             .start()?;
         let answer = Self::run(&mut tx, timeout_ms, role, f);
         let ended = tx.rollback();
-        // A rollback ends a transaction's locks and none of the session's. A
-        // statement can take a session-level advisory lock where the
-        // migration could not revoke the right to, so none outlives its
-        // question.
-        let released = client.batch_execute("SELECT pg_advisory_unlock_all()");
-        if released.is_err() {
-            // A connection that will not say it is clean is not used again.
-            self.client = None;
-        }
         let answer = answer?;
         ended?;
-        released?;
         Ok(answer)
     }
 

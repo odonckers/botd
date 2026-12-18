@@ -12,7 +12,7 @@ use botd_domain::{
 use botd_engine::{Engine, EngineError};
 use botd_provider::fake::{FakeDriver, FakeProgram};
 use botd_store::testing::Session;
-use botd_store::{Outcome, WRITE_LOCK};
+use botd_store::{Outcome, WRITE_LOCK_TABLE};
 use support::{
     Env, PATIENCE, Setup, THREAD, command, create_other, create_thread, create_thread_on, outcome,
     send, send_on, settled, still_alive, turn, wait_logged, wait_phase, wait_until, wait_until_on,
@@ -325,7 +325,7 @@ async fn bind_while_committing(
     send(engine, 0, "go").await;
     wait_logged(env, "sent ensure_thread").await;
     lock.execute(&format!(
-        "BEGIN; SELECT pg_advisory_xact_lock({WRITE_LOCK})"
+        "BEGIN; LOCK TABLE {WRITE_LOCK_TABLE} IN EXCLUSIVE MODE"
     ));
     let renaming = tokio::spawn({
         let engine = engine.clone();
