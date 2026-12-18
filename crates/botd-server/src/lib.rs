@@ -410,6 +410,7 @@ impl Server {
             memory: memory(paths, config),
             activity: live::activity(paths, config),
             bots: bots::read(paths, &info.get()),
+            tool_endpoint: None,
         })
         .await
         .map_err(ServeError::Engine)?;

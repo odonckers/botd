@@ -20,10 +20,10 @@ use std::time::Duration;
 
 use botd_config::bots::{Soul, SoulSource};
 use botd_domain::{
-    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, ItemContent,
-    ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId, ProjectStream,
-    ProviderContent, ProviderInstanceId, StepKind, Thread, ThreadCommand, ThreadId, ThreadOrigin,
-    ThreadRole, ThreadSpec, Tools, TurnId, UserMessage,
+    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, InboxId, InboxSource,
+    ItemContent, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId, ProjectStream,
+    ProviderContent, ProviderInstanceId, StepKind, Task, TaskPhase, Thread, ThreadCommand,
+    ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId, TurnOutcome, UserMessage,
 };
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
 use botd_provider::TurnInput;
@@ -50,6 +50,10 @@ const MEMORY_LIMIT: usize = 20_000;
 /// The most of a memory's content its event may take, so a long message
 /// leaves room for the reply that answers it.
 const EVENT_SHARE: usize = 4_000;
+
+/// The most characters of a worker's last message that go to the bot that
+/// started it.
+const RESULT_LIMIT: usize = 6_000;
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d62_6f74_7300_0000_0000_0001);
 
@@ -346,13 +350,7 @@ impl Engine {
     /// owes. A refusal is an error: a bot's own facts are the engine's to
     /// get right.
     async fn dispatch_bot(&self, bot: BotId, command: BotEngineCommand) -> Result<(), EngineError> {
-        let outcome = stream::dispatch::<BotStream>(&self.shared, bot, fresh_id(), move |s| {
-            let events = s.decide(&command)?;
-            let owed = effects::bot_owed(s, &events);
-            Ok((events, owed))
-        })
-        .await?;
-        match outcome {
+        match self.bot_fact(bot, fresh_id(), command).await? {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
                 "the bot's stream refused a fact: {rejection}"
@@ -361,7 +359,7 @@ impl Engine {
     }
 }
 
-fn fresh_id() -> CommandId {
+pub(crate) fn fresh_id() -> CommandId {
     CommandId::from_uuid(Uuid::now_v7())
 }
 
@@ -382,17 +380,118 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-/// The command that creates the standing thread `thread` of `bot`, as the
-/// bot's stream says it is made, or `None` when the bot has since opened
-/// another thread, or none.
-pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<EngineCommand> {
+/// The commands that create the thread `thread` as the bot's stream says it
+/// is made, or `None` when the stream says no such thread.
+///
+/// A standing thread is made with what its bot has open to read: a task that
+/// was filed and not yet read is put in its inbox, and when work was already
+/// under way the thread is told it was restarted. A worker is made with the
+/// message it starts from.
+pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<EngineCommand>> {
     let bot = state.bot()?;
-    let standing = bot.standing().filter(|s| s.thread == thread)?;
-    Some(EngineCommand::CreateForBot {
-        spec: standing.spec.clone(),
-        role: ThreadRole::Standing { bot: bot.id() },
-        first: None,
-    })
+    if let Some(standing) = bot.standing().filter(|s| s.thread == thread) {
+        let mut commands = vec![EngineCommand::CreateForBot {
+            spec: standing.spec.clone(),
+            role: ThreadRole::Standing { bot: bot.id() },
+            first: None,
+        }];
+        commands.extend(
+            bot.open_tasks()
+                .filter(|t| t.phase() == TaskPhase::Queued)
+                .map(|t| EngineCommand::QueueInbox {
+                    item: InboxId::from_uuid(t.id().as_uuid()),
+                    source: InboxSource::Task { task: t.id() },
+                    text: task_text(t),
+                }),
+        );
+        let working: Vec<&Task> = bot
+            .open_tasks()
+            .filter(|t| t.phase() == TaskPhase::Working)
+            .collect();
+        if !working.is_empty() {
+            commands.push(EngineCommand::QueueInbox {
+                item: InboxId::from_uuid(
+                    effects::derived("restart", thread, bot.id().as_uuid()).as_uuid(),
+                ),
+                source: InboxSource::Restart,
+                text: restart_text(&working),
+            });
+        }
+        return Some(commands);
+    }
+    let (task, worker) = bot.worker(thread)?;
+    Some(vec![EngineCommand::CreateForBot {
+        spec: worker.spec.clone(),
+        role: ThreadRole::Worker {
+            bot: bot.id(),
+            task: task.id(),
+            parent: worker.parent,
+        },
+        first: Some(worker.first.clone()),
+    }])
+}
+
+/// What a bot reads when it is handed a task.
+pub(crate) fn task_text(task: &Task) -> String {
+    format!(
+        "New task {id}: {title}\n\n{brief}\n\n\
+         This task is yours. Start worker threads for it with start_worker (task \"{id}\"), \
+         split it with create_subtask, report your progress with report_task, and report it \
+         done or failed when it is over. A task is done only when its subtasks are.",
+        id = task.id(),
+        title = task.title(),
+        brief = task.brief(),
+    )
+}
+
+/// What a bot reads when its standing thread was replaced while it had work
+/// under way.
+fn restart_text(working: &[&Task]) -> String {
+    let mut text = String::from(
+        "Your thread was restarted, so you have not seen what came before. \
+         These tasks are still yours and still open:\n",
+    );
+    for task in working {
+        let _ = write!(text, "\n- {}: {}", task.id(), task.title());
+        if let Some(doing) = task.doing() {
+            let _ = write!(text, " (last reported: {doing})");
+        }
+    }
+    text.push_str("\n\nReport on each, and carry on.");
+    text
+}
+
+/// What a bot reads when a worker's turn ends: what the worker said last, or
+/// why it did not finish.
+pub(crate) fn result_text(worker: &Thread, turn: TurnId) -> String {
+    let said = worker
+        .items()
+        .iter()
+        .rev()
+        .filter(|i| i.turn() == turn)
+        .find_map(|i| match i.content() {
+            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => {
+                Some(text.as_str())
+            }
+            _ => None,
+        });
+    let outcome = match worker.turn(turn).and_then(botd_domain::Turn::outcome) {
+        Some(TurnOutcome::Failed { message }) => format!("failed: {message}"),
+        Some(TurnOutcome::Interrupted) => "was interrupted".to_owned(),
+        Some(TurnOutcome::Completed) | None => "finished".to_owned(),
+    };
+    let mut text = format!(
+        "Worker thread {} (\"{}\") {outcome} its turn.",
+        worker.id(),
+        worker.title(),
+    );
+    match said {
+        Some(said) => {
+            let _ = write!(text, "\n\n{}", clip(said, RESULT_LIMIT));
+        }
+        None => text.push_str("\n\nIt said nothing."),
+    }
+    text
 }
 
 /// What the memory server gave a turn: nothing was asked, an answer, or

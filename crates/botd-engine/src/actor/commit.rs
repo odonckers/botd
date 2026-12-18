@@ -107,8 +107,8 @@ impl Actor {
                         self.keep_secrets_out(&mut events)
                             .map_err(CommitFailure::Refused)?;
                     }
-                    let owed = effects::owed(self.id, self.role(), &events);
-                    let rows = effects::rows(self.id, &owed);
+                    let owed = effects::owed(self.id, self.role(), &self.state, &events);
+                    let rows = effects::rows(&owed);
                     let steps =
                         steps::for_events(&self.shared.steps, self.whose(), &self.state, &events);
                     (
@@ -158,12 +158,17 @@ impl Actor {
                         if unknown {
                             // The first attempt landed; pick up what it owes.
                             self.resume_pending().await?;
+                            if let Some((_, owed)) = &owed {
+                                self.wake(owed);
+                            }
                         }
                     } else if let (Some((events, owed)), Outcome::Accepted { events: seqs }) =
                         (owed, &committed.outcome)
                     {
                         self.publish(command, recorded_at, before, seqs.start, events);
-                        self.todo.extend(owed);
+                        self.wake(&owed);
+                        self.todo
+                            .extend(owed.into_iter().filter(|e| e.target == self.id));
                     }
                     return Ok(committed.outcome);
                 }
@@ -219,6 +224,21 @@ impl Actor {
                 Ok(())
             }
             _ => Err(CommitFailure::Storage),
+        }
+    }
+
+    /// Has the actor of each other thread an effect is owed to carry it out.
+    /// The effect is already pending in the store, so an actor that is not
+    /// reached picks it up when it starts.
+    fn wake(&self, owed: &[Effect]) {
+        let others: std::collections::BTreeSet<_> = owed
+            .iter()
+            .map(|e| e.target)
+            .filter(|target| *target != self.id)
+            .collect();
+        for target in others {
+            let (done, _) = tokio::sync::oneshot::channel();
+            self.shared.send(target, super::Msg::Resume { done });
         }
     }
 

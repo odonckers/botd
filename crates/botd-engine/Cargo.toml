@@ -34,8 +34,9 @@ botd-provider.workspace = true
 botd-store.workspace = true
 botd-vcs.workspace = true
 # v5: command ids derived from a source event, so a retried effect or a
-# recovery converges on one receipt. v7: ids for provider facts.
-uuid = { version = "1.29.3", default-features = false, features = ["std", "v5", "v7"] }
+# recovery converges on one receipt. v7: ids for provider facts. v4: the
+# random part of a tool token, which no one may guess.
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v4", "v5", "v7"] }
 
 [dev-dependencies]
 botd-memory = { workspace = true, features = ["fake"] }

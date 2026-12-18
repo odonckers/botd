@@ -97,7 +97,7 @@ fn answered() -> (ThreadStream, Effect) {
         },
     };
     let events = state.decide(&answer).unwrap();
-    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &events)[0];
+    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &state, &events)[0];
     for event in events {
         state.apply(&event, now()).unwrap();
     }
@@ -169,6 +169,7 @@ impl Harness {
             bots: Some(crate::Bots::default()),
             memory: Err("no memory in these tests".to_owned()),
             activity: crate::ActivityConfig::new(dir.path().join("attachments")),
+            tool_endpoint: None,
         })
         .await
         .unwrap();
@@ -201,6 +202,7 @@ impl Harness {
             todo: VecDeque::new(),
             running: BTreeSet::new(),
             settling: Vec::new(),
+            redelivery: super::Redelivery::default(),
         };
         (actor, reports)
     }
@@ -542,6 +544,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
         let turn = TurnId::from_u128(0x100 + n);
         let effect = Effect {
             id: effects::derived("test", THREAD, turn.as_uuid()),
+            target: THREAD,
             kind: Kind::StartTurn,
             subject: Subject::Turn(turn),
         };
@@ -619,6 +622,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
     let runner = Runner::spawn(THREAD, Arc::clone(&harness.engine.shared), reports_tx);
     let effect = |kind| Effect {
         id: effects::derived("test", THREAD, TURN.as_uuid()),
+        target: THREAD,
         kind,
         subject: Subject::Turn(TURN),
     };

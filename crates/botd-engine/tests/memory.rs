@@ -38,6 +38,7 @@ async fn start(
         bots: Some(botd_engine::Bots::default()),
         memory,
         activity: botd_engine::ActivityConfig::new(dir.join("attachments")),
+        tool_endpoint: None,
     })
     .await
     .unwrap();

@@ -21,10 +21,6 @@ use crate::vocab::ThreadSpec;
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one command is made for each change to a bot file, and decided once"
-)]
 pub enum BotEngineCommand {
     /// The bot's file declares this name and description, and a standing
     /// thread made as `spec` says. The first declaration registers the bot,
@@ -246,6 +242,94 @@ impl Bot {
 }
 
 impl Bot {
+    /// Folds an event about the bot's tasks and their workers. The events
+    /// about the bot itself are folded by [`BotStream::apply`].
+    fn apply_task(&mut self, event: &BotEvent, at: Timestamp) -> Result<(), Ignored> {
+        match event {
+            BotEvent::TaskSubmitted {
+                task,
+                title,
+                brief,
+                project,
+            } => self.add_task(
+                Task::new(*task, None, title, brief, *project, TaskPhase::Queued, at),
+                at,
+            )?,
+            BotEvent::SubtaskCreated {
+                task,
+                parent,
+                title,
+                brief,
+            } => {
+                let project = self.open_in(*parent)?.project;
+                self.add_task(
+                    Task::new(
+                        *task,
+                        Some(*parent),
+                        title,
+                        brief,
+                        project,
+                        TaskPhase::Working,
+                        at,
+                    ),
+                    at,
+                )?;
+            }
+            BotEvent::TaskStarted { task } => {
+                let found = self.edit_task(*task, at)?;
+                if found.phase != TaskPhase::Queued {
+                    return Err(Ignored::TaskNotOpen(*task));
+                }
+                found.phase = TaskPhase::Working;
+            }
+            BotEvent::TaskReported { task, line } => {
+                self.open_in(*task)?;
+                self.edit_task(*task, at)?.journal.push(JournalLine {
+                    at,
+                    line: line.clone(),
+                });
+            }
+            BotEvent::TaskFinished { task, outcome } => {
+                self.open_in(*task)?;
+                let found = self.edit_task(*task, at)?;
+                found.phase = match outcome {
+                    TaskOutcome::Done { .. } => TaskPhase::Done,
+                    TaskOutcome::Failed { .. } => TaskPhase::Failed,
+                };
+                found.outcome = Some(outcome.clone());
+            }
+            BotEvent::TaskCancelled { task } => {
+                self.open_in(*task)?;
+                self.edit_task(*task, at)?.phase = TaskPhase::Cancelled;
+            }
+            BotEvent::WorkerStarted {
+                task,
+                thread,
+                parent,
+                spec,
+                first,
+            } => {
+                if self.worker(*thread).is_some() {
+                    return Err(Ignored::WorkerExists(*thread));
+                }
+                self.open_in(*task)?;
+                self.edit_task(*task, at)?.workers.push(Worker {
+                    thread: *thread,
+                    parent: *parent,
+                    spec: spec.clone(),
+                    first: first.clone(),
+                });
+            }
+            BotEvent::BotRegistered { .. }
+            | BotEvent::BotRenamed { .. }
+            | BotEvent::BotDescribed { .. }
+            | BotEvent::BotRevived
+            | BotEvent::BotRemoved
+            | BotEvent::StandingThreadOpened { .. } => {}
+        }
+        Ok(())
+    }
+
     /// The task, which an event may change only while it is open.
     fn open_in(&self, id: TaskId) -> Result<&Task, Ignored> {
         let task = self.tasks.get(&id).ok_or(Ignored::TaskNotFound(id))?;
@@ -636,89 +720,7 @@ impl BotStream {
                     spec: spec.clone(),
                 });
             }
-            (
-                BotEvent::TaskSubmitted {
-                    task,
-                    title,
-                    brief,
-                    project,
-                },
-                Some(bot),
-            ) => bot.add_task(
-                Task::new(*task, None, title, brief, *project, TaskPhase::Queued, at),
-                at,
-            )?,
-            (
-                BotEvent::SubtaskCreated {
-                    task,
-                    parent,
-                    title,
-                    brief,
-                },
-                Some(bot),
-            ) => {
-                let project = bot.open_in(*parent)?.project;
-                bot.add_task(
-                    Task::new(
-                        *task,
-                        Some(*parent),
-                        title,
-                        brief,
-                        project,
-                        TaskPhase::Working,
-                        at,
-                    ),
-                    at,
-                )?;
-            }
-            (BotEvent::TaskStarted { task }, Some(bot)) => {
-                let found = bot.edit_task(*task, at)?;
-                if found.phase != TaskPhase::Queued {
-                    return Err(Ignored::TaskNotOpen(*task));
-                }
-                found.phase = TaskPhase::Working;
-            }
-            (BotEvent::TaskReported { task, line }, Some(bot)) => {
-                bot.open_in(*task)?;
-                bot.edit_task(*task, at)?.journal.push(JournalLine {
-                    at,
-                    line: line.clone(),
-                });
-            }
-            (BotEvent::TaskFinished { task, outcome }, Some(bot)) => {
-                bot.open_in(*task)?;
-                let found = bot.edit_task(*task, at)?;
-                found.phase = match outcome {
-                    TaskOutcome::Done { .. } => TaskPhase::Done,
-                    TaskOutcome::Failed { .. } => TaskPhase::Failed,
-                };
-                found.outcome = Some(outcome.clone());
-            }
-            (BotEvent::TaskCancelled { task }, Some(bot)) => {
-                bot.open_in(*task)?;
-                bot.edit_task(*task, at)?.phase = TaskPhase::Cancelled;
-            }
-            (
-                BotEvent::WorkerStarted {
-                    task,
-                    thread,
-                    parent,
-                    spec,
-                    first,
-                },
-                Some(bot),
-            ) => {
-                if bot.worker(*thread).is_some() {
-                    return Err(Ignored::WorkerExists(*thread));
-                }
-                bot.open_in(*task)?;
-                bot.edit_task(*task, at)?.workers.push(Worker {
-                    thread: *thread,
-                    parent: *parent,
-                    spec: spec.clone(),
-                    first: first.clone(),
-                });
-            }
+            (event, Some(bot)) => bot.apply_task(event, at)?,
         }
         Ok(())
     }

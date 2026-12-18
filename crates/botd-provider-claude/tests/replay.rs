@@ -180,6 +180,7 @@ impl Rig {
                 cwd: self.dir.path().to_owned(),
                 thread: THREAD,
                 trusted: false,
+                tools: None,
             })
             .await
             .expect("opens")
@@ -613,6 +614,7 @@ async fn the_real_cli_reports_it_is_signed_out() {
             cwd: dir.path().to_owned(),
             thread: THREAD,
             trusted: false,
+            tools: None,
         })
         .await
         .unwrap();

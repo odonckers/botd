@@ -36,6 +36,8 @@ mod runner;
 mod steps;
 mod store;
 mod stream;
+mod tasks;
+mod tools;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -73,6 +75,8 @@ pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
 pub use crate::bots::{BotDecl, BotFailure, Bots};
 pub use crate::steps::ActivityConfig;
+pub use crate::tasks::{ProjectRef, SubmitError, Submitted, TaskRequest};
+pub use crate::tools::{StartWorker, Started, ToolError};
 
 use crate::activity::ActivityLog;
 use crate::actor::Msg;
@@ -125,6 +129,10 @@ pub struct EngineConfig {
     pub bots: Option<Bots>,
     /// How the activity log is kept.
     pub activity: ActivityConfig,
+    /// The URL of the agent tool endpoint, on a loopback address, which the
+    /// server serves. A session of a bot's thread is told it and given a
+    /// token for it. `None` gives the agents no endpoint.
+    pub tool_endpoint: Option<String>,
 }
 
 /// Captures turn-end checkpoints. The seam for `botd-vcs`: until it is
@@ -274,6 +282,10 @@ pub(crate) struct Shared {
     /// Where the engine's steps go.
     steps: Recorder,
     log: Arc<ActivityLog>,
+    /// The agent tool endpoint's URL, and the tokens of the sessions that
+    /// may call it.
+    tool_endpoint: Option<String>,
+    tokens: Arc<tools::Tokens>,
 }
 
 /// The thread actors, by thread.
@@ -439,6 +451,8 @@ impl Engine {
                 bots,
                 steps,
                 log: Arc::new(ActivityLog::new(database, attachments)),
+                tool_endpoint: config.tool_endpoint,
+                tokens: Arc::default(),
             }),
         };
         match engine.recover(reaped).await {

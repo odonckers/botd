@@ -137,9 +137,10 @@ impl fmt::Display for Rejection {
             }
             Self::EmptyMessage => f.write_str("message is empty"),
             Self::NoSuchTask { task } => write!(f, "task {task} not found"),
-            Self::TaskNotOpen { task, phase } => write!(f, "task {task} is {phase:?}"),
+            Self::TaskNotOpen { task, phase } => write!(f, "task {task} is {phase}"),
             Self::OpenSubtasks { task, open } => {
-                write!(f, "task {task} still has {} open subtasks", open.len())
+                write!(f, "task {task} still has open subtasks:")?;
+                open.iter().try_for_each(|sub| write!(f, " {sub}"))
             }
             Self::NoStandingThread => f.write_str("the bot has no standing thread yet"),
             Self::InboxItemNotFound { item } => write!(f, "inbox item {item} not found"),

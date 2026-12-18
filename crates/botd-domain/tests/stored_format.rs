@@ -198,6 +198,10 @@ impl Vocab {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each variant, so that a new one fails to compile here"
+    )]
     fn thread_event(&mut self, event: &ThreadEvent) {
         tag!(
             self,

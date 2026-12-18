@@ -18,7 +18,8 @@ pub mod fake;
 
 pub use adapter::{
     BoxFuture, EnsureThread, ForkThread, OpenSession, Probe, ProviderDriver, ProviderError,
-    ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SteerInput, TurnInput,
+    ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SteerInput, ToolEndpoint,
+    TurnInput,
 };
 /// The domain vocabulary the interface is written in, for adapters, which
 /// reach the domain only through this crate.

@@ -4,7 +4,7 @@ use crate::id::{InboxId, ItemId, RequestId, TurnId};
 use crate::rejection::Rejection;
 use crate::vocab::{
     ClosedStatus, InboxSource, ItemContent, ItemOutcome, Priming, ProviderContent, RequestAnswer,
-    RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome,
+    RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
     UserMessage,
 };
 
@@ -118,30 +118,8 @@ impl ThreadStream {
                 request,
                 details,
             } => open_request(thread, *turn, *request, details),
-            EngineCommand::WithdrawRequest { request } => {
-                let existing = thread
-                    .request(*request)
-                    .ok_or(Rejection::RequestNotFound { request: *request })?;
-                Ok(unless(!existing.is_open(), || {
-                    ThreadEvent::RequestResolved {
-                        turn: existing.turn,
-                        request: *request,
-                        resolution: RequestResolution::Withdrawn,
-                    }
-                }))
-            }
-            EngineCommand::RecordUsage { turn, usage } => {
-                let found = thread.known_turn(*turn)?;
-                if found.usage == Some(*usage) {
-                    return Ok(vec![]);
-                }
-                let mut events = provider_output(thread, *turn)?;
-                events.push(ThreadEvent::UsageRecorded {
-                    turn: *turn,
-                    usage: *usage,
-                });
-                Ok(events)
-            }
+            EngineCommand::WithdrawRequest { request } => withdraw_request(thread, *request),
+            EngineCommand::RecordUsage { turn, usage } => record_usage(thread, *turn, usage),
             EngineCommand::BindNativeThread { provider, native } => {
                 let bound = thread
                     .native
@@ -175,6 +153,38 @@ impl ThreadStream {
             EngineCommand::RecoverTurn { turn } => recover(thread, *turn),
         }
     }
+}
+
+/// Withdraws a request nothing answered, once.
+fn withdraw_request(thread: &Thread, request: RequestId) -> Result<Vec<ThreadEvent>, Rejection> {
+    let existing = thread
+        .request(request)
+        .ok_or(Rejection::RequestNotFound { request })?;
+    Ok(unless(!existing.is_open(), || {
+        ThreadEvent::RequestResolved {
+            turn: existing.turn,
+            request,
+            resolution: RequestResolution::Withdrawn,
+        }
+    }))
+}
+
+/// A turn's usage, once and as it last stood.
+fn record_usage(
+    thread: &Thread,
+    turn: TurnId,
+    usage: &Usage,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let found = thread.known_turn(turn)?;
+    if found.usage.as_ref() == Some(usage) {
+        return Ok(vec![]);
+    }
+    let mut events = provider_output(thread, turn)?;
+    events.push(ThreadEvent::UsageRecorded {
+        turn,
+        usage: *usage,
+    });
+    Ok(events)
 }
 
 /// A turn's priming, once and while it starts. Recording the one it has

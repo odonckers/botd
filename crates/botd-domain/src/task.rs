@@ -31,9 +31,26 @@ pub enum TaskPhase {
 }
 
 impl TaskPhase {
+    /// The phase's name, as the wire and the logs write it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Working => "working",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
     /// The task can still change: it is queued or being worked on.
     pub const fn is_open(self) -> bool {
         matches!(self, Self::Queued | Self::Working)
+    }
+}
+
+impl std::fmt::Display for TaskPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
     }
 }
 

@@ -32,9 +32,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    BotId, BotStream, Capability, CommandId, EngineCommand, Feature, ItemContent, MemoryRefusal,
-    ProviderInstanceId, Rejection, RequestResolution, StepKind, ThreadCommand, ThreadId,
-    ThreadRole, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase,
+    BotEngineCommand, BotId, BotStream, Capability, CommandId, EngineCommand, Feature, InboxId,
+    InboxSource, InboxState, ItemContent, MemoryRefusal, ProviderInstanceId, Rejection,
+    RequestResolution, StepKind, TaskId, TaskPhase, ThreadCommand, ThreadId, ThreadRole,
+    ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase,
 };
 use botd_provider::{ProviderDriver, ProviderEvent, TurnInput};
 use botd_store::{CommitError, NewStep, Outcome};
@@ -48,7 +49,7 @@ use crate::effects::{self, Effect, Kind, Subject};
 use crate::runner::{Answered, Done, Interrupt, Job, Report, Runner, RunnerHandle};
 use crate::steps::Whose;
 use crate::store::CommitFailure;
-use crate::{EngineError, Shared, now};
+use crate::{EngineError, Shared, now, stream};
 
 /// How many reports wait for the actor before the runner waits for room.
 const REPORT_MAILBOX: usize = 256;
@@ -66,6 +67,13 @@ pub(crate) enum Msg {
     Client {
         id: CommandId,
         command: ThreadCommand,
+        reply: oneshot::Sender<Result<Outcome, EngineError>>,
+    },
+    /// A fact the engine records on the thread on behalf of a caller that is
+    /// not the thread's own: a message from another thread of the bot.
+    Engine {
+        id: CommandId,
+        command: EngineCommand,
         reply: oneshot::Sender<Result<Outcome, EngineError>>,
     },
     /// Another stream owes this thread something, as a bot's does the
@@ -126,7 +134,7 @@ impl Msg {
     /// Answers a message no actor will handle: a client hears to retry.
     pub(crate) fn refuse(self) {
         match self {
-            Self::Client { reply, .. } => {
+            Self::Client { reply, .. } | Self::Engine { reply, .. } => {
                 let _ = reply.send(Err(EngineError::Unavailable));
             }
             Self::Resume { done } => {
@@ -191,7 +199,26 @@ struct Actor {
     running: BTreeSet<CommandId>,
     /// Checkpoint captures in progress, aborted when the actor stops.
     settling: Vec<AbortHandle>,
+    /// How soon the inbox item that failed to be delivered is tried again.
+    redelivery: Redelivery,
 }
+
+/// Holds back the next try of an inbox item whose turn ended before the
+/// provider took its prompt, so a provider that keeps failing is not asked
+/// again at once, without end. It lives only as long as the actor: a new
+/// actor tries the item again straight away.
+#[derive(Default)]
+struct Redelivery {
+    /// No try of an item that was tried before may start earlier.
+    not_before: Option<tokio::time::Instant>,
+    /// The instant a wake is set for.
+    waking: Option<tokio::time::Instant>,
+}
+
+/// The wait before an inbox item is tried a second time. It doubles for each
+/// try after, up to [`REDELIVERY_LIMIT`].
+const REDELIVERY: Duration = Duration::from_secs(2);
+const REDELIVERY_LIMIT: Duration = Duration::from_secs(60);
 
 /// Why the actor's loop ended.
 enum Stop {
@@ -240,6 +267,7 @@ async fn run(
                 todo: VecDeque::new(),
                 running: BTreeSet::new(),
                 settling: Vec::new(),
+                redelivery: Redelivery::default(),
             };
             let outcome = match actor.start_up().await {
                 Ok(started) => {
@@ -343,7 +371,7 @@ async fn stop(
 async fn stopped(control: &mut mpsc::UnboundedReceiver<Msg>, reason: &str) {
     while let Some(msg) = control.recv().await {
         match msg {
-            Msg::Client { reply, .. } => {
+            Msg::Client { reply, .. } | Msg::Engine { reply, .. } => {
                 let _ = reply.send(Err(EngineError::ThreadStopped(reason.to_owned())));
             }
             Msg::Resume { done } => {
@@ -444,6 +472,24 @@ impl Actor {
                     }
                 }
             }
+            Msg::Engine { id, command, reply } => {
+                match self
+                    .commit(Id::Fresh(id), |s| s.decide_engine(&command))
+                    .await
+                {
+                    Ok(outcome) => {
+                        let _ = reply.send(Ok(outcome));
+                    }
+                    Err(failure) => {
+                        let fatal = Fatal::from(failure);
+                        let _ = reply.send(Err(match &fatal {
+                            Fatal::Storage => EngineError::Unavailable,
+                            Fatal::Refused(reason) => EngineError::Refused(reason.clone()),
+                        }));
+                        return Err(fatal);
+                    }
+                }
+            }
             Msg::Resume { done } => {
                 self.resume_pending().await?;
                 self.drain().await?;
@@ -452,10 +498,10 @@ impl Actor {
             Msg::Remembered { effect, outcome } => {
                 self.running.remove(&effect.id);
                 match outcome {
-                    Remembered::Stored => self.record_done(effect, None).await?,
+                    Remembered::Stored => self.record_done(effect, &[]).await?,
                     Remembered::Dropped(why) => {
                         self.record_dropped(effect, &why);
-                        self.record_done(effect, None).await?;
+                        self.record_done(effect, &[]).await?;
                     }
                     Remembered::Retry => self.todo.push_back(effect),
                 }
@@ -466,7 +512,7 @@ impl Actor {
                 };
                 self.running.remove(&effect.id);
                 let command = EngineCommand::SettleTurn { turn, checkpoint };
-                self.record_done(effect, Some(command)).await?;
+                self.record_done(effect, &[command]).await?;
             }
             Msg::Shutdown { .. } => {}
         }
@@ -520,8 +566,9 @@ impl Actor {
             Report::Event(event) => self.ingest(event).await?,
             Report::Done { effect, done } => {
                 self.running.remove(&effect.id);
-                let command = self.ended_by(effect, done);
-                self.record_done(effect, command).await?;
+                let commands: Vec<EngineCommand> =
+                    self.ended_by(effect, done).into_iter().collect();
+                self.record_done(effect, &commands).await?;
             }
             Report::Ended { left_open } => {
                 if let Some(turn) = left_open {
@@ -566,6 +613,9 @@ impl Actor {
                 return Ok(());
             }
             let Some(next) = thread.next_queued_turn().map(botd_domain::Turn::id) else {
+                if self.deliver_inbox().await? {
+                    continue;
+                }
                 return Ok(());
             };
             let id = Id::Derived(effects::derived("start", self.id, next.as_uuid()));
@@ -579,6 +629,68 @@ impl Actor {
         }
     }
 
+    /// Queues the turn that delivers the oldest inbox item nothing has
+    /// delivered, when the thread has nothing else to do. Says whether it
+    /// queued one.
+    async fn deliver_inbox(&mut self) -> Result<bool, Fatal> {
+        let Some(thread) = self.state.thread() else {
+            return Ok(false);
+        };
+        // A thread that was replaced takes no more work.
+        if thread.is_archived() {
+            return Ok(false);
+        }
+        let Some(entry) = thread
+            .next_inbox()
+            .filter(|e| thread.inbox_state(e) == InboxState::Pending)
+        else {
+            return Ok(false);
+        };
+        let item = entry.id();
+        let tried = entry.attempts();
+        if tried > 0 {
+            let now = tokio::time::Instant::now();
+            if let Some(at) = self.redelivery.not_before.filter(|at| *at > now) {
+                self.wake_at(at);
+                return Ok(false);
+            }
+        }
+        let (id, turn, prompt) = effects::delivery(self.id, item, tried);
+        let command = EngineCommand::DeliverInbox { item, turn, prompt };
+        match self
+            .commit(Id::Derived(id), |s| s.decide_engine(&command))
+            .await?
+        {
+            Outcome::Accepted { events } => {
+                let wait = REDELIVERY
+                    .saturating_mul(2u32.saturating_pow(tried))
+                    .min(REDELIVERY_LIMIT);
+                self.redelivery.not_before = Some(tokio::time::Instant::now() + wait);
+                Ok(events.start != events.end)
+            }
+            Outcome::Rejected(rejection) => {
+                tracing::error!(thread = %self.id, item = %item, %rejection, "an inbox item was refused");
+                Ok(false)
+            }
+        }
+    }
+
+    /// Has the actor look at its inbox again at `at`, once.
+    fn wake_at(&mut self, at: tokio::time::Instant) {
+        if self.redelivery.waking == Some(at) {
+            return;
+        }
+        self.redelivery.waking = Some(at);
+        self.settling.retain(|task| !task.is_finished());
+        let me = self.me.clone();
+        let task = tokio::spawn(async move {
+            tokio::time::sleep_until(at).await;
+            let (done, _) = oneshot::channel();
+            let _ = me.send(Msg::Resume { done });
+        });
+        self.settling.push(task.abort_handle());
+    }
+
     /// Hands an effect out, or records it done when the stream shows it is
     /// no longer needed.
     async fn start(&mut self, effect: Effect) -> Result<(), Fatal> {
@@ -589,17 +701,33 @@ impl Actor {
             (Kind::Remember, Subject::Turn(turn)) => {
                 self.remembering(turn).await?.map(Handout::Remember)
             }
-            (Kind::OpenStanding, Subject::Bot(bot)) => self.opening(bot).await?.map(Handout::Fact),
+            (Kind::OpenThread, Subject::Bot(bot)) => self.opening(bot).await?.map(Handout::Facts),
+            (Kind::InboxQueue, Subject::Task(task)) => self
+                .queueing(task)
+                .await?
+                .map(|command| Handout::Facts(vec![command])),
+            (Kind::WorkerResult, Subject::Worker { thread, turn }) => self
+                .resulting(effect, thread, turn)
+                .await?
+                .map(|command| Handout::Facts(vec![command])),
+            (Kind::TaskTaken, Subject::Task(task)) => {
+                self.running.remove(&effect.id);
+                return self.task_taken(effect, task).await;
+            }
+            (Kind::WorkerStop, Subject::Task(_)) => {
+                self.running.remove(&effect.id);
+                return self.stopping(effect).await;
+            }
             _ => handout(self.id, &self.state, &self.shared.drivers, effect),
         };
         let Some(handout) = handed else {
             self.running.remove(&effect.id);
-            self.record_done(effect, None).await?;
+            self.record_done(effect, &[]).await?;
             return Ok(());
         };
-        if let Handout::Fact(command) = handout {
+        if let Handout::Facts(commands) = handout {
             self.running.remove(&effect.id);
-            return self.record_done(effect, Some(command)).await;
+            return self.record_done(effect, &commands).await;
         }
         let at = now();
         let counted = self
@@ -626,7 +754,7 @@ impl Actor {
             Handout::Interrupt(interrupt) => self.runner.interrupt(interrupt),
             Handout::Settle(turn) => self.settle(effect, turn),
             Handout::Remember(job) => self.remember(effect, job),
-            Handout::Fact(_) => {}
+            Handout::Facts(_) => {}
         }
         Ok(())
     }
@@ -637,18 +765,109 @@ impl Actor {
         let (Ok(_), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
             return Ok(None);
         };
-        let Some(bot) = thread.role().bot() else {
+        let Some(bot) = thread.role().standing_bot() else {
             return Ok(None);
         };
         let name = self.bot_stream(bot).await?.bot().map(|b| b.name().clone());
         Ok(name.and_then(|name| bots::remember_job(thread, turn, name)))
     }
 
-    /// The command that creates this thread as the standing thread of
-    /// `bot`, or `None` when the bot's stream no longer says it is.
-    async fn opening(&self, bot: BotId) -> Result<Option<EngineCommand>, Fatal> {
+    /// The commands that create this thread as the bot's stream says it is
+    /// made, or `None` when the bot's stream no longer says it exists.
+    async fn opening(&self, bot: BotId) -> Result<Option<Vec<EngineCommand>>, Fatal> {
         let state = self.bot_stream(bot).await?;
         Ok(bots::creation(&state, self.id))
+    }
+
+    /// The command that puts a task in this thread's inbox, or `None` when
+    /// the task was taken, ended, or belongs to another thread's inbox.
+    async fn queueing(&self, task: TaskId) -> Result<Option<EngineCommand>, Fatal> {
+        let Some(bot) = self.role().standing_bot() else {
+            return Ok(None);
+        };
+        let state = self.bot_stream(bot).await?;
+        let Some(bot) = state.bot() else {
+            return Ok(None);
+        };
+        let ours = bot.standing().is_some_and(|s| s.thread == self.id);
+        Ok(bot
+            .task(task)
+            .filter(|t| ours && t.phase() == TaskPhase::Queued)
+            .map(|t| EngineCommand::QueueInbox {
+                item: InboxId::from_uuid(task.as_uuid()),
+                source: InboxSource::Task { task },
+                text: bots::task_text(t),
+            }))
+    }
+
+    /// The command that tells this thread what a worker's turn came to, or
+    /// `None` when its task is no longer open: nobody is waiting for it.
+    async fn resulting(
+        &self,
+        effect: Effect,
+        worker: ThreadId,
+        turn: TurnId,
+    ) -> Result<Option<EngineCommand>, Fatal> {
+        let Some(bot) = self.role().bot() else {
+            return Ok(None);
+        };
+        let stream: ThreadStream = self
+            .shared
+            .store
+            .run(move |s| s.read(|r| r.load(worker)))
+            .await
+            .map_err(|_| Fatal::Storage)?
+            .map_err(|e| {
+                tracing::warn!(thread = %self.id, error = %e, "could not read a worker's stream");
+                Fatal::Storage
+            })?;
+        let Some(found) = stream.thread() else {
+            return Ok(None);
+        };
+        let Some(task) = found.role().task() else {
+            return Ok(None);
+        };
+        let state = self.bot_stream(bot).await?;
+        let open = state
+            .bot()
+            .and_then(|b| b.task(task))
+            .is_some_and(|t| t.phase().is_open());
+        Ok(open.then(|| EngineCommand::QueueInbox {
+            item: InboxId::from_uuid(effect.id.as_uuid()),
+            source: InboxSource::WorkerResult {
+                task,
+                thread: worker,
+            },
+            text: bots::result_text(found, turn),
+        }))
+    }
+
+    /// Records, on the bot's stream, that this thread took the task up. The
+    /// effect's own command id is the bot's command, so the record and the
+    /// end of the effect are one commit.
+    async fn task_taken(&self, effect: Effect, task: TaskId) -> Result<(), Fatal> {
+        let Some(bot) = self.role().standing_bot() else {
+            return Ok(());
+        };
+        let outcome = stream::dispatch::<BotStream>(&self.shared, bot, effect.id, move |s| {
+            let events = s.decide(&BotEngineCommand::StartTask { task })?;
+            let owed = effects::bot_owed(s, &events);
+            Ok((events, owed))
+        })
+        .await;
+        match outcome {
+            Ok(_) => Ok(()),
+            Err(EngineError::Unavailable) => Err(Fatal::Storage),
+            Err(error) => Err(Fatal::Refused(error.to_string())),
+        }
+    }
+
+    /// Ends the thread's work for a task that ended: cancels the turns
+    /// queued and interrupts the one in flight.
+    async fn stopping(&mut self, effect: Effect) -> Result<(), Fatal> {
+        self.commit(Id::Effect(effect.id), |s| Ok(work_stopped(s)))
+            .await?;
+        Ok(())
     }
 
     async fn bot_stream(&self, bot: BotId) -> Result<BotStream, Fatal> {
@@ -719,16 +938,16 @@ impl Actor {
         Some(self.turn_ended(turn, reason))
     }
 
+    /// Records the facts that carry an effect out, as one batch under the
+    /// effect's own id, which ends it. No facts ends an effect that is no
+    /// longer needed.
     async fn record_done(
         &mut self,
         effect: Effect,
-        command: Option<EngineCommand>,
+        commands: &[EngineCommand],
     ) -> Result<(), Fatal> {
-        self.commit(Id::Effect(effect.id), |s| match &command {
-            Some(command) => s.decide_engine(command),
-            None => Ok(vec![]),
-        })
-        .await?;
+        self.commit(Id::Effect(effect.id), |s| decide_all(s, commands))
+            .await?;
         Ok(())
     }
 
@@ -810,8 +1029,8 @@ enum Handout {
     Settle(TurnId),
     /// By a memory call on a task of its own.
     Remember(RememberJob),
-    /// By recording a fact on the thread's own stream, at once.
-    Fact(EngineCommand),
+    /// By recording facts on the thread's own stream, at once, as one batch.
+    Facts(Vec<EngineCommand>),
 }
 
 /// What carrying out `effect` takes, from the thread's state. `None` when
@@ -879,10 +1098,37 @@ fn handout(
             .filter(|t| t.phase() == TurnPhase::Finishing)
             .map(|_| Handout::Settle(turn)),
         (Kind::ArchiveStanding, Subject::Bot(_)) => {
-            Some(Handout::Fact(EngineCommand::ArchiveReplaced))
+            Some(Handout::Facts(vec![EngineCommand::ArchiveReplaced]))
         }
         _ => None,
     }
+}
+
+/// The events that end a thread's work: each queued turn cancelled and the
+/// turn in flight interrupted.
+fn work_stopped(state: &ThreadStream) -> Vec<botd_domain::ThreadEvent> {
+    let Some(thread) = state.thread() else {
+        return Vec::new();
+    };
+    let mut scratch = state.clone();
+    let mut events = Vec::new();
+    let queued = thread
+        .turns()
+        .iter()
+        .filter(|t| t.phase() == TurnPhase::Queued)
+        .map(botd_domain::Turn::id);
+    let in_flight = thread.in_flight_turn().map(botd_domain::Turn::id);
+    let commands = queued
+        .map(|turn| ThreadCommand::CancelQueuedTurn { turn })
+        .chain(in_flight.map(|turn| ThreadCommand::Interrupt { turn }));
+    for command in commands {
+        for event in scratch.decide(&command).unwrap_or_default() {
+            if scratch.apply(&event, now()).is_ok() {
+                events.push(event);
+            }
+        }
+    }
+    events
 }
 
 /// Refuses a client command that the provider instance it needs does not
