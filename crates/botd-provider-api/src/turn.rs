@@ -295,7 +295,10 @@ impl TurnCtx {
                 next = stream.next() => next,
             };
             match next {
-                None => break,
+                None => {
+                    self.deltas(acc.end(), text_item, thinking_item).await;
+                    break;
+                }
                 Some(Err(e)) => {
                     return Err(Stop::Failed(format!(
                         "the connection to the model broke: {}",
@@ -303,30 +306,40 @@ impl TurnCtx {
                     )));
                 }
                 Some(Ok(bytes)) => {
-                    for piece in acc.feed(&bytes) {
-                        match piece {
-                            Piece::Text(t) => {
-                                self.delta(text_item, DeltaChannel::AssistantText, t).await;
-                            }
-                            Piece::Reasoning(t) => {
-                                self.delta(thinking_item, DeltaChannel::Reasoning, t).await;
-                            }
-                        }
-                    }
+                    self.deltas(acc.feed(&bytes), text_item, thinking_item)
+                        .await;
                 }
             }
         }
-        let done = acc.is_done();
+        let complete = acc.is_complete();
         let reply = acc.finish();
         if let Some(error) = &reply.error {
             return Err(Stop::Failed(format!("the model's API reported: {error}")));
         }
-        if !done && reply.text.is_empty() && reply.tool_calls.is_empty() {
+        if !complete {
+            // Taking a cut stream as the whole answer would run half a
+            // tool call, or end the turn on half a sentence.
             return Err(Stop::Failed(
-                "the server closed the stream without an answer".to_owned(),
+                "the server closed the stream before the model finished its answer".to_owned(),
             ));
         }
         Ok(reply)
+    }
+
+    async fn deltas(
+        &self,
+        pieces: Vec<Piece>,
+        text_item: botd_provider::domain::ItemId,
+        thinking_item: botd_provider::domain::ItemId,
+    ) {
+        for piece in pieces {
+            match piece {
+                Piece::Text(t) => self.delta(text_item, DeltaChannel::AssistantText, t).await,
+                Piece::Reasoning(t) => {
+                    self.delta(thinking_item, DeltaChannel::Reasoning, t).await;
+                }
+            }
+        }
     }
 
     /// Sends the request, repeating it a couple of times when the server is

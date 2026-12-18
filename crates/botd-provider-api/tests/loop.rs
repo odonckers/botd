@@ -1520,3 +1520,40 @@ async fn a_resumed_id_that_is_a_path_is_a_broken_thread_and_reads_nothing() {
         "not a conversation\n"
     );
 }
+
+#[tokio::test]
+async fn a_stream_cut_before_its_end_fails_the_turn_and_runs_no_half_call() {
+    let cut = Reply::Sse(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call00001\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"touch ran\\\"}\"}}]}}]}\n\n".to_owned(),
+    );
+    let fake = Fake::start(scripted(vec![cut])).await;
+    let rig = rig(&fake);
+    let mut session = rig.open().await;
+    let mode = PermissionMode::FullAccess;
+    ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "go").await;
+    let events = until_end(&mut session.events).await;
+    assert!(
+        matches!(outcome(&events), TurnOutcome::Failed { .. }),
+        "{events:#?}"
+    );
+    assert!(!rig.cwd.join("ran").exists());
+}
+
+#[tokio::test]
+async fn a_last_event_with_no_blank_line_after_it_still_counts() {
+    let body = format!(
+        "data: {}\n\ndata: {}",
+        json!({"choices": [{"index": 0, "delta": {"content": "all of it"}}]}),
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+    );
+    let fake = Fake::start(scripted(vec![Reply::Sse(body)])).await;
+    let rig = rig(&fake);
+    let mut session = rig.open().await;
+    let mode = PermissionMode::FullAccess;
+    ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "go").await;
+    let events = until_end(&mut session.events).await;
+    assert_eq!(outcome(&events), TurnOutcome::Completed, "{events:#?}");
+    assert_eq!(replies(&events), ["all of it"]);
+}

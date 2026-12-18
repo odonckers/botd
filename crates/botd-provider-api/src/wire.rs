@@ -104,6 +104,8 @@ pub struct Reply {
 
 #[derive(Default)]
 struct PartialCall {
+    /// The `index` the server numbered the call with, when it did.
+    wire: Option<u64>,
     id: String,
     name: String,
     arguments: String,
@@ -115,8 +117,10 @@ pub struct Accumulator {
     buffer: Vec<u8>,
     data: Vec<String>,
     reply: Reply,
-    calls: Vec<(u64, PartialCall)>,
+    calls: Vec<PartialCall>,
     done: bool,
+    /// A choice carried a `finish_reason`: the model ended its reply.
+    finished: bool,
 }
 
 impl Accumulator {
@@ -138,6 +142,22 @@ impl Accumulator {
                 self.data
                     .push(rest.strip_prefix(' ').unwrap_or(rest).to_owned());
             }
+        }
+        pieces
+    }
+
+    /// The stream has ended: whatever is left unterminated is a last event
+    /// too, as a server that never sends the closing blank line leaves it.
+    pub fn end(&mut self) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        if !self.buffer.is_empty() {
+            self.buffer.push(b'\n');
+            pieces = self.feed(&[]);
+        }
+        let event = self.data.join("\n");
+        self.data.clear();
+        if !event.is_empty() {
+            self.event(&event, &mut pieces);
         }
         pieces
     }
@@ -165,6 +185,9 @@ impl Accumulator {
         let Some(choice) = chunk.get("choices").and_then(|c| c.get(0)) else {
             return;
         };
+        if choice.get("finish_reason").is_some_and(|r| !r.is_null()) {
+            self.finished = true;
+        }
         let delta = choice.get("delta").unwrap_or(&Value::Null);
         let text = text_of(delta.get("content"));
         if !text.is_empty() {
@@ -187,14 +210,8 @@ impl Accumulator {
             .into_iter()
             .flatten()
         {
-            let index = call.get("index").and_then(Value::as_u64).unwrap_or(0);
-            let at = if let Some(at) = self.calls.iter().position(|(i, _)| *i == index) {
-                at
-            } else {
-                self.calls.push((index, PartialCall::default()));
-                self.calls.len() - 1
-            };
-            let partial = &mut self.calls[at].1;
+            let at = self.call_at(call);
+            let partial = &mut self.calls[at];
             if let Some(id) = call.get("id").and_then(Value::as_str)
                 && !id.is_empty()
             {
@@ -212,15 +229,38 @@ impl Accumulator {
         }
     }
 
+    /// Which call a tool-call delta belongs to. A new `id` starts a new call
+    /// even when the server numbers it like the one before, or does not
+    /// number it, as servers that send parallel calls do.
+    fn call_at(&mut self, delta: &Value) -> usize {
+        let wire = delta.get("index").and_then(Value::as_u64);
+        let id = delta
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty());
+        let found = match (wire, id) {
+            (Some(w), id) => self.calls.iter().rposition(|c| {
+                c.wire == Some(w) && id.is_none_or(|id| c.id.is_empty() || c.id == id)
+            }),
+            (None, Some(id)) => self.calls.iter().rposition(|c| c.id == id),
+            (None, None) => self.calls.len().checked_sub(1),
+        };
+        found.unwrap_or_else(|| {
+            self.calls.push(PartialCall {
+                wire,
+                ..PartialCall::default()
+            });
+            self.calls.len() - 1
+        })
+    }
+
     /// The reply, once the stream has ended. A call the server left no id
     /// on gets one, nine letters and digits, which Mistral's API also takes.
     pub fn finish(mut self) -> Reply {
-        let mut calls = std::mem::take(&mut self.calls);
-        calls.sort_by_key(|(i, _)| *i);
-        self.reply.tool_calls = calls
+        self.reply.tool_calls = std::mem::take(&mut self.calls)
             .into_iter()
-            .filter(|(_, c)| !c.name.is_empty())
-            .map(|(_, c)| ToolCall {
+            .filter(|c| !c.name.is_empty())
+            .map(|c| ToolCall {
                 id: if c.id.is_empty() {
                     fresh_call_id()
                 } else {
@@ -237,9 +277,11 @@ impl Accumulator {
         self.reply
     }
 
-    /// Whether the server sent its end marker.
-    pub fn is_done(&self) -> bool {
-        self.done
+    /// Whether the reply ended as the server meant it to: it sent its end
+    /// marker, or a choice said why it finished. A stream cut off before
+    /// either is not a complete reply.
+    pub fn is_complete(&self) -> bool {
+        self.done || self.finished
     }
 }
 
@@ -307,7 +349,17 @@ mod tests {
         for c in chunks {
             pieces.extend(acc.feed(c.as_bytes()));
         }
+        pieces.extend(acc.end());
         (pieces, acc.finish())
+    }
+
+    fn complete(chunks: &[&str]) -> bool {
+        let mut acc = Accumulator::default();
+        for c in chunks {
+            acc.feed(c.as_bytes());
+        }
+        acc.end();
+        acc.is_complete()
     }
 
     #[test]
@@ -362,6 +414,51 @@ mod tests {
     fn a_streamed_error_is_kept() {
         let (_, reply) = run(&["data: {\"error\":{\"message\":\"overloaded\"}}\n\n"]);
         assert_eq!(reply.error.as_deref(), Some("overloaded"));
+    }
+
+    #[test]
+    fn a_last_event_with_no_blank_line_after_it_is_read_at_the_end_of_the_stream() {
+        let (pieces, reply) = run(&[
+            "data: {\"choices\":[{\"delta\":{\"content\":\"one\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\" two\"},\"finish_reason\":\"stop\"}]}",
+        ]);
+        assert_eq!(reply.text, "one two");
+        assert_eq!(pieces.len(), 2);
+    }
+
+    #[test]
+    fn a_stream_is_complete_only_with_its_end_marker_or_a_finish_reason() {
+        let text = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n";
+        assert!(!complete(&[text]));
+        assert!(complete(&[text, "data: [DONE]\n\n"]));
+        assert!(complete(&[
+            text,
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+        ]));
+        // A final marker with no blank line is still the marker.
+        assert!(complete(&[text, "data: [DONE]"]));
+    }
+
+    #[test]
+    fn parallel_calls_without_an_index_are_told_apart_by_their_id() {
+        let (_, reply) = run(&[
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"aaaaaaaaa\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"a\\\"}\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"bbbbbbbbb\",\"function\":{\"name\":\"ls\",\"arguments\":\"{}\"}}]}}]}\n\n",
+        ]);
+        assert_eq!(reply.tool_calls.len(), 2);
+        assert_eq!(reply.tool_calls[0].name, "read");
+        assert_eq!(reply.tool_calls[0].arguments, "{\"path\":\"a\"}");
+        assert_eq!(reply.tool_calls[1].name, "ls");
+    }
+
+    #[test]
+    fn calls_that_reuse_one_index_with_different_ids_stay_apart() {
+        let (_, reply) = run(&[
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"aaaaaaaaa\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"bbbbbbbbb\",\"function\":{\"name\":\"ls\",\"arguments\":\"{}\"}}]}}]}\n\n",
+        ]);
+        assert_eq!(reply.tool_calls.len(), 2);
+        assert_eq!(reply.tool_calls[1].id, "bbbbbbbbb");
     }
 
     #[test]
