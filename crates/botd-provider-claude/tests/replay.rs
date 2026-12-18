@@ -181,6 +181,7 @@ impl Rig {
         self.driver
             .open_session(OpenSession {
                 cwd: self.dir.path().to_owned(),
+                thread: THREAD,
                 trusted: false,
             })
             .await
@@ -613,6 +614,7 @@ async fn the_real_cli_reports_it_is_signed_out() {
     let session = driver
         .open_session(OpenSession {
             cwd: dir.path().to_owned(),
+            thread: THREAD,
             trusted: false,
         })
         .await

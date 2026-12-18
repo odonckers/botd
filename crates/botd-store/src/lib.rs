@@ -12,9 +12,16 @@
 //! domain reducers' state, so [`Store::rebuild`] reproduces them exactly by
 //! replaying the log.
 //!
+//! The activity log lives in the same database. A step that is not a domain
+//! event, such as a tool call or a wait for the model, is described with
+//! [`NewStep`] and handed to a [`Recorder`], which returns at once and writes
+//! it a moment later; a step that belongs to a command rides in
+//! [`Batch::steps`] and commits with it.
+//!
 //! The API is synchronous. The client blocks, and the engine owns the store on
 //! one thread.
 
+mod activity;
 mod attachments;
 mod batch;
 mod cluster;
@@ -22,8 +29,11 @@ mod codec;
 mod connection;
 mod error;
 mod import;
+mod log;
 mod meta;
 mod read;
+mod record;
+mod redact;
 mod schema;
 mod store;
 mod stream;
@@ -32,6 +42,7 @@ mod target;
 pub mod testing;
 mod url;
 
+pub use activity::{DEFAULT_INLINE_LIMIT, NewStep, Phase, PreparedStep, SpanId, StepSink, Via};
 pub use attachments::Attachments;
 pub use batch::{
     Batch, Committed, Decision, EffectKind, EffectPosition, NewEffect, Outcome, PendingEffect,
@@ -41,10 +52,13 @@ pub use cluster::{Cluster, ClusterError, ClusterSpec};
 pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;
+pub use log::{LogError, LogReader, MAX_ANSWER_BYTES, Pruned, STATEMENT_TIMEOUT_MS, Viewer};
 pub use read::{
     ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView, TurnView,
 };
-pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK};
+pub use record::{Recorder, RecorderSettings, RecorderStats};
+pub use redact::{MIN_SECRET_LEN, REDACTED, Redactor};
+pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK_TABLE};
 pub use store::{ReadHandle, RebuildReport, Store, StoreSettings};
 pub use stream::Stream;
 pub use target::{Target, TargetError};

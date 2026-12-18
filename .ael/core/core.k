@@ -647,6 +647,28 @@ ael.Operation(ref.component("store"), "query_activity") {
     satisfies = [ref.requirement("everything_is_on_the_record")]
 }
 
+ael.Operation(ref.component("engine"), "read_activity") {
+    title = "Read the activity log for a caller"
+    statement = "Passes a `query_activity` request to the store as the role of the caller the server names: the admin role for an operator, the role of the session or bot an agent runs in. The server never reads the store itself."
+    interface = ref.interface("wire_protocol")
+    effects = ["io", "blocking"]
+    errors = {
+        NotReadOnly = "The SQL tried to write or to change its role. Nothing ran."
+        TimedOut = "The query ran past its statement timeout and was cancelled."
+    }
+    preserves = [ref.invariant("activity_reads_are_scoped")]
+    satisfies = [ref.requirement("everything_is_on_the_record")]
+}
+
+ael.Operation(ref.component("engine"), "prune_activity") {
+    title = "Prune old steps"
+    statement = "Deletes the steps recorded before an instant, through the store's prune function, which is the only way a step is deleted. Domain events are never deleted. Only an operator may ask."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = ["No domain event is deleted."]
+    satisfies = [ref.requirement("everything_is_on_the_record")]
+}
+
 ael.Config(ref.component("store"), "database") {
     title = "store.database"
     statement = "`managed`, where botd runs its own PostgreSQL cluster in `$XDG_DATA_HOME/botd/postgres/` on a Unix socket only (on Windows, a loopback TCP port with password login), or a `postgres://` URL of the user's own server, whose password comes from a file or an environment variable, never from the config. With a URL, botd needs a role that can create roles, or the user runs the SQL `botd store setup --print` writes."

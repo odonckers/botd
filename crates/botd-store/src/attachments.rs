@@ -87,6 +87,17 @@ impl Attachments {
         Ok(file)
     }
 
+    /// Removes the file, and says whether there was one. The caller makes
+    /// sure nothing refers to it: a file is shared by every body and every
+    /// attachment whose bytes are the same.
+    pub fn remove(&self, hash: &ContentHash) -> io::Result<bool> {
+        match fs::remove_file(self.path(hash)) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     fn path(&self, hash: &ContentHash) -> PathBuf {
         self.dir.join(hash.hex())
     }

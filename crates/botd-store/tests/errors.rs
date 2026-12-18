@@ -10,7 +10,7 @@ use botd_domain::{
 };
 use botd_store::{
     Batch, CommitError, Decision, Durability, EffectKind, ErrorKind, OpenError, Store, Target,
-    WRITE_LOCK,
+    WRITE_LOCK_TABLE,
 };
 use support::{
     TestDatabase, assert_log_intact, batch, commit, count, create_thread, effect, high_water,
@@ -31,7 +31,7 @@ fn a_commit_that_waits_out_the_lock_timeout_is_busy() {
     let mut store = open(&db);
     let holder = db.session();
     holder.execute(&format!(
-        "BEGIN; SELECT pg_advisory_xact_lock({WRITE_LOCK})"
+        "BEGIN; LOCK TABLE {WRITE_LOCK_TABLE} IN EXCLUSIVE MODE"
     ));
 
     let t = thread_id(1);
@@ -107,6 +107,7 @@ fn create_then_rename(title: &str) -> Batch<ProjectEvent> {
     Batch {
         command: CommandId::from_u128(1),
         recorded_at: Timestamp(1),
+        steps: vec![],
         decision: Decision::Accept {
             events: vec![
                 ProjectEvent::ProjectCreated {

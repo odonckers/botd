@@ -62,7 +62,7 @@ Each process reads these layers in order. A later layer overrides an earlier one
 
 **Unknown keys are errors.** A key the schema does not define, or a value of the wrong type, is reported with its file, line and the nearest valid key. A server does not start with an invalid file. A running server that sees an invalid edit keeps its last valid configuration and shows the error in connected clients. A project file that sets a key that is not project-scoped, or whose overrides break a rule between keys, is ignored as a whole, and the client shows why. So is a project file that is a symbolic link, is not a regular file, is larger than 1 MiB or is not UTF-8. botd reads no configuration file larger than 1 MiB, and `config.toml` must also be a regular file or a link to one.
 
-**Reload.** The server and the TUI watch their files. A key marked **live** applies at once. A key marked **boot** applies at the next start. **Not yet available:** `bot config get` shows a changed boot key as pending until the restart. Provider keys that are live apply to the next session that starts. Sessions already running keep the old value. **Not yet available:** the server does not watch `config.toml` yet, so a change to a server key, a provider key included, applies at the next start.
+**Reload.** The server and the TUI watch their files. A key marked **live** applies at once. A key marked **boot** applies at the next start. **Not yet available:** `bot config get` shows a changed boot key as pending until the restart. Provider keys that are live apply to the next session that starts. Sessions already running keep the old value. **Not yet available:** the server looks at `config.toml` every two seconds, but so far applies only `store.inline_limit` from it. A change to any other server key, a provider key included, applies at the next start.
 
 ### The `bot config` command
 
@@ -121,6 +121,7 @@ Read by the server.
 | `database`     | string | `"managed"` | boot    | no             | `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only, or on Windows on a loopback port. A `postgres://user@host/database` URL uses your own server instead. It names the user, and holds no password: that comes from the `PGPASSWORD` environment variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset, `%APPDATA%\postgresql\pgpass.conf` on Windows). Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`. |
 | `postgres_bin` | string | `""`        | boot    | no             | The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`, and uses the first that has all three, the newest version first.                                                                                                                                                                         |
 | `durability`   | string | `"full"`    | boot    | no             | `full` flushes each commit to disk before it is acknowledged, so an accepted task survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit = off`, which is faster and can lose the last moments of work on a power cut.                                                                                                                                                                                                                                                        |
+| `inline_limit` | size   | `"64KiB"`   | live    | no             | The largest step body the activity log keeps in its row. A larger body, such as a long tool output, is stored as an attachment file by content hash and the row links it. Bodies are redacted before this applies, so a secret is in neither place. From `0B` to `1GiB`.                                                                                                                                                                                                                                |
 
 <!-- end of generated table -->
 
@@ -139,15 +140,19 @@ botd does not run as root, because `initdb` refuses to. Start it as a user, or s
 
 If `$XDG_DATA_HOME/botd/botd.db` is there, botd imported its log into an empty database once, with every event, receipt and pending effect and the numbers they had, and rebuilt the read models from it. It does that only while the database holds no log. The file is opened to read and is never changed, and stays where it is.
 
-With a URL, botd connects to your server and starts nothing. It creates its tables in the `public` schema of the database the URL names, so create that database first. The URL has the form `postgres://user@host[:port]/database`, with the user always named, and botd refuses one that holds a password anywhere, whatever its shape. Write a `:`, `/`, `?`, `@` or `#` in the user name as `%3A`, `%2F`, `%3F`, `%40` or `%23`. Connections are not encrypted yet, so use a socket (`postgres://you@%2Fvar%2Frun%2Fpostgresql/botd`) or a network you trust.
+With a URL, botd connects to your server and starts nothing. It creates its tables in the `public` schema of the database the URL names, so create that database first. It also creates the roles that limit what an agent reads from the [activity log](./log.md#what-an-agent-can-read), which belong to the whole server and carry the log's id in their names, so the user needs `CREATEROLE`. The URL has the form `postgres://user@host[:port]/database`, with the user always named, and botd refuses one that holds a password anywhere, whatever its shape. Write a `:`, `/`, `?`, `@` or `#` in the user name as `%3A`, `%2F`, `%3F`, `%40` or `%23`. Connections are not encrypted yet, so use a socket (`postgres://you@%2Fvar%2Frun%2Fpostgresql/botd`) or a network you trust.
+
+The activity log's migration also takes away from `PUBLIC`, in the database the URL names and in no other, the right to call the functions that take an advisory lock: `pg_advisory_lock`, `pg_advisory_xact_lock`, their `_shared` forms and their `pg_try_` forms. The right is kept by a superuser and by the functions' owner, so botd and your own tools that run as one are not affected. An agent's question runs as a role of its own, and any role may take any advisory lock by default, so without this an agent could hold a lock for as long as its statement runs. botd's writers take none and are not held up by one: they lock a table no agent can lock. The revoke only closes a door botd does not use. If the user in the URL may not revoke (it is neither a superuser nor the owner of the functions), PostgreSQL refuses, botd skips it and goes on, and nothing else changes. If another program in that database needs advisory locks as an ordinary role, give the right back with `GRANT EXECUTE ON FUNCTION pg_advisory_lock(bigint) TO PUBLIC`, and the same for each of the others.
 
 `durability = "full"` is `synchronous_commit = on` and `"normal"` is `synchronous_commit = off`.
 
-> **Not yet available.** The activity log and `bot backup` come later in milestone 3. Until then the server rejects `store.inline_limit` as unknown.
+The same database holds the activity log. botd records each prompt it sends, reply it receives, tool call, wait for the model, decision, memory call and refused command as a row of the `steps` table, with the time it happened, and joins them with the domain events in the `activity` view. A step that takes time has a `start` row and an `end` row, which the `spans` view pairs. Recording never makes a turn wait: steps go to a queue that one writer empties in batches, and when the database stays away so long that the queue fills (4096 steps or 64 MiB), the oldest queued steps are dropped and a `log.dropped` step says how many. A step is redacted before it is queued: the database password, the values of config keys marked secret, the values the credential keys lead to (the variables `inherit_env` passes through and what each file in `env_files` holds), and the same values in what a provider prints or a tool reads, never reach the log. Events are redacted too, before they are written.
 
-| Key            | Type | Default   | Meaning                                                                                                        |
-| -------------- | ---- | --------- | -------------------------------------------------------------------------------------------------------------- |
-| `inline_limit` | size | `"64KiB"` | The largest step body kept in the activity log's row. Larger bodies are stored as attachment files and linked. |
+A step body larger than `inline_limit` is stored as a file in `$XDG_DATA_HOME/botd/attachments/`, named by its content hash, and the row links it. The limit applies to bodies written after it changes. A body whose file cannot be written is lost: its row keeps the summary and a body that says so, and the command it belongs to is not failed.
+
+Read the log with `bot log`, described in the [activity log](./log.md).
+
+> **Not yet available.** `bot backup` comes later in milestone 3.
 
 ### `[threads]`
 
@@ -534,6 +539,8 @@ recent_window = "30d"
 
 A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Souls](./souls.md).
 
+A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](./skills.md) and [Marketplace](./marketplace.md). Neither is built yet.
+
 <!-- generated from the schema: bot -->
 
 | Key               | Type   | Default                         | Meaning                                                                                                |
@@ -593,6 +600,7 @@ The `[access]` table says what a bot may do beyond its own tasks. With no table,
 | `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker. |
 | `configure`   | array of strings | `[]`          | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
 | `soul`        | string           | `"ask"`       | What happens when the bot changes its own [soul](./souls.md): `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it). |
+| `skills`      | string           | `"ask"`       | What happens when the bot writes or changes a [skill](./skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
 | `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                           |
 
 `talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager`, `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager) and `all`.

@@ -1,6 +1,7 @@
 //! The client against the fake memory server on a temporary socket.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
@@ -9,7 +10,9 @@ use botd_domain::{
 };
 
 use crate::fake::{ALL_CALLS, FakeMemoryServer};
-use crate::{Client, Deadlines, Error, PrimeEvent, PrimeRequest, Remember, Target};
+use crate::{
+    Client, Deadlines, Error, Observation, Observer, PrimeEvent, PrimeRequest, Remember, Target,
+};
 
 const DEADLINE: Deadlines = Deadlines {
     call: Duration::from_secs(5),
@@ -532,4 +535,153 @@ fn chmod(path: &Path, mode: u32) {
     }
     #[cfg(not(unix))]
     let _ = (path, mode);
+}
+
+#[derive(Debug, Default)]
+struct Collected(std::sync::Mutex<Vec<Observation>>);
+
+impl Observer for Collected {
+    fn observe(&self, report: Observation) {
+        self.0.lock().unwrap().push(report);
+    }
+}
+
+impl Collected {
+    fn take(&self) -> Vec<Observation> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+fn prime_request(text: &str) -> PrimeRequest {
+    PrimeRequest {
+        channel_id: None,
+        event: PrimeEvent {
+            text: text.to_owned(),
+            kind: crate::EventKind::Message,
+            subject_ids: Vec::new(),
+        },
+        budget: crate::Budget::default(),
+        standing_hash: None,
+    }
+}
+
+#[tokio::test]
+async fn an_observer_sees_each_call_start_and_finish_with_one_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("memory.sock");
+    let fake = FakeMemoryServer::start(&socket, ALL_CALLS);
+    fake.insert("scout", "fact", "Always cite the source.");
+    let seen = Arc::new(Collected::default());
+    let client = client(&socket).observed(seen.clone());
+
+    client
+        .prime(&scout(), &prime_request("Send Alice the list"))
+        .await
+        .unwrap();
+    client
+        .remember(
+            &scout(),
+            &Remember {
+                content: "Sent the list.".to_owned(),
+                kind: "episode".to_owned(),
+                channel_id: None,
+                subject_ids: Vec::new(),
+                valid_to: None,
+                source_type: None,
+                payload: None,
+            },
+        )
+        .await
+        .unwrap();
+    curate(&client, Mind::Bot, MemoryCall::Export).await;
+
+    let reports = seen.take();
+    let kinds: Vec<(&str, bool)> = reports
+        .iter()
+        .map(|r| match r {
+            Observation::Started { kind, .. } => (kind.as_str(), true),
+            Observation::Finished { kind, .. } => (kind.as_str(), false),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("prime", true),
+            ("prime", false),
+            ("remember", true),
+            ("remember", false),
+            ("curate", true),
+            ("curate", false),
+        ]
+    );
+    let ids: Vec<_> = reports
+        .iter()
+        .map(|r| match r {
+            Observation::Started { call, .. } | Observation::Finished { call, .. } => *call,
+        })
+        .collect();
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(ids[2], ids[3]);
+    assert_eq!(ids[4], ids[5]);
+    assert_ne!(ids[0], ids[2]);
+
+    let Observation::Started { input, bot, .. } = &reports[0] else {
+        panic!()
+    };
+    assert_eq!(bot, &scout());
+    assert_eq!(input["event"]["text"], "Send Alice the list");
+    // An export is reported as how many files it holds, not as the mind.
+    let Observation::Finished { outcome, .. } = &reports[5] else {
+        panic!()
+    };
+    assert_eq!(outcome.as_ref().unwrap()["answer"], "exported");
+}
+
+#[tokio::test]
+async fn an_observer_sees_a_call_that_fails_and_a_call_that_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = Arc::new(Collected::default());
+    let nobody = client(&dir.path().join("nobody.sock")).observed(seen.clone());
+    nobody
+        .prime(&scout(), &prime_request("hello"))
+        .await
+        .unwrap_err();
+    let reports = seen.take();
+    assert_eq!(reports.len(), 2);
+    let Observation::Finished { outcome, .. } = &reports[1] else {
+        panic!("{reports:?}")
+    };
+    let why = outcome.as_ref().unwrap_err();
+    assert!(!why.is_empty() && !why.contains("cancelled"), "{why}");
+
+    // A server that never answers, and a caller that gives up first.
+    let silent = dir.path().join("silent.sock");
+    let _listener = botd_os::endpoint::Listener::bind(&silent).unwrap();
+    let patient = Client::new(Target::Socket(silent), DEADLINE)
+        .unwrap()
+        .observed(seen.clone());
+    let abandoned = tokio::time::timeout(
+        Duration::from_millis(100),
+        patient.prime(&scout(), &prime_request("hello")),
+    )
+    .await;
+    assert!(abandoned.is_err());
+    let reports = seen.take();
+    assert_eq!(reports.len(), 2);
+    let Observation::Finished { outcome, .. } = &reports[1] else {
+        panic!("{reports:?}")
+    };
+    assert!(outcome.as_ref().unwrap_err().contains("cancelled"));
+}
+
+#[tokio::test]
+async fn a_client_with_no_observer_reports_nothing_and_still_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("memory.sock");
+    let _fake = FakeMemoryServer::start(&socket, ALL_CALLS);
+    let client = client(&socket);
+    client
+        .prime(&scout(), &prime_request("hello"))
+        .await
+        .unwrap();
 }

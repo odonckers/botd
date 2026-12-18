@@ -70,8 +70,8 @@ pub(super) fn launch(
     // `postgres` with inherits its handles and keeps a pipe open for as long
     // as the server runs, so reading one to its end would never return.
     let said = spec.log.with_extension("pg_ctl.txt");
-    let said_file = std::fs::File::create(&said)
-        .map_err(io_error(format!("creating {}", said.display())))?;
+    let said_file =
+        std::fs::File::create(&said).map_err(io_error(format!("creating {}", said.display())))?;
     let mut pg_ctl = Command::new(&bins.pg_ctl)
         .arg("start")
         .arg("-D")

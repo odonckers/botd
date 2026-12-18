@@ -11,6 +11,7 @@
 
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+mod observe;
 mod priming;
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,7 @@ mod tokens;
 mod transport;
 
 use std::fmt;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,12 +33,14 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::OnceCell;
 
+pub use observe::{CallKind, Observation, Observer};
 pub use priming::{
     Budget, EventKind, Item, Layer, LeftOut, PrimeAnswer, PrimeEvent, PrimeRequest, Remember,
     Source, SourceMind, Standing,
 };
 pub use tokens::Tokens;
 
+use crate::observe::{Watch, answer_value, call_value, value};
 use crate::transport::{Call, Route};
 
 /// Where the memory server is.
@@ -94,6 +98,7 @@ pub struct Client {
     route: Route,
     deadlines: Deadlines,
     capabilities: Arc<OnceCell<MemoryServerInfo>>,
+    observer: Option<Arc<dyn Observer>>,
 }
 
 impl Client {
@@ -109,7 +114,16 @@ impl Client {
             route,
             deadlines,
             capabilities: Arc::default(),
+            observer: None,
         })
+    }
+
+    /// The same client reporting every prime, remember and curation call to
+    /// `observer`, in place of any observer it had.
+    #[must_use]
+    pub fn observed(mut self, observer: Arc<dyn Observer>) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     /// What the server offers, asked of it the first time and kept. A
@@ -126,7 +140,9 @@ impl Client {
     /// The bot's priming for one turn.
     pub async fn prime(&self, bot: &BotName, request: &PrimeRequest) -> Result<PrimeAnswer, Error> {
         let call = Call::new(Method::POST, "/v1/prime".to_owned()).body(request);
-        json(&self.send(Some(bot), call).await?)
+        let answer = async { json(&self.send(Some(bot), call).await?) };
+        self.report(CallKind::Prime, bot, value(request), answer, value)
+            .await
     }
 
     /// Stores a memory in the bot's mind and returns its id.
@@ -136,14 +152,36 @@ impl Client {
             id: MemoryId,
         }
         let call = Call::new(Method::POST, "/v1/memories".to_owned()).body(memory);
-        let created: Created = json(&self.send(Some(bot), call).await?)?;
-        Ok(created.id)
+        let created = async {
+            let created: Created = json(&self.send(Some(bot), call).await?)?;
+            Ok(created.id)
+        };
+        self.report(
+            CallKind::Remember,
+            bot,
+            value(memory),
+            created,
+            |id| serde_json::json!({ "id": id }),
+        )
+        .await
     }
 
     /// Makes one curation call on `mind` as the bot. A call the server's
-    /// capabilities leave out is [`Error::Unsupported`] and never sent. A
-    /// refusal is the answer [`MemoryAnswer::Refused`].
+    /// capabilities do not list is [`Error::Unsupported`] without being
+    /// sent.
     pub async fn curate(
+        &self,
+        bot: &BotName,
+        mind: Mind,
+        call: MemoryCall,
+    ) -> Result<MemoryAnswer, Error> {
+        let input = call_value(&call);
+        let answer = self.curate_unwatched(bot, mind, call);
+        self.report(CallKind::Curate, bot, input, answer, answer_value)
+            .await
+    }
+
+    async fn curate_unwatched(
         &self,
         bot: &BotName,
         mind: Mind,
@@ -161,6 +199,32 @@ impl Client {
             Err(Error::Refused { code, message }) => Ok(MemoryAnswer::Refused { code, message }),
             answer => answer,
         }
+    }
+
+    /// Runs `call` and reports it to the observer, if there is one, as
+    /// `kind` for `bot`: `input` as it started, and how it ended as
+    /// `describe` shows it. A call dropped before it answers is reported as
+    /// cancelled.
+    async fn report<T>(
+        &self,
+        kind: CallKind,
+        bot: &BotName,
+        input: serde_json::Value,
+        call: impl Future<Output = Result<T, Error>>,
+        describe: impl FnOnce(&T) -> serde_json::Value,
+    ) -> Result<T, Error> {
+        let watch = self
+            .observer
+            .as_ref()
+            .map(|observer| Watch::begin(observer, kind, bot, input));
+        let answer = call.await;
+        if let Some(watch) = watch {
+            watch.finish(match &answer {
+                Ok(answer) => Ok(describe(answer)),
+                Err(error) => Err(error.to_string()),
+            });
+        }
+        answer
     }
 
     async fn curation(

@@ -91,7 +91,16 @@ fn play(script: &str) -> ! {
 impl Home {
     /// A home with a `bin` folder holding the stand-in `claude`.
     fn with_claude() -> Self {
+        Self::with_claude_running(|_| String::new())
+    }
+
+    /// [`Self::with_claude`], whose stand-in first runs the shell commands
+    /// `before` gives, as the agent's own process, in the provider's
+    /// process group. Their output must go to files: the stand-in's stdout
+    /// is the provider's protocol.
+    fn with_claude_running(before: impl FnOnce(&Self) -> String) -> Self {
         let home = Self::new();
+        let before = before(&home);
         let bin = home.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
         let script = home.path().join("turn.script");
@@ -105,6 +114,7 @@ esac
 printf '%s\n' "$@" > '{args}'
 env > '{env}'
 pwd > '{cwd}'
+{before}
 {SCRIPT_ENV}='{script}' exec '{exe}' --exact standin --nocapture --test-threads=1
 "#,
             args = home.path().join("args").display(),
@@ -514,4 +524,128 @@ async fn a_quick_ask_here_runs_in_this_folder_and_may_read_it() {
     let cwd = lines(&home.path().join("cwd")).concat();
     assert_eq!(Path::new(&cwd), home.path().canonicalize().unwrap());
     server.stop();
+}
+
+/// What an agent runs from inside its provider process: `bot log` as the
+/// session it serves, and the things it must not be able to do. The
+/// answers go to `agent/<pid>.*` files.
+fn agent_reads(home: &Home) -> String {
+    let dir = home.path().join("agent");
+    let mut exports = String::new();
+    for (name, value) in home.vars() {
+        exports.push_str("export ");
+        exports.push_str(name);
+        exports.push_str("='");
+        exports.push_str(&value.display().to_string());
+        exports.push_str("'\n");
+    }
+    let bot = env!("CARGO_BIN_EXE_bot");
+    let run = |name: &str, args: &str| {
+        format!(
+            "'{bot}' log {args} < /dev/null > \"$out.{name}\" 2>&1; echo $? > \"$out.{name}.status\"\n"
+        )
+    };
+    format!(
+        "mkdir -p '{dir}'\nout='{dir}'/$$\n{exports}{all}{threads}{escape}{prune}",
+        dir = dir.display(),
+        all = run("all", "--json"),
+        threads = run(
+            "threads",
+            "sql 'select count(distinct thread) from activity'"
+        ),
+        escape = run("escape", "sql 'reset role; select count(*) from steps'"),
+        prune = run("prune", "prune --before 0s"),
+    )
+}
+
+/// An agent that runs `bot log` reads the steps and the events of the
+/// session it serves and no one else's, cannot step out of that role with
+/// SQL, and cannot prune. The user, on the same server, reads both.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_reads_only_the_log_of_its_own_session() {
+    let home = Home::with_claude_running(agent_reads);
+    let server = home.serve(&[]).await;
+    let first = home.new_session("first");
+    server.settled(first).await;
+    let second = home.new_session("second");
+    server.settled(second).await;
+
+    let agent = home.path().join("agent");
+    let mut runs: Vec<String> = std::fs::read_dir(&agent)
+        .unwrap()
+        .filter_map(|e| {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            name.strip_suffix(".all").map(str::to_owned)
+        })
+        .collect();
+    runs.sort();
+    assert_eq!(runs.len(), 2, "{runs:?} {}", server.log());
+    let file = |run: &str, name: &str| {
+        std::fs::read_to_string(agent.join(format!("{run}.{name}"))).unwrap()
+    };
+    let mut threads = Vec::new();
+    for run in &runs {
+        assert_eq!(file(run, "all.status").trim(), "0", "{}", file(run, "all"));
+        let rows: Vec<Value> = file(run, "all")
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert!(!rows.is_empty(), "the agent reads its own events");
+        let mine: Vec<&str> = rows
+            .iter()
+            .map(|r| r["thread"].as_str().unwrap_or(""))
+            .collect();
+        assert!(
+            mine.iter().all(|t| *t == mine[0] && !t.is_empty()),
+            "{mine:?}"
+        );
+        threads.push(mine[0].to_owned());
+        // Every row it reads is of one thread, which SQL says as well.
+        assert_eq!(
+            file(run, "threads.status").trim(),
+            "0",
+            "{}",
+            file(run, "threads")
+        );
+        assert_eq!(
+            file(run, "threads").lines().nth(1),
+            Some("1"),
+            "{}",
+            file(run, "threads")
+        );
+        // It cannot change role, and cannot prune.
+        assert_ne!(
+            file(run, "escape.status").trim(),
+            "0",
+            "{}",
+            file(run, "escape")
+        );
+        assert!(
+            file(run, "escape").contains("bot:"),
+            "{}",
+            file(run, "escape")
+        );
+        assert_ne!(
+            file(run, "prune.status").trim(),
+            "0",
+            "{}",
+            file(run, "prune")
+        );
+        assert!(
+            file(run, "prune").contains("cannot do this"),
+            "{}",
+            file(run, "prune")
+        );
+    }
+    threads.sort();
+    let mut both = [first.to_string(), second.to_string()];
+    both.sort();
+    assert_eq!(threads, both, "each agent read its own thread");
+
+    // The user reads both, and the agents' prune deleted nothing.
+    let output = home.bot(&["log", "sql", "select count(distinct thread) from activity"]);
+    let (out, err) = text(&output);
+    assert!(output.status.success(), "{err}");
+    assert_eq!(out.lines().nth(1), Some("2"), "{out}");
+    let _ = server.stop();
 }

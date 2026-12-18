@@ -4,6 +4,8 @@ use std::ops::Range;
 
 use botd_domain::{CommandId, Rejection, Sequence, StreamId, Timestamp};
 
+use crate::activity::PreparedStep;
+
 /// One command's decision, committed as one transaction.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Batch<E> {
@@ -11,6 +13,11 @@ pub struct Batch<E> {
     /// The committing caller's clock, stamped on every event of the batch.
     pub recorded_at: Timestamp,
     pub decision: Decision<E>,
+    /// Steps that belong to this command, written in the same transaction,
+    /// whether it is accepted or rejected. A duplicate command writes none,
+    /// since its first commit wrote them. A step PostgreSQL refuses is left
+    /// out and never fails the command.
+    pub steps: Vec<PreparedStep>,
 }
 
 /// What `decide` returned for the command.

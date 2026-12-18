@@ -7,11 +7,14 @@
 //! [`Server::run`] accepts connections until its shutdown future resolves.
 //! A peer on the socket whose process belongs to a provider process group
 //! this server started, or descends from a provider process, is an agent,
-//! with no operator rights. A peer the server cannot identify is an
-//! observer; any other peer is an operator.
+//! with no operator rights, and the thread of that process, which the
+//! ledger records, is the one thread whose activity it may read. A peer the
+//! server cannot identify is an observer; any other peer is an operator.
 
+mod activity;
 mod connection;
 mod hub;
+mod live;
 mod summary;
 
 use std::fs::File;
@@ -23,16 +26,21 @@ use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use botd_config::{Config, Dir, Location, XdgPaths};
+#[cfg(unix)]
+use botd_domain::ThreadId;
 use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
 use botd_engine::{
     Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
     MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver,
     ServerInstanceId, Target,
 };
+use botd_protocol::{ProviderInfo, ServerInfo, ThreadDefaults};
+
 use botd_os::endpoint::{self, Listener};
-use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
+pub(crate) use connection::Caller;
 
 pub use connection::HEARTBEAT;
+pub use live::LiveKeys;
 
 /// The model id a server asks for when neither the client nor
 /// `threads.default_model` names one: the provider CLI's own default.
@@ -107,7 +115,7 @@ fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
         MemoryServer::Off => return Err("memory.server is `off`".to_owned()),
         MemoryServer::Botmemd => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
         MemoryServer::Socket(path) => {
-            let home = botd_config::home_dir();
+            let home = std::env::var_os("HOME").map(PathBuf::from);
             MemoryTarget::Socket(path.resolve(home.as_deref()).ok_or_else(|| {
                 format!("memory.server is {}, and HOME is not set", path.as_str())
             })?)
@@ -151,7 +159,7 @@ impl Database {
                 )
             }),
             StoreDatabase::Managed => {
-                let home = botd_config::home_dir();
+                let home = std::env::var_os("HOME").map(PathBuf::from);
                 let bin_dir = match config.store.postgres_bin.get() {
                     None => None,
                     Some(dir) => Some(dir.resolve(home.as_deref()).ok_or_else(|| {
@@ -362,7 +370,7 @@ impl Server {
         let drivers = register(ledger);
         let info = server_info(config, &drivers, &paths.path(Location::Asks));
         let data = paths.dir(Dir::Data);
-        let workdir = botd_config::home_dir().unwrap_or_else(|| data.to_owned());
+        let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
         let (engine, boot) = Engine::start(EngineConfig {
             database: database.target().clone(),
             legacy_database: Some(paths.path(Location::LegacyDatabase)),
@@ -379,6 +387,7 @@ impl Server {
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
             memory: memory(paths, config),
+            activity: live::activity(paths, config),
         })
         .await
         .map_err(ServeError::Engine)?;
@@ -424,6 +433,12 @@ impl Server {
         &self.socket
     }
 
+    /// A handle that applies the configuration's live keys while the
+    /// server runs, which [`run`](Self::run) takes away.
+    pub fn live_keys(&self) -> LiveKeys {
+        LiveKeys::new(self.engine.clone())
+    }
+
     /// Accepts connections until `shutdown` resolves, then closes every
     /// connection, stops the engine, which ends every provider session, and
     /// removes the socket and the runtime record.
@@ -437,9 +452,9 @@ impl Server {
                 () = &mut shutdown => break,
                 accepted = self.listener.accept() => match accepted {
                     Ok((stream, pid)) => {
-                        let role = role(&self.ledger, pid);
+                        let caller = caller(&self.ledger, pid);
                         let (reader, writer) = tokio::io::split(stream);
-                        connections.spawn(connection::serve(Arc::clone(&context), reader, writer, role));
+                        connections.spawn(connection::serve(Arc::clone(&context), reader, writer, caller));
                     }
                     Err(error) => {
                         tracing::warn!(%error, "accepting a connection failed");
@@ -460,29 +475,45 @@ impl Server {
     }
 }
 
-/// The role of a peer on the socket, from its process and the provider
+/// Who a peer on the socket is, from its process and the provider
 /// processes in the ledger.
 #[cfg(unix)]
-fn role(ledger: &ProcessLedger, pid: Option<u32>) -> Role {
-    let leaders = ledger
-        .entries()
-        .map(|entries| entries.iter().map(|e| e.pgid).collect::<Vec<_>>());
+fn caller(ledger: &ProcessLedger, pid: Option<u32>) -> Caller {
+    let leaders = ledger.entries().map(|entries| {
+        entries
+            .iter()
+            .map(|e| Leader {
+                group: e.pgid,
+                thread: e.thread,
+            })
+            .collect::<Vec<_>>()
+    });
     let peer = pid
         .and_then(|pid| i32::try_from(pid).ok())
         .and_then(Peer::read);
     classify(peer.as_ref(), leaders.as_deref().ok())
 }
 
-/// The role of a peer on the pipe: an agent when it runs in a provider's
-/// job object, which holds every process a provider starts. It fails
-/// closed: a peer whose process id the pipe does not give is an observer.
+/// The caller on the pipe: an agent when it runs in a provider's job
+/// object, which holds every process a provider starts, with that
+/// provider's thread. It fails closed: a peer whose process id the pipe
+/// does not give is an observer.
 #[cfg(windows)]
-fn role(ledger: &ProcessLedger, pid: Option<u32>) -> Role {
-    match pid {
-        None => Role::Observer,
-        Some(pid) if ledger.runs_in_provider(pid) => Role::Agent,
-        Some(_) => Role::Operator,
+fn caller(ledger: &ProcessLedger, pid: Option<u32>) -> Caller {
+    match pid.map(|pid| ledger.provider_of(pid)) {
+        None => Caller::Observer,
+        Some(Some(thread)) => Caller::Agent { thread },
+        Some(None) => Caller::Operator,
     }
+}
+
+/// A provider process in the ledger.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+struct Leader {
+    group: i32,
+    /// The thread it serves, when the entry says.
+    thread: Option<ThreadId>,
 }
 
 /// What the server could learn about a peer process.
@@ -543,17 +574,24 @@ fn parent(pid: i32) -> Option<i32> {
 /// reparented by a double fork is not recognized; nor, where there is no
 /// `/proc`, is one that only leaves the group. An agent in full-access mode
 /// can act as the user in other ways anyway.
+///
+/// An agent's thread is the one of the provider process it runs in, or else
+/// of the nearest of its ancestors that is one. An entry that names no
+/// thread, such as one a probe wrote, gives the agent none, and the agent
+/// reads nothing of the activity log.
 #[cfg(unix)]
-fn classify(peer: Option<&Peer>, leaders: Option<&[i32]>) -> Role {
+fn classify(peer: Option<&Peer>, leaders: Option<&[Leader]>) -> Caller {
     let (Some(peer), Some(leaders)) = (peer, leaders) else {
-        return Role::Observer;
+        return Caller::Observer;
     };
-    let provider =
-        leaders.contains(&peer.group) || peer.ancestors.iter().any(|pid| leaders.contains(pid));
-    if provider {
-        Role::Agent
-    } else {
-        Role::Operator
+    let leader = std::iter::once(peer.group)
+        .chain(peer.ancestors.iter().copied())
+        .find_map(|pid| leaders.iter().find(|l| l.group == pid));
+    match leader {
+        Some(leader) => Caller::Agent {
+            thread: leader.thread,
+        },
+        None => Caller::Operator,
     }
 }
 
@@ -691,24 +729,63 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn leader(group: i32, thread: Option<u128>) -> Leader {
+        Leader {
+            group,
+            thread: thread.map(ThreadId::from_u128),
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_peer_the_server_cannot_identify_is_an_observer() {
-        assert_eq!(classify(None, Some(&[40])), Role::Observer);
-        assert_eq!(classify(Some(&peer(7, &[])), None), Role::Observer);
+        let leaders = [leader(40, Some(1))];
+        assert_eq!(classify(None, Some(&leaders)), Caller::Observer);
+        assert_eq!(classify(Some(&peer(7, &[])), None), Caller::Observer);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_provider_or_its_descendant_is_an_agent() {
-        assert_eq!(classify(Some(&peer(40, &[])), Some(&[40])), Role::Agent);
+        let leaders = [leader(40, Some(1))];
+        let one = Some(ThreadId::from_u128(1));
+        assert_eq!(
+            classify(Some(&peer(40, &[])), Some(&leaders)),
+            Caller::Agent { thread: one }
+        );
         // Left the group with setsid, but its ancestors say where it came from.
         assert_eq!(
-            classify(Some(&peer(77, &[60, 40, 9])), Some(&[40])),
-            Role::Agent
+            classify(Some(&peer(77, &[60, 40, 9])), Some(&leaders)),
+            Caller::Agent { thread: one }
         );
         assert_eq!(
-            classify(Some(&peer(77, &[60, 9])), Some(&[40])),
-            Role::Operator
+            classify(Some(&peer(77, &[60, 9])), Some(&leaders)),
+            Caller::Operator
+        );
+    }
+
+    /// The thread is the one of the process the peer runs in, else of the
+    /// nearest ancestor, and an entry with none gives the agent none.
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_has_the_thread_of_its_nearest_provider_process() {
+        let leaders = [leader(40, Some(1)), leader(50, Some(2)), leader(60, None)];
+        let thread = |n| Some(ThreadId::from_u128(n));
+        assert_eq!(
+            classify(Some(&peer(50, &[40])), Some(&leaders)),
+            Caller::Agent { thread: thread(2) }
+        );
+        assert_eq!(
+            classify(Some(&peer(77, &[50, 40])), Some(&leaders)),
+            Caller::Agent { thread: thread(2) }
+        );
+        assert_eq!(
+            classify(Some(&peer(77, &[40, 50])), Some(&leaders)),
+            Caller::Agent { thread: thread(1) }
+        );
+        assert_eq!(
+            classify(Some(&peer(77, &[60, 40])), Some(&leaders)),
+            Caller::Agent { thread: None }
         );
     }
 

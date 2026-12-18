@@ -36,6 +36,7 @@ async fn start(
         call_timeout: Duration::from_secs(10),
         session_idle_timeout: Duration::from_secs(600),
         memory,
+        activity: botd_engine::ActivityConfig::new(dir.join("attachments")),
     })
     .await
     .unwrap();

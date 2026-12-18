@@ -1,0 +1,693 @@
+//! The steps the engine puts in the activity log.
+//!
+//! A step that belongs to a command is derived from the events the command
+//! decided and travels in the same batch, so the log never holds the event
+//! without its step or the step without its event ([`for_events`],
+//! [`refused`]). A step that belongs to no command, the prompt sent to a
+//! provider, a wait for the model, a session opening, goes through the
+//! recorder's queue and reaches the database a moment later
+//! ([`Recorder::record`]).
+//!
+//! Recording never fails a turn and never waits for the database: the
+//! recorder's queue is bounded and drops the oldest steps when it is full.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use botd_domain::{
+    ClosedStatus, CommandId, ItemContent, ItemId, ItemOutcome, ItemResult, ProviderContent,
+    ProviderInstanceId, Rejection, RequestAnswer, RequestDetails, RequestResolution, StepKind,
+    StreamId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, TurnId, TurnOutcome,
+};
+use botd_memory::{CallKind, Observation, Observer};
+use botd_provider::ProviderEvent;
+use botd_store::{
+    Attachments, DEFAULT_INLINE_LIMIT, Durability, NewStep, PreparedStep, Recorder,
+    RecorderSettings, Redactor, SpanId, StepSink, StoreError, Target, Via,
+};
+use serde_json::{Value, json};
+
+/// How long a summary may be, in characters. A summary is one line a person
+/// scans; the body holds the rest.
+const SUMMARY_CHARS: usize = 120;
+
+/// How long [`crate::Engine::shutdown`] waits for the queue to empty.
+pub(crate) const FLUSH_AT_SHUTDOWN: Duration = Duration::from_secs(5);
+
+/// How the engine keeps the activity log.
+#[derive(Clone, Debug)]
+pub struct ActivityConfig {
+    /// The folder a step body too large for its row goes to, by content
+    /// hash. It is made if it is missing.
+    pub attachments: PathBuf,
+    /// The largest step body, in bytes, that stays in its row
+    /// (`store.inline_limit`).
+    pub inline_limit: usize,
+    /// Values to keep out of every step and out of every event a provider
+    /// leads to, besides the database password, which the engine adds
+    /// itself: the values of config keys marked secret, and the values the
+    /// keys that name a credential lead to. A thread or device token
+    /// belongs here once botd mints one; none exists yet.
+    pub secrets: Vec<String>,
+}
+
+impl ActivityConfig {
+    /// The default inline limit, no extra secrets.
+    pub fn new(attachments: PathBuf) -> Self {
+        Self {
+            attachments,
+            inline_limit: DEFAULT_INLINE_LIMIT,
+            secrets: Vec::new(),
+        }
+    }
+}
+
+/// Opens the attachment folder, once, and makes the sink the store commits
+/// steps through and the recorder writes them through. The folder is
+/// returned with it, for whatever else reads the folder to share: opening it
+/// again would remove the temporary files of a write in flight. The recorder
+/// is started with [`start`] once the store holds the `steps` table.
+pub(crate) fn open_sink(
+    config: &ActivityConfig,
+) -> Result<(StepSink, Arc<Attachments>), StoreError> {
+    let attachments = Arc::new(Attachments::open(&config.attachments)?);
+    let sink = StepSink::new(Arc::clone(&attachments), config.inline_limit);
+    Ok((sink, attachments))
+}
+
+/// Starts the recorder, with the secrets the engine knows of already in it:
+/// the configured ones and the database password.
+pub(crate) fn start(
+    target: &Target,
+    durability: Durability,
+    sink: StepSink,
+    config: &ActivityConfig,
+) -> Result<Recorder, StoreError> {
+    let redactor = Redactor::new();
+    for secret in config.secrets.iter().cloned().chain(target.password()) {
+        redactor.add(&secret);
+    }
+    Recorder::start(
+        target,
+        durability,
+        sink,
+        redactor,
+        RecorderSettings::default(),
+    )
+}
+
+/// The steps the events of one batch stand for, ready to commit with it.
+/// `before` is the stream's state before the batch, which an item's close
+/// needs to know what the item was.
+pub(crate) fn for_events(
+    recorder: &Recorder,
+    thread: ThreadId,
+    before: &ThreadStream,
+    events: &[ThreadEvent],
+) -> Vec<PreparedStep> {
+    let mut opened = BTreeMap::new();
+    events
+        .iter()
+        .flat_map(|event| event_steps(event, before, &mut opened))
+        .map(|step| recorder.prepare(step.on_thread(thread)))
+        .collect()
+}
+
+/// The observer to give the memory client, so its calls are steps.
+pub(crate) fn memory_observer(recorder: &Recorder) -> Arc<dyn Observer> {
+    Arc::new(MemorySteps(recorder.clone()))
+}
+
+/// The steps one event stands for. `opened` holds the items this batch
+/// recorded, which an event later in it may close.
+fn event_steps(
+    event: &ThreadEvent,
+    before: &ThreadStream,
+    opened: &mut BTreeMap<ItemId, ProviderContent>,
+) -> Vec<NewStep> {
+    match event {
+        ThreadEvent::TurnStarting {
+            turn,
+            provider,
+            model,
+            permission_mode,
+        } => vec![
+            NewStep::start(
+                StepKind::Turn,
+                turn_span(*turn),
+                format!("turn started on {}", provider.0),
+            )
+            .in_turn(*turn)
+            .with_body(json!({
+                "provider": provider,
+                "model": model,
+                "permission_mode": permission_mode,
+            })),
+        ],
+        ThreadEvent::TurnFinishing { turn, outcome } => vec![
+            NewStep::end(
+                StepKind::Turn,
+                turn_span(*turn),
+                turn_outcome_summary(outcome),
+            )
+            .in_turn(*turn)
+            .with_body(json!({ "outcome": outcome })),
+        ],
+        ThreadEvent::ItemRecorded {
+            turn,
+            item,
+            content,
+            outcome,
+        } => {
+            opened.insert(*item, content.clone());
+            let mut steps = item_recorded(*turn, *item, content);
+            if let Some(outcome) = outcome
+                && is_call(content)
+            {
+                steps.push(call_end(*turn, *item, outcome));
+            }
+            steps
+        }
+        ThreadEvent::ItemClosed {
+            turn,
+            item,
+            outcome,
+        } => match item_content(*item, before, opened) {
+            Some(content) if is_call(&content) => vec![call_end(*turn, *item, outcome)],
+            _ => Vec::new(),
+        },
+        ThreadEvent::RequestOpened {
+            turn,
+            request,
+            details,
+        } => vec![
+            NewStep::start(
+                StepKind::DecisionRaised,
+                decision_span(request.as_uuid()),
+                decision_summary(details),
+            )
+            .in_turn(*turn)
+            .via(Via::Provider)
+            .with_body(json!({ "request": request, "details": details })),
+        ],
+        ThreadEvent::RequestResolved {
+            turn,
+            request,
+            resolution,
+        } => {
+            let (kind, via, summary) = match resolution {
+                RequestResolution::Answered { answer } => (
+                    StepKind::DecisionAnswered,
+                    Via::User,
+                    answer_summary(answer),
+                ),
+                RequestResolution::Withdrawn => (
+                    StepKind::DecisionWithdrawn,
+                    Via::Provider,
+                    "the provider withdrew the request".to_owned(),
+                ),
+                RequestResolution::Expired => (
+                    StepKind::DecisionExpired,
+                    Via::Daemon,
+                    "the turn ended with the request open".to_owned(),
+                ),
+            };
+            vec![
+                NewStep::end(kind, decision_span(request.as_uuid()), summary)
+                    .in_turn(*turn)
+                    .via(via)
+                    .with_body(json!({ "request": request, "resolution": resolution })),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What an item is, from this batch or from the stream before it.
+fn item_content(
+    item: ItemId,
+    before: &ThreadStream,
+    opened: &BTreeMap<ItemId, ProviderContent>,
+) -> Option<ProviderContent> {
+    if let Some(content) = opened.get(&item) {
+        return Some(content.clone());
+    }
+    match before.thread()?.item(item)?.content() {
+        ItemContent::Provider(content) => Some(content.clone()),
+        ItemContent::UserMessage(_) => None,
+    }
+}
+
+/// Why a command was refused.
+pub(crate) enum Refusal<'a> {
+    /// The domain decided it cannot be done now.
+    Rejection(&'a Rejection),
+    /// The command id was already used on another stream.
+    CommandIdTaken { stream: &'a StreamId },
+    /// The command id is in the engine's own space.
+    ReservedId,
+}
+
+/// The step of a refused command. `command` is what a client sent, when a
+/// client sent it; it is serialized here, so a command that is accepted
+/// costs nothing.
+pub(crate) fn refused(
+    thread: ThreadId,
+    id: CommandId,
+    command: Option<&ThreadCommand>,
+    refusal: &Refusal<'_>,
+    via: Via,
+) -> NewStep {
+    let sent = command.and_then(|c| serde_json::to_value(c).ok());
+    let (summary, why) = match refusal {
+        Refusal::Rejection(rejection) => (
+            format!("refused: {rejection}"),
+            json!({ "rejection": rejection }),
+        ),
+        Refusal::CommandIdTaken { stream } => (
+            format!("refused: command id {id} was already used on {stream}"),
+            json!({ "reason": "command_id_taken", "stream": stream }),
+        ),
+        Refusal::ReservedId => (
+            format!("refused: command id {id} is reserved for the engine"),
+            json!({ "reason": "reserved_command_id" }),
+        ),
+    };
+    let mut body = json!({ "command_id": id, "command": sent });
+    if let (Value::Object(body), Value::Object(why)) = (&mut body, why) {
+        body.extend(why);
+    }
+    NewStep::point(StepKind::CommandRefused, summary)
+        .on_thread(thread)
+        .via(via)
+        .with_body(body)
+}
+
+/// The span of a turn, which its start and its end both derive.
+fn turn_span(turn: TurnId) -> SpanId {
+    SpanId::derived("turn", turn.as_uuid())
+}
+
+fn item_span(item: ItemId) -> SpanId {
+    SpanId::derived("tool", item.as_uuid())
+}
+
+fn decision_span(request: uuid::Uuid) -> SpanId {
+    SpanId::derived("decision", request)
+}
+
+/// Whether an item is a call that takes time and has an end.
+const fn is_call(content: &ProviderContent) -> bool {
+    matches!(
+        content,
+        ProviderContent::Command { .. }
+            | ProviderContent::Tool { .. }
+            | ProviderContent::FileChange { .. }
+    )
+}
+
+fn item_recorded(turn: TurnId, item: ItemId, content: &ProviderContent) -> Vec<NewStep> {
+    let step = match content {
+        ProviderContent::AssistantMessage { text } => {
+            NewStep::point(StepKind::ReplyReceived, one_line(text))
+                .with_body(json!({ "item": item, "text": text }))
+        }
+        ProviderContent::Command { command } => NewStep::start(
+            StepKind::ToolCall,
+            item_span(item),
+            format!("command: {}", one_line(command)),
+        )
+        .with_body(json!({ "item": item, "input": content })),
+        ProviderContent::Tool { name, .. } => {
+            NewStep::start(StepKind::ToolCall, item_span(item), format!("tool {name}"))
+                .with_body(json!({ "item": item, "input": content }))
+        }
+        ProviderContent::FileChange { files } => NewStep::start(
+            StepKind::ToolCall,
+            item_span(item),
+            format!("file change: {}", plural(files.len(), "file")),
+        )
+        .with_body(json!({ "item": item, "input": content })),
+        ProviderContent::Reasoning { .. } | ProviderContent::Plan { .. } => return Vec::new(),
+    };
+    vec![step.in_turn(turn).via(Via::Provider)]
+}
+
+fn call_end(turn: TurnId, item: ItemId, outcome: &ItemOutcome) -> NewStep {
+    let status = match outcome.status {
+        ClosedStatus::Completed => "completed",
+        ClosedStatus::Failed => "failed",
+        ClosedStatus::Interrupted => "interrupted",
+    };
+    let summary = match &outcome.result {
+        Some(ItemResult::Command {
+            exit_code: Some(code),
+            ..
+        }) => format!("{status}, exit {code}"),
+        Some(ItemResult::Tool { is_error: true, .. }) => {
+            format!("{status}, the tool reported an error")
+        }
+        _ => status.to_owned(),
+    };
+    NewStep::end(StepKind::ToolCall, item_span(item), summary)
+        .in_turn(turn)
+        .via(Via::Provider)
+        .with_body(json!({ "item": item, "output": outcome }))
+}
+
+fn turn_outcome_summary(outcome: &TurnOutcome) -> String {
+    match outcome {
+        TurnOutcome::Completed => "turn completed".to_owned(),
+        TurnOutcome::Interrupted => "turn interrupted".to_owned(),
+        TurnOutcome::Failed { message } => format!("turn failed: {}", one_line(message)),
+    }
+}
+
+fn decision_summary(details: &RequestDetails) -> String {
+    match details {
+        RequestDetails::Approval { summary, .. } => {
+            format!("approval wanted: {}", one_line(summary))
+        }
+        RequestDetails::Question { questions } => match questions.first() {
+            Some(first) => format!(
+                "{} asked: {}",
+                plural(questions.len(), "question"),
+                one_line(&first.prompt)
+            ),
+            None => "a question with no text".to_owned(),
+        },
+    }
+}
+
+fn answer_summary(answer: &RequestAnswer) -> String {
+    match answer {
+        RequestAnswer::Choose { .. } => "answered: choose".to_owned(),
+        RequestAnswer::Answers { .. } => "answered: answers".to_owned(),
+    }
+}
+
+/// The first line of `text`, cut to [`SUMMARY_CHARS`] characters.
+pub(crate) fn one_line(text: &str) -> String {
+    let line = text.trim().lines().next().unwrap_or("");
+    let mut chars = line.chars();
+    let head: String = chars.by_ref().take(SUMMARY_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn plural(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
+/// What a wait for the model starts after.
+#[derive(Clone, Copy)]
+enum WaitStart {
+    Prompt,
+    Answer,
+    ToolResult,
+    Withdrawn,
+}
+
+impl WaitStart {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Prompt => "prompt",
+            Self::Answer => "answer",
+            Self::ToolResult => "tool_result",
+            Self::Withdrawn => "withdrawn",
+        }
+    }
+}
+
+/// What ended a wait for the model, or why none will end.
+#[derive(Clone, Copy)]
+pub(crate) enum WaitEnd {
+    /// A new prompt came while one was open.
+    Superseded,
+    Output,
+    Item,
+    Request,
+    TurnEnded,
+    /// The provider could not be started.
+    StartFailed,
+    /// The provider would not take a client's answer.
+    AnswerRefused,
+    /// The session closed under the wait.
+    SessionClosed,
+}
+
+impl WaitEnd {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Superseded => "superseded",
+            Self::Output => "output",
+            Self::Item => "item",
+            Self::Request => "request",
+            Self::TurnEnded => "turn_ended",
+            Self::StartFailed => "start_failed",
+            Self::AnswerRefused => "answer_refused",
+            Self::SessionClosed => "session_closed",
+        }
+    }
+}
+
+/// Tells when a provider is working out its next move, and the engine
+/// records the wait as a span.
+///
+/// A wait opens when the prompt has been handed to the provider, when a
+/// tool call ends with none left running, and when an answer to a request
+/// reached the provider. It ends with the next sign of life: output, an
+/// item, a request, or the turn's end.
+pub(crate) struct ModelWait {
+    steps: Recorder,
+    thread: ThreadId,
+    turn: Option<TurnId>,
+    span: Option<SpanId>,
+    /// Items recorded in progress and not yet closed.
+    running: BTreeSet<ItemId>,
+    /// Requests open for a client's answer.
+    asking: usize,
+}
+
+impl ModelWait {
+    pub(crate) fn new(steps: Recorder, thread: ThreadId) -> Self {
+        Self {
+            steps,
+            thread,
+            turn: None,
+            span: None,
+            running: BTreeSet::new(),
+            asking: 0,
+        }
+    }
+
+    /// The prompt of `turn` reached the provider.
+    pub(crate) fn prompted(&mut self, turn: TurnId) {
+        self.end(WaitEnd::Superseded);
+        self.turn = Some(turn);
+        self.running.clear();
+        self.asking = 0;
+        self.begin(WaitStart::Prompt);
+    }
+
+    /// The provider took a client's answer to a request.
+    pub(crate) fn answered(&mut self) {
+        self.asking = self.asking.saturating_sub(1);
+        self.begin_when_idle(WaitStart::Answer);
+    }
+
+    /// Whatever the provider was to answer never comes, for `why`.
+    pub(crate) fn stop(&mut self, why: WaitEnd) {
+        self.end(why);
+        self.turn = None;
+    }
+
+    pub(crate) fn on_event(&mut self, event: &ProviderEvent) {
+        let Some(turn) = self.turn else { return };
+        let ours = |other: TurnId| other == turn;
+        match event {
+            ProviderEvent::Delta(delta) if ours(delta.turn) => self.end(WaitEnd::Output),
+            ProviderEvent::Item {
+                turn: of,
+                item,
+                outcome,
+                ..
+            } if ours(*of) => {
+                self.end(WaitEnd::Item);
+                if outcome.is_none() {
+                    self.running.insert(*item);
+                }
+            }
+            ProviderEvent::ItemClosed { turn: of, item, .. } if ours(*of) => {
+                self.running.remove(item);
+                self.begin_when_idle(WaitStart::ToolResult);
+            }
+            ProviderEvent::RequestOpened { turn: of, .. } if ours(*of) => {
+                self.end(WaitEnd::Request);
+                self.asking += 1;
+            }
+            ProviderEvent::RequestWithdrawn { turn: of, .. } if ours(*of) => {
+                self.asking = self.asking.saturating_sub(1);
+                self.begin_when_idle(WaitStart::Withdrawn);
+            }
+            ProviderEvent::TurnEnded { turn: of, .. } if ours(*of) => {
+                self.end(WaitEnd::TurnEnded);
+                self.turn = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn begin_when_idle(&mut self, after: WaitStart) {
+        if self.running.is_empty() && self.asking == 0 {
+            self.begin(after);
+        }
+    }
+
+    fn begin(&mut self, after: WaitStart) {
+        let (Some(turn), None) = (self.turn, self.span) else {
+            return;
+        };
+        let span = SpanId::new();
+        self.span = Some(span);
+        self.steps.record(
+            NewStep::start(StepKind::ModelWait, span, "waiting for the model")
+                .on_thread(self.thread)
+                .in_turn(turn)
+                .with_body(json!({ "after": after.as_str() })),
+        );
+    }
+
+    fn end(&mut self, by: WaitEnd) {
+        let (Some(turn), Some(span)) = (self.turn, self.span.take()) else {
+            return;
+        };
+        self.steps.record(
+            NewStep::end(
+                StepKind::ModelWait,
+                span,
+                format!("the wait ended: {}", by.as_str().replace('_', " ")),
+            )
+            .on_thread(self.thread)
+            .in_turn(turn)
+            .via(Via::Provider)
+            .with_body(json!({ "ended_by": by.as_str() })),
+        );
+    }
+}
+
+/// Memory calls as steps.
+struct MemorySteps(Recorder);
+
+impl std::fmt::Debug for MemorySteps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MemorySteps")
+    }
+}
+
+impl Observer for MemorySteps {
+    fn observe(&self, report: Observation) {
+        let step = match report {
+            Observation::Started {
+                call,
+                kind,
+                bot,
+                input,
+            } => NewStep::start(
+                memory_kind(kind),
+                SpanId::from_uuid(call),
+                format!("{} for {bot}", kind.as_str()),
+            )
+            .for_bot(bot.as_str())
+            .with_body(json!({ "input": input })),
+            Observation::Finished {
+                call,
+                kind,
+                bot,
+                outcome,
+            } => {
+                let (summary, body) = match outcome {
+                    Ok(output) => ("answered".to_owned(), json!({ "output": output })),
+                    Err(why) => (
+                        format!("failed: {}", one_line(&why)),
+                        json!({ "error": why }),
+                    ),
+                };
+                NewStep::end(memory_kind(kind), SpanId::from_uuid(call), summary)
+                    .for_bot(bot.as_str())
+                    .with_body(body)
+            }
+        };
+        self.0.record(step);
+    }
+}
+
+fn memory_kind(kind: CallKind) -> StepKind {
+    match kind {
+        CallKind::Prime => StepKind::MemoryPrime,
+        CallKind::Remember => StepKind::MemoryRemember,
+        CallKind::Curate => StepKind::MemoryCurate,
+    }
+}
+
+/// The prompt of a turn, as it was handed to the provider.
+pub(crate) fn prompt_sent(thread: ThreadId, input: &botd_provider::TurnInput) -> NewStep {
+    NewStep::point(StepKind::PromptSent, one_line(&input.message.text))
+        .on_thread(thread)
+        .in_turn(input.turn)
+        .with_body(json!({
+            "message": input.message,
+            "model": input.model,
+            "permission_mode": input.permission_mode,
+        }))
+}
+
+/// What a provider instance's session opened on, for the session's steps.
+pub(crate) fn session_opened(
+    thread: ThreadId,
+    provider: &ProviderInstanceId,
+    cwd: &std::path::Path,
+) -> NewStep {
+    NewStep::point(
+        StepKind::SessionStarted,
+        format!("session opened on {}", provider.0),
+    )
+    .on_thread(thread)
+    .with_body(json!({ "provider": provider, "cwd": cwd }))
+}
+
+pub(crate) fn session_closed(
+    thread: ThreadId,
+    provider: &ProviderInstanceId,
+    left_open: Option<TurnId>,
+    cleanly: bool,
+) -> NewStep {
+    let summary = match (left_open, cleanly) {
+        (Some(_), _) => format!("session on {} ended with a turn open", provider.0),
+        (None, true) => format!("session on {} closed", provider.0),
+        (None, false) => format!(
+            "session on {} dropped after it did not close in time",
+            provider.0
+        ),
+    };
+    let step = NewStep::point(StepKind::SessionStopped, summary)
+        .on_thread(thread)
+        .with_body(json!({
+            "provider": provider,
+            "left_open": left_open,
+            "closed_cleanly": cleanly,
+        }));
+    match left_open {
+        Some(turn) => step.in_turn(turn),
+        None => step,
+    }
+}

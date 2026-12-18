@@ -337,6 +337,7 @@ fn batch(
     Batch {
         command,
         recorded_at: Timestamp(0),
+        steps: vec![],
         decision: Decision::Accept { events, effects },
     }
 }

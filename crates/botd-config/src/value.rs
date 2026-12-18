@@ -45,6 +45,12 @@ pub enum StrRule {
         min: u64,
         max: u64,
     },
+    /// A whole number and a unit, `512B`, `64KiB`, `8MiB` or `1GiB`, from
+    /// `min` to `max` bytes.
+    Size {
+        min: u64,
+        max: u64,
+    },
     /// `host:port`.
     HostPort,
     /// `instance/model`, or `""` for none.
@@ -74,6 +80,7 @@ impl Kind {
             Self::Bool => "boolean",
             Self::Integer { .. } => "integer",
             Self::Str(StrRule::Duration { .. } | StrRule::DurationOrEmpty { .. }) => "duration",
+            Self::Str(StrRule::Size { .. }) => "size",
             Self::Str(_) => "string",
             Self::List(_) => "array of strings",
             Self::Map(StrRule::Secret) => "table of secret strings",
@@ -217,6 +224,7 @@ impl StrRule {
                     parse_duration(s, min, max).map(drop)
                 };
             }
+            Self::Size { min, max } => return parse_size(s, min, max).map(drop),
             Self::HostPort => s
                 .rsplit_once(':')
                 .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok()),
@@ -265,6 +273,7 @@ impl StrRule {
             Self::OneOf(_) => "an allowed value",
             Self::Duration { .. } => "a duration such as `30s`, `5m`, `2h` or `14d`",
             Self::DurationOrEmpty { .. } => "a duration such as `5m`, or empty",
+            Self::Size { .. } => "a size such as `512B`, `64KiB`, `8MiB` or `1GiB`",
             Self::HostPort => "`host:port`",
             Self::ModelRef => "`instance/model` or empty",
             Self::EnvName => "an environment variable name",
@@ -322,6 +331,48 @@ fn parse_duration(s: &str, min: u64, max: u64) -> Result<StdDuration, String> {
             format_duration(max)
         )),
     }
+}
+
+pub const KIB: u64 = 1024;
+pub const MIB: u64 = 1024 * KIB;
+pub const GIB: u64 = 1024 * MIB;
+
+const SIZE_UNITS: [(&str, u64); 4] = [("GiB", GIB), ("MiB", MIB), ("KiB", KIB), ("B", 1)];
+
+/// Parses a size of `min` to `max` bytes. A number too large for any unit is
+/// outside the bounds, never a wrapped value.
+fn parse_size(s: &str, min: u64, max: u64) -> Result<u64, String> {
+    let shape = || format!("`{s}` is not a size such as `512B`, `64KiB`, `8MiB` or `1GiB`");
+    let unit_at = s.find(|c: char| !c.is_ascii_digit()).ok_or_else(shape)?;
+    let (_, unit) = SIZE_UNITS
+        .iter()
+        .find(|(name, _)| *name == &s[unit_at..])
+        .filter(|_| unit_at > 0)
+        .ok_or_else(shape)?;
+    let bytes = s[..unit_at]
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(*unit));
+    match bytes {
+        Some(bytes) if (min..=max).contains(&bytes) => Ok(bytes),
+        _ => Err(format!(
+            "`{s}` is outside `{}` to `{}`",
+            format_size(min),
+            format_size(max)
+        )),
+    }
+}
+
+/// Bytes written in the largest unit that divides them, such as `64KiB`.
+pub(crate) fn format_size(bytes: u64) -> String {
+    if bytes == 0 {
+        return "0B".to_owned();
+    }
+    let (name, unit) = SIZE_UNITS
+        .iter()
+        .find(|(_, unit)| bytes.is_multiple_of(*unit))
+        .unwrap_or(&("B", 1));
+    format!("{}{name}", bytes / unit)
 }
 
 /// Seconds written in the largest unit that divides them, such as `7d`.
@@ -485,6 +536,24 @@ impl<const MIN: u64, const MAX: u64> Scalar for Duration<MIN, MAX> {
     const RULE: StrRule = StrRule::Duration { min: MIN, max: MAX };
     fn parse_str(s: &str) -> Result<Self, String> {
         parse_duration(s, MIN, MAX).map(Self)
+    }
+}
+
+/// A number of bytes from `MIN` to `MAX`, written as a whole number and a
+/// unit: `512B`, `64KiB`, `8MiB`, `1GiB`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size<const MIN: u64, const MAX: u64>(u64);
+
+impl<const MIN: u64, const MAX: u64> Size<MIN, MAX> {
+    pub fn bytes(self) -> u64 {
+        self.0
+    }
+}
+
+impl<const MIN: u64, const MAX: u64> Scalar for Size<MIN, MAX> {
+    const RULE: StrRule = StrRule::Size { min: MIN, max: MAX };
+    fn parse_str(s: &str) -> Result<Self, String> {
+        parse_size(s, MIN, MAX).map(Self)
     }
 }
 

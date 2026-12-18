@@ -49,7 +49,7 @@ fn it_reads_the_last_commit_while_a_write_transaction_is_open() {
     // Another writer is in the middle of a commit, holding the write lock.
     let writer = db.session();
     writer.execute(
-        "BEGIN; SELECT pg_advisory_xact_lock(7); UPDATE rm_threads SET title = 'uncommitted';
+        "BEGIN; LOCK TABLE botd_write_lock IN EXCLUSIVE MODE; UPDATE rm_threads SET title = 'uncommitted';
          INSERT INTO meta (key, value) VALUES ('in_flight', '1');",
     );
     let started = Instant::now();
@@ -163,10 +163,25 @@ fn a_closed_connection_is_opened_again_by_the_next_read() {
     let mut handle = ReadHandle::open(db.target()).unwrap();
     handle.read(|r| r.high_water().map(drop)).unwrap();
 
-    db.session().execute(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-         WHERE application_name = 'botd' AND datname = current_database()",
+    let session = db.session();
+    let ended = session.column(
+        "SELECT pid, pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE application_name = 'botd' AND datname = current_database()
+           AND pid <> pg_backend_pid()",
     );
+    // pg_terminate_backend only signals. Wait until those backends are gone,
+    // or a read could still reach one and the broken one comes a read later.
+    let gone = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE pid IN ({})",
+        if ended.is_empty() {
+            "0".to_owned()
+        } else {
+            ended.join(",")
+        }
+    );
+    while session.scalar(&gone) != "0" {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     // The read that finds the connection broken may fail, as a storage error.
     for handle_read in 0..2 {
         match handle.read(|r| r.high_water().map(drop)) {

@@ -88,14 +88,40 @@ impl Default for TestDatabase {
 impl Drop for TestDatabase {
     fn drop(&mut self) {
         let admin = self.admin.clone();
+        let target = self.target.clone();
         let drop = format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", self.name);
         // A database a test leaves behind is not worth a second panic.
         on_a_thread(move || {
+            let roles = log_roles(&target);
             if let Ok(mut client) = admin.connect() {
                 let _ = client.batch_execute(&drop);
+                // Roles belong to the cluster, not to the database.
+                for role in roles {
+                    let _ = client.batch_execute(&format!("DROP ROLE IF EXISTS \"{role}\""));
+                }
             }
         });
     }
+}
+
+/// The roles that scope the activity log of the database `target` names, with
+/// their grants in it removed so they can be dropped. Empty when the database
+/// has none, or no log.
+fn log_roles(target: &Target) -> Vec<String> {
+    let Ok(mut client) = target.connect() else {
+        return Vec::new();
+    };
+    let Ok(rows) = client.query(
+        "SELECT rolname FROM pg_roles WHERE rolname LIKE botd_role_tag() || '\\_%'",
+        &[],
+    ) else {
+        return Vec::new();
+    };
+    let roles: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
+    for role in &roles {
+        let _ = client.batch_execute(&format!("DROP OWNED BY \"{role}\""));
+    }
+    roles
 }
 
 type Job = Box<dyn FnOnce(&mut Client) + Send>;

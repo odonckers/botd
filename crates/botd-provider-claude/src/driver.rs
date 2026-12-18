@@ -74,6 +74,7 @@ impl ClaudeDriver {
                 cwd: PathBuf::from("/"),
                 env: self.env.clone(),
                 stderr: Stderr::Discarded,
+                thread: None,
             })
             .await
             .ok()?;

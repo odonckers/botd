@@ -44,6 +44,8 @@ pub const METHODS: &[&str] = &[
     "project_command",
     "item_output",
     "curate_memory",
+    "query_activity",
+    "prune_activity",
 ];
 
 /// A frame read off the stream.

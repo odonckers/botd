@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use botd_client::domain::ProviderInstanceId;
 use botd_config::value::{CredentialPath, Driver};
-use botd_config::{Config, Effective, ProviderInstance, XdgPaths};
+use botd_config::{Config, Effective, Location, ProviderInstance, XdgPaths};
 use botd_engine::{ProcessLedger, ProviderDriver};
 use botd_server::{ServeError, Server};
 
@@ -258,8 +258,16 @@ pub fn serve(flags: &[String]) -> ExitCode {
     // Started in the background, the server leaves the terminal it came
     // from, so closing that terminal does not end it.
     botd_os::console::leave_terminal();
-    let (paths, effective) = match load("botd", flags) {
-        Ok(loaded) => loaded,
+    let paths = match paths("botd") {
+        Ok(paths) => paths,
+        Err(code) => return code,
+    };
+    // The file as it is when the server loads it, for the watch to compare
+    // with. Taken first, so a change that comes after is never missed, and
+    // at worst one that came between is applied again.
+    let loaded = crate::reload::Seen::of(&paths.path(Location::ConfigFile));
+    let effective = match load_in("botd", &paths, flags) {
+        Ok(effective) => effective,
         Err(code) => return code,
     };
     let configured = configured_instances(&effective);
@@ -291,7 +299,16 @@ pub fn serve(flags: &[String]) -> ExitCode {
             "botd: serving on {}",
             botd_os::endpoint::name(server.socket())
         );
+        let live = server.live_keys();
+        let watch = tokio::spawn(crate::reload::follow(
+            paths,
+            flags.to_vec(),
+            crate::reload::EVERY,
+            loaded,
+            move |config| live.apply(config),
+        ));
         server.run(shutdown()).await;
+        watch.abort();
         ExitCode::SUCCESS
     })
 }
@@ -312,16 +329,26 @@ pub async fn shutdown() {
     }
 }
 
-/// Loads the configuration, reporting a failure as `program`.
-pub fn load(program: &str, flags: &[String]) -> Result<(XdgPaths, Effective), ExitCode> {
-    let paths = XdgPaths::from_env().map_err(|e| {
+/// Finds the directories, reporting a failure as `program`.
+pub fn paths(program: &str) -> Result<XdgPaths, ExitCode> {
+    XdgPaths::from_env().map_err(|e| {
         eprintln!("{program}: {e}");
         ExitCode::from(exit::FAILURE)
-    })?;
-    let effective = crate::config::load(&paths, flags).map_err(|e| {
+    })
+}
+
+/// Loads the configuration from `paths`, reporting a failure as `program`.
+pub fn load_in(program: &str, paths: &XdgPaths, flags: &[String]) -> Result<Effective, ExitCode> {
+    crate::config::load(paths, flags).map_err(|e| {
         eprintln!("{program}: {e}");
         ExitCode::from(exit::INVALID_CONFIG)
-    })?;
+    })
+}
+
+/// Loads the configuration, reporting a failure as `program`.
+pub fn load(program: &str, flags: &[String]) -> Result<(XdgPaths, Effective), ExitCode> {
+    let paths = paths(program)?;
+    let effective = load_in(program, &paths, flags)?;
     Ok((paths, effective))
 }
 

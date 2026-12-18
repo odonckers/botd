@@ -32,9 +32,10 @@ use botd_domain::{
 use botd_os::endpoint::{self, Stream};
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
-    CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,
-    EventBody, EventFrame, PROTOCOL_VERSION, RequestBody, RequestFrame, ResponseBody, Role,
-    ServerFrame, ServerHello, ServerInfo, SnapshotBody, SnapshotFrame, SubscriptionId, Target,
+    ActivityAnswer, ActivityBound, ActivityQuery, CallId, ClientFrame, ClientHello, CommandOutcome,
+    Credit, DeltaFrame, ErrorCode, ErrorFrame, EventBody, EventFrame, PROTOCOL_VERSION,
+    RequestBody, RequestFrame, ResponseBody, Role, ServerFrame, ServerHello, ServerInfo,
+    SnapshotBody, SnapshotFrame, SubscriptionId, Target,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout};
@@ -306,6 +307,30 @@ impl Client {
             .await?
         {
             ResponseBody::Memory { answer } => Ok(answer),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Asks the server's activity log a question, as the connection's role
+    /// allows: the operator reads everything, and an agent only its own
+    /// session. A statement the server refuses is an error with its code
+    /// (`not_read_only`, `timed_out`, `invalid_query`, `log_unavailable`).
+    pub async fn query_activity(
+        &self,
+        query: ActivityQuery,
+    ) -> Result<ActivityAnswer, CommandError> {
+        match self.request(RequestBody::QueryActivity { query }).await? {
+            ResponseBody::Activity { answer } => Ok(answer),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Deletes the steps recorded before `before`, a duration ago, a date or
+    /// an RFC 3339 instant, and returns how many. Only an operator may. It
+    /// never deletes an event.
+    pub async fn prune_activity(&self, before: ActivityBound) -> Result<u64, CommandError> {
+        match self.request(RequestBody::PruneActivity { before }).await? {
+            ResponseBody::Pruned { steps } => Ok(steps),
             other => Err(unexpected(&other)),
         }
     }

@@ -11,6 +11,8 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 - **Tasks.** A task is a described chunk of work. The bot it is handed to is its coordinator, and starts as many threads as the task needs. Every thread a bot works in belongs to a task.
 - **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](docs/memory/priming.md), which is specified here. After each turn, it records what happened.
 - **Souls.** A bot can have a soul: a Markdown file beside its bot file that says who it is, how it sounds and what it will not do. botd puts it ahead of everything else in each turn. It is part of the bot's declaration, not its memory, so it stays the same whichever memory server you use. See [Souls](docs/souls.md).
+- **Skills.** A bot can have skills: [Agent Skills](https://agentskills.io) folders, the open format Claude Code and Codex both read, that it loads only when a job calls for them. A bot file names its skills, and a bot has no others. See [Skills](docs/skills.md).
+- **A marketplace.** Bots, whole teams of bots and skills come as packages from a marketplace, a Git repository where every package is vetted in a pull request. The official one is `odonckers/botd-marketplace`. See [Marketplace](docs/marketplace.md).
 - **Sessions.** A plain session is one agent on one project, with no bot or task. It is for ordinary work.
 - **The TUI.** It shows one bot or session at a time, with its conversation in the middle and its tasks on the right. A picker floats over the middle to switch. There is no sidebar.
 - **The command line.** `bot new` starts a session. `bot run --bot <name> <prompt>` hands a bot a task. `bot capture <thought>` hands a bot a loose thought to file. All three return as soon as the daemon has the work.
@@ -57,7 +59,7 @@ Tasks are the backbone of the protocol. Everything a bot does is recorded agains
 
 - **A task describes itself.** It has a title, a brief (what to do and how to tell it is done), the bot that coordinates it, an optional project, a phase, a journal of status reports, and an outcome. The brief is enough for any agent to pick the task up cold.
 - **Tasks nest.** A task can have subtasks, to any depth, each with its own brief and outcome. A bot splits a task by creating subtasks. A worker thread belongs to the task it serves, and a parent finishes only once its subtasks have finished or been cancelled.
-- **Work is attached to tasks.** An artifact is a typed record on a task: a file (a Markdown plan, report or note), a pull request or merge request on GitHub or GitLab, a branch, a commit, or a link. Bots attach them with an agent tool, and you can with `bot task attach`. A pull request's state is refreshed only when you configure a forge. Nothing is fetched otherwise.
+- **Work is attached to tasks.** An artifact is a typed record on a task: a file (a Markdown plan, report or note, linked where it lives on disk and followed when it moves; see [Files a task touched](docs/files.md)), a pull request or merge request on GitHub or GitLab, a branch, a commit, or a link. Bots attach them with an agent tool, and you can with `bot task attach`. A pull request's state is refreshed only when you configure a forge. Nothing is fetched otherwise.
 - **Captures become tasks or notes.** A capture waits in the bot's inbox until the bot files it, as a note on an existing task, a subtask, or a new task. Each capture records where it went.
 - **Finished tasks are archived, not lost.** A task that is done, failed or cancelled leaves the task pane after a delay you set, and moves to the archive. It stays read-only in the event log with its subtasks, journal, artifacts and threads. Nothing is deleted.
 - **Bots research the archive.** The daemon keeps a full-text index of every task: brief, journal, outcome, artifacts and thread messages. A bot searches it with the `search_tasks` and `read_task` tools, so you can ask the coordinator what was decided about something months ago. You can search it with `bot tasks search <query>`, and front ends with a wire request.
@@ -127,6 +129,20 @@ Some steps should wait for you. botd lets you say which, and then gets the quest
 - **Fallbacks when you are away.** If no front end is in use, botd uses the notifiers you list under `[notify]`, in order: the operating system's own notifications (the freedesktop notification service on Linux, Notification Center on macOS, toast notifications on Windows), [ntfy](https://ntfy.sh) or any other service you reach through a script, or a webhook. Each notifier says which events it takes, and none sends anything off the machine until you add it.
 - **Any front end can take over.** A front end can register as a notifier over the wire protocol, for example a phone app or a menu bar app, and botd sends it the same asks the TUI gets, with a way to answer. Notification is part of the open protocol, so another daemon or front end can do the same.
 - **Answering is never automatic.** A notification can offer the answers, but only a person on a paired device or the local socket can give one. A notifier script sees the question, never a token that can answer it.
+
+## Skills and the marketplace
+
+A bot is files: a bot file, a soul, the skills it uses and the scripts it calls. Files can be shared, so you should be able to install a bot someone else wrote, or a team of forty, as easily as you write one.
+
+- **Skills on bots.** A skill is an Agent Skills folder in `$XDG_CONFIG_HOME/botd/skills/`. `skills = [...]` in a bot file or a profile names the ones it has. botd hands each thread its skills the way its provider supports, as it does the botd skill, and never writes them into your project or the provider's own folders, so one bot's skills never reach another.
+- **Skills cost little until used.** The agent sees each skill's name and description every turn and reads the rest only when the skill fits the job.
+- **Bots write skills.** A bot that keeps explaining the same procedure proposes a skill with `propose_skill`. `skills` in its `[access]` table says whether that waits for your yes (the default), is written at once with a notice, or is not allowed. A skill that carries scripts always waits, because the scripts run as you.
+- **Packages.** A package is a bot, a team (several bots and their reporting tree, under one top bot) or a set of skills, with its souls, scripts, routines and profiles. Each file is in the same format as your own, so an installed bot is an ordinary file you can read and edit.
+- **A marketplace is a Git repository.** `odonckers/botd-marketplace` is the official one, and `[marketplaces]` adds others, such as a team's private one. A fetch with Git is the only network use, and only when you search, install or update. No accounts, no counts, no telemetry.
+- **Vetted in a pull request.** Every package and every change lands by pull request. CI runs `bot packages check`, which enforces the rules: valid files, text only, no models or accounts, nothing looser than your defaults, bots that reach only their own package, no memory and no secrets. It posts the access summary a user will be shown, and a maintainer and the package's owners review it.
+- **Nothing installs without your yes.** `bot install` checks the package again on your machine, then puts one decision in your queue with every bot, the tree, the access each asks for, and every script in full. On yes it writes the files and records the marketplace, commit and file hashes in `installed.toml`. `--under <bot>` hangs a team under one of your bots, and `--as <prefix>` renames everything when names clash.
+- **Updates show their diff.** `bot packages update` shows what changed since the installed commit and keeps any file you edited. `bot uninstall` removes only files you did not change, and never a bot's memory or log.
+- **Sharing your own.** `bot packages export` turns bots you already have into a package, without their models or memories, ready for a pull request.
 
 ## Many daemons, shared bots
 
@@ -224,6 +240,7 @@ You keep a tab per bot, and your own tools open beside it.
 Work stays attached to its task, and finished tasks stay searchable.
 
 - Artifacts: files, pull and merge requests, branches, commits and links, attached by bots and by `bot task attach`.
+- File links that follow a file when it moves: path, the operating system's file ID, a botd tag in extended attributes and a content fingerprint, folder watching for open tasks, and `bot files`. botd keeps no copies. See [Files a task touched](docs/files.md).
 - Optional forge settings that refresh the state of GitHub and GitLab pull requests.
 - Archiving finished tasks after a delay, and `bot tasks archive`.
 - The task search index, the `search_tasks` and `read_task` tools, `bot tasks search`, and the wire request.
@@ -279,3 +296,14 @@ A bot can do work that needs a screen, on a Linux desktop in a container, while 
 - The `desktop` tool kind and its tools on the agent tool endpoint, mapped by each provider adapter.
 - `bot desktop list`, `view`, `exec`, `stop` and `reset`, with VNC on loopback and take-over that pauses the bot.
 - The `exchange/` folder, desktop steps in the activity log, and `desktop` in `ask_before`.
+
+### 12. Skills and the marketplace
+
+You attach skills to bots, and install a bot, a team or a skill from a marketplace in one step.
+
+- The `skills/` folder, `skills` in bot files, profiles, `[threads]` and `[ask]`, and `bot skills`.
+- Handing skills to each thread through the Claude and Codex adapters, with a per-thread skills folder.
+- `propose_skill`, `[access] skills`, and approval and hashes for skills that carry scripts.
+- The package and marketplace format in the published specifications, and `bot packages new`, `export` and `check`.
+- `[marketplaces]`, `bot packages fetch`, `bot packages search`, `bot install` with `--show`, `--under` and `--as`, `installed.toml`, `bot packages update`, `bot uninstall` and `bot packages list`.
+- The `odonckers/botd-marketplace` repository, made through `odonckers/infra`, with CI that runs `bot packages check` and posts the access summary, required reviews, and a first example package.

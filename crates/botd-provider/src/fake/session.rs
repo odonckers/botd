@@ -139,6 +139,7 @@ impl ProviderDriver for FakeDriver {
                     cwd: request.cwd,
                     env,
                     stderr: Stderr::Kept,
+                    thread: Some(request.thread),
                 })
                 .await
                 .map_err(|e| ProviderError::Failed(format!("the fake did not start: {e}")))?;

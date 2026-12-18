@@ -35,6 +35,10 @@ mod frames;
 pub mod schema;
 mod shell;
 
+pub use botd_domain::{
+    ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
+    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, SpanRow,
+};
 pub use frames::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,
     EventBody, EventFrame, ProviderInfo, RequestBody, RequestFrame, ResponseBody, ResponseFrame,

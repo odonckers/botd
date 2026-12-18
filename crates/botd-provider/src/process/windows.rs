@@ -12,9 +12,10 @@
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use botd_domain::ThreadId;
 use botd_os::process::{self as os, Job};
 use tokio::process::{Child, Command};
 
@@ -76,27 +77,27 @@ pub(super) async fn release(owned: &mut OwnedProcess) -> io::Result<()> {
 }
 
 impl ProcessLedger {
-    /// Remembers a live job, so [`ProcessLedger::runs_in_provider`] can
-    /// find it.
-    pub(super) fn track(&self, tree: &Tree) {
+    /// Remembers a live job and the thread its process serves, so
+    /// [`ProcessLedger::provider_of`] can find it.
+    pub(super) fn track(&self, tree: &Tree, thread: Option<ThreadId>) {
         let mut jobs = self
             .jobs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        jobs.retain(|job| job.strong_count() > 0);
-        jobs.push(Arc::downgrade(&tree.0));
+        jobs.retain(|(job, _)| job.strong_count() > 0);
+        jobs.push((Arc::downgrade(&tree.0), thread));
     }
 
-    /// Whether `pid` runs in the job of a provider process this server
-    /// started.
-    pub fn runs_in_provider(&self, pid: u32) -> bool {
+    /// When `pid` runs in the job of a provider process this server
+    /// started, the thread that process serves, if it serves one.
+    pub fn provider_of(&self, pid: u32) -> Option<Option<ThreadId>> {
         let jobs = self
             .jobs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         jobs.iter()
-            .filter_map(Weak::upgrade)
-            .any(|job| job.contains(pid))
+            .find(|(job, _)| job.upgrade().is_some_and(|job| job.contains(pid)))
+            .map(|(_, thread)| *thread)
     }
 }
 

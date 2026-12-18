@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use botd_domain::ThreadId;
 use botd_os::private;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt as _;
@@ -80,6 +81,11 @@ pub struct LedgerEntry {
     pub start_time: StartTime,
     pub server: ServerInstanceId,
     pub program: String,
+    /// The thread the process serves, when it serves one. The server reads
+    /// it to tell an agent's connection to its own thread. An entry written
+    /// before this field existed has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
 }
 
 /// A provider program to run. The child gets exactly `env` and nothing of
@@ -94,6 +100,9 @@ pub struct ProgramSpec {
     pub cwd: PathBuf,
     pub env: Vec<(OsString, OsString)>,
     pub stderr: Stderr,
+    /// The thread the process serves, which the ledger records. A process
+    /// that serves none, such as a probe, has `None`.
+    pub thread: Option<ThreadId>,
 }
 
 /// Shows the names in `env` and not their values, which can be credentials.
@@ -106,6 +115,7 @@ impl std::fmt::Debug for ProgramSpec {
             .field("cwd", &self.cwd)
             .field("env", &env)
             .field("stderr", &self.stderr)
+            .field("thread", &self.thread)
             .finish()
     }
 }
@@ -153,7 +163,7 @@ pub struct ProcessLedger {
     /// The jobs of the provider processes still open, to tell an agent's
     /// connection from the user's.
     #[cfg(windows)]
-    jobs: std::sync::Mutex<Vec<std::sync::Weak<botd_os::process::Job>>>,
+    jobs: std::sync::Mutex<Vec<(std::sync::Weak<botd_os::process::Job>, Option<ThreadId>)>>,
 }
 
 /// What [`ProcessLedger::reap`] did with each entry another server left.
@@ -289,6 +299,7 @@ impl ProcessLedger {
     pub async fn spawn(self: &Arc<Self>, spec: ProgramSpec) -> io::Result<OwnedProcess> {
         check_program(&spec.program)?;
         let program = spec.program.to_string_lossy().into_owned();
+        let thread = spec.thread;
         let (mut child, tree) = sys::spawn_held(&spec)?;
         let pid = child
             .id()
@@ -299,7 +310,7 @@ impl ProcessLedger {
             Stderr::Piped | Stderr::Discarded => None,
         };
         #[cfg(windows)]
-        self.track(&tree);
+        self.track(&tree, thread);
         let held = OwnedProcess {
             child,
             tree: Some(tree),
@@ -312,7 +323,7 @@ impl ProcessLedger {
         let server = self.server;
         // The blocking task owns the process: if this future is dropped,
         // the task still finishes and dropping its result kills the group.
-        let mut owned = tokio::task::spawn_blocking(move || record(held, server, program))
+        let mut owned = tokio::task::spawn_blocking(move || record(held, server, program, thread))
             .await
             .map_err(io::Error::other)??;
         sys::release(&mut owned).await?;
@@ -398,6 +409,7 @@ fn record(
     mut held: OwnedProcess,
     server: ServerInstanceId,
     program: String,
+    thread: Option<ThreadId>,
 ) -> io::Result<OwnedProcess> {
     let start_time = start_time(held.pgid)
         .ok_or_else(|| io::Error::other("the held process has no start time"))?;
@@ -407,6 +419,7 @@ fn record(
         start_time,
         server,
         program,
+        thread,
     };
     write_durably(&held.path, &serde_json::to_vec(&entry)?)?;
     held.entry = Some(entry);
@@ -565,6 +578,7 @@ mod tests {
             cwd: "/".into(),
             env: vec![("ANTHROPIC_API_KEY".into(), "sk-secret".into())],
             stderr: Stderr::Kept,
+            thread: None,
         };
         let shown = format!("{spec:?}");
         assert!(shown.contains("ANTHROPIC_API_KEY"), "{shown}");

@@ -3,8 +3,10 @@
 
 pub mod ask;
 pub mod config;
+pub mod log;
 pub mod memory;
 pub mod project;
+pub mod reload;
 pub mod serve;
 pub mod service;
 pub mod session;

@@ -9,7 +9,7 @@ use toml_edit::Value;
 use crate::load::FileKind;
 use crate::paths::{Dir, Location};
 use crate::schema::{Applies, DefaultValue, KeyDef, Node, PROJECT, Scope};
-use crate::value::{Kind, ROUTE_KEYS, StrRule, format_duration};
+use crate::value::{Kind, ROUTE_KEYS, StrRule, format_duration, format_size};
 
 // ---- JSON Schema ------------------------------------------------------------
 
@@ -106,6 +106,7 @@ fn string_schema(rule: StrRule) -> Json {
         }
         StrRule::Duration { .. } => Some("^[0-9]+[smhd]$"),
         StrRule::DurationOrEmpty { .. } => Some("^([0-9]+[smhd])?$"),
+        StrRule::Size { .. } => Some("^[0-9]+(B|KiB|MiB|GiB)$"),
         StrRule::HostPort => Some("^.+:[0-9]+$"),
         StrRule::ModelRef => Some("^([^/]+/.+)?$"),
         StrRule::EnvName => Some("^[A-Za-z_][A-Za-z0-9_]*$"),
@@ -120,6 +121,10 @@ fn string_schema(rule: StrRule) -> Json {
     if let Some((min, max)) = duration_bounds(rule) {
         fields.push(("x-botd-minimum", s(&format_duration(min))));
         fields.push(("x-botd-maximum", s(&format_duration(max))));
+    }
+    if let StrRule::Size { min, max } = rule {
+        fields.push(("x-botd-minimum", s(&format_size(min))));
+        fields.push(("x-botd-maximum", s(&format_size(max))));
     }
     obj(fields)
 }
@@ -350,6 +355,10 @@ fn meaning(def: &KeyDef) -> String {
         && let Some((min, max)) = duration_bounds(rule)
     {
         let (min, max) = (format_duration(min), format_duration(max));
+        let _ = write!(text, " From `{min}` to `{max}`.");
+    }
+    if let Kind::Str(StrRule::Size { min, max }) = def.kind {
+        let (min, max) = (format_size(min), format_size(max));
         let _ = write!(text, " From `{min}` to `{max}`.");
     }
     if def.names_credential {
