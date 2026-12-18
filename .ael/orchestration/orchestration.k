@@ -1217,7 +1217,7 @@ ael.Requirement("agents_use_bot") {
 
 ael.Invariant("access_changes_need_the_user") {
     title = "Only the user widens access"
-    statement = "A change an agent asks for to any bot's `[access]` table, to any `ask_before` list, or to a permission mode waits in the decision queue for the user's answer, whatever the asking bot's file says, and is refused if it would give any bot more access than the asking bot has. A config change from an agent is checked against the schema before it is written, and every change and refusal is recorded with its diff."
+    statement = "A change an agent asks for to any bot's `[access]` table, to any `ask_before` list, to a permission mode, or to anything that changes what a session may run, where, or on what instructions (the config schema marks each key free, waiting or never for an agent) waits in the decision queue for the user's answer, whatever the asking bot's file says, and is refused if it would give any bot more access than the asking bot has. A config change from an agent is checked against the schema before it is written, never sets or unsets a key that holds a secret, and every change and refusal is recorded with a diff that shows no secret."
     rationale = "A bot allowed to configure others could otherwise grant itself, or a bot it controls, any power the user withheld."
     category = "security"
     scope = [ref.component("engine"), ref.component("server"), ref.component("config")]

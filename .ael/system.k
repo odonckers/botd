@@ -1887,7 +1887,7 @@ impl.Bind(ref.component("engine").operation("configure")) {
     code = [
         impl.symbol("Engine::configure_for_agent", file = "crates/botd-engine/src/tools/configure.rs", purpose = "Takes an agent's change through the same pipeline as a tool call: the caller's bot, a turn in flight, the bot's configure reach, the widening and never-for-an-agent refusals, and a hold for the person when the change touches access or anything that can run commands."),
         impl.symbol("Engine::configure_as_person", file = "crates/botd-engine/src/configure.rs", purpose = "Makes the person's change as asked, checked against the schema, written to the TOML file the person edits, and recorded as a config.changed step with its diff."),
-        impl.symbol("Directory", file = "crates/botd-engine/src/access.rs", purpose = "configure_reach, widening and configure_covers: what a bot may change and what would give any bot more than the caller has."),
+        impl.symbol("Directory", file = "crates/botd-engine/src/access.rs", purpose = "configure_reach, check_access and configure_covers: what a bot may change and what would give any bot more than the caller has."),
     ]
     verified_by = [
         impl.symbol("a_bot_with_configure_changes_a_setting_and_the_log_keeps_the_diff", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A bot with configure changes a setting, the diff and the author are in the log, and the same call again changes nothing and logs nothing."),
@@ -1896,6 +1896,9 @@ impl.Bind(ref.component("engine").operation("configure")) {
         impl.symbol("a_bot_never_widens_access_beyond_its_own", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change that gives any bot, itself included, more access than the caller has is refused and raises no decision."),
         impl.symbol("a_soul_follows_the_policy_of_the_bot_whose_soul_it_is", file = "crates/botd-engine/tests/access_configure.rs", purpose = "tell writes a soul at once, ask waits for the person, locked refuses."),
         impl.symbol("a_change_that_is_no_valid_setting_is_refused_whole", file = "crates/botd-engine/tests/access_configure.rs", purpose = "An unknown key and a value of the wrong type are refused and nothing is written."),
+        impl.symbol("what_steers_the_persons_next_session_waits_for_their_yes", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A change to ask.run_in, ask.profile, ask.tools or a profile's instructions waits for the person, and never writes before the yes."),
+        impl.symbol("a_key_is_judged_as_the_parser_reads_it", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A quoted or spaced spelling of a never-for-an-agent key is refused as the key it parses to."),
+        impl.symbol("a_diff_never_shows_a_secret_next_to_the_change_or_removed", file = "crates/botd-config/tests/policy.rs", purpose = "A diff redacts a secret line, also on unset and as a context line."),
         impl.symbol("a_person_changes_what_an_agent_may_not", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A person's change to an access key is made at once and recorded."),
         impl.symbol("a_configure_request_is_for_operators_and_agents_alone", file = "crates/botd-server/src/connection.rs", purpose = "An observer and an unknown caller cannot send the configure request."),
     ]

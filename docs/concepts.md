@@ -75,7 +75,7 @@ A refusal says which key would allow the request. It never says whether a bot ex
 
 ## Agents using `bot`
 
-An agent botd runs for a bot can run `bot` from its shell, and botd knows which bot is asking from the process the command runs in. It holds the request to that bot's `[access]` table, as it does a tool call. `configure` says what the bot may change, `soul` how its soul changes, and anything that widens access waits for your yes. Each agent is handed the built-in `botd` skill, which says what botd is, which bot it is and what it may change, and points it to `bot help --agent`, the command reference made from the CLI itself. See [Set up your bots](./setup.md) and [Changing settings](./configuration.md#access).
+An agent botd runs for a bot can run `bot` from its shell, and botd knows which bot is asking from the process the command runs in. It holds the request to that bot's `[access]` table, as it does a tool call. `configure` says what the bot may change, `soul` how its soul changes, and anything that widens access waits for your yes. Each agent is handed the built-in `botd` skill, built for its session when the session opens, which says what botd is, which bot it is and what it may change, and points it to `bot help --agent`, the command reference made from the CLI itself. See [Set up your bots](./setup.md) and [Changing settings](./configuration.md#access).
 
 These rules bind botd's tools. They do not bind an agent that can write the folder the bot files are in, because botd reads such an edit as yours. Keep bots' projects and homes out of the configuration folder, and see [what the table binds](./configuration.md#access).
 
