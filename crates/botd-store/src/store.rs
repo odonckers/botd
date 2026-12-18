@@ -13,7 +13,7 @@ use crate::activity::{self, StepSink};
 use crate::batch::{Batch, Committed, Decision, NewEffect, Outcome};
 use crate::codec::{int, int4, json, params};
 use crate::connection::{self, Connection, Durability, begin_write};
-use crate::error::{CommitError, ErrorKind, OpenError, StoreError};
+use crate::error::{CommitError, OpenError, StoreError};
 use crate::import::{self, Imported};
 use crate::meta::{check_not_newer, meta_version, read_log_id, schema_version, set_meta};
 use crate::read::{self, Reader, fold_stream};
@@ -452,9 +452,7 @@ fn write_steps(
     let mut savepoint = db.transaction()?;
     match activity::insert(&mut savepoint, sink, steps) {
         Ok(_) => savepoint.commit()?,
-        Err(e) if matches!(e.kind(), ErrorKind::Busy | ErrorKind::Io | ErrorKind::Full) => {
-            return Err(e);
-        }
+        Err(e) if e.is_transient() => return Err(e),
         // Dropping the savepoint rolls the steps back.
         Err(_) => {}
     }

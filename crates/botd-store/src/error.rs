@@ -66,6 +66,16 @@ impl StoreError {
         }
     }
 
+    /// Whether waiting and trying again can work: the database is
+    /// unreachable, busy or full, or a file could not be written.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self.kind(),
+            ErrorKind::Busy | ErrorKind::Full | ErrorKind::Io
+        )
+    }
+
     /// A query named a table the database does not have.
     pub(crate) fn is_undefined_table(&self) -> bool {
         matches!(&self.0, Repr::Postgres(e) if e.code() == Some(&SqlState::UNDEFINED_TABLE))

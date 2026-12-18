@@ -531,6 +531,67 @@ fn a_body_over_the_inline_limit_goes_to_an_attachment() {
 }
 
 #[test]
+fn a_body_that_cannot_be_attached_is_lost_and_never_fails_the_command() {
+    let db = TestDatabase::new();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("attachments");
+    let sink = StepSink::new(Attachments::open(&folder).unwrap(), 100);
+    let rec = recorder_with(
+        &db,
+        sink.clone(),
+        Redactor::new(),
+        RecorderSettings::default(),
+    );
+    let mut store = open(&db);
+    store.set_step_sink(sink);
+    // The folder goes, and a file takes its place: nothing can be written.
+    std::fs::remove_dir(&folder).unwrap();
+    std::fs::write(&folder, b"in the way").unwrap();
+    let big = json!({ "output": "y".repeat(500) });
+    let bytes = big.to_string().len().to_string();
+
+    // Through the writer: the step is written with its body marked lost,
+    // not retried for ever, and nothing is dropped.
+    rec.record(NewStep::point("tool.call", "queued").with_body(big.clone()));
+    assert!(rec.flush(Duration::from_secs(5)), "the writer is stuck");
+
+    // With a command: the command commits.
+    let t = thread_id(1);
+    let fresh = ThreadStream::new(t);
+    let decided = fresh.decide(&create_thread());
+    let mut with_big = batch(CommandId::from_u128(1), 1, decided);
+    with_big
+        .steps
+        .push(rec.prepare(NewStep::point("tool.call", "committed").with_body(big)));
+    commit(&mut store, fresh, with_big);
+
+    let session = db.session();
+    assert_eq!(count(&session, "SELECT count(*) FROM events"), 1);
+    for summary in ["queued", "committed"] {
+        assert_eq!(
+            session.scalar(&format!(
+                "SELECT body->'body_lost'->>'bytes' FROM steps WHERE summary = '{summary}'"
+            )),
+            bytes,
+            "{summary}"
+        );
+        assert_eq!(
+            session.scalar(&format!(
+                "SELECT body_attachment IS NULL FROM steps WHERE summary = '{summary}'"
+            )),
+            "t"
+        );
+    }
+    assert_eq!(
+        count(
+            &session,
+            "SELECT count(*) FROM steps WHERE kind = 'log.dropped'"
+        ),
+        0
+    );
+}
+
+#[test]
 fn a_secret_never_reaches_the_table_by_either_path() {
     let db = TestDatabase::new();
     let redactor = Redactor::new();

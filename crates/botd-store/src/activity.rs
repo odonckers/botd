@@ -8,6 +8,7 @@
 //! command. Nothing else can make a [`PreparedStep`], so no step reaches the
 //! database unredacted.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
@@ -305,6 +306,17 @@ impl PreparedStep {
     }
 }
 
+/// What a row holds in place of a body that could not be kept.
+fn lost_body(bytes: usize, why: &std::io::Error) -> String {
+    json!({
+        "body_lost": {
+            "bytes": bytes,
+            "why": format!("the attachment could not be written: {why}"),
+        }
+    })
+    .to_string()
+}
+
 /// Where a step's large body goes, and how large is large.
 ///
 /// The writer and the store's commit path share one, so a limit set while
@@ -356,6 +368,10 @@ impl std::fmt::Debug for StepSink {
 /// whose id is already there is skipped, so writing a step again changes
 /// nothing. A body over the sink's limit goes to the attachment folder first
 /// and the row links its hash.
+///
+/// A body whose attachment cannot be written is lost, not the command's
+/// problem: the row keeps its summary and its body says it was lost
+/// ([`lost_body`]). The record never fails the work it records.
 pub(crate) fn insert(
     db: &mut impl GenericClient,
     sink: &StepSink,
@@ -365,21 +381,31 @@ pub(crate) fn insert(
         return Ok(0);
     }
     let limit = sink.inline_limit();
-    let mut bodies: Vec<Option<&str>> = Vec::with_capacity(steps.len());
+    let mut bodies: Vec<Option<Cow<'_, str>>> = Vec::with_capacity(steps.len());
     let mut linked: Vec<Option<String>> = Vec::with_capacity(steps.len());
     for step in steps {
-        match (&step.body, &sink.attachments) {
+        let attached = match (&step.body, &sink.attachments) {
             (Some(body), Some(attachments)) if body.len() > limit => {
-                let hash = attachments.put(body.as_bytes())?;
+                Some((body, attachments.put(body.as_bytes())))
+            }
+            _ => None,
+        };
+        match attached {
+            Some((_, Ok(hash))) => {
                 bodies.push(None);
                 linked.push(Some(hash.to_string()));
             }
-            (body, _) => {
-                bodies.push(body.as_deref());
+            Some((body, Err(e))) => {
+                bodies.push(Some(Cow::Owned(lost_body(body.len(), &e))));
+                linked.push(None);
+            }
+            None => {
+                bodies.push(step.body.as_deref().map(Cow::Borrowed));
                 linked.push(None);
             }
         }
     }
+    let bodies: Vec<Option<&str>> = bodies.iter().map(Option::as_deref).collect();
     let ids: Vec<String> = steps.iter().map(|s| s.id.to_string()).collect();
     let at: Vec<SystemTime> = steps.iter().map(|s| s.at).collect();
     let column = |f: fn(&PreparedStep) -> Option<&str>| -> Vec<Option<&str>> {

@@ -19,7 +19,7 @@ use postgres::Client;
 
 use crate::activity::{NewStep, PreparedStep, StepSink, insert};
 use crate::connection::{self, Durability};
-use crate::error::{ErrorKind, StoreError};
+use crate::error::StoreError;
 use crate::redact::Redactor;
 use crate::target::Target;
 
@@ -333,7 +333,7 @@ impl Writer {
         loop {
             match self.try_insert(batch) {
                 Ok(inserted) => return inserted,
-                Err(e) if is_transient(&e) => {
+                Err(e) if e.is_transient() => {
                     tries += 1;
                     if !self.shared.pause(pause) && tries >= TRIES_WHEN_CLOSING {
                         self.give_up(batch, &format!("the database stayed away: {e}"));
@@ -357,7 +357,7 @@ impl Writer {
         for step in batch {
             match self.try_insert(std::slice::from_ref(step)) {
                 Ok(n) => inserted += n,
-                Err(e) if is_transient(&e) => inserted += self.write(std::slice::from_ref(step)),
+                Err(e) if e.is_transient() => inserted += self.write(std::slice::from_ref(step)),
                 Err(e) => self.give_up(std::slice::from_ref(step), &format!("refused: {e}")),
             }
         }
@@ -382,10 +382,4 @@ impl Writer {
         }
         result
     }
-}
-
-/// Whether waiting and trying again can work: the database is unreachable,
-/// busy or full, or a file could not be written.
-fn is_transient(e: &StoreError) -> bool {
-    matches!(e.kind(), ErrorKind::Busy | ErrorKind::Full | ErrorKind::Io)
 }
