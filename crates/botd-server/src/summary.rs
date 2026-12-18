@@ -389,6 +389,7 @@ fn agent_decisions(thread: &Thread) -> impl Iterator<Item = AgentDecision> + '_ 
         kind: d.kind(),
         question: d.question().to_owned(),
         options: d.options().to_vec(),
+        gate: d.gate().cloned(),
         raised_at: d.raised_at(),
     })
 }

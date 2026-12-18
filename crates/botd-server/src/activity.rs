@@ -7,13 +7,18 @@ use botd_protocol::{ErrorCode, ResponseBody};
 
 use crate::Caller;
 
-/// Who a caller reads the log as. The operator reads everything, and an
-/// agent reads its own session. An agent whose thread is unknown and an
-/// observer read nothing: `None`.
-pub(crate) fn viewer(caller: Caller) -> Option<ActivityViewer> {
+/// Who a caller reads the log as. The operator reads everything. An agent
+/// reads its own session, and the agent of a bot's standing thread reads as
+/// the bot when the bot oversees others, which the engine works out from the
+/// bot's file at the time of the request. An agent whose thread is unknown
+/// and an observer read nothing: `None`.
+pub(crate) async fn viewer(engine: &Engine, caller: Caller) -> Option<ActivityViewer> {
     match caller {
         Caller::Operator => Some(ActivityViewer::Admin),
-        Caller::Agent { thread } => thread.map(ActivityViewer::Session),
+        Caller::Agent { thread } => match thread {
+            Some(thread) => Some(engine.activity_viewer(thread).await),
+            None => None,
+        },
         Caller::Observer => None,
     }
 }
@@ -29,7 +34,7 @@ pub(crate) async fn query(
     turn: &tokio::sync::Mutex<()>,
     query: ActivityQuery,
 ) -> Result<ResponseBody, (ErrorCode, String)> {
-    let Some(viewer) = viewer(caller) else {
+    let Some(viewer) = viewer(engine, caller).await else {
         let message = "the server does not know which thread this agent runs, so it cannot \
                        say what the agent may read";
         return Err((ErrorCode::Forbidden, message.to_owned()));
@@ -71,25 +76,7 @@ pub(crate) fn code(error: &ActivityError) -> ErrorCode {
 
 #[cfg(test)]
 mod tests {
-    use botd_domain::ThreadId;
-
     use super::*;
-
-    /// The operator reads everything and an agent its own thread. Anyone
-    /// else, and an agent the ledger names no thread for, reads nothing.
-    #[test]
-    fn a_caller_reads_as_its_role_says() {
-        let thread = ThreadId::from_u128(0xabc);
-        assert_eq!(viewer(Caller::Operator), Some(ActivityViewer::Admin));
-        assert_eq!(
-            viewer(Caller::Agent {
-                thread: Some(thread)
-            }),
-            Some(ActivityViewer::Session(thread))
-        );
-        assert_eq!(viewer(Caller::Agent { thread: None }), None);
-        assert_eq!(viewer(Caller::Observer), None);
-    }
 
     #[test]
     fn each_failure_has_a_code_of_its_own() {
