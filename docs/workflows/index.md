@@ -25,7 +25,7 @@ flowchart TB
 2. **The bot runs the work.** It splits the task, starts threads, and keeps going when every front end is closed. You can watch any thread, or not.
 3. **It comes back only when it needs you.** A question or an approval lands in the decision queue, and botd tells the front end you are using now, or your system's notifications when none is open.
 4. **You review with your own tools.** Diffs open in ydiff or delta, history in lazygit, plans and notes in leaf. botd draws none of these itself.
-5. **The work stays findable.** A finished task keeps its brief, journal and artifacts in the archive, and bots can search it later.
+5. **The work stays findable.** A finished task keeps its brief, journal and artifacts in the archive, with links to [the files it touched](../files.md), and bots can search it later.
 
 ## Pick your setup
 
