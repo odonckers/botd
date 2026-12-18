@@ -50,3 +50,4 @@ A turn your server primed and recorded shows no memory steps marked as failed or
 - [Priming](../specs/priming.md): every rule a memory server keeps.
 - [Memory protocol](../specs/memory.md): the curation calls, the file format and the errors.
 - [botmemd](../botmemd.md): how the reference server fills each layer.
+- [Client packages](https://github.com/odonckers/botd/blob/main/plans/sdks.md): planned packages in Rust, TypeScript, Python and Go that serve the memory protocol for you.

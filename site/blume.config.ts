@@ -70,6 +70,7 @@ export default defineConfig({
     { from: "/providers", to: "/harnesses", status: 301 },
     { from: "/status", to: "https://github.com/odonckers/botd/blob/main/ROADMAP.md#status", status: 301 },
     { from: "/files", to: "https://github.com/odonckers/botd/blob/main/plans/files.md", status: 301 },
+    { from: "/sdks", to: "https://github.com/odonckers/botd/blob/main/plans/sdks.md", status: 301 },
     { from: "/skills", to: "https://github.com/odonckers/botd/blob/main/plans/skills.md", status: 301 },
     { from: "/marketplace", to: "https://github.com/odonckers/botd/blob/main/plans/marketplace.md", status: 301 },
     { from: "/workflows/machines", to: "https://github.com/odonckers/botd/blob/main/plans/machines.md", status: 301 },
