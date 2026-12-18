@@ -170,6 +170,7 @@ dependencies = [
  "botd-provider-api",
  "botd-provider-claude",
  "botd-provider-codex",
+ "botd-provider-pi",
  "botd-server",
  "botd-store",
  "botd-tui",
@@ -326,6 +327,18 @@ name = "botd-provider-codex"
 version = "0.1.0"
 dependencies = [
  "botd-provider",
+]
+
+[[package]]
+name = "botd-provider-pi"
+version = "0.1.0"
+dependencies = [
+ "botd-provider",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

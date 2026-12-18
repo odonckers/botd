@@ -813,7 +813,7 @@ choice! {
         ConventionalCommits = "conventional_commits",
         Custom = "custom",
     }
-    Driver { Claude = "claude", Codex = "codex", Acp = "acp", Api = "api" }
+    Driver { Claude = "claude", Codex = "codex", Pi = "pi", Acp = "acp", Api = "api" }
     /// The wire format an `api` instance speaks.
     Api { Mistral = "mistral", Openai = "openai" }
     Rex { Auto = "auto", Off = "off" }

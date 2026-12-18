@@ -145,10 +145,10 @@ ael.Constraint("unix_first") {
 
 ael.Constraint("provider_cli_protocols") {
     title = "Provider CLIs set the protocol"
-    statement = "Each provider is reached through the stdio protocol its own CLI exposes, at the versions the adapter declares it supports. An ACP agent is reached through the Agent Client Protocol, at the protocol version botd speaks."
+    statement = "Each provider is reached through the stdio protocol its own CLI exposes, at the versions the adapter declares it supports. An ACP agent is reached through the Agent Client Protocol, at the protocol version botd speaks. pi is reached through its RPC mode, with commands the adapter checks pi answers, and a pi that does not is reported, never guessed at."
     rationale = "botd does not control these protocols. An adapter must detect an unsupported CLI version and report it, never guess."
     category = "compatibility"
-    scope = [ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
+    scope = [ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_pi")]
 }
 
 # ---- Cross-cutting invariants ----------------------------------------------
@@ -211,6 +211,7 @@ ael.Component("domain") {
         ael.Forbid(ref.component("provider_claude")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("provider_codex")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("provider_acp")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("provider_pi")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("provider_api_loop")) { per = [ref.decision("pure_domain_core")] }
     ]
 }
@@ -232,6 +233,7 @@ ael.Component("config") {
         ael.Forbid(ref.component("provider_claude")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("provider_codex")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("provider_acp")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("provider_api_loop")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("protocol")) { reason = "Config is a leaf below the protocol and the client runtime." }
         ael.Forbid(ref.component("client")) { reason = "Config is a leaf below the protocol and the client runtime." }
@@ -260,6 +262,7 @@ ael.Component("store") {
         ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("provider_pi")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("engine_is_provider_blind")] }
     ]
 }
@@ -283,6 +286,7 @@ ael.Component("provider_api") {
         ael.Forbid(ref.component("provider_claude")) { reason = "The interface is below every adapter." }
         ael.Forbid(ref.component("provider_codex")) { reason = "The interface is below every adapter." }
         ael.Forbid(ref.component("provider_acp")) { reason = "The interface is below every adapter." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "The interface is below every adapter." }
         ael.Forbid(ref.component("provider_api_loop")) { reason = "The interface is below every adapter." }
     ]
 }
@@ -299,6 +303,7 @@ ael.Component("provider_claude") {
     forbids = [
         ael.Forbid(ref.component("provider_codex")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("provider_acp")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("provider_api_loop")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
@@ -322,6 +327,7 @@ ael.Component("provider_codex") {
     forbids = [
         ael.Forbid(ref.component("provider_claude")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("provider_acp")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("provider_api_loop")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
@@ -344,6 +350,31 @@ ael.Component("provider_acp") {
     ]
     forbids = [
         ael.Forbid(ref.component("provider_api_loop")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("provider_claude")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("provider_codex")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
+        ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
+        ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
+    ]
+}
+
+ael.Component("provider_pi") {
+    title = "pi adapter"
+    statement = "Drives pi, a small open coding agent with many providers, through `pi --mode rpc` as a child process and maps its JSON-line commands, responses and events to normalized provider events. pi asks before nothing, so the adapter offers only the full_access permission mode."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("pi_cli")) { purpose = "Spawns pi in its RPC mode and speaks JSON lines on its stdio." }
+    ]
+    forbids = [
+        ael.Forbid(ref.component("provider_api_loop")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("provider_acp")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("provider_claude")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("provider_codex")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
@@ -369,6 +400,7 @@ ael.Component("provider_api_loop") {
         ael.Forbid(ref.component("provider_claude")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("provider_codex")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("provider_acp")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted. The conversation file is the adapter's own record, in botd's data folder." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
@@ -397,6 +429,7 @@ ael.Component("vcs") {
         ael.Forbid(ref.component("provider_claude")) { reason = "vcs runs git and knows nothing about providers." }
         ael.Forbid(ref.component("provider_codex")) { reason = "vcs runs git and knows nothing about providers." }
         ael.Forbid(ref.component("provider_acp")) { reason = "vcs runs git and knows nothing about providers." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "vcs runs git and knows nothing about providers." }
         ael.Forbid(ref.component("provider_api_loop")) { reason = "vcs runs git and knows nothing about providers." }
         ael.Forbid(ref.component("protocol")) { reason = "vcs has no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "vcs has no knowledge of clients." }
@@ -427,6 +460,7 @@ ael.Component("engine") {
         ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("provider_pi")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("protocol")) { per = [ref.decision("engine_is_a_library")] }
         ael.Forbid(ref.component("server")) { per = [ref.decision("engine_is_a_library")] }
@@ -454,6 +488,7 @@ ael.Component("protocol") {
         ael.Forbid(ref.component("provider_claude")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("provider_codex")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("provider_acp")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("provider_api_loop")) { reason = "The protocol crate is linked into clients, which must not link server code." }
     ]
 }
@@ -476,6 +511,7 @@ ael.Component("server") {
         ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("provider_pi")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("engine_is_provider_blind")] }
         ael.Forbid(ref.component("client")) { reason = "The two ends share only the protocol crate." }
         ael.Forbid(ref.component("tui")) { reason = "The two ends share only the protocol crate." }
@@ -504,6 +540,7 @@ ael.Component("client") {
         ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("provider_pi")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("clients_see_only_the_wire")] }
     ]
 }
@@ -534,6 +571,7 @@ ael.Component("tui") {
         ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("provider_pi")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("clients_see_only_the_wire")] }
     ]
 }
@@ -549,6 +587,7 @@ ael.Component("cli") {
         ael.Use(ref.component("provider_claude")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("provider_codex")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("provider_acp")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("provider_pi")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("provider_api_loop")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands: `bot backup` and `bot restore` dump and load it, and `botd status` asks it for its version and size." }
         ael.Use(ref.component("tui")) { purpose = "The default command." }
@@ -580,6 +619,7 @@ ael.Component("memory") {
         ael.Forbid(ref.component("provider_claude")) { reason = "Memory knows nothing about providers." }
         ael.Forbid(ref.component("provider_codex")) { reason = "Memory knows nothing about providers." }
         ael.Forbid(ref.component("provider_acp")) { reason = "Memory knows nothing about providers." }
+        ael.Forbid(ref.component("provider_pi")) { reason = "Memory knows nothing about providers." }
         ael.Forbid(ref.component("provider_api_loop")) { reason = "Memory knows nothing about providers." }
     ]
 }
@@ -609,6 +649,13 @@ ael.Component("codex_cli") {
 ael.Component("acp_agent") {
     title = "ACP agent"
     statement = "An executable that speaks the Agent Client Protocol on its stdio, installed and signed in by the user: Mistral Vibe's `vibe-acp`, or any other agent the user configures."
+    external = True
+    runtime = "subprocess_cli"
+}
+
+ael.Component("pi_cli") {
+    title = "pi"
+    statement = "The pi coding agent's executable and its RPC mode, installed by the user and signed in with pi's own flow or an API key."
     external = True
     runtime = "subprocess_cli"
 }
@@ -1085,6 +1132,10 @@ impl.Bind(ref.component("provider_codex")) {
 
 impl.Bind(ref.component("provider_acp")) {
     owns = [impl.glob("crates/botd-provider-acp/**")]
+}
+
+impl.Bind(ref.component("provider_pi")) {
+    owns = [impl.glob("crates/botd-provider-pi/**")]
 }
 
 impl.Bind(ref.component("provider_api_loop")) {

@@ -98,6 +98,7 @@ flowchart LR
     cmp_provider_5f_api_5f_loop["provider_api_loop"]
     cmp_provider_5f_claude["provider_claude"]
     cmp_provider_5f_codex["provider_codex"]
+    cmp_provider_5f_pi["provider_pi"]
     cmp_server["server"]
     cmp_store["store"]
     cmp_tui["tui"]
@@ -110,6 +111,7 @@ flowchart LR
     cmp_git_5f_cli["git_cli"]
     cmp_memory_5f_server["memory_server"]
     cmp_model_5f_api["model_api"]
+    cmp_pi_5f_cli["pi_cli"]
     cmp_postgres["postgres"]
     cmp_rex["rex"]
   end
@@ -120,6 +122,7 @@ flowchart LR
   cmp_cli --> cmp_provider_5f_api_5f_loop
   cmp_cli --> cmp_provider_5f_claude
   cmp_cli --> cmp_provider_5f_codex
+  cmp_cli --> cmp_provider_5f_pi
   cmp_cli --> cmp_server
   cmp_cli --> cmp_store
   cmp_cli --> cmp_tui
@@ -137,6 +140,8 @@ flowchart LR
   cmp_provider_5f_claude -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_provider_5f_codex --> cmp_codex_5f_cli
   cmp_provider_5f_codex -->|"via provider_adapter"| cmp_provider_5f_api
+  cmp_provider_5f_pi --> cmp_pi_5f_cli
+  cmp_provider_5f_pi -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_server --> cmp_engine
   cmp_server -->|"via wire_protocol"| cmp_protocol
   cmp_store --> cmp_postgres

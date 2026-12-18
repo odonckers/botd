@@ -41,6 +41,7 @@ const BASICS: [&str; 15] = [
 /// adapter for. This is the only place adapters are named.
 ///
 /// The built-in `claude` and `codex` instances exist with no configuration.
+/// `pi` exists only when its table is written.
 /// `mistral` is known by name but exists only when its table is written, so
 /// no ACP agent is started for a user who never configured one.
 /// One that `configured` does not name registers only when it can, and is
@@ -62,6 +63,7 @@ pub fn register(
             let driver = match instance.driver {
                 Driver::Claude => claude(name, instance, ledger),
                 Driver::Codex => Err("this build has no codex adapter".to_owned()),
+                Driver::Pi => pi(name, instance, ledger, data_dir),
                 Driver::Acp => acp(name, instance, ledger),
                 Driver::Api => api(name, instance, ledger, data_dir, &credentials),
             };
@@ -117,6 +119,33 @@ fn claude(
         ProviderInstanceId(name.to_owned()),
         program,
         &env,
+        Arc::clone(ledger),
+    ))
+}
+
+/// The driver of a pi instance, which keeps its session files under
+/// `data_dir`. It starts no process until a probe or a session needs one.
+fn pi(
+    name: &str,
+    instance: &ProviderInstance,
+    ledger: &Arc<ProcessLedger>,
+    data_dir: &Path,
+) -> Result<Arc<dyn ProviderDriver>, String> {
+    let settings = botd_provider_pi::Settings {
+        program: executable(&instance.binary)?,
+        env: environment(instance)?,
+        home: home(instance)?,
+        data_dir: data_dir.to_owned(),
+    };
+    if !instance.settings.args.is_empty() {
+        eprintln!(
+            "botd: provider instance `{name}`: `args` is ignored: the pi adapter builds the \
+             command line itself"
+        );
+    }
+    Ok(botd_provider_pi::driver(
+        ProviderInstanceId(name.to_owned()),
+        settings,
         Arc::clone(ledger),
     ))
 }

@@ -179,10 +179,22 @@ home = "~/.pi/agent"   # passed as PI_CODING_AGENT_DIR
 | Model | `set_model`, from `get_available_models` |
 | A `thinking` model option | `set_thinking_level` |
 | Compact | `compact` |
-| Resume | sessions kept in a folder botd gives each instance with `--session-dir`, opened with `switch_session` |
-| Fork | `fork` at the turn's entry |
-| `tools` | `--tools`: `read` is `read`, `grep`, `find` and `ls`, `edit` is `edit` and `write`, `shell` is `bash`. pi has no web tool. |
+| Resume | pi's session files, kept in `$XDG_DATA_HOME/botd/pi-sessions/<instance>/` with `--session-dir`. botd stores pi's session id and opens the file with `switch_session`. If the file is gone, the thread starts a new pi session. |
+| Fork and rollback | Not offered. pi's `fork` switches the process's own session, and its entries do not map to botd's turns reliably. |
+| Attachments | Not sent yet. |
+| `tools` | `--tools`: `read` is `read`, `grep`, `find` and `ls`, `edit` is `edit` and `write`, `shell` is `bash`. pi has no web tool, so a thread allowed only `web` gets no built-in tool. |
+| The botd tools | A small extension file in a private temporary folder registers them as `mcp__botd__<tool>` and calls botd's endpoint over HTTP itself. The folder also holds the token in a file the extension reads once and deletes, so the token is never in pi's environment or in the extension, and botd removes the folder when the thread closes. |
 | No network of its own | `PI_OFFLINE=1`, always |
+
+A thread that limits tools or has the botd tools loads no extension of the user's, because an extension could widen the tool set while it runs. A thread with the botd tools loads only botd's extension. pi's MCP support is not loaded, so no server in `~/.pi/agent/mcp.json` or a trusted project's `.pi/mcp.json` starts, and a server named `botd` there changes nothing. A thread with no botd tools starts pi with `--no-mcp`.
+
+Two things follow for a user of pi. Adding the endpoint turns the user's own pi extensions off for that thread. And an extension of the user's that replaces pi's MCP support is not told about `--no-mcp`, so where it loads, such as in a thread that does not limit tools and has no endpoint, it still starts the servers it knows.
+
+The token for the botd tools is on no command line and not in pi's environment. pi's `bash` tool can read its own environment, so botd replaces the token and every value the instance sets in `env` wherever it records text, arguments, results or pi's error output.
+
+botd starts pi with `--no-approve` when it has not trusted the project, so project prompts, skills and extensions stay unloaded. For a trusted project it leaves the decision to pi and never passes `--approve`. Context files such as `AGENTS.md` and `CLAUDE.md` still load. A pi extension that asks the user a question gets a cancelled answer, because botd has no surface for it yet.
+
+botd treats pi as signed in when `get_available_models` lists at least one model. The probe runs `pi --version`, then a throwaway RPC process with no session, extensions, MCP or tools. Steering carries text only. The instance's `PI_CODING_AGENT` is removed from pi's environment.
 
 pi can sign in to some vendors' consumer plans. A plan's terms decide whether a third-party agent may use it, and Anthropic's do not allow it for a Claude plan, so give a pi instance API keys, or sign-ins whose terms allow it. botd cannot see which pi uses.
 
