@@ -12,6 +12,7 @@ pub mod serve;
 pub mod service;
 pub mod session;
 pub mod status;
+pub mod tasks;
 
 /// Exit codes. Usage errors share clap's code, 2.
 pub mod exit {

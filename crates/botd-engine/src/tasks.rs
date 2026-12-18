@@ -56,8 +56,9 @@ pub struct Submitted {
 /// Why a task was not filed.
 #[derive(Debug)]
 pub enum SubmitError {
-    /// The server has no such bot. `known` names the ones it has.
+    /// The server has no bot called `name`. `known` names the ones it has.
     NoSuchBot {
+        name: BotName,
         known: Vec<String>,
     },
     /// No project has that title, or the path is not a folder.
@@ -71,9 +72,15 @@ pub enum SubmitError {
 impl std::fmt::Display for SubmitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoSuchBot { known } if known.is_empty() => f.write_str("the server has no bots"),
-            Self::NoSuchBot { known } => {
-                write!(f, "no such bot; the server has: {}", known.join(", "))
+            Self::NoSuchBot { name, known } if known.is_empty() => {
+                write!(f, "no bot is called {name}, and the server has none")
+            }
+            Self::NoSuchBot { name, known } => {
+                write!(
+                    f,
+                    "no bot is called {name}; the bots are {}",
+                    known.join(", ")
+                )
             }
             Self::ProjectNotFound(why) => f.write_str(why),
             Self::Rejected(rejection) => write!(f, "the bot refused the task: {rejection}"),
@@ -169,6 +176,7 @@ impl Engine {
             .find(|b| b.name == name.as_str())
             .map(|b| b.id)
             .ok_or_else(|| SubmitError::NoSuchBot {
+                name: name.clone(),
                 known: bots.into_iter().map(|b| b.name).collect(),
             })
     }

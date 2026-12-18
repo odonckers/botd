@@ -122,6 +122,7 @@ mod tests {
     #[test]
     fn a_failed_submit_gets_the_code_the_page_names() {
         let known = || SubmitError::NoSuchBot {
+            name: BotName::new("writer").unwrap(),
             known: vec!["chief".to_owned()],
         };
         let cases = [

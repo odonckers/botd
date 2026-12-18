@@ -16,14 +16,14 @@ bot run --wait "Why does the build fail on main?"   # stay until it is over
 echo "Rename the old API." | bot run -              # the prompt from standard input
 ```
 
-`bot run` sends the prompt and prints the task's id and the bot that took it, then returns. The work goes on in the daemon. A bot that is busy takes the task when its turn ends.
+`bot run` sends the prompt and prints the task's id, says on standard error which bot took it, then returns. The work goes on in the daemon. A bot that is busy takes the task when its turn ends.
 
 | Option | Meaning |
 | --- | --- |
 | `--bot <name>` | The bot to hand the work to. The default is the bot `[bots] default` names, chief unless you changed it. |
 | `--project <name or path>` | Where the work happens: the title of a project, or a path to a folder on the daemon's machine. A value with a `/` in it, or that starts with `.` or `~`, is a path. The default is the folder you ran `bot` in. |
 | `--title <text>` | A line to show for the task. The default is the first line of the prompt. |
-| `--wait` | Stay attached and print each status line as the bot reports it, then the outcome. The exit status is 0 when the task is done, and 1 when it failed or was cancelled. |
+| `--wait` | Stay attached and print each status line as the bot reports it, then the summary when the task is done. The exit status is 0 when the task is done, and 1 when it failed or was cancelled, with the reason on standard error. |
 
 A prompt is the rest of the command line joined with spaces. `-`, or no prompt on a command line whose input is not a terminal, reads it from standard input.
 
@@ -59,4 +59,4 @@ bot task 0193b0a1          # one task in full: brief, journal, outcome, subtasks
 bot task 0193b0a1 --cancel
 ```
 
-`bot tasks` shows each task on a line: the start of its id, its phase, its bot, its title and, for an open task, the latest status line the bot reported. Subtasks are indented under their parent, and a task that is waiting on you is marked. `--bot <name>` shows one bot's tasks. `bot task` also lists the task's threads, each under the thread that started it. It reads them from the [wire protocol](./protocol/frames.md#tasks), so a front end of your own can show the same.
+`bot tasks` shows each task on a line: the start of its id, its phase, its bot, its title and, for an open task, the latest status line the bot reported. The oldest task comes first. Subtasks are indented under their parent, and a task that is waiting on you is marked. `--bot <name>` shows one bot's tasks. `bot task` also lists the task's threads, each under the thread that started it, and takes `--json`. It reads them from the [wire protocol](./protocol/frames.md#tasks), so a front end of your own can show the same.

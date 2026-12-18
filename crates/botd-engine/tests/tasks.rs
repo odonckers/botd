@@ -898,7 +898,7 @@ async fn a_task_names_its_project_by_title_or_path() {
         )
         .await;
     assert!(
-        matches!(&unknown, Err(SubmitError::NoSuchBot { known }) if known == &["chief"]),
+        matches!(&unknown, Err(SubmitError::NoSuchBot { known, .. }) if known == &["chief"]),
         "{unknown:?}"
     );
     assert_eq!(
