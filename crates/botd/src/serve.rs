@@ -241,7 +241,15 @@ pub fn serve(flags: &[String]) -> ExitCode {
             }
         };
         eprintln!("botd: serving on {}", server.socket().display());
+        let live = server.live_keys();
+        let watch = tokio::spawn(crate::reload::follow(
+            paths,
+            flags.to_vec(),
+            crate::reload::EVERY,
+            move |config| live.apply(config),
+        ));
         server.run(shutdown()).await;
+        watch.abort();
         ExitCode::SUCCESS
     })
 }

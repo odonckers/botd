@@ -61,6 +61,7 @@ fn duplicate_accepted_command_writes_nothing_and_returns_first_outcome() {
     let other = Batch {
         command: cmd(1),
         recorded_at: Timestamp(40),
+        steps: vec![],
         decision: Decision::Accept {
             events: vec![ThreadEvent::ThreadArchived],
             effects: vec![effect(cmd(99), StreamId::Thread(t))],
@@ -238,6 +239,7 @@ fn a_batch_the_reducer_ignores_is_refused_without_writing() {
     let bogus = Batch {
         command: cmd(2),
         recorded_at: Timestamp(2),
+        steps: vec![],
         decision: Decision::Accept {
             events: vec![
                 ThreadEvent::ThreadRenamed { title: "ok".into() },

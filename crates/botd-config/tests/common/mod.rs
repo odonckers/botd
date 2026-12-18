@@ -43,6 +43,8 @@ fn string_sample(rule: StrRule, default: Option<&str>) -> String {
         }
         StrRule::Duration { .. } => "2h",
         StrRule::DurationOrEmpty { .. } => "3d",
+        // Eight mebibytes, which no size key here has as its default.
+        StrRule::Size { .. } => "8MiB",
         StrRule::HostPort => "127.0.0.1:9000",
         StrRule::ModelRef => "claude/opus",
         StrRule::EnvName => "SAMPLE_VAR",

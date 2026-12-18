@@ -121,14 +121,24 @@ impl Target {
     /// connects, on `spawn_blocking` or a thread of its own.
     pub fn connect(&self) -> Result<Client, postgres::Error> {
         let mut config = self.config.clone();
-        if let (None, Some(password)) = (config.get_password(), self.password()) {
+        if let (None, Some(password)) = (config.get_password(), self.password_from_environment()) {
             config.password(password);
         }
         config.connect(NoTls)
     }
 
+    /// The password a connection to this target logs in with, if there is
+    /// one. It is for keeping the password out of the activity log and for
+    /// nothing else.
+    pub fn password(&self) -> Option<String> {
+        match self.config.get_password() {
+            Some(bytes) => String::from_utf8(bytes.to_vec()).ok(),
+            None => self.password_from_environment(),
+        }
+    }
+
     /// The password for this target from the environment, if any.
-    fn password(&self) -> Option<String> {
+    fn password_from_environment(&self) -> Option<String> {
         if let Some(password) = std::env::var_os("PGPASSWORD").filter(|p| !p.is_empty()) {
             return password.into_string().ok();
         }

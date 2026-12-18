@@ -72,6 +72,7 @@ pub fn batch<E>(
     Batch {
         command,
         recorded_at: Timestamp(at),
+        steps: vec![],
         decision: match decided {
             Ok(events) => Decision::Accept {
                 events,

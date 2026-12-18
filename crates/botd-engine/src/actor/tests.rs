@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    ModelId, ModelSelection, PermissionMode, ProjectId, RequestAnswer, RequestDetails, UserMessage,
+    ModelId, ModelSelection, PermissionMode, ProjectId, RequestAnswer, RequestDetails, StreamId,
+    StreamVersion, UserMessage,
 };
 use botd_provider::fake::{FakeDriver, FakeProgram};
 use botd_provider::{ProcessLedger, ServerInstanceId};
 use botd_store::testing::TestDatabase;
-use botd_store::{Durability, Store};
+use botd_store::{Batch, Decision, Durability, Store};
 
 use super::*;
 use crate::{Engine, EngineConfig, NoCheckpoints};
@@ -163,6 +164,7 @@ impl Harness {
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
             memory: Err("no memory in these tests".to_owned()),
+            activity: crate::ActivityConfig::new(dir.path().join("attachments")),
         })
         .await
         .unwrap();
@@ -216,7 +218,8 @@ async fn a_refusal_under_a_derived_id_is_not_kept_and_a_clients_is() {
     let again = actor.commit(derived, accept).await.unwrap();
     assert!(matches!(again, Outcome::Accepted { .. }), "{again:?}");
 
-    let id = Id::Client(CommandId::from_u128(0xC1));
+    let sent = send();
+    let id = Id::Client(CommandId::from_u128(0xC1), &sent);
     actor.commit(id, refuse).await.unwrap();
     let again = actor.commit(id, accept).await.unwrap();
     assert_eq!(again, Outcome::Rejected(Rejection::EmptyMessage));
@@ -245,6 +248,7 @@ async fn a_thread_the_store_refuses_every_time_stops_and_the_rest_boot() {
                         Batch {
                             command,
                             recorded_at: now(),
+                            steps: vec![],
                             decision: Decision::Accept {
                                 events,
                                 effects: vec![],

@@ -12,6 +12,7 @@
 
 mod connection;
 mod hub;
+mod live;
 mod summary;
 
 use std::fs::{File, OpenOptions};
@@ -34,6 +35,7 @@ use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
 use tokio::net::{UnixListener, UnixStream};
 
 pub use connection::HEARTBEAT;
+pub use live::LiveKeys;
 
 /// The model id a server asks for when neither the client nor
 /// `threads.default_model` names one: the provider CLI's own default.
@@ -381,6 +383,7 @@ impl Server {
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
             memory: memory(paths, config),
+            activity: live::activity(paths, config),
         })
         .await
         .map_err(ServeError::Engine)?;
@@ -432,6 +435,12 @@ impl Server {
 
     pub fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// A handle that applies the configuration's live keys while the
+    /// server runs, which [`run`](Self::run) takes away.
+    pub fn live_keys(&self) -> LiveKeys {
+        LiveKeys::new(self.engine.clone())
     }
 
     /// Accepts connections until `shutdown` resolves, then closes every

@@ -14,7 +14,7 @@ use support::{
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/schema.txt");
 
-/// What the catalog says about every table, index, trigger and function the
+/// What the catalog says about every table, view, index, trigger and function the
 /// store made, as text that does not depend on the server's locale or the
 /// order objects were made in, followed by the versions in `meta`.
 fn schema_text(session: &Session) -> String {
@@ -39,9 +39,14 @@ fn schema_text(session: &Session) -> String {
              JOIN pg_class c ON c.oid = a.attrelid
              JOIN pg_type t ON t.oid = a.atttypid
              LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v')
                AND a.attnum > 0 AND NOT a.attisdropped
              ORDER BY c.relname COLLATE \"C\", a.attnum",
+        ),
+        (
+            true,
+            "SELECT 'view ' || relname || coalesce(' ' || reloptions::text, '')
+             FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'v'",
         ),
         (
             true,

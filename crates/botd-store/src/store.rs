@@ -9,6 +9,7 @@ use botd_domain::{
 use postgres::{Client, Transaction};
 use uuid::Uuid;
 
+use crate::activity::{self, StepSink};
 use crate::batch::{Batch, Committed, Decision, NewEffect, Outcome};
 use crate::codec::{int, int4, json, params};
 use crate::connection::{self, Connection, Durability, begin_write};
@@ -56,6 +57,8 @@ pub struct RebuildReport {
 pub struct Store {
     conn: Connection,
     imported: Option<Imported>,
+    /// Where the steps of a batch go: [`Batch::steps`].
+    sink: StepSink,
 }
 
 impl Store {
@@ -109,7 +112,14 @@ impl Store {
         Ok(Self {
             conn: Connection::new(client, target.clone(), Some(durability), log_id),
             imported,
+            sink: StepSink::inline_only(),
         })
+    }
+
+    /// Sets where a batch's steps go and when a body is too large to keep in
+    /// its row. Until it is called every body stays in its row.
+    pub fn set_step_sink(&mut self, sink: StepSink) {
+        self.sink = sink;
     }
 
     /// What [`open_importing`](Self::open_importing) copied from `botd.db`
@@ -163,7 +173,7 @@ impl Store {
         batch: Batch<S::Event>,
     ) -> Result<Committed<S>, CommitError> {
         let mut tx = self.conn.begin_write()?;
-        let committed = commit_batch(&mut tx, state, batch)?;
+        let committed = commit_batch(&mut tx, &self.sink, state, batch)?;
         tx.commit()?;
         Ok(committed)
     }
@@ -188,7 +198,7 @@ impl Store {
         for (state, batch) in batches {
             // Dropping a savepoint rolls back what the batch wrote.
             let mut savepoint = tx.transaction()?;
-            match commit_batch(&mut savepoint, state, batch) {
+            match commit_batch(&mut savepoint, &self.sink, state, batch) {
                 Ok(committed) => {
                     savepoint.commit()?;
                     results.push(Ok(committed));
@@ -343,6 +353,7 @@ fn rebuild_in(tx: &mut Transaction<'_>) -> Result<RebuildReport, StoreError> {
 /// On an error the caller rolls back what it wrote.
 fn commit_batch<S: Stream>(
     db: &mut Transaction<'_>,
+    sink: &StepSink,
     mut state: S,
     batch: Batch<S::Event>,
 ) -> Result<Committed<S>, CommitError> {
@@ -416,11 +427,36 @@ fn commit_batch<S: Stream>(
         "DELETE FROM pending_effects WHERE command_id = $1",
         params![command],
     )?;
+    write_steps(db, sink, &batch.steps)?;
     Ok(Committed {
         state,
         outcome,
         duplicate: false,
     })
+}
+
+/// Writes the steps that belong to a command, in the command's transaction.
+/// A step the database refuses for what it holds is left out: the record
+/// never fails the work. A connection that broke fails the commit, as
+/// anything would.
+fn write_steps(
+    db: &mut Transaction<'_>,
+    sink: &StepSink,
+    steps: &[activity::PreparedStep],
+) -> Result<(), StoreError> {
+    if steps.is_empty() {
+        return Ok(());
+    }
+    // A refused statement aborts its transaction, so it runs in a savepoint
+    // that rolls back alone.
+    let mut savepoint = db.transaction()?;
+    match activity::insert(&mut savepoint, sink, steps) {
+        Ok(_) => savepoint.commit()?,
+        Err(e) if e.is_transient() => return Err(e),
+        // Dropping the savepoint rolls the steps back.
+        Err(_) => {}
+    }
+    Ok(())
 }
 
 /// An event's `type` and payload text, or why it cannot be stored.

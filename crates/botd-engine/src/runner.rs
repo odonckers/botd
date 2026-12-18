@@ -42,6 +42,7 @@ use tokio::time::Instant;
 
 use crate::Shared;
 use crate::effects::Effect;
+use crate::steps::{self, ModelWait};
 
 /// Provider calls carried out in order.
 pub(crate) enum Job {
@@ -167,7 +168,6 @@ struct Live {
     state: SessionState,
 }
 
-#[derive(Clone, Copy)]
 struct SessionState {
     /// The turn started on the session that its provider has not reported
     /// ended.
@@ -178,6 +178,8 @@ struct SessionState {
     ended: bool,
     /// Since when no turn runs on it.
     idle_since: Instant,
+    /// When the provider is working out its next move, for the record.
+    wait: ModelWait,
 }
 
 impl Live {
@@ -438,8 +440,22 @@ impl Runner {
                 () = self.actor.closed() => return Step::Cut(None),
             }
         }
-        self.on_session("start_turn", call, interrupts, |s| s.start_turn(input))
-            .await
+        // The wait for the model begins as the prompt goes out, so the
+        // provider's first events, which flow while this call is in
+        // flight, end it.
+        let sent = steps::prompt_sent(self.thread, &input);
+        if let Some(live) = self.session.as_mut() {
+            live.state.wait.prompted(input.turn);
+        }
+        let started = self
+            .on_session("start_turn", call, interrupts, |s| s.start_turn(input))
+            .await;
+        if matches!(started, Step::Done(Ok(()))) {
+            self.shared.steps.record(sent);
+        } else if let Some(live) = self.session.as_mut() {
+            live.state.wait.stop("start_failed");
+        }
+        started
     }
 
     /// Where and how the thread's sessions run. The folder is its
@@ -502,8 +518,10 @@ impl Runner {
             tools,
             trusted,
         } = self.place().await?;
+        let started = steps::session_opened(self.thread, provider, &cwd);
         let open = driver.open_session(OpenSession { cwd, trusted });
         let session = within(self.shared.timeouts.call, "open_session", open).await?;
+        self.shared.steps.record(started);
         self.session = Some(Live {
             instance: provider.clone(),
             tools,
@@ -515,6 +533,7 @@ impl Runner {
                 broken: false,
                 ended: false,
                 idle_since: Instant::now(),
+                wait: ModelWait::new(self.shared.steps.clone(), self.thread),
             },
         });
         Ok(())
@@ -538,6 +557,12 @@ impl Runner {
             return;
         }
         let thread = self.thread;
+        // The wait for the model begins as the answer goes out, for the
+        // reason the prompt's does: the provider's next events flow while
+        // this call is in flight.
+        if let Some(live) = self.session.as_mut() {
+            live.state.wait.answered();
+        }
         let step = self
             .on_session("answer", self.shared.timeouts.call, interrupts, |s| {
                 s.answer(thread, request, answer)
@@ -556,6 +581,9 @@ impl Runner {
             }
         };
         if matches!(outcome, Answered::Refused(_)) {
+            if let Some(live) = self.session.as_mut() {
+                live.state.wait.stop("answer_refused");
+            }
             self.end_turn(turn).await;
         }
         self.report(effect, Done::Answered(outcome)).await;
@@ -659,6 +687,7 @@ impl Runner {
             return;
         };
         let Live {
+            instance,
             runtime,
             mut events,
             mut state,
@@ -693,6 +722,13 @@ impl Runner {
         for event in held {
             forward(&self.actor, &mut state, event).await;
         }
+        state.wait.stop("session_closed");
+        self.shared.steps.record(steps::session_closed(
+            self.thread,
+            &instance,
+            state.turn,
+            closed,
+        ));
         let _ = self
             .actor
             .send(Report::Ended {
@@ -720,6 +756,7 @@ impl Runner {
 /// Passes an event to the actor, noting a turn its provider ended. Waits
 /// for room: a busy actor slows the provider's reader.
 async fn forward(actor: &mpsc::Sender<Report>, state: &mut SessionState, event: ProviderEvent) {
+    state.wait.on_event(&event);
     if let ProviderEvent::TurnEnded {
         turn, disposition, ..
     } = &event
