@@ -36,7 +36,8 @@ pub struct Config {
     pub threads: Threads,
     pub worktrees: Worktrees,
     pub git: Git,
-    /// Always holds `claude` and `codex`.
+    /// Always holds `claude` and `codex`. Holds `mistral` only when a
+    /// `[providers.mistral]` table is written.
     pub providers: BTreeMap<String, ProviderInstance>,
     /// Always holds `local`.
     pub hosts: BTreeMap<String, HostEntry>,
@@ -144,6 +145,19 @@ fn plan_token_refused(name: &str) -> String {
     )
 }
 
+/// The instances botd knows by name: each needs no `driver`, and has a default
+/// binary. A `driver` of another kind on one of these names gets that driver's
+/// own default binary.
+///
+/// `claude` and `codex` exist with no configuration. `mistral` exists only
+/// when the user writes its table, because starting its agent to ask what it
+/// can do takes time and a user who never configured it did not ask for that.
+const BUILTIN_INSTANCES: [(&str, Driver, &str); 3] = [
+    ("claude", Driver::Claude, "claude"),
+    ("codex", Driver::Codex, "codex"),
+    ("mistral", Driver::Acp, "vibe-acp"),
+];
+
 fn build_providers(
     c: &mut Conflicts<'_>,
 ) -> Result<BTreeMap<String, ProviderInstance>, Vec<Diagnostic>> {
@@ -158,13 +172,9 @@ fn build_providers(
         let prefix = ["providers", name];
         let settings = Provider::build(&under(c.entries, &prefix))
             .map_err(|e| vec![build_error(c.entries, &prefix, e)])?;
-        let builtin = match name {
-            "claude" => Some(Driver::Claude),
-            "codex" => Some(Driver::Codex),
-            _ => None,
-        };
-        let Some(driver) = settings.driver.or(builtin) else {
-            let message = "is required for an instance not named `claude` or `codex`";
+        let builtin = BUILTIN_INSTANCES.iter().find(|(n, _, _)| *n == name);
+        let Some(driver) = settings.driver.or(builtin.map(|(_, driver, _)| *driver)) else {
+            let message = "is required for an instance not named `claude`, `codex` or `mistral`";
             c.report(&prefix, "driver", message.into());
             continue;
         };
@@ -187,10 +197,17 @@ fn build_providers(
                 c.report(&prefix, key, plan_token_refused(token));
             }
         }
-        let binary = settings
-            .binary
-            .clone()
-            .unwrap_or_else(|| driver.as_str().to_owned());
+        let default_binary = builtin.filter(|(_, builtin_driver, _)| *builtin_driver == driver);
+        if driver == Driver::Acp && settings.binary.is_none() && default_binary.is_none() {
+            let message = "is required for an `acp` instance not named `mistral`: botd cannot guess which agent to run";
+            c.report(&prefix, "binary", message.into());
+            continue;
+        }
+        let binary = settings.binary.clone().unwrap_or_else(|| {
+            default_binary
+                .map_or(driver.as_str(), |(_, _, binary)| binary)
+                .to_owned()
+        });
         let instance = ProviderInstance {
             driver,
             binary,

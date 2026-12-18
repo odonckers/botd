@@ -37,6 +37,7 @@ rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
 botd-server.workspace = true
 botd-engine.workspace = true
 botd-provider-claude.workspace = true
+botd-provider-acp.workspace = true
 botd-provider-codex.workspace = true
 botd-store.workspace = true
 botd-tui.workspace = true
