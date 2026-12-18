@@ -14,10 +14,10 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Notes | Docs |
 | --- | --- | --- |
-| The daemon and its user services | `botd service install` for `botd` and `botmemd`, `botd status`, and `bot` starting the daemon when none runs. | [Install](./docs/install.md) |
-| Sessions | `bot`, `bot new`, `bot attach --session` and `--thread`, and `bot sessions` with `--grep`. | [Install](./docs/install.md#start) |
+| The daemon and its user services | `botd service install` for `botd` and `botmemd`, `botd status`, and `bot` starting the daemon when none runs. | [Install botd](./docs/install.md) |
+| Sessions | `bot`, `bot new`, `bot attach --session` and `--thread`, and `bot sessions` with `--grep`. | [Install botd](./docs/install.md#start) |
 | Quick questions | `bot ask`, and resuming any session by id. `tools` in a profile is honored by the Claude Code driver only. | [`bot ask`](./docs/commands.md#bot-ask) |
-| Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Concepts](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
+| Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Architecture](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
 | Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [`bot run`](./docs/commands.md#bot-run) |
 | Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
@@ -31,7 +31,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Feature | Docs |
 | --- | --- |
 | Bot access rules (`[access]`), approval gates (`ask_before`) and bots that message one another | [Configuration](./docs/configuration.md#access) |
-| Agents that configure botd with `bot`, and `bot help --agent` | [Set up botd](./docs/setup.md) |
+| Agents that configure botd with `bot`, and `bot help --agent` | [Set up your bots](./docs/setup.md) |
 | `bot soul edit`, `bot soul show` and the `[access] soul` setting | [Give a bot a soul](./docs/souls.md) |
 | `bot backup` and `bot restore` | |
 
@@ -39,8 +39,8 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Milestone | Docs |
 | --- | --- | --- |
-| A tab per bot in Rex, tool splits and a capture key | 4 | [Working with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
-| The `[tools]` settings for diff, Git, Markdown and files | 4 | [Working with bots](./docs/working-with-bots.md#your-own-tools) |
+| A tab per bot in Rex, tool splits and a capture key | 4 | [Work with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
+| The `[tools]` settings for diff, Git, Markdown and files | 4 | [Work with bots](./docs/working-with-bots.md#your-own-tools) |
 | Notifications from the daemon | 4 | [Configuration](./docs/configuration.md#notify) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
@@ -89,7 +89,7 @@ You need one thing before botd is useful: Claude Code or Codex, installed and si
 - **An ordinary file.** chief is a bot file like any you would write, shown in full in the configuration docs. botd writes it only when there is no `bots/` directory, and never again, so your edits, a new name or a deletion stand. No code checks for the name.
 - **It sets botd up with you.** Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot and manage sessions. It does all of it with `bot` and the built-in botd skill, like any bot. Ask it for a writer bot, a morning routine or another memory server, and it writes the files and shows you.
 - **It cannot widen access.** chief can never give a bot more access than it has, and any change to `[access]`, `ask_before` or a permission mode waits for your yes in the decision queue.
-- **Two other ways.** Claude Code, Codex or any agent with a shell can run `bot` from outside botd, starting from `bot help --agent`. It acts as you, and its changes are in `bot log`. And every setting is a TOML file you can edit by hand. See [Set up botd](./docs/setup.md).
+- **Two other ways.** Claude Code, Codex or any agent with a shell can run `bot` from outside botd, starting from `bot help --agent`. It acts as you, and its changes are in `bot log`. And every setting is a TOML file you can edit by hand. See [Set up your bots](./docs/setup.md).
 
 ## How you work with it
 
@@ -97,7 +97,7 @@ botd lives in the terminal next to the tools you already use, and leaves your te
 
 - **A tab per bot.** `bot attach <bot>` opens the TUI on one bot and stays there. What a tab shows depends on the command that opened it, not on the directory you ran it in or on what another tab last looked at. Under Rex, the tab takes the bot's name and registers `bot attach <bot>` as its resume command, so your tabs come back after a restart.
 - **Talk to the bot, it runs the work.** Type in the bot's tab and the bot files it as a task, starts threads, and asks you for decisions. The picker in that tab lists the bot's tasks and threads. Pick a thread to read it there, or open it in a new tab with `bot attach --thread <id>`.
-- **Your tools on the right.** Diffs, Git and Markdown open in the tools you configured, such as ydiff, lazygit and leaf. Under Rex they open in a split on the right of the tab, in the directory of the thread on screen. Elsewhere `bot` hands the screen to the tool and takes it back when the tool exits. botd draws no diff viewer of its own. See [Working with bots](./docs/working-with-bots.md#your-own-tools).
+- **Your tools on the right.** Diffs, Git and Markdown open in the tools you configured, such as ydiff, lazygit and leaf. Under Rex they open in a split on the right of the tab, in the directory of the thread on screen. Elsewhere `bot` hands the screen to the tool and takes it back when the tool exits. botd draws no diff viewer of its own. See [Work with bots](./docs/working-with-bots.md#your-own-tools).
 - **Capture from anywhere.** `bot capture "<thought>"` sends a thought to a bot, by default chief, and returns at once. The bot adds it to the task it belongs to, or makes a new task. A Rex action in `init.lua` puts the same thing behind one key: a text prompt, then `bot capture`.
 
 ## Quick questions

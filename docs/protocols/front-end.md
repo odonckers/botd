@@ -7,7 +7,7 @@ In this tutorial you write a front end of your own: a Python script of under 100
 
 ## What you need
 
-- botd running on this machine, with a default bot that can work, as [Install](../install.md) says: Claude Code installed and signed in is enough.
+- botd running on this machine, with a default bot that can work, as [Install botd](../install.md) says: Claude Code installed and signed in is enough.
 - Python 3.9 or later.
 
 ## 1. Find the socket
@@ -16,7 +16,7 @@ botd listens on a Unix socket at `$XDG_RUNTIME_DIR/botd/server.sock`, or at `$XD
 
 ## 2. Read and write frames
 
-Every frame is a 4-byte big-endian length, then that many bytes of one JSON object, as [Framing](../specs/wire/framing.md#frames) says. `send` and `receive` in the script below do that, and nothing else.
+Every frame is a 4-byte big-endian length, then that many bytes of one JSON object, as [Wire framing](../specs/wire/framing.md#frames) says. `send` and `receive` in the script below do that, and nothing else.
 
 ## 3. Say hello
 
@@ -145,6 +145,6 @@ A front end that speaks the wire protocol: framing, the hello, a request with a 
 
 ## Next
 
-- [Frames](../specs/wire/frames.md): every request, response and change, and the thread subscription that streams a conversation.
-- [Framing](../specs/wire/framing.md#compatibility): how to stay compatible as the protocol grows.
+- [Wire frames](../specs/wire/frames.md): every request, response and change, and the thread subscription that streams a conversation.
+- [Wire framing](../specs/wire/framing.md#compatibility): how to stay compatible as the protocol grows.
 - The [Raycast extension](https://github.com/odonckers/botd-raycast): a full front end in TypeScript.

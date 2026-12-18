@@ -1,5 +1,5 @@
 ---
-title: Working with bots
+title: Work with bots
 description: "How a day with botd goes: a terminal tab per bot, thoughts captured from anywhere, your own tools for diffs and notes, and bots that work on."
 ---
 
@@ -134,5 +134,5 @@ Bots can browse too: [agent-browser](https://github.com/vercel-labs/agent-browse
 ## Next
 
 - [Commands](./commands.md): every command `bot` has.
-- [Concepts](./concepts.md): bots, tasks, threads and sessions, and how they relate.
+- [Architecture](./concepts.md): bots, tasks, threads and sessions, and how they relate.
 - [Across machines](https://github.com/odonckers/botd/blob/main/plans/machines.md): the plan for a bot on a home server and front ends on every machine you own.
