@@ -1,5 +1,5 @@
 ---
-title: botmemd
+title: Bot memory
 description: "botmemd, the memory server that ships with botd and runs beside it: where it keeps its files, and how it fills a priming for a bot."
 ---
 
