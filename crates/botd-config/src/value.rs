@@ -69,6 +69,8 @@ pub enum StrRule {
     DatabaseUrl,
     /// A preset name (lowercase letters, digits and `-`), or `""` for none.
     NameOrEmpty,
+    /// A preset name: lowercase letters, digits and `-`.
+    Name,
     /// A UUID in lowercase hexadecimal, `8-4-4-4-12`.
     Uuid,
     /// Any string, and a secret: shown only as [`REDACTED`]. See [`SecretString`].
@@ -259,6 +261,7 @@ impl StrRule {
                 };
             }
             Self::NameOrEmpty => s.is_empty() || Name::new(s).is_ok(),
+            Self::Name => Name::new(s).is_ok(),
             Self::Uuid => is_uuid(s),
         };
         if ok {
@@ -289,6 +292,7 @@ impl StrRule {
                 "`managed`, or a `postgres://user@host/database` URL with no password"
             }
             Self::NameOrEmpty => "a name of lowercase letters, digits and `-`, or empty",
+            Self::Name => "a name of lowercase letters, digits and `-`",
             Self::Uuid => {
                 "a UUID in lowercase hexadecimal, such as `0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7`"
             }
@@ -458,6 +462,31 @@ impl ConfigValue for u16 {
         Self::KIND.check(value)?;
         let n = value.as_integer().ok_or_else(|| expected("an integer"))?;
         Self::try_from(n).map_err(|e| e.to_string())
+    }
+}
+
+/// How many bot-to-bot steps one action may cause, from 0 to 64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hops(u8);
+
+impl Hops {
+    /// The most `max_hops` allows.
+    pub const MAX: u8 = 64;
+
+    pub const fn get(self) -> u32 {
+        self.0 as u32
+    }
+}
+
+impl ConfigValue for Hops {
+    const KIND: Kind = Kind::Integer {
+        min: 0,
+        max: Self::MAX as i64,
+    };
+    fn parse(value: &Value) -> Result<Self, String> {
+        Self::KIND.check(value)?;
+        let n = value.as_integer().ok_or_else(|| expected("an integer"))?;
+        u8::try_from(n).map(Self).map_err(|e| e.to_string())
     }
 }
 
@@ -677,6 +706,8 @@ string_newtype! {
     CredentialPath => StrRule::CredentialPath;
     /// The name of a bot, or empty.
     NameRef => StrRule::NameOrEmpty;
+    /// A bot's name or the name of a group of bots, such as `team`.
+    Target => StrRule::Name;
     /// A UUID, such as a bot's id.
     Uuid => StrRule::Uuid;
 }
@@ -828,6 +859,20 @@ choice! {
     ToolClass { Web = "web", Read = "read", Edit = "edit", Shell = "shell" }
     AskMode { Once = "once", Continue = "continue", Tui = "tui" }
     AskIn { Scratch = "scratch", Here = "here" }
+    Oversee { None = "none", Reports = "reports", Team = "team" }
+    SessionAccess { None = "none", Start = "start", Manage = "manage" }
+    CreateBots { No = "no", Ask = "ask", Yes = "yes" }
+    ChangePolicy { Ask = "ask", Tell = "tell", Locked = "locked" }
+    AskStep {
+        MessageBot = "message_bot",
+        HandOffTask = "hand_off_task",
+        StartWorker = "start_worker",
+        StartSession = "start_session",
+        CreateBot = "create_bot",
+        RunScript = "run_script",
+        Send = "send",
+        Configure = "configure",
+    }
 }
 
 /// One model option's value.

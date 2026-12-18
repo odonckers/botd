@@ -18,7 +18,9 @@ pub mod read;
 pub mod schema;
 pub mod value;
 
-pub use build::{Config, HostEntry, ProjectSettings, ProviderInstance, check_file, check_text};
+pub use build::{
+    BotDocument, Config, HostEntry, ProjectSettings, ProviderInstance, check_file, check_text,
+};
 pub use edit::{set, unset};
 pub use effective::{Effective, LiveConfig, Setting, Shown};
 pub use error::{Diagnostic, Error, Origin, Pos, Problem};

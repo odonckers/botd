@@ -14,10 +14,11 @@ use std::path::{Component, Path, PathBuf};
 
 use uuid::Uuid;
 
+use crate::build::BotDocument;
 use crate::error::Diagnostic;
 use crate::paths::{Location, XdgPaths};
 use crate::read::{Links, read_text};
-use crate::schema::BotFile;
+use crate::schema::{Access, BotFile};
 use crate::value::Name;
 
 /// The most characters a soul may hold. A longer one is never cut.
@@ -38,8 +39,21 @@ pub struct BotDeclaration {
     /// The id the file declares, or the one its name gives ([`bot_id`]).
     pub id: Uuid,
     pub file: BotFile,
+    /// What the file's `[access]` table says, with the defaults for what it leaves out.
+    pub access: Access,
     pub soul: SoulSource,
 }
+
+impl BotDeclaration {
+    /// The bot this one reports to, or `None` when it reports to the person.
+    pub fn manager(&self) -> Option<&str> {
+        Some(self.access.reports_to.as_str()).filter(|m| !m.is_empty())
+    }
+}
+
+/// The names `talk_to`, `delegate_to`, `oversee` and `configure` read as
+/// groups of bots, so no bot may have one.
+pub const GROUPS: [&str; 6] = ["manager", "reports", "team", "peers", "all", "self"];
 
 /// A bot file that could not be used, and why.
 #[derive(Debug, Clone, PartialEq)]
@@ -146,8 +160,18 @@ pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
             });
             continue;
         };
-        let file = match read_bot(&path) {
-            Ok(file) => file,
+        if GROUPS.contains(&name.as_str()) {
+            found.problems.push(BotProblem {
+                path,
+                name: None,
+                reason: "is a name the access keys read as a group of bots: name the bot \
+                         something else"
+                    .to_owned(),
+            });
+            continue;
+        }
+        let BotDocument { file, access } = match read_bot(&path) {
+            Ok(document) => document,
             Err(reason) => {
                 found.problems.push(BotProblem {
                     path,
@@ -176,6 +200,7 @@ pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
                 name,
                 id,
                 file,
+                access,
                 soul,
             }),
             Err(reason) => found.problems.push(BotProblem {
@@ -185,7 +210,80 @@ pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
             }),
         }
     }
+    reject_broken_tree(&dir, &mut found);
     Ok(found)
+}
+
+/// Moves out of `found.bots` the bots whose `reports_to` names a bot with no
+/// file, or whose reporting line closes a loop. A bot whose manager has a
+/// file that does not load is not one of them: that file keeps what it had,
+/// and the manager is still its manager.
+fn reject_broken_tree(dir: &Path, found: &mut Bots) {
+    let known = |name: &str| {
+        found.bots.iter().any(|b| b.name.as_str() == name)
+            || found
+                .problems
+                .iter()
+                .any(|p| p.name.as_ref().is_some_and(|n| n.as_str() == name))
+    };
+    let mut rejected: Vec<(Name, String)> = Vec::new();
+    for bot in &found.bots {
+        if let Some(manager) = bot.manager()
+            && !known(manager)
+        {
+            rejected.push((
+                bot.name.clone(),
+                format!("reports to `{manager}`, which has no bot file"),
+            ));
+        }
+    }
+    let manager_of = |name: &str| {
+        found
+            .bots
+            .iter()
+            .find(|b| b.name.as_str() == name)
+            .and_then(BotDeclaration::manager)
+    };
+    for bot in &found.bots {
+        let mut chain = vec![bot.name.as_str()];
+        let mut at = manager_of(bot.name.as_str());
+        while let Some(next) = at {
+            if let Some(start) = chain.iter().position(|n| *n == next) {
+                if start == 0 {
+                    let loop_names = chain
+                        .iter()
+                        .chain(chain.first())
+                        .map(|n| format!("`{n}`"))
+                        .collect::<Vec<_>>();
+                    rejected.push((
+                        bot.name.clone(),
+                        format!(
+                            "is in a loop of reporting lines: {}",
+                            loop_names.join(" reports to ")
+                        ),
+                    ));
+                }
+                break;
+            }
+            chain.push(next);
+            at = manager_of(next);
+        }
+    }
+    for (name, reason) in rejected {
+        if found
+            .problems
+            .iter()
+            .any(|p| p.name.as_ref() == Some(&name))
+        {
+            continue;
+        }
+        found.bots.retain(|b| b.name != name);
+        found.problems.push(BotProblem {
+            path: bots_file(dir, &name),
+            name: Some(name),
+            reason,
+        });
+    }
 }
 
 /// The file of the bot called `name`.
@@ -193,13 +291,13 @@ fn bots_file(dir: &Path, name: &Name) -> PathBuf {
     dir.join(format!("{}.toml", name.as_str()))
 }
 
-fn read_bot(path: &Path) -> Result<BotFile, String> {
+fn read_bot(path: &Path) -> Result<BotDocument, String> {
     let text = match read_text(path, Links::Follow) {
         Ok(Some(text)) => text,
         Ok(None) => return Err("is gone".to_owned()),
         Err(e) => return Err(format!("cannot be read: {e}")),
     };
-    BotFile::parse(path, &text).map_err(|diagnostics| {
+    BotDocument::parse(path, &text).map_err(|diagnostics| {
         diagnostics
             .iter()
             .map(Diagnostic::to_string)
@@ -256,6 +354,12 @@ script or a change in settings, make it with `bot`, then show me what
 you wrote. Ask when you are not sure what I want. A change to access
 waits for my yes in the decision queue, so tell me when one is there.
 """
+
+[access]
+talk_to = ["all"]
+delegate_to = ["all"]
+oversee = "team"
+create_bots = "ask"
 "#;
 
 /// chief's soul. Its text is the one in the souls docs.

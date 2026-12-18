@@ -156,14 +156,15 @@ Read by the server. Applies to new threads, including worker threads, unless a p
 
 <!-- generated from the schema: config.threads -->
 
-| Key                     | Type   | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                  |
-| ----------------------- | ------ | ------------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `default_model`         | string | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                      |
-| `default_model_options` | table  | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.        |
-| `permission_mode`       | string | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                 |
-| `run_in`                | string | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                   |
-| `follow_up`             | string | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued. |
-| `idle_compaction`       | string | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                      |
+| Key                     | Type             | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                                                                 |
+| ----------------------- | ---------------- | ------------- | ------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default_model`         | string           | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                                                                     |
+| `default_model_options` | table            | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.                                                       |
+| `permission_mode`       | string           | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                                                                |
+| `ask_before`            | array of strings | `[]`          | live    | no             | Steps that wait for your approval in every thread of every bot, on top of the bot's own `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`. |
+| `run_in`                | string           | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                                                                  |
+| `follow_up`             | string           | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued.                                                |
+| `idle_compaction`       | string           | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                                                                     |
 
 <!-- end of generated table -->
 
@@ -454,9 +455,10 @@ Read by the server. Each bot is its own file. See [Bot files](#bot-files).
 
 <!-- generated from the schema: config.bots -->
 
-| Key       | Type   | Default   | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                            |
-| --------- | ------ | --------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default` | string | `"chief"` | live    | no             | The bot that plain `bot`, `bot run` and `bot capture` use when none is named. `chief` is the bot botd writes on first start. Empty means each command must name one. The name is checked against `bots/` when it is used, not when the file loads. |
+| Key        | Type    | Default   | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                   |
+| ---------- | ------- | --------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`  | string  | `"chief"` | live    | no             | The bot that plain `bot`, `bot run` and `bot capture` use when none is named. `chief` is the bot botd writes on first start. Empty means each command must name one. The name is checked against `bots/` when it is used, not when the file loads.                        |
+| `max_hops` | integer | `6`       | live    | no             | How many steps from one bot to another one action may cause: a message, a handed-off task or an escalation counts one, and what the bot that receives it does in turn counts the next. A step past the limit is refused and raised to you. `0` lets no bot reach another. |
 
 <!-- end of generated table -->
 
@@ -589,6 +591,21 @@ The file names no model, so chief runs on `threads.default_model`: by default th
 The `[access]` table of a bot file says what the bot may do beyond its own tasks. With no table, a bot reaches no other bot, starts worker threads for its own tasks, and opens no session. Nothing here limits you: you can message any bot.
 
 <!-- generated from the schema: bot.access -->
+
+| Key           | Type             | Default       | Meaning                                                                                                                                                                                    |
+| ------------- | ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reports_to`  | string           | `""`          | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, makes the file unusable and names the bots involved.                                       |
+| `talk_to`     | array of strings | `[]`          | Bots it may message on its own: names, and the groups `manager`, `reports`, `team`, `peers` and `all`. A bot may always answer a message it received.                                      |
+| `delegate_to` | array of strings | `["reports"]` | Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its own task waits for it.                                                                             |
+| `escalate`    | boolean          | `true`        | Whether it may take a question or blocker to the bot it reports to. A bot that reports to you escalates as a decision in your queue.                                                       |
+| `oversee`     | string           | `"none"`      | Whose steps in `bot log` it may read: `none`, `reports` or `team`.                                                                                                                         |
+| `sessions`    | string           | `"none"`      | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open).                                                                 |
+| `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker.                |
+| `configure`   | array of strings | `[]`          | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
+| `soul`        | string           | `"ask"`       | What happens when the bot changes its own soul: `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it).                  |
+| `skills`      | string           | `"ask"`       | What happens when the bot writes or changes a skill: `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`.         |
+| `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                                       |
+
 <!-- end of generated table -->
 
 `talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager` (the bot this one reports to), `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager, and bots that report to you are peers of each other) and `all`. A bot is never in its own list, so `all` leaves it out. A group name is not a bot name, so a file called `team.toml` is not used. The address of a bot on a linked daemon, such as `support@acme`, is not accepted yet.
@@ -640,6 +657,7 @@ A gated step is an approval in the [decision queue](./tasks.md#decisions), showi
 | `plan`            | boolean          | `false`                            | Start in plan mode, where the agent proposes a plan before it edits. Needs a provider with plan mode.                                                                                                                                               |
 | `run_in`          | string           | `threads.run_in`                   | `project` or `worktree`.                                                                                                                                                                                                                            |
 | `tools`           | array of strings | `["read", "edit", "shell", "web"]` | The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read files), `edit` (change files) and `shell` (run commands). botd never emulates a limit: a thread whose provider cannot hold the agent to this list does not start. |
+| `ask_before`      | array of strings | `[]`                               | Steps that wait for your approval in the threads this profile starts, on top of `threads.ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                             |
 
 <!-- end of generated table -->
 

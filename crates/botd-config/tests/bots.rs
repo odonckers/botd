@@ -327,3 +327,146 @@ fn the_docs_show_the_files_chief_is_written_with() {
         );
     }
 }
+
+fn access_of<'a>(loaded: &'a bots::Bots, name: &str) -> &'a botd_config::schema::Access {
+    &loaded
+        .bots
+        .iter()
+        .find(|b| b.name.as_str() == name)
+        .unwrap_or_else(|| panic!("no bot {name}: {loaded:?}"))
+        .access
+}
+
+#[test]
+fn a_bot_with_no_access_table_reaches_no_other_bot() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write(&paths, "plain.toml", "instructions = \"x\"\n");
+    let loaded = bots::load(&paths).unwrap();
+    let access = access_of(&loaded, "plain");
+    assert_eq!(access.reports_to.as_str(), "");
+    assert!(access.talk_to.is_empty());
+    assert_eq!(
+        access
+            .delegate_to
+            .iter()
+            .map(botd_config::value::Target::as_str)
+            .collect::<Vec<_>>(),
+        ["reports"]
+    );
+    assert!(access.escalate);
+    assert_eq!(access.oversee.as_str(), "none");
+    assert_eq!(access.create_bots.as_str(), "no");
+    assert!(access.ask_before.is_empty());
+}
+
+#[test]
+fn an_access_table_is_read_and_checked() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write(
+        &paths,
+        "writer.toml",
+        "instructions = \"x\"\n[access]\nreports_to = \"chief\"\ntalk_to = [\"peers\", \"editor\"]\n\
+         create_bots = \"ask\"\nask_before = [\"message_bot\", \"create_bot\"]\n",
+    );
+    write(&paths, "chief.toml", "instructions = \"x\"\n");
+    write(
+        &paths,
+        "bad.toml",
+        "instructions = \"x\"\n[access]\nask_before = [\"rm_rf\"]\n",
+    );
+    write(
+        &paths,
+        "worse.toml",
+        "instructions = \"x\"\n[access]\ntalk_to = [\"support@acme\"]\n",
+    );
+    let loaded = bots::load(&paths).unwrap();
+    let access = access_of(&loaded, "writer");
+    assert_eq!(access.reports_to.as_str(), "chief");
+    assert_eq!(access.talk_to.len(), 2);
+    assert_eq!(access.create_bots.as_str(), "ask");
+    assert_eq!(
+        access
+            .ask_before
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>(),
+        ["message_bot", "create_bot"]
+    );
+    let reasons: Vec<_> = loaded
+        .problems
+        .iter()
+        .map(|p| (p.name.as_ref().map(|n| n.as_str()), p.reason.as_str()))
+        .collect();
+    assert!(
+        reasons
+            .iter()
+            .any(|(n, r)| *n == Some("bad") && r.contains("rm_rf")),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .any(|(n, r)| *n == Some("worse") && r.contains("support@acme")),
+        "an address on another daemon is not a name yet: {reasons:?}"
+    );
+}
+
+#[test]
+fn a_reporting_line_that_names_no_bot_or_closes_a_loop_makes_the_file_unusable() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    let reporting = |to: &str| format!("instructions = \"x\"\n[access]\nreports_to = \"{to}\"\n");
+    write(&paths, "lost.toml", &reporting("nobody"));
+    write(&paths, "a.toml", &reporting("b"));
+    write(&paths, "b.toml", &reporting("c"));
+    write(&paths, "c.toml", &reporting("a"));
+    write(&paths, "below.toml", &reporting("a"));
+    write(&paths, "me.toml", &reporting("me"));
+    write(&paths, "root.toml", "instructions = \"x\"\n");
+    write(&paths, "leaf.toml", &reporting("root"));
+    let loaded = bots::load(&paths).unwrap();
+    let usable: Vec<_> = loaded.bots.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(usable, ["below", "leaf", "root"]);
+    let why = |name: &str| {
+        loaded
+            .problems
+            .iter()
+            .find(|p| p.name.as_ref().is_some_and(|n| n.as_str() == name))
+            .unwrap_or_else(|| panic!("{name} has no problem: {:?}", loaded.problems))
+            .reason
+            .clone()
+    };
+    assert!(why("lost").contains("`nobody`"), "{}", why("lost"));
+    assert!(why("a").contains("loop"), "{}", why("a"));
+    assert!(why("b").contains("loop") && why("c").contains("loop"));
+    assert!(why("me").contains("`me` reports to `me`"), "{}", why("me"));
+}
+
+#[test]
+fn a_manager_whose_file_does_not_load_is_still_a_manager() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write(&paths, "boss.toml", "instructions = [\n");
+    write(
+        &paths,
+        "worker.toml",
+        "instructions = \"x\"\n[access]\nreports_to = \"boss\"\n",
+    );
+    let loaded = bots::load(&paths).unwrap();
+    assert_eq!(loaded.bots.len(), 1, "{loaded:?}");
+    assert_eq!(loaded.problems.len(), 1, "{loaded:?}");
+}
+
+#[test]
+fn a_group_name_is_not_a_bot_name() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    for group in bots::GROUPS {
+        write(&paths, &format!("{group}.toml"), "instructions = \"x\"\n");
+    }
+    let loaded = bots::load(&paths).unwrap();
+    assert!(loaded.bots.is_empty(), "{loaded:?}");
+    assert_eq!(loaded.problems.len(), bots::GROUPS.len());
+}
