@@ -66,10 +66,10 @@ Sends a message to a thread of the same bot.
 
 | Argument | Meaning |
 | --- | --- |
-| `thread` | The id of the thread: the bot's standing thread, or a worker thread of one of its tasks. |
+| `thread` | The id of the thread: the bot's standing thread, or a worker thread of one of its open tasks. |
 | `text` | The message. |
 
-The message waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own, as the next message the thread reads. It answers with `queued: true`. It refuses when the thread belongs to no task of the bot or is the caller's own.
+The message waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own, as the next message the thread reads. It answers with `queued: true`. It refuses when the thread is not one of those, or is the caller's own. A worker whose task has ended has stopped, and a message does not start it again.
 
 ### create_subtask
 
