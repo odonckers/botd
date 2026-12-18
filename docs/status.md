@@ -19,7 +19,7 @@ The [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) says what 
 | Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [Manage a bot's memory](./memory.md) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [Read the activity log](./log.md) |
 | Providers | Claude Code, and Agent Client Protocol agents such as Mistral Vibe. | [Providers](./providers.md) |
-| The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Keys and the look of the TUI](./keys.md) |
+| The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [Trust a project](./trust.md) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./configuration.md) |
 

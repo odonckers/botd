@@ -56,7 +56,7 @@ export default defineConfig({
         ],
       },
       { label: "Concepts", root: "/concepts", items: ["/why", "/architecture"] },
-      { label: "Reference", root: "/reference", items: ["/configuration", "/keys", "/providers", "/botmemd"] },
+      { label: "Reference", root: "/reference", items: ["/configuration", "/providers", "/botmemd"] },
       {
         label: "Build on botd",
         root: "/build",
@@ -97,6 +97,7 @@ export default defineConfig({
   redirects: [
     { from: "/about", to: "/concepts", status: 301 },
     { from: "/claude-plan", to: "/providers#claude", status: 301 },
+    { from: "/keys", to: "/configuration#default-keys", status: 301 },
     { from: "/protocol", to: "/specs/wire", status: 301 },
     { from: "/protocol/framing", to: "/specs/wire/framing", status: 301 },
     { from: "/protocol/frames", to: "/specs/wire/frames", status: 301 },

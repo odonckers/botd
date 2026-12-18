@@ -15,7 +15,7 @@ The simplest setup is a single terminal window running `bot`:
 bot
 ```
 
-You see one bot or session at a time: the conversation in the middle, its tasks on the right, the composer below. To switch, press `^x p` and the picker floats over the middle with your bots, tasks, threads and sessions. Pick one and the same window shows it. [Keys](../keys.md) has the rest.
+You see one bot or session at a time: the conversation in the middle, its tasks on the right, the composer below. To switch, press `^x p` and the picker floats over the middle with your bots, tasks, threads and sessions. Pick one and the same window shows it. [Configuration](../configuration.md#default-keys) has the rest.
 
 ```mermaid
 flowchart LR
