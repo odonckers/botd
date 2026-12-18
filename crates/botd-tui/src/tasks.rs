@@ -1,16 +1,19 @@
 //! What the task pane shows: a card for each task, with the tree of
 //! threads working on it.
 //!
-//! Bots and their tasks are not on the wire yet, so a session stands in as
-//! its own one task, and the subagents its agent started stand in as the
-//! threads under it. Only this module reads the mirrors for that; the pane,
-//! the task menu and the details draw what it returns.
+//! A bot's thread shows the bot's tasks, each with its worker threads as a
+//! tree by the thread that started them, and its subtasks under it. A plain
+//! session has no tasks, so it stands as its own one task, with the threads
+//! it started and the subagents its agent ran under it. Only this module
+//! reads the mirrors for that; the pane, the task menu and the details draw
+//! what it returns.
 
+use botd_client::domain::{BotId, TaskId, TaskPhase};
 use botd_client::domain::{
     FileChangeKind, Item, ItemContent, ItemId, ItemResult, ItemStatus, PermissionMode,
     ProviderContent, Thread, ThreadId,
 };
-use botd_client::protocol::{ThreadStatus, ThreadSummary};
+use botd_client::protocol::{ShellSnapshot, TaskSummary, ThreadStatus, ThreadSummary};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -58,6 +61,16 @@ impl State {
         }
     }
 
+    const fn of_task(task: &TaskSummary) -> Self {
+        match task.phase {
+            _ if task.needs_user => Self::Waiting,
+            TaskPhase::Queued => Self::Idle,
+            TaskPhase::Working => Self::Working,
+            TaskPhase::Done => Self::Done,
+            TaskPhase::Failed | TaskPhase::Cancelled => Self::Failed,
+        }
+    }
+
     fn of_thread(summary: &ThreadSummary) -> Self {
         match summary.status {
             _ if summary.open_decisions > 0 => Self::Waiting,
@@ -77,18 +90,20 @@ impl State {
     }
 }
 
-/// Which task a card shows. A session is its own task until bots hand
-/// out tasks.
+/// Which task a card shows: one of a bot's tasks, or a plain session
+/// standing as its own task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CardId {
+    Task(TaskId),
     Session(ThreadId),
 }
 
 impl CardId {
-    /// The thread the task's chat is in.
-    pub const fn chat(self) -> ThreadId {
+    /// What the details overlay shows for the card.
+    pub const fn target(self) -> Target {
         match self {
-            Self::Session(thread) => thread,
+            Self::Task(task) => Target::Task(task),
+            Self::Session(thread) => Target::Thread(thread),
         }
     }
 }
@@ -98,6 +113,8 @@ impl CardId {
 pub enum Target {
     /// A thread botd runs, opened in the main pane.
     Thread(ThreadId),
+    /// A task, opened in its own menu.
+    Task(TaskId),
     /// A subagent the agent of `thread` started, seen in its details.
     Agent { thread: ThreadId, item: ItemId },
 }
@@ -153,40 +170,148 @@ pub struct Card {
     pub state: State,
     /// What it is doing now, in a line.
     pub doing: String,
-    pub root: Node,
+    /// The thread its chat is in: its first worker, or else its bot's
+    /// standing thread.
+    pub chat: Option<ThreadId>,
+    /// Its threads and subtasks, as trees.
+    pub roots: Vec<Node>,
 }
 
-/// The tasks of what is on screen.
+impl Card {
+    /// Every node of every tree, depth first, each with its path.
+    pub fn nodes(&self) -> Vec<(Vec<bool>, &Node)> {
+        self.roots.iter().flat_map(Node::walk).collect()
+    }
+}
+
+/// The tasks of what is on screen: a bot's tasks on its threads, or the
+/// session itself.
 pub fn cards(model: &Model, data: &Data) -> Vec<Card> {
     let Some(id) = model.thread() else {
         return Vec::new();
     };
-    let Some(summary) = data.shell().and_then(|s| s.thread(id)) else {
+    let Some(shell) = data.shell() else {
         return Vec::new();
     };
+    let Some(summary) = shell.thread(id) else {
+        return Vec::new();
+    };
+    if let Some(bot) = summary.bot {
+        return bot_cards(shell, bot);
+    }
     let thread = data.mirror(model).and_then(|m| m.stream.thread());
     let state = State::of_thread(summary);
-    let children = thread.map_or_else(Vec::new, |t| agents(id, t));
+    let mut children = started(shell, id);
+    children.extend(thread.map_or_else(Vec::new, |t| agents(id, t)));
     vec![Card {
         id: CardId::Session(id),
         title: summary.title.clone(),
         state,
         doing: doing(state, thread),
-        root: Node {
+        chat: Some(id),
+        roots: vec![Node {
             target: Target::Thread(id),
             title: "conversation".to_owned(),
             state,
             children,
-        },
+        }],
     }]
+}
+
+/// How many finished tasks a bot's pane keeps under its open ones.
+const FINISHED: usize = 5;
+
+/// A bot's top-level tasks: open ones by latest change, then the latest
+/// finished ones.
+fn bot_cards(shell: &ShellSnapshot, bot: BotId) -> Vec<Card> {
+    let standing = shell.bot(bot).and_then(|b| b.standing_thread);
+    let mut tasks: Vec<&TaskSummary> = shell
+        .tasks
+        .iter()
+        .filter(|t| t.bot == bot && t.parent.is_none())
+        .collect();
+    tasks.sort_by_key(|t| (!open(t.phase), std::cmp::Reverse(t.updated_at)));
+    let open_count = tasks.iter().filter(|t| open(t.phase)).count();
+    tasks.truncate(open_count + FINISHED);
+    tasks
+        .into_iter()
+        .map(|task| task_card(shell, task, standing))
+        .collect()
+}
+
+fn task_card(shell: &ShellSnapshot, task: &TaskSummary, standing: Option<ThreadId>) -> Card {
+    Card {
+        id: CardId::Task(task.id),
+        title: task.title.clone(),
+        state: State::of_task(task),
+        doing: task
+            .doing
+            .clone()
+            .unwrap_or_else(|| State::of_task(task).label().to_owned()),
+        chat: task.threads.first().copied().or(standing),
+        roots: task_tree(shell, task),
+    }
+}
+
+const fn open(phase: TaskPhase) -> bool {
+    matches!(phase, TaskPhase::Queued | TaskPhase::Working)
+}
+
+/// A task's threads, each under the thread that started it, then its
+/// subtasks with theirs.
+fn task_tree(shell: &ShellSnapshot, task: &TaskSummary) -> Vec<Node> {
+    let ours = |t: &ThreadSummary| t.task == Some(task.id);
+    let mut roots: Vec<Node> = shell
+        .threads
+        .iter()
+        .filter(|t| {
+            ours(t)
+                && t.parent
+                    .and_then(|p| shell.thread(p))
+                    .is_none_or(|p| !ours(p))
+        })
+        .map(|t| thread_node(shell, t))
+        .collect();
+    roots.extend(
+        shell
+            .tasks
+            .iter()
+            .filter(|sub| sub.parent == Some(task.id))
+            .map(|sub| Node {
+                target: Target::Task(sub.id),
+                title: format!("subtask: {}", sub.title),
+                state: State::of_task(sub),
+                children: task_tree(shell, sub),
+            }),
+    );
+    roots
+}
+
+fn thread_node(shell: &ShellSnapshot, thread: &ThreadSummary) -> Node {
+    Node {
+        target: Target::Thread(thread.id),
+        title: thread.title.clone(),
+        state: State::of_thread(thread),
+        children: started(shell, thread.id),
+    }
+}
+
+/// The threads `parent` started, with the ones they started.
+fn started(shell: &ShellSnapshot, parent: ThreadId) -> Vec<Node> {
+    shell
+        .threads
+        .iter()
+        .filter(|t| t.parent == Some(parent))
+        .map(|t| thread_node(shell, t))
+        .collect()
 }
 
 /// Whether anything on screen in the pane is working, so its spinner
 /// needs frames.
 pub fn working(cards: &[Card]) -> bool {
-    cards
-        .iter()
-        .any(|c| c.root.walk().iter().any(|(_, n)| n.state == State::Working))
+    cards.iter().any(|c| {
+        c.state == State::Working || c.nodes().iter().any(|(_, n)| n.state == State::Working)
+    })
 }
 
 fn agents(thread: ThreadId, transcript: &Thread) -> Vec<Node> {
@@ -206,6 +331,64 @@ fn agents(thread: ThreadId, transcript: &Thread) -> Vec<Node> {
             })
         })
         .collect()
+}
+
+/// What a call that reaches another thread or task did, as the chat shows
+/// it in its tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// A subagent the agent ran inside its own turn.
+    Agent,
+    /// A worker thread a bot started with `start_worker`.
+    Started,
+    /// A subtask filed with `create_subtask`.
+    Subtask,
+    /// A message sent to a thread with `message_thread`.
+    Messaged,
+}
+
+impl Reach {
+    /// The verb before the title, empty for a subagent.
+    pub const fn verb(self) -> &'static str {
+        match self {
+            Self::Agent => "",
+            Self::Started => "started ",
+            Self::Subtask => "filed ",
+            Self::Messaged => "messaged ",
+        }
+    }
+}
+
+/// How an item reaches another thread or task, with the line it shows,
+/// or `None` for any other item.
+pub fn reach(item: &Item) -> Option<(Reach, String)> {
+    let ItemContent::Provider(ProviderContent::Tool { name, input }) = item.content() else {
+        return None;
+    };
+    let text = |key: &str| {
+        input
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(|t| first_line(t).to_owned())
+    };
+    match name.as_str() {
+        n if AGENT_TOOLS.contains(&n) => Some((Reach::Agent, agent_title(input))),
+        "mcp__botd__start_worker" => Some((
+            Reach::Started,
+            text("title")
+                .or_else(|| text("prompt"))
+                .unwrap_or_else(|| "a worker".to_owned()),
+        )),
+        "mcp__botd__create_subtask" => Some((
+            Reach::Subtask,
+            text("title").unwrap_or_else(|| "a subtask".to_owned()),
+        )),
+        "mcp__botd__message_thread" => Some((
+            Reach::Messaged,
+            text("text").unwrap_or_else(|| "a thread".to_owned()),
+        )),
+        _ => None,
+    }
 }
 
 pub fn agent_input(item: &Item) -> Option<&serde_json::Value> {
@@ -263,8 +446,15 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or("")
 }
 
-/// The card with `id`, if it is still on screen.
+/// The card with `id`, if it is still on screen, or a subtask of a task
+/// that is.
 pub fn card(model: &Model, data: &Data, id: CardId) -> Option<Card> {
+    if let CardId::Task(task) = id {
+        let shell = data.shell()?;
+        let task = shell.task(task)?;
+        let standing = shell.bot(task.bot).and_then(|b| b.standing_thread);
+        return Some(task_card(shell, task, standing));
+    }
     cards(model, data).into_iter().find(|c| c.id == id)
 }
 
@@ -281,6 +471,7 @@ pub fn details(
     let shell = data.shell();
     let thread = data.mirror(model).and_then(|m| m.stream.thread());
     match target {
+        Target::Task(id) => task_details(model, data, id, out),
         Target::Thread(id) => {
             let Some(summary) = shell.and_then(|s| s.thread(id)) else {
                 return ("Task".to_owned(), vec![Line::styled("gone", dim())]);
@@ -325,7 +516,7 @@ pub fn details(
             }
             if let Some(card) = card {
                 out.heading("Threads");
-                for (path, node) in card.root.walk() {
+                for (path, node) in card.nodes() {
                     let (mark, style) = node.state.mark(model.spin);
                     out.lines.push(Line::from(vec![
                         Span::styled(branch(&path), dim()),
@@ -357,6 +548,50 @@ pub fn details(
             (agent_title(&input), out.lines)
         }
     }
+}
+
+/// A task's details: where it stands, its bot and folder, and its tree.
+fn task_details(
+    model: &Model,
+    data: &Data,
+    id: TaskId,
+    mut out: Lines,
+) -> (String, Vec<Line<'static>>) {
+    let shell = data.shell();
+    let Some(card) = card(model, data, CardId::Task(id)) else {
+        return ("Task".to_owned(), vec![Line::styled("gone", dim())]);
+    };
+    let task = shell.and_then(|s| s.task(id));
+    out.pair("state", card.state.label(), card.state.mark(0).1);
+    out.pair("doing", &card.doing, Style::new());
+    if let Some(task) = task {
+        if let Some(bot) = shell.and_then(|s| s.bot(task.bot)) {
+            out.pair("bot", &bot.name, Style::new());
+        }
+        if let Some(project) = task.project.and_then(|p| shell?.project(p)) {
+            out.pair("folder", &project.root, Style::new());
+        }
+        if task.open_decisions > 0 {
+            out.pair(
+                "waiting",
+                &format!("{} decisions", task.open_decisions),
+                theme::attention(),
+            );
+        }
+    }
+    out.heading("Threads");
+    if card.roots.is_empty() {
+        out.text("none yet", dim());
+    }
+    for (path, node) in card.nodes() {
+        let (mark, style) = node.state.mark(model.spin);
+        out.lines.push(Line::from(vec![
+            Span::styled(branch(&path), dim()),
+            Span::styled(format!("{mark} "), style),
+            Span::raw(node.title.clone()),
+        ]));
+    }
+    (card.title, out.lines)
 }
 
 const fn permission(mode: PermissionMode) -> &'static str {
