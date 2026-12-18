@@ -12,7 +12,6 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{BufRead as _, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -117,6 +116,24 @@ fn play(script: &str) -> ! {
 }
 
 /// One test's stand-in: its folder, ledger and driver.
+/// Writes a program `sh` can run. `sh` writes it, not this process: a file
+/// this process has open for writing is open as well in every child another
+/// test thread forks meanwhile, and running it then fails with "Text file
+/// busy".
+fn write_program(path: &std::path::Path, text: &str) {
+    use std::io::Write as _;
+    let mut sh = std::process::Command::new("sh")
+        .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = sh.stdin.take().unwrap();
+    stdin.write_all(text.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(sh.wait().unwrap().success(), "sh wrote {}", path.display());
+}
+
 struct Rig {
     dir: TempDir,
     ledger: Arc<ProcessLedger>,
@@ -131,8 +148,7 @@ impl Rig {
     fn with(script: &str, extra: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let wrapper = dir.path().join("claude");
-        std::fs::write(&wrapper, WRAPPER).unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&wrapper, WRAPPER);
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
             .join(script);

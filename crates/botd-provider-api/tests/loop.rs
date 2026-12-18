@@ -408,6 +408,24 @@ fn history_text(req: &Req) -> String {
     req.body["messages"].to_string()
 }
 
+/// Writes a program `sh` can run. `sh` writes it, not this process: a file
+/// this process has open for writing is open as well in every child another
+/// test thread forks meanwhile, and running it then fails with "Text file
+/// busy".
+fn write_program(path: &std::path::Path, text: &str) {
+    use std::io::Write as _;
+    let mut sh = std::process::Command::new("sh")
+        .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = sh.stdin.take().unwrap();
+    stdin.write_all(text.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(sh.wait().unwrap().success(), "sh wrote {}", path.display());
+}
+
 // The tests.
 
 #[tokio::test]
@@ -566,8 +584,7 @@ async fn a_search_script_adds_search_to_the_web_tools_and_runs_with_the_query() 
     .await;
     let scripts = tempfile::tempdir().unwrap();
     let script = scripts.path().join("search.sh");
-    std::fs::write(&script, "#!/bin/sh\necho \"results for: $1\"\n").unwrap();
-    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_program(&script, "#!/bin/sh\necho \"results for: $1\"\n");
     let rig = rig_with(
         Api::Mistral,
         fake.url(),
