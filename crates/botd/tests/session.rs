@@ -421,14 +421,16 @@ async fn bots_lists_chief_and_attach_finds_its_standing_thread() {
         "{err}"
     );
 
-    // Found by the bot's name, then refused only because a test has no terminal.
+    // Found by the bot's name, then refused only because a test has no
+    // terminal. The command it points a script to takes the same id.
     let found = home.bot(&["attach", "chief"]);
     assert!(!found.status.success());
-    assert!(
-        text(&found).1.contains("needs a terminal"),
-        "{}",
-        text(&found).1
-    );
+    let (_, err) = text(&found);
+    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
+    let by_id = home.bot(&["attach", "--session", &thread]);
+    assert!(!by_id.status.success());
+    let (_, err) = text(&by_id);
+    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
 
     let clash = home.bot(&["attach", "chief", "--thread", "b"]);
     assert_eq!(clash.status.code(), Some(2), "{}", text(&clash).1);

@@ -315,11 +315,11 @@ enum Target {
     Thread(String, Scope),
 }
 
-/// Which threads an id may name. A bot's standing thread is no session, and
-/// its id, made when the server started, may begin as a session's does.
+/// Which threads an id names first. A bot's standing thread is no session,
+/// and its id, made when the server started, may begin as a session's does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
-    /// The threads of no bot.
+    /// The threads of no bot, then any thread when none of them matches.
     Sessions,
     Threads,
 }
@@ -345,15 +345,24 @@ pub(crate) fn home_of(shell: &ShellSnapshot, thread: ThreadId) -> Option<String>
         .map(|p| p.root.clone())
 }
 
-/// The thread within `scope` whose id is `wanted` or starts with it.
+/// The thread whose id is `wanted` or starts with it. Within `scope` first,
+/// so a prefix a session and a standing thread share names the session, and
+/// among all threads when the scope holds none, so a bot's standing thread
+/// is still reached by its id.
 pub(crate) fn find(shell: &ShellSnapshot, wanted: &str, scope: Scope) -> Result<ThreadId, Failed> {
-    let matching: Vec<ThreadId> = shell
-        .threads
-        .iter()
-        .filter(|t| scope.admits(t))
-        .map(|t| t.id)
-        .filter(|id| id.to_string().starts_with(wanted))
-        .collect();
+    let within = |scope: Scope| -> Vec<ThreadId> {
+        shell
+            .threads
+            .iter()
+            .filter(|t| scope.admits(t))
+            .map(|t| t.id)
+            .filter(|id| id.to_string().starts_with(wanted))
+            .collect()
+    };
+    let mut matching = within(scope);
+    if matching.is_empty() {
+        matching = within(Scope::Threads);
+    }
     let noun = scope.noun();
     match matching.as_slice() {
         [one] => Ok(*one),
