@@ -205,6 +205,13 @@ fn file_name(path: &Path) -> String {
 fn real_path(path: &Path) -> Result<PathBuf, Error> {
     let mut path = path.to_owned();
     for _ in 0..40 {
+        // Windows answers read_link on a plain file with an error of its own
+        // kind, so ask first whether the path is a link at all.
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if !meta.file_type().is_symlink() => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(path),
+            _ => {}
+        }
         match fs::read_link(&path) {
             Ok(target) => path = path.parent().unwrap_or(Path::new("")).join(target),
             Err(e)
@@ -265,6 +272,9 @@ fn write_atomic(path: &Path, text: &str, owner_only: bool) -> Result<bool, Error
         }
         file.sync_all()?;
         fs::rename(&tmp, path)?;
+        // Windows cannot open a directory as a file, and makes the rename
+        // durable itself.
+        #[cfg(unix)]
         fs::File::open(dir)?.sync_all()?;
         Ok(restricted)
     })();

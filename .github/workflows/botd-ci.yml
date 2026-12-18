@@ -52,7 +52,7 @@ jobs:
           & "$env:PGBIN\postgres.exe" --version
           Add-Content -Path $env:GITHUB_PATH -Value $env:PGBIN
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   ael:
     runs-on: ubuntu-latest

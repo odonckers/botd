@@ -455,6 +455,15 @@ fn write_atomic(dir: &Path, name: &str, text: &str) -> io::Result<()> {
     sync_dir(dir)
 }
 
+#[cfg(unix)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
+}
+
+/// Windows cannot open a directory as a file, and makes a rename durable
+/// itself.
+#[cfg(windows)]
+#[allow(clippy::unnecessary_wraps)]
+fn sync_dir(_: &Path) -> io::Result<()> {
+    Ok(())
 }
