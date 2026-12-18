@@ -1,5 +1,5 @@
 //! The orchestration engine: accepts commands, decides events, persists
-//! them, and supervises provider sessions.
+//! them, and supervises harness sessions.
 //!
 //! Each active thread is owned by one actor task, the only writer of its
 //! stream ([`actor`]). The store runs on its own thread and commits what
@@ -11,7 +11,7 @@
 //!
 //! An actor that starts does for its thread what boot does: it settles a
 //! turn left in flight, whose session cannot have survived, and picks up
-//! the thread's pending effects. [`Engine::start`] kills the provider
+//! the thread's pending effects. [`Engine::start`] kills the harness
 //! processes the last server left, then starts an actor for every thread
 //! that needs one and returns once each has recovered or failed to. An
 //! actor that stops closes its session and starts again after a pause; a
@@ -25,7 +25,7 @@
 //! closing, memory calls, go through a bounded queue that never makes a turn
 //! wait.
 //!
-//! The engine knows providers only through `botd-provider`'s traits and
+//! The engine knows harnesses only through `botd-harness`'s traits and
 //! their declared capabilities.
 
 mod access;
@@ -50,24 +50,24 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StepKind,
-    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    MemoryCall, Mind, ProfileId, ProjectCommand, ProjectId, RecordedEvent, StepKind, StreamId,
+    ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
-use botd_provider::{BoxFuture, Reaped};
+use botd_harness::{BoxFuture, Reaped};
 use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
 // engine and reads its answers without naming the crates below it.
 #[cfg(feature = "fake")]
+pub use botd_harness::fake;
+pub use botd_harness::{Environment, HarnessDriver, ProcessLedger, ServerInstanceId};
+#[cfg(feature = "fake")]
 pub use botd_memory::fake as fake_memory;
 pub use botd_memory::{
     Client as MemoryClient, Deadlines as MemoryDeadlines, Target as MemoryTarget,
     Tokens as MemoryTokens,
 };
-#[cfg(feature = "fake")]
-pub use botd_provider::fake;
-pub use botd_provider::{Environment, ProcessLedger, ProviderDriver, ServerInstanceId};
 #[cfg(feature = "testing")]
 pub use botd_store::testing;
 // What the server needs of the store without depending on it: the managed
@@ -106,16 +106,16 @@ pub struct EngineConfig {
     /// This server's process ledger. Entries other servers left are reaped
     /// at start.
     pub ledger: Arc<ProcessLedger>,
-    pub drivers: Vec<Arc<dyn ProviderDriver>>,
+    pub drivers: Vec<Arc<dyn HarnessDriver>>,
     pub checkpoints: Arc<dyn Checkpointer>,
-    /// The folder provider sessions run in.
+    /// The folder harness sessions run in.
     pub workdir: PathBuf,
     /// The root of the `asks` project. A thread in the project with this
     /// root runs in a folder of its own under it, named for the thread.
     pub asks: PathBuf,
     /// How long an interrupt may take before the session is closed.
     pub interrupt_timeout: Duration,
-    /// The deadline of every other provider call: opening a session,
+    /// The deadline of every other harness call: opening a session,
     /// ensuring its thread, starting a turn, answering a request and
     /// closing. A call past it is abandoned and its session closed.
     pub call_timeout: Duration,
@@ -261,7 +261,7 @@ impl fmt::Display for MemoryError {
 
 impl std::error::Error for MemoryError {}
 
-/// The provider call deadlines, from [`EngineConfig`].
+/// The harness call deadlines, from [`EngineConfig`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Timeouts {
     pub(crate) interrupt: Duration,
@@ -271,7 +271,7 @@ pub(crate) struct Timeouts {
 
 pub(crate) struct Shared {
     store: StoreHandle,
-    drivers: BTreeMap<ProviderInstanceId, Arc<dyn ProviderDriver>>,
+    drivers: BTreeMap<ProfileId, Arc<dyn HarnessDriver>>,
     checkpoints: Arc<dyn Checkpointer>,
     workdir: PathBuf,
     asks: PathBuf,
@@ -450,7 +450,7 @@ impl Engine {
                 drivers: config
                     .drivers
                     .into_iter()
-                    .map(|d| (d.instance().clone(), d))
+                    .map(|d| (d.profile().clone(), d))
                     .collect(),
                 checkpoints: config.checkpoints,
                 workdir: config.workdir,
@@ -574,7 +574,7 @@ impl Engine {
 
     /// Dispatches a client command to its thread. A command id seen before
     /// returns its first outcome and changes nothing. A command the
-    /// thread's provider instance does not allow is rejected. While the
+    /// thread's profile does not allow is rejected. While the
     /// engine shuts down, every command is [`EngineError::Unavailable`].
     /// A version 5 command id is [`EngineError::ReservedCommandId`], before
     /// anything is decided.
@@ -738,10 +738,10 @@ impl Engine {
             .map_err(EngineError::Store)
     }
 
-    /// Stops taking commands and closes every provider session, which
-    /// terminates their process groups. Every provider call in flight is
+    /// Stops taking commands and closes every harness session, which
+    /// terminates their process groups. Every harness call in flight is
     /// cut short, and each close is bounded by the call deadline, so a
-    /// stuck provider or checkpointer cannot hold it up. A provider start
+    /// stuck harness or checkpointer cannot hold it up. A harness start
     /// cut short while its ledger entry was being written never runs its
     /// program; its process is killed when that write returns, which can be
     /// just after this does.

@@ -54,7 +54,7 @@ A backup holds what only the database and its attachments hold. The rest is plai
 
 | Where                                    | What                                                                                   | How to keep it                                                  |
 | ---------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `$XDG_CONFIG_HOME/botd/`                 | `config.toml`, bot files, souls, profiles and workflows.                                | Copy the folder, or keep it in git.                             |
+| `$XDG_CONFIG_HOME/botd/`                 | `config.toml`, bot files, souls, presets and workflows.                                | Copy the folder, or keep it in git.                             |
 | `$XDG_DATA_HOME/botd/bots/<name>/`       | Each bot's home and its notes.                                                         | Copy the folder.                                                |
 | `$XDG_DATA_HOME/botd/memory/minds/`      | botmemd's memories.                                                                    | Copy the folder, or run `bot memory export BOT DIR`.                    |
 | `$XDG_DATA_HOME/botd/server/`, `client/` | The server's certificate and the credentials of paired devices.                        | Copy them if you do not want to pair again.                     |

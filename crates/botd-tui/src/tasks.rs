@@ -10,8 +10,8 @@
 
 use botd_client::domain::{BotId, TaskId, TaskPhase};
 use botd_client::domain::{
-    FileChangeKind, Item, ItemContent, ItemId, ItemResult, ItemStatus, PermissionMode,
-    ProviderContent, Thread, ThreadId,
+    FileChangeKind, HarnessContent, Item, ItemContent, ItemId, ItemResult, ItemStatus,
+    PermissionMode, Thread, ThreadId,
 };
 use botd_client::protocol::{ShellSnapshot, TaskSummary, ThreadStatus, ThreadSummary};
 use ratatui::style::Style;
@@ -362,7 +362,7 @@ impl Reach {
 /// How an item reaches another thread or task, with the line it shows,
 /// or `None` for any other item.
 pub fn reach(item: &Item) -> Option<(Reach, String)> {
-    let ItemContent::Provider(ProviderContent::Tool { name, input }) = item.content() else {
+    let ItemContent::Harness(HarnessContent::Tool { name, input }) = item.content() else {
         return None;
     };
     let text = |key: &str| {
@@ -393,7 +393,7 @@ pub fn reach(item: &Item) -> Option<(Reach, String)> {
 
 pub fn agent_input(item: &Item) -> Option<&serde_json::Value> {
     match item.content() {
-        ItemContent::Provider(ProviderContent::Tool { name, input })
+        ItemContent::Harness(HarnessContent::Tool { name, input })
             if AGENT_TOOLS.contains(&name.as_str()) =>
         {
             Some(input)
@@ -426,15 +426,15 @@ fn doing(state: State, thread: Option<&Thread>) -> String {
 fn item_line(item: &Item) -> String {
     match item.content() {
         ItemContent::UserMessage(_) => "reading your message".to_owned(),
-        ItemContent::Provider(content) => match content {
-            ProviderContent::AssistantMessage { .. } => "writing".to_owned(),
-            ProviderContent::Reasoning { .. } => "thinking".to_owned(),
-            ProviderContent::Plan { .. } => "planning".to_owned(),
-            ProviderContent::Command { command } => format!("$ {}", first_line(command)),
-            ProviderContent::FileChange { files } => files
+        ItemContent::Harness(content) => match content {
+            HarnessContent::AssistantMessage { .. } => "writing".to_owned(),
+            HarnessContent::Reasoning { .. } => "thinking".to_owned(),
+            HarnessContent::Plan { .. } => "planning".to_owned(),
+            HarnessContent::Command { command } => format!("$ {}", first_line(command)),
+            HarnessContent::FileChange { files } => files
                 .first()
                 .map_or_else(|| "editing".to_owned(), |f| format!("editing {}", f.path)),
-            ProviderContent::Tool { name, input } => match agent_input(item) {
+            HarnessContent::Tool { name, input } => match agent_input(item) {
                 Some(input) => format!("agent: {}", agent_title(input)),
                 None => format!("{name} {}", transcript::input_summary(input)),
             },
@@ -487,7 +487,7 @@ pub fn details(
             }
             out.pair(
                 "agent",
-                &format!("{} · {}", summary.provider.0, summary.model.model.0),
+                &format!("{} · {}", summary.profile.0, summary.model.model.0),
                 Style::new(),
             );
             out.pair("access", permission(summary.permission_mode), Style::new());
@@ -605,7 +605,7 @@ const fn permission(mode: PermissionMode) -> &'static str {
 
 fn latest_plan(thread: &Thread) -> Option<&str> {
     thread.items().iter().rev().find_map(|i| match i.content() {
-        ItemContent::Provider(ProviderContent::Plan { text }) => Some(text.as_str()),
+        ItemContent::Harness(HarnessContent::Plan { text }) => Some(text.as_str()),
         _ => None,
     })
 }
@@ -614,8 +614,7 @@ fn latest_plan(thread: &Thread) -> Option<&str> {
 fn changed_files(thread: &Thread) -> Vec<(String, FileChangeKind)> {
     let mut files: Vec<(String, FileChangeKind)> = Vec::new();
     for item in thread.items() {
-        if let ItemContent::Provider(ProviderContent::FileChange { files: changed }) =
-            item.content()
+        if let ItemContent::Harness(HarnessContent::FileChange { files: changed }) = item.content()
         {
             for f in changed {
                 files.retain(|(p, _)| p != &f.path);

@@ -40,7 +40,7 @@ pub enum MenuPick {
     Open(Target),
 }
 
-/// One item of the decision queue: a provider's request, or a decision
+/// One item of the decision queue: a harness's request, or a decision
 /// an agent or botd raised.
 #[derive(Clone, Copy, Debug)]
 pub enum Queued<'a> {
@@ -94,7 +94,7 @@ const fn attention(cause: Attention) -> &'static str {
     }
 }
 
-/// The decision queue, oldest first: provider requests and agent
+/// The decision queue, oldest first: harness requests and agent
 /// decisions in one list.
 pub fn queue(shell: Option<&ShellSnapshot>) -> Vec<Queued<'_>> {
     let Some(shell) = shell else {

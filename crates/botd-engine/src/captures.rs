@@ -152,7 +152,7 @@ mod tests {
 
     use botd_domain::{
         BotEngineCommand, BotId, BotName, BotStream, ModelId, ModelSelection, PermissionMode,
-        ProjectId, ProviderInstanceId, ThreadOrigin, ThreadSpec, ThreadStream, Tools,
+        ProfileId, ProjectId, ThreadOrigin, ThreadSpec, ThreadStream, Tools,
     };
 
     use super::*;
@@ -171,7 +171,7 @@ mod tests {
             spec: ThreadSpec {
                 project: ProjectId::from_u128(0x1),
                 title: "chief".to_owned(),
-                provider: ProviderInstanceId("fake".to_owned()),
+                profile: ProfileId("fake".to_owned()),
                 model: ModelSelection {
                     model: ModelId("m".to_owned()),
                     options: BTreeMap::default(),

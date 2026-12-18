@@ -36,14 +36,14 @@ pub use bot::{
     Handed, Origin, Standing,
 };
 pub use capability::{
-    Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,
+    Capability, Enforcement, Feature, HarnessCapabilities, Steering, ThreadsPerSession,
 };
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use hops::Hops;
 pub use id::{
     BotId, CommandId, ContentHash, DecisionId, InboxId, ItemId, LogId, MemoryId, ModelId,
-    NativeThreadRef, ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId,
-    RequestId, Sequence, StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
+    NativeThreadRef, ParseContentHashError, ParseStreamIdError, ProfileId, ProjectId, RequestId,
+    Sequence, StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
 };
 pub use ignored::Ignored;
 pub use memory::{
@@ -70,8 +70,8 @@ pub use thread::{
 };
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
-    InboxSource, ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    Priming, ProjectSelector, ProviderContent, Question, QuestionAnswer, RequestAnswer,
+    HarnessContent, InboxSource, ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection,
+    PermissionMode, Priming, ProjectSelector, Question, QuestionAnswer, RequestAnswer,
     RequestDetails, RequestOption, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec,
     ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
 };

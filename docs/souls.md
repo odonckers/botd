@@ -69,7 +69,7 @@ The soul and the instructions are your words, so they reach the model as instruc
 
 The soul and the instructions are the same on every turn, so a provider that caches the start of a prompt caches them with the standing layer.
 
-Only the bot's own threads read its soul: its standing thread and the threads of the tasks it coordinates. Worker threads it starts take their instructions from their profile and have no soul.
+Only the bot's own threads read its soul: its standing thread and the threads of the tasks it coordinates. Worker threads it starts take their instructions from their preset and have no soul.
 
 ## How a soul grows
 

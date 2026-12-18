@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use botd_config::{Config, Location, ProviderInstance, XdgPaths};
+use botd_config::{Config, Location, Profile, XdgPaths};
 use botd_engine::{ActivityConfig, Engine};
 
 use crate::bots::BotFiles;
@@ -16,11 +16,20 @@ use crate::info::Info;
 pub(crate) fn activity(paths: &XdgPaths, config: &Config) -> ActivityConfig {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let secrets = config
-        .providers
+        .profiles
         .values()
-        .flat_map(|provider| {
-            provider_secrets(provider, |name| std::env::var(name).ok(), home.as_deref())
+        .flat_map(|profile| {
+            harness_secrets(profile, |name| std::env::var(name).ok(), home.as_deref())
         })
+        .chain(config.providers.values().filter_map(|provider| {
+            credential_file(
+                &provider
+                    .settings
+                    .key_file
+                    .as_ref()?
+                    .resolve(home.as_deref())?,
+            )
+        }))
         .collect();
     ActivityConfig {
         attachments: paths.path(Location::Attachments),
@@ -34,23 +43,23 @@ fn inline_limit(config: &Config) -> usize {
     usize::try_from(config.store.inline_limit.bytes()).unwrap_or(usize::MAX)
 }
 
-/// The secret values an instance's configuration leads to: the values of
+/// The secret values a profile's configuration leads to: the values of
 /// its `env` table, which the schema marks secret, the values of the
 /// variables `inherit_env` passes through from `env`, and what each file in
 /// `env_files` holds. Those two keys hold names and paths, not secrets, but
-/// the values they lead to are what a provider's process is given and what
+/// the values they lead to are what a harness's process is given and what
 /// a tool can print.
 ///
 /// A file is read here only to keep its text out of the record. The
-/// instance's own start-up, which refuses a file other users can read, is
+/// profile's own start-up, which refuses a file other users can read, is
 /// what decides whether the file is used; a file read here that it would
 /// refuse is kept out of the record all the same.
-fn provider_secrets(
-    provider: &ProviderInstance,
+fn harness_secrets(
+    profile: &Profile,
     env: impl Fn(&str) -> Option<String>,
     home: Option<&Path>,
 ) -> Vec<String> {
-    let settings = &provider.settings;
+    let settings = &profile.settings;
     let configured = settings
         .env
         .values()
@@ -113,7 +122,7 @@ mod tests {
 
     use super::*;
 
-    fn instance(dir: &Path, toml: &str) -> ProviderInstance {
+    fn profile(dir: &Path, toml: &str) -> Profile {
         let root = dir.to_owned();
         let paths = XdgPaths::resolve(&root, |name| {
             name.strip_prefix("XDG_")
@@ -131,7 +140,7 @@ mod tests {
         })
         .unwrap()
         .config;
-        config.providers["claude"].clone()
+        config.profiles["claude"].clone()
     }
 
     #[test]
@@ -140,10 +149,10 @@ mod tests {
         let key = dir.path().join("anthropic-key");
         std::fs::write(&key, "sk-from-a-file\n").unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let provider = instance(
+        let profile = profile(
             dir.path(),
             &format!(
-                "[providers.claude]\n\
+                "[profiles.claude]\n\
                  env = {{ PLAIN = \"sk-from-env-table\" }}\n\
                  inherit_env = [\"FROM_THE_SERVER\", \"NOT_SET\"]\n\
                  env_files = {{ ANTHROPIC_API_KEY = \"{}\", MISSING = \"{}/none\" }}\n",
@@ -153,8 +162,8 @@ mod tests {
         );
         let environment: BTreeMap<&str, &str> =
             BTreeMap::from([("FROM_THE_SERVER", "sk-from-the-environment")]);
-        let mut secrets = provider_secrets(
-            &provider,
+        let mut secrets = harness_secrets(
+            &profile,
             |name| environment.get(name).map(|v| (*v).to_owned()),
             None,
         );

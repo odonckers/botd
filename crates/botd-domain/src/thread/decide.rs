@@ -5,7 +5,7 @@ use crate::id::{InboxId, ItemId, RequestId, TurnId};
 use crate::rejection::Rejection;
 use crate::text::TextField;
 use crate::vocab::{
-    ClosedStatus, InboxSource, ItemContent, ItemOutcome, Priming, ProviderContent, RequestAnswer,
+    ClosedStatus, HarnessContent, InboxSource, ItemContent, ItemOutcome, Priming, RequestAnswer,
     RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
     UserMessage,
 };
@@ -138,13 +138,13 @@ impl ThreadStream {
             } => open_request(thread, *turn, *request, details),
             EngineCommand::WithdrawRequest { request } => withdraw_request(thread, *request),
             EngineCommand::RecordUsage { turn, usage } => record_usage(thread, *turn, usage),
-            EngineCommand::BindNativeThread { provider, native } => {
+            EngineCommand::BindNativeThread { profile, native } => {
                 let bound = thread
                     .native
                     .as_ref()
-                    .is_some_and(|b| &b.provider == provider && &b.native == native);
+                    .is_some_and(|b| &b.profile == profile && &b.native == native);
                 Ok(unless(bound, || ThreadEvent::NativeThreadBound {
-                    provider: provider.clone(),
+                    profile: profile.clone(),
                     native: native.clone(),
                 }))
             }
@@ -197,7 +197,7 @@ fn record_usage(
     if found.usage.as_ref() == Some(usage) {
         return Ok(vec![]);
     }
-    let mut events = provider_output(thread, turn)?;
+    let mut events = harness_output(thread, turn)?;
     events.push(ThreadEvent::UsageRecorded {
         turn,
         usage: *usage,
@@ -389,22 +389,22 @@ fn wrong_phase(thread: &Thread, turn: TurnId) -> Rejection {
     }
 }
 
-/// Whether a provider may still report items and usage for a turn in this phase.
-pub(super) const fn accepts_provider_output(phase: TurnPhase) -> bool {
+/// Whether a harness may still report items and usage for a turn in this phase.
+pub(super) const fn accepts_harness_output(phase: TurnPhase) -> bool {
     matches!(
         phase,
         TurnPhase::Running | TurnPhase::WaitingOnUser | TurnPhase::Finishing
     )
 }
 
-/// The events that must precede provider output for `turn`.
+/// The events that must precede harness output for `turn`.
 ///
-/// Output for a starting turn shows the provider started it, so the turn
+/// Output for a starting turn shows the harness started it, so the turn
 /// moves to running first. Output for a queued or settled turn is refused.
-fn provider_output(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejection> {
+fn harness_output(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejection> {
     match thread.known_turn(turn)?.phase() {
         TurnPhase::Starting => Ok(vec![ThreadEvent::TurnRunning { turn }]),
-        phase if accepts_provider_output(phase) => Ok(vec![]),
+        phase if accepts_harness_output(phase) => Ok(vec![]),
         _ => Err(wrong_phase(thread, turn)),
     }
 }
@@ -452,7 +452,7 @@ fn interrupt(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejectio
         TurnPhase::Queued => Err(wrong_phase(thread, turn)),
         TurnPhase::Starting | TurnPhase::Running => Ok(request),
         // Nothing runs until the user answers, so the turn finishes now. The
-        // provider still has to be told, which the recorded request says.
+        // harness still has to be told, which the recorded request says.
         TurnPhase::WaitingOnUser => {
             let mut events = request;
             events.extend(finish(found, TurnOutcome::Interrupted));
@@ -498,7 +498,7 @@ fn start_turn(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejecti
     }
     Ok(vec![ThreadEvent::TurnStarting {
         turn,
-        provider: thread.provider.clone(),
+        profile: thread.profile.clone(),
         model: thread.model.clone(),
         permission_mode: thread.permission_mode,
     }])
@@ -507,7 +507,7 @@ fn start_turn(thread: &Thread, turn: TurnId) -> Result<Vec<ThreadEvent>, Rejecti
 /// Refuses an outcome that cannot end an item with this content.
 fn check_outcome(
     item: ItemId,
-    content: &ProviderContent,
+    content: &HarnessContent,
     outcome: &ItemOutcome,
 ) -> Result<(), Rejection> {
     match &outcome.result {
@@ -521,10 +521,10 @@ fn record_item(
     thread: &Thread,
     turn: TurnId,
     item: ItemId,
-    content: &ProviderContent,
+    content: &HarnessContent,
     outcome: Option<&ItemOutcome>,
 ) -> Result<Vec<ThreadEvent>, Rejection> {
-    let mut events = provider_output(thread, turn)?;
+    let mut events = harness_output(thread, turn)?;
     let conflict = Rejection::ItemConflict { item };
     let Some(existing) = thread.item(item) else {
         if let Some(outcome) = outcome {
@@ -538,7 +538,7 @@ fn record_item(
         });
         return Ok(events);
     };
-    let ItemContent::Provider(recorded) = &existing.content else {
+    let ItemContent::Harness(recorded) = &existing.content else {
         return Err(conflict);
     };
     if existing.turn != turn || !recorded.same_kind(content) {
@@ -560,10 +560,10 @@ fn close_item(
     item: ItemId,
     outcome: &ItemOutcome,
 ) -> Result<Vec<ThreadEvent>, Rejection> {
-    let mut events = provider_output(thread, turn)?;
+    let mut events = harness_output(thread, turn)?;
     let conflict = Rejection::ItemConflict { item };
     let existing = thread.item(item).ok_or(Rejection::ItemNotFound { item })?;
-    let ItemContent::Provider(recorded) = &existing.content else {
+    let ItemContent::Harness(recorded) = &existing.content else {
         return Err(conflict);
     };
     if existing.turn != turn {
@@ -600,7 +600,7 @@ fn open_request(
     if thread.known_turn(turn)?.phase() == TurnPhase::Finishing {
         return Err(wrong_phase(thread, turn));
     }
-    let mut events = provider_output(thread, turn)?;
+    let mut events = harness_output(thread, turn)?;
     events.push(ThreadEvent::RequestOpened {
         turn,
         request,

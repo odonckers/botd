@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::str::FromStr;
 
-use botd_domain::{ItemContent, ProviderContent, UserMessage};
+use botd_domain::{HarnessContent, ItemContent, UserMessage};
 use postgres::Row;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -15,14 +15,14 @@ use crate::error::StoreError;
 #[serde(tag = "source", content = "content", rename_all = "snake_case")]
 pub(crate) enum StoredContent {
     User(UserMessage),
-    Provider(ProviderContent),
+    Harness(HarnessContent),
 }
 
 impl From<StoredContent> for ItemContent {
     fn from(c: StoredContent) -> Self {
         match c {
             StoredContent::User(m) => Self::UserMessage(m),
-            StoredContent::Provider(p) => Self::Provider(p),
+            StoredContent::Harness(p) => Self::Harness(p),
         }
     }
 }

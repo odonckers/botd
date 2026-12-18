@@ -17,8 +17,8 @@ use support::team::{
 use support::{Env, state_of};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 #[tokio::test(flavor = "multi_thread")]

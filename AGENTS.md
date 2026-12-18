@@ -8,7 +8,7 @@ The framing behind it: agents should be a part of the operating system, not shut
 
 ## Shape
 
-- **Server.** `botd`, a long-lived daemon that owns bots, tasks, threads and sessions, provider adapters, the event store, git, checkpoints, scheduled tasks and workflows. Several clients can attach at once, locally or over the network.
+- **Server.** `botd`, a long-lived daemon that owns bots, tasks, threads and sessions, harness adapters, the event store, git, checkpoints, scheduled tasks and workflows. Several clients can attach at once, locally or over the network.
 - **Bots, tasks and sessions.** A bot is a named agent with memory. A task is a described chunk of work; the bot it is handed to coordinates it and starts as many threads as it needs. A session is one agent on one project, with no bot or task.
 - **Memory.** Bots remember through a memory server, botmemd by default, reached with Priming and the memory protocol. Both are specified in `docs/specs/`, and souls in `docs/souls.md`, so a bot's declaration, its soul and its memory are all defined here.
 - **Protocols.** The wire protocol and the agent tool endpoint are open specifications. A change a front end or another server could observe is written into the specification first.
@@ -22,7 +22,7 @@ The framing behind it: agents should be a part of the operating system, not shut
 - No telemetry. Nothing leaves the machine unless the user configures it.
 - The TUI has no colors of its own. It draws with the terminal's palette.
 - The TUI is focused: one bot or session in the main pane, its tasks on the right, and a picker that floats over the middle to switch. No sidebar on the left. It keeps a context options bar, `?` for keys, mouse and tap everywhere, and is usable at phone width. Navigation uses vim motions.
-- Provider adapters share one interface designed for every provider. Only Claude Code and Codex are implemented at first.
+- Harness adapters share one interface designed for every harness. Only Claude Code and Codex are implemented at first.
 - Commit messages and pull request titles follow Conventional Commits. See `CONTRIBUTING.md`.
 
 ## Reference

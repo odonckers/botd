@@ -18,7 +18,7 @@ use crate::effects::{self, Effect};
 use crate::{EngineError, bots, stream};
 
 /// Holds back the next try of an inbox item whose turn ended before the
-/// provider took its prompt, so a provider that keeps failing is not asked
+/// harness took its prompt, so a harness that keeps failing is not asked
 /// again at once, without end. It lives only as long as the actor: a new
 /// actor tries the item again straight away.
 #[derive(Default)]

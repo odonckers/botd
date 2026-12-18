@@ -114,21 +114,16 @@ fn declare(
         },
         &info.defaults,
     );
-    let provider = chosen
-        .provider
-        .ok_or("no provider instance is configured")?;
-    if !info.providers.iter().any(|p| p.instance == provider) {
-        return Err(format!(
-            "its provider instance `{}` is not configured",
-            provider.0
-        ));
+    let profile = chosen.profile.ok_or("no profile is configured")?;
+    if !info.profiles.iter().any(|p| p.profile == profile) {
+        return Err(format!("its profile `{}` is not configured", profile.0));
     }
     Ok(BotDecl {
         id: BotId::from_uuid(declaration.id),
         name,
         description: file.description.clone(),
         instructions: file.instructions.clone(),
-        provider,
+        profile,
         model: chosen.model,
         permission_mode: chosen.permission_mode,
         soul: declaration.soul.clone(),

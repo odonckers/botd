@@ -58,7 +58,7 @@ uuid_id!(
     ProjectId
 );
 uuid_id!(
-    /// A thread: one durable conversation with one provider instance.
+    /// A thread: one durable conversation with one profile.
     ThreadId
 );
 uuid_id!(
@@ -70,7 +70,7 @@ uuid_id!(
     ItemId
 );
 uuid_id!(
-    /// One provider approval or question.
+    /// One harness approval or question.
     RequestId
 );
 uuid_id!(
@@ -202,21 +202,21 @@ impl StreamVersion {
 #[serde(transparent)]
 pub struct Timestamp(pub i64);
 
-/// A configured provider instance, named by its `[providers.<instance>]` table.
+/// A configured profile, named by its `[profiles.<profile>]` table.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
-pub struct ProviderInstanceId(pub String);
+pub struct ProfileId(pub String);
 
-/// The provider's own name for a thread's conversation, which the adapter
+/// The harness's own name for a thread's conversation, which the adapter
 /// needs to resume it in a new process: a session id, a thread id, or for
-/// some providers a file path. Opaque outside the adapter that issued it.
+/// some harnesses a file path. Opaque outside the adapter that issued it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct NativeThreadRef(pub String);
 
-/// A model name as the provider reports it.
+/// A model name as the harness reports it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]

@@ -15,11 +15,11 @@ A bot's standing thread and the worker threads under its tasks get the endpoint.
 
 The server listens on `127.0.0.1` on a port the operating system picks when the server starts. It never listens on another address. A request that comes in on any other interface cannot reach it.
 
-Each thread has its own bearer token. botd makes the token when the thread's provider session opens, and the token stops working when the session closes. A token acts only as its thread. The server finds the thread from the token and never from anything the request says.
+Each thread has its own bearer token. botd makes the token when the thread's harness session opens, and the token stops working when the session closes. A token acts only as its thread. The server finds the thread from the token and never from anything the request says.
 
-botd gives the endpoint to the provider in the way the provider takes it, and never puts the token on a command line, where another user could read it with `ps`:
+botd gives the endpoint to the harness in the way the harness takes it, and never puts the token on a command line, where another user could read it with `ps`:
 
-- **Claude Code.** An `--mcp-config` argument holds the endpoint's URL and an `Authorization` header that names an environment variable, `Bearer ${BOTD_TOOL_TOKEN}`. The token is in the environment of the provider process.
+- **Claude Code.** An `--mcp-config` argument holds the endpoint's URL and an `Authorization` header that names an environment variable, `Bearer ${BOTD_TOOL_TOKEN}`. The token is in the environment of the harness process.
 
 A request without a token, or with a token that is unknown or void, fails with HTTP status 401, and nothing runs. The refusal does not fail the agent's turn: an agent that cannot reach the endpoint goes on with its other tools, and a turn never waits on one.
 
@@ -64,7 +64,7 @@ Starts a worker thread for a task, and gives it a prompt to work on.
 | `title` | A line to show for the thread. Optional. It defaults to the first line of the prompt. |
 | `permission_mode` | The worker's permission mode: `approval_required`, `auto_accept_edits`, `auto` or `full_access`. Optional. It defaults to the caller's, and may not be wider than it. |
 
-The worker runs on the caller's provider instance, with the caller's model and tools, in the task's project, or in the caller's project when the task has none. It has no soul and no priming: a worker takes its instructions from its prompt. The thread is the caller's child, which the shell shows as its `parent`. It answers with `thread`, the new thread's id, and `task`.
+The worker runs on the caller's profile, with the caller's model and tools, in the task's project, or in the caller's project when the task has none. It has no soul and no priming: a worker takes its instructions from its prompt. The thread is the caller's child, which the shell shows as its `parent`. It answers with `thread`, the new thread's id, and `task`.
 
 When the worker's turn ends, botd tells the thread that started it, in a message of its own: what the worker said last, or why it did not finish. The caller does not poll for it.
 
@@ -91,9 +91,9 @@ Asks the person to decide something, and goes on.
 | `options` | The choices, as strings. Optional. At most 8, each at most 120 characters. The person picks one or answers in their own words. |
 | `task` | The id of the task the decision is about. Optional. A standing thread may name one of its bot's open tasks, or leave it out for a decision that belongs to none. A worker's decision belongs to its own task, and it leaves `task` out. |
 
-The call returns at once with `decision`, the decision's id, and `task`. The decision is stored before the call returns. It stays open across restarts of the server and of the provider, and is in the decision queue for the person, who answers it with `bot decide`. A front end that lists the queue's `agent_decisions` answers it there too. The agent is not blocked: it may carry on with other work or end its turn.
+The call returns at once with `decision`, the decision's id, and `task`. The decision is stored before the call returns. It stays open across restarts of the server and of the harness, and is in the decision queue for the person, who answers it with `bot decide`. A front end that lists the queue's `agent_decisions` answers it there too. The agent is not blocked: it may carry on with other work or end its turn.
 
-The answer arrives later as a message in the thread's inbox, as the next message the thread reads, in the form `The person answered your decision <id> ("<question>"): <answer>`. It arrives whether or not the turn that raised the decision is still running. A decision that is open when its task ends is withdrawn, and one raised for a task that has ended is refused. When a bot's standing thread is replaced, because its provider changed, the questions the old thread had open are asked again on the new one, which reads each answer with the question's words in it.
+The answer arrives later as a message in the thread's inbox, as the next message the thread reads, in the form `The person answered your decision <id> ("<question>"): <answer>`. It arrives whether or not the turn that raised the decision is still running. A decision that is open when its task ends is withdrawn, and one raised for a task that has ended is refused. When a bot's standing thread is replaced, because its profile changed, the questions the old thread had open are asked again on the new one, which reads each answer with the question's words in it.
 
 A call sent again within the same turn of the caller with the same question, options and task raises no second decision and answers the first one's id. A thread may have at most 16 open decisions. It refuses when the question is empty or the options are too many, too long or empty, when the thread already has 16 open, and when the task is not one of the bot's or is finished or the caller is a worker naming another task.
 
@@ -210,7 +210,7 @@ Writes a new bot file, which loads like any bot file.
 | `name` | The new bot's name: lowercase letters, digits and `-`, and not a group name. |
 | `instructions` | The new bot's standing instructions. |
 | `description` | What the bot is for. Optional. |
-| `model` | `instance/model`. Optional. |
+| `model` | `profile/model`. Optional. |
 | `permission_mode` | The bot's permission mode. Optional. It defaults to the caller's own, and may not be wider than it. |
 | `access` | The new bot's `[access]` table, as an object. Optional. It takes `reports_to`, `talk_to`, `delegate_to`, `escalate`, `oversee`, `create_bots` and `ask_before`. `talk_to` and `delegate_to` take bot names, not groups, since a group would mean other bots for the new bot than for its maker. A key left out is the narrowest there is: the new bot reaches no bot, and opens no session. |
 
