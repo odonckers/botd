@@ -96,10 +96,10 @@ The answer is an `activity` response. Its `answer.answer` names the shape:
 
 | `answer` | Answers | Fields |
 | --- | --- | --- |
-| `rows` | `filter` | `rows`, each with `id`, `at`, `kind`, `phase`, `origin`, `summary` and, when the row has them, `bot`, `session`, `thread`, `task`, `turn`, `span`, `body` and `body_attachment`; and `next`, the cursor of the next page, absent on the last. A domain event is a row whose kind is `event.` and its type. |
+| `rows` | `filter` | `rows`, each with `id`, `at`, `kind`, `phase`, `origin`, `summary`, `has_body` and, when the row has them, `bot`, `session`, `thread`, `task`, `turn` and `span`; and `next`, the cursor of the next page, absent on the last. A listing leaves bodies out. A domain event is a row whose kind is `event.` and its type. |
 | `spans` | `filter` with `spans` or `open` | `spans`, each with `span`, `kind`, `origin`, `summary`, `started`, `open`, `start_id` and, when it has them, `bot`, `session`, `thread`, `task`, `turn`, `ended`, `duration_ms` and `end_id`; and `next`. |
-| `row` | `show` | `row`, as above, with its `body` read back from the attachment when it was stored as one. |
-| `span` | `show` | `span`, as above, with `start_body` and `end_body`. |
+| `row` | `show` | `row`, as above, with its `body`, read back from the attachment file when the body was too large for its row, and `body_attachment`, the file's hash. When the file cannot be read, `body_unreadable` says why. |
+| `span` | `show` | `span`, as above, with `start_body` and `end_body`, and `start_attachment`, `end_attachment`, `start_body_unreadable` and `end_body_unreadable` as a row has them. |
 | `sql` | `sql` | `columns`, the column names, `rows`, each an array of values in column order, and `truncated`, true when the statement had more rows than `limit`. |
 
 Times are RFC 3339 in UTC. Every statement runs in a read-only transaction with a statement timeout of 10 seconds, and a `sql` statement returns at most 1000 rows. A statement that is not a `select`, `with`, `values` or `table` query, or that tries to write or to change its role, fails with `not_read_only` and nothing runs. One that runs past its timeout fails with `timed_out`. A filter or statement that does not parse fails with `invalid_query`, and the message says where. When the database cannot give a connection's role a login, the request fails with `log_unavailable`.

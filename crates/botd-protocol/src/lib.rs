@@ -30,11 +30,16 @@
 //! [`schema`] generates the JSON Schema of every frame from these types; the
 //! checked-in copy under `schema/` is the published one.
 
+mod activity;
 pub mod codec;
 mod frames;
 pub mod schema;
 mod shell;
 
+pub use activity::{
+    ActivityAnswer, ActivityFilter, ActivityOrder, ActivityPhase, ActivityQuery, ActivityRow,
+    SpanRow,
+};
 pub use frames::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,
     EventBody, EventFrame, ProviderInfo, RequestBody, RequestFrame, ResponseBody, ResponseFrame,

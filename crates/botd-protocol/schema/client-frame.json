@@ -57,6 +57,170 @@
     }
   ],
   "$defs": {
+    "ActivityFilter": {
+      "description": "A filter over the activity log. Every field given must hold.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "description": "The `next` of an earlier answer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grep": {
+          "description": "Text the summary or the body holds, ignoring case.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "Kinds, with `*` for any run of characters. A row matches any one.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limit": {
+          "description": "From 1 to 1000. Default 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "open": {
+          "description": "Only spans that have not ended. Implies `spans`.",
+          "type": "boolean"
+        },
+        "order": {
+          "$ref": "#/$defs/ActivityOrder",
+          "default": "asc"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "since": {
+          "description": "The first instant to match: a duration ago (`30s`, `15m`, `2h`,\n`7d`, `1w`), a date, or an RFC 3339 instant.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spans": {
+          "description": "One row per span, with its duration, in place of rows.",
+          "type": "boolean"
+        },
+        "task": {
+          "description": "Matches nothing until tasks exist.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "description": "The last instant to match, as `since`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ActivityOrder": {
+      "description": "Which end of a selection an answer starts from.",
+      "oneOf": [
+        {
+          "description": "Oldest first.",
+          "type": "string",
+          "const": "asc"
+        },
+        {
+          "description": "Newest first.",
+          "type": "string",
+          "const": "desc"
+        }
+      ]
+    },
+    "ActivityQuery": {
+      "description": "What a `query_activity` request asks for. Its `by` names the form.",
+      "oneOf": [
+        {
+          "description": "The rows, or with `spans` or `open` the spans, that match.",
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "const": "filter"
+            }
+          },
+          "$ref": "#/$defs/ActivityFilter",
+          "required": [
+            "by"
+          ]
+        },
+        {
+          "description": "One row in full, or one span, by its id or the end of it: at least\neight hex digits.",
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "const": "show"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "by",
+            "id"
+          ]
+        },
+        {
+          "description": "One read-only SQL statement.",
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "const": "sql"
+            },
+            "limit": {
+              "description": "The most rows in the answer, from 1 to 1000. Default 1000.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "statement": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "by",
+            "statement"
+          ]
+        }
+      ]
+    },
     "Attachment": {
       "description": "A user-attached file, stored by content hash beside the database.",
       "type": "object",
@@ -737,6 +901,40 @@
             "method",
             "bot",
             "call"
+          ]
+        },
+        {
+          "description": "Reads the activity log as the connection's role: an operator reads\neverything, an agent the rows of its own session or bot.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "query_activity"
+            },
+            "query": {
+              "$ref": "#/$defs/ActivityQuery"
+            }
+          },
+          "required": [
+            "method",
+            "query"
+          ]
+        },
+        {
+          "description": "Deletes the steps recorded before an instant, which is a duration\nago, a date or an RFC 3339 instant. Never deletes an event. An\noperator only.",
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string",
+              "const": "prune_activity"
+            }
+          },
+          "required": [
+            "method",
+            "before"
           ]
         }
       ]

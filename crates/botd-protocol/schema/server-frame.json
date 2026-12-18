@@ -109,6 +109,231 @@
     }
   ],
   "$defs": {
+    "ActivityAnswer": {
+      "description": "What the activity log holds for a query. Its `answer` names the shape.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "rows"
+            },
+            "next": {
+              "description": "The cursor of the page after this one, absent on the last.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ActivityRow"
+              }
+            }
+          },
+          "required": [
+            "answer",
+            "rows"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "spans"
+            },
+            "next": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "spans": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SpanRow"
+              }
+            }
+          },
+          "required": [
+            "answer",
+            "spans"
+          ]
+        },
+        {
+          "description": "One row in full.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "row"
+            },
+            "row": {
+              "$ref": "#/$defs/ActivityRow"
+            }
+          },
+          "required": [
+            "answer",
+            "row"
+          ]
+        },
+        {
+          "description": "One span in full.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "span"
+            },
+            "span": {
+              "$ref": "#/$defs/SpanRow"
+            }
+          },
+          "required": [
+            "answer",
+            "span"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "sql"
+            },
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rows": {
+              "description": "Each row is an array of values in column order.",
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": true
+              }
+            },
+            "truncated": {
+              "description": "The statement had more rows than the limit.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "answer",
+            "columns",
+            "rows"
+          ]
+        }
+      ]
+    },
+    "ActivityPhase": {
+      "description": "Whether a row is a whole step or one end of a span.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "point",
+            "start",
+            "end"
+          ]
+        }
+      ]
+    },
+    "ActivityRow": {
+      "description": "One row of the `activity` view: a step, or a domain event whose kind is\n`event.` and its type.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "RFC 3339, in UTC.",
+          "type": "string"
+        },
+        "body": true,
+        "body_attachment": {
+          "description": "The content hash of the file that holds a body too large for its row.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body_unreadable": {
+          "description": "Why a body kept in an attachment could not be read back.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "has_body": {
+          "description": "The row has a body. A listing leaves the body out; `show` has it.",
+          "type": "boolean",
+          "default": false
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "origin": {
+          "description": "Who or what caused the step."
+        },
+        "phase": {
+          "$ref": "#/$defs/ActivityPhase"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "description": "One line.",
+          "type": "string"
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "kind",
+        "phase",
+        "origin",
+        "summary"
+      ]
+    },
     "ApprovalAction": {
       "type": "string",
       "enum": [
@@ -440,6 +665,26 @@
           "description": "No memory server is configured, or it cannot be reached or did not\nanswer in time.",
           "type": "string",
           "const": "memory_unavailable"
+        },
+        {
+          "description": "An activity filter or statement is not valid. The message says\nwhich, and where.",
+          "type": "string",
+          "const": "invalid_query"
+        },
+        {
+          "description": "The SQL tried to write or to change its role. Nothing ran.",
+          "type": "string",
+          "const": "not_read_only"
+        },
+        {
+          "description": "The query ran past its statement timeout and was cancelled.",
+          "type": "string",
+          "const": "timed_out"
+        },
+        {
+          "description": "The activity log cannot be read as the connection's role, because\nthe database does not let botd make the role's login.",
+          "type": "string",
+          "const": "log_unavailable"
         }
       ]
     },
@@ -2010,6 +2255,42 @@
             "kind",
             "answer"
           ]
+        },
+        {
+          "description": "What the activity log holds for a `query_activity` request.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/ActivityAnswer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "activity"
+            }
+          },
+          "required": [
+            "kind",
+            "answer"
+          ]
+        },
+        {
+          "description": "How many steps a `prune_activity` request deleted.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pruned"
+            },
+            "steps": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "steps"
+          ]
         }
       ]
     },
@@ -2354,6 +2635,116 @@
       "required": [
         "subscription",
         "body"
+      ]
+    },
+    "SpanRow": {
+      "description": "One span: a `start` row paired with its `end` row, if it has one.",
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "description": "How long the span ran, in milliseconds. Absent while it is open.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "end_attachment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_body": true,
+        "end_body_unreadable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "origin": true,
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span": {
+          "type": "string"
+        },
+        "start_attachment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_body": true,
+        "start_body_unreadable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_id": {
+          "type": "string"
+        },
+        "started": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "span",
+        "kind",
+        "origin",
+        "summary",
+        "started",
+        "open",
+        "start_id"
       ]
     },
     "Steering": {
