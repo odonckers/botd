@@ -42,7 +42,7 @@ Two lists float over the middle of the screen, as in VS Code:
 
 The pane on the right shows the decisions waiting on you, then a card for each task. A card's top edge shows the task's state and title: a turning spinner while it works, `!` when it waits on you, `○` when idle. Under it is what the task is doing now, such as the command it runs, and then the tree of threads working on it. A thread can start other threads, so the tree can go several levels deep.
 
-Until bots hand out tasks, a session is its own one task, and the subagents its agent starts are the threads under it.
+On a bot, such as `chief`, the cards are the bot's tasks: open ones first, then the last five it finished. Each task's worker threads sit under the thread that started them, and its subtasks sit under it with their own workers. A plain session has no tasks, so it is its own one task, with the threads it started and the subagents its agent ran under it. A task's chat is its first worker thread, or the bot's own thread before it has one.
 
 | In the task pane  | What it does                                            |
 | ----------------- | ------------------------------------------------------- |
@@ -55,7 +55,7 @@ Until bots hand out tasks, a session is its own one task, and the subagents its 
 
 The task menu lists Details, Chat and every thread in the tree. Pick one with `j` `k` and enter, or press `d` or `c`. A thread botd runs opens in the main pane; a subagent opens its details, with what it was asked and what it reported. Taps work too: tap a task to open its menu, or a thread to open it. When the pane has focus, its bottom edge shows which row you are on, as `1 of 3`.
 
-The conversation shows the same tree where the agent started threads: `⑂ started 2 threads`, then one branch per thread with its state, and the first line of what it reported once it is done. When bots hand out tasks and message threads, those show here too.
+The conversation shows the same tree where the agent reached other threads and tasks: `⑂ started 2 threads`, or `⑂ reached 3 threads and tasks` when it also filed subtasks or messaged threads. Each branch shows the call's state and what it reached, such as `started Read the login code`, `filed Release note` or `messaged Also check the logout page`, and a subagent shows the first line of what it reported.
 
 The spinner is the only thing that moves on screen, and only while a task you can see is working.
 
