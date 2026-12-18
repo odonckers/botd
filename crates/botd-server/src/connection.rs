@@ -178,6 +178,7 @@ async fn read(
         return;
     }
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
+    let log_turn = Arc::new(tokio::sync::Mutex::new(()));
     loop {
         while requests.try_join_next().is_some() {}
         let frame = match timeout(silence, codec::read::<ClientFrame>(&mut reader)).await {
@@ -223,8 +224,9 @@ async fn read(
                     return;
                 };
                 let (context, outbox) = (Arc::clone(context), outbox.clone());
+                let log_turn = Arc::clone(&log_turn);
                 requests.spawn(async move {
-                    let frame = request(&context, conn, &outbox, caller, id, body).await;
+                    let frame = request(&context, conn, &outbox, caller, &log_turn, id, body).await;
                     outbox.send(frame).await;
                     drop(permit);
                 });
@@ -240,6 +242,7 @@ async fn request(
     conn: ConnId,
     outbox: &Outbox,
     caller: Caller,
+    log_turn: &tokio::sync::Mutex<()>,
     id: CallId,
     body: RequestBody,
 ) -> ServerFrame {
@@ -305,9 +308,10 @@ async fn request(
                 Err(e) => error(id, memory_code(&e), e.to_string()),
             }
         }
-        RequestBody::QueryActivity { query } => {
-            reply(id, activity::query(&context.engine, caller, query).await)
-        }
+        RequestBody::QueryActivity { query } => reply(
+            id,
+            activity::query(&context.engine, caller, log_turn, query).await,
+        ),
         RequestBody::PruneActivity { before } => {
             reply(id, activity::prune(&context.engine, before).await)
         }

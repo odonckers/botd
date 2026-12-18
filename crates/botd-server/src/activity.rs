@@ -28,15 +28,24 @@ pub(crate) fn viewer(role: Role, thread: Option<ThreadId>) -> Option<ActivityVie
 }
 
 /// Answers a query for the caller, as the caller and no one else.
+///
+/// An agent's questions to the log take turns on its connection, which
+/// `turn` holds, so a connection that sends many holds one place in the line
+/// and not all of it. The operator's do not wait: it has a reader of its own.
 pub(crate) async fn query(
     engine: &Engine,
     caller: Caller,
+    turn: &tokio::sync::Mutex<()>,
     query: ActivityQuery,
 ) -> Result<ResponseBody, (ErrorCode, String)> {
     let Some(viewer) = viewer(caller.role, caller.thread) else {
         let message = "the server does not know which thread this agent runs, so it cannot \
                        say what the agent may read";
         return Err((ErrorCode::Forbidden, message.to_owned()));
+    };
+    let _turn = match caller.role {
+        Role::Agent => Some(turn.lock().await),
+        _ => None,
     };
     let found = engine
         .read_activity(viewer, ask(query))

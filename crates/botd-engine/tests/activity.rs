@@ -8,7 +8,10 @@ use std::time::Duration;
 use botd_domain::{
     BotName, CommandId, MemoryCall, MemoryQuery, Mind, ThreadCommand, ThreadId, TurnPhase,
 };
-use botd_engine::{Engine, EngineError, MemoryClient, MemoryDeadlines, MemoryTarget};
+use botd_engine::{
+    ActivityAnswer as Answer, ActivityQuery as Query, ActivityViewer as Viewer, Engine,
+    EngineError, MemoryClient, MemoryDeadlines, MemoryTarget,
+};
 use botd_memory::fake::FakeMemoryServer;
 use botd_store::Outcome;
 use support::{
@@ -395,4 +398,47 @@ async fn a_memory_call_is_a_span_for_the_bot() {
         ["scout false list"]
     );
     engine.shutdown().await;
+}
+
+/// An agent that fills its reader with slow questions does not make the
+/// user wait: the two have readers of their own.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_slow_questions_do_not_hold_up_the_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, _) = env.start(SCRIPT).await;
+    let slow = Query::Sql {
+        statement: "select pg_sleep(3)".to_owned(),
+        limit: None,
+    };
+    let agent = Viewer::Session {
+        id: THREAD.to_string(),
+    };
+    let asking: Vec<_> = (0..3)
+        .map(|_| {
+            let (engine, slow, agent) = (engine.clone(), slow.clone(), agent.clone());
+            tokio::spawn(async move { engine.read_activity(agent, slow).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let started = std::time::Instant::now();
+    let answer = engine
+        .read_activity(
+            Viewer::Admin,
+            Query::Sql {
+                statement: "select 1".to_owned(),
+                limit: None,
+            },
+        )
+        .await
+        .expect("the user's question");
+    let waited = started.elapsed();
+    assert!(matches!(answer, Answer::Sql { .. }), "{answer:?}");
+    assert!(
+        waited < Duration::from_secs(2),
+        "the user waited {waited:?} behind the agents"
+    );
+    for question in asking {
+        question.abort();
+    }
 }
