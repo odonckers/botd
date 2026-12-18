@@ -21,7 +21,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [Hand work to a bot](./docs/tasks.md) |
 | Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [Manage a bot's memory](./docs/memory.md) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [Read the activity log](./docs/log.md) |
-| Providers | Claude Code, and Agent Client Protocol agents such as Mistral Vibe. | [Providers](./docs/providers.md) |
+| Providers | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Providers](./docs/providers.md) |
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [Trust a project](./docs/trust.md) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
@@ -49,7 +49,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
 | A Linux desktop for bots | 11 | |
 | Skills and the marketplace | 12 | [Skills](./plans/skills.md), [Marketplace](./plans/marketplace.md) |
-| The `api` and `pi` drivers, and the Mistral API | 13 | [Providers](./docs/providers.md) |
+| The `pi` driver | 13 | [Providers](./docs/providers.md) |
 
 ### Specifications
 
