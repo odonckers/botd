@@ -19,6 +19,7 @@ mod files;
 mod guard;
 mod mcp;
 mod models;
+mod redact;
 mod run;
 mod session;
 mod turn;
@@ -74,6 +75,10 @@ pub struct Settings {
     /// The credential files of every configured instance, which the file
     /// tools never read or change.
     pub protected_files: Vec<PathBuf>,
+    /// The secret values of every configured instance: keys and tokens that
+    /// are replaced in whatever a tool brings back. This instance's own key
+    /// is always among them.
+    pub secrets: Vec<String>,
     /// botd's data folder, under which conversations are kept.
     pub data_dir: PathBuf,
 }

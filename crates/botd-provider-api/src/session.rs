@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::conversation::{self, Conversation};
 use crate::driver::Config;
 use crate::mcp::{Mcp, McpTool};
+use crate::redact::Redactor;
 use crate::turn::{self, TurnCtx};
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -44,6 +45,9 @@ pub struct Inner {
     threads: Mutex<HashMap<ThreadId, Arc<ThreadState>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     pub root: CancellationToken,
+    /// The secrets no tool output may carry: the instance's, and this
+    /// session's tool token.
+    pub redactor: Redactor,
     /// The tool endpoint, connected at the first turn that needs it.
     pub mcp: tokio::sync::Mutex<Option<(Mcp, Vec<McpTool>)>>,
 }
@@ -85,8 +89,13 @@ pub struct ApiSession {
 
 impl ApiSession {
     pub fn new(config: Arc<Config>, request: OpenSession, tx: mpsc::Sender<ProviderEvent>) -> Self {
+        let redactor = match &request.tools {
+            Some(endpoint) => config.redactor.with([endpoint.token.as_str()]),
+            None => config.redactor.clone(),
+        };
         Self {
             inner: Arc::new(Inner {
+                redactor,
                 config,
                 launch: Launch {
                     cwd: request.cwd,

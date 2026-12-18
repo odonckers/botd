@@ -53,7 +53,7 @@ pub fn register(
     ledger: &Arc<ProcessLedger>,
     data_dir: &Path,
 ) -> Vec<Arc<dyn ProviderDriver>> {
-    let protected = credential_files(config);
+    let credentials = credentials(config);
     let drivers: Vec<_> = config
         .providers
         .iter()
@@ -63,7 +63,7 @@ pub fn register(
                 Driver::Claude => claude(name, instance, ledger),
                 Driver::Codex => Err("this build has no codex adapter".to_owned()),
                 Driver::Acp => acp(name, instance, ledger),
-                Driver::Api => api(name, instance, ledger, data_dir, &protected),
+                Driver::Api => api(name, instance, ledger, data_dir, &credentials),
             };
             driver
                 .inspect_err(|why| {
@@ -152,7 +152,7 @@ fn api(
     instance: &ProviderInstance,
     ledger: &Arc<ProcessLedger>,
     data_dir: &Path,
-    protected: &[PathBuf],
+    credentials: &Credentials,
 ) -> Result<Arc<dyn ProviderDriver>, String> {
     let endpoint = instance
         .api
@@ -177,7 +177,8 @@ fn api(
         env: environment(instance)?,
         search,
         fetch_allow: instance.settings.fetch_allow.clone(),
-        protected_files: protected.to_owned(),
+        protected_files: credentials.files.clone(),
+        secrets: credentials.secrets.clone(),
         data_dir: data_dir.to_owned(),
     };
     botd_provider_api::driver(
@@ -187,17 +188,45 @@ fn api(
     )
 }
 
-/// The credential files of every configured instance, enabled or not. An
-/// `api` instance's file tools refuse them: a page the model reads must
-/// not be able to send it to another instance's key.
-fn credential_files(config: &Config) -> Vec<PathBuf> {
+/// What every `api` instance keeps from its model: the credential files of
+/// all configured instances, enabled or not, and the secret values in them.
+/// A page the model reads must not be able to send it to another
+/// instance's key, so its file tools refuse the files, and whatever a tool
+/// brings back is stripped of the values.
+struct Credentials {
+    files: Vec<PathBuf>,
+    secrets: Vec<String>,
+}
+
+fn credentials(config: &Config) -> Credentials {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    config
-        .providers
-        .values()
-        .flat_map(|instance| instance.settings.env_files.values())
-        .filter_map(|path| path.resolve(home.as_deref()))
-        .collect()
+    let mut found = Credentials {
+        files: Vec::new(),
+        secrets: Vec::new(),
+    };
+    for settings in config.providers.values().map(|i| &i.settings) {
+        for path in settings
+            .env_files
+            .values()
+            .filter_map(|p| p.resolve(home.as_deref()))
+        {
+            // A file that cannot be read is still closed to the file tools.
+            if let Ok(text) = secret_file(&path) {
+                found.secrets.push(text);
+            }
+            found.files.push(path);
+        }
+        found
+            .secrets
+            .extend(settings.env.values().map(|v| v.expose_secret().to_owned()));
+        found.secrets.extend(
+            settings
+                .inherit_env
+                .iter()
+                .filter_map(|name| std::env::var(name.as_str()).ok()),
+        );
+    }
+    found
 }
 
 /// `binary` as an absolute path to an executable file: a path as given,
@@ -430,12 +459,47 @@ mod tests {
             key_names: None,
         })
         .unwrap();
-        let mut files = credential_files(&effective.config);
+        let mut files = credentials(&effective.config).files;
         files.sort();
         // The disabled instance's key counts too.
         assert_eq!(
             files,
             [PathBuf::from("/keys/mistral"), PathBuf::from("/keys/other")]
         );
+    }
+
+    #[test]
+    fn every_instances_secret_values_are_handed_to_the_api_driver_to_redact() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
+        let key = home.path().join("key");
+        std::fs::write(&key, "sk-from-a-file\n").unwrap();
+        std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let file = paths.path(Location::ConfigFile);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            format!(
+                "[providers.a]\ndriver = \"claude\"\nenv_files = {{ A_KEY = \"{}\" }}\n\
+                 [providers.b]\ndriver = \"claude\"\nenv = {{ B_KEY = \"sk-in-the-config\" }}\n",
+                key.display()
+            ),
+        )
+        .unwrap();
+        let effective = botd_config::load(&botd_config::Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[],
+            key_names: None,
+        })
+        .unwrap();
+        let secrets = credentials(&effective.config).secrets;
+        assert!(
+            secrets.contains(&"sk-from-a-file".to_owned()),
+            "{secrets:?}"
+        );
+        assert!(secrets.contains(&"sk-in-the-config".to_owned()));
     }
 }

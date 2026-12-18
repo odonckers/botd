@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 use crate::fetch::{self, Allow, Fetcher};
 use crate::guard::Guard;
 use crate::models::{self, Model};
+use crate::redact::Redactor;
 use crate::session::ApiSession;
 use crate::{Api, Settings};
 
@@ -62,6 +63,8 @@ pub struct Config {
     pub fetcher: Fetcher,
     /// What the file tools may not touch.
     pub guard: Guard,
+    /// Every configured secret, which no tool output may carry to the model.
+    pub redactor: Redactor,
     /// What `bash` and `search` get: the instance's environment, less the key.
     pub tool_env: Vec<(OsString, OsString)>,
     pub search: Option<PathBuf>,
@@ -182,6 +185,13 @@ impl ApiDriver {
             .no_proxy()
             .build()
             .map_err(|e| format!("the HTTP client could not start: {e}"))?;
+        let redactor = Redactor::new(
+            settings
+                .secrets
+                .iter()
+                .map(String::as_str)
+                .chain(key.iter().map(|k| k.0.as_str())),
+        );
         Ok(Self {
             capabilities: capabilities(),
             config: Arc::new(Config {
@@ -192,6 +202,7 @@ impl ApiDriver {
                 client,
                 fetcher,
                 guard: Guard::new(&settings.protected_files),
+                redactor,
                 mcp_client,
                 tool_env,
                 search: settings.search,

@@ -234,6 +234,7 @@ fn rig_with(api: Api, base_url: String, key: Option<(&str, &str)>, search: Optio
             search,
             fetch_allow: vec![],
             protected_files: vec![],
+            secrets: vec![],
             data_dir: dir.path().join("data"),
         },
         ledger,
@@ -1289,6 +1290,7 @@ fn settings_for(api: Api, fake: &Fake, key: Option<&str>, data: &Path) -> Settin
         search: None,
         fetch_allow: vec![],
         protected_files: vec![],
+        secrets: vec![],
         data_dir: data.to_owned(),
     }
 }
@@ -1401,6 +1403,7 @@ async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() 
             search: None,
             fetch_allow: vec![],
             protected_files: vec![],
+            secrets: vec![],
             data_dir: dir.path().join("data"),
         },
         ledger_in(&dir),
@@ -1826,4 +1829,95 @@ async fn the_file_tools_refuse_the_memory_of_the_daemon_process() {
         let seen = one_call(vec![], &dir, &cwd, "read", json!({"path": path})).await;
         assert!(seen.contains("out of reach"), "{path}: {seen}");
     }
+}
+
+#[tokio::test]
+async fn no_key_or_token_reaches_the_model_through_a_tool_result() {
+    let chat = AtomicUsize::new(0);
+    let fake = Fake::start(move |req| {
+        if req.path == "/page" {
+            return Reply::Status(
+                200,
+                "own sk-test-key, other sk-other-instance-key, token thread-token-secret"
+                    .to_owned(),
+            );
+        }
+        if req.path == "/mcp" {
+            let id = req.body["id"].clone();
+            return match req.body["method"].as_str().unwrap_or_default() {
+                "initialize" => Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
+                "tools/list" => {
+                    Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": []}}))
+                }
+                _ => Reply::Status(202, String::new()),
+            };
+        }
+        let port = req.header("host").unwrap_or_default().to_owned();
+        match chat.fetch_add(1, Ordering::SeqCst) {
+            0 => call(
+                "call00001",
+                "fetch",
+                &json!({"url": format!("http://{port}/page")}),
+            ),
+            1 => call(
+                "call00002",
+                "bash",
+                &json!({"command": "echo shell sk-other-instance-key"}),
+            ),
+            _ => say("done"),
+        }
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    let mut settings = settings_for(
+        Api::Mistral,
+        &fake,
+        Some("sk-test-key"),
+        &dir.path().join("data"),
+    );
+    settings.secrets = vec!["sk-other-instance-key".to_owned()];
+    let driver = botd_provider_api::driver(
+        ProviderInstanceId("api".to_owned()),
+        settings,
+        ledger_in(&dir),
+    )
+    .unwrap();
+    let mut session = driver
+        .open_session(OpenSession {
+            cwd,
+            thread: THREAD,
+            trusted: false,
+            tools: Some(ToolEndpoint {
+                url: format!("http://{}/mcp", fake.addr),
+                token: "thread-token-secret".to_owned(),
+            }),
+        })
+        .await
+        .unwrap();
+    let mode = PermissionMode::FullAccess;
+    ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "go").await;
+    let events = until_end(&mut session.events).await;
+    let dumped = format!("{events:#?}");
+    let sent = history_text(fake.chats().last().unwrap());
+    let kept = std::fs::read_dir(dir.path().join("data/conversations/api"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect::<String>();
+    for (what, text) in [("request", &sent), ("events", &dumped), ("file", &kept)] {
+        for secret in [
+            "sk-test-key",
+            "sk-other-instance-key",
+            "thread-token-secret",
+        ] {
+            // The model's own words in the scripted call carry the command, so
+            // look only at what came back.
+            let came_back = text.replace("echo shell sk-other-instance-key", "");
+            assert!(!came_back.contains(secret), "{what} has {secret}: {text}");
+        }
+    }
+    assert!(sent.contains("[redacted]"), "{sent}");
+    assert!(sent.contains("shell [redacted]"), "{sent}");
 }

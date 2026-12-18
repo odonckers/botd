@@ -492,6 +492,9 @@ impl TurnCtx {
         }
         let (text, is_error, exit_code, interrupted) =
             self.execute(name, remote_name, &input, item).await;
+        // Whatever the tool brought back goes to the model and into the
+        // conversation file, so no key or token goes with it.
+        let text = self.inner.redactor.redact(&text).into_owned();
         let status = if interrupted {
             ClosedStatus::Interrupted
         } else if is_error {
@@ -652,9 +655,11 @@ impl TurnCtx {
                     .filter(|s| *s > 0)
                     .map(Duration::from_secs);
                 let tx = self.tx.clone();
+                let redactor = self.inner.redactor.clone();
                 let (thread, turn) = (self.thread_id, self.turn);
                 let mut on_output = move |text: String| {
                     let tx = tx.clone();
+                    let text = redactor.redact(&text).into_owned();
                     Box::pin(async move {
                         let _ = tx
                             .send(ProviderEvent::Delta(Delta {
