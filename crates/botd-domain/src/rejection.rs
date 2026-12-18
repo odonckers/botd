@@ -125,8 +125,8 @@ pub enum Rejection {
         decision: DecisionId,
         ended: DecisionEnd,
     },
-    /// An attention item has no answer: botd clears it when its cause is
-    /// gone.
+    /// An attention item has no answer, and an agent cannot take it back:
+    /// botd clears it when its cause is gone.
     DecisionNotAnswerable {
         decision: DecisionId,
     },
@@ -223,7 +223,8 @@ impl fmt::Display for Rejection {
             }
             Self::DecisionNotAnswerable { decision } => write!(
                 f,
-                "decision {decision} is an attention item, which has no answer"
+                "decision {decision} is an attention item: it has no answer, and botd clears it \
+                 when its cause is gone"
             ),
             Self::OptionNotOffered { decision, option } => {
                 write!(f, "`{option}` is not one of decision {decision}'s options")

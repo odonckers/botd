@@ -20,11 +20,11 @@ use std::time::Duration;
 
 use botd_config::bots::{Soul, SoulSource};
 use botd_domain::{
-    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, InboxSource,
-    ItemContent, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId, ProjectStream,
-    ProviderContent, ProviderInstanceId, StepKind, TEXT_LIMIT, Task, TaskPhase, Thread,
-    ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId, TurnOutcome,
-    UserMessage,
+    Bot, BotEngineCommand, BotId, BotName, BotStream, Capture, CommandId, EngineCommand,
+    INBOX_LIMIT, InboxSource, ItemContent, ModelSelection, PermissionMode, Priming, ProjectCommand,
+    ProjectId, ProjectStream, ProviderContent, ProviderInstanceId, StepKind, TEXT_LIMIT, Task,
+    TaskPhase, Thread, ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools,
+    TurnId, TurnOutcome, UserMessage,
 };
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
 use botd_provider::TurnInput;
@@ -398,6 +398,12 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
                 .filter(|t| t.phase() == TaskPhase::Queued)
                 .map(|t| task_item(thread, t)),
         );
+        // A thought the bot did not file is the new thread's to read.
+        commands.extend(
+            bot.unfiled_captures()
+                .into_iter()
+                .map(|c| capture_item(thread, bot, c)),
+        );
         let working: Vec<&Task> = bot
             .open_tasks()
             .filter(|t| t.phase() == TaskPhase::Working)
@@ -433,6 +439,56 @@ pub(crate) fn task_item(thread: ThreadId, task: &Task) -> EngineCommand {
         source: InboxSource::Task { task: task.id() },
         text: task_text(task),
     }
+}
+
+/// The command that puts a capture in `thread`'s inbox, read as the thought
+/// the person handed over.
+pub(crate) fn capture_item(thread: ThreadId, bot: &Bot, capture: &Capture) -> EngineCommand {
+    EngineCommand::QueueInbox {
+        item: effects::inbox_id(thread, "capture", capture.id().as_uuid()),
+        source: InboxSource::Capture {
+            capture: capture.id(),
+        },
+        text: capture_text(bot, capture),
+    }
+}
+
+/// What a bot reads when the person hands it a thought: the words, what to do
+/// with them and the open tasks it may file them under. The list stops where
+/// an inbox item has no more room, and says how many it left out.
+fn capture_text(bot: &Bot, capture: &Capture) -> String {
+    let id = capture.id();
+    let opening = format!("The person handed you a thought (capture {id}):\n\n");
+    let closing = format!(
+        "\n\nFile it, once, with file_capture (capture \"{id}\"): as a `note` on one of your open \
+         tasks, as a `subtask` of one, or as a `task` of its own. Do not leave it unfiled."
+    );
+    let head = format!("{opening}{}{closing}", capture.text());
+    let open: Vec<&Task> = bot.open_tasks().collect();
+    if open.is_empty() {
+        return format!("{head}\n\nYou have no open tasks.");
+    }
+    let lead = "\n\nYour open tasks:";
+    let room = INBOX_LIMIT.saturating_sub(head.len() + lead.len() + 100);
+    let mut list = String::new();
+    let mut listed = 0;
+    for task in &open {
+        let line = format!("\n- {}: {}", task.id(), task.title());
+        if list.len() + line.len() > room {
+            break;
+        }
+        list.push_str(&line);
+        listed += 1;
+    }
+    let mut text = format!("{head}{lead}{list}");
+    if listed < open.len() {
+        let _ = write!(
+            text,
+            "\n\n{} more are open; `bot tasks` lists them.",
+            open.len() - listed
+        );
+    }
+    text
 }
 
 /// What a bot reads when it is handed a task.
@@ -541,6 +597,9 @@ impl Memory {
 pub(crate) struct Shaped {
     pub(crate) input: TurnInput,
     pub(crate) priming: Option<Priming>,
+    /// The memory server was asked and did not answer: the turn runs without
+    /// its memory, and the person is told.
+    pub(crate) memory_missing: bool,
 }
 
 /// The prompt a bot's turn starts with, and what priming gave it.
@@ -558,6 +617,7 @@ pub(crate) async fn shape(
         return Shaped {
             input,
             priming: None,
+            memory_missing: false,
         };
     };
     let Some(bot) = shared.bots.decl(bot) else {
@@ -565,6 +625,7 @@ pub(crate) async fn shape(
         return Shaped {
             input,
             priming: None,
+            memory_missing: false,
         };
     };
     let (soul, memory) = gather(shared, whose, &bot, &input).await;
@@ -577,6 +638,7 @@ pub(crate) async fn shape(
     Shaped {
         input,
         priming: memory.priming(),
+        memory_missing: matches!(memory, Memory::Missing),
     }
 }
 
@@ -628,7 +690,7 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
 
 /// At most `limit` characters of `text`, ending in an ellipsis where it was
 /// cut.
-fn clip(text: &str, limit: usize) -> String {
+pub(crate) fn clip(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_owned();
     }

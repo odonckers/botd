@@ -46,8 +46,9 @@ pub enum SubmitError {
     },
     /// No project has that title, or the path is not a folder.
     ProjectNotFound(String),
-    /// The bot's stream refused the task: the bot was removed, has no
-    /// standing thread yet, or the prompt is empty.
+    /// The bot's stream refused the task or the thought: the bot was
+    /// removed, has no standing thread yet, or the words are empty or too
+    /// long.
     Rejected(Rejection),
     Engine(EngineError),
 }
@@ -66,7 +67,7 @@ impl std::fmt::Display for SubmitError {
                 )
             }
             Self::ProjectNotFound(why) => f.write_str(why),
-            Self::Rejected(rejection) => write!(f, "the bot refused the task: {rejection}"),
+            Self::Rejected(rejection) => write!(f, "the bot refused it: {rejection}"),
             Self::Engine(error) => error.fmt(f),
         }
     }
@@ -138,7 +139,7 @@ impl Engine {
         clippy::redundant_closure_for_method_calls,
         reason = "the method path is not general over the reader's lifetime"
     )]
-    async fn bot_named(&self, name: &BotName) -> Result<BotId, SubmitError> {
+    pub(crate) async fn bot_named(&self, name: &BotName) -> Result<BotId, SubmitError> {
         let bots = self
             .read(|r| r.bots())
             .await?

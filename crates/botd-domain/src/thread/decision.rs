@@ -365,7 +365,8 @@ pub(super) fn answer(
     ])
 }
 
-/// Takes one decision back, once. One that was answered cannot be.
+/// Takes one question back, once. One that was answered cannot be, and an
+/// attention item is botd's to clear, not the agent's.
 pub(super) fn withdraw(
     thread: &Thread,
     decision: DecisionId,
@@ -374,6 +375,9 @@ pub(super) fn withdraw(
         .decision(decision)
         .ok_or(Rejection::NoSuchDecision { decision })?;
     match found.state {
+        DecisionState::Open if found.kind != DecisionKind::Question => {
+            Err(Rejection::DecisionNotAnswerable { decision })
+        }
         DecisionState::Open => Ok(vec![ThreadEvent::DecisionWithdrawn { decision }]),
         DecisionState::Withdrawn => Ok(vec![]),
         DecisionState::Answered { .. } => Err(Rejection::DecisionNotOpen {

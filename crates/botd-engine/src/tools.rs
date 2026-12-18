@@ -33,6 +33,8 @@ use uuid::Uuid;
 use crate::actor::Msg;
 use crate::{Engine, EngineError, bots, effects, stream};
 
+mod decisions;
+
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d74_6f6c_7300_0000_0000_0001);
 
 /// A tool of the agent tool endpoint.
@@ -42,15 +44,21 @@ pub enum AgentTool {
     MessageThread,
     CreateSubtask,
     ReportTask,
+    RaiseDecision,
+    WithdrawDecision,
+    FileCapture,
 }
 
 impl AgentTool {
     /// Every tool, in the order the endpoint lists them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
         Self::StartWorker,
         Self::MessageThread,
+        Self::RaiseDecision,
+        Self::WithdrawDecision,
         Self::CreateSubtask,
         Self::ReportTask,
+        Self::FileCapture,
     ];
 
     pub fn named(name: &str) -> Option<Self> {
@@ -63,6 +71,9 @@ impl AgentTool {
             Self::MessageThread => "message_thread",
             Self::CreateSubtask => "create_subtask",
             Self::ReportTask => "report_task",
+            Self::RaiseDecision => "raise_decision",
+            Self::WithdrawDecision => "withdraw_decision",
+            Self::FileCapture => "file_capture",
         }
     }
 
@@ -88,6 +99,18 @@ impl AgentTool {
                 "Report a task's progress or end: `status` for a line of progress, `done` when \
                  the work is complete and `failed` when it cannot be. Done refuses while a \
                  subtask is open."
+            }
+            Self::RaiseDecision => {
+                "Ask the person to decide something, and go on: the call returns at once. The \
+                 person reads the question and the options, not this conversation. The answer \
+                 arrives later as a message of its own, whether or not your turn is still running."
+            }
+            Self::WithdrawDecision => {
+                "Take back a decision you raised and no longer need answered."
+            }
+            Self::FileCapture => {
+                "File a thought the person handed you, once: as a `note` on an open task, as a \
+                 `subtask` of one, or as a `task` of its own. Do not leave a thought unfiled."
             }
         }
     }
@@ -123,6 +146,9 @@ impl AgentTool {
             Self::MessageThread => schema_of::<MessageThread>(),
             Self::CreateSubtask => schema_of::<CreateSubtask>(),
             Self::ReportTask => schema_of::<ReportTask>(),
+            Self::RaiseDecision => schema_of::<decisions::RaiseDecision>(),
+            Self::WithdrawDecision => schema_of::<decisions::WithdrawDecision>(),
+            Self::FileCapture => schema_of::<decisions::FileCapture>(),
         }
     }
 }
@@ -146,7 +172,8 @@ pub enum Audience {
     /// The bot's standing thread: every tool.
     Bot,
     /// A worker thread, started for this task: it starts workers for its own
-    /// task and sends messages, and reports by its last message.
+    /// task, sends messages and asks the person for decisions about its task,
+    /// and reports by its last message.
     Worker(TaskId),
 }
 
@@ -154,7 +181,10 @@ impl Audience {
     pub const fn allows(self, tool: AgentTool) -> bool {
         match self {
             Self::Bot => true,
-            Self::Worker(_) => !matches!(tool, AgentTool::CreateSubtask | AgentTool::ReportTask),
+            Self::Worker(_) => !matches!(
+                tool,
+                AgentTool::CreateSubtask | AgentTool::ReportTask | AgentTool::FileCapture
+            ),
         }
     }
 
@@ -359,6 +389,12 @@ impl Engine {
             AgentTool::MessageThread => self.message_thread(&caller, read(tool, arguments)?).await,
             AgentTool::CreateSubtask => self.create_subtask(&caller, read(tool, arguments)?).await,
             AgentTool::ReportTask => self.report_task(&caller, read(tool, arguments)?).await,
+            AgentTool::RaiseDecision => self.raise_decision(&caller, read(tool, arguments)?).await,
+            AgentTool::WithdrawDecision => {
+                self.withdraw_decision(&caller, read(tool, arguments)?)
+                    .await
+            }
+            AgentTool::FileCapture => self.file_capture(&caller, read(tool, arguments)?).await,
         }
     }
 
@@ -659,7 +695,12 @@ mod tests {
         let worker = Audience::Worker(TaskId::from_uuid(Uuid::now_v7()));
         assert_eq!(
             worker.tools().collect::<Vec<_>>(),
-            [AgentTool::StartWorker, AgentTool::MessageThread]
+            [
+                AgentTool::StartWorker,
+                AgentTool::MessageThread,
+                AgentTool::RaiseDecision,
+                AgentTool::WithdrawDecision
+            ]
         );
         assert_eq!(Audience::Bot.tools().collect::<Vec<_>>(), AgentTool::ALL);
         for tool in AgentTool::ALL {

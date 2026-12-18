@@ -26,6 +26,7 @@
 //! server restarts.
 
 mod commit;
+mod decisions;
 mod inbox;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -483,12 +484,18 @@ impl Actor {
             Msg::Remembered { effect, outcome } => {
                 self.running.remove(&effect.id);
                 match outcome {
-                    Remembered::Stored => self.record_done(effect, &[]).await?,
+                    Remembered::Stored => {
+                        self.memory_reached().await?;
+                        self.record_done(effect, &[]).await?;
+                    }
                     Remembered::Dropped(why) => {
                         self.record_dropped(effect, &why);
                         self.record_done(effect, &[]).await?;
                     }
-                    Remembered::Retry => self.todo.push_back(effect),
+                    Remembered::Retry => {
+                        self.memory_missing().await?;
+                        self.todo.push_back(effect);
+                    }
                 }
             }
             Msg::Settled { effect, checkpoint } => {
@@ -546,8 +553,12 @@ impl Actor {
             } => {
                 self.record(&EngineCommand::RecordPriming { turn, priming })
                     .await?;
+                // The server answered, so what said it could not be reached
+                // is no longer true.
+                self.memory_reached().await?;
                 let _ = recorded.send(());
             }
+            Report::MemoryMissing => self.memory_missing().await?,
             Report::Event(event) => self.ingest(event).await?,
             Report::Done { effect, done } => {
                 self.running.remove(&effect.id);
@@ -632,6 +643,9 @@ impl Actor {
             (Kind::WorkerResult, Subject::Worker { thread, turn }) => {
                 self.resulting(effect, thread, turn).await?
             }
+            (Kind::InboxQueue | Kind::WithdrawCapture, Subject::Capture(_))
+            | (Kind::WithdrawTask, Subject::Task(_))
+            | (Kind::CaptureCheck, Subject::Turn(_)) => self.decision_effect(effect).await?,
             (Kind::TaskTaken, Subject::Task(task)) => self
                 .role()
                 .standing_bot()
