@@ -133,19 +133,34 @@ impl PiDriver {
 
 /// What a throwaway pi said, in the instance's own environment.
 async fn discover(spawn: &Spawn) -> Probe {
-    let scratch = std::env::temp_dir().join(format!("botd-pi-{}", uuid::Uuid::new_v4()));
-    if std::fs::create_dir(&scratch).is_err() {
+    let Ok(scratch) = Scratch::create() else {
         return Probe::UnsupportedVersion {
             version: "no scratch folder".to_owned(),
         };
-    }
-    let found = tokio::time::timeout(PROBE_DEADLINE, ask(spawn, &scratch))
+    };
+    tokio::time::timeout(PROBE_DEADLINE, ask(spawn, &scratch.0))
         .await
         .unwrap_or_else(|_| Probe::UnsupportedVersion {
             version: "it gave no answer within the probe deadline".to_owned(),
-        });
-    let _ = std::fs::remove_dir_all(&scratch);
-    found
+        })
+}
+
+/// The probe's empty folder. It is removed when this is dropped, so a probe
+/// that is dropped before it ends leaves nothing behind.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn create() -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("botd-pi-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Asks `pi --version`, then starts RPC mode in an empty folder with no
@@ -246,5 +261,23 @@ impl ProviderDriver for PiDriver {
                 secrets: self.secrets.clone(),
             }))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_probe_dropped_before_it_ends_leaves_no_scratch_folder() {
+        let scratch = Scratch::create().unwrap();
+        let path = scratch.0.clone();
+        // The probe future owns the folder, and is dropped while it waits.
+        let probe = async move {
+            let _scratch = scratch;
+            std::future::pending::<()>().await;
+        };
+        let _ = tokio::time::timeout(Duration::from_millis(10), probe).await;
+        assert!(!path.exists());
     }
 }
