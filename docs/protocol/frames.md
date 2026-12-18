@@ -28,6 +28,8 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `project_command` | `project`, `command_id`, `command` | Sends a command to a project. |
 | `item_output` | `thread`, `item` | Fetches the output of a command or tool item, which a thread snapshot leaves out. |
 | `curate_memory` | `bot`, `mind`, `call` | Passes a curation call to the memory server as the bot's agent. See [Curating memory](#curating-memory). |
+| `query_activity` | `query` | Reads the activity log as the connection's role: filtered rows or spans, one row in full, or read-only SQL. See [Reading the activity log](#reading-the-activity-log). |
+| `prune_activity` | `before` | Deletes the steps recorded before an instant. Never events. An operator only. See [Reading the activity log](#reading-the-activity-log). |
 
 A command id the server has already seen returns the first outcome and changes nothing. A client whose command has an unknown outcome sends it again under the same id.
 
@@ -58,6 +60,51 @@ The server passes the call to the [memory server](../memory/protocol.md) it is c
 | `import` | `files`, each a `path` and its `content` | no | `imported` |
 
 An observer may send the calls that read only. Only an operator may send the others. An agent may send none. A call that is not in the memory server's capabilities fails with `unsupported`, and nothing reaches the memory server. A memory server that is not configured, cannot be reached, or does not answer in time fails the request with `memory_unavailable`.
+
+### Reading the activity log
+
+```json
+{"type":"request","id":9,"body":{"method":"query_activity","query":{"by":"filter","kind":["tool.*"],"since":"2h","grep":"cargo","limit":50}}}
+{"type":"request","id":10,"body":{"method":"query_activity","query":{"by":"show","id":"3f2a9c01"}}}
+{"type":"request","id":11,"body":{"method":"query_activity","query":{"by":"sql","statement":"select kind, count(*) from activity group by 1"}}}
+{"type":"request","id":12,"body":{"method":"prune_activity","before":"2026-01-01"}}
+```
+
+The server answers as the connection's role. An operator reads everything. An agent reads only the rows of its own session, or of its own bot and the bots it oversees. The [activity log](../log.md) describes the rows and what the commands print. `query.by` names the form:
+
+| `by` | Fields | What it asks |
+| --- | --- | --- |
+| `filter` | `bot`, `session`, `thread`, `task`, `kind`, `since`, `until`, `grep`, `order`, `limit`, `after`, `spans`, `open`, all optional | The rows, or with `spans` the spans, that match every field given. |
+| `show` | `id` | One row in full, or one span when `id` is a span id. |
+| `sql` | `statement`, `limit` (optional) | One read-only SQL statement. |
+
+The fields of `filter`:
+
+| Field | Meaning |
+| --- | --- |
+| `bot`, `session`, `thread`, `task` | The row has this id. `task` matches nothing until tasks exist. |
+| `kind` | A list of kinds. A row matches when its kind matches any of them. `*` stands for any run of characters, as in `tool.*`. |
+| `since`, `until` | The first and last instant to match. Each is a duration ago (`30s`, `15m`, `2h`, `7d` or `1w`), a date (`2026-12-18`, midnight UTC), or an RFC 3339 instant. |
+| `grep` | The row's summary or body contains this text, ignoring case. |
+| `order` | `asc` or `desc`, by time. Default `asc`. |
+| `limit` | The most rows in the answer, from 1 to 1000. Default 100. |
+| `after` | The `next` cursor of an earlier answer, to continue after its last row. |
+| `spans` | Answer one row per span, with its duration, in place of rows. |
+| `open` | Only spans that have started and not ended. It implies `spans`. |
+
+The answer is an `activity` response. Its `answer.answer` names the shape:
+
+| `answer` | Answers | Fields |
+| --- | --- | --- |
+| `rows` | `filter` | `rows`, each with `id`, `at`, `kind`, `phase`, `origin`, `summary` and, when the row has them, `bot`, `session`, `thread`, `task`, `turn`, `span`, `body` and `body_attachment`; and `next`, the cursor of the next page, absent on the last. A domain event is a row whose kind is `event.` and its type. |
+| `spans` | `filter` with `spans` or `open` | `spans`, each with `span`, `kind`, `origin`, `summary`, `started`, `open`, `start_id` and, when it has them, `bot`, `session`, `thread`, `task`, `turn`, `ended`, `duration_ms` and `end_id`; and `next`. |
+| `row` | `show` | `row`, as above, with its `body` read back from the attachment when it was stored as one. |
+| `span` | `show` | `span`, as above, with `start_body` and `end_body`. |
+| `sql` | `sql` | `columns`, the column names, `rows`, each an array of values in column order, and `truncated`, true when the statement had more rows than `limit`. |
+
+Times are RFC 3339 in UTC. Every statement runs in a read-only transaction with a statement timeout of 10 seconds, and a `sql` statement returns at most 1000 rows. A statement that is not a `select`, `with`, `values` or `table` query, or that tries to write or to change its role, fails with `not_read_only` and nothing runs. One that runs past its timeout fails with `timed_out`. A filter or statement that does not parse fails with `invalid_query`, and the message says where. When the database cannot give a connection's role a login, the request fails with `log_unavailable`.
+
+An operator may send both requests. An observer may send neither. An agent may send `query_activity`, and the server answers as the role of the session the agent runs in; it fails with `forbidden` when the server cannot tell which session that is. An agent cannot send `prune_activity`. The `pruned` response says how many steps `prune_activity` deleted.
 
 ### credit
 
@@ -93,6 +140,8 @@ The server's answer to the client's hello. See [Framing](./framing.md#hello).
 | `outcome` | `thread_command`, `project_command` | `result` is `accepted`, with `events`, the number of events recorded, and `through`, the highest committed sequence after them (absent for an empty log). Or `result` is `rejected`, with the `rejection`. The server keeps a rejection, so a retry under the same id gets it again. |
 | `item_output` | `item_output` | `result`, the item's output. Absent when the thread or item is unknown, or the item has no result yet. |
 | `memory` | `curate_memory` | `answer`, what the memory server answered. See below. |
+| `activity` | `query_activity` | `answer`, what the activity log holds for the query. See [Reading the activity log](#reading-the-activity-log). |
+| `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 
 A `memory` response's `answer.answer` names the answer:
 
@@ -132,6 +181,10 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 | `too_large` | The answer or snapshot does not fit in one frame. |
 | `unsupported` | The memory server does not offer the call, by its capabilities. |
 | `memory_unavailable` | No memory server is configured, or it cannot be reached or did not answer in time. |
+| `invalid_query` | An activity filter or statement is not valid. The message says which and where. |
+| `not_read_only` | The SQL tried to write or to change its role. Nothing ran. |
+| `timed_out` | The query ran past its statement timeout and was cancelled. |
+| `log_unavailable` | The activity log cannot be read as the connection's role, because the database does not let botd make the role's login. |
 
 ### snapshot
 
