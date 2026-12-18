@@ -59,7 +59,7 @@ Tasks are the backbone of the protocol. Everything a bot does is recorded agains
 
 - **A task describes itself.** It has a title, a brief (what to do and how to tell it is done), the bot that coordinates it, an optional project, a phase, a journal of status reports, and an outcome. The brief is enough for any agent to pick the task up cold.
 - **Tasks nest.** A task can have subtasks, to any depth, each with its own brief and outcome. A bot splits a task by creating subtasks. A worker thread belongs to the task it serves, and a parent finishes only once its subtasks have finished or been cancelled.
-- **Work is attached to tasks.** An artifact is a typed record on a task: a file (a Markdown plan, report or note), a pull request or merge request on GitHub or GitLab, a branch, a commit, or a link. Bots attach them with an agent tool, and you can with `bot task attach`. A pull request's state is refreshed only when you configure a forge. Nothing is fetched otherwise.
+- **Work is attached to tasks.** An artifact is a typed record on a task: a file (a Markdown plan, report or note, linked where it lives on disk and followed when it moves; see [Files a task touched](docs/files.md)), a pull request or merge request on GitHub or GitLab, a branch, a commit, or a link. Bots attach them with an agent tool, and you can with `bot task attach`. A pull request's state is refreshed only when you configure a forge. Nothing is fetched otherwise.
 - **Captures become tasks or notes.** A capture waits in the bot's inbox until the bot files it, as a note on an existing task, a subtask, or a new task. Each capture records where it went.
 - **Finished tasks are archived, not lost.** A task that is done, failed or cancelled leaves the task pane after a delay you set, and moves to the archive. It stays read-only in the event log with its subtasks, journal, artifacts and threads. Nothing is deleted.
 - **Bots research the archive.** The daemon keeps a full-text index of every task: brief, journal, outcome, artifacts and thread messages. A bot searches it with the `search_tasks` and `read_task` tools, so you can ask the coordinator what was decided about something months ago. You can search it with `bot tasks search <query>`, and front ends with a wire request.
@@ -240,6 +240,7 @@ You keep a tab per bot, and your own tools open beside it.
 Work stays attached to its task, and finished tasks stay searchable.
 
 - Artifacts: files, pull and merge requests, branches, commits and links, attached by bots and by `bot task attach`.
+- File links that follow a file when it moves: path, the operating system's file ID, a botd tag in extended attributes and a content fingerprint, folder watching for open tasks, and `bot files`. botd keeps no copies. See [Files a task touched](docs/files.md).
 - Optional forge settings that refresh the state of GitHub and GitLab pull requests.
 - Archiving finished tasks after a delay, and `bot tasks archive`.
 - The task search index, the `search_tasks` and `read_task` tools, `bot tasks search`, and the wire request.
