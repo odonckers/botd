@@ -834,6 +834,7 @@ impl.Bind(ref.component("store").operation("record_step")) {
     ]
     verified_by = [
         impl.symbol("a_step_written_twice_leaves_one_row", file = "crates/botd-store/tests/activity.rs", purpose = "The same prepared step queued three times, across a flush, leaves one row.")
+        impl.symbol("the_kinds_of_step_are_the_ones_the_docs_list", file = "crates/botd-domain/src/activity.rs", purpose = "A step's kind is one of StepKind, and the Kinds table of the activity log page lists exactly those.")
         impl.symbol("recording_does_not_wait_for_a_stalled_writer", file = "crates/botd-store/tests/activity.rs", purpose = "With the writer held on a lock, two thousand steps are recorded within seconds, and all of them are written once it is released.")
         impl.symbol("a_memory_call_is_a_span_for_the_bot", file = "crates/botd-engine/tests/activity.rs", purpose = "A curation call the engine makes through the memory client is a start and an end step for its bot.")
     ]
@@ -880,9 +881,10 @@ impl.Bind(ref.component("store").config("inline_limit")) {
 
 impl.Bind(ref.component("store").operation("query_activity")) {
     code = [
-        impl.symbol("LogReader::query", purpose = "Answers a filter, a show or a SQL statement as a viewer. The user's questions run in a read-only transaction as the owner. An agent's run as its reader role, by SET LOCAL ROLE inside a read-only transaction that is always rolled back, with a statement timeout and a row limit.")
+        impl.symbol("LogReader::query", purpose = "Answers a filter, a show or a SQL statement as a viewer, in one read-only transaction that is always rolled back, with a statement timeout and a row limit. The user's runs as the owner. An agent's runs as its reader role, by SET LOCAL ROLE on a login that holds no table privilege, and every lock the session holds is let go of after the question.")
+        impl.symbol("Plan::of", file = "crates/botd-store/src/log/plan.rs", purpose = "Turns a typed question into SQL and parameters with no database in reach: a time is already an ActivityBound and a cursor an ActivityCursor, and a limit is checked once.")
         impl.symbol("LogReader::open", purpose = "Makes the roles the readers use and the login their questions run on, and keeps the login's password in meta.")
-        impl.symbol("READERS_MIGRATION", file = "crates/botd-store/src/schema.rs", purpose = "Migration 3: row-level security on events and steps, the functions that make a reader role for a bot or a session, and the prune function.")
+        impl.symbol("READERS_MIGRATION", file = "crates/botd-store/src/schema.rs", purpose = "Migration 3: row-level security on events and steps by the ids a role reaches, the functions that make a reader role for a bot or a session and replace what a bot reaches with the list it is given, the write order of rows, and the prune function that reports the body files left unlinked.")
     ]
     verified_by = [
         impl.symbol("filters_narrow_rows", file = "crates/botd-store/tests/log.rs", purpose = "Bot, session, thread, task and kind patterns narrow a listing.")
@@ -893,25 +895,33 @@ impl.Bind(ref.component("store").operation("query_activity")) {
         impl.symbol("a_statement_that_writes_is_refused_for_the_user_too", file = "crates/botd-store/tests/log.rs", purpose = "The user's statements run read-only, and a write fails with NotReadOnly.")
         impl.symbol("a_statement_that_runs_too_long_is_cancelled", file = "crates/botd-store/tests/log.rs", purpose = "A statement past the timeout fails with TimedOut for the user, a bot and a session.")
         impl.symbol("a_statement_returns_at_most_its_row_limit", file = "crates/botd-store/tests/log.rs", purpose = "A statement returns at most its row limit and says it was cut.")
+        impl.symbol("each_field_adds_a_condition_and_a_parameter_in_order", file = "crates/botd-store/src/log/plan.rs", purpose = "Each field of a filter becomes one condition and one parameter, in order, as the planner writes them, and the SQL is read without a database.")
+        impl.symbol("a_cursor_continues_past_its_row_in_the_direction_of_the_order", file = "crates/botd-store/src/log/plan.rs", purpose = "A cursor compares the time and the id of its row in the direction of the order, going by the time the step happened or the time it was written.")
+        impl.symbol("a_reader_of_a_large_log_is_as_quick_as_an_index_allows", file = "crates/botd-store/tests/log.rs", purpose = "On 100 thousand events and 300 thousand steps an agent's newest page, a filtered page and a follower's poll each answer in under a second, for a session, a bot, a quiet session and the user.")
+        impl.symbol("a_step_written_late_is_found_by_when_it_was_written", file = "crates/botd-store/tests/log.rs", purpose = "A step stamped an hour before the last one and written after it is after the cursor when going by when it was written, and before it going by when it happened. Spans cannot go by it.")
     ]
 }
 
 impl.Bind(ref.invariant("activity_reads_are_scoped")) {
     verified_by = [
-        impl.symbol("a_bot_reads_only_its_own_rows", file = "crates/botd-store/tests/log.rs", purpose = "Two bots each read their own steps and the events of their own threads, and no others.")
+        impl.symbol("a_bot_reads_only_its_own_rows", file = "crates/botd-store/tests/log.rs", purpose = "Two bots each read their own steps and no others. Bots have no threads yet, so none read an event.")
         impl.symbol("a_bot_also_reads_the_bots_it_oversees", file = "crates/botd-store/tests/log.rs", purpose = "A bot reads the bots of the oversee set it is given, and the set is data.")
+        impl.symbol("a_bot_reaches_the_bots_it_oversees_and_not_the_bots_they_oversee", file = "crates/botd-store/tests/log.rs", purpose = "With alice over bob and bob over carol, alice reads bob and not carol, in either order the two sets were made, and bob reads carol and not alice.")
+        impl.symbol("a_bot_reaches_exactly_the_list_it_asks_with", file = "crates/botd-store/tests/log.rs", purpose = "A bot asked again with a shorter list stops reading the bot that left it, and one asked with an empty list reads only itself.")
+        impl.symbol("an_agent_cannot_take_a_session_lock", file = "crates/botd-store/tests/log.rs", purpose = "An agent's call of pg_advisory_lock, pg_advisory_lock_shared and their try forms is refused, and the write lock stays free.")
+        impl.symbol("a_session_lock_a_question_takes_is_gone_when_it_ends", file = "crates/botd-store/tests/log.rs", purpose = "A session-level advisory lock a question takes, where the user's own login may, is released when the question ends, and the write lock stays free.")
         impl.symbol("a_session_reads_only_its_own_rows", file = "crates/botd-store/tests/log.rs", purpose = "Two sessions each read their own rows and no others.")
         impl.symbol("a_reader_cannot_leave_its_role_with_sql", file = "crates/botd-store/tests/log.rs", purpose = "RESET ROLE, SET ROLE to the owner or another reader, set_config on role, a COMMIT, a read-write transaction and a write leave the reader in its own rows.")
         impl.symbol("a_reader_sees_through_raw_sql_only_its_own_rows", file = "crates/botd-store/tests/log.rs", purpose = "A raw SELECT on steps, events, activity and spans, and on the closed tables, returns only the reader's rows.")
         impl.symbol("a_made_up_bot_gets_a_role_that_cannot_log_in", file = "crates/botd-store/tests/log.rs", purpose = "A role made for a bot name nobody checked has no login, no superuser and no bypass of row-level security, and does not carry the name.")
         impl.symbol("without_the_right_to_make_roles_only_the_user_reads", file = "crates/botd-store/tests/log.rs", purpose = "A database user that cannot make roles gives agents Unavailable and leaves the user's reads working.")
-        impl.symbol("a_caller_reads_as_its_role_says", file = "crates/botd-server/src/activity.rs", purpose = "The operator is the admin, an agent with a thread is its session, and an agent with none, an observer and an unknown caller read nothing.")
+        impl.symbol("a_caller_reads_as_its_role_says", file = "crates/botd-server/src/activity.rs", purpose = "The operator is the admin, an agent with a thread is its session, and an agent with none and an observer read nothing.")
         impl.symbol("an_agent_has_the_thread_of_its_nearest_provider_process", file = "crates/botd-server/src/lib.rs", purpose = "A peer in a provider process's group, or below it, has that process's thread, and an entry with no thread gives none.")
         impl.symbol("the_activity_log_is_read_by_operators_and_agents_and_pruned_by_operators", file = "crates/botd-server/src/connection.rs", purpose = "The role table lets operators and agents ask, operators alone prune, and observers do neither.")
         impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Two agents run bot log in their provider processes against a real server. Each reads one thread, cannot reset its role, and cannot prune, and the user reads both.")
     ]
     unverified = [
-        impl.Gap { reason = "The statement says a connection logged in as the bot's own role. The code logs in as one login role that holds no table privilege, and runs each question as the reader's role by SET LOCAL ROLE, as the brief asked, so the statement should say so. The store tests prove the bot's role and its oversee set, but no caller passes a bot yet, because bots do not exist, so only sessions are proven end to end. Not covered: a statement can still call the advisory-lock functions, which the timeout bounds, and the login's password is kept in plain text in meta, which only the owner reads. Not run on PostgreSQL 18, which CI uses." }
+        impl.Gap { reason = "The statement says a connection logged in as the bot's own role and a row limit. The code logs in as one login role that holds no table privilege, and runs each question as the reader's role by SET LOCAL ROLE, as the brief asked, so the statement should say so, and a filter has a limit of its own but a raw statement is held by the answer's size and its limit of 1000 rows. A bot reaches the bots in the list it was last made with and no others, and the statement's word 'reaches' should say it does not follow a chain. The store tests prove the bot's role and its list, but no caller passes a bot yet, because bots do not exist, so only sessions are proven end to end. Session-level advisory locks are revoked from PUBLIC where the owner may and released after every question, but transaction-level locks, which botd's own writers take, remain callable and are bounded by the statement timeout. The login's password is kept in plain text in meta, which only the owner reads. Not run on PostgreSQL 18, which CI uses." }
     ]
 }
 
@@ -991,18 +1001,20 @@ impl.Bind(ref.component("engine")) {
 }
 
 impl.Bind(ref.component("engine").operation("read_activity")) {
-    code = [impl.symbol("Engine::read_activity", purpose = "Reads the log for a viewer the server names, on a blocking thread, through one reader behind a lock, and puts back the bodies kept in attachment files.")]
+    code = [impl.symbol("Engine::read_activity", purpose = "Reads the log for a viewer the server names, on a blocking thread, through the reader of the user or the reader of the agents, each behind a lock of its own, and puts back the bodies kept in attachment files.")]
     verified_by = [
-        impl.symbol("the_operator_reads_and_prunes_the_activity_log", file = "crates/botd-server/tests/wire.rs", purpose = "Over the socket, the operator gets the events its commands made, a statement's rows, and the codes of a write, a bad id and a bad prune date.")
+        impl.symbol("the_operator_reads_and_prunes_the_activity_log", file = "crates/botd-server/tests/wire.rs", purpose = "Over the socket, the operator gets the events its commands made, a statement's rows, the codes of a write and a bad id, and a prune date that is none refused as malformed.")
         impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "An agent in a provider process reads its own thread through bot log.")
+        impl.symbol("an_agents_slow_questions_do_not_hold_up_the_user", file = "crates/botd-engine/tests/activity.rs", purpose = "Three agent questions that sleep for three seconds do not delay the user's, which answers at once.")
     ]
 }
 
 impl.Bind(ref.component("engine").operation("prune_activity")) {
-    code = [impl.symbol("Engine::prune_activity", purpose = "Deletes the steps before an instant through the store's prune function and records a log.pruned step.")]
+    code = [impl.symbol("Engine::prune_activity", purpose = "Deletes the steps before an instant through the store's prune function, deletes the body files no step or event names any more, and records a log.pruned step with both counts.")]
     verified_by = [
         impl.symbol("prune_deletes_old_steps_and_never_events", file = "crates/botd-store/tests/log.rs", purpose = "A prune deletes steps before the cutoff, leaves every event, and leaves the trigger refusing every other delete.")
         impl.symbol("an_agent_cannot_prune", file = "crates/botd-store/tests/log.rs", purpose = "A reader role has no right to run the prune function.")
+        impl.symbol("prune_deletes_the_body_files_nothing_names_any_more", file = "crates/botd-store/tests/log.rs", purpose = "A body file is deleted when no remaining step links it and no event names it, and kept while a step or an event does.")
         impl.symbol("prune_deletes_steps_and_never_events", file = "crates/botd/tests/log.rs", purpose = "bot log prune against a real server deletes steps, leaves the event count, and records log.pruned.")
     ]
 }
