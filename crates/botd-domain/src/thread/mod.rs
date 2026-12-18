@@ -8,12 +8,17 @@
 mod apply;
 mod command;
 mod decide;
+mod decision;
 mod event;
 mod inbox;
 mod snapshot;
 mod state;
 
 pub use command::{EngineCommand, FirstTurn, ThreadCommand};
+pub use decision::{
+    Attention, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState,
+    MAX_OPEN_DECISIONS, MAX_OPTIONS, Raise, Withdraw,
+};
 pub use event::ThreadEvent;
 pub use inbox::{InboxEntry, InboxState};
 pub use state::{

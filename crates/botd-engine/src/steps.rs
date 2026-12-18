@@ -261,6 +261,60 @@ fn event_steps(
                     .with_body(json!({ "request": request, "resolution": resolution })),
             ]
         }
+        ThreadEvent::DecisionRaised { .. }
+        | ThreadEvent::DecisionAnswered { .. }
+        | ThreadEvent::DecisionWithdrawn { .. } => decision_steps(event),
+        _ => Vec::new(),
+    }
+}
+
+/// The steps of a decision an agent raised or botd did: the same kinds a
+/// provider's request has, on the span of the decision's id.
+fn decision_steps(event: &ThreadEvent) -> Vec<NewStep> {
+    match event {
+        ThreadEvent::DecisionRaised {
+            decision,
+            kind,
+            task,
+            question,
+            options,
+        } => vec![
+            NewStep::start(
+                StepKind::DecisionRaised,
+                decision_span(decision.as_uuid()),
+                format!("decision wanted: {}", one_line(question)),
+            )
+            .via(if kind.attention().is_some() {
+                Via::Daemon
+            } else {
+                Via::Provider
+            })
+            .with_body(json!({
+                "decision": decision,
+                "kind": kind,
+                "task": task,
+                "question": question,
+                "options": options,
+            })),
+        ],
+        ThreadEvent::DecisionAnswered { decision, answer } => vec![
+            NewStep::end(
+                StepKind::DecisionAnswered,
+                decision_span(decision.as_uuid()),
+                "answered".to_owned(),
+            )
+            .via(Via::User)
+            .with_body(json!({ "decision": decision, "answer": answer })),
+        ],
+        ThreadEvent::DecisionWithdrawn { decision } => vec![
+            NewStep::end(
+                StepKind::DecisionWithdrawn,
+                decision_span(decision.as_uuid()),
+                "the decision was withdrawn".to_owned(),
+            )
+            .via(Via::Daemon)
+            .with_body(json!({ "decision": decision })),
+        ],
         _ => Vec::new(),
     }
 }

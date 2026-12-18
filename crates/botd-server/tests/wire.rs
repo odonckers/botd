@@ -1,277 +1,27 @@
 //! The server on its socket, spoken to frame by frame.
 
+mod support;
+
 use std::time::Duration;
 
 use botd_config::{Location, Sources, XdgPaths};
-use botd_domain::{CommandId, ProjectCommand, ProjectId};
+use botd_domain::{CommandId, ProjectCommand};
 use botd_engine::testing::TestDatabase;
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
-    ActivityAnswer, ActivityFilter, ActivityQuery, CallId, ClientFrame, ClientHello,
-    CommandOutcome, ErrorCode, PROTOCOL_VERSION, RequestBody, RequestFrame, ResponseBody,
-    ResyncReason, Role, ServerFrame, ShellChange, SnapshotBody, SubscriptionId, Target,
+    ActivityAnswer, ActivityFilter, ActivityQuery, CallId, ClientFrame, CommandOutcome, ErrorCode,
+    PROTOCOL_VERSION, RequestBody, ResponseBody, ResyncReason, ServerFrame, ShellChange,
+    SnapshotBody, SubscriptionId, Target,
 };
 use botd_server::Server;
+use support::*;
 use tokio::net::UnixStream;
 use tokio::sync::oneshot;
-
-const PATIENCE: Duration = Duration::from_secs(30);
-
-struct Running {
-    _dir: tempfile::TempDir,
-    db: Option<TestDatabase>,
-    paths: XdgPaths,
-    stop: Option<oneshot::Sender<()>>,
-    task: Option<tokio::task::JoinHandle<()>>,
-    /// Applies a configuration loaded again.
-    live: botd_server::LiveKeys,
-}
-
-impl Running {
-    async fn start() -> Self {
-        Self::start_on(Some(TestDatabase::new())).await
-    }
-
-    /// A server on `db`, or on the PostgreSQL it runs itself.
-    async fn start_on(db: Option<TestDatabase>) -> Self {
-        let (dir, paths, config) = setup(db.as_ref(), &[]);
-        Self::boot(dir, db, paths, &config, Provider::None).await
-    }
-
-    /// A server with a fake provider instance, which bots need to run on.
-    async fn start_with_provider() -> Self {
-        let db = TestDatabase::new();
-        let (dir, paths, config) = setup(Some(&db), &[]);
-        Self::boot(dir, Some(db), paths, &config, Provider::Idle).await
-    }
-
-    /// A server whose fake provider instance holds each session open, and
-    /// logs the tool endpoint it was given.
-    async fn start_with_held_sessions() -> Self {
-        let db = TestDatabase::new();
-        let (dir, paths, config) = setup(Some(&db), &[]);
-        Self::boot(dir, Some(db), paths, &config, Provider::Held).await
-    }
-
-    /// A server with a fake provider instance and these settings.
-    async fn start_with_flags(flags: &[String]) -> Self {
-        let db = TestDatabase::new();
-        let (dir, paths, config) = setup(Some(&db), flags);
-        Self::boot(dir, Some(db), paths, &config, Provider::Idle).await
-    }
-
-    async fn boot(
-        dir: tempfile::TempDir,
-        db: Option<TestDatabase>,
-        paths: XdgPaths,
-        config: &botd_config::Config,
-        provider: Provider,
-    ) -> Self {
-        let log = fake_log(&paths);
-        let server = Server::start(&paths, config, |ledger| match provider {
-            Provider::None => Vec::new(),
-            Provider::Idle => vec![fake_driver(ledger, None)],
-            Provider::Held => vec![fake_driver(ledger, Some(log))],
-        })
-        .await
-        .unwrap();
-        let live = server.live_keys();
-        let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(server.run(async {
-            let _ = stopped.await;
-        }));
-        Self {
-            _dir: dir,
-            db,
-            paths,
-            stop: Some(stop),
-            task: Some(task),
-            live,
-        }
-    }
-
-    /// Stops the server and starts another on what it left.
-    async fn restart(mut self) -> Self {
-        let _ = self.stop.take().unwrap().send(());
-        self.task.take().unwrap().await.unwrap();
-        let Self {
-            _dir: dir,
-            db,
-            paths,
-            live,
-            ..
-        } = self;
-        // It holds the engine, and the ledger is free only without one.
-        drop(live);
-        let config = botd_config::load(&Sources {
-            paths: &paths,
-            project_root: None,
-            env: &[],
-            flags: &[
-                "store.durability=normal".to_owned(),
-                format!("store.database={}", db.as_ref().unwrap().url()),
-            ],
-            key_names: None,
-        })
-        .unwrap()
-        .config;
-        Self::boot(dir, db, paths, &config, Provider::Idle).await
-    }
-
-    /// The database the server runs on, if the test made one.
-    fn database(&self) -> Option<&TestDatabase> {
-        self.db.as_ref()
-    }
-
-    async fn stop(mut self) {
-        let _ = self.stop.take().unwrap().send(());
-        self.task.take().unwrap().await.unwrap();
-    }
-
-    async fn raw(&self) -> UnixStream {
-        UnixStream::connect(self.paths.path(Location::Socket))
-            .await
-            .unwrap()
-    }
-
-    /// A connection past the hello exchange.
-    async fn connect(&self) -> UnixStream {
-        let mut stream = self.raw().await;
-        send(&mut stream, &hello(PROTOCOL_VERSION)).await;
-        match recv(&mut stream).await {
-            ServerFrame::Hello(hello) => assert_eq!(hello.role, Role::Operator),
-            other => panic!("{other:?}"),
-        }
-        stream
-    }
-}
-
-/// Where the held fake logs, in the server's state directory.
-fn fake_log(paths: &XdgPaths) -> std::path::PathBuf {
-    paths.dir(botd_config::Dir::State).join("fake.log")
-}
-
-/// Which provider instances a server has.
-#[derive(Clone, Copy)]
-enum Provider {
-    None,
-    /// A fake whose process exits at once, so no turn runs on it.
-    Idle,
-    /// A fake whose turns start and never end, so a session stays open and
-    /// holds its token, and which logs the endpoint it was given.
-    Held,
-}
 
 /// Runs this test binary as the fake provider when it was started as one.
 #[test]
 fn fake_provider() {
-    if botd_engine::fake::is_child() {
-        botd_engine::fake::run_child();
-    }
-}
-
-/// A provider instance named `fake`.
-fn fake_driver(
-    ledger: &std::sync::Arc<botd_engine::ProcessLedger>,
-    log: Option<std::path::PathBuf>,
-) -> std::sync::Arc<dyn botd_engine::ProviderDriver> {
-    let (program, script) = match log {
-        Some(_) => (
-            botd_engine::fake::FakeProgram {
-                program: std::env::current_exe().unwrap(),
-                args: [
-                    "fake_provider",
-                    "--exact",
-                    "--nocapture",
-                    "--test-threads=1",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
-            },
-            "started\nhang",
-        ),
-        None => (
-            botd_engine::fake::FakeProgram {
-                program: "/bin/false".into(),
-                args: Vec::new(),
-            },
-            "",
-        ),
-    };
-    std::sync::Arc::new(botd_engine::fake::FakeDriver::new(
-        botd_domain::ProviderInstanceId("fake".to_owned()),
-        program,
-        script,
-        log,
-        std::sync::Arc::clone(ledger),
-    ))
-}
-
-/// A directory of its own with the XDG layout in it, and the configuration
-/// for a server there, on `db` if there is one. `flags` are settings.
-fn setup(
-    db: Option<&TestDatabase>,
-    flags: &[String],
-) -> (tempfile::TempDir, XdgPaths, botd_config::Config) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().to_owned();
-    let paths = XdgPaths::resolve(&root, |name| {
-        name.strip_prefix("XDG_")
-            .map(|n| root.join(n.to_lowercase()).into_os_string())
-    })
-    .unwrap();
-    let mut all = vec!["store.durability=normal".to_owned()];
-    all.extend(db.iter().map(|db| format!("store.database={}", db.url())));
-    all.extend(flags.iter().cloned());
-    let config = botd_config::load(&Sources {
-        paths: &paths,
-        project_root: None,
-        env: &[],
-        flags: &all,
-        key_names: None,
-    })
-    .unwrap()
-    .config;
-    (dir, paths, config)
-}
-
-fn hello(protocol: u32) -> ClientFrame {
-    ClientFrame::Hello(ClientHello {
-        protocol,
-        client: "wire test".to_owned(),
-    })
-}
-
-fn request(id: u64, body: RequestBody) -> ClientFrame {
-    ClientFrame::Request(RequestFrame {
-        id: CallId(id),
-        body,
-    })
-}
-
-async fn send(stream: &mut UnixStream, frame: &ClientFrame) {
-    codec::write(stream, frame).await.unwrap();
-}
-
-/// The next frame that is not a heartbeat.
-async fn recv(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> ServerFrame {
-    loop {
-        let frame = tokio::time::timeout(PATIENCE, codec::read::<ServerFrame>(stream))
-            .await
-            .expect("a frame in time")
-            .unwrap();
-        match frame {
-            Some(Decoded::Frame(ServerFrame::Heartbeat)) => {}
-            Some(Decoded::Frame(frame)) => return frame,
-            other => panic!("{other:?}"),
-        }
-    }
-}
-
-const PROJECT: ProjectId = ProjectId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0001);
-
-fn command(n: u128) -> CommandId {
-    CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0000 + n)
+    support::fake_provider();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -905,37 +655,6 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
     running.stop().await;
 }
 
-/// Takes the shell subscription and returns its snapshot.
-async fn shell_snapshot(
-    client: &mut UnixStream,
-    subscription: u64,
-) -> botd_protocol::ShellSnapshot {
-    send(
-        client,
-        &request(
-            subscription,
-            RequestBody::Subscribe {
-                subscription: SubscriptionId(subscription),
-                target: Target::Shell,
-                after: None,
-            },
-        ),
-    )
-    .await;
-    let (mut subscribed, mut snapshot) = (false, None);
-    while !subscribed || snapshot.is_none() {
-        match recv(client).await {
-            ServerFrame::Response(_) => subscribed = true,
-            ServerFrame::Snapshot(s) => match s.body {
-                SnapshotBody::Shell(shell) => snapshot = Some(shell),
-                other @ SnapshotBody::Thread(_) => panic!("{other:?}"),
-            },
-            other => panic!("{other:?}"),
-        }
-    }
-    snapshot.unwrap()
-}
-
 /// The first start writes chief, which the shell lists with the standing
 /// thread the bot talks in. A restart finds the same bot and thread, and
 /// writes nothing again.
@@ -1026,38 +745,6 @@ async fn a_bot_file_changed_while_the_server_runs_changes_the_shell() {
         .collect();
     assert_eq!(names, ["scout"], "scout stayed with its typo");
     running.stop().await;
-}
-
-/// The shell as the server has it once `check` holds of it, read again
-/// until it does.
-async fn shell_where(
-    running: &Running,
-    check: impl Fn(&botd_protocol::ShellSnapshot) -> bool,
-) -> botd_protocol::ShellSnapshot {
-    let mut last = None;
-    for _ in 0..300 {
-        let mut client = running.connect().await;
-        let shell = shell_snapshot(&mut client, 1).await;
-        if check(&shell) {
-            return shell;
-        }
-        last = Some(shell);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("the shell never became what was waited for: {last:?}");
-}
-
-/// What `describe_server` answers.
-async fn describe(running: &Running) -> botd_protocol::ServerInfo {
-    let mut client = running.connect().await;
-    send(&mut client, &request(1, RequestBody::DescribeServer)).await;
-    match recv(&mut client).await {
-        ServerFrame::Response(r) => match r.body {
-            ResponseBody::Server(info) => info,
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    }
 }
 
 /// A bot whose file says no model takes the configuration's, and a
@@ -1241,49 +928,6 @@ async fn the_operator_reads_and_prunes_the_activity_log() {
         other => panic!("{other:?}"),
     }
     server.stop().await;
-}
-
-/// One request on its own connection, answered.
-async fn ask(running: &Running, body: RequestBody) -> ServerFrame {
-    let mut client = running.connect().await;
-    send(&mut client, &request(1, body)).await;
-    recv(&mut client).await
-}
-
-fn submit(n: u128, bot: Option<&str>, prompt: &str) -> RequestBody {
-    submit_as(command(n), bot, prompt, None)
-}
-
-fn submit_as(
-    command_id: CommandId,
-    bot: Option<&str>,
-    prompt: &str,
-    project: Option<botd_protocol::ProjectSelector>,
-) -> RequestBody {
-    RequestBody::SubmitTask {
-        command_id,
-        prompt: prompt.to_owned(),
-        bot: bot.map(|b| botd_domain::BotName::new(b).unwrap()),
-        project,
-        title: None,
-    }
-}
-
-fn error_code(frame: &ServerFrame) -> ErrorCode {
-    match frame {
-        ServerFrame::Error(e) => e.code,
-        other => panic!("not an error: {other:?}"),
-    }
-}
-
-fn submitted(frame: ServerFrame) -> (botd_domain::TaskId, botd_domain::BotId) {
-    match frame {
-        ServerFrame::Response(r) => match r.body {
-            ResponseBody::TaskSubmitted { task, bot } => (task, bot),
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    }
 }
 
 /// A task handed to the default bot shows in the shell and reads back in
@@ -1471,176 +1115,6 @@ async fn a_task_that_names_no_bot_needs_a_default_bot() {
 
 // The agent tool endpoint, as a bot's threads call it.
 
-/// A session the held fake was opened for: the thread, the endpoint it was
-/// given and its token.
-struct Granted {
-    thread: botd_domain::ThreadId,
-    url: String,
-    token: String,
-}
-
-/// What an HTTP request to the endpoint came back with.
-struct Http {
-    status: u16,
-    body: String,
-}
-
-impl Running {
-    /// The sessions the held fake opened with the endpoint, once there are
-    /// `count` of them.
-    async fn granted(&self, count: usize) -> Vec<Granted> {
-        let log = fake_log(&self.paths);
-        for _ in 0..300 {
-            let lines: Vec<Granted> = std::fs::read_to_string(&log)
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|l| l.strip_prefix("sent tools "))
-                .map(|l| {
-                    let mut parts = l.split(' ');
-                    Granted {
-                        thread: parts.next().unwrap().parse().unwrap(),
-                        url: parts.next().unwrap().to_owned(),
-                        token: parts.next().unwrap().to_owned(),
-                    }
-                })
-                .collect();
-            if lines.len() >= count {
-                return lines;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("the fake never logged {count} sessions with the endpoint");
-    }
-}
-
-/// One HTTP/1.1 request to `url`, with the body as it is, then the answer
-/// to the end of the connection.
-async fn http(
-    url: &str,
-    token: Option<&str>,
-    method: &str,
-    path: &str,
-    length: usize,
-    body: &[u8],
-) -> Http {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let host = url
-        .strip_prefix("http://")
-        .and_then(|rest| rest.split('/').next())
-        .unwrap();
-    let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
-    let auth = token.map_or_else(String::new, |t| format!("Authorization: Bearer {t}\r\n"));
-    let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{auth}\
-         Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n"
-    );
-    stream.write_all(head.as_bytes()).await.unwrap();
-    stream.write_all(body).await.unwrap();
-    let mut answer = Vec::new();
-    stream.read_to_end(&mut answer).await.unwrap();
-    let answer = String::from_utf8(answer).unwrap();
-    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
-    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
-    Http {
-        status,
-        body: body.to_owned(),
-    }
-}
-
-/// A JSON-RPC request to the endpoint as `who`: the status and the
-/// message answered, if any.
-async fn rpc(who: &Granted, message: &serde_json::Value) -> (u16, serde_json::Value) {
-    let body = message.to_string();
-    let answer = http(
-        &who.url,
-        Some(&who.token),
-        "POST",
-        "/mcp",
-        body.len(),
-        body.as_bytes(),
-    )
-    .await;
-    let message = if answer.body.is_empty() {
-        serde_json::Value::Null
-    } else {
-        serde_json::from_str(&answer.body).unwrap()
-    };
-    (answer.status, message)
-}
-
-/// A tool called as `who`: whether it refused, and what it said, as JSON
-/// when it did not.
-async fn tool(
-    who: &Granted,
-    name: &str,
-    arguments: serde_json::Value,
-) -> (bool, serde_json::Value) {
-    let message = serde_json::json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": name, "arguments": arguments},
-    });
-    let (status, answer) = rpc(who, &message).await;
-    assert_eq!(status, 200, "{answer}");
-    let result = &answer["result"];
-    let text = result["content"][0]["text"].as_str().unwrap();
-    let refused = result["isError"].as_bool().unwrap();
-    let said = if refused {
-        serde_json::Value::String(text.to_owned())
-    } else {
-        serde_json::from_str(text).unwrap()
-    };
-    (refused, said)
-}
-
-/// The names `tools/list` gives `who`.
-async fn tool_names(who: &Granted) -> Vec<String> {
-    let (status, answer) = rpc(
-        who,
-        &serde_json::json!({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}),
-    )
-    .await;
-    assert_eq!(status, 200);
-    answer["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| {
-            assert!(t["description"].is_string() && t["inputSchema"]["type"] == "object");
-            t["name"].as_str().unwrap().to_owned()
-        })
-        .collect()
-}
-
-/// A task handed to the default bot, once its standing thread has taken it
-/// up, which is when an agent can call a tool.
-async fn held_task(running: &Running) -> (botd_domain::TaskId, Granted) {
-    let (task, _) = submitted(ask(running, submit(1, None, "Add a flag.")).await);
-    let standing = running.granted(1).await.remove(0);
-    shell_where(running, |s| {
-        s.task(task)
-            .is_some_and(|t| t.phase == botd_domain::TaskPhase::Working)
-    })
-    .await;
-    (task, standing)
-}
-
-/// Starts a worker for `task` as `bot`, and answers its thread.
-async fn start_worker(
-    bot: &Granted,
-    task: botd_domain::TaskId,
-    prompt: &str,
-) -> botd_domain::ThreadId {
-    let (refused, said) = tool(
-        bot,
-        "start_worker",
-        serde_json::json!({"task": task, "prompt": prompt}),
-    )
-    .await;
-    assert!(!refused, "{said}");
-    assert_eq!(said["task"], task.to_string());
-    said["thread"].as_str().unwrap().parse().unwrap()
-}
-
 /// The endpoint refuses what it should before it reads a message, and
 /// answers each message as the page says.
 #[tokio::test(flavor = "multi_thread")]
@@ -1734,8 +1208,11 @@ async fn a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools() {
         [
             "start_worker",
             "message_thread",
+            "raise_decision",
+            "withdraw_decision",
             "create_subtask",
-            "report_task"
+            "report_task",
+            "file_capture"
         ]
     );
 
@@ -1790,7 +1267,12 @@ async fn a_worker_has_the_tools_a_worker_may_call() {
     assert_eq!(session.thread, worker);
     assert_eq!(
         tool_names(&session).await,
-        ["start_worker", "message_thread"]
+        [
+            "start_worker",
+            "message_thread",
+            "raise_decision",
+            "withdraw_decision"
+        ]
     );
     let (refused, said) = tool(
         &session,

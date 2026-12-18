@@ -16,6 +16,7 @@ use botd_store::testing::TestDatabase;
 use botd_store::{Batch, Decision, Durability, Store};
 
 use super::*;
+use crate::bots::MemoryFault;
 use crate::{Engine, EngineConfig, NoCheckpoints};
 
 const THREAD: ThreadId = ThreadId::from_u128(0x7);
@@ -718,16 +719,80 @@ fn a_memory_server_that_will_not_change_its_answer_ends_the_effect() {
     // answer differently later.
     assert!(matches!(
         refused(MemoryRefusal::Unauthorized),
-        Remembered::Retry
+        Remembered::Retry(MemoryFault::Credentials(_))
     ));
     assert!(matches!(
         refused(MemoryRefusal::Forbidden),
-        Remembered::Retry
+        Remembered::Retry(MemoryFault::Credentials(_))
     ));
     assert!(matches!(
         Remembered::of::<()>(&Err(Error::Unavailable("down".to_owned()))),
-        Remembered::Retry
+        Remembered::Retry(MemoryFault::Unreachable)
     ));
+}
+
+/// The item that says the memory server failed the bot is one fact while the
+/// fault stands, however many turns run without memory, and it goes when the
+/// server answers at all, a refusal that ends the turn's remembering included.
+#[tokio::test]
+async fn the_memory_item_is_one_fact_and_goes_when_the_server_answers() {
+    let (harness, _) = Harness::start(tempfile::tempdir().unwrap()).await;
+    let (mut actor, mut reports) = harness.actor(THREAD).await;
+    let create = create();
+    let first = Id::Derived(effects::derived("test", THREAD, TURN.as_uuid()));
+    actor.commit(first, |s| s.decide(&create)).await.unwrap();
+    let open = |actor: &Actor| -> Vec<String> {
+        actor
+            .state
+            .thread()
+            .unwrap()
+            .open_decisions()
+            .map(|d| d.question().to_owned())
+            .collect()
+    };
+
+    actor
+        .memory_missing(&MemoryFault::Unreachable)
+        .await
+        .unwrap();
+    let [question] = &open(&actor)[..] else {
+        panic!("one item: {:?}", open(&actor));
+    };
+    assert!(question.contains("could not be reached"), "{question}");
+    // A turn that follows, whatever the fault, writes nothing more.
+    let version = actor.state.version();
+    actor
+        .memory_missing(&MemoryFault::Credentials("no".to_owned()))
+        .await
+        .unwrap();
+    actor
+        .memory_missing(&MemoryFault::Unreachable)
+        .await
+        .unwrap();
+    assert_eq!(actor.state.version(), version);
+
+    // The server answered, and refused the turn for good: it is there.
+    let effect = Effect::new(THREAD, Kind::Remember, Subject::Turn(TURN));
+    actor
+        .remembered(effect, Remembered::Dropped("no".to_owned()))
+        .await
+        .unwrap();
+    assert_eq!(open(&actor), Vec::<String>::new());
+
+    // A second outage is an item of its own, in the words of its fault.
+    actor
+        .memory_missing(&MemoryFault::Credentials("bad token".to_owned()))
+        .await
+        .unwrap();
+    let [again] = &open(&actor)[..] else {
+        panic!("one item: {:?}", open(&actor));
+    };
+    assert!(
+        again.contains("refused this bot's credentials") && again.contains("bad token"),
+        "{again}"
+    );
+    actor.wind_down(&mut reports).await;
+    harness.engine.shutdown().await;
 }
 
 /// The declaration of a bot commits with the effect that owes its standing

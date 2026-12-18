@@ -14,6 +14,7 @@ use crate::vocab::{
     TurnOutcome,
 };
 
+use super::Decision;
 use super::inbox::InboxEntry;
 use super::state::{Indexed, Item, NativeBinding, Request, Thread, ThreadStream, Turn, TurnState};
 
@@ -98,6 +99,10 @@ pub(super) struct ThreadForm {
     /// out the items it delivered long ago.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inbox: Vec<InboxEntry>,
+    /// The decisions the thread raised, oldest first. A snapshot may leave
+    /// out those that are over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    decisions: Vec<Decision>,
     /// The items of those turns, in the order they were first recorded.
     items: Vec<Item>,
     /// The requests of those turns, in the order they were opened.
@@ -122,6 +127,7 @@ impl From<Thread> for ThreadForm {
             last_activity_at: thread.last_activity_at,
             turns: thread.turns.as_slice().to_vec(),
             inbox: thread.inbox,
+            decisions: thread.decisions,
             items: thread.items.as_slice().to_vec(),
             requests: thread.requests.as_slice().to_vec(),
         }
@@ -172,6 +178,7 @@ impl ThreadForm {
             queue_head,
             last_started,
             inbox: self.inbox,
+            decisions: self.decisions,
             items: Indexed::from_records(self.items, |i| i.id, version),
             requests: Indexed::from_records(self.requests, |r| r.id, version),
         }
@@ -234,6 +241,12 @@ impl ThreadStream {
                     super::InboxState::Pending | super::InboxState::InTurn
                 ) || e.carried_by.is_some_and(ours)
             })
+            .cloned()
+            .collect();
+        form.decisions = thread
+            .decisions()
+            .iter()
+            .filter(|d| d.is_open())
             .cloned()
             .collect();
         form.items = thread
@@ -313,6 +326,7 @@ impl Thread {
             queue_head: 0,
             last_started: None,
             inbox: Vec::new(),
+            decisions: Vec::new(),
             items: Indexed::new(),
             requests: Indexed::new(),
         }

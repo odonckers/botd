@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::id::{
-    BotId, ContentHash, ItemId, ModelId, ProjectId, ProviderInstanceId, TaskId, ThreadId, TurnId,
+    BotId, ContentHash, DecisionId, InboxId, ItemId, ModelId, ProjectId, ProviderInstanceId,
+    TaskId, ThreadId, TurnId,
 };
 
 /// How much a provider may do without asking the user.
@@ -130,6 +131,11 @@ pub enum InboxSource {
     WorkerResult { task: TaskId, thread: ThreadId },
     /// Another thread of the same bot sent a message.
     Message { from: ThreadId },
+    /// A thought the person handed to the bot, which the bot is to file.
+    /// `capture` names it on the bot's stream.
+    Capture { capture: InboxId },
+    /// The person's answer to a decision this thread raised.
+    Answer { decision: DecisionId },
     /// The bot's standing thread was replaced while it had work open.
     Restart,
 }
@@ -140,7 +146,9 @@ impl InboxSource {
     pub const fn task(&self) -> Option<TaskId> {
         match self {
             Self::Task { task } | Self::WorkerResult { task, .. } => Some(*task),
-            Self::Message { .. } | Self::Restart => None,
+            Self::Message { .. } | Self::Restart | Self::Capture { .. } | Self::Answer { .. } => {
+                None
+            }
         }
     }
 }

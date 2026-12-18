@@ -21,10 +21,10 @@ use std::time::Duration;
 use botd_config::bots::{Soul, SoulSource};
 use botd_domain::{
     BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, InboxSource,
-    ItemContent, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId, ProjectStream,
-    ProviderContent, ProviderInstanceId, StepKind, TEXT_LIMIT, Task, TaskPhase, Thread,
-    ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId, TurnOutcome,
-    UserMessage,
+    ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId,
+    ProjectStream, ProviderContent, ProviderInstanceId, StepKind, TEXT_LIMIT, Task, TaskPhase,
+    Thread, ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId,
+    TurnOutcome, UserMessage,
 };
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
 use botd_provider::TurnInput;
@@ -398,6 +398,12 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
                 .filter(|t| t.phase() == TaskPhase::Queued)
                 .map(|t| task_item(thread, t)),
         );
+        // A thought the bot did not file is the new thread's to read.
+        commands.extend(
+            bot.unfiled_captures()
+                .into_iter()
+                .map(|c| crate::captures::capture_item(thread, bot, c)),
+        );
         let working: Vec<&Task> = bot
             .open_tasks()
             .filter(|t| t.phase() == TaskPhase::Working)
@@ -517,12 +523,58 @@ pub(crate) fn result_text(worker: &Thread, turn: TurnId) -> String {
 }
 
 /// What the memory server gave a turn: nothing was asked, an answer, or
-/// no answer in time.
+/// no answer.
 pub(crate) enum Memory {
     /// The bot has no memory, or the turn has no text to prime with.
     Off,
     Primed(Box<PrimeAnswer>),
-    Missing,
+    /// The turn runs without its memory. The fault is the server's, and the
+    /// person is to be told, unless the server only did not answer in time
+    /// or answered a refusal that is not about the bot's credentials.
+    Missing(Option<MemoryFault>),
+}
+
+/// How the memory server failed a bot, in a way a person can mend.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum MemoryFault {
+    /// The server could not be reached, or failed.
+    Unreachable,
+    /// The server answered and refused the bot's credentials. The message is
+    /// the server's own sentence.
+    Credentials(String),
+}
+
+/// The most characters of the server's sentence the person is shown.
+const FAULT_SHOWN: usize = 200;
+
+impl MemoryFault {
+    /// The fault a failed call shows. `None` for a server that answered and
+    /// refused for another reason, or does not offer the call: it is not
+    /// down, and sending the call again cannot mend it.
+    pub(crate) fn of(error: &botd_memory::Error) -> Option<Self> {
+        match error {
+            botd_memory::Error::Unavailable(_) => Some(Self::Unreachable),
+            botd_memory::Error::Refused {
+                code: MemoryRefusal::Unauthorized | MemoryRefusal::Forbidden,
+                message,
+            } => Some(Self::Credentials(clip(message, FAULT_SHOWN))),
+            botd_memory::Error::Refused { .. } | botd_memory::Error::Unsupported { .. } => None,
+        }
+    }
+
+    /// What the item in the decision queue says.
+    pub(crate) fn sentence(&self) -> String {
+        match self {
+            Self::Unreachable => "The memory server could not be reached, so this bot ran a turn \
+                 without its memory. This goes when the server answers again."
+                .to_owned(),
+            Self::Credentials(why) => format!(
+                "The memory server refused this bot's credentials ({why}), so this bot ran a turn \
+                 without its memory. Give the bot a token the server accepts. This goes when the \
+                 server answers again."
+            ),
+        }
+    }
 }
 
 impl Memory {
@@ -532,7 +584,7 @@ impl Memory {
                 decision_id: answer.decision_id.clone(),
                 refs: refs_of(answer),
             }),
-            Self::Off | Self::Missing => None,
+            Self::Off | Self::Missing(_) => None,
         }
     }
 }
@@ -541,6 +593,9 @@ impl Memory {
 pub(crate) struct Shaped {
     pub(crate) input: TurnInput,
     pub(crate) priming: Option<Priming>,
+    /// Why the memory server failed the bot, when it did and the person is
+    /// to be told.
+    pub(crate) fault: Option<MemoryFault>,
 }
 
 /// The prompt a bot's turn starts with, and what priming gave it.
@@ -558,6 +613,7 @@ pub(crate) async fn shape(
         return Shaped {
             input,
             priming: None,
+            fault: None,
         };
     };
     let Some(bot) = shared.bots.decl(bot) else {
@@ -565,6 +621,7 @@ pub(crate) async fn shape(
         return Shaped {
             input,
             priming: None,
+            fault: None,
         };
     };
     let (soul, memory) = gather(shared, whose, &bot, &input).await;
@@ -577,6 +634,10 @@ pub(crate) async fn shape(
     Shaped {
         input,
         priming: memory.priming(),
+        fault: match memory {
+            Memory::Missing(fault) => fault,
+            Memory::Off | Memory::Primed(_) => None,
+        },
     }
 }
 
@@ -614,11 +675,13 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
                 Ok(Ok(answer)) => Memory::Primed(Box::new(answer)),
                 Ok(Err(e)) => {
                     tracing::warn!(bot = %bot.name, error = %e, "a turn runs without priming");
-                    Memory::Missing
+                    Memory::Missing(MemoryFault::of(&e))
                 }
+                // A server that is slow is not one that is down: the turn goes
+                // on without its memory and the person is not told.
                 Err(_) => {
                     tracing::warn!(bot = %bot.name, "priming took too long; the turn runs without it");
-                    Memory::Missing
+                    Memory::Missing(None)
                 }
             }
         }
@@ -628,7 +691,7 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
 
 /// At most `limit` characters of `text`, ending in an ellipsis where it was
 /// cut.
-fn clip(text: &str, limit: usize) -> String {
+pub(crate) fn clip(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_owned();
     }
@@ -693,7 +756,7 @@ pub(crate) fn compose(parts: &Parts<'_>) -> String {
                 );
             }
         }
-        Memory::Missing => {
+        Memory::Missing(_) => {
             prompt.push_str("Note: your memory could not be reached for this turn.\n\n");
         }
     }

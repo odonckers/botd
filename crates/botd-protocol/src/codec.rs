@@ -49,6 +49,7 @@ pub const METHODS: &[&str] = &[
     "bot_command",
     "submit_task",
     "read_task",
+    "capture",
 ];
 
 /// A frame read off the stream.

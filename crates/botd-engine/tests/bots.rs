@@ -7,12 +7,16 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    Attachment, BotId, BotName, BotStream, ContentHash, ProviderInstanceId, StreamId,
-    ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase, UserMessage,
+    Attachment, Attention, BotId, BotName, BotStream, ContentHash, DecisionKind,
+    ProviderInstanceId, StreamId, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase,
+    UserMessage,
 };
 use botd_engine::{BotDecl, Bots, Engine, MemoryClient, MemoryDeadlines, MemoryTarget};
 use botd_memory::fake::FakeMemoryServer;
-use support::{Env, Setup, command, send_on, turn, wait_no_pending_effects, wait_phase_on};
+use support::standing::open_decisions;
+use support::{
+    Env, Setup, command, send_on, turn, wait_no_pending_effects, wait_phase_on, wait_until_on,
+};
 
 #[test]
 fn fake_provider() {
@@ -349,6 +353,61 @@ async fn a_turn_does_not_wait_for_memory_that_is_not_there() {
     engine.shutdown().await;
 }
 
+/// A turn that ran without its memory tells the person, in the decision
+/// queue, with an item that has no answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ran_without_its_memory_puts_an_item_in_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let gone = dir.path().join("nobody.sock");
+    let (engine, _) = env.start_setup(memory_setup(&gone, Bots::default())).await;
+    let bot = chief(dir.path());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+
+    send_on(&engine, thread, command(1), 0, "hello").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    let open = open_decisions(&engine, thread).await;
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(
+        open[0].kind(),
+        DecisionKind::Attention {
+            cause: Attention::MemoryUnreachable
+        }
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_memory_item_is_raised_once_and_leaves_the_queue_when_memory_is_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let socket = dir.path().join("memory.sock");
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, Bots::default()))
+        .await;
+    let bot = chief(dir.path());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+
+    send_on(&engine, thread, command(1), 0, "first").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    send_on(&engine, thread, command(2), 1, "second").await;
+    wait_phase_on(&engine, thread, turn(1), TurnPhase::Completed).await;
+    assert_eq!(open_decisions(&engine, thread).await.len(), 1);
+
+    // The memory server comes up: the next turn reaches it, and the item goes.
+    let _fake = FakeMemoryServer::start(&socket, &["prime", "remember"]);
+    send_on(&engine, thread, command(3), 2, "third").await;
+    wait_phase_on(&engine, thread, turn(2), TurnPhase::Completed).await;
+    wait_until_on(&engine, thread, "the memory item to leave", |s| {
+        s.thread()
+            .is_some_and(|t| t.open_decisions().next().is_none())
+    })
+    .await;
+    engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_owed_to_memory_is_recorded_when_the_server_starts_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -531,5 +590,50 @@ async fn an_interrupt_during_the_wait_for_priming_ends_the_turn_without_the_wait
     // The agent never got the prompt.
     let log = std::fs::read_to_string(env.log()).unwrap_or_default();
     assert!(!log.contains("slow memory"), "{log}");
+    engine.shutdown().await;
+}
+
+/// A server that is slow is not one that is down: the turn goes on without
+/// its memory, and the person is not told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_memory_server_does_not_put_an_item_in_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, _bot, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+    fake.delay_primes(Duration::from_secs(5));
+
+    send_on(&engine, thread, command(1), 0, "hello").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    let log = std::fs::read_to_string(env.log()).unwrap();
+    assert!(log.contains("your memory could not be reached"), "{log}");
+    assert_eq!(open_decisions(&engine, thread).await, []);
+    engine.shutdown().await;
+}
+
+/// A server that refuses the bot's token is named as that, and the item goes
+/// when the server takes the bot again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_memory_server_that_refuses_the_bots_token_says_so_in_the_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, _bot, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+    fake.refuse_agents(true);
+
+    send_on(&engine, thread, command(1), 0, "hello").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    let open = open_decisions(&engine, thread).await;
+    assert_eq!(open.len(), 1, "{open:?}");
+    let said = open[0].question();
+    assert!(said.contains("refused this bot's credentials"), "{said}");
+    assert!(said.contains("does not know this bot's token"), "{said}");
+
+    fake.refuse_agents(false);
+    send_on(&engine, thread, command(2), 1, "again").await;
+    wait_phase_on(&engine, thread, turn(1), TurnPhase::Completed).await;
+    wait_until_on(&engine, thread, "the memory item to leave", |s| {
+        s.thread()
+            .is_some_and(|t| t.open_decisions().next().is_none())
+    })
+    .await;
     engine.shutdown().await;
 }

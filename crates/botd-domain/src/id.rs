@@ -93,6 +93,12 @@ uuid_id!(
     TaskId
 );
 uuid_id!(
+    /// One decision an agent raised, or one attention item botd raised: a
+    /// thing that waits on the person. It lives on the stream of the thread
+    /// that raised it.
+    DecisionId
+);
+uuid_id!(
     /// One item in a thread's inbox: something the thread is to read, held
     /// in order until the thread is free to.
     InboxId
@@ -189,7 +195,9 @@ impl StreamVersion {
 }
 
 /// Milliseconds since the Unix epoch, UTC. Always supplied by the caller.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
+)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct Timestamp(pub i64);

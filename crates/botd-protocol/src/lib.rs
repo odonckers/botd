@@ -48,8 +48,8 @@ pub use frames::{
     SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord, ThreadSnapshot,
 };
 pub use shell::{
-    BotSummary, Decision, JournalEntry, ProjectSummary, ShellChange, ShellEvent, ShellSnapshot,
-    TaskDetail, TaskResult, TaskSummary, ThreadStatus, ThreadSummary,
+    AgentDecision, BotSummary, Decision, JournalEntry, JournalKind, ProjectSummary, ShellChange,
+    ShellEvent, ShellSnapshot, TaskDetail, TaskResult, TaskSummary, ThreadStatus, ThreadSummary,
 };
 
 /// The protocol version this build speaks. A peer on another version is

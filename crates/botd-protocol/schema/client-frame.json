@@ -385,6 +385,50 @@
         "frames"
       ]
     },
+    "DecisionAnswer": {
+      "description": "How a person answers a decision.",
+      "oneOf": [
+        {
+          "description": "One of the decision's options.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "choose"
+            },
+            "option": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "option"
+          ]
+        },
+        {
+          "description": "Words of the person's own, which a decision with options takes too.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        }
+      ]
+    },
+    "DecisionId": {
+      "description": "One decision an agent raised, or one attention item botd raised: a\nthing that waits on the person. It lives on the stream of the thread\nthat raised it.",
+      "type": "string",
+      "format": "uuid"
+    },
     "ItemId": {
       "description": "One transcript item: a message, reasoning, a tool call, a file change or a plan.",
       "type": "string",
@@ -1098,6 +1142,50 @@
           ]
         },
         {
+          "description": "Hands a bot a loose thought, which the bot files as a note, a subtask\nor a task. The capture's id comes from `command_id`, so a retry under\nthe same id stores no second thought.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "description": "The bot's name. Absent means the server's default bot.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BotName"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "command_id": {
+              "$ref": "#/$defs/CommandId"
+            },
+            "method": {
+              "type": "string",
+              "const": "capture"
+            },
+            "project": {
+              "description": "Where a task made from the thought runs. Absent means the bot's\nhome.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProjectSelector"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "description": "The thought, in the person's words.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "command_id",
+            "text"
+          ]
+        },
+        {
           "description": "Fetches the output body of a command or tool item, which a thread\nsnapshot leaves out.",
           "type": "object",
           "properties": {
@@ -1443,6 +1531,27 @@
           "required": [
             "type",
             "request",
+            "answer"
+          ]
+        },
+        {
+          "description": "Answers a decision an agent raised. The answer is queued in the\nthread's inbox in the same batch, so it reaches the agent whether or\nnot the turn that asked is still running.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/DecisionAnswer"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "answer_decision"
+            }
+          },
+          "required": [
+            "type",
+            "decision",
             "answer"
           ]
         }

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::id::{InboxId, ItemId, RequestId, TaskId, ThreadId, TurnId};
+use crate::id::{DecisionId, InboxId, ItemId, RequestId, TaskId, ThreadId, TurnId};
 use crate::thread::TurnPhase;
 
 /// Why `apply` left an event out of the state.
@@ -46,6 +46,14 @@ pub enum Ignored {
     TaskNotOpen(TaskId),
     /// The thread already serves the task, or is not a thread of this bot.
     WorkerExists(ThreadId),
+    DecisionNotFound(DecisionId),
+    DecisionExists(DecisionId),
+    /// The decision was answered or withdrawn already.
+    DecisionNotOpen(DecisionId),
+    CaptureNotFound(InboxId),
+    CaptureExists(InboxId),
+    /// The capture was filed already.
+    CaptureFiled(InboxId),
 }
 
 impl fmt::Display for Ignored {
@@ -73,6 +81,12 @@ impl fmt::Display for Ignored {
             Self::TaskExists(id) => write!(f, "task {id} already exists"),
             Self::TaskNotOpen(id) => write!(f, "task {id} is not open"),
             Self::WorkerExists(id) => write!(f, "worker thread {id} already exists"),
+            Self::DecisionNotFound(id) => write!(f, "decision {id} not found"),
+            Self::DecisionExists(id) => write!(f, "decision {id} already exists"),
+            Self::DecisionNotOpen(id) => write!(f, "decision {id} is not open"),
+            Self::CaptureNotFound(id) => write!(f, "capture {id} not found"),
+            Self::CaptureExists(id) => write!(f, "capture {id} already exists"),
+            Self::CaptureFiled(id) => write!(f, "capture {id} was filed already"),
         }
     }
 }

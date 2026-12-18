@@ -10,7 +10,7 @@ use botd_domain::{CommandId, ProjectCommand, ProjectId, ProjectSelector, Project
 use botd_store::{MAX_PAGE, Outcome, ProjectView};
 use uuid::Uuid;
 
-use crate::tasks::SubmitError;
+use crate::tasks::{Handed, SubmitError};
 use crate::{Engine, EngineError, stream};
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d70_726a_0000_0000_0000_0001);
@@ -113,7 +113,10 @@ impl Engine {
             .await?
         {
             Outcome::Accepted { .. } => Ok(id),
-            Outcome::Rejected(rejection) => Err(SubmitError::Rejected(rejection)),
+            Outcome::Rejected(rejection) => Err(SubmitError::Rejected {
+                what: Handed::Project,
+                rejection,
+            }),
         }
     }
 }
