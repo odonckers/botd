@@ -99,7 +99,8 @@ pub enum BotEngineCommand {
     /// the other bot minted.
     ReceiveTask {
         task: TaskId,
-        origin: HandedFrom,
+        #[serde(rename = "origin")]
+        handed_from: HandedFrom,
         title: String,
         brief: String,
         #[serde(default, skip_serializing_if = "Hops::is_zero")]
@@ -197,7 +198,8 @@ pub enum BotEvent {
     /// thread to read it.
     TaskReceived {
         task: TaskId,
-        origin: HandedFrom,
+        #[serde(rename = "origin")]
+        handed_from: HandedFrom,
         title: String,
         brief: String,
         #[serde(default, skip_serializing_if = "Hops::is_zero")]
@@ -471,13 +473,13 @@ impl BotStream {
             (
                 BotEngineCommand::ReceiveTask {
                     task,
-                    origin,
+                    handed_from,
                     title,
                     brief,
                     hops,
                 },
                 Some(bot),
-            ) => bot.receive(*task, origin, title, brief, *hops),
+            ) => bot.receive(*task, handed_from, title, brief, *hops),
             (BotEngineCommand::EndHandedOff { handed, outcome }, Some(bot)) => {
                 bot.end_handed(*handed, outcome)
             }

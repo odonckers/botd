@@ -1379,7 +1379,7 @@ fn samples() -> Vec<Event> {
         }),
         bot(BotEvent::TaskReceived {
             task: TaskId::from_u128(0x7e),
-            origin: HandedFrom {
+            handed_from: HandedFrom {
                 bot: BotId::from_u128(0xb1),
                 chain: vec![BotId::from_u128(0xb1)],
             },

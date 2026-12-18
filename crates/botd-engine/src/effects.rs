@@ -451,7 +451,7 @@ pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
                 let handed_over = before
                     .bot()
                     .and_then(|b| b.task(*task))
-                    .is_some_and(|t| t.origin().is_some() && t.phase().is_open());
+                    .is_some_and(|t| t.handed_from().is_some() && t.phase().is_open());
                 if let (Some(thread), true) = (standing, handed_over) {
                     owed.push(Effect::new(thread, Kind::HandBack, Subject::Task(*task)));
                 }

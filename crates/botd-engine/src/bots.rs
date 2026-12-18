@@ -467,10 +467,10 @@ pub(crate) fn creation(
 /// steps between bots it came.
 pub(crate) fn task_item(thread: ThreadId, task: &Task, directory: &Directory) -> EngineCommand {
     let mut text = task_text(task);
-    if let Some(origin) = task.origin() {
+    if let Some(from) = task.handed_from() {
         text = format!(
             "Handed to you by {} (step {} of {}). It reads how this ends.\n\n{text}",
-            named_bot(directory, origin.bot),
+            named_bot(directory, from.bot),
             task.hops(),
             directory.max_hops()
         );

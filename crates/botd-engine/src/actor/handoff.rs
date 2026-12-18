@@ -65,7 +65,7 @@ impl Actor {
         }
         let command = BotEngineCommand::ReceiveTask {
             task: handed,
-            origin: HandedFrom {
+            handed_from: HandedFrom {
                 bot,
                 chain: spec.chain.clone(),
             },
@@ -106,7 +106,7 @@ impl Actor {
                     (TaskPhase::Cancelled, _) => "cancelled".to_owned(),
                     _ => "ended".to_owned(),
                 };
-                Some((t.origin()?.bot, outcome))
+                Some((t.handed_from()?.bot, outcome))
             })
         else {
             return Ok(None);

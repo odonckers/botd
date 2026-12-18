@@ -14,17 +14,15 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// The longest a daemon's name, a device's name, or the name part of an
-/// address may be.
-const NAME_MAX: usize = 64;
+use crate::name::{self, tidy};
 
 /// The most addresses an origin names as the author's chain. A longer chain
 /// keeps its first address, the person or routine it starts with, and the
 /// latest ones.
 pub const MAX_CHAIN: usize = 16;
 
-/// The name part of the address that stands for the daemon itself. A bot
-/// cannot have it.
+/// The name part of the address that stands for the daemon itself. No bot
+/// and no person has it ([`crate::Identity::bot`]).
 pub const DAEMON_ACCOUNT: &str = "botd";
 
 /// The account name used when the account that runs botd has none that can be
@@ -33,41 +31,6 @@ const OWNER_FALLBACK: &str = "owner";
 
 /// The device name of a front end on the server's own socket.
 const LOCAL_DEVICE: &str = "local";
-
-/// A name of 1 to 64 lowercase letters, digits and `-`.
-fn check_name(what: &str, name: &str) -> Result<(), String> {
-    let shaped = (1..=NAME_MAX).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if shaped {
-        Ok(())
-    } else {
-        Err(format!(
-            "`{name}` is not {what}: 1 to {NAME_MAX} lowercase letters, digits and `-`"
-        ))
-    }
-}
-
-/// Lowercases `text`, makes every character that cannot be in a name `-`,
-/// and trims `-` from both ends, at most 64 characters. `None` when nothing
-/// is left.
-fn tidy(text: &str) -> Option<String> {
-    let mut name: String = text
-        .chars()
-        .map(|c| {
-            let c = c.to_ascii_lowercase();
-            if c.is_ascii_lowercase() || c.is_ascii_digit() {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    name.truncate(NAME_MAX);
-    let name = name.trim_matches('-');
-    (!name.is_empty()).then(|| name.to_owned())
-}
 
 macro_rules! name_type {
     ($(#[$meta:meta])* $name:ident, $what:literal) => {
@@ -80,7 +43,7 @@ macro_rules! name_type {
 
         impl $name {
             pub fn new(name: &str) -> Result<Self, String> {
-                check_name($what, name)?;
+                name::check($what, name)?;
                 Ok(Self(name.to_owned()))
             }
 
@@ -99,7 +62,7 @@ macro_rules! name_type {
         impl TryFrom<String> for $name {
             type Error = String;
             fn try_from(name: String) -> Result<Self, String> {
-                check_name($what, &name)?;
+                name::check($what, &name)?;
                 Ok(Self(name))
             }
         }
@@ -124,12 +87,18 @@ name_type! {
 }
 
 impl DaemonName {
-    /// The name a machine's host name gives: lowercased, cut at its first `.`,
-    /// and with every character that cannot be in a name made `-`.
-    /// `localhost` when nothing is left.
+    /// The name a text gives: lowercased, every character that cannot be in
+    /// a name made `-`, and `-` trimmed from both ends. `localhost` when
+    /// nothing is left. What `[server] name` and the host name both go
+    /// through.
+    pub fn tidied(text: &str) -> Self {
+        Self(tidy(text).unwrap_or_else(|| "localhost".to_owned()))
+    }
+
+    /// The name a machine's host name gives: cut at its first `.`, then
+    /// tidied.
     pub fn from_host(host: &str) -> Self {
-        let first = host.split('.').next().unwrap_or_default();
-        Self(tidy(first).unwrap_or_else(|| "localhost".to_owned()))
+        Self::tidied(host.split('.').next().unwrap_or_default())
     }
 }
 
@@ -160,50 +129,11 @@ pub struct Address {
 
 impl Address {
     pub fn new(name: &str, daemon: &DaemonName) -> Result<Self, String> {
-        check_name("an address name", name)?;
+        name::check("an address name", name)?;
         Ok(Self {
             name: name.to_owned(),
             daemon: daemon.clone(),
         })
-    }
-
-    /// The address of a bot, from its name. `botd` is the daemon's own and
-    /// is never a bot's.
-    pub fn bot(name: &str, daemon: &DaemonName) -> Result<Self, String> {
-        Self::check_bot_name(name)?;
-        Self::new(name, daemon)
-    }
-
-    /// Whether `name` may be a bot's: it may not be the daemon's own, so a
-    /// bot can never write as the daemon.
-    pub fn check_bot_name(name: &str) -> Result<(), String> {
-        if name == DAEMON_ACCOUNT {
-            return Err(format!(
-                "`{DAEMON_ACCOUNT}` is the daemon's own address, not a name a bot may have"
-            ));
-        }
-        Ok(())
-    }
-
-    /// The daemon itself, `botd@<daemon>`.
-    pub fn daemon(daemon: &DaemonName) -> Self {
-        Self {
-            name: DAEMON_ACCOUNT.to_owned(),
-            daemon: daemon.clone(),
-        }
-    }
-
-    /// The person who runs a daemon, from the name of the account that runs
-    /// it, tidied to a name. `owner` when nothing of the account name is left,
-    /// and when it is `botd`.
-    pub fn person(account: &str, daemon: &DaemonName) -> Self {
-        let name = tidy(account)
-            .filter(|name| name != DAEMON_ACCOUNT)
-            .unwrap_or_else(|| OWNER_FALLBACK.to_owned());
-        Self {
-            name,
-            daemon: daemon.clone(),
-        }
     }
 
     /// The part before the `@`.
@@ -214,6 +144,33 @@ impl Address {
     /// The part after the `@`.
     pub const fn daemon_name(&self) -> &DaemonName {
         &self.daemon
+    }
+
+    /// Whether this is the daemon's own address, which only carries work for
+    /// others and is never someone work is done for.
+    pub fn is_daemon(&self) -> bool {
+        self.name == DAEMON_ACCOUNT
+    }
+
+    /// The daemon itself, `botd@<daemon>`.
+    pub(crate) fn daemon(daemon: &DaemonName) -> Self {
+        Self {
+            name: DAEMON_ACCOUNT.to_owned(),
+            daemon: daemon.clone(),
+        }
+    }
+
+    /// The person who runs a daemon, from the name of the account that runs
+    /// it, tidied to a name. `owner` when nothing of the account name is left,
+    /// and when it is `botd`.
+    pub(crate) fn person(account: &str, daemon: &DaemonName) -> Self {
+        let name = tidy(account)
+            .filter(|name| name != DAEMON_ACCOUNT)
+            .unwrap_or_else(|| OWNER_FALLBACK.to_owned());
+        Self {
+            name,
+            daemon: daemon.clone(),
+        }
     }
 }
 
@@ -264,83 +221,94 @@ pub enum Via {
     Unknown,
 }
 
-/// Where a fact came from. See the [module](self) for who fills it in.
+/// Where a fact came from: who wrote it, how it came in, and whom the
+/// author acts for.
+///
+/// Only the daemon makes one, from what it authenticated, through
+/// [`crate::Identity`]. The fields are private and the constructors keep them
+/// consistent: the author is never in its own `on_behalf_of`, the daemon is
+/// never in it, an address is in it once, and it is never longer than
+/// [`MAX_CHAIN`].
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Origin {
-    pub author: Address,
-    pub via: Via,
+    author: Address,
+    via: Via,
     /// The people and bots the author acts for, a person first, in the
     /// order the work passed through them. Empty for a person typing and for
     /// the daemon's own housekeeping.
     #[serde(default)]
-    pub on_behalf_of: Vec<Address>,
+    on_behalf_of: Vec<Address>,
 }
 
 impl Origin {
-    /// A person typing in a front end on `device`.
-    pub fn on_device(person: Address, device: DeviceName) -> Self {
-        Self {
-            author: person,
-            via: Via::Device { device },
-            on_behalf_of: Vec::new(),
+    fn new(author: Address, via: Via, acting_for: &[Address]) -> Self {
+        let mut chain: Vec<Address> = Vec::new();
+        for address in acting_for {
+            if address == &author {
+                // The author closes a loop: what it acts for is what came
+                // before it.
+                break;
+            }
+            if !address.is_daemon() && !chain.contains(address) {
+                chain.push(address.clone());
+            }
         }
+        // Room for the author, so what follows from this origin fits.
+        let room = MAX_CHAIN - 1;
+        if chain.len() > room {
+            let keep_from = chain.len() - (room - 1);
+            chain.drain(1..keep_from);
+        }
+        Self {
+            author,
+            via,
+            on_behalf_of: chain,
+        }
+    }
+
+    /// A person typing in a front end on `device`.
+    pub(crate) fn on_device(person: Address, device: DeviceName) -> Self {
+        Self::new(person, Via::Device { device }, &[])
     }
 
     /// A bot's call to the agent tool endpoint, for `acting_for`.
-    pub fn tool(bot: Address, acting_for: Vec<Address>) -> Self {
-        Self {
-            author: bot,
-            via: Via::Tool,
-            on_behalf_of: acting_for,
-        }
+    pub(crate) fn tool(bot: Address, acting_for: &[Address]) -> Self {
+        Self::new(bot, Via::Tool, acting_for)
     }
 
     /// What a thread's agent wrote or did, for `acting_for`.
-    pub fn provider(author: Address, acting_for: Vec<Address>) -> Self {
-        Self {
-            author,
-            via: Via::Provider,
-            on_behalf_of: acting_for,
-        }
+    pub(crate) fn provider(author: Address, acting_for: &[Address]) -> Self {
+        Self::new(author, Via::Provider, acting_for)
     }
 
     /// The daemon acting, for `acting_for`, which is empty for its own
     /// housekeeping.
-    pub fn daemon(daemon: &DaemonName, acting_for: Vec<Address>) -> Self {
-        Self {
-            author: Address::daemon(daemon),
-            via: Via::Daemon,
-            on_behalf_of: acting_for,
-        }
+    pub(crate) fn daemon(daemon: &DaemonName, acting_for: &[Address]) -> Self {
+        Self::new(Address::daemon(daemon), Via::Daemon, acting_for)
     }
 
-    /// Everyone work that starts here acts for: whom this origin acts for,
-    /// then its author, unless the author is the daemon (whatever way it writes,
-    /// as the agent of a session with no bot does), which only carries work
-    /// for others and is never one it is done for. An address is in a chain
-    /// once: an author already in it closes a loop, and the chain goes back
-    /// to where that address stood. What a bot that answers this origin acts
-    /// for.
+    pub const fn author(&self) -> &Address {
+        &self.author
+    }
+
+    pub const fn via(&self) -> &Via {
+        &self.via
+    }
+
+    /// The people and bots the author acts for.
+    pub fn on_behalf_of(&self) -> &[Address] {
+        &self.on_behalf_of
+    }
+
+    /// Everyone work that follows from this origin acts for: whom this origin
+    /// acts for, then its author, unless the author is the daemon, which only
+    /// carries work for others. What a bot that answers this origin acts for.
     pub fn chain(&self) -> Vec<Address> {
         let mut chain = self.on_behalf_of.clone();
-        if self.author.name() != DAEMON_ACCOUNT {
-            match chain.iter().position(|a| a == &self.author) {
-                Some(seen) => chain.truncate(seen + 1),
-                None => chain.push(self.author.clone()),
-            }
-        }
-        if chain.len() > MAX_CHAIN {
-            let keep_from = chain.len() - (MAX_CHAIN - 1);
-            chain.drain(1..keep_from);
+        if !self.author.is_daemon() {
+            chain.push(self.author.clone());
         }
         chain
-    }
-
-    /// Whether the author may be taken to have asked for what followed, as a
-    /// person typing or a bot's call does, and the daemon's own work and a
-    /// provider's output do not.
-    pub const fn is_request(&self) -> bool {
-        matches!(self.via, Via::Device { .. } | Via::Tool)
     }
 }

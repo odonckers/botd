@@ -16,8 +16,10 @@ mod capability;
 mod event;
 mod hops;
 mod id;
+mod identity;
 mod ignored;
 mod memory;
+mod name;
 mod origin;
 mod project;
 mod read_model;
@@ -52,6 +54,7 @@ pub use memory::{
     MemoryImport, MemoryPage, MemoryQuery, MemoryRefusal, MemoryServerInfo, MemoryServerName, Mind,
     RefusedFile,
 };
+pub use identity::Identity;
 pub use origin::{Address, DAEMON_ACCOUNT, DaemonName, DeviceName, MAX_CHAIN, Origin, Via};
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};

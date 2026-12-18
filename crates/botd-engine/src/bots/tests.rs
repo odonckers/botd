@@ -77,7 +77,7 @@ fn received(n: u128, hops: u32, taken: bool) -> Vec<BotEngineCommand> {
     let task = botd_domain::TaskId::from_u128(0x2000 + n);
     let mut facts = vec![BotEngineCommand::ReceiveTask {
         task,
-        origin: botd_domain::HandedFrom {
+        handed_from: botd_domain::HandedFrom {
             bot: BotId::from_u128(0xa1),
             chain: vec![BotId::from_u128(0xa1)],
         },

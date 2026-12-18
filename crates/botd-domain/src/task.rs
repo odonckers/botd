@@ -188,7 +188,7 @@ pub struct Task {
     pub(crate) outcome: Option<TaskOutcome>,
     pub(crate) workers: Vec<Worker>,
     /// Where a task another bot handed over came from.
-    pub(crate) origin: Option<HandedFrom>,
+    pub(crate) handed_from: Option<HandedFrom>,
     /// How many bot-to-bot steps led to the task, for one handed over.
     pub(crate) hops: Hops,
     pub(crate) created_at: Timestamp,
@@ -215,7 +215,7 @@ impl Task {
             journal: Vec::new(),
             outcome: None,
             workers: Vec::new(),
-            origin: None,
+            handed_from: None,
             hops: Hops::ZERO,
             created_at: at,
             updated_at: at,
@@ -236,8 +236,8 @@ impl Task {
     }
 
     /// Where the task came from, when another bot handed it over.
-    pub const fn origin(&self) -> Option<&HandedFrom> {
-        self.origin.as_ref()
+    pub const fn handed_from(&self) -> Option<&HandedFrom> {
+        self.handed_from.as_ref()
     }
 
     /// How many bot-to-bot steps led to the task.
