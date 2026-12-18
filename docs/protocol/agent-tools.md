@@ -35,9 +35,13 @@ The endpoint speaks the MCP streamable HTTP transport in its plainest form: each
 | `tools/list` | Lists the tools the thread's token may call, each with its `name`, `description` and `inputSchema`. |
 | `tools/call` | Calls a tool by `name` with its `arguments`. |
 
-A method the endpoint does not know fails with the JSON-RPC error `-32601`. A body that is not JSON-RPC fails with `-32700` or `-32600`.
+The endpoint checks a request in this order: the token (401), the path, which must be `/mcp` (404), the method (405), the size of the body (413), and then the message. The message is one JSON-RPC 2.0 object, never a batch. A body that is not JSON fails with the JSON-RPC error `-32700`, and one that is JSON but not a request, notification or response with `-32600`, both with HTTP status 400. A method the endpoint does not know fails with `-32601`, and a `tools/call` that names a tool the endpoint does not have with `-32602`, both with HTTP status 200. A message with no `id`, and any response, is a notification: it answers 202 with no body, and nothing runs.
 
-A tool call answers with a `result` of the MCP tool-result form: `content` holds one `text` item, and `isError` is true when the tool refused. A tool that succeeds puts a JSON object in the text. A tool that refuses puts a sentence for the agent in it, which says what is wrong and what the agent can do. A refusal is never a JSON-RPC error, so it never ends the agent's turn.
+If the server cannot bind the loopback address when it starts, it starts without the endpoint and says so in its log. Threads then run without the tools.
+
+A tool call answers with a `result` of the MCP tool-result form: `content` holds one `text` item, and `isError` is true when the tool refused. A tool that succeeds puts a JSON object in the text. A tool that refuses puts a sentence for the agent in it, which says what is wrong and what the agent can do. Arguments that are missing, of the wrong type or not an id are refused the same way, with a sentence that names the argument. A refusal is never a JSON-RPC error, so it never ends the agent's turn.
+
+`tools/list` leaves out the tools the thread may not call: a worker's list has `start_worker` and `message_thread` only. A call to one it left out is refused all the same.
 
 ## The tools
 
