@@ -6,6 +6,25 @@
 //! some thousands of lines, so the table stays small; a pair too large for it
 //! is shown as the old text removed and the new text added.
 
+use crate::key::ResolvedKey;
+use crate::secrets::hide;
+
+/// What the diff of a change to a secret key says in place of the change.
+pub const SECRET_NOTE: &str = "(the value is a secret and is not shown)\n";
+
+/// The diff of a change to `key` from `before` to `after`, safe to show to
+/// anyone: the key's own value is not in it when it is a secret, and no
+/// other secret of the file is, even in the lines around the change.
+pub fn change(key: &ResolvedKey, before: &str, after: &str) -> String {
+    if before == after {
+        String::new()
+    } else if key.secret() {
+        SECRET_NOTE.to_owned()
+    } else {
+        unified(&hide(key.kind(), before), &hide(key.kind(), after))
+    }
+}
+
 /// Lines of context kept around a change.
 const CONTEXT: usize = 2;
 

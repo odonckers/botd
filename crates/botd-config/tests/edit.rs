@@ -1,4 +1,4 @@
-//! `set` and `unset` edit `config.toml` in place.
+//! `apply` edits a config file in place.
 
 mod common;
 
@@ -22,7 +22,7 @@ fn set_then_get_round_trips_every_key() {
     for (path, def) in &keys {
         let key = concrete(path);
         let value = sample(def);
-        botd_config::set(&file, &key, &value, || {})
+        common::set(&file, &key, &value, || {})
             .unwrap_or_else(|e| panic!("set {key} = {value}: {e}"));
         let setting = load(&paths).unwrap().get(&key).unwrap();
         let shown = if def.kind.holds_secrets() {
@@ -36,7 +36,7 @@ fn set_then_get_round_trips_every_key() {
     for (path, _) in &keys {
         let key = concrete(path);
         assert!(
-            botd_config::unset(&file, &key, || {}).unwrap(),
+            common::unset(&file, &key, || {}).unwrap(),
             "{key} was not in the file"
         );
         assert_eq!(
@@ -75,7 +75,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
 #[test]
 fn set_on_an_existing_key_changes_only_its_value() {
     let (_home, file) = fixture();
-    botd_config::set(&file, "server.name", "box", || {}).unwrap();
+    common::set(&file, "server.name", "box", || {}).unwrap();
     let expected = FIXTURE.replace(r#""home""#, r#""box""#);
     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
 }
@@ -83,7 +83,7 @@ fn set_on_an_existing_key_changes_only_its_value() {
 #[test]
 fn set_on_a_new_key_adds_one_line_and_keeps_every_other_byte() {
     let (_home, file) = fixture();
-    botd_config::set(&file, "threads.permission_mode", "full_access", || {}).unwrap();
+    common::set(&file, "threads.permission_mode", "full_access", || {}).unwrap();
     let text = fs::read_to_string(&file).unwrap();
     let added = "permission_mode = \"full_access\"\n";
     assert_eq!(text.matches(added).count(), 1, "{text}");
@@ -93,7 +93,7 @@ fn set_on_a_new_key_adds_one_line_and_keeps_every_other_byte() {
 #[test]
 fn set_in_a_new_table_appends_it() {
     let (_home, file) = fixture();
-    botd_config::set(&file, "tui.mouse", "false", || {}).unwrap();
+    common::set(&file, "tui.mouse", "false", || {}).unwrap();
     let text = fs::read_to_string(&file).unwrap();
     let appended = text
         .strip_prefix(FIXTURE)
@@ -104,15 +104,15 @@ fn set_in_a_new_table_appends_it() {
 #[test]
 fn unset_removes_only_the_key_line() {
     let (_home, file) = fixture();
-    assert!(botd_config::unset(&file, "threads.follow_up", || {}).unwrap());
+    assert!(common::unset(&file, "threads.follow_up", || {}).unwrap());
     let expected = FIXTURE.replace("follow_up = \"queue\"\n", "");
     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
 
-    assert!(botd_config::unset(&file, "server.listen", || {}).unwrap());
+    assert!(common::unset(&file, "server.listen", || {}).unwrap());
     let expected = expected.replace("listen = [\"100.64.0.12:7443\"]   # tailnet\n", "");
     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
 
-    assert!(!botd_config::unset(&file, "tui.mouse", || {}).unwrap());
+    assert!(!common::unset(&file, "tui.mouse", || {}).unwrap());
     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
 }
 
@@ -125,7 +125,7 @@ fn an_invalid_value_changes_nothing() {
         ("threads.no_such_key", "1"),
         ("providers.claude.env_files", "{ KEY = \"sk-secret\" }"),
     ] {
-        let error = botd_config::set(&file, key, value, || {}).unwrap_err();
+        let error = common::set(&file, key, value, || {}).unwrap_err();
         assert!(error.is_argument_error(), "{key}: {error}");
         assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE, "{key}");
     }
@@ -134,7 +134,7 @@ fn an_invalid_value_changes_nothing() {
 #[test]
 fn an_edit_that_breaks_another_key_changes_nothing() {
     let (_home, file) = fixture();
-    let error = botd_config::set(&file, "git.commit_style", "custom", || {}).unwrap_err();
+    let error = common::set(&file, "git.commit_style", "custom", || {}).unwrap_err();
     let Error::Invalid(diagnostics) = error else {
         panic!("expected invalid")
     };
@@ -150,7 +150,7 @@ fn an_edit_that_breaks_another_key_changes_nothing() {
 fn set_on_a_missing_file_creates_it() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
-    botd_config::set(&config_path(&paths), "store.durability", "normal", || {}).unwrap();
+    common::set(&config_path(&paths), "store.durability", "normal", || {}).unwrap();
     assert_eq!(
         fs::read_to_string(config_path(&paths)).unwrap(),
         "[store]\ndurability = \"normal\"\n"
@@ -167,7 +167,7 @@ fn a_symlinked_file_stays_a_symlink_and_keeps_its_mode() {
     fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
     std::os::unix::fs::symlink(&real, &file).unwrap();
 
-    botd_config::set(&file, "server.name", "box", || {}).unwrap();
+    common::set(&file, "server.name", "box", || {}).unwrap();
     assert!(
         fs::symlink_metadata(&file)
             .unwrap()
@@ -187,12 +187,12 @@ fn a_symlinked_file_stays_a_symlink_and_keeps_its_mode() {
 #[test]
 fn list_text_that_starts_with_a_bracket_must_be_a_toml_array() {
     let (_home, file) = fixture();
-    let error = botd_config::set(&file, "providers.claude.args", "[--x, --y]", || {}).unwrap_err();
+    let error = common::set(&file, "providers.claude.args", "[--x, --y]", || {}).unwrap_err();
     assert!(error.is_argument_error(), "{error}");
     assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE);
 
-    botd_config::set(&file, "providers.claude.args", "--x, --y", || {}).unwrap();
-    botd_config::set(&file, "providers.codex.args", r#"["--a", "--b"]"#, || {}).unwrap();
+    common::set(&file, "providers.claude.args", "--x, --y", || {}).unwrap();
+    common::set(&file, "providers.codex.args", r#"["--a", "--b"]"#, || {}).unwrap();
     let text = fs::read_to_string(&file).unwrap();
     assert!(text.contains(r#"args = ["--x", "--y"]"#), "{text}");
     assert!(text.contains(r#"args = ["--a", "--b"]"#), "{text}");
@@ -210,7 +210,7 @@ fn concurrent_edits_keep_every_key() {
     std::thread::scope(|scope| {
         for (key, value) in &keys {
             let file = &file;
-            scope.spawn(move || botd_config::set(file, key, value, || {}).unwrap());
+            scope.spawn(move || common::set(file, key, value, || {}).unwrap());
         }
     });
     let paths = paths_in(home.path());
@@ -247,7 +247,7 @@ fn a_dangling_symlink_is_written_through() {
     fs::create_dir_all(real.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&real, &file).unwrap();
 
-    botd_config::set(&file, "tui.mouse", "false", || {}).unwrap();
+    common::set(&file, "tui.mouse", "false", || {}).unwrap();
     assert!(
         fs::symlink_metadata(&file)
             .unwrap()
@@ -273,14 +273,14 @@ fn a_read_only_file_is_not_replaced() {
     use std::os::unix::fs::PermissionsExt;
     let (_home, file) = fixture();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
-    let error = botd_config::set(&file, "server.name", "box", || {}).unwrap_err();
+    let error = common::set(&file, "server.name", "box", || {}).unwrap_err();
     assert!(
         matches!(&error, Error::Io { source, .. } if source.kind() == std::io::ErrorKind::PermissionDenied),
         "{error:?}"
     );
     assert!(error.to_string().contains("read-only"), "{error}");
     assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE);
-    assert!(botd_config::unset(&file, "server.name", || {}).is_err());
+    assert!(common::unset(&file, "server.name", || {}).is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE);
 }
 
@@ -296,7 +296,7 @@ fn a_dangling_symlink_into_a_missing_directory_creates_nothing() {
     let target = outside.path().join("a/b/c/config.toml");
     std::os::unix::fs::symlink(&target, &file).unwrap();
 
-    let error = botd_config::set(&file, "tui.mouse", "false", || {}).unwrap_err();
+    let error = common::set(&file, "tui.mouse", "false", || {}).unwrap_err();
     assert!(
         error.to_string().contains("directory does not exist"),
         "{error}"
@@ -316,7 +316,7 @@ fn a_file_its_owner_cannot_write_is_not_replaced() {
     if fs::OpenOptions::new().write(true).open(&file).is_ok() {
         return; // running as root, which may write any file
     }
-    let error = botd_config::set(&file, "server.name", "box", || {}).unwrap_err();
+    let error = common::set(&file, "server.name", "box", || {}).unwrap_err();
     assert!(error.to_string().contains("read-only"), "{error}");
     assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE);
 }
@@ -328,8 +328,8 @@ fn a_set_that_changes_nothing_succeeds_on_a_read_only_file() {
     use std::os::unix::fs::PermissionsExt;
     let (_home, file) = fixture();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
-    botd_config::set(&file, "server.name", "home", || {}).unwrap();
-    assert!(!botd_config::unset(&file, "tui.mouse", || {}).unwrap());
+    common::set(&file, "server.name", "home", || {}).unwrap();
+    assert!(!common::unset(&file, "tui.mouse", || {}).unwrap());
     assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE);
 }
 
@@ -340,7 +340,7 @@ fn a_new_file_is_readable_only_by_its_owner() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let file = config_path(&paths_in(home.path()));
-    botd_config::set(&file, "tui.mouse", "false", || {}).unwrap();
+    common::set(&file, "tui.mouse", "false", || {}).unwrap();
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,
         0o600
@@ -356,7 +356,7 @@ fn a_read_only_lock_file_still_locks() {
     let lock = file.with_file_name(".config.toml.lock");
     fs::write(&lock, "").unwrap();
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o444)).unwrap();
-    botd_config::set(&file, "server.name", "box", || {}).unwrap();
+    common::set(&file, "server.name", "box", || {}).unwrap();
     assert!(fs::read_to_string(&file).unwrap().contains("\"box\""));
 }
 
@@ -373,7 +373,7 @@ fn an_edit_that_must_wait_for_the_lock_says_so() {
     let edit = {
         let file = file.clone();
         std::thread::spawn(move || {
-            botd_config::set(&file, "server.name", "box", move || tx.send(()).unwrap())
+            common::set(&file, "server.name", "box", move || tx.send(()).unwrap())
         })
     };
     rx.recv_timeout(std::time::Duration::from_secs(5))
@@ -388,13 +388,13 @@ fn an_edit_that_must_wait_for_the_lock_says_so() {
 #[test]
 fn a_binding_that_starts_with_a_bracket_hints_at_quoting() {
     let (_home, file) = fixture();
-    let error = botd_config::set(&file, "keys.global.help", "[", || {}).unwrap_err();
+    let error = common::set(&file, "keys.global.help", "[", || {}).unwrap_err();
     assert!(error.is_argument_error(), "{error}");
     assert!(error.to_string().contains("quote it"), "{error}");
-    let error = botd_config::set(&file, "providers.claude.args", "[x] y", || {}).unwrap_err();
+    let error = common::set(&file, "providers.claude.args", "[x] y", || {}).unwrap_err();
     assert!(error.to_string().contains("quote an item"), "{error}");
 
-    botd_config::set(&file, "keys.global.help", "\"[\"", || {}).unwrap();
+    common::set(&file, "keys.global.help", "\"[\"", || {}).unwrap();
     assert!(fs::read_to_string(&file).unwrap().contains("help = \"[\""));
 }
 
@@ -428,7 +428,7 @@ fn an_edit_of_a_fifo_fails_promptly() {
     assert!(status.success());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let result = botd_config::set(&file, "tui.mouse", "false", || {});
+        let result = common::set(&file, "tui.mouse", "false", || {});
         tx.send(result.map_err(|e| e.to_string())).unwrap();
     });
     let error = rx
@@ -458,11 +458,11 @@ mod modes {
     fn setting_a_secret_makes_a_world_readable_file_owner_only() {
         let (_home, file) = world_readable();
         let tightened =
-            botd_config::set(&file, "providers.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
+            common::set(&file, "providers.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
         assert!(tightened);
         assert_eq!(mode(&file), 0o600);
         let again =
-            botd_config::set(&file, "providers.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
+            common::set(&file, "providers.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
         assert!(!again, "nothing left to tighten");
     }
 
@@ -470,16 +470,16 @@ mod modes {
     fn setting_the_same_secret_again_still_tightens_the_file() {
         let (_home, file) = world_readable();
         let value = "{ KEY = \"sk-1\" }";
-        botd_config::set(&file, "providers.claude.env", value, || {}).unwrap();
+        common::set(&file, "providers.claude.env", value, || {}).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(botd_config::set(&file, "providers.claude.env", value, || {}).unwrap());
+        assert!(common::set(&file, "providers.claude.env", value, || {}).unwrap());
         assert_eq!(mode(&file), 0o600);
     }
 
     #[test]
     fn setting_an_ordinary_key_leaves_the_mode_alone() {
         let (_home, file) = world_readable();
-        let tightened = botd_config::set(&file, "server.name", "box", || {}).unwrap();
+        let tightened = common::set(&file, "server.name", "box", || {}).unwrap();
         assert!(!tightened);
         assert_eq!(mode(&file), 0o644);
     }

@@ -139,6 +139,9 @@ pub enum Error {
     },
     /// The configuration, or the value being written, does not match the schema.
     Invalid(Vec<Diagnostic>),
+    /// A file was not the text an edit was worked out against, so nothing was
+    /// written.
+    Changed(PathBuf),
 }
 
 impl Error {
@@ -160,6 +163,11 @@ impl fmt::Display for Error {
         match self {
             Self::NoHome => f.write_str("HOME is unset or not an absolute path"),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Changed(path) => write!(
+                f,
+                "{} changed while the edit was made, so nothing was written",
+                path.display()
+            ),
             Self::Invalid(diagnostics) => {
                 for (i, d) in diagnostics.iter().enumerate() {
                     if i > 0 {

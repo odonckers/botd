@@ -374,6 +374,10 @@ fn meaning(def: &KeyDef) -> String {
             " Its values are secret: botd shows the names and redacts every value, in `bot config` output, in logs and on the wire.",
         );
     }
+    if let Some(note) = def.agent.note() {
+        text.push(' ');
+        text.push_str(&note);
+    }
     prose(&text)
 }
 

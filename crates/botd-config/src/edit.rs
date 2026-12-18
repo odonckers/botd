@@ -1,4 +1,4 @@
-//! `set` and `unset`: edit one key of `config.toml` in place.
+//! `apply`: edit one key of a config, bot or profile file in place.
 //!
 //! An existing value is replaced by splicing its bytes, and a removed key
 //! takes only its own lines, so every other byte of the file stays as it was.
@@ -13,9 +13,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use toml_edit::{Document, DocumentMut, Item, Table, TableLike, Value};
 
 use crate::build::check_text;
+use crate::diff;
 use crate::effective::canonical;
 use crate::error::{Diagnostic, Error, Origin, Problem};
-use crate::load::{FileKind, KeyPath, dotted, parse_key, resolve};
+use crate::key::ResolvedKey;
+use crate::load::{FileKind, KeyPath, dotted};
 use crate::read::{Links, read_text};
 
 fn argument_error(key: &str, problem: Problem) -> Error {
@@ -29,7 +31,9 @@ fn argument_error(key: &str, problem: Problem) -> Error {
 /// One edit of one key of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// Writes `value`, read as the key's type, as [`set`] says.
+    /// Writes `value`, read as the key's type: a string as typed (or a quoted
+    /// TOML string), an array as TOML or comma-separated items, anything
+    /// else as TOML.
     Set { key: String, value: String },
     /// Removes the key, so its default applies.
     Unset { key: String },
@@ -51,9 +55,11 @@ pub struct Applied {
     pub before: String,
     /// The text after it. Equal to `before` when the edit changed nothing.
     pub after: String,
-    /// Whether the key holds a secret, so its value is kept out of any diff
-    /// or log.
-    pub secret: bool,
+    /// What the edit did, as lines that start with a space, `-` or `+`, safe
+    /// to show or to log: no secret of the file is in it.
+    pub diff: String,
+    /// The key the edit is of, as the schema has it.
+    pub key: ResolvedKey,
     /// For [`Change::Unset`], whether the file held the key.
     pub removed: bool,
     /// Whether the file was restricted to its owner, because it holds a secret.
@@ -62,35 +68,30 @@ pub struct Applied {
 
 /// An edit, checked against the schema of the kind of file it is for.
 struct Checked {
-    segments: Vec<String>,
+    key: ResolvedKey,
     /// The value to write, `None` to remove the key.
     value: Option<Value>,
-    secret: bool,
 }
 
 impl Checked {
     fn new(kind: FileKind, change: &Change) -> Result<Self, Error> {
-        let key = change.key();
-        let segments = parse_key(key).map_err(|d| Error::Invalid(vec![d]))?;
-        let def = resolve(kind.schema(), &segments).map_err(|p| argument_error(key, p))?;
-        let (value, secret) = match change {
+        let text = change.key();
+        let key = ResolvedKey::new(kind, text)?;
+        let value = match change {
             Change::Set { value, .. } => {
-                let value = def
+                let value = key
+                    .def()
                     .kind
                     .parse_text(value)
-                    .map_err(|e| argument_error(key, Problem::Invalid(e)))?;
+                    .map_err(|e| argument_error(text, Problem::Invalid(e)))?;
                 let value: Value = canonical(&value).parse().map_err(|_| {
-                    argument_error(key, Problem::Invalid("cannot be written".into()))
+                    argument_error(text, Problem::Invalid("cannot be written".into()))
                 })?;
-                (Some(value), def.kind.holds_secrets())
+                Some(value)
             }
-            Change::Unset { .. } => (None, false),
+            Change::Unset { .. } => None,
         };
-        Ok(Self {
-            segments,
-            value,
-            secret,
-        })
+        Ok(Self { key, value })
     }
 
     /// The text after the edit, and whether an unset removed the key.
@@ -98,20 +99,21 @@ impl Checked {
         let Some(value) = &self.value else {
             return Ok(self.remove(text));
         };
-        let edited = match splice_set(text, &self.segments, value) {
+        let edited = match splice_set(text, self.key.segments(), value) {
             Some(edited) => edited,
-            None => with_document(text, |doc| insert(doc, &self.segments, value.clone()))?,
+            None => with_document(text, |doc| insert(doc, self.key.segments(), value.clone()))?,
         };
         Ok((edited, false))
     }
 
     fn remove(&self, text: &str) -> (String, bool) {
-        if let Some(edited) = splice_unset(text, &self.segments) {
+        if let Some(edited) = splice_unset(text, self.key.segments()) {
             return (edited, true);
         }
         let mut removed = false;
         let edited = with_document(text, |doc| {
-            let (parent, last) = self.segments.split_at(self.segments.len() - 1);
+            let segments = self.key.segments();
+            let (parent, last) = segments.split_at(segments.len() - 1);
             removed = navigate(doc.as_table_mut(), parent)
                 .and_then(|t| t.remove(&last[0]))
                 .is_some();
@@ -122,52 +124,38 @@ impl Checked {
     }
 }
 
-/// Validates `value` for `key`, then writes it to the `config.toml` at `path`.
+/// Makes `change` to the file of `kind` at `path`, and says what it did.
 ///
-/// `value` is parsed as the key's type: a string as typed (or a quoted TOML
-/// string), an array as TOML or comma-separated items, anything else as TOML.
-/// The file is rewritten only when the whole result is valid. `waiting` is
-/// called once if another edit holds the lock, before this one waits for it.
+/// The file is rewritten only when the whole result is valid. With
+/// `expected`, the file must read as that text when the lock is held, or
+/// nothing is written and the answer is [`Error::Changed`]: an edit that was
+/// worked out and shown against a text is made on that text or not at all.
+/// `waiting` is called once if another edit holds the lock, before this one
+/// waits for it.
 ///
-/// When the value is one the schema marks secret and the file is readable by
-/// anyone but its owner, the file is restricted to its owner and this returns
-/// `true`, so the caller can say so.
-pub fn set(path: &Path, key: &str, value: &str, waiting: impl FnOnce()) -> Result<bool, Error> {
-    let change = Change::Set {
-        key: key.to_owned(),
-        value: value.to_owned(),
-    };
-    apply(FileKind::Config, path, &change, waiting).map(|applied| applied.restricted)
-}
-
-/// Removes `key` from the `config.toml` at `path`, so its default applies.
-/// Returns whether the file held the key. `waiting` is as for [`set`].
-pub fn unset(path: &Path, key: &str, waiting: impl FnOnce()) -> Result<bool, Error> {
-    let change = Change::Unset {
-        key: key.to_owned(),
-    };
-    apply(FileKind::Config, path, &change, waiting).map(|applied| applied.removed)
-}
-
-/// Makes `change` to the file of `kind` at `path`, as [`set`] and [`unset`]
-/// do for `config.toml`, and says what it did.
+/// When the key holds a secret and the file is readable by anyone but its
+/// owner, the file is restricted to its owner and `restricted` says so, so
+/// the caller can tell the person.
 pub fn apply(
     kind: FileKind,
     path: &Path,
     change: &Change,
+    expected: Option<&str>,
     waiting: impl FnOnce(),
 ) -> Result<Applied, Error> {
     let checked = Checked::new(kind, change)?;
     let mut removed = false;
-    let (before, after, restricted) = edit(kind, path, waiting, checked.secret, |text| {
+    let owner_only = checked.key.secret() && checked.value.is_some();
+    let (before, after, restricted) = edit(kind, path, expected, waiting, owner_only, |text| {
         let (edited, was_removed) = checked.run(text)?;
         removed = was_removed;
         Ok(edited)
     })?;
     Ok(Applied {
+        diff: diff::change(&checked.key, &before, &after),
         before,
         after,
-        secret: checked.secret,
+        key: checked.key,
         removed,
         restricted,
     })
@@ -188,9 +176,10 @@ pub fn preview(kind: FileKind, path: &Path, change: &Change) -> Result<Applied, 
         check_text(kind, path, &after).map_err(Error::Invalid)?;
     }
     Ok(Applied {
+        diff: diff::change(&checked.key, &before, &after),
         before,
         after,
-        secret: checked.secret,
+        key: checked.key,
         removed,
         restricted: false,
     })
@@ -208,6 +197,7 @@ pub fn preview(kind: FileKind, path: &Path, change: &Change) -> Result<Applied, 
 fn edit(
     kind: FileKind,
     path: &Path,
+    expected: Option<&str>,
     waiting: impl FnOnce(),
     owner_only: bool,
     change: impl FnOnce(&str) -> Result<String, Error>,
@@ -217,6 +207,9 @@ fn edit(
     let text = read_text(&target, Links::Follow)
         .map_err(Error::io(&target))?
         .unwrap_or_default();
+    if expected.is_some_and(|expected| expected != text) {
+        return Err(Error::Changed(target));
+    }
     if Document::parse(text.as_str()).is_err() {
         check_text(kind, path, &text).map_err(Error::Invalid)?;
     }
@@ -237,11 +230,12 @@ fn edit(
 
 /// Replaces the whole text of a file that has no schema, such as a soul, and
 /// says the text before and after. A file that is not there is made. The read
-/// and the replacement run under the same lock as [`apply`], and the file is
-/// replaced whole or not at all.
+/// and the replacement run under the same lock as [`apply`], with the same
+/// `expected`, and the file is replaced whole or not at all.
 pub fn replace_text(
     path: &Path,
     text: &str,
+    expected: Option<&str>,
     waiting: impl FnOnce(),
 ) -> Result<(String, String), Error> {
     let _lock = lock(path, waiting)?;
@@ -249,6 +243,9 @@ pub fn replace_text(
     let before = read_text(&target, Links::Follow)
         .map_err(Error::io(&target))?
         .unwrap_or_default();
+    if expected.is_some_and(|expected| expected != before) {
+        return Err(Error::Changed(target));
+    }
     if before != text {
         check_writable(&target)?;
         write_atomic(&target, text, false)?;

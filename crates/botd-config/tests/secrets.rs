@@ -123,7 +123,7 @@ proptest! {
 
         // Through `set`, then a load of what it wrote.
         write(&paths, driver);
-        botd_config::set(&file, "providers.work.env", &table, || {}).unwrap();
+        common::set(&file, "providers.work.env", &table, || {}).unwrap();
         prop_assert!(fs::read_to_string(&file).unwrap().contains(&marker));
         let loaded = load(&paths, &[], &[]);
         prop_assert!(loaded.is_ok());
@@ -166,7 +166,7 @@ proptest! {
             ("providers.work.inherit_env", format!("{value}-")),
         ];
         for (key, text) in &invalid_text {
-            let error = botd_config::set(&file, key, text, || {}).unwrap_err();
+            let error = common::set(&file, key, text, || {}).unwrap_err();
             assert_hidden(&marker, "set", &[error.to_string(), format!("{error:?}")])?;
             let loaded = load(&paths, &[], &[format!("{key}={text}")]);
             prop_assert!(loaded.is_err(), "{}={}", key, text);

@@ -20,7 +20,7 @@ use crate::error::Diagnostic;
 use crate::paths::{Location, XdgPaths};
 use crate::read::{Links, read_text};
 use crate::schema::{Access, BotFile};
-use crate::value::{Group, Name};
+use crate::value::{ConfigureTarget, Name};
 
 /// The most characters a soul may hold. A longer one is never cut.
 pub const MAX_SOUL_CHARS: usize = 16_000;
@@ -152,6 +152,16 @@ pub struct SoulSource {
     named: bool,
 }
 
+impl SoulSource {
+    /// A bot with no soul.
+    pub const fn none() -> Self {
+        Self {
+            path: None,
+            named: false,
+        }
+    }
+}
+
 /// What reading a soul found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Soul {
@@ -230,7 +240,7 @@ pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
             });
             continue;
         };
-        if Group::reserves(name.as_str()) {
+        if ConfigureTarget::reserves(name.as_str()) {
             found.problems.push(BotProblem {
                 path,
                 name: None,
@@ -361,16 +371,31 @@ fn read_bot(path: &Path) -> Result<BotDocument, String> {
     })
 }
 
+/// The soul file a bot has when its file names none: `bots/<name>.soul.md`
+/// under the configuration directory. This is the one place that path is
+/// built.
+pub fn own_soul(config_root: &Path, name: &str) -> PathBuf {
+    config_root.join("bots").join(format!("{name}.soul.md"))
+}
+
+/// Whether the `soul` key of a bot's file, as written, names the bot's own
+/// soul file and no other.
+pub fn names_own_soul(name: &str, relative: &str) -> bool {
+    let root = Path::new("");
+    let named: Vec<_> = Path::new(relative)
+        .components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect();
+    let own = own_soul(root, name);
+    named == own.components().collect::<Vec<_>>()
+}
+
 /// Where the soul is, or why the file cannot name one: a soul is a file
 /// inside the configuration directory, so a path that leaves it is refused.
 fn soul_source(config_root: &Path, name: &Name, file: &BotFile) -> Result<SoulSource, String> {
     Ok(match file.soul.as_deref() {
         None => SoulSource {
-            path: Some(
-                config_root
-                    .join("bots")
-                    .join(format!("{}.soul.md", name.as_str())),
-            ),
+            path: Some(own_soul(config_root, name.as_str())),
             named: false,
         },
         Some("") => SoulSource {

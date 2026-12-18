@@ -40,13 +40,6 @@ impl Group {
     pub fn parse(name: &str) -> Option<Self> {
         Self::EVERY.into_iter().find(|g| g.as_str() == name)
     }
-
-    /// Whether no bot may be called `name`: it is a group, or a word the `configure` key reads: `self`, the bot itself,
-    /// `settings`, the settings files, and `routines` and `scripts`, which it
-    /// will read when botd has them.
-    pub fn reserves(name: &str) -> bool {
-        [SELF, SETTINGS, "routines", "scripts"].contains(&name) || Self::parse(name).is_some()
-    }
 }
 
 const SELF: &str = "self";
@@ -132,6 +125,13 @@ pub enum ConfigureTarget {
 }
 
 impl ConfigureTarget {
+    /// Whether no bot may be called `name`: `configure` reads the word as
+    /// something else, as it does a group, `self`, `settings`, and
+    /// `routines` and `scripts`, which it will read when botd has them.
+    pub fn reserves(name: &str) -> bool {
+        !matches!(Self::parse_str(name), Ok(Self::Bot(_)))
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Self::Own => SELF,
