@@ -10,6 +10,7 @@
 //! with no operator rights. A peer the server cannot identify is an
 //! observer; any other peer is an operator.
 
+mod bots;
 mod connection;
 mod hub;
 mod live;
@@ -40,6 +41,9 @@ pub use live::LiveKeys;
 /// The model id a server asks for when neither the client nor
 /// `threads.default_model` names one: the provider CLI's own default.
 pub const DEFAULT_MODEL: &str = "default";
+
+/// How often the bot files are looked at for a change.
+const BOT_FILES_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub enum ServeError {
@@ -267,6 +271,7 @@ pub struct Server {
     database: Database,
     socket: PathBuf,
     record: PathBuf,
+    bot_files: bots::BotFiles,
     // Held for the life of the server; the OS releases it on exit.
     _lock: File,
 }
@@ -279,6 +284,7 @@ struct Booted {
     hub_task: tokio::task::JoinHandle<()>,
     listener: UnixListener,
     record: PathBuf,
+    bot_files: bots::BotFiles,
 }
 
 type HubSender = tokio::sync::mpsc::UnboundedSender<hub::Msg>;
@@ -344,6 +350,7 @@ impl Server {
                 database,
                 socket,
                 record: booted.record,
+                bot_files: booted.bot_files,
                 _lock: lock,
             }),
             Err(e) => {
@@ -365,6 +372,9 @@ impl Server {
     ) -> Result<Booted, ServeError> {
         let drivers = register(ledger);
         let info = server_info(config, &drivers, &paths.path(Location::Asks));
+        let bot_files = bots::BotFiles::new(paths, &info);
+        bot_files.write_chief();
+        let loaded = bot_files.load();
         let data = paths.dir(Dir::Data);
         let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
         let (engine, boot) = Engine::start(EngineConfig {
@@ -384,10 +394,16 @@ impl Server {
             session_idle_timeout: Duration::from_secs(300),
             memory: memory(paths, config),
             activity: live::activity(paths, config),
+            bots: loaded.bots.clone(),
         })
         .await
         .map_err(ServeError::Engine)?;
         tracing::info!(?boot, "the engine started");
+        // Before the hub folds the log, so a front end's first snapshot
+        // already has the bots and their standing threads.
+        for (bot, error) in engine.set_bots(loaded.bots, &loaded.unusable).await {
+            tracing::error!(%bot, %error, "a bot could not be set up");
+        }
         match Self::attach(paths, &engine, socket).await {
             Ok((hub, hub_task, listener, record)) => Ok(Booted {
                 engine,
@@ -396,6 +412,7 @@ impl Server {
                 hub_task,
                 listener,
                 record,
+                bot_files,
             }),
             Err(e) => {
                 engine.shutdown().await;
@@ -448,6 +465,11 @@ impl Server {
     /// removes the socket and the runtime record.
     pub async fn run(self, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
+        let bot_files = tokio::spawn(
+            self.bot_files
+                .clone()
+                .follow(self.engine.clone(), BOT_FILES_EVERY),
+        );
         let context = Arc::new(self.context);
         let mut connections = tokio::task::JoinSet::new();
         loop {
@@ -468,6 +490,7 @@ impl Server {
             }
         }
         connections.shutdown().await;
+        bot_files.abort();
         // The last sender: the hub ends and lets go of the engine, so a
         // server started next in this process finds the ledger free.
         drop(context);
@@ -619,25 +642,8 @@ fn server_info(config: &Config, drivers: &[Arc<dyn ProviderDriver>], asks: &Path
         Some((instance, model)) => (Some(ProviderInstanceId(instance.to_owned())), model),
         None => (providers.first().map(|p| p.instance.clone()), DEFAULT_MODEL),
     };
-    let options = config
-        .threads
-        .default_model_options
-        .0
-        .iter()
-        .map(|(k, v)| {
-            let v = match v {
-                botd_config::value::OptionValue::Str(s) => s.clone(),
-                botd_config::value::OptionValue::Bool(b) => b.to_string(),
-                botd_config::value::OptionValue::Int(n) => n.to_string(),
-                botd_config::value::OptionValue::Float(x) => x.to_string(),
-            };
-            (k.clone(), v)
-        })
-        .collect();
-    let permission_mode = serde_json::from_value::<PermissionMode>(serde_json::Value::from(
-        config.threads.permission_mode.as_str(),
-    ))
-    .unwrap_or(PermissionMode::ApprovalRequired);
+    let options = model_options(&config.threads.default_model_options);
+    let permission_mode = permission_mode(config.threads.permission_mode.as_str());
     ServerInfo {
         name,
         providers,
@@ -651,6 +657,31 @@ fn server_info(config: &Config, drivers: &[Arc<dyn ProviderDriver>], asks: &Path
         },
         asks: asks.to_string_lossy().into_owned(),
     }
+}
+
+/// Model options as the engine takes them, every value as text.
+fn model_options(
+    options: &botd_config::value::ModelOptions,
+) -> std::collections::BTreeMap<String, String> {
+    options
+        .0
+        .iter()
+        .map(|(k, v)| {
+            let v = match v {
+                botd_config::value::OptionValue::Str(s) => s.clone(),
+                botd_config::value::OptionValue::Bool(b) => b.to_string(),
+                botd_config::value::OptionValue::Int(n) => n.to_string(),
+                botd_config::value::OptionValue::Float(x) => x.to_string(),
+            };
+            (k.clone(), v)
+        })
+        .collect()
+}
+
+/// The permission mode a configuration value names.
+fn permission_mode(name: &str) -> PermissionMode {
+    serde_json::from_value::<PermissionMode>(serde_json::Value::from(name))
+        .unwrap_or(PermissionMode::ApprovalRequired)
 }
 
 #[cfg(test)]
