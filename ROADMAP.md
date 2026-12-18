@@ -46,6 +46,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
 | Remote attach with `bot bridge` | 7 | [Working across machines](./plans/machines.md) |
+| Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
 | The Codex harness, Git checkpoints and worktrees, presets and workflows | 8 | [Harnesses](./docs/harnesses.md) |
 | Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
 | A Linux desktop for bots | 11 | |
@@ -329,6 +330,7 @@ Anyone can write a front end or a server from the docs alone.
 - The wire protocol and agent tool specifications, with overview, concepts, reference pages and validation cases.
 - The conformance suite, runnable against any server.
 - Remote attach: `bot bridge` over SSH, and paired TCP with TLS.
+- Client and memory server packages in Rust, TypeScript, Python and Go, with the TUI and botmemd built on the Rust ones. Started early: [Client packages](./plans/sdks.md).
 - A daemon's own key and name, and the address format in the protocol specifications.
 
 ### 8. Breadth
