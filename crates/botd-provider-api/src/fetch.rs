@@ -95,9 +95,10 @@ fn blocked_v4(ip: Ipv4Addr) -> bool {
 /// The IPv4 address an `::a.b.c.d` address carries, which some stacks
 /// route as that address.
 fn compatible(v6: Ipv6Addr) -> Option<Ipv4Addr> {
-    let s = v6.segments();
-    (s[..6] == [0; 6] && (s[6] != 0 || s[7] > 1))
-        .then(|| Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8))
+    let segments = v6.segments();
+    let [high, low] = [segments[6].to_be_bytes(), segments[7].to_be_bytes()];
+    (segments[..6] == [0; 6] && (segments[6] != 0 || segments[7] > 1))
+        .then(|| Ipv4Addr::new(high[0], high[1], low[0], low[1]))
 }
 
 /// Why `url` may not be fetched, if it may not: a scheme that is not web, or

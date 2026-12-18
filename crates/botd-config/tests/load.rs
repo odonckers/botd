@@ -1123,7 +1123,10 @@ fn fetch_allow_lists_hosts_and_is_empty_by_default() {
         "[providers.local]\ndriver = \"api\"\napi = \"openai\"\n",
     );
     let config = load(&paths).unwrap().config;
-    assert!(config.providers["local"].settings.fetch_allow.is_empty());
+    assert_eq!(
+        config.providers["local"].settings.fetch_allow,
+        Vec::<String>::new()
+    );
 
     write_config(
         &paths,
