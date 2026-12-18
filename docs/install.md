@@ -48,7 +48,7 @@ irm https://botd.sh/install.ps1 | iex
 
 The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd.exe`, `bot.exe` and `botmemd.exe` into `%LOCALAPPDATA%\Programs\botd\bin`. It adds that folder to your user `PATH`, so open a new terminal after it runs. It never asks for admin rights. When PostgreSQL 16 or newer is missing, it prints the command to install it and does not run it.
 
-Or install with winget, which also installs PostgreSQL 17 as a dependency:
+Once botd is in the winget catalog, you can install it with winget instead, which also installs PostgreSQL 17 as a dependency:
 
 ```powershell
 winget install odonckers.botd

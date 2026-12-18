@@ -443,7 +443,8 @@ impl Scalar for MemoryServer {
 /// Where the store's PostgreSQL database is. See `store.database`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreDatabase {
-    /// The cluster botd runs itself, on a Unix socket only.
+    /// The cluster botd runs itself, on a Unix socket only, or on Windows
+    /// on a loopback port.
     Managed,
     /// The user's own server, as a `postgres://` or `postgresql://` URL
     /// that names a user and holds no password.
