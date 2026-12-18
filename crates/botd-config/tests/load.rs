@@ -132,14 +132,9 @@ fn an_empty_or_missing_file_gives_the_documented_defaults() {
     assert_eq!(config.server.listen, []);
     assert_eq!(
         config.providers.keys().collect::<Vec<_>>(),
-        ["claude", "codex", "mistral"]
+        ["claude", "codex"]
     );
     assert_eq!(config.providers["codex"].binary, "codex");
-    assert_eq!(
-        config.providers["mistral"].driver,
-        botd_config::value::Driver::Acp
-    );
-    assert_eq!(config.providers["mistral"].binary, "vibe-acp");
     assert_eq!(
         config.hosts["local"].routes,
         [botd_config::value::Route::Socket { path: None }]
@@ -905,6 +900,26 @@ fn a_boot_key_written_at_its_effective_value_is_not_pending() {
         live.reload(load(&paths)).unwrap(),
         ["providers.claude.driver"]
     );
+}
+
+/// `mistral` is known by name but not built in: it exists only when its table
+/// is written, and then needs nothing else. A table with no key in it names
+/// nothing, so one key, such as `enabled`, is what brings it in.
+#[test]
+fn mistral_exists_only_when_configured_and_then_has_its_defaults() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "");
+    let config = load(&paths).unwrap().config;
+    assert!(!config.providers.contains_key("mistral"));
+
+    write_config(&paths, "[providers.mistral]\nenabled = true\n");
+    let config = load(&paths).unwrap().config;
+    assert_eq!(
+        config.providers["mistral"].driver,
+        botd_config::value::Driver::Acp
+    );
+    assert_eq!(config.providers["mistral"].binary, "vibe-acp");
 }
 
 /// An `acp` instance runs any agent, so botd needs to be told which one,

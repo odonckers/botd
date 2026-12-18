@@ -36,7 +36,8 @@ pub struct Config {
     pub threads: Threads,
     pub worktrees: Worktrees,
     pub git: Git,
-    /// Always holds `claude`, `codex` and `mistral`.
+    /// Always holds `claude` and `codex`. Holds `mistral` only when a
+    /// `[providers.mistral]` table is written.
     pub providers: BTreeMap<String, ProviderInstance>,
     /// Always holds `local`.
     pub hosts: BTreeMap<String, HostEntry>,
@@ -147,6 +148,10 @@ fn plan_token_refused(name: &str) -> String {
 /// The instances botd knows by name: each needs no `driver`, and has a default
 /// binary. A `driver` of another kind on one of these names gets that driver's
 /// own default binary.
+///
+/// `claude` and `codex` exist with no configuration. `mistral` exists only
+/// when the user writes its table, because starting its agent to ask what it
+/// can do takes time and a user who never configured it did not ask for that.
 const BUILTIN_INSTANCES: [(&str, Driver, &str); 3] = [
     ("claude", Driver::Claude, "claude"),
     ("codex", Driver::Codex, "codex"),
@@ -159,7 +164,7 @@ fn build_providers(
     let mut providers = BTreeMap::new();
     for name in names_in(c.entries, "providers")
         .into_iter()
-        .chain(BUILTIN_INSTANCES.map(|(name, _, _)| name))
+        .chain(["claude", "codex"])
     {
         if providers.contains_key(name) {
             continue;

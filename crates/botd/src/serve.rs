@@ -40,8 +40,9 @@ const BASICS: [&str; 15] = [
 /// Builds a driver for every enabled provider instance this build has an
 /// adapter for. This is the only place adapters are named.
 ///
-/// The built-in `claude`, `codex` and `mistral` instances exist with no
-/// configuration.
+/// The built-in `claude` and `codex` instances exist with no configuration.
+/// `mistral` is known by name but exists only when its table is written, so
+/// no ACP agent is started for a user who never configured one.
 /// One that `configured` does not name registers only when it can, and is
 /// skipped quietly otherwise, so a first run with `claude` on `PATH` and no
 /// config file has a provider. A configured instance that cannot register
