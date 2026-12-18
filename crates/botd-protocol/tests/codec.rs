@@ -85,7 +85,7 @@ fn values_a_newer_server_adds_inside_a_frame_decode() {
     let frames = [
         r#"{"type":"error","id":1,"code":"rate_limited","message":"x"}"#,
         r#"{"type":"resync","subscription":1,"reason":"log_compacted"}"#,
-        r#"{"type":"event","subscription":1,"sequence":2,"previous":1,"body":{"kind":"shell","changes":[{"kind":"bot_upserted","bot":{}}]}}"#,
+        r#"{"type":"event","subscription":1,"sequence":2,"previous":1,"body":{"kind":"shell","changes":[{"kind":"notice_posted","notice":{}}]}}"#,
         r#"{"type":"hello","protocol":1,"server":"s","log_id":"0190a000-0000-7000-8000-000000000000","role":"device_admin","heartbeat_ms":10000}"#,
     ];
     for json in frames {

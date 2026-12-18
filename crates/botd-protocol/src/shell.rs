@@ -2,8 +2,8 @@
 //! queue, and how its changes fold.
 
 use botd_domain::{
-    ModelSelection, PermissionMode, ProjectId, ProviderInstanceId, RequestDetails, RequestId,
-    ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
+    BotId, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId, RequestDetails,
+    RequestId, ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,9 @@ pub struct ShellSnapshot {
     pub threads: Vec<ThreadSummary>,
     /// Every open decision, oldest first.
     pub decisions: Vec<Decision>,
+    /// Every configured bot, by id.
+    #[serde(default)]
+    pub bots: Vec<BotSummary>,
 }
 
 /// A project as the shell shows it.
@@ -27,6 +30,18 @@ pub struct ProjectSummary {
     /// The project folder, as a path on the server's machine.
     pub root: String,
     pub created_at: Timestamp,
+}
+
+/// A bot as the shell shows it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct BotSummary {
+    pub id: BotId,
+    /// The name its file has, such as `chief`.
+    pub name: String,
+    /// The bot's one current standing thread. Absent until the server has
+    /// made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing_thread: Option<ThreadId>,
 }
 
 /// A thread as the shell shows it, without its transcript.
@@ -42,6 +57,9 @@ pub struct ThreadSummary {
     pub tools: Tools,
     /// How the thread was started: `session` or `ask`.
     pub origin: ThreadOrigin,
+    /// The bot the thread belongs to. Absent for a plain session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<BotId>,
     pub status: ThreadStatus,
     pub archived: bool,
     /// Turns that ever started or are queued, cancelled ones excluded.
@@ -102,6 +120,14 @@ pub enum ShellChange {
     ThreadUpserted {
         thread: ThreadSummary,
     },
+    /// A bot was configured or changed. Replaces any entry with its id.
+    BotUpserted {
+        bot: BotSummary,
+    },
+    /// A bot's file is gone. Its threads stay.
+    BotRemoved {
+        bot: BotId,
+    },
     /// A decision entered the queue. It joins the end.
     DecisionOpened {
         decision: Decision,
@@ -128,6 +154,8 @@ impl ShellSnapshot {
             ShellChange::ThreadUpserted { thread } => {
                 upsert(&mut self.threads, thread.clone(), |t| t.id);
             }
+            ShellChange::BotUpserted { bot } => upsert(&mut self.bots, bot.clone(), |b| b.id),
+            ShellChange::BotRemoved { bot } => self.bots.retain(|b| b.id != *bot),
             ShellChange::DecisionOpened { decision } => {
                 self.decisions.retain(|d| d.request != decision.request);
                 self.decisions.push(decision.clone());
@@ -145,6 +173,15 @@ impl ShellSnapshot {
 
     pub fn thread(&self, id: ThreadId) -> Option<&ThreadSummary> {
         self.threads.iter().find(|t| t.id == id)
+    }
+
+    pub fn bot(&self, id: BotId) -> Option<&BotSummary> {
+        self.bots.iter().find(|b| b.id == id)
+    }
+
+    /// The bot a thread belongs to, if it belongs to one.
+    pub fn bot_of(&self, thread: ThreadId) -> Option<&BotSummary> {
+        self.bot(self.thread(thread)?.bot?)
     }
 }
 
