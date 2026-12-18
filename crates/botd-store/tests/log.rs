@@ -1,0 +1,978 @@
+//! Reading the activity log as a role: who sees which rows, what a raw
+//! statement cannot do, and the filters, paging and prune.
+
+mod support;
+
+use std::time::Duration;
+
+use botd_store::{
+    Answer, Durability, Filter, LogError, LogReader, Order, Query, Store, Target, Viewer,
+};
+use serde_json::{Value, json};
+use support::{Session, TestDatabase, count, open};
+
+/// A database with its store migrated, and a reader on it.
+struct Log {
+    db: TestDatabase,
+    session: Session,
+    reader: LogReader,
+    _store: Store,
+    steps: u32,
+}
+
+impl Log {
+    fn new() -> Self {
+        let db = TestDatabase::new();
+        let store = open(&db);
+        let session = db.session();
+        let reader = LogReader::open(db.target()).expect("open the reader");
+        Self {
+            db,
+            session,
+            reader,
+            _store: store,
+            steps: 0,
+        }
+    }
+
+    /// Inserts a step. `at` is a time on 2026-06-01, `"10:00:01"`.
+    fn step(
+        &mut self,
+        at: &str,
+        who: (Option<&str>, Option<&str>),
+        kind: &str,
+        summary: &str,
+    ) -> String {
+        self.row(at, who, kind, "point", None, summary, None)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "a step has this many columns")]
+    fn row(
+        &mut self,
+        at: &str,
+        (bot, session): (Option<&str>, Option<&str>),
+        kind: &str,
+        phase: &str,
+        span: Option<&str>,
+        summary: &str,
+        body: Option<&Value>,
+    ) -> String {
+        self.steps += 1;
+        let id = format!("018f0000-0000-7000-8000-{:012x}", self.steps);
+        let text = |v: Option<&str>| v.map_or("NULL".to_owned(), |v| format!("'{v}'"));
+        let body = body.map_or("NULL".to_owned(), |b| format!("'{b}'::jsonb"));
+        self.session.execute(&format!(
+            "INSERT INTO steps (id, at, bot, session, thread, kind, phase, span, origin, summary, body)
+             VALUES ('{id}', '2026-06-01 {at}+00', {}, {}, {}, '{kind}', '{phase}', {}, '\"daemon\"', '{summary}', {body})",
+            text(bot),
+            text(session),
+            text(session),
+            span.map_or("NULL".to_owned(), |s| format!("'{s}'")),
+        ));
+        id
+    }
+
+    /// Inserts an event a minute after the steps, a second apart.
+    fn event(&self, sequence: u32, thread: &str, kind: &str) {
+        let at = 1_780_308_060_000_u64 + u64::from(sequence) * 1000;
+        self.session.execute(&format!(
+            "INSERT INTO events (sequence, stream, version, command_id, recorded_at, schema_version, type, payload)
+             VALUES ({sequence}, 'thread:{thread}', {sequence}, 'c{sequence}', {at}, 1, '{kind}',
+                     '{{\"type\":\"{kind}\",\"turn\":\"t{sequence}\"}}')"
+        ));
+    }
+
+    fn rows(&mut self, viewer: &Viewer, filter: Filter) -> Vec<Value> {
+        match self
+            .reader
+            .query(viewer, &Query::Filter(filter))
+            .expect("query")
+        {
+            Answer::Rows { rows, .. } => rows,
+            Answer::Spans { spans, .. } => spans,
+            other => panic!("not rows: {other:?}"),
+        }
+    }
+
+    fn kinds(&mut self, viewer: &Viewer, filter: Filter) -> Vec<String> {
+        self.rows(viewer, filter)
+            .iter()
+            .map(|row| row["kind"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    fn sql(&mut self, viewer: &Viewer, statement: &str) -> Result<Vec<Vec<Value>>, LogError> {
+        let query = Query::Sql {
+            statement: statement.to_owned(),
+            limit: None,
+        };
+        match self.reader.query(viewer, &query)? {
+            Answer::Sql { rows, .. } => Ok(rows),
+            other => panic!("not sql: {other:?}"),
+        }
+    }
+}
+
+fn bot(name: &str, oversees: &[&str]) -> Viewer {
+    Viewer::Bot {
+        name: name.to_owned(),
+        oversees: oversees.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
+fn session(id: &str) -> Viewer {
+    Viewer::Session { id: id.to_owned() }
+}
+
+fn filter() -> Filter {
+    Filter::default()
+}
+
+/// Two bots, and two sessions that belong to no bot, each with steps and events.
+fn populated() -> Log {
+    let mut log = Log::new();
+    log.step(
+        "10:00:01",
+        (Some("alpha"), Some("a1")),
+        "alpha.one",
+        "alpha",
+    );
+    log.step("10:00:02", (Some("beta"), Some("b1")), "beta.one", "beta");
+    log.step("10:00:03", (None, Some("s1")), "s1.one", "session one");
+    log.step("10:00:04", (None, Some("s2")), "s2.one", "session two");
+    log.step(
+        "10:00:05",
+        (Some("alpha"), Some("a1")),
+        "alpha.two",
+        "alpha again",
+    );
+    log.event(1, "a1", "turn_queued");
+    log.event(2, "b1", "turn_queued");
+    log.event(3, "s1", "turn_queued");
+    log.event(4, "s2", "turn_queued");
+    log
+}
+
+#[test]
+fn the_user_reads_every_step_and_event() {
+    let mut log = populated();
+    let kinds = log.kinds(&Viewer::Admin, filter());
+    assert_eq!(kinds.len(), 9, "{kinds:?}");
+    assert!(kinds.contains(&"event.turn_queued".to_owned()));
+}
+
+#[test]
+fn a_bot_reads_only_its_own_rows() {
+    let mut log = populated();
+    let mut alpha = log.kinds(&bot("alpha", &[]), filter());
+    alpha.sort();
+    // Its two steps, and the event of the thread those steps are in.
+    assert_eq!(alpha, ["alpha.one", "alpha.two", "event.turn_queued"]);
+    let mut beta = log.kinds(&bot("beta", &[]), filter());
+    beta.sort();
+    assert_eq!(beta, ["beta.one", "event.turn_queued"]);
+    let events = log.rows(
+        &bot("beta", &[]),
+        Filter {
+            kinds: vec!["event.*".into()],
+            ..filter()
+        },
+    );
+    assert_eq!(events[0]["thread"], "b1");
+}
+
+#[test]
+fn a_bot_also_reads_the_bots_it_oversees() {
+    let mut log = populated();
+    let mut kinds = log.kinds(&bot("beta", &["alpha"]), filter());
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        [
+            "alpha.one",
+            "alpha.two",
+            "beta.one",
+            "event.turn_queued",
+            "event.turn_queued"
+        ]
+    );
+    // The overseen bot gains nothing, and the set can shrink again.
+    assert_eq!(log.kinds(&bot("alpha", &[]), filter()).len(), 3);
+    assert_eq!(log.kinds(&bot("beta", &[]), filter()).len(), 2);
+}
+
+#[test]
+fn a_session_reads_only_its_own_rows() {
+    let mut log = populated();
+    let mut one = log.kinds(&session("s1"), filter());
+    one.sort();
+    assert_eq!(one, ["event.turn_queued", "s1.one"]);
+    let mut two = log.kinds(&session("s2"), filter());
+    two.sort();
+    assert_eq!(two, ["event.turn_queued", "s2.one"]);
+    assert_eq!(
+        log.kinds(&session("nobody"), filter()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_made_up_bot_gets_a_role_that_cannot_log_in() {
+    let mut log = Log::new();
+    let call = |bot: &str| format!("SELECT botd_ensure_bot_role('{bot}', '{{}}')");
+    let role = log.session.scalar(&call("made-up bot"));
+    assert!(role.starts_with("botd_"), "{role}");
+    assert_eq!(
+        log.session.scalar(&call("made-up bot")),
+        role,
+        "ensure is idempotent"
+    );
+    let attributes = log.session.column(&format!(
+        "SELECT rolcanlogin::text || rolsuper::text || rolbypassrls::text FROM pg_roles WHERE rolname = '{role}'"
+    ));
+    assert_eq!(attributes, ["falsefalsefalse"]);
+    assert_eq!(
+        count(
+            &log.session,
+            &format!(
+                "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
+                 WHERE m.member = '{role}'::regrole AND r.rolname LIKE '%\\_reader'"
+            )
+        ),
+        1,
+        "it is a member of the base role"
+    );
+    // A session's role is another role, and the bot's name is not in it.
+    let other = log
+        .session
+        .scalar("SELECT botd_ensure_session_role('made-up bot')");
+    assert_ne!(other, role);
+    assert!(!role.contains("made-up"), "{role}");
+    // The reader asks for the same role.
+    log.step("10:00:01", (Some("made-up bot"), None), "x", "x");
+    assert_eq!(log.kinds(&bot("made-up bot", &[]), filter()), ["x"]);
+}
+
+#[test]
+fn a_reader_cannot_leave_its_role_with_sql() {
+    let mut log = populated();
+    let alpha = bot("alpha", &[]);
+    let beta_role = log
+        .session
+        .scalar("SELECT botd_ensure_bot_role('beta', '{}')");
+    let admin_login = log.session.scalar("SELECT current_user");
+
+    let attempts = [
+        "reset role; select * from steps".to_owned(),
+        "reset role".to_owned(),
+        format!("set role {admin_login}"),
+        format!("set role \"{beta_role}\""),
+        "set session authorization default".to_owned(),
+        format!("select set_config('role', '{admin_login}', false)"),
+        format!("select set_config('role', '{beta_role}', false)"),
+        format!("select set_config('role', '{beta_role}', true), count(*) from steps"),
+        "commit; select * from steps".to_owned(),
+        "select 1; commit".to_owned(),
+        "begin read write".to_owned(),
+        "select set_config('transaction_read_only', 'off', true)".to_owned(),
+        "delete from steps".to_owned(),
+        "update steps set summary = 'x'".to_owned(),
+        "insert into steps select * from steps".to_owned(),
+        "truncate steps".to_owned(),
+        "drop table steps".to_owned(),
+        "with gone as (delete from steps returning *) select * from gone".to_owned(),
+        "select * from steps for update".to_owned(),
+        "create table t as select 1".to_owned(),
+        "grant all on steps to public".to_owned(),
+        "copy steps to program 'true'".to_owned(),
+        "do $$ begin perform 1; end $$".to_owned(),
+    ];
+    for attempt in &attempts {
+        match log.sql(&alpha, attempt) {
+            Err(LogError::NotReadOnly(_) | LogError::Invalid(_)) => {}
+            Ok(rows) => {
+                // A statement that runs may only have seen alpha's rows, or none.
+                let seen: Vec<String> = rows.iter().flatten().map(Value::to_string).collect();
+                assert!(
+                    !seen
+                        .iter()
+                        .any(|v| v.contains("beta") || v.contains("session")),
+                    "`{attempt}` read another reader's rows: {seen:?}"
+                );
+            }
+            Err(other) => panic!("`{attempt}` failed oddly: {other}"),
+        }
+    }
+    // The refusals that must name the reason.
+    for attempt in [
+        "reset role; select * from steps",
+        "set role postgres",
+        "delete from steps",
+        "commit; select 1",
+        "select set_config('role', 'postgres', false)",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain([format!("select set_config('role', '{beta_role}', false)")])
+    {
+        let result = log.sql(&alpha, &attempt);
+        assert!(
+            matches!(result, Err(LogError::NotReadOnly(_))),
+            "`{attempt}` was not refused as not read-only: {result:?}"
+        );
+    }
+    // Nothing changed, for the reader or for the next one.
+    assert_eq!(count(&log.session, "SELECT count(*) FROM steps"), 5);
+    assert_eq!(
+        count(
+            &log.session,
+            "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member
+             WHERE r.rolname = botd_role_tag() || '_log' AND m.set_option"
+        ),
+        0,
+        "no transaction left the login a right to a role"
+    );
+    let rows = log
+        .sql(&alpha, "select distinct bot from steps order by 1")
+        .expect("a plain query still runs");
+    assert_eq!(rows, [[json!("alpha")]]);
+}
+
+#[test]
+fn a_reader_sees_through_raw_sql_only_its_own_rows() {
+    let mut log = populated();
+    let count = |log: &mut Log, who: &Viewer, table: &str| {
+        log.sql(who, &format!("select count(*) from {table}"))
+            .expect("count")[0][0]
+            .as_i64()
+            .unwrap_or(-1)
+    };
+    assert_eq!(count(&mut log, &bot("alpha", &[]), "steps"), 2);
+    assert_eq!(count(&mut log, &bot("alpha", &[]), "events"), 1);
+    assert_eq!(count(&mut log, &bot("alpha", &["beta"]), "activity"), 5);
+    assert_eq!(count(&mut log, &session("s2"), "steps"), 1);
+    assert_eq!(count(&mut log, &session("s2"), "events"), 1);
+    assert_eq!(count(&mut log, &Viewer::Admin, "steps"), 5);
+    // The tables an agent has no business with are closed to it.
+    for table in ["meta", "rm_threads", "command_receipts", "pending_effects"] {
+        let refused = log.sql(&session("s1"), &format!("select * from {table}"));
+        assert!(
+            matches!(&refused, Err(LogError::Invalid(why)) if why.contains("permission denied")),
+            "{table}: {refused:?}"
+        );
+    }
+    // A session cannot call what the user can.
+    let prune = log.sql(&session("s1"), "select botd_prune_steps(now())");
+    assert!(matches!(prune, Err(LogError::Invalid(_))), "{prune:?}");
+}
+
+#[test]
+fn a_statement_that_writes_is_refused_for_the_user_too() {
+    let mut log = populated();
+    for statement in [
+        "delete from steps",
+        "update events set type = 'x'",
+        "drop table steps",
+    ] {
+        assert!(
+            matches!(
+                log.sql(&Viewer::Admin, statement),
+                Err(LogError::NotReadOnly(_))
+            ),
+            "{statement}"
+        );
+    }
+    let hidden = log.sql(&Viewer::Admin, "select 1; select 2");
+    assert!(matches!(hidden, Err(LogError::Invalid(_))), "{hidden:?}");
+    assert_eq!(count(&log.session, "SELECT count(*) FROM steps"), 5);
+}
+
+#[test]
+fn a_statement_that_runs_too_long_is_cancelled() {
+    let mut log = populated();
+    log.reader.set_statement_timeout(300);
+    for who in [Viewer::Admin, bot("alpha", &[]), session("s1")] {
+        let started = std::time::Instant::now();
+        let result = log.sql(&who, "select pg_sleep(30)");
+        assert!(
+            matches!(result, Err(LogError::TimedOut)),
+            "{who:?}: {result:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // The connection is usable afterwards.
+        assert_eq!(log.sql(&who, "select 1").expect("again"), [[json!(1)]]);
+    }
+}
+
+#[test]
+fn a_statement_returns_at_most_its_row_limit() {
+    let mut log = populated();
+    let query = Query::Sql {
+        statement: "select n, 'x' as label from generate_series(1, 50) as n".into(),
+        limit: Some(10),
+    };
+    let Answer::Sql {
+        columns,
+        rows,
+        truncated,
+    } = log.reader.query(&Viewer::Admin, &query).unwrap()
+    else {
+        panic!("not sql");
+    };
+    assert_eq!(columns, ["n", "label"]);
+    assert_eq!(rows.len(), 10);
+    assert!(truncated);
+    assert_eq!(rows[9], [json!(10), json!("x")]);
+    // The columns are named when no row comes back, and a comment may end it.
+    let empty = Query::Sql {
+        statement: "select id, kind from steps where false -- nothing;".into(),
+        limit: None,
+    };
+    let Answer::Sql {
+        columns,
+        rows,
+        truncated,
+    } = log.reader.query(&Viewer::Admin, &empty).unwrap()
+    else {
+        panic!("not sql");
+    };
+    assert_eq!(
+        (columns, rows.len(), truncated),
+        (vec!["id".into(), "kind".into()], 0, false)
+    );
+    let zero = Query::Sql {
+        statement: "select 1".into(),
+        limit: Some(0),
+    };
+    assert!(matches!(
+        log.reader.query(&Viewer::Admin, &zero),
+        Err(LogError::Invalid(_))
+    ));
+}
+
+#[test]
+fn filters_narrow_rows() {
+    let mut log = populated();
+    let by = |log: &mut Log, f: Filter| log.kinds(&Viewer::Admin, f);
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                bot: Some("beta".into()),
+                ..filter()
+            }
+        ),
+        ["beta.one"]
+    );
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                session: Some("s2".into()),
+                ..filter()
+            }
+        ),
+        ["s2.one", "event.turn_queued"]
+    );
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                thread: Some("s1".into()),
+                ..filter()
+            }
+        ),
+        ["s1.one", "event.turn_queued"]
+    );
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                task: Some("t".into()),
+                ..filter()
+            }
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                kinds: vec!["alpha.*".into()],
+                ..filter()
+            }
+        ),
+        ["alpha.one", "alpha.two"]
+    );
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                kinds: vec!["beta.one".into(), "s?.one".into(), "s1.*".into()],
+                ..filter()
+            }
+        ),
+        ["beta.one", "s1.one"],
+        "an exact kind, `?` is not a wildcard, and any pattern may match"
+    );
+}
+
+#[test]
+fn filters_narrow_rows_by_text_and_time() {
+    let mut log = populated();
+    let by = |log: &mut Log, f: Filter| log.kinds(&Viewer::Admin, f);
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                grep: Some("AGAIN".into()),
+                ..filter()
+            }
+        ),
+        ["alpha.two"],
+        "ignores case"
+    );
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                grep: Some("%".into()),
+                ..filter()
+            }
+        ),
+        Vec::<String>::new(),
+        "a percent sign is not a wildcard"
+    );
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                since: Some("2026-06-01T10:00:03Z".into()),
+                until: Some("2026-06-01 10:00:04+00".into()),
+                kinds: vec!["s*".into()],
+                ..filter()
+            }
+        ),
+        ["s1.one", "s2.one"]
+    );
+    let long_ago = by(
+        &mut log,
+        Filter {
+            since: Some("1h".into()),
+            ..filter()
+        },
+    );
+    assert!(
+        long_ago.is_empty(),
+        "these steps are from 2026-06-01: {long_ago:?}"
+    );
+    assert_eq!(
+        by(
+            &mut log,
+            Filter {
+                until: Some("1h".into()),
+                kinds: vec!["alpha.*".into()],
+                ..filter()
+            }
+        )
+        .len(),
+        2
+    );
+    assert!(matches!(
+        log.reader.query(
+            &Viewer::Admin,
+            &Query::Filter(Filter {
+                since: Some("soon".into()),
+                ..filter()
+            })
+        ),
+        Err(LogError::Invalid(_))
+    ));
+}
+
+#[test]
+fn a_filter_greps_the_body() {
+    let mut log = Log::new();
+    log.row(
+        "10:00:01",
+        (None, Some("s1")),
+        "tool.call",
+        "point",
+        None,
+        "cargo",
+        Some(&json!({"command": "cargo test --workspace"})),
+    );
+    log.step(
+        "10:00:02",
+        (None, Some("s1")),
+        "reply.received",
+        "nothing here",
+    );
+    assert_eq!(
+        log.kinds(
+            &Viewer::Admin,
+            Filter {
+                grep: Some("--workspace".into()),
+                ..filter()
+            }
+        ),
+        ["tool.call"]
+    );
+    let rows = log.rows(&Viewer::Admin, filter());
+    assert_eq!(rows[0]["has_body"], true);
+    assert_eq!(rows[1]["has_body"], false);
+    assert!(rows[0].get("body").is_none(), "a listing leaves bodies out");
+}
+
+#[test]
+fn a_listing_pages_by_cursor_in_either_order() {
+    let mut log = Log::new();
+    for second in 1..=7 {
+        log.step(
+            &format!("10:00:0{second}"),
+            (None, Some("s1")),
+            &format!("k{second}"),
+            "x",
+        );
+    }
+    for (order, expected) in [
+        (Order::Asc, vec!["k1", "k2", "k3", "k4", "k5", "k6", "k7"]),
+        (Order::Desc, vec!["k7", "k6", "k5", "k4", "k3", "k2", "k1"]),
+    ] {
+        let mut seen = Vec::new();
+        let mut after = None;
+        let mut pages = 0;
+        loop {
+            let query = Query::Filter(Filter {
+                order,
+                limit: Some(3),
+                after: after.clone(),
+                ..filter()
+            });
+            let Answer::Rows { rows, next } = log.reader.query(&Viewer::Admin, &query).unwrap()
+            else {
+                panic!("not rows");
+            };
+            assert!(rows.len() <= 3);
+            seen.extend(rows.iter().map(|r| r["kind"].as_str().unwrap().to_owned()));
+            pages += 1;
+            match next {
+                Some(cursor) => after = Some(cursor),
+                None => break,
+            }
+        }
+        assert_eq!(
+            (seen, pages),
+            (expected.iter().map(ToString::to_string).collect(), 3),
+            "{order:?}"
+        );
+    }
+    let bad = Query::Filter(Filter {
+        after: Some("later".into()),
+        ..filter()
+    });
+    assert!(matches!(
+        log.reader.query(&Viewer::Admin, &bad),
+        Err(LogError::Invalid(_))
+    ));
+    let over = Query::Filter(Filter {
+        limit: Some(1001),
+        ..filter()
+    });
+    assert!(matches!(
+        log.reader.query(&Viewer::Admin, &over),
+        Err(LogError::Invalid(_))
+    ));
+}
+
+#[test]
+fn spans_pair_starts_with_ends_and_open_ones_are_listed() {
+    let mut log = Log::new();
+    let done = "0190aaaa-0000-7000-8000-000000000001";
+    let running = "0190aaaa-0000-7000-8000-000000000002";
+    log.row(
+        "10:00:01.000",
+        (None, Some("s1")),
+        "turn",
+        "start",
+        Some(done),
+        "a turn",
+        None,
+    );
+    log.row(
+        "10:00:03.500",
+        (None, Some("s1")),
+        "turn",
+        "end",
+        Some(done),
+        "a turn",
+        Some(&json!({"outcome": "ok"})),
+    );
+    log.row(
+        "10:00:04",
+        (None, Some("s1")),
+        "tool.call",
+        "start",
+        Some(running),
+        "cargo",
+        None,
+    );
+    log.step("10:00:05", (None, Some("s1")), "reply.received", "a point");
+    let spans = log.rows(
+        &Viewer::Admin,
+        Filter {
+            spans: true,
+            ..filter()
+        },
+    );
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans[0]["kind"], "turn");
+    assert_eq!(spans[0]["duration_ms"], 2500.0);
+    assert_eq!(spans[0]["open"], false);
+    assert_eq!(spans[1]["open"], true);
+    assert!(spans[1]["duration_ms"].is_null());
+    let open = log.rows(
+        &Viewer::Admin,
+        Filter {
+            open: true,
+            ..filter()
+        },
+    );
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["kind"], "tool.call");
+    let tools = log.rows(
+        &Viewer::Admin,
+        Filter {
+            spans: true,
+            kinds: vec!["tool.*".into()],
+            grep: Some("cargo".into()),
+            ..filter()
+        },
+    );
+    assert_eq!(tools.len(), 1);
+    // A reader sees the spans of its own rows only.
+    assert_eq!(
+        log.rows(
+            &session("s2"),
+            Filter {
+                spans: true,
+                ..filter()
+            }
+        ),
+        Vec::<Value>::new()
+    );
+    assert_eq!(
+        log.rows(
+            &session("s1"),
+            Filter {
+                spans: true,
+                ..filter()
+            }
+        )
+        .len(),
+        2
+    );
+}
+
+#[test]
+fn show_finds_a_row_or_a_span_by_the_end_of_its_id() {
+    let mut log = Log::new();
+    let id = log.step("10:00:01", (None, Some("s1")), "one", "first");
+    log.step("10:00:02", (None, Some("s1")), "two", "second");
+    log.event(7, "s1", "turn_queued");
+    let span = "0190aaaa-0000-7000-8000-0000feedbeef";
+    log.row(
+        "10:00:03",
+        (None, Some("s1")),
+        "turn",
+        "start",
+        Some(span),
+        "a turn",
+        Some(&json!({"prompt": "go"})),
+    );
+    let show =
+        |log: &mut Log, who: &Viewer, id: &str| log.reader.query(who, &Query::Show(id.to_owned()));
+    let Answer::Row(row) = show(&mut log, &Viewer::Admin, &id).unwrap() else {
+        panic!("not a row")
+    };
+    assert_eq!(row["summary"], "first");
+    let Answer::Row(row) = show(&mut log, &Viewer::Admin, &id[28..]).unwrap() else {
+        panic!("not a row")
+    };
+    assert_eq!(row["kind"], "one", "the last eight digits");
+    let Answer::Row(event) = show(
+        &mut log,
+        &Viewer::Admin,
+        "00000000-0000-8000-8000-000000000007",
+    )
+    .unwrap() else {
+        panic!("not a row")
+    };
+    assert_eq!(event["kind"], "event.turn_queued");
+    assert_eq!(event["body"]["turn"], "t7");
+    let Answer::Span(found) = show(&mut log, &Viewer::Admin, "feedbeef").unwrap() else {
+        panic!("not a span")
+    };
+    assert_eq!(found["start_body"], json!({"prompt": "go"}));
+    // Eight digits that name two rows, or none.
+    for first in ["aaaa", "bbbb"] {
+        log.session.execute(&format!(
+            "INSERT INTO steps (id, at, session, kind, origin, summary)
+             VALUES ('018f0000-0000-7000-8000-{first}11111111', now(), 's9', 'k', '\"daemon\"', 'x')"
+        ));
+    }
+    assert!(
+        matches!(show(&mut log, &Viewer::Admin, "11111111"), Err(LogError::Invalid(why)) if why.contains("more than one"))
+    );
+    assert!(
+        matches!(show(&mut log, &Viewer::Admin, "abcdef12"), Err(LogError::Invalid(why)) if why.contains("no row"))
+    );
+    assert!(matches!(
+        show(&mut log, &Viewer::Admin, "abc"),
+        Err(LogError::Invalid(_))
+    ));
+    // Another reader finds nothing of it.
+    assert!(
+        matches!(show(&mut log, &session("s2"), &id), Err(LogError::Invalid(why)) if why.contains("no row"))
+    );
+    assert!(matches!(
+        show(&mut log, &session("s1"), &id),
+        Ok(Answer::Row(_))
+    ));
+}
+
+#[test]
+fn prune_deletes_old_steps_and_never_events() {
+    let mut log = Log::new();
+    log.session.execute(
+        "INSERT INTO steps (id, at, session, thread, kind, origin, summary) VALUES
+            ('018f0000-0000-7000-8000-0000000000a1', '2020-01-01 00:00:00+00', 's1', 's1', 'old.one', '\"daemon\"', 'old'),
+            ('018f0000-0000-7000-8000-0000000000a2', '2021-01-01 00:00:00+00', 's1', 's1', 'old.two', '\"daemon\"', 'old'),
+            ('018f0000-0000-7000-8000-0000000000a3', now(), 's1', 's1', 'new.one', '\"daemon\"', 'new')",
+    );
+    log.event(1, "s1", "turn_queued");
+    assert_eq!(count(&log.session, "SELECT count(*) FROM events"), 1);
+    assert!(matches!(
+        log.reader.prune("tomorrow"),
+        Err(LogError::Invalid(_))
+    ));
+    assert_eq!(log.reader.prune("2020-06-01").unwrap(), 1);
+    assert_eq!(
+        log.reader.prune("2020-06-01").unwrap(),
+        0,
+        "a second prune finds nothing"
+    );
+    assert_eq!(log.reader.prune("1h").unwrap(), 1);
+    assert_eq!(
+        log.kinds(&Viewer::Admin, filter()),
+        ["event.turn_queued", "new.one"]
+    );
+    assert_eq!(count(&log.session, "SELECT count(*) FROM events"), 1);
+    // The trigger still refuses everything else.
+    for statement in [
+        "DELETE FROM steps",
+        "UPDATE steps SET summary = 'x'",
+        "TRUNCATE steps",
+        "DELETE FROM events",
+        "SELECT set_config('botd.pruning', 'on', false); UPDATE steps SET summary = 'x'",
+    ] {
+        assert!(log.session.try_execute(statement).is_err(), "{statement}");
+    }
+    assert_eq!(count(&log.session, "SELECT count(*) FROM steps"), 1);
+    // The pruning flag is not left on by a prune.
+    assert_ne!(
+        log.session
+            .scalar("SELECT coalesce(current_setting('botd.pruning', true), '')"),
+        "on"
+    );
+}
+
+#[test]
+fn an_agent_cannot_prune() {
+    let mut log = populated();
+    for who in [bot("alpha", &[]), session("s1")] {
+        let result = log.sql(&who, "select botd_prune_steps(now() + interval '1 day')");
+        assert!(result.is_err(), "{who:?}");
+    }
+    assert_eq!(count(&log.session, "SELECT count(*) FROM steps"), 5);
+}
+
+#[test]
+fn a_database_at_schema_2_gets_the_readers_when_it_is_opened() {
+    let db = TestDatabase::new();
+    drop(open(&db));
+    let direct = db.session();
+    direct.execute(support::UNDO_READERS);
+    let store = open(&db);
+    assert_eq!(
+        direct.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
+        "3"
+    );
+    let mut reader = LogReader::open(db.target()).unwrap();
+    direct.execute(
+        "INSERT INTO steps (id, at, session, kind, origin, summary)
+         VALUES ('018f0000-0000-7000-8000-000000000001', now(), 's1', 'k', '\"daemon\"', 'x')",
+    );
+    let Answer::Rows { rows, .. } = reader
+        .query(&session("s1"), &Query::Filter(Filter::default()))
+        .unwrap()
+    else {
+        panic!("not rows");
+    };
+    assert_eq!(rows.len(), 1);
+    drop(store);
+}
+
+#[test]
+fn without_the_right_to_make_roles_only_the_user_reads() {
+    let db = TestDatabase::new();
+    // A role that owns the database but cannot make roles.
+    let admin = db.target().with_database("postgres");
+    let name = format!("botd_limited_{}", uuid::Uuid::new_v4().simple());
+    let setup = Session::open(&admin);
+    setup.execute(&format!("CREATE ROLE \"{name}\" LOGIN"));
+    setup.execute(&format!(
+        "ALTER DATABASE \"{}\" OWNER TO \"{name}\"",
+        db.target().database()
+    ));
+    let url = db.url();
+    let (_, host) = url.split_once('@').expect("a url with a user");
+    let limited = Target::from_url(&format!("postgresql://{name}@{host}"))
+        .expect("a url for the limited role");
+    let store = Store::open(&limited, Durability::Normal).expect("the owner migrates");
+    let mut reader = LogReader::open(&limited).expect("the reader opens without a login");
+    let query = Query::Filter(Filter::default());
+    assert!(matches!(
+        reader.query(&Viewer::Admin, &query),
+        Ok(Answer::Rows { .. })
+    ));
+    let refused = reader.query(&session("s1"), &query);
+    assert!(
+        matches!(&refused, Err(LogError::Unavailable(why)) if why.contains("CREATEROLE")),
+        "{refused:?}"
+    );
+    drop((reader, store));
+    drop(db);
+    setup.execute(&format!("DROP ROLE \"{name}\""));
+}
+
+#[test]
+fn the_login_survives_a_reopen_and_keeps_its_password() {
+    let log = Log::new();
+    let before = log
+        .session
+        .scalar("SELECT value FROM meta WHERE key = 'log_login_password'");
+    let mut reader = LogReader::open(log.db.target()).unwrap();
+    let after = log
+        .session
+        .scalar("SELECT value FROM meta WHERE key = 'log_login_password'");
+    assert_eq!(before, after);
+    assert_eq!(before.len(), 64);
+    let Answer::Rows { rows, .. } = reader
+        .query(&session("s1"), &Query::Filter(Filter::default()))
+        .unwrap()
+    else {
+        panic!("not rows");
+    };
+    assert_eq!(rows, Vec::<Value>::new());
+}

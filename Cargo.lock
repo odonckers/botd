@@ -274,6 +274,7 @@ dependencies = [
  "botd-domain",
  "botd-store",
  "postgres",
+ "postgres-protocol",
  "proptest",
  "rusqlite",
  "rustix",

@@ -29,6 +29,7 @@ mod codec;
 mod connection;
 mod error;
 mod import;
+mod log;
 mod meta;
 mod read;
 mod record;
@@ -51,6 +52,10 @@ pub use cluster::{Cluster, ClusterError, ClusterSpec};
 pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;
+pub use log::{
+    Answer, DEFAULT_ROWS, Filter, LogError, LogReader, MAX_ANSWER_BYTES, MAX_ROWS, Order, Query,
+    STATEMENT_TIMEOUT_MS, Viewer,
+};
 pub use read::{
     ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView, TurnView,
 };
