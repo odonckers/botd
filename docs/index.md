@@ -22,7 +22,7 @@ botd runs in the background on your machine and drives the coding agents you alr
 - **Deciding whether it is for you?** [Why botd is a daemon](./why.md) makes the case, and [Concepts](./concepts.md) names the parts.
 - **Getting something done?** The [Guides](./guides.md) cover asking quick questions, handing bots work, and reading what they did.
 - **Looking something up?** [Reference](./reference.md) has every setting and key.
-- **Building a front end, a daemon or a memory server?** [Specifications](./specs/index.md) define each protocol botd speaks.
+- **Building your own front end, daemon or memory server?** [Build on botd](./build/index.md) starts you off, and the [Specifications](./specs/index.md) define each protocol botd speaks.
 - **Contributing?** [How botd fits together](./architecture.md) draws the layers, and [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
 
 > **Status: early.** Sessions, bots, tasks and memory work today. [Status](./status.md) says what works and what comes next.
