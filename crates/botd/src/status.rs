@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use botd_client::{Client, ConnectOptions};
+use botd_client::{Client, ConnectOptions, Route};
 use botd_config::value::MemoryServer;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_server::DatabaseSpec;
@@ -69,7 +69,7 @@ fn sessions(socket: &Path) -> String {
     };
     let info = runtime.block_on(async {
         let client = Client::connect(ConnectOptions {
-            socket: socket.to_owned(),
+            routes: vec![Route::Socket(socket.to_owned())],
             autostart: None,
             name: format!("botd {}", env!("CARGO_PKG_VERSION")),
         })
