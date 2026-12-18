@@ -534,7 +534,7 @@ ael.Component("codex_cli") {
 
 ael.Component("postgres") {
     title = "PostgreSQL"
-    statement = "PostgreSQL 16 or newer, installed by the user or by the Homebrew formula. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory, shown in `botd status` and `processes.toml`, started before the engine and stopped after it. With `store.database` set to a URL, the user runs the server."
+    statement = "PostgreSQL 16 or newer, installed by the user or by the Homebrew formula. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory, started before the engine and stopped after it. With `store.database` set to a URL, the user runs the server."
     external = True
     runtime = "subprocess_cli"
 }
