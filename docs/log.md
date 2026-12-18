@@ -1,6 +1,6 @@
 ---
 title: Activity log
-description: Read every step botd took, with its time, using bot log. Filter it, time it, follow it, query it with SQL, and prune it. An agent that runs bot log reads only its own session.
+description: Read every step botd took with bot log. Filter, time, follow, query with SQL and prune it. An agent reads only its own session.
 ---
 
 botd writes down each step it takes: a prompt it sends, a reply it receives, a tool call, a wait for the model, a decision, a memory call and a command it refuses. Each step is a row with a time. `bot log` reads the rows. The same database holds the domain events, so one listing shows both.
