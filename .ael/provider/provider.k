@@ -31,6 +31,14 @@ ael.Invariant("instances_are_isolated") {
     scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex")]
 }
 
+ael.Invariant("provider_sessions_are_capped") {
+    title = "Each instance runs a bounded number of sessions"
+    statement = "A provider instance runs at most `providers.<instance>.max_sessions` sessions at once, 3 unless the user sets it. A turn that needs a session while its instance is at the cap first closes the instance's longest-idle session; when none is idle, the turn waits, shown as waiting for a session, until one closes. `bot status` shows each instance's running sessions and its cap."
+    rationale = "A plan's limits assume ordinary, individual use. An always-on daemon with bots, workers and routines can pass that without the user noticing, and a cap keeps it visible and in the user's hands."
+    category = "budget"
+    scope = [ref.component("engine"), ref.component("config"), ref.component("provider_api")]
+}
+
 ael.Invariant("child_processes_are_owned") {
     title = "Child processes are owned"
     statement = "Every provider process runs in its own process group and is recorded in an on-disk ledger with its process id, group id, start time and the server instance that started it. Its group is terminated when its session closes or the server exits cleanly. An entry is durable before the provider program executes, and its start time is recorded independent of time zone and locale. After a server that was killed, the next boot terminates, before any turn is recovered, every ledger entry whose leader still runs with the recorded start time, or whose leader is gone while its group still has members. An entry whose process id now names a process with another start time is removed without signalling it. A helper that leaves the process group is not covered. A provider process also exits when its standard input closes."
@@ -171,6 +179,7 @@ ael.Operation(ref.component("provider_api"), "drive_session") {
         ref.invariant("every_turn_settles")
         ref.invariant("child_processes_are_owned")
         ref.invariant("instances_are_isolated")
+        ref.invariant("provider_sessions_are_capped")
     ]
 }
 
