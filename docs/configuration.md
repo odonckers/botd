@@ -136,7 +136,7 @@ botd does not run as root, because `initdb` refuses to. Start it as a user, or s
 
 If `$XDG_DATA_HOME/botd/botd.db` is there, botd imported its log into an empty database once, with every event, receipt and pending effect and the numbers they had, and rebuilt the read models from it. It does that only while the database holds no log. The file is opened to read and is never changed, and stays where it is.
 
-With a URL, botd connects to your server and starts nothing. It creates its tables in the `public` schema of the database the URL names, so create that database first. It also creates the roles that limit what an agent reads from the [activity log](./log.md#what-an-agent-can-read), which belong to the whole server and carry the log's id in their names, so the user needs `CREATEROLE`. The URL has the form `postgres://user@host[:port]/database`, with the user always named, and botd refuses one that holds a password anywhere, whatever its shape. Write a `:`, `/`, `?`, `@` or `#` in the user name as `%3A`, `%2F`, `%3F`, `%40` or `%23`. Connections are not encrypted yet, so use a socket (`postgres://you@%2Fvar%2Frun%2Fpostgresql/botd`) or a network you trust.
+With a URL, botd connects to your server and starts nothing. It creates its tables in the `public` schema of the database the URL names, so create that database first. It also creates the roles that limit what an agent reads from the [activity log](./commands.md#bot-log), which belong to the whole server and carry the log's id in their names, so the user needs `CREATEROLE`. The URL has the form `postgres://user@host[:port]/database`, with the user always named, and botd refuses one that holds a password anywhere, whatever its shape. Write a `:`, `/`, `?`, `@` or `#` in the user name as `%3A`, `%2F`, `%3F`, `%40` or `%23`. Connections are not encrypted yet, so use a socket (`postgres://you@%2Fvar%2Frun%2Fpostgresql/botd`) or a network you trust.
 
 The activity log's migration also takes away from `PUBLIC`, in the database the URL names and in no other, the right to call the functions that take an advisory lock: `pg_advisory_lock`, `pg_advisory_xact_lock`, their `_shared` forms and their `pg_try_` forms. The right is kept by a superuser and by the functions' owner, so botd and your own tools that run as one are not affected. An agent's question runs as a role of its own, and any role may take any advisory lock by default, so without this an agent could hold a lock for as long as its statement runs. botd's writers take none and are not held up by one: they lock a table no agent can lock. The revoke only closes a door botd does not use. If the user in the URL may not revoke (it is neither a superuser nor the owner of the functions), PostgreSQL refuses, botd skips it and goes on, and nothing else changes. If another program in that database needs advisory locks as an ordinary role, give the right back with `GRANT EXECUTE ON FUNCTION pg_advisory_lock(bigint) TO PUBLIC`, and the same for each of the others.
 
@@ -146,7 +146,7 @@ The same database holds the activity log. botd records each prompt it sends, rep
 
 A step body larger than `inline_limit` is stored as a file in `$XDG_DATA_HOME/botd/attachments/`, named by its content hash, and the row links it. The limit applies to bodies written after it changes. A body whose file cannot be written is lost: its row keeps the summary and a body that says so, and the command it belongs to is not failed.
 
-Read the log with `bot log`, described in the [activity log](./log.md).
+Read the log with `bot log`, described in the [activity log](./commands.md#bot-log).
 
 > **Not yet available.** `bot backup` comes later in milestone 3.
 
@@ -570,7 +570,7 @@ default = "writer"
 
 ### `[ask]`
 
-Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [Ask a quick question](./ask.md).
+Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [`bot ask`](./commands.md#bot-ask).
 
 <!-- generated from the schema: config.ask -->
 
@@ -595,7 +595,7 @@ tools = ["web", "read"]
 
 ### `[memory]`
 
-Read by the server at start. Which memory server bots use. See [Manage a bot's memory](./memory.md).
+Read by the server at start. Which memory server bots use. See [`bot memory`](./commands.md#bot-memory).
 
 <!-- generated from the schema: config.memory -->
 
@@ -638,7 +638,7 @@ recent_window = "30d"
 
 A bot's `id` keeps its standing thread and its history when you rename the file. botd writes one into chief's file. Without an `id` key, the id comes from the file name, so renaming the file makes a new bot: add `id = "…"` (any lowercase UUID) before you rename one.
 
-A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Give a bot a soul](./souls.md).
+A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Souls](./souls.md).
 
 A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](https://github.com/odonckers/botd/blob/main/plans/skills.md) and [Marketplace](https://github.com/odonckers/botd/blob/main/plans/marketplace.md). Neither is built yet.
 
@@ -655,6 +655,16 @@ A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, 
 | `soul`            | string | `bots/<name>.soul.md`           | The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`, and under it: no absolute path and no `..`. Empty means no soul. A file named here that does not exist is an error that names it. |
 
 <!-- end of generated table -->
+
+### Changing a bot
+
+botd looks at the `bots/` directory every two seconds and applies an added, edited or removed file without a restart, from the bot's next turn. A bot whose file names no model, options or permission mode takes them from `[threads]`, so a change there reaches it too.
+
+- A file that does not load, or names a provider instance that is not configured, is reported in the server log and leaves its bot as it was. A server that starts while the file is broken runs that bot with no soul and no instructions until it is fixed.
+- A `bots/` directory that cannot be listed changes nothing: no bot is removed because botd could not read the folder.
+- No two files may have the same `id`. botd uses the first, by name, and reports the second with both paths.
+- Change a bot's provider instance and its standing thread is archived and replaced. Changing only the model or the permission mode keeps the same thread.
+- Delete a file and the bot leaves the shell. Its threads and its memory stay.
 
 ### chief
 
