@@ -32,6 +32,9 @@ pub enum Line {
         /// The CLI's own report of a failed API call, worded as a reply.
         #[serde(default)]
         is_api_error_message: bool,
+        /// The failed call's category, as `system/api_retry` names them.
+        #[serde(default)]
+        error: Option<String>,
     },
     /// Tool results, and the CLI's echo of prompts.
     User {
@@ -47,8 +50,35 @@ pub enum Line {
     ControlResponse { response: ControlResponse },
     /// The CLI took back a control request it sent.
     ControlCancelRequest { request_id: String },
+    /// A note from the CLI about the session, such as a retry.
+    System(System),
     #[serde(other)]
     Other,
+}
+
+/// The `system` lines the adapter reads, by `subtype`.
+#[derive(Clone, PartialEq, Debug, Deserialize)]
+#[serde(tag = "subtype", rename_all = "snake_case")]
+pub enum System {
+    /// An API request failed and the CLI will retry it.
+    ApiRetry {
+        /// Present while the retry waits for a usage limit to reset, which
+        /// the CLI reports only with `CLAUDE_CODE_RETRY_WATCHDOG` set.
+        #[serde(default)]
+        usage_limit: Option<UsageLimit>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
+pub struct UsageLimit {
+    /// When the limit resets, in Unix seconds.
+    #[serde(default)]
+    pub resets_at: Option<i64>,
+    /// Which limit, such as `five_hour` or `seven_day`.
+    #[serde(default)]
+    pub rate_limit_type: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize)]
