@@ -1469,8 +1469,9 @@ impl.Bind(ref.invariant("created_bots_never_exceed_their_maker")) {
     verified_by = [
         impl.symbol("a_bot_cannot_write_a_bot_that_outranks_it", file = "crates/botd-engine/tests/access.rs", purpose = "A new bot that would outrank its maker is refused and writes no file.")
         impl.symbol("a_bot_writes_another_bots_file_and_never_over_one", file = "crates/botd-engine/tests/access.rs", purpose = "A new bot reports to its maker and reaches no bot unless named.")
+        impl.symbol("a_new_bot_holds_every_step_for_approval_that_its_maker_holds", file = "crates/botd-engine/tests/access.rs", purpose = "A new bot keeps every step its maker holds for approval, whether or not it asks for a list.")
     ]
-    unverified = [impl.Gap { reason = "A new bot's talk_to and delegate_to take names only, which is narrower than the claim, and its sessions is always none. No test makes a bot whose maker holds ask_before and reads the list back." }]
+    unverified = [impl.Gap { reason = "A new bot's talk_to and delegate_to take names only, which is narrower than the claim, and its sessions is always none." }]
 }
 
 impl.Bind(ref.invariant("handed_off_work_returns")) {
