@@ -12,6 +12,7 @@
 //! server cannot identify is an observer; any other peer is an operator.
 
 mod activity;
+mod agent_tools;
 mod bots;
 mod connection;
 mod hub;
@@ -280,6 +281,8 @@ pub struct Server {
     bot_files: Arc<bots::BotFiles>,
     /// What the bot files held before they were read, for the watch.
     bots_seen: Stamp,
+    /// Where agents call back, when the loopback address could be bound.
+    tools: Option<agent_tools::Endpoint>,
     // Held for the life of the server; the OS releases it on exit.
     _lock: File,
 }
@@ -294,6 +297,7 @@ struct Booted {
     record: PathBuf,
     bot_files: Arc<bots::BotFiles>,
     bots_seen: Stamp,
+    tools: Option<agent_tools::Endpoint>,
 }
 
 type HubSender = tokio::sync::mpsc::UnboundedSender<hub::Msg>;
@@ -362,6 +366,7 @@ impl Server {
                 info: booted.info,
                 bot_files: booted.bot_files,
                 bots_seen: booted.bots_seen,
+                tools: booted.tools,
                 _lock: lock,
             }),
             Err(e) => {
@@ -391,6 +396,14 @@ impl Server {
         // Taken before the files are read, so a change made while the
         // engine starts is seen.
         let bots_seen = bots::stamp(paths);
+        // Bound first: the engine hands its address to the providers.
+        let tools = match agent_tools::Endpoint::bind().await {
+            Ok(endpoint) => Some(endpoint),
+            Err(error) => {
+                tracing::warn!(%error, "the agent tool endpoint could not be bound; threads run without the botd tools");
+                None
+            }
+        };
         let data = paths.dir(Dir::Data);
         let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
         let (engine, boot) = Engine::start(EngineConfig {
@@ -411,7 +424,7 @@ impl Server {
             memory: memory(paths, config),
             activity: live::activity(paths, config),
             bots: bots::read(paths, &info.get()),
-            tool_endpoint: None,
+            tool_endpoint: tools.as_ref().map(|t| t.url().to_owned()),
         })
         .await
         .map_err(ServeError::Engine)?;
@@ -435,6 +448,7 @@ impl Server {
                 listener,
                 record,
                 bots_seen,
+                tools,
             }),
             Err(e) => {
                 engine.shutdown().await;
@@ -493,6 +507,9 @@ impl Server {
         tokio::pin!(shutdown);
         let bot_files =
             tokio::spawn(Arc::clone(&self.bot_files).follow(BOT_FILES_EVERY, self.bots_seen));
+        let tools = self
+            .tools
+            .map(|endpoint| tokio::spawn(endpoint.serve(self.engine.clone())));
         let context = Arc::new(self.context);
         let mut connections = tokio::task::JoinSet::new();
         loop {
@@ -514,8 +531,12 @@ impl Server {
         }
         connections.shutdown().await;
         bot_files.abort();
-        // It holds the engine until it is gone.
+        // They hold the engine until they are gone.
         let _ = bot_files.await;
+        if let Some(tools) = tools {
+            tools.abort();
+            let _ = tools.await;
+        }
         // The last sender: the hub ends and lets go of the engine, so a
         // server started next in this process finds the ledger free.
         drop(context);

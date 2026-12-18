@@ -76,7 +76,7 @@ pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 pub use crate::bots::{BotDecl, BotFailure, Bots};
 pub use crate::steps::ActivityConfig;
 pub use crate::tasks::{ProjectRef, SubmitError, Submitted, TaskRequest};
-pub use crate::tools::{StartWorker, Started, ToolError};
+pub use crate::tools::{Audience, StartWorker, Started, ToolError};
 
 use crate::activity::ActivityLog;
 use crate::actor::Msg;

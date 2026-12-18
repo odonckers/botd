@@ -130,6 +130,16 @@ pub struct Started {
     pub task: TaskId,
 }
 
+/// Who a thread is to its bot, which decides the tools it may call.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Audience {
+    /// The bot's standing thread: every tool.
+    Bot,
+    /// A worker thread: it starts workers for its own task and sends
+    /// messages, and reports by its last message.
+    Worker,
+}
+
 /// What a thread is to its bot.
 enum Standing {
     /// The bot's current standing thread.
@@ -147,6 +157,13 @@ struct Caller {
 }
 
 impl Caller {
+    fn audience(&self) -> Audience {
+        match self.standing {
+            Standing::Bot => Audience::Bot,
+            Standing::Worker(_) => Audience::Worker,
+        }
+    }
+
     fn bot_id(&self) -> BotId {
         self.state.id()
     }
@@ -176,6 +193,11 @@ impl Engine {
     /// Whose token this is, while the session it was made for is open.
     pub fn tool_thread(&self, token: &str) -> Option<ThreadId> {
         self.shared.tokens.thread(token)
+    }
+
+    /// Which tools the thread may call, or why it may call none.
+    pub async fn tool_audience(&self, thread: ThreadId) -> Result<Audience, ToolError> {
+        Ok(self.caller(thread).await?.audience())
     }
 
     /// Starts a worker thread as `caller`, for a task of its bot.
