@@ -1509,6 +1509,9 @@ impl.Bind(ref.component("engine").operation("start_worker")) {
         impl.symbol("cancelling_a_task_stops_its_workers_and_nobody_hears_of_it", file = "crates/botd-engine/tests/tasks.rs", purpose = "A cancelled task stops its workers' turns, and no result is sent for them.")
         impl.symbol("a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session", file = "crates/botd-engine/tests/tasks.rs", purpose = "A bot's thread gets a token when its session opens and it stops working when the session closes; a session has none.")
         impl.symbol("a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, a standing thread starts a worker, and the shell shows it under the task and the thread that started it.")
+        impl.symbol("a_worker_started_from_a_preset_takes_its_mode_tools_and_instructions", file = "crates/botd-engine/tests/access_presets.rs", purpose = "A worker started with a preset runs in the preset's mode with its tools, is told its instructions ahead of the prompt, and holds the steps the preset names.")
+        impl.symbol("a_preset_never_gives_a_worker_more_than_its_bot_or_what_botd_cannot_give", file = "crates/botd-engine/tests/access_presets.rs", purpose = "A preset with a wider mode, plan mode, a worktree or no file starts no worker.")
+        impl.symbol("a_step_a_preset_holds_waits_for_the_person_in_that_worker", file = "crates/botd-engine/tests/access_presets.rs", purpose = "A step a preset's ask_before names waits for the person in the worker started from it and not in its bot.")
     ]
     unverified = [impl.Gap { reason = "A worker gets no worktree, because vcs is not wired in, and no profile: it runs on its caller's harness, model and tools, in the task's project or its caller's. A project outside what the caller's token covers cannot be named, so NotAllowed arises for the mode only." }]
 }
@@ -1601,6 +1604,29 @@ impl.Bind(ref.component("engine").operation("create_bot")) {
     ]
 }
 
+impl.Bind(ref.component("engine").operation("manage_sessions")) {
+    code = [
+        impl.symbol("Engine::sessions_for_agent", file = "crates/botd-engine/src/tools/session.rs", purpose = "Takes a sessions call from the bot's own thread in a turn, refuses a worker, and checks it against the bot's sessions key before it does anything.")
+        impl.symbol("Engine::start_session", file = "crates/botd-engine/src/tools/session.rs", purpose = "Holds the step for the person when start_session is in ask_before, and otherwise opens a plain session on the project with the bot's profile, model, tools and permission mode, with a first message that names the bot, as one fact on the bot's origin that the same call in the same turn repeats.")
+        impl.symbol("Engine::list_sessions", file = "crates/botd-engine/src/tools/session.rs", purpose = "Lists every plain session that is not archived, newest first, for a bot whose sessions is manage.")
+        impl.symbol("answer", file = "crates/botd-server/src/sessions.rs", purpose = "Answers a sessions request only for an agent that the server ties to a thread, with a wire code for each refusal.")
+    ]
+    verified_by = [
+        impl.symbol("a_bot_with_sessions_opens_a_plain_session_that_says_who_opened_it", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A bot with sessions opens a session in the bot's permission mode and profile whose first message names the bot, and the same call in the same turn names the same session.")
+        impl.symbol("a_bot_without_sessions_is_refused_and_opens_nothing", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A bot whose sessions is none is refused, naming the key.")
+        impl.symbol("listing_sessions_takes_manage_and_start_is_not_enough", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "Start cannot list and manage can.")
+        impl.symbol("a_session_needs_a_prompt_and_a_project_that_is_a_folder", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A project that is no folder and an empty prompt are refused.")
+        impl.symbol("a_worker_opens_no_session", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A worker may not open sessions.")
+        impl.symbol("a_held_session_waits_for_the_person_and_opens_once_when_approved", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A start_session that ask_before holds opens nothing until the person approves, shows the project and the prompt, and then opens one session.")
+        impl.symbol("a_denied_session_never_opens", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A denied session never opens.")
+        impl.symbol("a_server_wide_hold_applies_to_a_bot_that_names_none", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "[threads] ask_before holds start_session for a bot whose file does not.")
+        impl.symbol("a_bot_never_gives_a_bot_more_sessions_than_it_has", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A bot cannot configure another bot to wider sessions than its own.")
+        impl.symbol("a_new_bot_opens_no_sessions_whatever_its_maker_may", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A bot written by create_bot has sessions none.")
+        impl.symbol("the_person_opens_sessions_with_a_thread_command_and_not_this_request", file = "crates/botd-server/tests/sessions.rs", purpose = "An operator's sessions request is forbidden.")
+    ]
+    unverified = [impl.Gap { reason = "Reading, messaging, interrupting and stopping a session or a thread the bot did not start are not built, and the picker does not show which bot opened a session. No test drives a sessions request from an agent process through the server, and the manual run did." }]
+}
+
 impl.Bind(ref.invariant("bot_reach_is_checked")) {
     verified_by = [
         impl.symbol("a_bot_messages_the_bots_its_file_names_and_no_others", file = "crates/botd-engine/tests/access.rs", purpose = "A message outside talk_to is refused, changes nothing and is a step of the log naming the key.")
@@ -1612,8 +1638,10 @@ impl.Bind(ref.invariant("bot_reach_is_checked")) {
         impl.symbol("a_bot_whose_file_cannot_be_read_keeps_its_place_and_loses_its_reach", file = "crates/botd-engine/tests/access.rs", purpose = "A bot whose file stops loading reaches no bot and writes none, whatever its last file said.")
         impl.symbol("an_access_table_is_read_and_checked", file = "crates/botd-config/tests/bots.rs", purpose = "Each key of the access table is read and an unknown name, group or value is refused.")
         impl.symbol("a_bot_with_no_access_table_reaches_no_other_bot", file = "crates/botd-config/tests/bots.rs", purpose = "A bot file with no table reads as reaching no bot.")
+        impl.symbol("a_bot_without_sessions_is_refused_and_opens_nothing", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A bot whose sessions is none is refused opening and listing sessions, and nothing opens.")
+        impl.symbol("a_worker_opens_no_session", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A worker thread of a bot that manages sessions is refused.")
     ]
-    unverified = [impl.Gap { reason = "Session actions are not built, so none is checked. An agent cannot change an access table through any tool, and no test asks for one." }]
+    unverified = [impl.Gap { reason = "Reading, messaging and stopping sessions and threads that a bot did not start are not built, so none is checked. An agent cannot change an access table through any tool, and no test asks for one." }]
 }
 
 impl.Bind(ref.invariant("bot_chains_are_bounded")) {
@@ -1975,5 +2003,11 @@ impl.Bind(ref.requirement("agents_use_bot")) {
     verified_by = [
         impl.symbol("help_agent_names_every_command_the_program_has", file = "crates/botd/tests/cli.rs", purpose = "bot help --agent has a section for every command the program lists."),
         impl.symbol("a_skill_is_written_as_a_plugin_and_nothing_else", file = "crates/botd-harness-claude/src/skills.rs", purpose = "A skill is written as a plugin folder with its manifest and SKILL.md."),
+        impl.symbol("skills_are_in_the_system_prompt_as_blocks_before_the_date", file = "crates/botd-harness-botd/src/catalog.rs", purpose = "The botd harness puts each skill in its system prompt as a named block."),
+        impl.symbol("a_new_session_gets_the_skills_in_its_first_prompt_only", file = "crates/botd-harness-acp/tests/agent.rs", purpose = "An ACP agent gets the skills as the first block of the first prompt of a new session, and none after."),
+        impl.symbol("a_resumed_session_is_not_given_the_skills_again", file = "crates/botd-harness-acp/tests/agent.rs", purpose = "A resumed ACP session is not given the skills again."),
+        impl.symbol("a_new_session_gets_the_skills_ahead_of_its_first_prompt_only", file = "crates/botd-harness-pi/tests/rpc.rs", purpose = "pi gets the skills ahead of the first prompt of a new session, and none after."),
+        impl.symbol("the_agent_reference_says_how_to_open_a_session_and_what_it_needs", file = "crates/botd/tests/agent_sessions.rs", purpose = "bot help --agent says how a bot opens a session and what that needs."),
     ]
+    unverified = [impl.Gap { reason = "The Codex harness is not built, so its way of taking a skill is not either. No test reads a pi, ACP or botd-harness skill hand-off through the engine: each adapter's own tests prove its half." }]
 }
