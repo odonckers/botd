@@ -18,7 +18,7 @@ use tokio::sync::oneshot;
 const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Running {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     db: Option<TestDatabase>,
     paths: XdgPaths,
     stop: Option<oneshot::Sender<()>>,
@@ -67,7 +67,7 @@ impl Running {
         config: &botd_config::Config,
         provider: Provider,
     ) -> Self {
-        let log = dir.path().join("fake.log");
+        let log = fake_log(&paths);
         let server = Server::start(&paths, config, |ledger| match provider {
             Provider::None => Vec::new(),
             Provider::Idle => vec![fake_driver(ledger, None)],
@@ -81,7 +81,7 @@ impl Running {
             let _ = stopped.await;
         }));
         Self {
-            dir,
+            _dir: dir,
             db,
             paths,
             stop: Some(stop),
@@ -95,7 +95,7 @@ impl Running {
         let _ = self.stop.take().unwrap().send(());
         self.task.take().unwrap().await.unwrap();
         let Self {
-            dir,
+            _dir: dir,
             db,
             paths,
             live,
@@ -144,6 +144,11 @@ impl Running {
         }
         stream
     }
+}
+
+/// Where the held fake logs, in the server's state directory.
+fn fake_log(paths: &XdgPaths) -> std::path::PathBuf {
+    paths.dir(botd_config::Dir::State).join("fake.log")
 }
 
 /// Which provider instances a server has.
@@ -854,7 +859,7 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
         let _ = stopped.await;
     }));
     let running = Running {
-        dir: tempfile::tempdir().unwrap(),
+        _dir: tempfile::tempdir().unwrap(),
         db: None,
         paths,
         stop: Some(stop),
@@ -1484,7 +1489,7 @@ impl Running {
     /// The sessions the held fake opened with the endpoint, once there are
     /// `count` of them.
     async fn granted(&self, count: usize) -> Vec<Granted> {
-        let log = self.dir.path().join("fake.log");
+        let log = fake_log(&self.paths);
         for _ in 0..300 {
             let lines: Vec<Granted> = std::fs::read_to_string(&log)
                 .unwrap_or_default()
