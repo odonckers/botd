@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use botd_domain::{BotName, MemoryAnswer, MemoryCall};
+use botd_domain::{BotName, MemoryAnswer, MemoryCall, Origin};
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -35,6 +35,9 @@ pub enum Observation {
         call: Uuid,
         kind: CallKind,
         bot: BotName,
+        /// Who the client was made to act for, if it was. The memory server
+        /// never sees it; the record of the call does.
+        by: Option<Origin>,
         /// The request the call sent. A bulk import is its file count.
         input: Value,
     },
@@ -42,6 +45,7 @@ pub enum Observation {
         call: Uuid,
         kind: CallKind,
         bot: BotName,
+        by: Option<Origin>,
         /// What the server answered, or why there was no answer. A bulk
         /// export is its file count.
         outcome: Result<Value, String>,
@@ -61,6 +65,7 @@ pub(crate) struct Watch {
     call: Uuid,
     kind: CallKind,
     bot: BotName,
+    by: Option<Origin>,
     done: bool,
 }
 
@@ -69,6 +74,7 @@ impl Watch {
         observer: &Arc<dyn Observer>,
         kind: CallKind,
         bot: &BotName,
+        by: Option<&Origin>,
         input: Value,
     ) -> Self {
         let call = Uuid::new_v4();
@@ -76,6 +82,7 @@ impl Watch {
             call,
             kind,
             bot: bot.clone(),
+            by: by.cloned(),
             input,
         });
         Self {
@@ -83,6 +90,7 @@ impl Watch {
             call,
             kind,
             bot: bot.clone(),
+            by: by.cloned(),
             done: false,
         }
     }
@@ -97,6 +105,7 @@ impl Watch {
             call: self.call,
             kind: self.kind,
             bot: self.bot.clone(),
+            by: self.by.clone(),
             outcome,
         });
     }

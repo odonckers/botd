@@ -2,7 +2,7 @@
 //! effect still owes, which refusals a receipt keeps, and a thread whose
 //! batch the store refuses every time.
 
-use botd_store::testing::origin;
+use botd_store::testing::{identity, origin};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,7 +18,10 @@ use botd_store::{Batch, Decision, Durability, Store};
 
 use super::*;
 use crate::bots::MemoryFault;
+use crate::runner::{Interrupt, Job};
 use crate::{Engine, EngineConfig, NoCheckpoints};
+use botd_domain::Feature;
+use botd_provider::TurnInput;
 
 const THREAD: ThreadId = ThreadId::from_u128(0x7);
 const OTHER: ThreadId = ThreadId::from_u128(0x8);
@@ -99,7 +102,19 @@ fn answered() -> (ThreadStream, Effect) {
         },
     };
     let events = state.decide(&answer).unwrap();
-    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &state, &events)[0];
+    let (id, by) = (identity(), origin());
+    let acting = effects::Acting {
+        identity: &id,
+        origin: &by,
+    };
+    let effect = effects::owed(
+        THREAD,
+        botd_domain::ThreadRole::Session,
+        &state,
+        &events,
+        &acting,
+    )
+    .remove(0);
     for event in events {
         state.apply(&event, now()).unwrap();
     }
@@ -111,7 +126,7 @@ fn an_answer_is_handed_out_only_while_its_turn_runs() {
     let (mut state, effect) = answered();
     let drivers = BTreeMap::new();
     assert!(matches!(
-        handout(THREAD, &state, &drivers, effect),
+        handout(THREAD, &state, &drivers, effect.clone()),
         Some(Handout::Job(Job::Answer { turn: TURN, .. }))
     ));
 
@@ -172,7 +187,7 @@ impl Harness {
             memory: Err("no memory in these tests".to_owned()),
             activity: crate::ActivityConfig::new(dir.path().join("attachments")),
             tool_endpoint: None,
-            identity: crate::Identity::new(botd_domain::DaemonName::new("test").unwrap(), "owen"),
+            identity: identity(),
         })
         .await
         .unwrap();
@@ -206,7 +221,8 @@ impl Harness {
             running: BTreeSet::new(),
             settling: Vec::new(),
             redelivery: super::Redelivery::default(),
-            cause: Vec::new(),
+            chain: Vec::new(),
+            author: None,
         };
         (actor, reports)
     }
@@ -572,10 +588,11 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
             target: THREAD,
             kind: Kind::StartTurn,
             subject: Subject::Turn(turn),
+            origin: origin(),
         };
         let job = Job::StartTurn {
             role: botd_domain::ThreadRole::Session,
-            effect,
+            effect: effect.clone(),
             provider: ProviderInstanceId(provider.to_owned()),
             input: TurnInput {
                 thread: THREAD,
@@ -650,6 +667,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
         target: THREAD,
         kind,
         subject: Subject::Turn(TURN),
+        origin: origin(),
     };
     runner.job(Job::StartTurn {
         role: botd_domain::ThreadRole::Session,
@@ -799,7 +817,7 @@ async fn the_memory_item_is_one_fact_and_goes_when_the_server_answers() {
     assert_eq!(actor.state.version(), version);
 
     // The server answered, and refused the turn for good: it is there.
-    let effect = Effect::new(THREAD, Kind::Remember, Subject::Turn(TURN));
+    let effect = Effect::new(THREAD, Kind::Remember, Subject::Turn(TURN), origin());
     actor
         .remembered(effect, Remembered::Dropped("no".to_owned()))
         .await
@@ -857,7 +875,15 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
                     },
                 })
                 .unwrap();
-            let owed = effects::bot_owed(&state, &events);
+            let (id, by) = (identity(), origin());
+            let owed = effects::bot_owed(
+                &state,
+                &events,
+                &effects::Acting {
+                    identity: &id,
+                    origin: &by,
+                },
+            );
             assert_eq!(owed.len(), 1, "the new thread is the one effect owed");
             store
                 .commit(

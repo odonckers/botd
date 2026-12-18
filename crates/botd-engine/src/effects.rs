@@ -12,9 +12,9 @@
 //! So every derived id names its thread as well as its source.
 
 use botd_domain::{
-    APPROVE, BotEvent, BotId, BotStream, CommandId, DecisionAnswer, DecisionId, InboxId,
-    InboxSource, ItemId, RequestId, RequestResolution, StreamId, TaskId, ThreadEvent, ThreadId,
-    ThreadRole, ThreadStream, TurnId,
+    APPROVE, BotEvent, BotId, BotStream, CommandId, DecisionAnswer, DecisionId, Identity, InboxId,
+    InboxSource, ItemId, Origin, RequestId, RequestResolution, StreamId, TaskId, ThreadEvent,
+    ThreadId, ThreadRole, ThreadStream, TurnId,
 };
 use botd_store::{EffectKind, NewEffect, PendingEffect};
 use serde_json::json;
@@ -104,19 +104,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// Whether the effect carries a message or a hand-off from one stream to
-    /// another, so what it commits keeps the origin of what it carries.
-    pub(crate) const fn relays(self) -> bool {
-        matches!(
-            self,
-            Self::InboxQueue
-                | Self::HandOff
-                | Self::HandBack
-                | Self::HandedReport
-                | Self::WorkerResult
-        )
-    }
-
     const fn name(self) -> &'static str {
         match self {
             Self::StartTurn => "provider.start_turn",
@@ -186,18 +173,52 @@ pub(crate) enum Subject {
     },
 }
 
+/// Who the batch that owes effects is by, for the origin each effect gets.
+pub(crate) struct Acting<'a> {
+    pub(crate) identity: &'a Identity,
+    /// The origin of the batch that owes them.
+    pub(crate) origin: &'a Origin,
+}
+
+impl Acting<'_> {
+    /// What a message or a hand-off the effect carries from one stream to
+    /// another is by: whoever sent it, so the stream it reaches sees who.
+    pub(crate) fn sent(&self) -> Origin {
+        self.origin.clone()
+    }
+
+    /// What anything else the batch owes is by: the daemon, doing it for
+    /// whom the batch's work acts for.
+    pub(crate) fn daemon(&self) -> Origin {
+        self.identity.daemon_origin(&self.origin.chain())
+    }
+
+    /// An effect the daemon carries out for the batch's chain.
+    pub(crate) fn effect(&self, target: ThreadId, kind: Kind, subject: Subject) -> Effect {
+        Effect::new(target, kind, subject, self.daemon())
+    }
+
+    /// An effect that carries what the batch's author sent.
+    pub(crate) fn relayed(&self, target: ThreadId, kind: Kind, subject: Subject) -> Effect {
+        Effect::new(target, kind, subject, self.sent())
+    }
+}
+
 /// One owed effect.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Effect {
     pub(crate) id: CommandId,
     /// The thread whose actor carries the effect out.
     pub(crate) target: ThreadId,
     pub(crate) kind: Kind,
     pub(crate) subject: Subject,
+    /// What carrying the effect out is by. It is kept with the effect, so
+    /// work that resumes after a restart acts for the same people.
+    pub(crate) origin: Origin,
 }
 
 impl Effect {
-    pub(crate) fn new(target: ThreadId, kind: Kind, subject: Subject) -> Self {
+    pub(crate) fn new(target: ThreadId, kind: Kind, subject: Subject, origin: Origin) -> Self {
         let source = match subject {
             Subject::Turn(t) => t.as_uuid(),
             Subject::Request(r) => r.as_uuid(),
@@ -213,10 +234,11 @@ impl Effect {
             target,
             kind,
             subject,
+            origin,
         }
     }
 
-    pub(crate) fn to_new(self) -> NewEffect {
+    pub(crate) fn to_new(&self) -> NewEffect {
         let payload = match self.subject {
             Subject::Turn(t) => json!({ "turn": t.to_string() }),
             Subject::Request(r) => json!({ "request": r.to_string() }),
@@ -234,11 +256,13 @@ impl Effect {
             kind: EffectKind(self.kind.name().to_owned()),
             schema_version: PAYLOAD_VERSION,
             payload,
+            origin: self.origin.clone(),
         }
     }
 
     /// Reads a stored effect back. `None` for a kind this build does not know.
-    pub(crate) fn from_pending(pending: &PendingEffect) -> Option<Self> {
+    /// An effect stored before origins existed acts for `owed_before`.
+    pub(crate) fn from_pending(pending: &PendingEffect, owed_before: &Origin) -> Option<Self> {
         let StreamId::Thread(thread) = pending.target else {
             return None;
         };
@@ -264,7 +288,11 @@ impl Effect {
         } else {
             Subject::Capture(InboxId::from_uuid(field("capture")?))
         };
-        let effect = Self::new(thread, kind, subject);
+        let origin = pending
+            .origin
+            .clone()
+            .unwrap_or_else(|| owed_before.clone());
+        let effect = Self::new(thread, kind, subject, origin);
         (effect.id == pending.command).then_some(effect)
     }
 }
@@ -282,6 +310,7 @@ pub(crate) fn owed(
     role: ThreadRole,
     before: &ThreadStream,
     events: &[ThreadEvent],
+    acting: &Acting<'_>,
 ) -> Vec<Effect> {
     let settled_here = |turn: &TurnId| {
         events
@@ -294,22 +323,18 @@ pub(crate) fn owed(
     for event in events {
         match event {
             ThreadEvent::TurnStarting { turn, .. } => {
-                owed.push(Effect::new(thread, Kind::StartTurn, Subject::Turn(*turn)));
+                owed.push(acting.effect(thread, Kind::StartTurn, Subject::Turn(*turn)));
             }
             ThreadEvent::InterruptRequested { turn } => {
-                owed.push(Effect::new(thread, Kind::Interrupt, Subject::Turn(*turn)));
+                owed.push(acting.effect(thread, Kind::Interrupt, Subject::Turn(*turn)));
             }
             ThreadEvent::RequestResolved {
                 request,
                 resolution: RequestResolution::Answered { .. },
                 ..
-            } => owed.push(Effect::new(
-                thread,
-                Kind::Answer,
-                Subject::Request(*request),
-            )),
+            } => owed.push(acting.effect(thread, Kind::Answer, Subject::Request(*request))),
             ThreadEvent::TurnFinishing { turn, .. } if !settled_here(turn) => {
-                owed.push(Effect::new(thread, Kind::Settle, Subject::Turn(*turn)));
+                owed.push(acting.effect(thread, Kind::Settle, Subject::Turn(*turn)));
             }
             ThreadEvent::DecisionAnswered {
                 decision,
@@ -320,26 +345,18 @@ pub(crate) fn owed(
                     .and_then(|t| t.decision(*decision))
                     .is_some_and(|d| d.gate().is_some()) =>
             {
-                owed.push(Effect::new(
-                    thread,
-                    Kind::Release,
-                    Subject::Decision(*decision),
-                ));
+                owed.push(acting.effect(thread, Kind::Release, Subject::Decision(*decision)));
             }
             ThreadEvent::TurnRunning { turn } => {
                 if let Some(InboxSource::Task { task }) = carried(turn) {
-                    owed.push(Effect::new(thread, Kind::TaskTaken, Subject::Task(task)));
+                    owed.push(acting.effect(thread, Kind::TaskTaken, Subject::Task(task)));
                 }
             }
             ThreadEvent::TurnSettled { turn, .. } => match role {
                 ThreadRole::Standing { .. } => {
-                    owed.push(Effect::new(thread, Kind::Remember, Subject::Turn(*turn)));
+                    owed.push(acting.effect(thread, Kind::Remember, Subject::Turn(*turn)));
                     if matches!(carried(turn), Some(InboxSource::Capture { .. })) {
-                        owed.push(Effect::new(
-                            thread,
-                            Kind::CaptureCheck,
-                            Subject::Turn(*turn),
-                        ));
+                        owed.push(acting.effect(thread, Kind::CaptureCheck, Subject::Turn(*turn)));
                     }
                 }
                 ThreadRole::Worker { parent, .. } => owed.push(Effect::new(
@@ -349,6 +366,7 @@ pub(crate) fn owed(
                         thread,
                         turn: *turn,
                     },
+                    acting.sent(),
                 )),
                 ThreadRole::Session | ThreadRole::Unknown => {}
             },
@@ -360,7 +378,7 @@ pub(crate) fn owed(
 
 /// The stored rows for `effects`.
 pub(crate) fn rows(effects: &[Effect]) -> Vec<NewEffect> {
-    effects.iter().map(|e| e.to_new()).collect()
+    effects.iter().map(Effect::to_new).collect()
 }
 
 /// The ids of the turn and the message that deliver an inbox item for the
@@ -388,7 +406,11 @@ pub(crate) fn delivery(
 /// task or capture filed is put in the standing thread's inbox, a capture
 /// that was filed no longer needs attention, and a worker whose task ended
 /// is stopped, as are the questions the standing thread asked about it.
-pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
+pub(crate) fn bot_owed(
+    before: &BotStream,
+    events: &[BotEvent],
+    acting: &Acting<'_>,
+) -> Vec<Effect> {
     let bot = before.id();
     let mut standing = before.bot().and_then(|b| b.standing()).map(|s| s.thread);
     let workers_of = |task: TaskId| {
@@ -402,45 +424,37 @@ pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
     for event in events {
         match event {
             BotEvent::StandingThreadOpened { thread, .. } => {
-                owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)));
+                owed.push(acting.effect(*thread, Kind::OpenThread, Subject::Bot(bot)));
                 if let Some(old) = standing.replace(*thread) {
-                    owed.push(Effect::new(old, Kind::ArchiveStanding, Subject::Bot(bot)));
+                    owed.push(acting.effect(old, Kind::ArchiveStanding, Subject::Bot(bot)));
                 }
             }
             BotEvent::WorkerStarted { thread, .. } => {
-                owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)));
+                owed.push(acting.effect(*thread, Kind::OpenThread, Subject::Bot(bot)));
             }
             BotEvent::TaskSubmitted { task, .. } | BotEvent::TaskReceived { task, .. } => {
                 if let Some(thread) = standing {
-                    owed.push(Effect::new(thread, Kind::InboxQueue, Subject::Task(*task)));
+                    owed.push(acting.relayed(thread, Kind::InboxQueue, Subject::Task(*task)));
                 }
             }
             BotEvent::TaskHandedOff { handed, .. } => {
                 if let Some(thread) = standing {
-                    owed.push(Effect::new(thread, Kind::HandOff, Subject::Task(*handed)));
+                    owed.push(acting.relayed(thread, Kind::HandOff, Subject::Task(*handed)));
                 }
             }
             BotEvent::HandedOffEnded { handed, .. } => {
                 if let Some(thread) = standing {
-                    owed.push(Effect::new(
-                        thread,
-                        Kind::HandedReport,
-                        Subject::Task(*handed),
-                    ));
+                    owed.push(acting.relayed(thread, Kind::HandedReport, Subject::Task(*handed)));
                 }
             }
             BotEvent::CaptureStored { capture, .. } => {
                 if let Some(thread) = standing {
-                    owed.push(Effect::new(
-                        thread,
-                        Kind::InboxQueue,
-                        Subject::Capture(*capture),
-                    ));
+                    owed.push(acting.relayed(thread, Kind::InboxQueue, Subject::Capture(*capture)));
                 }
             }
             BotEvent::CaptureFiled { capture, .. } => {
                 if let Some(thread) = standing {
-                    owed.push(Effect::new(
+                    owed.push(acting.effect(
                         thread,
                         Kind::WithdrawCapture,
                         Subject::Capture(*capture),
@@ -453,19 +467,15 @@ pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
                     .and_then(|b| b.task(*task))
                     .is_some_and(|t| t.handed_from().is_some() && t.phase().is_open());
                 if let (Some(thread), true) = (standing, handed_over) {
-                    owed.push(Effect::new(thread, Kind::HandBack, Subject::Task(*task)));
+                    owed.push(acting.relayed(thread, Kind::HandBack, Subject::Task(*task)));
                 }
                 if let Some(thread) = standing {
-                    owed.push(Effect::new(
-                        thread,
-                        Kind::WithdrawTask,
-                        Subject::Task(*task),
-                    ));
+                    owed.push(acting.effect(thread, Kind::WithdrawTask, Subject::Task(*task)));
                 }
                 owed.extend(
-                    workers_of(*task)
-                        .into_iter()
-                        .map(|worker| Effect::new(worker, Kind::WorkerStop, Subject::Task(*task))),
+                    workers_of(*task).into_iter().map(|worker| {
+                        acting.effect(worker, Kind::WorkerStop, Subject::Task(*task))
+                    }),
                 );
             }
             _ => {}

@@ -44,6 +44,13 @@ impl Identity {
         Address::new(name, &self.daemon)
     }
 
+    /// Whom work that follows from a fact by `origin` acts for: the chain
+    /// of that origin. A fact written before origins existed has none, and
+    /// what follows from it acts for the person who runs the daemon.
+    pub fn acting_for(&self, origin: Option<&Origin>) -> Vec<Address> {
+        origin.map_or_else(|| vec![self.owner.clone()], Origin::chain)
+    }
+
     /// The owner typing in a front end on the server's own socket, which is
     /// the only front end there is: the local socket's peer is the owner.
     pub fn local_origin(&self) -> Origin {

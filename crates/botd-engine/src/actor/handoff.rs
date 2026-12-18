@@ -35,7 +35,7 @@ impl Actor {
     /// it over is told how.
     pub(super) async fn handing_off(
         &self,
-        effect: Effect,
+        effect: &Effect,
         handed: TaskId,
     ) -> Result<Option<Handout>, Fatal> {
         let Some(bot) = self.role().standing_bot() else {
@@ -74,7 +74,7 @@ impl Actor {
             hops: spec.hops,
         };
         let id = effects::derived("receive", self.id, handed.as_uuid());
-        let origin = self.effect_origin(effect).await;
+        let origin = effect.origin.clone();
         match stream::bot_fact(&self.shared, spec.to, id, origin, move |s| {
             s.decide(&command)
         })
@@ -124,7 +124,7 @@ impl Actor {
     /// ended.
     pub(super) async fn handed_report(
         &self,
-        effect: Effect,
+        effect: &Effect,
         handed: TaskId,
     ) -> Result<Option<EngineCommand>, Fatal> {
         let Some(bot) = self.own_bot().await? else {
@@ -197,7 +197,7 @@ impl Actor {
             text: format!("The person approved your step (decision {decision}). {said}"),
             hops: Hops::ZERO,
         };
-        self.record_done(effect, &[command]).await
+        self.record_done(&effect, &[command]).await
     }
 }
 

@@ -443,7 +443,12 @@ async fn a_memory_call_is_a_span_for_the_bot() {
             .is_empty()
     );
     engine
-        .curate_memory(&scout, Mind::Bot, MemoryCall::List(MemoryQuery::default()))
+        .curate_memory(
+            origin(),
+            &scout,
+            Mind::Bot,
+            MemoryCall::List(MemoryQuery::default()),
+        )
         .await
         .unwrap();
 

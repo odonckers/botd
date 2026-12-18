@@ -67,6 +67,7 @@ impl Actor {
             return;
         };
         let me = self.me.clone();
+        let memory = memory.acting(effect.origin.clone());
         let task = tokio::spawn(async move {
             let answer = memory.remember(&job.bot, &job.memory).await;
             let outcome = Remembered::of(&answer);
@@ -91,12 +92,12 @@ impl Actor {
         match outcome {
             Remembered::Stored => {
                 self.memory_reached().await?;
-                self.record_done(effect, &[]).await?;
+                self.record_done(&effect, &[]).await?;
             }
             Remembered::Dropped(why) => {
                 self.memory_reached().await?;
-                self.record_dropped(effect, &why);
-                self.record_done(effect, &[]).await?;
+                self.record_dropped(&effect, &why);
+                self.record_done(&effect, &[]).await?;
             }
             Remembered::Retry(fault) => {
                 self.memory_missing(&fault).await?;

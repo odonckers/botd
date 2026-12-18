@@ -10,17 +10,29 @@ use tokio::sync::oneshot;
 use crate::connection::{Context, answer, engine_code, error};
 use crate::hub;
 
+/// What a request to hand a bot work says.
+pub(crate) struct Draft {
+    pub(crate) prompt: String,
+    pub(crate) bot: Option<BotName>,
+    pub(crate) project: Option<ProjectSelector>,
+    pub(crate) title: Option<String>,
+}
+
 /// Hands a bot the work. A request that names no bot goes to the server's
 /// default bot.
 pub(crate) async fn submit(
     context: &Context,
     id: CallId,
+    by: botd_domain::Origin,
     command: CommandId,
-    prompt: String,
-    bot: Option<BotName>,
-    project: Option<ProjectSelector>,
-    title: Option<String>,
+    draft: Draft,
 ) -> ServerFrame {
+    let Draft {
+        prompt,
+        bot,
+        project,
+        title,
+    } = draft;
     let named = match bot {
         Some(bot) => bot,
         None => match default_bot(context) {
@@ -34,11 +46,7 @@ pub(crate) async fn submit(
         title,
         project,
     };
-    match context
-        .engine
-        .submit_task(command, context.origin(), request)
-        .await
-    {
+    match context.engine.submit_task(command, by, request).await {
         Ok(submitted) => ServerFrame::Response(ResponseFrame {
             id,
             body: ResponseBody::TaskSubmitted {
@@ -76,13 +84,14 @@ pub(crate) async fn read(context: &Context, id: CallId, task: TaskId) -> ServerF
 pub(crate) async fn command(
     context: &Context,
     id: CallId,
+    by: botd_domain::Origin,
     bot: BotId,
     command_id: CommandId,
     command: BotCommand,
 ) -> ServerFrame {
     match context
         .engine
-        .bot_command(bot, command_id, context.origin(), command)
+        .bot_command(bot, command_id, by, command)
         .await
     {
         Ok(Outcome::Rejected(Rejection::NotCreated)) => error(

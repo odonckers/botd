@@ -28,31 +28,31 @@
 mod commit;
 mod decisions;
 mod handoff;
+mod handout;
 mod inbox;
 mod memory;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    Address, Attention, BotEngineCommand, BotId, Capability, CommandId, EngineCommand, Feature,
-    ItemContent, Origin, ProviderInstanceId, Rejection, RequestResolution, StepKind, ThreadCommand,
-    ThreadId, ThreadRole, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, Withdraw,
+    Address, Attention, BotEngineCommand, Capability, CommandId, EngineCommand, Origin, Rejection,
+    StepKind, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnCheckpoint, TurnId,
+    TurnOutcome, TurnPhase, Withdraw,
 };
-use botd_provider::{ProviderDriver, ProviderEvent, TurnInput};
-use botd_store::{CommitError, NewStep, Outcome};
+use botd_provider::ProviderEvent;
+use botd_store::{CommitError, EventRef, Outcome};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use self::commit::{Id, Who, decide_all};
-use self::handoff::ReleaseJob;
+use self::handout::{Handout, handout};
 use self::inbox::Redelivery;
 pub(crate) use self::memory::Remembered;
-use crate::bots::RememberJob;
 use crate::effects::{self, Effect, Kind, Subject};
-use crate::runner::{Answered, Done, Interrupt, Job, Report, Runner, RunnerHandle};
+use crate::runner::{Answered, Done, Report, Runner, RunnerHandle};
 use crate::steps::Whose;
 use crate::store::CommitFailure;
 use crate::{EngineError, Shared, now};
@@ -159,6 +159,12 @@ enum Fatal {
     Refused(String),
 }
 
+impl From<EngineError> for Fatal {
+    fn from(_: EngineError) -> Self {
+        Self::Storage
+    }
+}
+
 impl From<CommitFailure> for Fatal {
     fn from(failure: CommitFailure) -> Self {
         match failure {
@@ -183,10 +189,13 @@ struct Actor {
     settling: Vec<AbortHandle>,
     /// How soon the inbox item that failed to be delivered is tried again.
     redelivery: Redelivery,
-    /// Whom the thread works for now: the chain of the latest message a
-    /// person or a bot sent it. What the daemon and the agent write here act
-    /// for it.
-    cause: Vec<Address>,
+    /// Whom the latest turn of the thread works for: the chain of the
+    /// message or inbox item the turn answers, bound when the turn starts.
+    /// What the daemon and the agent write while it runs act for it.
+    chain: Vec<Address>,
+    /// The bot's address, which what its agent writes is by. `None` for a
+    /// session, whose agent has no address of its own.
+    author: Option<Address>,
 }
 
 /// Why the actor's loop ended.
@@ -237,7 +246,8 @@ async fn run(
                 running: BTreeSet::new(),
                 settling: Vec::new(),
                 redelivery: Redelivery::default(),
-                cause: Vec::new(),
+                chain: Vec::new(),
+                author: None,
             };
             let outcome = match actor.start_up().await {
                 Ok(started) => {
@@ -397,7 +407,13 @@ impl Actor {
     /// Does for the thread what boot does: settles a turn left in flight,
     /// then picks up the thread's pending effects.
     async fn start_up(&mut self) -> Result<Started, Fatal> {
-        self.cause = self.load_cause().await?;
+        self.refresh_author().await?;
+        if let Some(turn) = self.in_flight() {
+            self.chain = self
+                .shared
+                .chain_of(self.id, EventRef::TurnStarting(turn))
+                .await?;
+        }
         let recovered = self.recover().await?;
         let effects = self.resume_pending().await?;
         self.drain().await?;
@@ -491,16 +507,41 @@ impl Actor {
                 };
                 self.running.remove(&effect.id);
                 let command = EngineCommand::SettleTurn { turn, checkpoint };
-                self.record_done(effect, &[command]).await?;
+                self.record_done(&effect, &[command]).await?;
             }
             Msg::Shutdown { .. } => {}
         }
         Ok(())
     }
 
-    /// Whose steps this thread's are.
-    fn whose(&self) -> Whose {
-        Whose::new(self.id, self.role())
+    /// Whose steps this thread's are, when they are by `origin`.
+    fn whose(&self, origin: &Origin) -> Whose {
+        Whose::new(self.id, self.role(), origin.clone())
+    }
+
+    /// The turn in flight, if there is one.
+    fn in_flight(&self) -> Option<TurnId> {
+        self.state
+            .thread()
+            .and_then(|t| t.in_flight_turn())
+            .map(botd_domain::Turn::id)
+    }
+
+    /// Takes the address of the thread's bot from the bot's own stream, the
+    /// record of its name, so a bot whose file is gone keeps its address. A
+    /// name that cannot be a bot's address stops the actor.
+    async fn refresh_author(&mut self) -> Result<(), Fatal> {
+        let Some(bot) = self.role().bot() else {
+            self.author = None;
+            return Ok(());
+        };
+        let state = self.bot_stream(bot).await?;
+        let name = state
+            .bot()
+            .map(|b| b.name().clone())
+            .ok_or_else(|| Fatal::Refused(format!("the bot {bot} of this thread has no record")))?;
+        self.author = Some(self.shared.identity.bot(&name).map_err(Fatal::Refused)?);
+        Ok(())
     }
 
     fn role(&self) -> ThreadRole {
@@ -510,16 +551,17 @@ impl Actor {
     }
 
     /// Records that a turn will not be remembered, and why.
-    fn record_dropped(&self, effect: Effect, why: &str) {
+    fn record_dropped(&self, effect: &Effect, why: &str) {
         tracing::warn!(thread = %self.id, %why, "a turn was not remembered; the memory server refused it");
-        let mut step = NewStep::point(
+        let whose = Whose::new(self.id, self.role(), effect.origin.clone());
+        let mut step = whose.point(
             StepKind::BotRememberDropped,
             format!("not remembered: {why}"),
         );
         if let Subject::Turn(turn) = effect.subject {
             step = step.in_turn(turn);
         }
-        self.shared.steps.record(self.whose().attach(step));
+        self.shared.steps.record(step);
     }
 
     async fn on_report(&mut self, report: Report) -> Result<(), Fatal> {
@@ -550,8 +592,8 @@ impl Actor {
             Report::Done { effect, done } => {
                 self.running.remove(&effect.id);
                 let commands: Vec<EngineCommand> =
-                    self.ended_by(effect, done).into_iter().collect();
-                self.record_done(effect, &commands).await?;
+                    self.ended_by(&effect, done).into_iter().collect();
+                self.record_done(&effect, &commands).await?;
             }
             Report::Ended { left_open } => {
                 if let Some(turn) = left_open {
@@ -605,13 +647,22 @@ impl Actor {
             };
             let id = Id::Derived(effects::derived("start", self.id, next.as_uuid()));
             let command = EngineCommand::StartTurn { turn: next };
+            // The turn works for whom the message that queued it came from.
+            let chain = self
+                .shared
+                .chain_of(self.id, EventRef::TurnQueued(next))
+                .await?;
+            self.refresh_author().await?;
             if let Outcome::Rejected(rejection) = self
-                .commit(id, Who::Daemon, |s| s.decide_engine(&command))
+                .commit(id, Who::DaemonFor(chain.clone()), |s| {
+                    s.decide_engine(&command)
+                })
                 .await?
             {
                 tracing::error!(thread = %self.id, turn = %next, %rejection, "the next turn was refused");
                 return Ok(());
             }
+            self.chain = chain;
         }
     }
 
@@ -628,7 +679,7 @@ impl Actor {
             (Kind::OpenThread, Subject::Bot(bot)) => self.opening(bot).await?.map(Handout::Facts),
             (Kind::InboxQueue, about) => self.queueing(about).await?.map(Handout::fact),
             (Kind::WorkerResult, Subject::Worker { thread, turn }) => {
-                self.resulting(effect, thread, turn).await?
+                self.resulting(&effect, thread, turn).await?
             }
             (Kind::CaptureCheck, Subject::Turn(turn)) => {
                 self.checking(turn).await?.map(Handout::fact)
@@ -651,19 +702,20 @@ impl Actor {
                 .standing_bot()
                 .map(|bot| Handout::BotFact(bot, BotEngineCommand::StartTask { task })),
             (Kind::WorkerStop, Subject::Task(_)) => Some(Handout::fact(EngineCommand::StopWork)),
-            (Kind::HandOff, Subject::Task(handed)) => self.handing_off(effect, handed).await?,
+            (Kind::HandOff, Subject::Task(handed)) => self.handing_off(&effect, handed).await?,
             (Kind::HandBack, Subject::Task(task)) => self.handing_back(task).await?,
-            (Kind::HandedReport, Subject::Task(handed)) => {
-                self.handed_report(effect, handed).await?.map(Handout::fact)
-            }
+            (Kind::HandedReport, Subject::Task(handed)) => self
+                .handed_report(&effect, handed)
+                .await?
+                .map(Handout::fact),
             (Kind::Release, Subject::Decision(decision)) => {
                 self.releasing(decision).map(Handout::Release)
             }
-            _ => handout(self.id, &self.state, &self.shared.drivers, effect),
+            _ => handout(self.id, &self.state, &self.shared.drivers, effect.clone()),
         };
         let Some(handout) = handed else {
             self.running.remove(&effect.id);
-            self.record_done(effect, &[]).await?;
+            self.record_done(&effect, &[]).await?;
             return Ok(());
         };
         if matches!(
@@ -674,7 +726,7 @@ impl Actor {
                 | Handout::Remember(_)
                 | Handout::Release(_)
         ) {
-            self.count_attempt(effect).await;
+            self.count_attempt(&effect).await;
         }
         match handout {
             Handout::Job(job) => self.runner.job(job),
@@ -684,11 +736,11 @@ impl Actor {
             Handout::Release(job) => self.release(effect, job),
             Handout::Facts(commands) => {
                 self.running.remove(&effect.id);
-                self.record_done(effect, &commands).await?;
+                self.record_done(&effect, &commands).await?;
             }
             Handout::BotFact(bot, command) => {
                 self.running.remove(&effect.id);
-                self.record_bot_fact(effect, bot, command).await?;
+                self.record_bot_fact(&effect, bot, command).await?;
             }
             Handout::Defer => {
                 self.running.remove(&effect.id);
@@ -699,12 +751,13 @@ impl Actor {
     }
 
     /// Counts a try at an effect that a task of its own carries out.
-    async fn count_attempt(&self, effect: Effect) {
+    async fn count_attempt(&self, effect: &Effect) {
         let at = now();
+        let id = effect.id;
         let counted = self
             .shared
             .store
-            .run(move |s| s.record_effect_attempt(effect.id, at, None))
+            .run(move |s| s.record_effect_attempt(id, at, None))
             .await;
         match counted {
             Ok(Ok(_)) => {}
@@ -737,7 +790,7 @@ impl Actor {
 
     /// The fact a runner's result records: the end of a turn the provider
     /// could not carry on with, or nothing.
-    fn ended_by(&self, effect: Effect, done: Done) -> Option<EngineCommand> {
+    fn ended_by(&self, effect: &Effect, done: Done) -> Option<EngineCommand> {
         let (turn, reason) = match (done, effect.subject) {
             (Done::Started(Err(reason)), Subject::Turn(turn)) => {
                 tracing::warn!(thread = %self.id, turn = %turn, %reason, "the turn did not start");
@@ -761,10 +814,10 @@ impl Actor {
     /// longer needed.
     async fn record_done(
         &mut self,
-        effect: Effect,
+        effect: &Effect,
         commands: &[EngineCommand],
     ) -> Result<(), Fatal> {
-        let origin = self.effect_origin(effect).await;
+        let origin = effect.origin.clone();
         self.commit(Id::Effect(effect.id), Who::Given(&origin), |s| {
             decide_all(s, commands)
         })
@@ -837,102 +890,6 @@ impl Actor {
             tracing::warn!(thread = %self.id, %rejection, ?command, "refused an engine fact");
         }
         Ok(())
-    }
-}
-
-/// How an effect is carried out.
-enum Handout {
-    /// By the runner, in order.
-    Job(Job),
-    /// By the runner, cutting through what it is doing.
-    Interrupt(Interrupt),
-    /// By a checkpoint task of its own.
-    Settle(TurnId),
-    /// By a memory call on a task of its own.
-    Remember(RememberJob),
-    /// By the step the person approved, on a task of its own.
-    Release(ReleaseJob),
-    /// By recording facts on the thread's own stream, at once, as one batch.
-    Facts(Vec<EngineCommand>),
-    /// By recording a fact on the bot's stream, at once, under the effect's
-    /// own id.
-    BotFact(BotId, BotEngineCommand),
-    /// By another try after a pause: it could not be done now.
-    Defer,
-}
-
-impl Handout {
-    /// By recording one fact on the thread's own stream.
-    fn fact(command: EngineCommand) -> Self {
-        Self::Facts(vec![command])
-    }
-}
-
-/// What carrying out `effect` takes, from the thread's state. `None` when
-/// the effect no longer applies, as after recovery settled its turn.
-fn handout(
-    id: ThreadId,
-    state: &ThreadStream,
-    drivers: &BTreeMap<ProviderInstanceId, Arc<dyn ProviderDriver>>,
-    effect: Effect,
-) -> Option<Handout> {
-    let thread = state.thread()?;
-    match (effect.kind, effect.subject) {
-        (Kind::StartTurn, Subject::Turn(turn)) => {
-            let t = thread
-                .turn(turn)
-                .filter(|t| t.phase() == TurnPhase::Starting)?;
-            let settings = t.settings()?.clone();
-            // Only the instance that issued a reference can resume it, and
-            // only if it says it can resume at all.
-            let native = drivers
-                .get(&settings.provider)
-                .filter(|d| d.capabilities().has(Feature::Resume))
-                .and_then(|_| thread.resumable_by(&settings.provider))
-                .cloned();
-            let ItemContent::UserMessage(message) = thread.item(t.prompt())?.content().clone()
-            else {
-                return None;
-            };
-            Some(Handout::Job(Job::StartTurn {
-                effect,
-                provider: settings.provider,
-                role: thread.role(),
-                input: TurnInput {
-                    thread: id,
-                    turn,
-                    message,
-                    model: settings.model,
-                    permission_mode: settings.permission_mode,
-                },
-                native,
-            }))
-        }
-        (Kind::Interrupt, Subject::Turn(turn)) => thread
-            .turn(turn)
-            .filter(|t| t.phase().is_in_flight())
-            .map(|_| Handout::Interrupt(Interrupt { effect, turn })),
-        (Kind::Answer, Subject::Request(request)) => {
-            let r = thread.request(request)?;
-            let RequestResolution::Answered { answer } = r.resolution()? else {
-                return None;
-            };
-            // Only a turn that still runs waits on the answer.
-            thread
-                .turn(r.turn())
-                .filter(|t| matches!(t.phase(), TurnPhase::Running | TurnPhase::WaitingOnUser))?;
-            Some(Handout::Job(Job::Answer {
-                effect,
-                turn: r.turn(),
-                request,
-                answer: answer.clone(),
-            }))
-        }
-        (Kind::Settle, Subject::Turn(turn)) => thread
-            .turn(turn)
-            .filter(|t| t.phase() == TurnPhase::Finishing)
-            .map(|_| Handout::Settle(turn)),
-        _ => None,
     }
 }
 

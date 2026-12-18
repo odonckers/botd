@@ -110,9 +110,15 @@ pub(crate) async fn bot_fact(
     origin: Origin,
     decide: impl FnOnce(&BotStream) -> Result<Vec<BotEvent>, Rejection> + Send + 'static,
 ) -> Result<Outcome, EngineError> {
+    let identity = shared.identity.clone();
+    let acting_origin = origin.clone();
     dispatch::<BotStream>(shared, bot, id, origin, move |state| {
         let events = decide(state)?;
-        let owed = effects::bot_owed(state, &events);
+        let acting = effects::Acting {
+            identity: &identity,
+            origin: &acting_origin,
+        };
+        let owed = effects::bot_owed(state, &events, &acting);
         Ok((events, owed))
     })
     .await

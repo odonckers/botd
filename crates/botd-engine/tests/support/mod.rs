@@ -279,10 +279,7 @@ impl Env {
                 ..ActivityConfig::new(self.root.join("attachments"))
             },
             tool_endpoint: setup.tool_endpoint,
-            identity: botd_engine::Identity::new(
-                botd_domain::DaemonName::new("test").unwrap(),
-                "owen",
-            ),
+            identity: botd_store::testing::identity(),
         })
         .await
         .unwrap()

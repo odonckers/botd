@@ -260,7 +260,7 @@ impl Engine {
         let handed_to_me = mine
             .open_task(task)
             .ok()
-            .and_then(botd_domain::Task::origin)
+            .and_then(botd_domain::Task::handed_from)
             .is_some_and(|o| o.bot == target.id);
         // Only a manager or a bot it oversees is reached by a task it shares,
         // so only then is the other bot's stream read.

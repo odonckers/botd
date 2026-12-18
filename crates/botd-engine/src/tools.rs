@@ -434,7 +434,7 @@ impl Engine {
                 tool.name()
             ));
         }
-        let caller = seat.in_turn()?;
+        let caller = seat.in_turn(self).await?;
         self.run_tool(&caller, tool, arguments).await
     }
 

@@ -29,7 +29,7 @@ use botd_domain::{
 };
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
 use botd_provider::TurnInput;
-use botd_store::{NewStep, Outcome};
+use botd_store::Outcome;
 use serde_json::json;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -311,7 +311,7 @@ impl Engine {
         thread: ThreadId,
         command: ThreadCommand,
     ) -> Result<(), EngineError> {
-        let origin = self.shared.daemon_origin(Vec::new());
+        let origin = self.shared.identity.daemon_origin(&[]);
         match self.dispatch(thread, fresh_id(), origin, command).await? {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
@@ -349,7 +349,7 @@ impl Engine {
         let Some(command) = command else {
             return Ok(project);
         };
-        let origin = self.shared.daemon_origin(Vec::new());
+        let origin = self.shared.identity.daemon_origin(&[]);
         let outcome = self
             .project_fact(project, fresh_id(), origin, command)
             .await?;
@@ -366,7 +366,7 @@ impl Engine {
     /// owes. A refusal is an error: a bot's own facts are the engine's to
     /// get right.
     async fn dispatch_bot(&self, bot: BotId, command: BotEngineCommand) -> Result<(), EngineError> {
-        let origin = self.shared.daemon_origin(Vec::new());
+        let origin = self.shared.identity.daemon_origin(&[]);
         match stream::bot_fact(&self.shared, bot, fresh_id(), origin, move |s| {
             s.decide(&command)
         })
@@ -656,7 +656,7 @@ pub(crate) struct Shaped {
 pub(crate) async fn shape(
     shared: &Shared,
     role: ThreadRole,
-    whose: Whose,
+    whose: &Whose,
     mut input: TurnInput,
 ) -> Shaped {
     let ThreadRole::Standing { bot } = role else {
@@ -692,7 +692,12 @@ pub(crate) async fn shape(
 }
 
 /// Reads the bot's soul and asks its memory server to prime the turn.
-async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput) -> (Soul, Memory) {
+async fn gather(
+    shared: &Shared,
+    whose: &Whose,
+    bot: &BotDecl,
+    input: &TurnInput,
+) -> (Soul, Memory) {
     let source = bot.soul.clone();
     let soul = tokio::task::spawn_blocking(move || source.read())
         .await
@@ -700,9 +705,9 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
     if let Soul::Refused(reason) = &soul {
         tracing::warn!(bot = %bot.name, %reason, "a turn runs with no soul");
         shared.steps.record(
-            whose.attach(
-                NewStep::point(StepKind::BotSoulRefused, reason.clone()).in_turn(input.turn),
-            ),
+            whose
+                .point(StepKind::BotSoulRefused, reason.clone())
+                .in_turn(input.turn),
         );
     }
     let text = &input.message.text;
@@ -721,7 +726,14 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
                 budget: Budget::default(),
                 standing_hash: None,
             };
-            match tokio::time::timeout(PRIMING_DEADLINE, memory.prime(&bot.name, &request)).await {
+            match tokio::time::timeout(
+                PRIMING_DEADLINE,
+                memory
+                    .acting(whose.origin().clone())
+                    .prime(&bot.name, &request),
+            )
+            .await
+            {
                 Ok(Ok(answer)) => Memory::Primed(Box::new(answer)),
                 Ok(Err(e)) => {
                     tracing::warn!(bot = %bot.name, error = %e, "a turn runs without priming");

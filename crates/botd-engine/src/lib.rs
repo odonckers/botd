@@ -49,17 +49,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
-    ActivityAnswer, ActivityBound, ActivityQuery, Address, BotId, BotName, CommandId, DaemonName,
-    Delta, LogId, MemoryAnswer, MemoryCall, Mind, Origin, ProjectCommand, ProjectId,
-    ProviderInstanceId, RecordedEvent, StepKind, StreamId, ThreadCommand, ThreadId, Timestamp,
-    TurnCheckpoint, TurnId,
+    ActivityAnswer, ActivityBound, ActivityQuery, Address, BotName, CommandId, Delta, LogId,
+    MemoryAnswer, MemoryCall, Mind, Origin, ProjectCommand, ProjectId, ProviderInstanceId,
+    RecordedEvent, StepKind, StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
-use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError};
+use botd_store::{EventRef, MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
 // engine and reads its answers without naming the crates below it.
+pub use botd_domain::Identity;
 #[cfg(feature = "fake")]
 pub use botd_memory::fake as fake_memory;
 pub use botd_memory::{
@@ -94,31 +94,6 @@ const COMMITTED_BUFFER: usize = 1024;
 /// How many deltas a subscriber may fall behind by before it misses some.
 /// Deltas are best effort: the settled item replaces them.
 const DELTA_BUFFER: usize = 1024;
-
-/// Who this daemon is, for the addresses it writes into origins: its name,
-/// and the person who runs it, whom every front end on its socket stands for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Identity {
-    daemon: DaemonName,
-    owner: Address,
-}
-
-impl Identity {
-    /// The daemon named `daemon`, run by the account `account`.
-    pub fn new(daemon: DaemonName, account: &str) -> Self {
-        let owner = Address::person(account, &daemon);
-        Self { daemon, owner }
-    }
-
-    pub const fn daemon(&self) -> &DaemonName {
-        &self.daemon
-    }
-
-    /// The person who runs the daemon.
-    pub const fn owner(&self) -> &Address {
-        &self.owner
-    }
-}
 
 /// What the engine needs to start.
 pub struct EngineConfig {
@@ -337,16 +312,21 @@ enum Slot {
 }
 
 impl Shared {
-    /// The daemon acting on its own, for `acting_for`.
-    pub(crate) fn daemon_origin(&self, acting_for: Vec<Address>) -> Origin {
-        Origin::daemon(self.identity.daemon(), acting_for)
-    }
-
-    /// The address of a bot of this daemon, `None` for one the bot files do
-    /// not declare now.
-    pub(crate) fn bot_address(&self, bot: BotId) -> Option<Address> {
-        let decl = self.bots.decl(bot)?;
-        Address::bot(decl.name.as_str(), self.identity.daemon()).ok()
+    /// Whom the work an event of `thread` leads to acts for: the chain of
+    /// that event's origin, which is the person or bot that sent what the
+    /// thread is working on.
+    pub(crate) async fn chain_of(
+        &self,
+        thread: ThreadId,
+        event: EventRef,
+    ) -> Result<Vec<Address>, EngineError> {
+        let origin = self
+            .store
+            .run(move |s| s.read(|r| r.origin_of(thread, event)))
+            .await
+            .map_err(|_| EngineError::Unavailable)?
+            .map_err(EngineError::Store)?;
+        Ok(self.identity.acting_for(origin.as_ref()))
     }
 
     fn actors(&self) -> std::sync::MutexGuard<'_, Actors> {
@@ -480,13 +460,17 @@ impl Engine {
             durability,
             sink,
             &config.activity,
-            config.identity.daemon().clone(),
+            config.identity.daemon_origin(&[]),
         )
         .map_err(EngineError::Store)?;
         let bots = Arc::new(bots::Registry::new(config.bots.as_ref()));
-        let memory = config
-            .memory
-            .map(|client| client.observed(steps::memory_observer(&steps, Arc::clone(&bots))));
+        let memory = config.memory.map(|client| {
+            client.observed(steps::memory_observer(
+                &steps,
+                Arc::clone(&bots),
+                config.identity.clone(),
+            ))
+        });
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -640,11 +624,10 @@ impl Engine {
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
             self.shared.steps.record(steps::refused(
-                steps::Whose::of_thread(thread),
+                &steps::Whose::of_thread(thread, origin),
                 id,
                 Some(&command),
                 &steps::Refusal::ReservedId,
-                &origin,
             ));
             return Err(EngineError::ReservedCommandId(id));
         }
@@ -689,6 +672,7 @@ impl Engine {
     /// call is the caller's to enforce.
     pub async fn curate_memory(
         &self,
+        origin: Origin,
         bot: &BotName,
         mind: Mind,
         call: MemoryCall,
@@ -700,10 +684,14 @@ impl Engine {
             .map_err(|why| MemoryError::MemoryUnavailable(why.clone()))?;
         // The client answers a refusal of the call itself as
         // `MemoryAnswer::Refused`; one left here refused the capabilities.
-        memory.curate(bot, mind, call).await.map_err(|e| match e {
-            botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),
-            other => MemoryError::MemoryUnavailable(other.to_string()),
-        })
+        memory
+            .acting(origin)
+            .curate(bot, mind, call)
+            .await
+            .map_err(|e| match e {
+                botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),
+                other => MemoryError::MemoryUnavailable(other.to_string()),
+            })
     }
 
     /// Answers a request for the activity log as `viewer`: the user reads
@@ -734,21 +722,19 @@ impl Engine {
         let pruned = tokio::task::spawn_blocking(move || log.prune(&before))
             .await
             .map_err(|e| ActivityError::Unavailable(format!("the prune did not finish: {e}")))??;
-        self.shared.steps.record(
-            NewStep::point(
-                StepKind::LogPruned,
-                format!(
-                    "pruned {} steps and {} body files recorded {asked}{}",
-                    pruned.steps,
-                    pruned.bodies,
-                    match pruned.left {
-                        0 => String::new(),
-                        left => format!("; {left} could not be removed and stay queued"),
-                    }
-                ),
-            )
-            .by(origin),
-        );
+        self.shared.steps.record(NewStep::point(
+            origin,
+            StepKind::LogPruned,
+            format!(
+                "pruned {} steps and {} body files recorded {asked}{}",
+                pruned.steps,
+                pruned.bodies,
+                match pruned.left {
+                    0 => String::new(),
+                    left => format!("; {left} could not be removed and stay queued"),
+                }
+            ),
+        ));
         Ok(pruned.steps)
     }
 

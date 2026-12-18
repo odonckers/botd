@@ -17,7 +17,7 @@ use botd_store::{Batch, CommitError, Decision, Outcome, PendingEffect};
 use uuid::Uuid;
 
 use super::Actor;
-use crate::effects::{self, Effect};
+use crate::effects::{self, Acting, Effect};
 use crate::now;
 use crate::steps::{self, Refusal};
 use crate::store::CommitFailure;
@@ -52,15 +52,18 @@ pub(super) enum Id<'a> {
 }
 
 /// Who a batch is by. Only the actor says; no command holds it.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Who<'a> {
     /// The origin of the message the actor was handed, which the server or
-    /// the tool endpoint made from what it authenticated, or of the fact an
-    /// effect carries from another stream.
+    /// the tool endpoint made from what it authenticated, or the one an
+    /// effect was owed with.
     Given(&'a Origin),
-    /// The daemon, acting for whom the thread last worked for.
+    /// The daemon, for whom the turn in flight works for.
     Daemon,
-    /// The thread's agent, for whom the thread last worked for.
+    /// The daemon, for `chain`: the people and bots an inbox item or a queued
+    /// turn came from, which no turn is running for yet.
+    DaemonFor(Vec<Address>),
+    /// The thread's agent, for whom the turn in flight works for.
     Provider,
 }
 
@@ -108,14 +111,17 @@ impl Actor {
                     self.keep_secrets_out(&mut events)
                         .map_err(CommitFailure::Refused)?;
                 }
-                let owed = effects::owed(self.id, self.role(), &self.state, &events);
+                let acting = Acting {
+                    identity: &self.shared.identity,
+                    origin,
+                };
+                let owed = effects::owed(self.id, self.role(), &self.state, &events, &acting);
                 let rows = effects::rows(&owed);
                 let steps = steps::for_events(
                     &self.shared.steps,
-                    self.whose(),
+                    &self.whose(origin),
                     &self.state,
                     &events,
-                    origin,
                 );
                 (
                     Decision::Accept {
@@ -128,11 +134,10 @@ impl Actor {
             }
             Err(rejection) => {
                 let step = steps::refused(
-                    self.whose(),
+                    &self.whose(origin),
                     command,
                     id.sent(),
                     &Refusal::Rejection(&rejection),
-                    origin,
                 );
                 if !id.keeps_refusals() {
                     self.shared.steps.record(step);
@@ -166,7 +171,7 @@ impl Actor {
         decide: impl Fn(&ThreadStream) -> Result<Vec<ThreadEvent>, Rejection>,
     ) -> Result<Outcome, CommitFailure> {
         let command = id.command();
-        let origin = self.origin_of(who);
+        let origin = self.origin_of(&who);
         let mut unknown = false;
         for attempt in 0..=STORAGE_RETRIES {
             let (decision, owed, steps) = match self.decided(id, &origin, &decide)? {
@@ -192,9 +197,6 @@ impl Actor {
             match result {
                 Ok(committed) => {
                     self.state = committed.state;
-                    if origin.is_request() {
-                        self.cause = origin.chain();
-                    }
                     if committed.duplicate {
                         if unknown {
                             // The first attempt landed; pick up what it owes.
@@ -223,11 +225,10 @@ impl Actor {
                     tracing::warn!(thread = %self.id, %command, error = %e, "the store refused a batch");
                     if let (CommitError::CommandIdTaken { stream, .. }, Id::Client(..)) = (&e, id) {
                         self.shared.steps.record(steps::refused(
-                            self.whose(),
+                            &self.whose(&origin),
                             command,
                             id.sent(),
                             &Refusal::CommandIdTaken { stream },
-                            &origin,
                         ));
                     }
                     self.reload().await?;
@@ -257,58 +258,17 @@ impl Actor {
         Ok(())
     }
 
-    /// Whom the thread works for: the chain of the latest message a person or
-    /// a bot sent it, read from the log, or the person who runs the daemon
-    /// when it has been sent none.
-    pub(super) async fn load_cause(&self) -> Result<Vec<Address>, super::Fatal> {
-        let stream = StreamId::Thread(self.id);
-        let found = self
-            .shared
-            .store
-            .run(move |s| s.read(|r| r.latest_request_origin(stream)))
-            .await
-            .map_err(|_| super::Fatal::Storage)?
-            .map_err(|_| super::Fatal::Storage)?;
-        Ok(found.map_or_else(
-            || vec![self.shared.identity.owner().clone()],
-            |origin| origin.chain(),
-        ))
-    }
-
-    /// The origin of what carrying out `effect` commits. A message or a
-    /// hand-off keeps the origin of the fact that owed it, so the bot it
-    /// reaches sees who sent it. Anything else is the daemon's, acting for
-    /// whom that fact acted for.
-    pub(super) async fn effect_origin(&self, effect: Effect) -> Origin {
-        let id = effect.id;
-        let source = self
-            .shared
-            .store
-            .run(move |s| s.read(|r| r.origin_of_effect(id)))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten();
-        match source {
-            Some(origin) if effect.kind.relays() => origin,
-            Some(origin) => self.shared.daemon_origin(origin.chain()),
-            None => self.shared.daemon_origin(self.cause.clone()),
-        }
-    }
-
     /// The origin of a batch by `who`.
-    fn origin_of(&self, who: Who<'_>) -> Origin {
+    fn origin_of(&self, who: &Who<'_>) -> Origin {
+        let identity = &self.shared.identity;
         match who {
-            Who::Given(origin) => origin.clone(),
-            Who::Daemon => self.shared.daemon_origin(self.cause.clone()),
-            Who::Provider => {
-                let author = self
-                    .role()
-                    .bot()
-                    .and_then(|bot| self.shared.bot_address(bot))
-                    .unwrap_or_else(|| Address::daemon(self.shared.identity.daemon()));
-                Origin::provider(author, self.cause.clone())
-            }
+            Who::Given(origin) => (*origin).clone(),
+            Who::Daemon => identity.daemon_origin(&self.chain),
+            Who::DaemonFor(chain) => identity.daemon_origin(chain),
+            Who::Provider => match &self.author {
+                Some(bot) => identity.reply_origin(bot.clone(), &self.chain),
+                None => identity.session_origin(&self.chain),
+            },
         }
     }
 
@@ -328,6 +288,11 @@ impl Actor {
     /// to the end.
     pub(super) async fn resume_pending(&mut self) -> Result<usize, CommitFailure> {
         let mine = StreamId::Thread(self.id);
+        // A row written before effects kept an origin acts for the owner.
+        let legacy = self
+            .shared
+            .identity
+            .daemon_origin(std::slice::from_ref(self.shared.identity.owner()));
         let mut after = None;
         let mut found = 0;
         loop {
@@ -344,7 +309,7 @@ impl Actor {
             after = Some(last.position);
             for pending in page.iter().filter(|p| p.target == mine) {
                 found += 1;
-                if let Some(effect) = Effect::from_pending(pending) {
+                if let Some(effect) = Effect::from_pending(pending, &legacy) {
                     self.todo.push_back(effect);
                 } else {
                     tracing::warn!(

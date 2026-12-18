@@ -87,7 +87,11 @@ impl Engine {
         if !seat.audience.allows(tool) {
             return Ok(not_done("this thread may no longer call that tool."));
         }
-        let caller = seat.approved(decision, gate.hops);
+        let caller = match seat.approved(self, decision, gate.hops).await {
+            Ok(caller) => caller,
+            Err(ToolError::Refused(why)) => return Ok(not_done(&why)),
+            Err(unavailable) => return Err(unavailable),
+        };
         match self.run_tool(&caller, tool, Some(gate.arguments)).await {
             Ok(done) => Ok(format!("Approved, and done: {done}")),
             Err(ToolError::Refused(why)) => Ok(not_done(&why)),

@@ -48,13 +48,13 @@ pub use id::{
     NativeThreadRef, ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId,
     RequestId, Sequence, StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
 };
+pub use identity::Identity;
 pub use ignored::Ignored;
 pub use memory::{
     BotName, Memory, MemoryAnswer, MemoryCall, MemoryChange, MemoryExport, MemoryFile,
     MemoryImport, MemoryPage, MemoryQuery, MemoryRefusal, MemoryServerInfo, MemoryServerName, Mind,
     RefusedFile,
 };
-pub use identity::Identity;
 pub use origin::{Address, DAEMON_ACCOUNT, DaemonName, DeviceName, MAX_CHAIN, Origin, Via};
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};

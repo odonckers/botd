@@ -100,7 +100,7 @@ async fn a_task_handed_to_a_bot_comes_back_with_its_outcome() {
         .and_then(|b| b.task(theirs))
         .cloned()
         .unwrap();
-    assert_eq!(received.origin().map(|o| o.bot), Some(ALICE));
+    assert_eq!(received.handed_from().map(|o| o.bot), Some(ALICE));
     assert_eq!(received.hops(), Hops::new(1));
     let read = wait_entry(
         &engine,

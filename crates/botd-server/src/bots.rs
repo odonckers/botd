@@ -12,7 +12,7 @@ use std::time::Duration;
 use botd_config::bots::{self, BotDeclaration};
 use botd_config::value::{AskStep, Name};
 use botd_config::{Config, Location, XdgPaths};
-use botd_domain::{BotId, Hops};
+use botd_domain::{BotId, Hops, Identity};
 use botd_engine::{BotDecl, BotsConfig, Engine};
 use uuid::Uuid;
 
@@ -20,9 +20,13 @@ use crate::info::{Choice, Info, resolve_model};
 use crate::watch::{self, Stamp};
 
 /// The bot's name as the engine has it.
-fn bot_name(name: &Name) -> Result<botd_domain::BotName, String> {
-    botd_domain::Address::check_bot_name(name.as_str())?;
-    botd_domain::BotName::new(name.as_str())
+///
+/// A name that would give a bot the address of the daemon or of the person
+/// is refused here, so the file is not used and says why.
+fn bot_name(identity: &Identity, name: &Name) -> Result<botd_domain::BotName, String> {
+    let bot = botd_domain::BotName::new(name.as_str())?;
+    identity.bot(&bot)?;
+    Ok(bot)
 }
 
 /// Writes chief if no `bots/` directory exists, which only a first start
@@ -62,7 +66,12 @@ impl Settings {
 
 /// Reads every bot file and says what each declares, or `None` when the
 /// directory cannot be listed, which says nothing about any bot.
-pub(crate) fn read(paths: &XdgPaths, info: &Info, settings: &Settings) -> Option<BotsConfig> {
+pub(crate) fn read(
+    paths: &XdgPaths,
+    info: &Info,
+    settings: &Settings,
+    identity: &Identity,
+) -> Option<BotsConfig> {
     let info = info.get();
     let loaded = match bots::load(paths) {
         Ok(loaded) => loaded,
@@ -79,14 +88,19 @@ pub(crate) fn read(paths: &XdgPaths, info: &Info, settings: &Settings) -> Option
     let mut broken = Vec::new();
     for problem in loaded.problems {
         tracing::warn!(file = %problem.path.display(), reason = %problem.reason, "a bot file is not used");
-        broken.extend(problem.name.as_ref().and_then(|name| bot_name(name).ok()));
+        broken.extend(
+            problem
+                .name
+                .as_ref()
+                .and_then(|name| bot_name(identity, name).ok()),
+        );
     }
     for declaration in &loaded.bots {
-        match declare(paths, &info, declaration) {
+        match declare(paths, identity, &info, declaration) {
             Ok(decl) => declared.push(decl),
             Err(reason) => {
                 tracing::warn!(bot = %declaration.name.as_str(), %reason, "a bot is not used");
-                broken.extend(bot_name(&declaration.name).ok());
+                broken.extend(bot_name(identity, &declaration.name).ok());
             }
         }
     }
@@ -102,10 +116,11 @@ pub(crate) fn read(paths: &XdgPaths, info: &Info, settings: &Settings) -> Option
 /// A bot with every default filled in, or why it cannot run.
 fn declare(
     paths: &XdgPaths,
+    identity: &Identity,
     info: &botd_protocol::ServerInfo,
     declaration: &BotDeclaration,
 ) -> Result<BotDecl, String> {
-    let name = bot_name(&declaration.name)?;
+    let name = bot_name(identity, &declaration.name)?;
     let file = &declaration.file;
     let chosen = resolve_model(
         &Choice {
@@ -183,7 +198,7 @@ impl BotFiles {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        if let Some(bots) = read(&self.paths, &self.info, &settings) {
+        if let Some(bots) = read(&self.paths, &self.info, &settings, self.engine.identity()) {
             self.engine.set_bots(bots).await;
         }
     }
@@ -196,5 +211,24 @@ impl BotFiles {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Settings::of(config);
         self.apply().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity() -> Identity {
+        Identity::new(botd_domain::DaemonName::new("home").unwrap(), "owen")
+    }
+
+    #[test]
+    fn a_bot_file_that_would_take_the_daemons_or_the_persons_address_is_refused() {
+        let who = identity();
+        for reserved in ["botd", "owen"] {
+            let name = Name::new(reserved).unwrap();
+            assert!(bot_name(&who, &name).is_err(), "{reserved}");
+        }
+        assert!(bot_name(&who, &Name::new("chief").unwrap()).is_ok());
     }
 }

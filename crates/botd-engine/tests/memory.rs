@@ -10,7 +10,7 @@ use botd_engine::{
     NoCheckpoints, ProcessLedger, ServerInstanceId,
 };
 use botd_memory::fake::FakeMemoryServer;
-use botd_store::testing::TestDatabase;
+use botd_store::testing::{TestDatabase, origin};
 
 const DEADLINES: MemoryDeadlines = MemoryDeadlines {
     call: Duration::from_secs(5),
@@ -61,7 +61,12 @@ async fn a_curation_call_reaches_the_memory_server_as_the_bot() {
     let scout = BotName::new("scout").unwrap();
 
     let answer = engine
-        .curate_memory(&scout, Mind::Bot, MemoryCall::List(MemoryQuery::default()))
+        .curate_memory(
+            origin(),
+            &scout,
+            Mind::Bot,
+            MemoryCall::List(MemoryQuery::default()),
+        )
         .await
         .unwrap();
     let MemoryAnswer::Page(MemoryPage { memories, .. }) = answer else {
@@ -73,7 +78,7 @@ async fn a_curation_call_reaches_the_memory_server_as_the_bot() {
     let id = memories[0].id;
     assert_eq!(
         engine
-            .curate_memory(&scout, Mind::Bot, MemoryCall::Forget { id })
+            .curate_memory(origin(), &scout, Mind::Bot, MemoryCall::Forget { id })
             .await,
         Err(MemoryError::Unsupported("forget".to_owned()))
     );
@@ -87,7 +92,7 @@ async fn without_a_memory_server_curation_is_unavailable_and_says_why() {
     let scout = BotName::new("scout").unwrap();
     assert_eq!(
         engine
-            .curate_memory(&scout, Mind::Bot, MemoryCall::Export)
+            .curate_memory(origin(), &scout, Mind::Bot, MemoryCall::Export)
             .await,
         Err(MemoryError::MemoryUnavailable(
             "memory.server is off".to_owned()
@@ -102,7 +107,7 @@ async fn without_a_memory_server_curation_is_unavailable_and_says_why() {
     let engine2_dir = tempfile::tempdir().unwrap();
     let (engine2, _db2) = start(engine2_dir.path(), gone).await;
     let answer = engine2
-        .curate_memory(&scout, Mind::Person, MemoryCall::Export)
+        .curate_memory(origin(), &scout, Mind::Person, MemoryCall::Export)
         .await;
     assert!(
         matches!(answer, Err(MemoryError::MemoryUnavailable(_))),

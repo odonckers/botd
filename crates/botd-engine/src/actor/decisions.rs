@@ -133,7 +133,7 @@ impl Actor {
                 question: decision.question().to_owned(),
                 raise: decision.as_raised(),
             };
-            let origin = self.shared.daemon_origin(self.cause.clone());
+            let origin = self.shared.identity.daemon_origin(&self.chain);
             if let Some(defer) = self.relay(to, id, command, origin).await {
                 return Ok(defer);
             }

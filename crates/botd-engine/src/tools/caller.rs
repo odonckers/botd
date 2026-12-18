@@ -10,10 +10,10 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use botd_domain::{
-    BotEngineCommand, BotId, BotStream, CommandId, DecisionId, EngineCommand, Hops, Origin,
-    Rejection, ThreadId, ThreadStream, TurnId,
+    Address, BotEngineCommand, BotId, BotStream, CommandId, DecisionId, EngineCommand, Hops,
+    Origin, Rejection, ThreadId, ThreadStream, TurnId,
 };
-use botd_store::{Outcome, ThreadView};
+use botd_store::{EventRef, Outcome, ThreadView};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -36,10 +36,10 @@ pub(crate) struct Seat {
     pub(super) stream: ThreadStream,
     /// The bots, read once, so what a call checks is what it does.
     pub(super) directory: Arc<Directory>,
-    /// What a fact this call writes says of its author: the bot, by a tool
-    /// call, acting for whom the thread was last asked to work for. Made
-    /// here from the thread the token names, and from nothing the call sent.
-    pub(super) origin: Origin,
+    /// The bot's address, which what a call writes is by. Made here from
+    /// the thread the token names and the name the bot's stream recorded,
+    /// and from nothing the call sent.
+    author: Address,
 }
 
 /// What makes one call the same call as another: the turn it is made in, or
@@ -55,6 +55,9 @@ pub(crate) enum CallKey {
 /// between bots led to it.
 pub(crate) struct Caller {
     seat: Seat,
+    /// What a fact this call writes says of its author: the bot, by a tool
+    /// call, acting for whom the turn it answers was sent for.
+    pub(super) origin: Origin,
     pub(super) key: CallKey,
     pub(super) hops: Hops,
 }
@@ -71,25 +74,46 @@ impl Seat {
     /// The call a thread makes in the turn it has in flight, which the
     /// steps that led to the turn count for. A thread with none has made no
     /// call, and a call it seems to make cannot say what it follows from.
-    pub(super) fn in_turn(self) -> Result<Caller, ToolError> {
+    /// The call acts for the chain the turn was started for, not for
+    /// whatever has been asked of the thread since.
+    pub(super) async fn in_turn(self, engine: &Engine) -> Result<Caller, ToolError> {
         let Some(turn) = self.stream.thread().and_then(|t| t.in_flight_turn()) else {
             return refuse(
                 "No turn of this thread is in progress, so this call follows from nothing and is \
                  not done.",
             );
         };
-        Ok(Caller {
-            key: CallKey::Turn(turn.id()),
-            hops: turn.hops(),
-            seat: self,
-        })
+        let (id, hops) = (turn.id(), turn.hops());
+        let chain = engine
+            .shared
+            .chain_of(self.thread, EventRef::TurnStarting(id))
+            .await?;
+        Ok(self.caller(CallKey::Turn(id), hops, &chain, engine))
     }
 
     /// The call the person approved: the step is done as the turn that asked
-    /// for it would have, which `hops` says.
-    pub(super) fn approved(self, decision: DecisionId, hops: Hops) -> Caller {
+    /// for it would have, which `hops` says, for the chain the bot had when
+    /// it asked.
+    pub(super) async fn approved(
+        self,
+        engine: &Engine,
+        decision: DecisionId,
+        hops: Hops,
+    ) -> Result<Caller, ToolError> {
+        let chain = engine
+            .shared
+            .chain_of(self.thread, EventRef::DecisionRaised(decision))
+            .await?;
+        Ok(self.caller(CallKey::Approved(decision), hops, &chain, engine))
+    }
+
+    fn caller(self, key: CallKey, hops: Hops, chain: &[Address], engine: &Engine) -> Caller {
         Caller {
-            key: CallKey::Approved(decision),
+            origin: engine
+                .shared
+                .identity
+                .tool_origin(self.author.clone(), chain),
+            key,
             hops,
             seat: self,
         }
@@ -104,8 +128,8 @@ impl Caller {
     /// The steps of this caller's thread, as the log names them.
     pub(super) fn whose(&self) -> Whose {
         self.stream.thread().map_or_else(
-            || Whose::of_thread(self.thread),
-            |t| Whose::new(self.thread, t.role()),
+            || Whose::of_thread(self.thread, self.origin.clone()),
+            |t| Whose::new(self.thread, t.role(), self.origin.clone()),
         )
     }
 
@@ -178,14 +202,13 @@ impl Engine {
                     };
                     let state: BotStream = r.load(bot)?;
                     let stream: ThreadStream = r.load(thread)?;
-                    let asked = r.latest_request_origin(botd_domain::StreamId::Thread(thread))?;
-                    Ok(Some((view, state, stream, asked)))
+                    Ok(Some((view, state, stream)))
                 })
             })
             .await
             .map_err(|_| EngineError::Unavailable)?
             .map_err(EngineError::Store)?;
-        let Some((view, state, stream, asked)) = found else {
+        let Some((view, state, stream)) = found else {
             return refuse("This thread belongs to no bot, so it has no tasks to act on.");
         };
         let audience = match state.bot() {
@@ -209,15 +232,8 @@ impl Engine {
         let Some(decl) = directory.decl(state.id()).cloned() else {
             return refuse("This bot's file is gone, so it cannot act.");
         };
-        let author = self.shared.bot_address(state.id()).ok_or_else(|| {
-            ToolError::Refused("This bot's name is not one an address can have.".to_owned())
-        })?;
-        let acting_for = asked.map_or_else(
-            || vec![self.shared.identity.owner().clone()],
-            |origin| origin.chain(),
-        );
+        let author = bot_address(&self.shared.identity, &state)?;
         Ok(Seat {
-            origin: Origin::tool(author, acting_for),
             thread,
             view,
             state,
@@ -225,6 +241,7 @@ impl Engine {
             decl,
             stream,
             directory,
+            author,
         })
     }
 
@@ -311,4 +328,12 @@ pub(super) fn open_tasks(state: &BotStream) -> String {
     } else {
         format!("Its open tasks are: {}.", open.join(", "))
     }
+}
+
+/// The address a bot's tool calls are by: its recorded name, never the file's
+/// or the registry's, so a bot whose file is gone keeps it.
+fn bot_address(identity: &botd_domain::Identity, state: &BotStream) -> Result<Address, ToolError> {
+    let name = state.bot().map(botd_domain::Bot::name);
+    name.ok_or_else(|| ToolError::Refused("This bot no longer exists.".to_owned()))
+        .and_then(|name| identity.bot(name).map_err(ToolError::Refused))
 }
