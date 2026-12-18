@@ -66,6 +66,12 @@ pub(super) fn launch(
         options.extend(THROWAWAY_SETTINGS.chunks(2).map(|pair| pair.join(" ")));
     }
     let job = Job::new().map_err(io_error("making a job for postgres"))?;
+    // What pg_ctl says goes to a file, not a pipe: the `cmd` it starts
+    // `postgres` with inherits its handles and keeps a pipe open for as long
+    // as the server runs, so reading one to its end would never return.
+    let said = spec.log.with_extension("pg_ctl.txt");
+    let said_file = std::fs::File::create(&said)
+        .map_err(io_error(format!("creating {}", said.display())))?;
     let mut pg_ctl = Command::new(&bins.pg_ctl)
         .arg("start")
         .arg("-D")
@@ -79,7 +85,7 @@ pub(super) fn launch(
         .creation_flags(os::SUSPENDED)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(said_file)
         .spawn()
         .map_err(io_error(format!("running {}", bins.pg_ctl.display())))?;
     let running = Running {
@@ -98,14 +104,14 @@ pub(super) fn launch(
         let _ = pg_ctl.kill();
         return Err(io_error("starting pg_ctl in botd's job")(e));
     }
-    let output = pg_ctl
-        .wait_with_output()
-        .map_err(io_error("waiting for pg_ctl"))?;
-    if !output.status.success() {
+    let status = pg_ctl.wait().map_err(io_error("waiting for pg_ctl"))?;
+    let stderr = std::fs::read_to_string(&said).unwrap_or_default();
+    let _ = std::fs::remove_file(&said);
+    if !status.success() {
         return Err(ClusterError::Failed(format!(
             "pg_ctl could not start postgres ({}): {}. The end of {}:\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim(),
+            status,
+            stderr.trim(),
             spec.log.display(),
             log_tail(&spec.log)
         )));

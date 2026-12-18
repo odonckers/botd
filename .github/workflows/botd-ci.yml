@@ -42,6 +42,8 @@ jobs:
   # their own cluster.
   rust-windows:
     runs-on: windows-latest
+    # A test that hangs fails the job in an hour rather than six.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
