@@ -2,10 +2,10 @@
 
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId,
-    ConfigChange, ConfigOutcome, Delta, InboxId, ItemId, ItemResult, LogId, MemoryAnswer,
-    MemoryCall, Mind, ModelSelection, Origin, PermissionMode, ProjectCommand, ProjectId,
-    ProjectSelector, HarnessCapabilities, ProfileId, Rejection, Sequence, StreamVersion,
-    TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    ConfigChange, ConfigOutcome, Delta, HarnessCapabilities, InboxId, ItemId, ItemResult, LogId,
+    MemoryAnswer, MemoryCall, Mind, ModelSelection, Origin, PermissionMode, ProfileId,
+    ProjectCommand, ProjectId, ProjectSelector, Rejection, Sequence, StreamVersion, TaskId,
+    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -338,7 +338,7 @@ pub struct ServerInfo {
 /// One profile the server can run threads on.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ProfileInfo {
-    pub instance: ProfileId,
+    pub profile: ProfileId,
     pub capabilities: HarnessCapabilities,
 }
 

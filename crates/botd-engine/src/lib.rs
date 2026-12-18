@@ -52,8 +52,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, Address, BotName, CommandId, Delta, LogId,
-    MemoryAnswer, MemoryCall, Mind, Origin, ProjectCommand, ProjectId, ProfileId,
-    RecordedEvent, StepKind, StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    MemoryAnswer, MemoryCall, Mind, Origin, ProfileId, ProjectCommand, ProjectId, RecordedEvent,
+    StepKind, StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_harness::{BoxFuture, Reaped};
 use botd_store::{EventRef, MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError};
@@ -63,16 +63,16 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 // engine and reads its answers without naming the crates below it.
 pub use botd_domain::Identity;
 #[cfg(feature = "fake")]
+pub use botd_harness::fake;
+pub use botd_harness::{
+    AGENT_MARKER, Environment, HarnessDriver, ProcessLedger, ServerInstanceId, parent_of,
+    runs_under_agent,
+};
+#[cfg(feature = "fake")]
 pub use botd_memory::fake as fake_memory;
 pub use botd_memory::{
     Client as MemoryClient, Deadlines as MemoryDeadlines, Target as MemoryTarget,
     Tokens as MemoryTokens,
-};
-#[cfg(feature = "fake")]
-pub use botd_harness::fake;
-pub use botd_harness::{
-    AGENT_MARKER, Environment, ProcessLedger, HarnessDriver, ServerInstanceId, parent_of,
-    runs_under_agent,
 };
 #[cfg(feature = "testing")]
 pub use botd_store::testing;
@@ -487,7 +487,7 @@ impl Engine {
                 drivers: config
                     .drivers
                     .into_iter()
-                    .map(|d| (d.instance().clone(), d))
+                    .map(|d| (d.profile().clone(), d))
                     .collect(),
                 checkpoints: config.checkpoints,
                 workdir: config.workdir,

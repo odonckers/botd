@@ -1,4 +1,4 @@
-//! Captures, through a real store and the fake provider: a thought a person
+//! Captures, through a real store and the fake harness: a thought a person
 //! hands a bot is stored, read by its standing thread and filed once, and
 //! one the bot reads and does not file is raised for the person.
 
@@ -18,8 +18,8 @@ use support::standing::{
 use support::{Env, command, state_of, wait_no_pending_effects, wait_until_on};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 fn thought(text: &str) -> CaptureRequest {
@@ -563,7 +563,7 @@ async fn a_replaced_standing_thread_is_handed_the_thoughts_not_yet_filed() {
     .unwrap();
 
     let moved = BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(engine.set_bots(declared(&[&moved])).await.is_empty());

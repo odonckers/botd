@@ -1,5 +1,5 @@
 //! Who each event names as its author and whom it acts for, through a real
-//! store and the fake provider, read back the way a person reads it: from
+//! store and the fake harness, read back the way a person reads it: from
 //! the activity log, filtered by author.
 //!
 //! The author of a row is never in the chain it acts for, and the chain
@@ -21,8 +21,8 @@ use support::team::{
 use support::{Env, PATIENCE, create_thread, send, wait_until_on};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 /// The rows of the kinds `kind` (`*` for any run) written by `from`, as the
@@ -165,7 +165,7 @@ async fn a_task_a_person_files_is_theirs_and_its_work_acts_for_them() {
     assert_eq!(acts_for(&started[0]), ["owen@test"]);
     assert_eq!(via(&started[0]), "daemon");
     let running = rows(&engine, "alice@test", "event.turn_running").await;
-    assert_eq!(via(&running[0]), "provider");
+    assert_eq!(via(&running[0]), "harness");
     assert_eq!(acts_for(&running[0]), ["owen@test"]);
     assert_nobody_acts_for_themselves(&engine, &["alice@test", "botd@test"]).await;
     engine.shutdown().await;
@@ -213,7 +213,7 @@ async fn a_task_handed_from_the_person_to_alice_to_bob_keeps_the_whole_chain() {
     assert_eq!(acts_for(bobs), ["owen@test", "alice@test"]);
     let running = rows(&engine, "bob@test", "event.turn_running").await;
     assert_eq!(running.len(), 1, "{running:?}");
-    assert_eq!(via(&running[0]), "provider");
+    assert_eq!(via(&running[0]), "harness");
     assert_eq!(acts_for(&running[0]), ["owen@test", "alice@test"]);
     assert_nobody_acts_for_themselves(&engine, &["alice@test", "bob@test", "botd@test"]).await;
     engine.shutdown().await;
@@ -227,7 +227,7 @@ async fn a_worker_keeps_the_chain_of_the_task_it_works() {
     let task = working_task(&engine, ALICE, "alice", 1).await;
     let worker: ThreadId = running_worker(&engine, alice, task).await;
 
-    // The turn is in flight before the provider reports it running.
+    // The turn is in flight before the harness reports it running.
     let mut running = rows(&engine, "alice@test", "event.turn_running").await;
     for _ in 0..100 {
         if running
@@ -244,7 +244,7 @@ async fn a_worker_keeps_the_chain_of_the_task_it_works() {
         .filter(|r| r.thread.as_deref() == Some(&worker.to_string()))
         .collect();
     assert_eq!(on_worker.len(), 1, "{running:?}");
-    assert_eq!(via(on_worker[0]), "provider");
+    assert_eq!(via(on_worker[0]), "harness");
     assert_eq!(acts_for(on_worker[0]), ["owen@test"]);
     // The daemon starts the worker for the person through alice, who
     // started it. What the worker's agent then writes is alice's, for the

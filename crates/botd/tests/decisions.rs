@@ -1,5 +1,5 @@
 //! `bot capture` and `bot decide`, and `bot run --wait` showing what a task
-//! waits on, against a real server whose fake provider holds each turn open.
+//! waits on, against a real server whose fake harness holds each turn open.
 //! The test plays the agent: it calls the tool endpoint with the token the
 //! fake logged for the bot's thread, as the bot would.
 
@@ -17,7 +17,7 @@ mod held;
 mod support;
 
 #[test]
-fn fake_provider() {
+fn fake_harness() {
     if botd_engine::fake::is_child() {
         botd_engine::fake::run_child();
     }

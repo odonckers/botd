@@ -24,10 +24,10 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    ClosedStatus, CommandId, EngineCommand, ItemId, ItemOutcome, ItemResult, ModelId,
-    ModelSelection, PermissionMode, ProjectId, ProviderContent, ProviderInstanceId, StreamId,
-    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId,
-    TurnOutcome, TurnPhase, UserMessage,
+    ClosedStatus, CommandId, EngineCommand, HarnessContent, ItemId, ItemOutcome, ItemResult,
+    ModelId, ModelSelection, PermissionMode, ProfileId, ProjectId, StreamId, ThreadCommand,
+    ThreadEvent, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase,
+    UserMessage,
 };
 use botd_store::testing::TestDatabase;
 use botd_store::{Batch, Decision, Durability, EffectKind, NewEffect, Store};
@@ -101,7 +101,7 @@ impl Bench {
                         spec: botd_domain::ThreadSpec {
                             project: ProjectId::from_u128(2),
                             title: "bench".to_owned(),
-                            provider: ProviderInstanceId("claude".to_owned()),
+                            profile: ProfileId("claude".to_owned()),
                             model: ModelSelection {
                                 model: ModelId("opus".to_owned()),
                                 options: BTreeMap::new(),
@@ -149,7 +149,7 @@ impl Bench {
                     EngineCommand::RecordItem {
                         turn: id,
                         item: ItemId::from_u128(n),
-                        content: ProviderContent::AssistantMessage {
+                        content: HarnessContent::AssistantMessage {
                             text: "a typical paragraph of assistant output ".repeat(8),
                         },
                         outcome: Some(ItemOutcome {
@@ -190,7 +190,7 @@ impl Bench {
         let effect = NewEffect {
             command: CommandId::from_u128(n | (1 << 100)),
             target: StreamId::Thread(state.id()),
-            kind: EffectKind("provider.deliver".to_owned()),
+            kind: EffectKind("harness.deliver".to_owned()),
             schema_version: 1,
             payload: serde_json::json!({ "turn": n.to_string() }),
             origin: botd_store::testing::origin(),
@@ -236,7 +236,7 @@ impl Bench {
                 .decide_engine(&EngineCommand::RecordItem {
                     turn,
                     item: ItemId::from_u128(n),
-                    content: ProviderContent::Command {
+                    content: HarnessContent::Command {
                         command: "cargo test".to_owned(),
                     },
                     outcome: Some(ItemOutcome {

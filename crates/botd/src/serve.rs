@@ -8,15 +8,15 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use botd_client::domain::ProfileId;
-use botd_config::value::{Api, CredentialPath, Driver};
+use botd_config::value::{Api, CredentialPath, HarnessKind};
 use botd_config::{Config, Dir, Effective, Location, Profile, XdgPaths};
-use botd_engine::{Environment, ProcessLedger, HarnessDriver};
+use botd_engine::{Environment, HarnessDriver, ProcessLedger};
 use botd_server::{ServeError, Server};
 
 use crate::exit;
 
 /// What a harness process gets from the server's own environment without
-/// the instance naming it: the login basics, and the machine's proxy and
+/// the profile naming it: the login basics, and the machine's proxy and
 /// certificate settings, without which a harness behind a proxy cannot
 /// reach its API. The `XDG_*` directories go too, so that a `bot` command
 /// the agent runs finds the same socket, configuration and data as this
@@ -47,12 +47,13 @@ const BASICS: [&str; 20] = [
 /// Builds a driver for every enabled profile this build has an
 /// adapter for. This is the only place adapters are named.
 ///
-/// The built-in `claude` and `codex` instances exist with no configuration.
+/// The built-in `claude` and `codex` profiles exist with no configuration.
+/// `pi` exists only when its table is written.
 /// `mistral` is known by name but exists only when its table is written, so
 /// no ACP agent is started for a user who never configured one.
 /// One that `configured` does not name registers only when it can, and is
 /// skipped quietly otherwise, so a first run with `claude` on `PATH` and no
-/// config file has a harness. A configured instance that cannot register
+/// config file has a harness. A configured profile that cannot register
 /// says why.
 pub fn register(
     config: &Config,
@@ -64,13 +65,14 @@ pub fn register(
     let drivers: Vec<_> = config
         .profiles
         .iter()
-        .filter(|(_, instance)| instance.settings.enabled)
-        .filter_map(|(name, instance)| {
-            let driver = match instance.driver {
-                Driver::Claude => claude(name, instance, ledger),
-                Driver::Codex => Err("this build has no codex adapter".to_owned()),
-                Driver::Acp => acp(name, instance, ledger),
-                Driver::Api => api(name, instance, ledger, data_dir, &credentials),
+        .filter(|(_, profile)| profile.settings.enabled)
+        .filter_map(|(name, profile)| {
+            let driver = match profile.harness {
+                HarnessKind::Claude => claude(name, profile, ledger),
+                HarnessKind::Codex => Err("this build has no codex adapter".to_owned()),
+                HarnessKind::Pi => pi(name, profile, ledger, data_dir),
+                HarnessKind::Acp => acp(name, profile, ledger),
+                HarnessKind::Botd => botd(name, profile, ledger, data_dir, &credentials),
             };
             driver
                 .inspect_err(|why| {
@@ -84,13 +86,13 @@ pub fn register(
     if drivers.is_empty() {
         eprintln!(
             "botd: no profile can run sessions: install Claude Code so `claude` is on \
-             PATH, or configure one under [profiles.<instance>]"
+             PATH, or configure one under [profiles.<profile>]"
         );
     }
     drivers
 }
 
-/// The instances some configuration layer names, enabled or not.
+/// The profiles some configuration layer names, enabled or not.
 fn configured_instances(effective: &Effective) -> BTreeSet<String> {
     effective
         .settings()
@@ -103,18 +105,18 @@ fn configured_instances(effective: &Effective) -> BTreeSet<String> {
 
 fn claude(
     name: &str,
-    instance: &Profile,
+    profile: &Profile,
     ledger: &Arc<ProcessLedger>,
 ) -> Result<Arc<dyn HarnessDriver>, String> {
-    let program = executable(&instance.binary)?;
-    let mut env = environment(instance)?;
-    if let Some(dir) = home(instance)? {
+    let program = executable(&profile.binary)?;
+    let mut env = environment(profile)?;
+    if let Some(dir) = home(profile)? {
         env.configured
             .retain(|(name, _)| name != "CLAUDE_CONFIG_DIR");
         env.configured
             .push(("CLAUDE_CONFIG_DIR".into(), dir.into_os_string()));
     }
-    if !instance.settings.args.is_empty() {
+    if !profile.settings.args.is_empty() {
         eprintln!(
             "botd: profile `{name}`: `args` is ignored: the Claude Code adapter \
              builds the command line itself"
@@ -128,45 +130,78 @@ fn claude(
     ))
 }
 
+/// The driver of a pi instance, which keeps its session files under
+/// `data_dir`. It starts no process until a probe or a session needs one.
+fn pi(
+    name: &str,
+    profile: &Profile,
+    ledger: &Arc<ProcessLedger>,
+    data_dir: &Path,
+) -> Result<Arc<dyn HarnessDriver>, String> {
+    let settings = botd_harness_pi::Settings {
+        program: executable(&profile.binary)?,
+        env: environment(profile)?,
+        home: home(profile)?,
+        data_dir: data_dir.to_owned(),
+    };
+    if !profile.settings.args.is_empty() {
+        eprintln!(
+            "botd: profile `{name}`: `args` is ignored: the pi adapter builds the \
+             command line itself"
+        );
+    }
+    Ok(botd_harness_pi::driver(
+        ProfileId(name.to_owned()),
+        settings,
+        Arc::clone(ledger),
+    ))
+}
+
 /// The driver of an ACP agent. It asks the agent what it can do once, so
 /// the server waits for the agent here, for at most the adapter's deadline.
 /// The server runs on a multi-threaded runtime, so blocking this thread
 /// leaves the others running.
 fn acp(
     name: &str,
-    instance: &Profile,
+    profile: &Profile,
     ledger: &Arc<ProcessLedger>,
 ) -> Result<Arc<dyn HarnessDriver>, String> {
     let settings = botd_harness_acp::Settings {
-        program: executable(&instance.binary)?,
-        args: instance.settings.args.iter().map(OsString::from).collect(),
-        env: environment(instance)?,
-        home: home(instance)?,
+        program: executable(&profile.binary)?,
+        args: profile.settings.args.iter().map(OsString::from).collect(),
+        env: environment(profile)?,
+        home: home(profile)?,
     };
-    let driver = botd_harness_acp::driver(
-        ProfileId(name.to_owned()),
-        settings,
-        Arc::clone(ledger),
-    );
+    let driver = botd_harness_acp::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger));
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(driver))
 }
 
-/// The driver of an API instance, which keeps its conversations under
-/// `data_dir`. It reads the instance's key from the environment and sends
-/// nothing until a turn runs.
-fn api(
+/// The driver of a `botd` profile, which keeps its conversations under
+/// `data_dir`. It reads its provider's key now and sends nothing until a
+/// turn runs.
+fn botd(
     name: &str,
-    instance: &Profile,
+    profile: &Profile,
     ledger: &Arc<ProcessLedger>,
     data_dir: &Path,
     credentials: &Credentials,
 ) -> Result<Arc<dyn HarnessDriver>, String> {
-    let endpoint = instance
-        .api
+    let provider = profile
+        .provider
         .as_ref()
-        .ok_or_else(|| "the instance has no `api`".to_owned())?;
+        .ok_or_else(|| "the profile has no `provider`".to_owned())?;
+    let key = match provider.settings.key_file.as_ref() {
+        Some(path) => {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let path = path
+                .resolve(home.as_deref())
+                .ok_or_else(|| format!("{}: HOME is not set", path.as_str()))?;
+            Some(secret_file(&path).map_err(|e| format!("provider `{}`: {e}", provider.name))?)
+        }
+        None => None,
+    };
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let search = instance
+    let search = profile
         .settings
         .search
         .get()
@@ -176,29 +211,26 @@ fn api(
         })
         .transpose()?;
     let settings = botd_harness_botd::Settings {
-        api: match endpoint.api {
+        api: match provider.api {
             Api::Mistral => botd_harness_botd::Api::Mistral,
             Api::Openai => botd_harness_botd::Api::Openai,
         },
-        base_url: endpoint.base_url.clone(),
-        env: environment(instance)?,
+        base_url: provider.base_url.clone(),
+        key,
+        env: environment(profile)?,
         search,
-        fetch_allow: instance.settings.fetch_allow.clone(),
+        fetch_allow: profile.settings.fetch_allow.clone(),
         protected_files: credentials.files.clone(),
         secrets: credentials.secrets.clone(),
         data_dir: data_dir.to_owned(),
     };
-    botd_harness_botd::driver(
-        ProfileId(name.to_owned()),
-        settings,
-        Arc::clone(ledger),
-    )
+    botd_harness_botd::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger))
 }
 
-/// What every `api` instance keeps from its model: the credential files of
-/// all configured instances, enabled or not, and the secret values in them.
-/// A page the model reads must not be able to send it to another
-/// instance's key, so its file tools refuse the files, and whatever a tool
+/// What every `botd` profile keeps from its model: the credential files of
+/// all configured profiles and providers, enabled or not, and the secret
+/// values in them. A page the model reads must not be able to send it to
+/// another profile's key, so its file tools refuse the files, and whatever a tool
 /// brings back is stripped of the values.
 struct Credentials {
     files: Vec<PathBuf>,
@@ -233,6 +265,16 @@ fn credentials(config: &Config) -> Credentials {
                 .filter_map(|name| std::env::var(name.as_str()).ok()),
         );
     }
+    for path in config
+        .providers
+        .values()
+        .filter_map(|p| p.settings.key_file.as_ref()?.resolve(home.as_deref()))
+    {
+        if let Ok(text) = secret_file(&path) {
+            found.secrets.push(text);
+        }
+        found.files.push(path);
+    }
     found
 }
 
@@ -260,10 +302,10 @@ fn executable(binary: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("`{binary}` is not on PATH"))
 }
 
-/// The instance's `home`, resolved: the folder its CLI keeps its config and
+/// The profile's `home`, resolved: the folder its CLI keeps its config and
 /// sign-in in.
-fn home(instance: &Profile) -> Result<Option<PathBuf>, String> {
-    let Some(dir) = instance.settings.home.get() else {
+fn home(profile: &Profile) -> Result<Option<PathBuf>, String> {
+    let Some(dir) = profile.settings.home.get() else {
         return Ok(None);
     };
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
@@ -272,12 +314,12 @@ fn home(instance: &Profile) -> Result<Option<PathBuf>, String> {
         .ok_or_else(|| format!("{}: HOME is not set", dir.as_str()))
 }
 
-/// The instance's environment: the basics from the server's own, then what
+/// The profile's environment: the basics from the server's own, then what
 /// its configuration sets, in rising precedence: `inherit_env`, `env`,
 /// and `env_files`. Each file in `env_files` is read now and refused when
 /// other users can read it.
-fn environment(instance: &Profile) -> Result<Environment, String> {
-    let settings = &instance.settings;
+fn environment(profile: &Profile) -> Result<Environment, String> {
+    let settings = &profile.settings;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let resolve = |path: &CredentialPath| {
         path.resolve(home.as_deref())
@@ -446,15 +488,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_instances_credential_files_are_handed_to_the_api_driver() {
+    fn every_credential_file_is_handed_to_the_botd_harness() {
         let home = tempfile::tempdir().unwrap();
         let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
         let file = paths.path(Location::ConfigFile);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(
             &file,
-            "[profiles.mistral-api]\nenv_files = { MISTRAL_API_KEY = \"/keys/mistral\" }\n\
-             [profiles.other]\ndriver = \"claude\"\nenabled = false\n\
+            "[providers.mistral]\nkey_file = \"/keys/mistral\"\n\
+             [profiles.other]\nharness = \"claude\"\nenabled = false\n\
              env_files = { ANTHROPIC_API_KEY = \"/keys/other\" }\n",
         )
         .unwrap();
@@ -468,7 +510,7 @@ mod tests {
         .unwrap();
         let mut files = credentials(&effective.config).files;
         files.sort();
-        // The disabled instance's key counts too.
+        // A provider's key counts, and so does a disabled profile's.
         assert_eq!(
             files,
             [PathBuf::from("/keys/mistral"), PathBuf::from("/keys/other")]
@@ -476,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn every_instances_secret_values_are_handed_to_the_api_driver_to_redact() {
+    fn every_secret_value_is_handed_to_the_botd_harness_to_redact() {
         let home = tempfile::tempdir().unwrap();
         let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
         let key = home.path().join("key");
@@ -488,8 +530,8 @@ mod tests {
         std::fs::write(
             &file,
             format!(
-                "[profiles.a]\ndriver = \"claude\"\nenv_files = {{ A_KEY = \"{}\" }}\n\
-                 [profiles.b]\ndriver = \"claude\"\nenv = {{ B_KEY = \"sk-in-the-config\" }}\n",
+                "[profiles.a]\nharness = \"claude\"\nenv_files = {{ A_KEY = \"{}\" }}\n\
+                 [profiles.b]\nharness = \"claude\"\nenv = {{ B_KEY = \"sk-in-the-config\" }}\n",
                 key.display()
             ),
         )

@@ -2,7 +2,7 @@
 
 use botd_domain::{
     BotId, CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection, Origin,
-    PermissionMode, ProjectId, ProviderInstanceId, RecordedEvent, RequestDetails, RequestId,
+    PermissionMode, ProfileId, ProjectId, RecordedEvent, RequestDetails, RequestId,
     RequestResolution, Sequence, StreamId, StreamVersion, ThreadId, ThreadOrigin, Timestamp, Tools,
     TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, TurnSettings, Usage,
 };
@@ -35,8 +35,8 @@ pub struct BotView {
     pub id: BotId,
     pub name: String,
     pub description: String,
-    /// The standing thread and the provider it was started on.
-    pub standing: Option<(ThreadId, ProviderInstanceId)>,
+    /// The standing thread and the harness it was started on.
+    pub standing: Option<(ThreadId, ProfileId)>,
     pub removed: bool,
     pub created_at: Timestamp,
 }
@@ -57,7 +57,7 @@ pub struct ThreadView {
     pub id: ThreadId,
     pub project: ProjectId,
     pub title: String,
-    pub provider: ProviderInstanceId,
+    pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
     pub tools: Tools,
@@ -220,18 +220,18 @@ impl Reader<'_> {
     /// Every bot ever registered, in id order.
     pub fn bots(&mut self) -> Result<Vec<BotView>, StoreError> {
         let rows = self.tx.query(
-            "SELECT bot_id, name, description, standing_thread, standing_provider, removed,
+            "SELECT bot_id, name, description, standing_thread, standing_profile, removed,
                  created_at
              FROM rm_bots ORDER BY bot_id",
             &[],
         )?;
         collect(&rows, |row| {
-            // The table holds the thread and its provider together or neither.
+            // The table holds the thread and its harness together or neither.
             let standing = match (
                 row.try_get::<_, Option<String>>(3)?,
                 row.try_get::<_, Option<String>>(4)?,
             ) {
-                (Some(_), Some(provider)) => Some((parse(row, 3)?, ProviderInstanceId(provider))),
+                (Some(_), Some(profile)) => Some((parse(row, 3)?, ProfileId(profile))),
                 _ => None,
             };
             Ok(BotView {
@@ -445,7 +445,7 @@ impl Reader<'_> {
     }
 }
 
-const THREAD_COLUMNS: &str = "thread_id, project_id, title, provider, model, permission_mode,
+const THREAD_COLUMNS: &str = "thread_id, project_id, title, profile, model, permission_mode,
     archived, created_at, last_activity_at, turn_count, queued_turns, item_count, active_turn,
     active_phase, tools, origin, bot_id";
 
@@ -466,7 +466,7 @@ fn thread_view(row: &Row) -> Result<ThreadView, StoreError> {
         id: parse(row, 0)?,
         project: parse(row, 1)?,
         title: row.try_get(2)?,
-        provider: ProviderInstanceId(row.try_get(3)?),
+        profile: ProfileId(row.try_get(3)?),
         model: from_json(row, 4)?,
         permission_mode: untag(row, 5)?,
         tools: from_json(row, 14)?,

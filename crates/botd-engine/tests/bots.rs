@@ -1,5 +1,5 @@
 //! A bot's standing thread and what its turns start with, through a real
-//! store, the fake provider and a fake memory server.
+//! store, the fake harness and a fake memory server.
 
 mod support;
 
@@ -8,9 +8,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    Attachment, Attention, BotId, BotName, BotStream, ContentHash, DecisionKind,
-    ProviderInstanceId, StreamId, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase,
-    UserMessage,
+    Attachment, Attention, BotId, BotName, BotStream, ContentHash, DecisionKind, ProfileId,
+    StreamId, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase, UserMessage,
 };
 use botd_engine::{BotDecl, BotsConfig, Engine, MemoryClient, MemoryDeadlines, MemoryTarget};
 use botd_memory::fake::FakeMemoryServer;
@@ -20,8 +19,8 @@ use support::{
 };
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 const DEADLINES: MemoryDeadlines = MemoryDeadlines {
@@ -144,7 +143,7 @@ async fn a_bot_gets_one_standing_thread_that_a_second_set_and_a_restart_keep() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it() {
+async fn renaming_a_bot_keeps_its_thread_and_a_new_harness_replaces_it() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env.start(SCRIPT).await;
@@ -160,7 +159,7 @@ async fn renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it() {
     assert_eq!(stream.bot().unwrap().name().as_str(), "boss");
     assert_eq!(stream.bot().unwrap().description(), "The boss.");
 
-    bot.provider = ProviderInstanceId("another".to_owned());
+    bot.profile = ProfileId("another".to_owned());
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let second = standing_of(&engine, bot.id).await.unwrap();
     assert_ne!(second, first);
@@ -168,7 +167,7 @@ async fn renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it() {
     assert!(old.thread().unwrap().is_archived());
     let new: ThreadStream = engine.read(move |r| r.load(second)).await.unwrap();
     assert!(!new.thread().unwrap().is_archived());
-    assert_eq!(new.thread().unwrap().provider().0, "another");
+    assert_eq!(new.thread().unwrap().profile().0, "another");
     wait_no_pending_effects(&engine).await;
 
     // A bot whose file cannot be used is kept as it was.
@@ -244,7 +243,7 @@ async fn a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_
     let log = std::fs::read_to_string(env.log()).unwrap();
     let at = |needle: &str| {
         log.find(needle)
-            .unwrap_or_else(|| panic!("`{needle}` is not in what the provider got:\n{log}"))
+            .unwrap_or_else(|| panic!("`{needle}` is not in what the harness got:\n{log}"))
     };
     let order = [
         at("# Your soul"),

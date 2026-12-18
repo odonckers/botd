@@ -29,11 +29,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    Feature, NativeThreadRef, Priming, ProjectStream, ProfileId, RequestAnswer, RequestId,
+    Feature, NativeThreadRef, Priming, ProfileId, ProjectStream, RequestAnswer, RequestId,
     ThreadId, ThreadRole, Tools, TurnId,
 };
 use botd_harness::{
-    EnsureThread, OpenSession, HarnessError, HarnessEvent, HarnessSession, ThreadDisposition,
+    EnsureThread, HarnessError, HarnessEvent, HarnessSession, OpenSession, ThreadDisposition,
     ToolEndpoint, TurnInput,
 };
 use tokio::sync::{mpsc, oneshot};
@@ -175,7 +175,7 @@ struct Place {
 
 /// The live session and what the runner knows of it.
 struct Live {
-    instance: ProfileId,
+    profile: ProfileId,
     /// Whose steps the session's are.
     whose: Whose,
     /// The thread's tool kinds, read when the session opened. They never
@@ -371,9 +371,7 @@ impl Runner {
     ) {
         let turn = input.turn;
         let step = if self.interrupted == Some(turn) {
-            Step::Done(Err(
-                "interrupted before the harness got the turn".to_owned()
-            ))
+            Step::Done(Err("interrupted before the harness got the turn".to_owned()))
         } else {
             let whose = Whose::new(self.thread, role, effect.origin.clone());
             self.try_start(profile, role, whose, input, native, interrupts)
@@ -414,7 +412,7 @@ impl Runner {
             None => None,
         };
         let reusable = self.session.as_ref().is_some_and(|live| {
-            &live.instance == profile && live.takes_turns() && Some(live.trusted) == trusted
+            &live.profile == profile && live.takes_turns() && Some(live.trusted) == trusted
         });
         if !reusable {
             self.close().await;
@@ -611,7 +609,7 @@ impl Runner {
         let session = within(self.shared.timeouts.call, "open_session", open).await?;
         self.shared.steps.record(started);
         self.session = Some(Live {
-            instance: profile.clone(),
+            profile: profile.clone(),
             whose: whose.clone(),
             tools,
             trusted,
@@ -761,7 +759,7 @@ impl Runner {
     fn harness_interrupts(&self) -> bool {
         self.session
             .as_ref()
-            .and_then(|live| self.shared.drivers.get(&live.instance))
+            .and_then(|live| self.shared.drivers.get(&live.profile))
             .is_some_and(|driver| driver.capabilities().has(Feature::Interrupt))
     }
 
@@ -777,7 +775,7 @@ impl Runner {
             return;
         };
         let Live {
-            instance,
+            profile,
             whose,
             runtime,
             mut events,
@@ -820,7 +818,7 @@ impl Runner {
         state.wait.stop(WaitEnd::SessionClosed);
         self.shared
             .steps
-            .record(steps::session_closed(&whose, &instance, state.turn, closed));
+            .record(steps::session_closed(&whose, &profile, state.turn, closed));
         let _ = self
             .actor
             .send(Report::Ended {

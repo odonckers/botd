@@ -267,7 +267,7 @@ pub fn json_schema(kind: FileKind) -> String {
         FileKind::Config => "botd config.toml",
         FileKind::Project => "botd project file .botd.toml",
         FileKind::Bot => "botd bot file",
-        FileKind::Profile => "botd profile file",
+        FileKind::Preset => "botd preset file",
     };
     let Json::Obj(fields) = node_schema(kind.schema()) else {
         unreachable!("file schemas are objects")
@@ -506,8 +506,8 @@ pub fn reference_tables() -> Vec<(String, String)> {
     out.push(("bot".into(), file_table(keys_of(BotFile::KEYS), None)));
     out.push(("bot.access".into(), file_table(keys_of(Access::KEYS), None)));
     out.push((
-        "profile".into(),
-        file_table(FileKind::Profile.schema().keys(), None),
+        "preset".into(),
+        file_table(FileKind::Preset.schema().keys(), None),
     ));
     let Node::Table { tables, .. } = PROJECT else {
         unreachable!("the project schema is a table")

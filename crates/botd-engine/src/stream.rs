@@ -1,6 +1,6 @@
 //! Commands on a stream that has no actor: a project's and a bot's.
 //!
-//! Such a stream has no provider and no session, so it needs no writer of its
+//! Such a stream has no harness and no session, so it needs no writer of its
 //! own. Each command is loaded, decided and committed in one job on the
 //! store thread, which runs jobs one at a time and so is the stream's one
 //! writer. The effects a bot's events owe are committed with them, and the

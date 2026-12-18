@@ -1,6 +1,6 @@
-//! What the engine does with a live provider session: interrupts, a
-//! provider that ignores them or dies, calls that never return, answers
-//! the provider refuses, streaming, subscribers and idle sessions.
+//! What the engine does with a live harness session: interrupts, a
+//! harness that ignores them or dies, calls that never return, answers
+//! the harness refuses, streaming, subscribers and idle sessions.
 
 mod support;
 
@@ -14,8 +14,8 @@ use botd_domain::{
     TurnOutcome, TurnPhase,
 };
 use botd_engine::{Checkpointer, Engine};
-use botd_provider::fake::{FakeDriver, FakeProgram};
-use botd_provider::{BoxFuture, ProcessLedger};
+use botd_harness::fake::{FakeDriver, FakeProgram};
+use botd_harness::{BoxFuture, ProcessLedger};
 use botd_store::Outcome;
 use support::{
     Env, PATIENCE, Setup, Stuck, THREAD, answer, assert_nothing_open, create_thread, send, settled,
@@ -23,8 +23,8 @@ use support::{
 };
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 async fn interrupt(engine: &Engine, n: u128, turn: TurnId) -> Outcome {
@@ -63,13 +63,13 @@ async fn wait_entries(env: &Env, n: usize) {
     }
 }
 
-/// Waits until the engine has sent the silent provider its first call,
+/// Waits until the engine has sent the silent harness its first call,
 /// which never returns.
 async fn wait_silent_running(env: &Env) {
     wait_logged(env, "sent ensure_thread").await;
 }
 
-/// A provider that never answers: a process that reads nothing and says
+/// A harness that never answers: a process that reads nothing and says
 /// nothing until it is killed.
 fn silent() -> FakeProgram {
     FakeProgram {
@@ -110,7 +110,7 @@ async fn an_interrupt_stops_the_turn_and_the_session_takes_the_next() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_interrupt_the_provider_ignores_closes_the_session() {
+async fn an_interrupt_the_harness_ignores_closes_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env
@@ -131,10 +131,10 @@ async fn an_interrupt_the_provider_ignores_closes_the_session() {
     engine.shutdown().await;
 }
 
-/// A provider that declares no interrupt is never asked to stop: the
+/// A harness that declares no interrupt is never asked to stop: the
 /// engine closes its session, which ends the turn.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_interrupt_of_a_provider_that_has_none_closes_the_session() {
+async fn an_interrupt_of_a_harness_that_has_none_closes_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let mut capabilities = FakeDriver::capabilities();
@@ -167,7 +167,7 @@ async fn an_interrupt_of_a_provider_that_has_none_closes_the_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_provider_that_dies_mid_turn_fails_the_turn() {
+async fn a_harness_that_dies_mid_turn_fails_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env.start("started\ncommand make\ndie 3\n").await;
@@ -191,7 +191,7 @@ async fn a_provider_that_dies_mid_turn_fails_the_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_prompt_the_provider_dropped_is_recorded_as_not_delivered() {
+async fn a_prompt_the_harness_dropped_is_recorded_as_not_delivered() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env.start("drop\n").await;
@@ -261,10 +261,10 @@ async fn a_subscriber_sees_every_committed_event_once_in_order() {
     engine.shutdown().await;
 }
 
-/// A provider that takes a session and never answers holds nothing up
+/// A harness that takes a session and never answers holds nothing up
 /// past the call deadline: the turn fails and the process is killed.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_provider_that_never_answers_is_abandoned_at_the_deadline() {
+async fn a_harness_that_never_answers_is_abandoned_at_the_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env
@@ -331,7 +331,7 @@ async fn shutdown_cuts_through_a_call_that_never_returns_and_a_stuck_checkpoint(
     wait_silent_running(&env).await;
     tokio::time::timeout(Duration::from_secs(10), engine.shutdown())
         .await
-        .expect("shutdown waited on the provider");
+        .expect("shutdown waited on the harness");
     // A start cut short while its entry was being written is killed as
     // soon as the write returns, which may be just after shutdown.
     wait_entries(&env, 0).await;
@@ -354,10 +354,10 @@ async fn shutdown_cuts_through_a_call_that_never_returns_and_a_stuck_checkpoint(
     assert_eq!(env.ledger_entries(), 0);
 }
 
-/// An answer the provider does not take ends the turn, rather than leave
+/// An answer the harness does not take ends the turn, rather than leave
 /// it waiting on a request the domain shows answered.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_answer_the_provider_refuses_ends_the_turn() {
+async fn an_answer_the_harness_refuses_ends_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env
@@ -416,7 +416,7 @@ async fn an_idle_session_is_closed_and_the_next_turn_resumes() {
     engine.shutdown().await;
 }
 
-/// The provider dies at the end of each turn, with more queued. Each turn
+/// The harness dies at the end of each turn, with more queued. Each turn
 /// runs on a process of its own and fails for its own reason: the end of
 /// one turn's session, which reaches the engine after the turn ended,
 /// never ends the next.
@@ -439,7 +439,7 @@ async fn a_session_that_ends_after_its_turn_does_not_end_the_next() {
         assert_eq!(
             outcome(&state, turn(n)),
             Some(TurnOutcome::Failed {
-                message: "the provider process exited".to_owned()
+                message: "the harness process exited".to_owned()
             }),
             "turn {n}: {state:#?}"
         );
@@ -470,7 +470,7 @@ async fn a_session_that_ends_without_reporting_its_turn_ends_it() {
     assert_eq!(
         outcome(&state, turn(0)),
         Some(TurnOutcome::Failed {
-            message: "the provider session ended".to_owned()
+            message: "the harness session ended".to_owned()
         })
     );
     wait_no_pending_effects(&engine).await;
@@ -503,7 +503,7 @@ async fn an_event_for_another_thread_is_dropped() {
                 text: "go".to_owned(),
                 attachments: vec![],
             }),
-            botd_domain::ItemContent::Provider(botd_domain::ProviderContent::AssistantMessage {
+            botd_domain::ItemContent::Harness(botd_domain::HarnessContent::AssistantMessage {
                 text: "mine".to_owned(),
             }),
         ]
@@ -511,7 +511,7 @@ async fn an_event_for_another_thread_is_dropped() {
     engine.shutdown().await;
 }
 
-/// Records, at each turn-end capture, the provider processes still alive.
+/// Records, at each turn-end capture, the harness processes still alive.
 struct Liveness {
     ledger: PathBuf,
     alive: Arc<Mutex<Vec<Vec<i32>>>>,
@@ -531,7 +531,7 @@ impl Checkpointer for Liveness {
 }
 
 /// Starts turn 0 with every turn-end capture watching for a live
-/// provider, and runs `act`. Returns the failure turn 0 settles with and
+/// harness, and runs `act`. Returns the failure turn 0 settles with and
 /// what each capture saw.
 async fn ended_by_the_engine(
     setup: Setup,
@@ -561,11 +561,11 @@ async fn ended_by_the_engine(
     (message, seen)
 }
 
-/// A turn whose start missed its deadline settles only once its provider
+/// A turn whose start missed its deadline settles only once its harness
 /// is gone, here one that lingers on close, and fails for the deadline,
-/// not for the provider's exit.
+/// not for the harness's exit.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_whose_start_failed_settles_once_its_provider_is_gone() {
+async fn a_turn_whose_start_failed_settles_once_its_harness_is_gone() {
     let (message, seen) = ended_by_the_engine(
         Setup {
             program: Some(silent()),
@@ -579,15 +579,15 @@ async fn a_turn_whose_start_failed_settles_once_its_provider_is_gone() {
     assert_eq!(
         seen,
         [Vec::<i32>::new()],
-        "a capture ran beside the provider"
+        "a capture ran beside the harness"
     );
 }
 
-/// A turn whose answer the provider refused settles only once its
-/// provider is gone, here one that ignores its stdin closing, and fails
-/// for the refusal, not for the provider's exit.
+/// A turn whose answer the harness refused settles only once its
+/// harness is gone, here one that ignores its stdin closing, and fails
+/// for the refusal, not for the harness's exit.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_whose_answer_was_refused_settles_once_its_provider_is_gone() {
+async fn a_turn_whose_answer_was_refused_settles_once_its_harness_is_gone() {
     let (message, seen) = ended_by_the_engine(
         Setup::new("ignore-eof\nreject-answers\nstarted\nask Run it?\n"),
         async |engine| {
@@ -600,15 +600,15 @@ async fn a_turn_whose_answer_was_refused_settles_once_its_provider_is_gone() {
     assert_eq!(
         seen,
         [Vec::<i32>::new()],
-        "a capture ran beside the provider"
+        "a capture ran beside the harness"
     );
 }
 
 /// An interrupt of a turn whose start still waits behind the close of an
-/// idle session ends the turn before it reaches the provider, and the
+/// idle session ends the turn before it reaches the harness, and the
 /// thread takes the next turn.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_interrupt_before_a_queued_start_keeps_the_turn_from_the_provider() {
+async fn an_interrupt_before_a_queued_start_keeps_the_turn_from_the_harness() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     // The fake ignores its stdin closing, so an idle close waits out its
@@ -638,7 +638,7 @@ async fn an_interrupt_before_a_queued_start_keeps_the_turn_from_the_provider() {
     engine.shutdown().await;
 }
 
-/// A turn the provider ends saying its native thread is broken closes the
+/// A turn the harness ends saying its native thread is broken closes the
 /// session, though the process would run on, and the next turn gets a new
 /// process.
 #[tokio::test(flavor = "multi_thread")]

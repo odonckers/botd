@@ -4,11 +4,12 @@ members = [
     "crates/botd-domain",
     "crates/botd-config",
     "crates/botd-store",
-    "crates/botd-provider",
-    "crates/botd-provider-claude",
-    "crates/botd-provider-acp",
-    "crates/botd-provider-api",
-    "crates/botd-provider-codex",
+    "crates/botd-harness",
+    "crates/botd-harness-claude",
+    "crates/botd-harness-acp",
+    "crates/botd-harness-pi",
+    "crates/botd-harness-botd",
+    "crates/botd-harness-codex",
     "crates/botd-vcs",
     "crates/botd-memory",
     "crates/botd-engine",
@@ -34,11 +35,12 @@ homepage = "https://botd.sh"
 botd-domain = { path = "crates/botd-domain", version = "0.1.0" }
 botd-config = { path = "crates/botd-config", version = "0.1.0" }
 botd-store = { path = "crates/botd-store", version = "0.1.0" }
-botd-provider = { path = "crates/botd-provider", version = "0.1.0" }
-botd-provider-claude = { path = "crates/botd-provider-claude", version = "0.1.0" }
-botd-provider-acp = { path = "crates/botd-provider-acp", version = "0.1.0" }
-botd-provider-api = { path = "crates/botd-provider-api", version = "0.1.0" }
-botd-provider-codex = { path = "crates/botd-provider-codex", version = "0.1.0" }
+botd-harness = { path = "crates/botd-harness", version = "0.1.0" }
+botd-harness-claude = { path = "crates/botd-harness-claude", version = "0.1.0" }
+botd-harness-acp = { path = "crates/botd-harness-acp", version = "0.1.0" }
+botd-harness-pi = { path = "crates/botd-harness-pi", version = "0.1.0" }
+botd-harness-botd = { path = "crates/botd-harness-botd", version = "0.1.0" }
+botd-harness-codex = { path = "crates/botd-harness-codex", version = "0.1.0" }
 botd-vcs = { path = "crates/botd-vcs", version = "0.1.0" }
 botd-memory = { path = "crates/botd-memory", version = "0.1.0" }
 botd-engine = { path = "crates/botd-engine", version = "0.1.0" }

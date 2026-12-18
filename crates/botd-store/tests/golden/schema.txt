@@ -1,5 +1,5 @@
--- meta event_schema_version 3
--- meta read_model_version 4
+-- meta event_schema_version 4
+-- meta read_model_version 5
 -- meta schema_version 4
 
 column activity.id uuid
@@ -56,7 +56,7 @@ column rm_bots.bot_id text not null collate C
 column rm_bots.name text not null
 column rm_bots.description text not null
 column rm_bots.standing_thread text
-column rm_bots.standing_provider text
+column rm_bots.standing_profile text
 column rm_bots.removed boolean not null
 column rm_bots.created_at bigint not null
 column rm_item_results.thread_id text not null
@@ -85,7 +85,7 @@ column rm_requests.resolution text
 column rm_threads.thread_id text not null collate C
 column rm_threads.project_id text not null
 column rm_threads.title text not null
-column rm_threads.provider text not null
+column rm_threads.profile text not null
 column rm_threads.model text not null
 column rm_threads.permission_mode text not null
 column rm_threads.archived boolean not null
@@ -157,7 +157,7 @@ constraint events events_stream_version_key UNIQUE (stream, version)
 constraint meta meta_pkey PRIMARY KEY (key)
 constraint pending_effects pending_effects_command_id_key UNIQUE (command_id)
 constraint pending_effects pending_effects_pkey PRIMARY KEY ("position")
-constraint rm_bots rm_bots_check CHECK (((standing_thread IS NULL) = (standing_provider IS NULL)))
+constraint rm_bots rm_bots_check CHECK (((standing_thread IS NULL) = (standing_profile IS NULL)))
 constraint rm_bots rm_bots_pkey PRIMARY KEY (bot_id)
 constraint rm_item_results rm_item_results_pkey PRIMARY KEY (thread_id, item_id)
 constraint rm_items rm_items_pkey PRIMARY KEY (thread_id, "position")

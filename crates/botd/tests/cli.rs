@@ -97,7 +97,7 @@ fn usage_errors_and_invalid_config_exit_differently() {
         Some(2)
     );
     assert_eq!(bot(home, &["config", "frobnicate"]).status.code(), Some(2));
-    let bad = home.join("profiles/r.toml");
+    let bad = home.join("presets/r.toml");
     fs::create_dir_all(bad.parent().unwrap()).unwrap();
     fs::write(&bad, "description = \"no instructions\"\n").unwrap();
     assert_eq!(
@@ -271,12 +271,7 @@ fn set_of_a_secret_says_it_made_the_file_owner_only() {
 
     let secret = bot(
         home,
-        &[
-            "config",
-            "set",
-            "profiles.claude.env",
-            "{ KEY = \"sk-1\" }",
-        ],
+        &["config", "set", "profiles.claude.env", "{ KEY = \"sk-1\" }"],
     );
     assert!(secret.status.success(), "{}", stderr(&secret));
     assert_eq!(

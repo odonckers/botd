@@ -21,10 +21,11 @@ pub fn load(paths: &XdgPaths) -> Result<Effective, botd_config::Error> {
     })
 }
 
-/// A concrete key for a schema path such as `harnesses.<instance>.binary`.
+/// A concrete key for a schema path such as `profiles.<profile>.binary`.
 /// The names chosen need no other key to be valid.
 pub fn concrete(path: &str) -> String {
-    path.replace("<instance>", "claude")
+    path.replace("<profile>", "claude")
+        .replace("<provider>", "mistral")
         .replace("<name>", "local")
         .replace("<context>", "global")
         .replace("<action>", "help")

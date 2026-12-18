@@ -1,5 +1,5 @@
 //! Tasks, worker threads and the thread inbox, through a real store and the
-//! fake provider: a task a client files is read by the bot's standing
+//! fake harness: a task a client files is read by the bot's standing
 //! thread, the bot starts workers and hears what they say, and ending a task
 //! stops its workers.
 
@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use support::{Env, PATIENCE, Setup, command, state_of, wait_no_pending_effects, wait_until_on};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 /// Every fake turn says something and completes.
@@ -130,7 +130,7 @@ fn prompts(state: &botd_domain::ThreadStream) -> Vec<String> {
         .iter()
         .filter_map(|i| match i.content() {
             ItemContent::UserMessage(m) => Some(m.text.clone()),
-            ItemContent::Provider(_) => None,
+            ItemContent::Harness(_) => None,
         })
         .collect()
 }
@@ -375,7 +375,7 @@ async fn a_task_filed_as_the_server_stops_is_read_once_after_it_restarts() {
     })
     .await;
     // However far it got before the stop, the thread read the task once: a
-    // turn the stop cut short before the provider took its prompt is tried
+    // turn the stop cut short before the harness took its prompt is tried
     // again, and one that was read is not.
     let thread = state.thread().unwrap();
     assert_eq!(thread.inbox().len(), 1);
@@ -764,10 +764,16 @@ async fn a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session() {
     let (worker, _) = start_worker(&engine, standing, call("Wait.", Some(task)))
         .await
         .unwrap();
-    wait_until_on(&engine, worker, "the worker's turn to run", |s| {
-        s.thread().is_some_and(|t| t.in_flight_turn().is_some())
-    })
-    .await;
+    // A turn is in flight from the moment it starts, before its session is
+    // opened and given the endpoint; it runs once the harness confirms it.
+    for thread in [standing, worker] {
+        wait_until_on(&engine, thread, "the turn to run", |s| {
+            s.thread()
+                .and_then(|t| t.in_flight_turn())
+                .is_some_and(|t| t.phase() == botd_domain::TurnPhase::Running)
+        })
+        .await;
+    }
 
     let lines = tool_lines(&env);
     assert_eq!(lines.len(), 2, "{lines:?}");
@@ -939,10 +945,10 @@ async fn a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_ba
     })
     .await;
 
-    // The bot moves to a provider this server has no driver for, so its new
-    // thread's turns fail before the provider takes a prompt.
+    // The bot moves to a harness this server has no driver for, so its new
+    // thread's turns fail before the harness takes a prompt.
     let moved = BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(engine.set_bots(declared(&[&moved])).await.is_empty());
@@ -1021,7 +1027,14 @@ async fn a_message_queued_before_a_task_is_cancelled_is_never_read() {
     assert_eq!(state.turns().len(), 1, "{:?}", state.turns());
     assert_eq!(state.inbox_state(&state.inbox()[0]), InboxState::Dropped);
     // A worker whose task ended takes no more calls, and nobody may message it.
-    let late = message(&engine, worker, standing, "Still here?").await;
+    // It is called as it is, in no turn: `message` would start one first.
+    let late = engine
+        .call_tool(
+            worker,
+            AgentTool::MessageThread,
+            Some(json!({"thread": standing, "text": "Still here?"})),
+        )
+        .await;
     assert!(refused(&late, "stopped"), "{late:?}");
     let to_it = message(&engine, standing, worker, "Wake up.").await;
     assert!(refused(&to_it, "not a worker"), "{to_it:?}");
@@ -1125,7 +1138,7 @@ async fn a_result_for_a_replaced_standing_thread_reaches_the_one_that_took_its_p
     let worker = running_worker(&engine, old, task).await;
 
     let moved = BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(engine.set_bots(declared(&[&moved])).await.is_empty());

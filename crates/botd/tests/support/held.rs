@@ -1,5 +1,5 @@
 //! What the tests of `bot run`, `bot capture` and `bot decide` share: a real
-//! server whose fake provider holds each turn open, and an agent that calls
+//! server whose fake harness holds each turn open, and an agent that calls
 //! the tool endpoint with the token the fake logged for the bot's thread, as
 //! the bot would. A test binary that wants it declares
 //! `#[path = "support/held.rs"] mod held;`, since the others have
@@ -12,9 +12,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use botd_client::domain::{ProviderInstanceId, TaskId};
+use botd_client::domain::{ProfileId, TaskId};
 use botd_config::Sources;
-use botd_engine::ProviderDriver;
+use botd_engine::HarnessDriver;
 use botd_engine::fake::{FakeDriver, FakeProgram};
 use botd_server::Server;
 use serde_json::{Value, json};
@@ -160,7 +160,7 @@ pub fn run(home: &Home, args: &[&str]) -> TaskId {
         .unwrap_or_else(|e| panic!("{out:?}: {e}"))
 }
 
-/// A server in this process with the fake as its only provider.
+/// A server in this process with the fake as its only harness.
 pub async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     let paths = home.paths();
     let config = botd_config::load(&Sources {
@@ -173,18 +173,13 @@ pub async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle
     .unwrap()
     .config;
     let server = Server::start(&paths, &config, |ledger| {
-        let driver: Arc<dyn ProviderDriver> = Arc::new(FakeDriver::new(
-            ProviderInstanceId("fake".to_owned()),
+        let driver: Arc<dyn HarnessDriver> = Arc::new(FakeDriver::new(
+            ProfileId("fake".to_owned()),
             FakeProgram {
                 program: std::env::current_exe().unwrap(),
-                args: [
-                    "fake_provider",
-                    "--exact",
-                    "--nocapture",
-                    "--test-threads=1",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                args: ["fake_harness", "--exact", "--nocapture", "--test-threads=1"]
+                    .map(str::to_owned)
+                    .to_vec(),
             },
             HELD,
             Some(home.path().join("fake.log")),

@@ -5,7 +5,7 @@ description: Install a bot, a whole team of bots, or a skill from a marketplace,
 
 > **Planned for milestone 12.** This page describes the marketplace as it will work. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
 
-A marketplace is a Git repository of packages. A package is a bot, a team of bots, or a skill, with everything it needs: bot files, souls, skills, scripts, routines and profiles. You can install one bot that writes release notes, or a team of forty bots with their reporting tree, their scripts and their skills, and have it working in your botd in one step.
+A marketplace is a Git repository of packages. A package is a bot, a team of bots, or a skill, with everything it needs: bot files, souls, skills, scripts, routines and presets. You can install one bot that writes release notes, or a team of forty bots with their reporting tree, their scripts and their skills, and have it working in your botd in one step.
 
 The official marketplace is [odonckers/botd-marketplace](https://github.com/odonckers/botd-marketplace). Anyone can run another: a marketplace is only a repository in the format on this page, so a team can keep a private one for its own bots.
 
@@ -33,7 +33,7 @@ botd-marketplace/
         wire-feed.sh
       routines/
         morning-desk.toml
-      profiles/
+      presets/
         copy-editor.toml
 ```
 
@@ -79,13 +79,13 @@ The list of packages is not kept by hand. botd reads `packages/*/package.toml`, 
 
 `bot packages check <folder>` checks a package against these rules. The marketplace's CI runs it on every pull request, and botd runs it again on your machine before it shows you anything to install, so a marketplace that skipped its CI still cannot hand you a package that breaks them.
 
-1. **Every file is valid.** Bot files, profiles and routines pass the same schema checks as your own files. Every skill has a `SKILL.md` whose `name` matches its folder. Every script has a script header.
+1. **Every file is valid.** Bot files, presets and routines pass the same schema checks as your own files. Every skill has a `SKILL.md` whose `name` matches its folder. Every script has a script header.
 2. **Text only.** No binaries, no archives, nothing over 1 MB, and no more than 2,000 files. Scripts are source you can read.
-3. **No model and no account.** Bot files and profiles name no `model`, `model_options` or provider. Installed bots run on your `threads.default_model`, with your sign-in.
+3. **No model and no account.** Bot files and presets name no `model`, `model_options` or profile. Installed bots run on your `threads.default_model`, with your sign-in.
 4. **Nothing looser than your defaults.** No `permission_mode` looser than `threads.permission_mode`'s default. No webhook routine turned on. No `[notify]`, `[memory]`, `[store]` or other `config.toml` settings.
 5. **The package reaches only itself.** `reports_to`, `talk_to`, `delegate_to` and `configure` name only bots in the same package, `self`, and the groups `manager`, `reports`, `team` and `peers`. Never `all`, `routines`, `scripts` or `settings`, and never a bot outside the package. `create_bots` may be `no` or `ask`, never `yes`. A team's tree has no loops, and its `top` bot reports to nobody in the package.
 6. **No memory and no secrets.** A package carries no memories, no activity log and no keys. A secret scanner runs over every file.
-7. **Names are free.** Bots, skills, scripts, routines and profiles are named so they do not clash with another package in the same marketplace.
+7. **Names are free.** Bots, skills, scripts, routines and presets are named so they do not clash with another package in the same marketplace.
 
 What the rules cannot check, a person does.
 
@@ -118,7 +118,7 @@ The package's `top` bot reports to you unless you say otherwise. `--under <bot>`
 
 ### When names clash
 
-If a bot, skill, script, routine or profile in the package has the name of one you already have, `bot install` stops and names them. `--as <prefix>` installs every name in the package as `<prefix>-<name>` and rewrites the references between the package's own files to match, so `bot install newsroom --as news` gives you `news-editor` and `news-reporter`.
+If a bot, skill, script, routine or preset in the package has the name of one you already have, `bot install` stops and names them. `--as <prefix>` installs every name in the package as `<prefix>-<name>` and rewrites the references between the package's own files to match, so `bot install newsroom --as news` gives you `news-editor` and `news-reporter`.
 
 ## Updating and removing
 

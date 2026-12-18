@@ -1,5 +1,5 @@
 //! `invariant.config_holds_no_secrets`, as far as this crate reaches: no value
-//! of `harnesses.<instance>.env`, and no rejected value of a key that names a
+//! of `profiles.<profile>.env`, and no rejected value of a key that names a
 //! credential, appears in anything this crate prints.
 
 mod common;
@@ -109,7 +109,7 @@ proptest! {
         let file = paths.path(Location::ConfigFile);
         let quoted = toml_string(&value);
         let table = format!("{{ NAME = {quoted} }}");
-        let driver = "[profiles.work]\ndriver = \"claude\"\n";
+        let driver = "[profiles.work]\nharness = \"claude\"\n";
 
         // Through the file.
         let text = format!("{driver}env = {table}\n");
@@ -137,7 +137,7 @@ proptest! {
         assert_hidden(&marker, "-c", &printed(&loaded))?;
 
         // Through `BOTD_*`, which cannot set a map table's keys.
-        let loaded = load(&paths, &[("BOTD_PROVIDERS_WORK_ENV", value.as_str())], &[]);
+        let loaded = load(&paths, &[("BOTD_PROFILES_WORK_ENV", value.as_str())], &[]);
         prop_assert!(loaded.is_err());
         assert_hidden(&marker, "BOTD_*", &printed(&loaded))?;
 
@@ -186,7 +186,7 @@ fn the_schema_marks_env_values_secret() {
         .filter(|(_, d)| d.kind.holds_secrets())
         .map(|(p, _)| p)
         .collect();
-    assert_eq!(secret_values, ["profiles.<instance>.env"]);
+    assert_eq!(secret_values, ["profiles.<profile>.env"]);
 
     let schema = describe::json_schema(FileKind::Config);
     assert_eq!(schema.matches("\"x-botd-secret-values\": true").count(), 1);

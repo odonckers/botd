@@ -23,9 +23,7 @@ pub mod schema;
 mod secrets;
 pub mod value;
 
-pub use build::{
-    BotDocument, Config, HostEntry, ProjectSettings, Profile, check_file, check_text,
-};
+pub use build::{BotDocument, Config, HostEntry, Profile, ProjectSettings, check_file, check_text};
 pub use edit::{Applied, Change, apply, preview, read_file_text, replace_text};
 pub use effective::{Effective, LiveConfig, Setting, Shown};
 pub use error::{Diagnostic, Error, Origin, Pos, Problem};

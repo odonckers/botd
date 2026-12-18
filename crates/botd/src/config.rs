@@ -30,7 +30,7 @@ pub enum Command {
         file: FileArg,
         key: String,
     },
-    /// Validate the configuration, or one config, bot, profile or .botd.toml file.
+    /// Validate the configuration, or one config, bot, preset or .botd.toml file.
     Check { file: Option<PathBuf> },
     /// Print the schema.
     Schema {
@@ -86,7 +86,7 @@ pub enum SchemaFile {
     Config,
     Project,
     Bot,
-    Profile,
+    Preset,
 }
 
 pub fn run(command: Command, flags: &[String]) -> ExitCode {
@@ -216,6 +216,6 @@ fn file_kind(file: SchemaFile) -> FileKind {
         SchemaFile::Config => FileKind::Config,
         SchemaFile::Project => FileKind::Project,
         SchemaFile::Bot => FileKind::Bot,
-        SchemaFile::Profile => FileKind::Profile,
+        SchemaFile::Preset => FileKind::Preset,
     }
 }

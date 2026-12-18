@@ -47,8 +47,8 @@ pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use hops::Hops;
 pub use id::{
     BotId, CommandId, ContentHash, DecisionId, InboxId, ItemId, LogId, MemoryId, ModelId,
-    NativeThreadRef, ParseContentHashError, ParseStreamIdError, ProjectId, ProfileId,
-    RequestId, Sequence, StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
+    NativeThreadRef, ParseContentHashError, ParseStreamIdError, ProfileId, ProjectId, RequestId,
+    Sequence, StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
 };
 pub use identity::Identity;
 pub use ignored::Ignored;
@@ -77,8 +77,8 @@ pub use thread::{
 };
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
-    InboxSource, ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    Priming, ProjectSelector, HarnessContent, Question, QuestionAnswer, RequestAnswer,
+    HarnessContent, InboxSource, ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection,
+    PermissionMode, Priming, ProjectSelector, Question, QuestionAnswer, RequestAnswer,
     RequestDetails, RequestOption, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec,
     ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
 };

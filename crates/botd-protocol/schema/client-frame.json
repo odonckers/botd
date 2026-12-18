@@ -428,12 +428,12 @@
               ]
             },
             {
-              "description": "A profile file, `profiles/<name>.toml`. The name is checked by the\nserver, which knows what a profile may be called.",
+              "description": "A preset file, `presets/<name>.toml`. The name is checked by the\nserver, which knows what a preset may be called.",
               "type": "object",
               "properties": {
                 "file": {
                   "type": "string",
-                  "const": "profile"
+                  "const": "preset"
                 },
                 "name": {
                   "type": "string"
@@ -495,12 +495,12 @@
               ]
             },
             {
-              "description": "A profile file, `profiles/<name>.toml`. The name is checked by the\nserver, which knows what a profile may be called.",
+              "description": "A preset file, `presets/<name>.toml`. The name is checked by the\nserver, which knows what a preset may be called.",
               "type": "object",
               "properties": {
                 "file": {
                   "type": "string",
-                  "const": "profile"
+                  "const": "preset"
                 },
                 "name": {
                   "type": "string"
@@ -879,11 +879,11 @@
       ]
     },
     "ModelId": {
-      "description": "A model name as the provider reports it.",
+      "description": "A model name as the harness reports it.",
       "type": "string"
     },
     "ModelSelection": {
-      "description": "A model and its per-model options, such as reasoning effort.\n\nOptions are an open list of the descriptors the provider advertises, so a\nnew provider option needs no new field.",
+      "description": "A model and its per-model options, such as reasoning effort.\n\nOptions are an open list of the descriptors the harness advertises, so a\nnew harness option needs no new field.",
       "type": "object",
       "properties": {
         "model": {
@@ -901,7 +901,7 @@
       ]
     },
     "PermissionMode": {
-      "description": "How much a provider may do without asking the user.\n\nA provider that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
+      "description": "How much a harness may do without asking the user.\n\nA harness that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
       "oneOf": [
         {
           "description": "Every edit and command needs approval.",
@@ -914,7 +914,7 @@
           "const": "auto_accept_edits"
         },
         {
-          "description": "The provider's own automatic mode decides what to ask.",
+          "description": "The harness's own automatic mode decides what to ask.",
           "type": "string",
           "const": "auto"
         },
@@ -924,6 +924,10 @@
           "const": "full_access"
         }
       ]
+    },
+    "ProfileId": {
+      "description": "A configured profile, named by its `[profiles.<profile>]` table.",
+      "type": "string"
     },
     "ProjectCommand": {
       "description": "What a client asks of a project.",
@@ -965,7 +969,7 @@
           ]
         },
         {
-          "description": "The user trusts the project: a provider session may load the\nproject's own agent configuration, such as its hooks and MCP servers.",
+          "description": "The user trusts the project: a harness session may load the\nproject's own agent configuration, such as its hooks and MCP servers.",
           "type": "object",
           "properties": {
             "type": {
@@ -1047,10 +1051,6 @@
           ]
         }
       ]
-    },
-    "ProviderInstanceId": {
-      "description": "A configured provider instance, named by its `[providers.<instance>]` table.",
-      "type": "string"
     },
     "QuestionAnswer": {
       "type": "object",
@@ -1444,7 +1444,7 @@
           ]
         },
         {
-          "description": "Changes a setting, a key of a bot's or profile's file, or a bot's\nsoul, and answers what changed. An operator's change is made as it\nasks. An agent's is checked against its bot's `configure`, and one\nthat touches access waits in the decision queue for the person.\nSetting the same value again changes nothing.",
+          "description": "Changes a setting, a key of a bot's or preset's file, or a bot's\nsoul, and answers what changed. An operator's change is made as it\nasks. An agent's is checked against its bot's `configure`, and one\nthat touches access waits in the decision queue for the person.\nSetting the same value again changes nothing.",
           "type": "object",
           "properties": {
             "change": {
@@ -1479,7 +1479,7 @@
       ]
     },
     "RequestId": {
-      "description": "One provider approval or question.",
+      "description": "One harness approval or question.",
       "type": "string",
       "format": "uuid"
     },
@@ -1552,11 +1552,11 @@
             "permission_mode": {
               "$ref": "#/$defs/PermissionMode"
             },
+            "profile": {
+              "$ref": "#/$defs/ProfileId"
+            },
             "project": {
               "$ref": "#/$defs/ProjectId"
-            },
-            "provider": {
-              "$ref": "#/$defs/ProviderInstanceId"
             },
             "title": {
               "type": "string"
@@ -1580,7 +1580,7 @@
             "type",
             "project",
             "title",
-            "provider",
+            "profile",
             "model",
             "permission_mode"
           ]
@@ -1753,7 +1753,7 @@
       ]
     },
     "ThreadId": {
-      "description": "A thread: one durable conversation with one provider instance.",
+      "description": "A thread: one durable conversation with one profile.",
       "type": "string",
       "format": "uuid"
     },
@@ -1773,7 +1773,7 @@
       ]
     },
     "ToolKind": {
-      "description": "A kind of tool an agent may use, in botd's own terms. Each provider\nadapter maps a set of kinds to its CLI's own controls.",
+      "description": "A kind of tool an agent may use, in botd's own terms. Each harness\nadapter maps a set of kinds to its CLI's own controls.",
       "oneOf": [
         {
           "description": "Searching the web and fetching pages.",

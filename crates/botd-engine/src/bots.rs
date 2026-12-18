@@ -21,14 +21,14 @@ use botd_config::bots::{Soul, SoulSource};
 use botd_config::schema::Access;
 use botd_config::value::{AskStep, CreateBots, Oversee};
 use botd_domain::{
-    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, Hops, InboxSource,
-    ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId,
-    ProjectStream, HarnessContent, ProfileId, StepKind, TEXT_LIMIT, Task, TaskPhase,
-    Thread, ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId,
-    TurnOutcome, UserMessage,
+    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, HarnessContent, Hops,
+    InboxSource, ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProfileId,
+    ProjectCommand, ProjectId, ProjectStream, StepKind, TEXT_LIMIT, Task, TaskPhase, Thread,
+    ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId, TurnOutcome,
+    UserMessage,
 };
-use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
 use botd_harness::TurnInput;
+use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
 use botd_store::Outcome;
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -68,7 +68,7 @@ pub struct BotDecl {
     pub description: String,
     pub instructions: String,
     /// The profile, model and permission mode the standing
-    /// thread's turns use. Changing the instance replaces the thread.
+    /// thread's turns use. Changing the profile replaces the thread.
     pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
@@ -577,9 +577,7 @@ pub(crate) fn result_text(worker: &Thread, turn: TurnId) -> String {
         .rev()
         .filter(|i| i.turn() == turn)
         .find_map(|i| match i.content() {
-            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => {
-                Some(text.as_str())
-            }
+            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => Some(text.as_str()),
             _ => None,
         });
     let outcome = match worker.turn(turn).and_then(botd_domain::Turn::outcome) {
@@ -875,9 +873,7 @@ pub(crate) fn remember_job(state: &Thread, turn: TurnId, bot: BotName) -> Option
         .iter()
         .filter(|i| i.turn() == turn)
         .filter_map(|i| match i.content() {
-            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => {
-                Some(text.as_str())
-            }
+            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => Some(text.as_str()),
             _ => None,
         })
         .collect();

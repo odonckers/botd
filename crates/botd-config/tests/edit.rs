@@ -17,7 +17,15 @@ fn set_then_get_round_trips_every_key() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     let file = config_path(&paths);
-    let keys = FileKind::Config.schema().keys();
+    // `provider` is only for a `botd` profile, and the sample profile is not
+    // one; `a_botd_profile_sends_its_model_calls_to_the_provider_it_names`
+    // sets it.
+    let keys: Vec<_> = FileKind::Config
+        .schema()
+        .keys()
+        .into_iter()
+        .filter(|(path, _)| path != "profiles.<profile>.provider")
+        .collect();
     assert!(keys.len() >= 60, "only {} keys", keys.len());
     for (path, def) in &keys {
         let key = concrete(path);
@@ -461,8 +469,7 @@ mod modes {
             common::set(&file, "profiles.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
         assert!(tightened);
         assert_eq!(mode(&file), 0o600);
-        let again =
-            common::set(&file, "profiles.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
+        let again = common::set(&file, "profiles.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
         assert!(!again, "nothing left to tighten");
     }
 

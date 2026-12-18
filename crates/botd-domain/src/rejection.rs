@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bot::Filed;
 use crate::capability::Capability;
-use crate::id::{DecisionId, InboxId, ItemId, ProviderInstanceId, RequestId, TaskId, TurnId};
+use crate::id::{DecisionId, InboxId, ItemId, ProfileId, RequestId, TaskId, TurnId};
 use crate::task::TaskPhase;
 use crate::text::TextField;
 use crate::thread::DecisionEnd;
@@ -61,7 +61,7 @@ pub enum Rejection {
         item: ItemId,
     },
     /// A completed command or tool must carry its result. Record or close it
-    /// with the output the provider reported, or with the status that says
+    /// with the output the harness reported, or with the status that says
     /// why there is none.
     ResultMissing {
         item: ItemId,
@@ -157,14 +157,20 @@ pub enum Rejection {
         capture: InboxId,
         filed: Filed,
     },
-    /// No provider instance of this name is configured.
-    ProviderNotConfigured {
-        provider: ProviderInstanceId,
+    /// No profile of this name is configured. Receipts written before
+    /// harnesses were named say `provider_not_configured` and `provider`.
+    #[serde(alias = "provider_not_configured")]
+    ProfileNotConfigured {
+        #[serde(alias = "provider")]
+        profile: ProfileId,
     },
-    /// The thread's provider instance does not declare what the command
-    /// needs.
-    ProviderLacks {
-        provider: ProviderInstanceId,
+    /// The thread's harness does not declare what the command needs.
+    /// Receipts written before harnesses were named say `provider_lacks`
+    /// and `provider`.
+    #[serde(alias = "provider_lacks")]
+    HarnessLacks {
+        #[serde(alias = "provider")]
+        profile: ProfileId,
         capability: Capability,
     },
 }
@@ -249,21 +255,21 @@ impl fmt::Display for Rejection {
             Self::CaptureFiled { capture, filed } => {
                 write!(f, "capture {capture} was already filed {filed}")
             }
-            Self::ProviderNotConfigured { provider } => {
-                write!(f, "provider instance `{}` is not configured", provider.0)
+            Self::ProfileNotConfigured { profile } => {
+                write!(f, "profile `{}` is not configured", profile.0)
             }
-            Self::ProviderLacks {
-                provider,
+            Self::HarnessLacks {
+                profile,
                 capability,
             } => {
-                let provider = &provider.0;
+                let profile = &profile.0;
                 match capability {
                     Capability::Feature { feature } => {
-                        write!(f, "provider instance `{provider}` lacks {feature:?}")
+                        write!(f, "profile `{profile}` lacks {feature:?}")
                     }
                     Capability::PermissionMode { mode } => write!(
                         f,
-                        "provider instance `{provider}` does not enforce permission mode {mode:?}"
+                        "profile `{profile}` does not enforce permission mode {mode:?}"
                     ),
                 }
             }

@@ -1,7 +1,7 @@
 //! What `describe_server` answers, and how a model is chosen from the
 //! settings that name one.
 //!
-//! The registered instances never change while the server runs. The
+//! The registered profiles never change while the server runs. The
 //! defaults a new thread takes and the default bot are keys of the
 //! configuration that do, so the answer is kept where a reload can replace
 //! them.
@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use botd_config::Config;
 use botd_config::value::{ModelOptions, ModelRef, OptionValue, PermissionMode as ModeValue};
 use botd_domain::{DaemonName, ModelId, ModelSelection, PermissionMode, ProfileId};
-use botd_engine::{Identity, HarnessDriver};
+use botd_engine::{HarnessDriver, Identity};
 use botd_protocol::{ProfileInfo, ServerInfo, ThreadDefaults};
 
 /// The model id a server asks for when neither the client nor
@@ -73,7 +73,7 @@ pub(crate) fn server_info(
     let profiles: Vec<ProfileInfo> = drivers
         .iter()
         .map(|d| ProfileInfo {
-            instance: d.instance().clone(),
+            profile: d.profile().clone(),
             capabilities: d.capabilities().clone(),
         })
         .collect();
@@ -93,7 +93,7 @@ fn default_bot(config: &Config) -> Option<String> {
 }
 
 /// The settings a new thread takes from `[threads]`, over the first
-/// registered instance and the harness's own model.
+/// registered profile and the harness's own model.
 fn defaults(config: &Config, profiles: &[ProfileInfo]) -> ThreadDefaults {
     let threads = &config.threads;
     resolve_model(
@@ -103,7 +103,7 @@ fn defaults(config: &Config, profiles: &[ProfileInfo]) -> ThreadDefaults {
             permission_mode: Some(&threads.permission_mode),
         },
         &ThreadDefaults {
-            profile: profiles.first().map(|p| p.instance.clone()),
+            profile: profiles.first().map(|p| p.profile.clone()),
             model: ModelSelection {
                 model: ModelId(DEFAULT_MODEL.to_owned()),
                 options: BTreeMap::new(),
@@ -124,7 +124,7 @@ pub(crate) struct Choice<'a> {
 /// has. An empty model is unsaid.
 pub(crate) fn resolve_model(choice: &Choice<'_>, fallback: &ThreadDefaults) -> ThreadDefaults {
     let (profile, model) = match choice.model.and_then(ModelRef::parts) {
-        Some((instance, model)) => (Some(ProfileId(instance.to_owned())), model),
+        Some((profile, model)) => (Some(ProfileId(profile.to_owned())), model),
         None => (fallback.profile.clone(), fallback.model.model.0.as_str()),
     };
     ThreadDefaults {
@@ -212,10 +212,7 @@ mod tests {
             permission_mode: None,
         };
         let chosen = resolve_model(&said, &fallback());
-        assert_eq!(
-            chosen.profile,
-            Some(ProfileId("codex".to_owned()))
-        );
+        assert_eq!(chosen.profile, Some(ProfileId("codex".to_owned())));
         assert_eq!(chosen.model.model, ModelId("gpt".to_owned()));
         assert_eq!(chosen.model.options, fallback().model.options);
     }

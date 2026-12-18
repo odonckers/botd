@@ -1,4 +1,4 @@
-//! A provider request waits for the user. Nothing answers it but a client
+//! A harness request waits for the user. Nothing answers it but a client
 //! command: not a timer and not the engine. `crash.rs` covers a restart.
 
 mod support;
@@ -11,8 +11,8 @@ use botd_store::Outcome;
 use support::{Env, THREAD, answer, answers, create_thread, phase, send, turn, wait_phase};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 const SCRIPT: &str = "
@@ -74,7 +74,7 @@ async fn an_approval_waits_until_a_client_answers_it() {
     engine.shutdown().await;
 }
 
-/// Providers number requests per process. A thread's second process asks
+/// Harnesses number requests per process. A thread's second process asks
 /// its first approval under the same native id as the first process did,
 /// and it is a new request the user sees and answers.
 #[tokio::test(flavor = "multi_thread")]

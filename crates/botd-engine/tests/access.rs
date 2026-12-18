@@ -1,4 +1,4 @@
-//! What a bot may reach, through a real store and the fake provider: the
+//! What a bot may reach, through a real store and the fake harness: the
 //! tools that message a bot and take a question to a manager, the steps
 //! `ask_before` holds for the person, and what a bot may read of the log.
 //! Each is checked against the bot files as they are when the call arrives.
@@ -16,8 +16,8 @@ use support::team::{
 use support::{Env, state_of};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 #[tokio::test(flavor = "multi_thread")]

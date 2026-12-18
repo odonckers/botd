@@ -33,7 +33,7 @@ use crate::target::Target;
 /// away (a busy turn makes tens a second), so only a database that stays
 /// away drops anything. The byte bound keeps a flood of large bodies, a tool
 /// that prints a file, from holding the memory of the server: 64 MiB is
-/// small next to what a provider process itself uses.
+/// small next to what a harness process itself uses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RecorderSettings {
     pub max_steps: usize,

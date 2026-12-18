@@ -4,7 +4,7 @@
 mod support;
 
 use botd_domain::{
-    ClosedStatus, EngineCommand, ItemOutcome, ItemResult, ProviderContent, ThreadEvent,
+    ClosedStatus, EngineCommand, HarnessContent, ItemOutcome, ItemResult, ThreadEvent,
     ThreadStream, TurnCheckpoint, TurnOutcome, TurnPhase,
 };
 use support::{THREAD, apply, client, create, engine, item, send, turn};
@@ -18,7 +18,7 @@ fn run(stream: &mut ThreadStream, t: u8, output: &str) -> Vec<ThreadEvent> {
     step(EngineCommand::RecordItem {
         turn: turn(t),
         item: item(100 + t),
-        content: ProviderContent::Command {
+        content: HarnessContent::Command {
             command: "ls".to_owned(),
         },
         outcome: Some(ItemOutcome {

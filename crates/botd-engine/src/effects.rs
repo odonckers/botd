@@ -8,7 +8,7 @@
 //! the receipt.
 //!
 //! Command ids are unique across streams, and turn and request ids are not:
-//! clients mint turn ids per thread, and providers name requests per turn.
+//! clients mint turn ids per thread, and harnesses name requests per turn.
 //! So every derived id names its thread as well as its source.
 
 use botd_domain::{
@@ -54,7 +54,7 @@ pub(crate) fn inbox_id(thread: ThreadId, purpose: &str, source: Uuid) -> InboxId
 pub(crate) enum Kind {
     /// `TurnStarting`: open or reuse the session and start the turn.
     StartTurn,
-    /// `InterruptRequested`: tell the provider to stop the turn.
+    /// `InterruptRequested`: tell the harness to stop the turn.
     Interrupt,
     /// A request resolved with an answer: pass the answer on.
     Answer,
@@ -106,9 +106,9 @@ pub(crate) enum Kind {
 impl Kind {
     const fn name(self) -> &'static str {
         match self {
-            Self::StartTurn => "provider.start_turn",
-            Self::Interrupt => "provider.interrupt",
-            Self::Answer => "provider.answer",
+            Self::StartTurn => "harness.start_turn",
+            Self::Interrupt => "harness.interrupt",
+            Self::Answer => "harness.answer",
             Self::Settle => "turn.settle",
             Self::Remember => "memory.remember",
             Self::OpenThread => "thread.open",
@@ -127,7 +127,13 @@ impl Kind {
         }
     }
 
+    /// Reads a stored kind. Effects stored before harnesses were named
+    /// carry `provider.` where these carry `harness.`.
     fn from_name(name: &str) -> Option<Self> {
+        let name = match name.strip_prefix("provider.") {
+            Some(rest) => format!("harness.{rest}"),
+            None => name.to_owned(),
+        };
         [
             Self::StartTurn,
             Self::Interrupt,

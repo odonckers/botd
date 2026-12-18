@@ -37,29 +37,29 @@ impl Running {
     /// A server on `db`, or on the PostgreSQL it runs itself.
     pub async fn start_on(db: Option<TestDatabase>) -> Self {
         let (dir, paths, config) = setup(db.as_ref(), &[]);
-        Self::boot(dir, db, paths, &config, Provider::None).await
+        Self::boot(dir, db, paths, &config, Harness::None).await
     }
 
-    /// A server with a fake provider instance, which bots need to run on.
-    pub async fn start_with_provider() -> Self {
+    /// A server with a fake profile, which bots need to run on.
+    pub async fn start_with_profile() -> Self {
         let db = TestDatabase::new();
         let (dir, paths, config) = setup(Some(&db), &[]);
-        Self::boot(dir, Some(db), paths, &config, Provider::Idle).await
+        Self::boot(dir, Some(db), paths, &config, Harness::Idle).await
     }
 
-    /// A server whose fake provider instance holds each session open, and
+    /// A server whose fake profile holds each session open, and
     /// logs the tool endpoint it was given.
     pub async fn start_with_held_sessions() -> Self {
         let db = TestDatabase::new();
         let (dir, paths, config) = setup(Some(&db), &[]);
-        Self::boot(dir, Some(db), paths, &config, Provider::Held).await
+        Self::boot(dir, Some(db), paths, &config, Harness::Held).await
     }
 
-    /// A server with a fake provider instance and these settings.
+    /// A server with a fake profile and these settings.
     pub async fn start_with_flags(flags: &[String]) -> Self {
         let db = TestDatabase::new();
         let (dir, paths, config) = setup(Some(&db), flags);
-        Self::boot(dir, Some(db), paths, &config, Provider::Idle).await
+        Self::boot(dir, Some(db), paths, &config, Harness::Idle).await
     }
 
     pub async fn boot(
@@ -67,13 +67,13 @@ impl Running {
         db: Option<TestDatabase>,
         paths: XdgPaths,
         config: &botd_config::Config,
-        provider: Provider,
+        profile: Harness,
     ) -> Self {
         let log = fake_log(&paths);
-        let server = Server::start(&paths, config, |ledger| match provider {
-            Provider::None => Vec::new(),
-            Provider::Idle => vec![fake_driver(ledger, None)],
-            Provider::Held => vec![fake_driver(ledger, Some(log))],
+        let server = Server::start(&paths, config, |ledger| match profile {
+            Harness::None => Vec::new(),
+            Harness::Idle => vec![fake_driver(ledger, None)],
+            Harness::Held => vec![fake_driver(ledger, Some(log))],
         })
         .await
         .unwrap();
@@ -117,7 +117,7 @@ impl Running {
         })
         .unwrap()
         .config;
-        Self::boot(dir, db, paths, &config, Provider::Idle).await
+        Self::boot(dir, db, paths, &config, Harness::Idle).await
     }
 
     /// The database the server runs on, if the test made one.
@@ -153,9 +153,9 @@ pub fn fake_log(paths: &XdgPaths) -> std::path::PathBuf {
     paths.dir(botd_config::Dir::State).join("fake.log")
 }
 
-/// Which provider instances a server has.
+/// Which profiles a server has.
 #[derive(Clone, Copy)]
-pub enum Provider {
+pub enum Harness {
     None,
     /// A fake whose process exits at once, so no turn runs on it.
     Idle,
@@ -164,31 +164,26 @@ pub enum Provider {
     Held,
 }
 
-/// Runs this test binary as the fake provider when it was started as one.
+/// Runs this test binary as the fake harness when it was started as one.
 /// Each test binary that holds sessions open names it in a test of its own.
-pub fn fake_provider() {
+pub fn fake_harness() {
     if botd_engine::fake::is_child() {
         botd_engine::fake::run_child();
     }
 }
 
-/// A provider instance named `fake`.
+/// A profile named `fake`.
 pub fn fake_driver(
     ledger: &std::sync::Arc<botd_engine::ProcessLedger>,
     log: Option<std::path::PathBuf>,
-) -> std::sync::Arc<dyn botd_engine::ProviderDriver> {
+) -> std::sync::Arc<dyn botd_engine::HarnessDriver> {
     let (program, script) = match log {
         Some(_) => (
             botd_engine::fake::FakeProgram {
                 program: std::env::current_exe().unwrap(),
-                args: [
-                    "fake_provider",
-                    "--exact",
-                    "--nocapture",
-                    "--test-threads=1",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                args: ["fake_harness", "--exact", "--nocapture", "--test-threads=1"]
+                    .map(str::to_owned)
+                    .to_vec(),
             },
             "started\nhang",
         ),
@@ -201,7 +196,7 @@ pub fn fake_driver(
         ),
     };
     std::sync::Arc::new(botd_engine::fake::FakeDriver::new(
-        botd_domain::ProviderInstanceId("fake".to_owned()),
+        botd_domain::ProfileId("fake".to_owned()),
         program,
         script,
         log,

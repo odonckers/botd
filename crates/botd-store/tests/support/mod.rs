@@ -9,10 +9,10 @@
 use std::collections::BTreeMap;
 
 use botd_domain::{
-    ClosedStatus, CommandId, EngineCommand, ItemId, ItemOutcome, ModelId, ModelSelection,
-    PermissionMode, ProjectCommand, ProjectId, ProjectStream, ProviderContent, ProviderInstanceId,
-    StreamId, ThreadCommand, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId,
-    TurnOutcome, TurnPhase, UserMessage,
+    ClosedStatus, CommandId, EngineCommand, HarnessContent, ItemId, ItemOutcome, ModelId,
+    ModelSelection, PermissionMode, ProfileId, ProjectCommand, ProjectId, ProjectStream, StreamId,
+    ThreadCommand, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome,
+    TurnPhase, UserMessage,
 };
 use botd_store::{
     Batch, Committed, Decision, Durability, EffectKind, NewEffect, Outcome, Store, Stream,
@@ -42,7 +42,7 @@ pub fn create_thread() -> ThreadCommand {
         spec: botd_domain::ThreadSpec {
             project: PROJECT,
             title: "fix the parser".to_owned(),
-            provider: ProviderInstanceId("claude".to_owned()),
+            profile: ProfileId("claude".to_owned()),
             model: model("opus"),
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_domain::Tools::all(),
@@ -245,7 +245,7 @@ pub fn next_turn_step(
                 EngineCommand::RecordItem {
                     turn: id,
                     item: ItemId::from_u128(n),
-                    content: ProviderContent::AssistantMessage {
+                    content: HarnessContent::AssistantMessage {
                         text: format!("reply {n}"),
                     },
                     outcome: Some(ItemOutcome {

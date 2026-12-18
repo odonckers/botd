@@ -16,14 +16,14 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | --- | --- | --- |
 | The daemon and its user services | `botd service install` for `botd` and `botmemd`, `botd status`, and `bot` starting the daemon when none runs. | [Install botd](./docs/install.md) |
 | Sessions | `bot`, `bot new`, `bot attach --session` and `--thread`, and `bot sessions` with `--grep`. | [Install botd](./docs/install.md#start) |
-| Quick questions | `bot ask`, and resuming any session by id. `tools` in a profile is honored by the Claude Code driver only. | [`bot ask`](./docs/commands.md#bot-ask) |
+| Quick questions | `bot ask`, and resuming any session by id. `tools` in a preset is honored by the Claude Code harness only. | [`bot ask`](./docs/commands.md#bot-ask) |
 | Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Architecture](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
 | Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [`bot run`](./docs/commands.md#bot-run) |
 | Bots working together | `[access]` rules, `max_hops`, `ask_before` approvals answered with `bot decide`, and the agent tools `list_bots`, `message_bot`, `hand_off_task`, `escalate` and `create_bot`. | [Access](./docs/configuration.md#access), [Bots working together](./docs/concepts.md#bots-working-together) |
 | Agents using `bot` | `bot config set` and `unset` on settings, bot files and presets, and `bot soul show` and `edit`, from a bot's agent, checked against its `[access]` (`configure`, `soul`) with approvals for access changes; the built-in botd skill; and `bot help --agent`. The skill is handed to Claude Code only so far. | [Set up your bots](./docs/setup.md), [Access](./docs/configuration.md#access) |
 | Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
-| Providers | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Providers](./docs/providers.md) |
+| Harnesses | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Harnesses](./docs/harnesses.md) |
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [`bot project`](./docs/commands.md#bot-project) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
@@ -33,7 +33,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Feature | Docs |
 | --- | --- |
 | The rest of `[access]`: `sessions` and `skills`, and `ask_before` in a preset | [Configuration](./docs/configuration.md#access) |
-| The botd skill for Codex, ACP agents and the `api` driver | [Set up your bots](./docs/setup.md) |
+| The botd skill for Codex, ACP agents and the botd harness | [Set up your bots](./docs/setup.md) |
 | `bot backup` and `bot restore` | |
 
 ### Planned
@@ -46,11 +46,11 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
 | Remote attach with `bot bridge` | 7 | [Working across machines](./plans/machines.md) |
-| The Codex driver, Git checkpoints and worktrees, profiles and workflows | 8 | [Providers](./docs/providers.md) |
+| The Codex harness, Git checkpoints and worktrees, presets and workflows | 8 | [Harnesses](./docs/harnesses.md) |
 | Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
 | A Linux desktop for bots | 11 | |
 | Skills and the marketplace | 12 | [Skills](./plans/skills.md), [Marketplace](./plans/marketplace.md) |
-| The `pi` driver | 13 | [Providers](./docs/providers.md) |
+| The `pi` harness | 13 | [Harnesses](./docs/harnesses.md) |
 
 ### Specifications
 
@@ -80,7 +80,7 @@ Each specification is a draft and can change before botd's first release.
 ## Two promises
 
 - **Any work, not only code.** Code is the first use, but a bot takes any project: a folder of notes, a trip, a household budget, a book. A project is a directory, and Git is used when the directory has it. Nothing in a task, its artifacts or the archive assumes code, so features that need Git (checkpoints, diffs, worktrees) are offered only where Git is present.
-- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, profiles and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
+- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, presets and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
 
 ## chief, from the first start
 
@@ -109,8 +109,8 @@ Not every question is work for a bot. `bot ask` answers in the terminal and gets
 - **Keep going when you want.** `bot ask --continue` continues your last ask, `-r <id>` continues any session, and `-i` opens the session in the TUI. `[ask] mode` picks whether plain `bot ask` exits after the answer (`once`), waits for the next question (`continue`), or opens the TUI (`tui`).
 - **Every ask is a session.** There is no separate kind of conversation. An ask is a plain session, kept, logged and resumed like any other, and `bot sessions` lists and searches them all, asks included. `bot attach --session <id>` opens any of them.
 - **No bot involved.** An ask goes to no bot, so it costs no priming, leaves nothing in a bot's memory and files no task.
-- **You choose what it can touch.** By default an ask runs in a scratch folder of its own under `$XDG_DATA_HOME/botd/asks/` and can only search the web. `--here` runs it in the project you are in and lets it read files. `[ask]` sets the model, instructions, tools and where asks run, or names a profile to use instead.
-- **Tool limits in botd's terms.** Profiles and `[ask]` list the kinds of tool an agent may use: `web`, `read`, `edit` and `shell`. Each provider adapter maps the list to its own controls, and a session whose provider cannot keep to the list does not start. botd never pretends to enforce a limit it cannot.
+- **You choose what it can touch.** By default an ask runs in a scratch folder of its own under `$XDG_DATA_HOME/botd/asks/` and can only search the web. `--here` runs it in the project you are in and lets it read files. `[ask]` sets the model, instructions, tools and where asks run, or names a preset to use instead.
+- **Tool limits in botd's terms.** Presets and `[ask]` list the kinds of tool an agent may use: `web`, `read`, `edit` and `shell`. Each harness adapter maps the list to its own controls, and a session whose harness cannot keep to the list does not start. botd never pretends to enforce a limit it cannot.
 
 ## Tasks
 
@@ -152,7 +152,7 @@ botd records everything it does, as it does it, in a PostgreSQL database you can
 Everything you can do with `bot`, a bot can do too, as far as its access allows. You can talk to one bot and have it set up the others.
 
 - **One surface.** `bot` is a thin client of the wire protocol. When a bot's agent runs it, the daemon knows from the socket which thread is calling, and checks each request against that bot's `[access]` table instead of refusing it.
-- **Built-in know-how.** Every bot and session starts with a short botd skill: what botd is, which bot it is, and that `bot log` and the rest of `bot` are there for it. The skill points to `bot help --agent`, a full command reference generated from the CLI itself, so it never goes stale. botd hands the skill to each agent in the way its provider supports, and never writes it into your project.
+- **Built-in know-how.** Every bot and session starts with a short botd skill: what botd is, which bot it is, and that `bot log` and the rest of `bot` are there for it. The skill points to `bot help --agent`, a full command reference generated from the CLI itself, so it never goes stale. botd hands the skill to each agent in the way its harness supports, and never writes it into your project.
 - **Changing settings.** A bot allowed to with `configure` in its `[access]` table can create and edit bots, routines, scripts and settings through `bot`. botd checks each change against the config schema, writes the same TOML files you edit, and logs the change with its diff.
 - **You stay in charge of access.** A bot can never give any bot, itself included, more access than it has. A change to any `[access]` table or `ask_before` list always waits for your yes in the decision queue, whatever the bot's file says.
 
@@ -183,7 +183,7 @@ You can arrange bots the way a team is arranged: a coordinator at the top, bots 
 
 Some steps should wait for you. botd lets you say which, and then gets the question to wherever you are.
 
-- **Gates in the files.** `ask_before` lists the steps that wait for your yes: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script` and `send` (anything that leaves the machine through a script or a tool). It goes in a bot file's `[access]` table, in a profile, or in `[threads]` for plain sessions. A gated step is an approval in the decision queue, and the agent keeps working on other things until you answer.
+- **Gates in the files.** `ask_before` lists the steps that wait for your yes: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script` and `send` (anything that leaves the machine through a script or a tool). It goes in a bot file's `[access]` table, in a preset, or in `[threads]` for plain sessions. A gated step is an approval in the decision queue, and the agent keeps working on other things until you answer.
 - **The daemon decides who to tell.** Notifications move from the TUI into the daemon, so they work when no front end is open. When something waits on you, botd tells the front ends you are using now. A front end reports whether it is in use: focused and touched in the last few minutes, open in a background tab, or idle. The TUI learns focus from the terminal's focus events, and Rex reports the tab.
 - **Fallbacks when you are away.** If no front end is in use, botd uses the notifiers you list under `[notify]`, in order: the operating system's own notifications (the freedesktop notification service on Linux, Notification Center on macOS), [ntfy](https://ntfy.sh) or any other service you reach through a script, or a webhook. Each notifier says which events it takes, and none sends anything off the machine until you add it.
 - **Any front end can take over.** A front end can register as a notifier over the wire protocol, for example a phone app or a menu bar app, and botd sends it the same asks the TUI gets, with a way to answer. Notification is part of the open protocol, so another daemon or front end can do the same.
@@ -193,10 +193,10 @@ Some steps should wait for you. botd lets you say which, and then gets the quest
 
 A bot is files: a bot file, a soul, the skills it uses and the scripts it calls. Files can be shared, so you should be able to install a bot someone else wrote, or a team of forty, as easily as you write one.
 
-- **Skills on bots.** A skill is an Agent Skills folder in `$XDG_CONFIG_HOME/botd/skills/`. `skills = [...]` in a bot file or a profile names the ones it has. botd hands each thread its skills the way its provider supports, as it does the botd skill, and never writes them into your project or the provider's own folders, so one bot's skills never reach another.
+- **Skills on bots.** A skill is an Agent Skills folder in `$XDG_CONFIG_HOME/botd/skills/`. `skills = [...]` in a bot file or a preset names the ones it has. botd hands each thread its skills the way its harness supports, as it does the botd skill, and never writes them into your project or the harness's own folders, so one bot's skills never reach another.
 - **Skills cost little until used.** The agent sees each skill's name and description every turn and reads the rest only when the skill fits the job.
 - **Bots write skills.** A bot that keeps explaining the same procedure proposes a skill with `propose_skill`. `skills` in its `[access]` table says whether that waits for your yes (the default), is written at once with a notice, or is not allowed. A skill that carries scripts always waits, because the scripts run as you.
-- **Packages.** A package is a bot, a team (several bots and their reporting tree, under one top bot) or a set of skills, with its souls, scripts, routines and profiles. Each file is in the same format as your own, so an installed bot is an ordinary file you can read and edit.
+- **Packages.** A package is a bot, a team (several bots and their reporting tree, under one top bot) or a set of skills, with its souls, scripts, routines and presets. Each file is in the same format as your own, so an installed bot is an ordinary file you can read and edit.
 - **A marketplace is a Git repository.** `odonckers/botd-marketplace` is the official one, and `[marketplaces]` adds others, such as a team's private one. A fetch with Git is the only network use, and only when you search, install or update. No accounts, no counts, no telemetry.
 - **Vetted in a pull request.** Every package and every change lands by pull request. CI runs `bot packages check`, which enforces the rules: valid files, text only, no models or accounts, nothing looser than your defaults, bots that reach only their own package, no memory and no secrets. It posts the access summary a user will be shown, and a maintainer and the package's owners review it.
 - **Nothing installs without your yes.** `bot install` checks the package again on your machine, then puts one decision in your queue with every bot, the tree, the access each asks for, and every script in full. On yes it writes the files and records the marketplace, commit and file hashes in `installed.toml`. `--under <bot>` hangs a team under one of your bots, and `--as <prefix>` renames everything when names clash.
@@ -209,11 +209,11 @@ botd is not only one daemon on one laptop. You run one on your own machine for y
 
 - **An address for everyone.** Every person and every bot has one address of the form `name@daemon`, such as `chief@owen-mac`, `chief@nas` or `support@acme`. A daemon proves who it is with its own key, made on first start, so a name can never be taken over by another machine. The address is what every message, event, log row, decision and artifact names, on every daemon and in every front end.
 - **Every message says where it came from.** A message carries its author (the person or bot that wrote it), how it came in (typed in a front end, and on which device; sent by a bot's tool call; run by a routine, a script or a webhook), and whom it acts for: the chain of people and bots that led to it, starting with a person or a routine. You can always tell a message Owen typed from one his chief wrote for him, and both from one a routine sent at 6 AM. The activity log stores these as fields, not prose, so `bot log --from owen@acme` works.
-- **Daemons link like devices pair.** You link two daemons once, with a one-time code, and each pins the other's key. After that their bots can reach each other as their files allow: `talk_to = ["support@acme"]` in a bot file on your machine, and a rule on acme that lets `owen@acme`'s bots in. Each side checks its own rules, logs the exchange, and counts the hop toward `max_hops`, so a chain cannot loop between daemons either. A link carries only messages, hand-offs and their replies. It never carries memory, the activity log, or a provider sign-in.
+- **Daemons link like devices pair.** You link two daemons once, with a one-time code, and each pins the other's key. After that their bots can reach each other as their files allow: `talk_to = ["support@acme"]` in a bot file on your machine, and a rule on acme that lets `owen@acme`'s bots in. Each side checks its own rules, logs the exchange, and counts the hop toward `max_hops`, so a chain cannot loop between daemons either. A link carries only messages, hand-offs and their replies. It never carries memory, the activity log, or a harness sign-in.
 - **People are members of a daemon.** A shared daemon has members, each a person with an address and their own paired devices. A bot file says which members may message it, read its threads, hand it tasks and answer its decisions. Your own daemon has one member, you, as it does today.
 - **One thread, many front ends.** A shared bot's thread is a stream on its daemon. Every member's front end subscribes to it over the wire protocol and sees the same messages, with the same authors, as they arrive: you in the TUI, a friend in a GUI they wrote, a phone app. A front end can follow several daemons at once, so the picker shows your own bots and the shared ones side by side.
 - **A home server is just another daemon.** Today's setup, botd on a Mac and another on a NAS reached over Tailscale, is two daemons with one member, linked to each other. Your front ends attach to either one with remote attach, and your Mac's chief can hand work to a bot on the NAS that never sleeps. Tailscale gives the route and its encryption; botd still pins keys and checks device tokens, so it does not depend on Tailscale being set up right.
-- **The work runs on the daemon that owns the bot.** A bot's turns, memory and activity log stay on its own daemon. Messaging a shared bot never runs your provider account on someone else's machine, and never runs theirs on yours.
+- **The work runs on the daemon that owns the bot.** A bot's turns, memory and activity log stay on its own daemon. Messaging a shared bot never runs your account on someone else's machine, and never runs theirs on yours.
 - **Provider accounts keep their terms.** A Claude or ChatGPT plan login serves only the person who signed in, so a daemon with one member can use one. A daemon that more than one person messages runs its bots on an API key or a cloud account the team holds, and botd refuses to start a shared bot on a plan login.
 - **Memory follows the reader.** botmemd serves one person, so a shared daemon points its bots at a memory server built for many readers. The memory protocol already names who is reading, so a shared bot recalls only what each reader may see.
 - **Open like the rest.** Addresses, message origins, daemon links and membership are part of the published protocols, so another daemon can join a botd team, and any front end can follow any daemon it is allowed into.
@@ -226,21 +226,21 @@ Some work has no command line: a web app with no API, a form, a desktop program.
 - **One image, built in the open.** The image, `ghcr.io/odonckers/botd-desktop`, is built in CI from a Containerfile in this repository: Debian, a virtual X display (Xvfb), a light window manager, Firefox and a few common apps. `[desktop] image` can name your own image built on it, with the apps your work needs.
 - **X11 inside, for now.** Screenshots and input through X11 work for every app and need nothing from the app. A small Rust program in the image, `botd-desktopd`, takes screenshots and sends clicks and keys through the X server, and answers botd over a socket. Wayland can come later behind the same program.
 - **One desktop per bot.** A bot's desktop keeps its home folder in a volume, so its browser sign-ins and settings outlast a restart, the way its memory does. A task can ask for a throwaway desktop instead, removed when the task ends. A desktop starts when a bot first uses it and stops after `[desktop] idle_stop` with no use.
-- **A tool kind like the others.** `desktop` joins `web`, `read`, `edit` and `shell` in the `tools` of a profile or bot file, and is off unless listed. Agents get the desktop as tools on the agent tool endpoint: screenshot, zoom, click, drag, scroll, type, key and wait, the same actions as Claude's computer use tool, so Claude models use them as they were trained to. Codex and any other provider get the same tools. Screenshots are scaled to 1280 by 800 by default, which keeps each one cheap.
+- **A tool kind like the others.** `desktop` joins `web`, `read`, `edit` and `shell` in the `tools` of a preset or bot file, and is off unless listed. Agents get the desktop as tools on the agent tool endpoint: screenshot, zoom, click, drag, scroll, type, key and wait, the same actions as Claude's computer use tool, so Claude models use them as they were trained to. Codex and every other harness get the same tools. Screenshots are scaled to 1280 by 800 by default, which keeps each one cheap.
 - **Scripts before screenshots.** `bot desktop exec <bot> <command>` runs a command inside a bot's desktop, and a script can do the same, so a flow that is the same every time runs as a script with no model. A bot that clicks through the same steps twice proposes a script for them, as it does for any repeated work.
 - **Watch it, take it over.** Each desktop serves VNC on the loopback address only, with a password botd makes for it. `bot desktop view <bot>` opens it in the viewer named in `[tools] vnc`, by default your system's own: Screen Sharing on macOS, or Remmina or TigerVNC on Linux. When you move the mouse or type in it, the bot's desktop tools wait until you hand the desktop back. A bot that needs you, to sign in or to solve a captcha, asks with a decision and waits.
 - **Walled off from your machine.** A desktop sees none of your files. It shares one folder with botd, `exchange/` in the desktop's directory under `$XDG_DATA_HOME/botd/desktops/`, and a file a bot leaves there can be attached to its task. Its network is open by default, since most of the work is on the web, and `[desktop] network = "none"` closes it. botd never types a secret into a desktop; you sign in yourself.
 - **Out in the open.** `botd status` lists each running desktop with its container, and `bot desktop list`, `stop` and `reset` manage them. Every desktop action is a step in the activity log, and `[desktop] record` keeps the screenshot of each step as an attachment, so you can see what a bot saw and did. `desktop` can go in `ask_before` like any other gated step.
 - **Your own screen, later.** Driving your real apps on your own screen is a separate, opt-in mode for later. It needs a different permission model, since a bot there acts as you on everything you have open.
 
-## Providers
+## Harnesses
 
-A thread's model comes from a provider, reached in one of two ways. See [Providers](docs/providers.md).
+A bot thinks through a harness: the agent loop that runs its model and its tools. botd attaches to a harness someone else ships, or runs its own. See [Harnesses](docs/harnesses.md) and the [Glossary](docs/glossary.md).
 
-- **An agent CLI, driven as its vendor ships it.** Claude Code and Codex through their own protocols, and any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com) through one `acp` driver. Mistral Vibe is the first ACP agent. Plan logins stay in their CLI.
-- **pi, wrapped like the others.** `driver = "pi"` drives [pi](https://github.com/badlogic/pi-mono) through its RPC mode, for its many providers.
-- **A model API, with botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. With `driver = "api"`, botd keeps the conversation in its store, calls the model with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Ollama and other local models.
-- **Mistral both ways.** `[providers.mistral]` drives `vibe-acp`. `[providers.mistral-api]` calls the Mistral API with a key file. Neither needs more than that one table.
+- **An agent CLI, driven as its vendor ships it.** Claude Code and Codex through their own protocols, and any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com) through the `acp` harness. Mistral Vibe is the first ACP agent. Plan logins stay in their CLI.
+- **pi, wrapped like the others.** `harness = "pi"` drives [pi](https://github.com/badlogic/pi-mono) through its RPC mode, for its many inference providers.
+- **The botd harness, botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. With `harness = "botd"`, botd keeps the conversation in its store, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Ollama and other local models.
+- **Mistral both ways.** The `mistral` profile drives `vibe-acp`. A profile with `harness = "botd"` and `provider = "mistral"` calls the Mistral API with the key file in `[providers.mistral]`.
 
 ## Milestones
 
@@ -248,7 +248,7 @@ Each milestone has a tracking issue. Each one ends with something you can run.
 
 ### Done: the foundation
 
-Domain types and reducers, configuration, the event store (in SQLite until milestone 3 moves it to PostgreSQL), the provider interface and the engine, proven against a scripted fake provider. These are PRs 1 to 3.
+Domain types and reducers, configuration, the event store (in SQLite until milestone 3 moves it to PostgreSQL), the harness interface and the engine, proven against a scripted fake harness. These are PRs 1 to 3.
 
 ### 1. A first build you can try
 
@@ -283,12 +283,12 @@ You start with chief, set up more bots by talking to it, and hand them work from
 - Agents using `bot`: requests checked against `[access]`, the `configure` and `soul` keys, `bot soul`, the built-in botd skill for Claude Code, and `bot help --agent`.
 - chief: the bot file botd writes on first start, `[bots] default = "chief"`, and plain `bot` opening it.
 - `bot run`, `bot capture`, and the inbox that holds captures until the bot files them.
-- `bot ask` and `bot sessions`: quick questions as plain sessions, the `[ask]` settings, the `asks` project, resuming any session by id, and `tools` in profiles, mapped by each provider adapter.
+- `bot ask` and `bot sessions`: quick questions as plain sessions, the `[ask]` settings, the `asks` project, resuming any session by id, and `tools` in presets, mapped by each harness adapter.
 - The agent tool endpoint: start a thread, message a thread, raise a decision, create a subtask, report a task, file a capture.
 - The decision queue in the TUI and on the command line.
 - A TUI that feels finished: the terminal's own colors, bordered panes with `[tui] border` (rounded, plain, thick, double or none), a `^x` prefix that moves focus between panes by direction from anywhere, and a composer that edits as vim does, with visual mode, operators, text objects, paste, undo and shift-enter for new lines. The task pane shows a card per task with a spinner, what it is doing and its thread tree, opens a task's details, chat or threads, and `[tui] panes` picks boxed, relaxed or compact spacing.
 - Bot access in bot files: `reports_to`, `talk_to`, `delegate_to`, `escalate`, `sessions`, `oversee`, `create_bots`, and the `message_bot`, `hand_off_task`, `escalate` and `create_bot` tools, with `max_hops`.
-- Approval gates with `ask_before`, in bot files, profiles and `[threads]`.
+- Approval gates with `ask_before`, in bot files, presets and `[threads]`.
 - Addresses and origins from the start: every event, step, message, decision and artifact names its author by address, how it came in, and whom it acts for, so shared bots later need no change to the store.
 
 ### 4. Living in the terminal
@@ -361,7 +361,7 @@ A bot can do work that needs a screen, on a Linux desktop in a container, while 
 - The `botd-desktop` image and its Containerfile, with `botd-desktopd` for screenshots and input, built and published by CI.
 - Runtime discovery and `[desktop]` settings: runtime, image, size, network, idle stop and record.
 - Desktops per bot with a home volume, throwaway desktops per task, and `botd status` showing both.
-- The `desktop` tool kind and its tools on the agent tool endpoint, mapped by each provider adapter.
+- The `desktop` tool kind and its tools on the agent tool endpoint, mapped by each harness adapter.
 - `bot desktop list`, `view`, `exec`, `stop` and `reset`, with VNC on loopback and take-over that pauses the bot.
 - The `exchange/` folder, desktop steps in the activity log, and `desktop` in `ask_before`.
 
@@ -369,7 +369,7 @@ A bot can do work that needs a screen, on a Linux desktop in a container, while 
 
 You attach skills to bots, and install a bot, a team or a skill from a marketplace in one step.
 
-- The `skills/` folder, `skills` in bot files, profiles, `[threads]` and `[ask]`, and `bot skills`.
+- The `skills/` folder, `skills` in bot files, presets, `[threads]` and `[ask]`, and `bot skills`.
 - Handing skills to each thread through the Claude and Codex adapters, with a per-thread skills folder.
 - `propose_skill`, `[access] skills`, and approval and hashes for skills that carry scripts.
 - The package and marketplace format in the published specifications, and `bot packages new`, `export` and `check`.
@@ -380,10 +380,10 @@ You attach skills to bots, and install a bot, a team or a skill from a marketpla
 
 You can run any bot or session on Mistral, through Mistral Vibe or straight against the Mistral API, and on a local model through Ollama.
 
-- The `acp` driver: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
-- Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and `[providers.mistral]` known by name.
-- The `pi` driver through `pi --mode rpc`, with sessions in a folder botd gives each instance and `full_access` only.
-- The `api` driver, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
-- botd's own tools for the `api` driver, by kind, with commands in the process ledger, and `search` scripts for `web`.
-- The `mistral` and `openai` APIs, token counts per turn, and `[providers.mistral-api]` known by name. Built. The adapter reads each API's model list, but the provider interface has no call to show it in the picker yet.
-- The spec changes: the `provider_acp`, `provider_pi` and `provider_api_loop` components, `no_unsolicited_egress` widened to the model APIs of configured instances, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.
+- The `acp` harness: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
+- Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and the `mistral` profile known by name.
+- The `pi` harness through `pi --mode rpc`, with sessions in a folder botd gives each profile and `full_access` only.
+- The botd harness, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
+- botd's own tools for the botd harness, by kind, with commands in the process ledger, and `search` scripts for `web`.
+- The `mistral` and `openai` APIs, token counts per turn, and `[providers.mistral]` known by name. Built. The adapter reads each API's model list, but the harness interface has no call to show it in the picker yet.
+- The spec changes: the `harness_acp`, `harness_pi` and `harness_botd` components, `no_unsolicited_egress` widened to the model APIs of configured providers, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.

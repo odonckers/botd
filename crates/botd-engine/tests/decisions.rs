@@ -1,4 +1,4 @@
-//! Decisions an agent raises, through a real store and the fake provider: the
+//! Decisions an agent raises, through a real store and the fake harness: the
 //! call returns once the decision is durable, the person's answer reaches the
 //! thread that asked, and a decision goes when its task does.
 
@@ -18,8 +18,8 @@ use support::standing::{
 use support::{Env, command, state_of, wait_no_pending_effects, wait_until_on};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 async fn answer(
@@ -519,7 +519,7 @@ async fn a_replaced_standing_thread_asks_its_open_questions_again_on_the_new_one
     .unwrap();
 
     let moved = botd_engine::BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(

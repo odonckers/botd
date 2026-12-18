@@ -6,8 +6,8 @@ mod support;
 use std::thread;
 
 use botd_domain::{
-    ClosedStatus, CommandId, EngineCommand, Ignored, ItemContent, ItemOutcome, ItemResult,
-    ItemStatus, ProjectCommand, ProjectStream, ProviderContent, Rejection, Sequence, StreamId,
+    ClosedStatus, CommandId, EngineCommand, HarnessContent, Ignored, ItemContent, ItemOutcome,
+    ItemResult, ItemStatus, ProjectCommand, ProjectStream, Rejection, Sequence, StreamId,
     StreamVersion, ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnId,
 };
 use botd_store::{Batch, CommitError, Committed, Decision, Outcome, ResultSummary, Store};
@@ -306,13 +306,13 @@ fn pending_effects_are_added_with_events_and_removed_by_their_receipt() {
 
     assert!(
         store
-            .record_effect_attempt(cmd(100), Timestamp(5), Some("provider down"))
+            .record_effect_attempt(cmd(100), Timestamp(5), Some("harness down"))
             .unwrap()
     );
     let first = &store.read(|r| r.pending_effects(None, 1)).unwrap()[0];
     assert_eq!(first.attempts, 1);
     assert_eq!(first.last_attempt_at, Some(Timestamp(5)));
-    assert_eq!(first.last_error.as_deref(), Some("provider down"));
+    assert_eq!(first.last_error.as_deref(), Some("harness down"));
 
     // A reused effect id is refused and nothing of the batch is written.
     let rename = project.decide(&ProjectCommand::Rename { title: "y".into() });
@@ -493,7 +493,7 @@ fn item_rows_carry_a_result_summary_and_the_body_is_fetched_alone() {
     let record = state.decide_engine(&EngineCommand::RecordItem {
         turn,
         item: cmd_item,
-        content: ProviderContent::Command {
+        content: HarnessContent::Command {
             command: "cargo test".into(),
         },
         outcome: None,
@@ -544,7 +544,7 @@ fn item_rows_carry_a_result_summary_and_the_body_is_fetched_alone() {
     let record = state.decide_engine(&EngineCommand::RecordItem {
         turn,
         item: tool_item,
-        content: ProviderContent::Tool {
+        content: HarnessContent::Tool {
             name: "Read".into(),
             input: serde_json::json!({"file_path": "/etc/shadow"}),
         },

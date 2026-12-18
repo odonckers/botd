@@ -3,7 +3,7 @@ title: Architecture
 description: "The few things botd is made of: the daemon, bots, tasks, threads and sessions, the front ends that attach, and the words the rest of the docs use for them."
 ---
 
-botd is a backing daemon for bots that anyone, a person or an agent, can attach to. This page names the parts you meet in every other page and says how they relate. Read it once before you start, or come back to the [glossary](#glossary) when a word is new.
+botd is a backing daemon for bots that anyone, a person or an agent, can attach to. This page names the parts you meet in every other page and says how they relate. Read it once before you start, or look a word up in the [glossary](./glossary.md) when it is new.
 
 ```mermaid
 flowchart TB
@@ -115,43 +115,23 @@ A thread is one agent conversation. Every thread, whoever started it, runs one t
 
 A session is one agent on one project, with no bot, task or memory. Use one for ordinary work in a folder, or for a quick question with `bot ask`. Every session is recorded, and you can come back to any of them.
 
-## Providers
+## Harnesses, profiles and providers
 
-A provider is where a thread's model comes from. botd drives the agents you are already signed in to, Claude Code first, and does not resell a model. [Providers](./providers.md) lists the ways botd reaches a model.
+botd does not run models, and it does not replace the agent you already use. It attaches each bot or session to a harness, the program that runs an agent, such as Claude Code. A profile is one setup of a harness with its own sign-in, so a bot can run on your work account and another on your own. botd ships a harness of its own too, which sends model calls to a provider with your API key, and runs any model that can call tools, local ones included.
 
-## Glossary
+```mermaid
+flowchart LR
+  bot[bot or session] --> profile[profile]
+  profile --> harness[harness: Claude Code, Codex, Mistral Vibe, pi]
+  profile --> botdh[botd harness]
+  botdh --> provider[provider: an API and your key]
+```
 
-| Term | Meaning |
-| --- | --- |
-| activity log | Every step botd took: prompts, replies, tool calls, waits and decisions, in PostgreSQL. See [`bot log`](./commands.md#bot-log). |
-| agent | The program that does a thread's thinking and work, such as Claude Code. botd drives it and never replaces it. |
-| address | The name of a person or a bot, as `name@daemon`, such as `chief@home-mac`. Every message, event and step names its author by one. See [Who wrote a step](./commands.md#who-wrote-a-step). |
-| agent tool endpoint | How an agent in a bot's thread calls back into botd. See [Agent tool endpoint](./specs/agent-tools.md). |
-| bot | A named agent with a soul and a memory, declared in a bot file. |
-| bot file | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`, the file that declares a bot. See [Configuration](./configuration.md#bot-files). |
-| botmemd | The memory server that ships with botd. See [botmemd](./botmemd.md). |
-| capture | A thought you hand a bot with `bot capture`. The bot files it as a note, a subtask or a task. |
-| chief | The bot botd writes on its first start, and the default bot. |
-| daemon | `botd`, the long-lived process that owns all the work. |
-| decision | A question that waits on you, from an agent or a provider, in the decision queue. Answer with `bot decide`. |
-| front end | Any program that attaches to the daemon, such as `bot` or the Raycast extension. |
-| memory server | The service a bot remembers through, botmemd unless you name another. See [Bot memory](./botmemd.md). |
-| origin | Who wrote an event or a step (its author's address), how it came in, and whom it acts for. botd fills it in, and a client or an agent cannot set it. See [Who wrote a step](./commands.md#who-wrote-a-step). |
-| priming | What a bot reads from its memory before each turn. See [Priming](./specs/priming.md). |
-| profile | A named preset for threads: model, instructions, permission mode and tools. See [Configuration](./configuration.md#profile-files). |
-| project | A folder where work happens: a repository, a folder of notes, anything. |
-| provider instance | One account on one provider, set as `[providers.<instance>]`. See [Providers](./providers.md). |
-| session | One agent on one project, with no bot, task or memory. |
-| soul | A bot's voice, values and limits, in a Markdown file beside its bot file. See [Souls](./souls.md). |
-| standing thread | The one thread where you talk to a bot. It keeps its history across restarts. |
-| subtask | A task under another task. A task is done only when its subtasks are. |
-| task | A described chunk of work owned by one bot. |
-| thread | One agent conversation, which runs one turn at a time. |
-| turn | One message to an agent and everything it does until it answers. |
-| worker thread | A thread a bot starts for a task. It has no soul and no memory. |
+[Harnesses](./harnesses.md) lists every harness, and the [glossary](./glossary.md) defines every word botd uses.
 
 ## Next
 
 - [Why a daemon](./why.md): the case for agents as a service of the operating system.
 - [Layers and protocols](./architecture.md): how front ends, the daemon, agents and memory connect, and the crates behind them.
 - [Work with bots](./working-with-bots.md): how working with bots feels day to day.
+- [Glossary](./glossary.md): every word botd gives a meaning to, defined once.

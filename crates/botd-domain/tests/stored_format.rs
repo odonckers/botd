@@ -20,11 +20,11 @@ use botd_domain::{
     ApprovalAction, Attachment, Attention, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
     DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecodeError, EVENT_SCHEMA_VERSION,
     Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, Gate, GatedTool, HandOffSpec,
-    HandedFrom, Hops, InboxId, InboxSource, ItemOutcome, ItemResult, NativeThreadRef,
-    PermissionMode, Priming, ProjectEvent, HarnessContent, ProfileId, Question,
-    QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution,
-    StreamId, TaskId, TaskOutcome, TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole,
-    ThreadSpec, ToolKind, Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
+    HandedFrom, HarnessContent, Hops, InboxId, InboxSource, ItemOutcome, ItemResult,
+    NativeThreadRef, PermissionMode, Priming, ProfileId, ProjectEvent, Question, QuestionAnswer,
+    Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId,
+    TaskOutcome, TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind,
+    Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -1659,7 +1659,7 @@ fn every_payload_names_its_type() {
 
 #[test]
 fn the_stored_form_matches_the_golden_file() {
-    assert_golden("events-v3.json", &stored(&samples()));
+    assert_golden("events-v4.json", &stored(&samples()));
 }
 
 fn decode_golden(name: &str) -> Vec<Event> {
@@ -1678,6 +1678,13 @@ fn decode_golden(name: &str) -> Vec<Event> {
 
 #[test]
 fn the_golden_file_decodes_to_the_samples() {
+    assert_eq!(decode_golden("events-v4.json"), samples());
+}
+
+/// Version 4 named the harness and the profile where version 3 said
+/// provider. Nothing else changed, so every sample reads back the same.
+#[test]
+fn version_3_events_decode_with_profiles_and_harnesses() {
     assert_eq!(decode_golden("events-v3.json"), samples());
 }
 
@@ -1754,14 +1761,18 @@ fn version_2_events_decode_as_sessions() {
 fn the_stored_form_of_rejections_matches_its_golden_file() {
     let rejections = rejection_samples();
     assert_golden(
-        "rejections-v1.json",
+        "rejections-v2.json",
         &serde_json::to_value(&rejections).unwrap(),
     );
-    let decoded: Vec<Rejection> = read_golden("rejections-v1.json")
-        .into_iter()
-        .map(|row| serde_json::from_value(row).unwrap())
-        .collect();
-    assert_eq!(decoded, rejections);
+    // Receipts are kept forever and carry no version, so a rejection
+    // written before harnesses were named reads back the same.
+    for name in ["rejections-v1.json", "rejections-v2.json"] {
+        let decoded: Vec<Rejection> = read_golden(name)
+            .into_iter()
+            .map(|row| serde_json::from_value(row).unwrap())
+            .collect();
+        assert_eq!(decoded, rejections, "{name}");
+    }
 }
 
 #[test]

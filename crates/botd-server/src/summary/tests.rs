@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use botd_domain::{
     ApprovalAction, Attention, BotEngineCommand, BotName, BotStream, CommandId, DecisionAnswer,
     DecisionId, DecisionKind, EngineCommand, FirstTurn, Hops, InboxId, InboxSource, ItemId,
-    JournalKind, ModelId, ModelSelection, PermissionMode, ProviderInstanceId, Raise, RecordedEvent,
+    JournalKind, ModelId, ModelSelection, PermissionMode, ProfileId, Raise, RecordedEvent,
     RequestDetails, RequestId, Sequence, TaskReport, ThreadCommand, ThreadEvent, ThreadOrigin,
     ThreadRole, ThreadSpec, ThreadStream, Tools, Usage, UserMessage, Withdraw,
 };
@@ -33,7 +33,7 @@ fn spec() -> ThreadSpec {
     ThreadSpec {
         project: ProjectId::from_u128(1),
         title: "t".to_owned(),
-        provider: ProviderInstanceId("fake".to_owned()),
+        profile: ProfileId("fake".to_owned()),
         model: ModelSelection {
             model: ModelId("m".to_owned()),
             options: BTreeMap::new(),

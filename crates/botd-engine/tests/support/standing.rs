@@ -179,7 +179,7 @@ pub async fn end_turn(engine: &Engine, thread: ThreadId) {
 }
 
 /// Makes sure the thread is in a turn, by sending it a message from the
-/// person when it is in none. The fake provider must keep the turn, as a
+/// person when it is in none. The fake harness must keep the turn, as a
 /// script that hangs does.
 pub async fn in_turn(engine: &Engine, thread: ThreadId) {
     let state = super::state_of(engine, thread).await;
@@ -250,7 +250,7 @@ pub fn prompts(state: &ThreadStream) -> Vec<String> {
         .iter()
         .filter_map(|i| match i.content() {
             ItemContent::UserMessage(m) => Some(m.text.clone()),
-            ItemContent::Provider(_) => None,
+            ItemContent::Harness(_) => None,
         })
         .collect()
 }
