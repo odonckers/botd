@@ -119,8 +119,8 @@ CREATE TABLE pending_effects (
 ///
 /// A step's ids are text and `COLLATE "C"`, as an event's stream is, so a
 /// filter on the `activity` view uses the table's indexes: `session` is the thread's
-/// id until bots exist, because every thread is a session with no bot. `body`
-/// is `jsonb`, so a query can reach into it; the writer replaces a NUL in a
+/// id, whether the thread is a session or a bot's, and `bot` is the bot's id
+/// where the step belongs to one. `body` is `jsonb`, so a query can reach into it; the writer replaces a NUL in a
 /// string, which `jsonb` refuses, before it inserts.
 ///
 /// The views are `security_invoker`, so a reader's own row-level security
@@ -544,11 +544,12 @@ CREATE TABLE rm_threads (
 CREATE TABLE rm_bots (
     bot_id text COLLATE "C" PRIMARY KEY,
     name text NOT NULL,
+    description text NOT NULL,
     standing_thread text,
     standing_provider text,
-    generation integer NOT NULL,
     removed boolean NOT NULL,
-    created_at bigint NOT NULL
+    created_at bigint NOT NULL,
+    CHECK ((standing_thread IS NULL) = (standing_provider IS NULL))
 );
 
 CREATE INDEX rm_threads_activity ON rm_threads (last_activity_at, thread_id);

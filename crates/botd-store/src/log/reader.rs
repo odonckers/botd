@@ -147,9 +147,9 @@ impl LogReader {
         let run = |tx: &mut Transaction<'_>| sql::run(tx, &plan);
         match viewer {
             Viewer::Admin => self.admin.read(self.timeout_ms, None, run),
-            Viewer::Bot { name, oversees } => self.as_agent(
+            Viewer::Bot { bot, oversees } => self.as_agent(
                 "SELECT botd_ensure_bot_role($1, $2)",
-                params![name, oversees],
+                params![bot, oversees],
                 run,
             ),
             Viewer::Session(thread) => {

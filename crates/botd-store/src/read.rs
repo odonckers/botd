@@ -34,9 +34,9 @@ fn limit(n: usize) -> i64 {
 pub struct BotView {
     pub id: BotId,
     pub name: String,
+    pub description: String,
     /// The standing thread and the provider it was started on.
     pub standing: Option<(ThreadId, ProviderInstanceId)>,
-    pub generation: u32,
     pub removed: bool,
     pub created_at: Timestamp,
 }
@@ -219,24 +219,25 @@ impl Reader<'_> {
     /// Every bot ever registered, in id order.
     pub fn bots(&mut self) -> Result<Vec<BotView>, StoreError> {
         let rows = self.tx.query(
-            "SELECT bot_id, name, standing_thread, standing_provider, generation, removed,
+            "SELECT bot_id, name, description, standing_thread, standing_provider, removed,
                  created_at
              FROM rm_bots ORDER BY bot_id",
             &[],
         )?;
         collect(&rows, |row| {
-            let standing = match row.try_get::<_, Option<String>>(2)? {
-                None => None,
-                Some(_) => Some((
-                    parse(row, 2)?,
-                    ProviderInstanceId(row.try_get::<_, Option<String>>(3)?.unwrap_or_default()),
-                )),
+            // The table holds the thread and its provider together or neither.
+            let standing = match (
+                row.try_get::<_, Option<String>>(3)?,
+                row.try_get::<_, Option<String>>(4)?,
+            ) {
+                (Some(_), Some(provider)) => Some((parse(row, 3)?, ProviderInstanceId(provider))),
+                _ => None,
             };
             Ok(BotView {
                 id: parse(row, 0)?,
                 name: row.try_get(1)?,
+                description: row.try_get(2)?,
                 standing,
-                generation: u32_at(row, 4)?,
                 removed: row.try_get(5)?,
                 created_at: Timestamp(row.try_get(6)?),
             })

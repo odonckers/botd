@@ -15,10 +15,9 @@
 //! and the writer tries it until it is.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use botd_domain::ThreadId;
 use postgres::Client;
 
 use crate::activity::{NewStep, PreparedStep, StepSink, insert};
@@ -71,14 +70,10 @@ pub struct Recorder {
     inner: Arc<Inner>,
 }
 
-/// Names the bot a thread belongs to, if it belongs to one.
-pub type BotOfThread = Arc<dyn Fn(ThreadId) -> Option<String> + Send + Sync>;
-
 struct Inner {
     shared: Arc<Shared>,
     redactor: Redactor,
     sink: StepSink,
-    bot_of: OnceLock<BotOfThread>,
 }
 
 impl Drop for Inner {
@@ -247,32 +242,15 @@ impl Recorder {
                 shared,
                 redactor,
                 sink,
-                bot_of: OnceLock::new(),
             }),
         })
-    }
-
-    /// Makes every step on a thread carry the name of the bot the thread
-    /// belongs to, and leaves such a step out of the plain sessions. It
-    /// applies to steps prepared after it is set, once: a second call is
-    /// ignored.
-    pub fn set_bot_of_thread(&self, bot_of: BotOfThread) {
-        let _ = self.inner.bot_of.set(bot_of);
     }
 
     /// Redacts and encodes a step, for [`Batch`](crate::Batch) to commit
     /// with a command.
     #[must_use]
     pub fn prepare(&self, step: NewStep) -> PreparedStep {
-        let bot = match (self.inner.bot_of.get(), step.thread()) {
-            (Some(bot_of), Some(thread)) if !step.has_bot() => bot_of(thread),
-            _ => None,
-        };
-        match bot {
-            Some(bot) => step.for_bot(bot),
-            None => step,
-        }
-        .prepare(&self.inner.redactor)
+        step.prepare(&self.inner.redactor)
     }
 
     /// Queues a step and returns at once. It reaches the database a moment
