@@ -9,7 +9,7 @@
 /// Version of the durable tables (the log, receipts, pending effects, steps,
 /// meta), kept in `meta` under `schema_version`. Changed only by appending to
 /// [`MIGRATIONS`].
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
@@ -87,6 +87,7 @@ CREATE TABLE pending_effects (
 );
 "#,
     STEPS_MIGRATION,
+    READERS_MIGRATION,
 ];
 
 /// Version 2: the activity log. `steps` holds the finer steps that are not
@@ -200,6 +201,164 @@ FROM steps s
 LEFT JOIN steps e ON e.span = s.span AND e.phase = 'end'
 WHERE s.phase = 'start';
 "#;
+
+/// Version 3: who may read the activity log.
+///
+/// Row-level security on `events` and `steps` shows a reader the rows of its
+/// own role and no others. A reader is a role with no login: one per session,
+/// one per bot, both members of a base role that holds the `SELECT` grants.
+/// The roles are cluster-wide, so each name starts with a tag from this
+/// database's log id, and holds a hash of the session or bot it stands for,
+/// which the policies compare with a hash of each row's id. A bot role is a
+/// member of the role of every bot it oversees, with `INHERIT` and not `SET`,
+/// so the policies see the bots it reaches and a `SET ROLE` cannot go there.
+///
+/// This migration makes the policies, the helper functions and the prune
+/// function, which need no role to exist. The roles, and the login that
+/// reaches them, are made by `botd_ensure_log_roles` and its siblings, which
+/// need `CREATEROLE`, when a reader first asks. The owner of the tables, and
+/// a superuser, are not subject to the policies, so the engine reads and
+/// writes as before and the user reads everything.
+///
+/// The append-only trigger on `steps` now lets a row go when the transaction
+/// has set `botd.pruning`, which only `botd_prune_steps` does, so a prune is
+/// the one way a step is deleted. It never touches `events`.
+const READERS_MIGRATION: &str = r"
+CREATE INDEX steps_session ON steps (session, at) WHERE session IS NOT NULL;
+
+CREATE FUNCTION botd_reader_hash(name text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$ SELECT encode(substr(sha256(convert_to(name, 'UTF8')), 1, 10), 'hex') $$;
+
+CREATE FUNCTION botd_visible(kind text) RETURNS text[]
+    LANGUAGE sql STABLE PARALLEL SAFE
+    AS $$ SELECT coalesce(array_agg(right(r.rolname, 20)), '{}')
+          FROM pg_roles r
+          WHERE r.rolname ~ ('^botd_[0-9a-f]{12}_' || kind || '_[0-9a-f]{20}$')
+            AND pg_has_role(current_user, r.oid, 'USAGE') $$;
+
+ALTER TABLE steps ENABLE ROW LEVEL SECURITY;
+CREATE POLICY steps_scoped ON steps FOR SELECT USING (
+    botd_reader_hash(bot) = ANY ((SELECT botd_visible('b'))::text[])
+    OR botd_reader_hash(session) = ANY ((SELECT botd_visible('s'))::text[])
+);
+
+ALTER TABLE events ENABLE ROW LEVEL SECURITY;
+CREATE POLICY events_scoped ON events FOR SELECT USING (
+    stream LIKE 'thread:%' AND (
+        botd_reader_hash(substr(stream, 8)) = ANY ((SELECT botd_visible('s'))::text[])
+        OR EXISTS (SELECT 1 FROM steps s WHERE s.thread = substr(stream, 8))
+    )
+);
+
+CREATE FUNCTION botd_steps_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' AND current_setting('botd.pruning', true) = 'on' THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'the activity log is append-only' USING ERRCODE = 'restrict_violation';
+END
+$$;
+
+DROP TRIGGER steps_append_only ON steps;
+CREATE TRIGGER steps_append_only BEFORE UPDATE OR DELETE ON steps
+    FOR EACH ROW EXECUTE FUNCTION botd_steps_guard();
+
+CREATE FUNCTION botd_prune_steps(cutoff timestamptz) RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE
+    removed bigint;
+BEGIN
+    PERFORM set_config('botd.pruning', 'on', true);
+    DELETE FROM steps WHERE at < cutoff;
+    GET DIAGNOSTICS removed = ROW_COUNT;
+    PERFORM set_config('botd.pruning', 'off', true);
+    RETURN removed;
+END
+$$;
+REVOKE ALL ON FUNCTION botd_prune_steps(timestamptz) FROM PUBLIC;
+
+CREATE FUNCTION botd_role_tag() RETURNS text LANGUAGE sql STABLE
+    AS $$ SELECT 'botd_' || left(replace(value, '-', ''), 12) FROM meta WHERE key = 'log_id' $$;
+REVOKE ALL ON FUNCTION botd_role_tag() FROM PUBLIC;
+
+-- The base role and the login, and the SELECT grants the readers inherit.
+-- Called with the SCRAM verifier of the login's password, so the password
+-- itself never reaches the server's log.
+CREATE FUNCTION botd_ensure_log_roles(verifier text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    tag text := botd_role_tag();
+    base text := tag || '_reader';
+    login text := tag || '_log';
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = base) THEN
+        EXECUTE format('CREATE ROLE %I NOLOGIN', base);
+    END IF;
+    EXECUTE format('GRANT SELECT ON events, steps, activity, spans TO %I', base);
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = login) THEN
+        EXECUTE format(
+            'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT',
+            login);
+    END IF;
+    EXECUTE format('ALTER ROLE %I PASSWORD %L', login, verifier);
+    RETURN login;
+END
+$$;
+REVOKE ALL ON FUNCTION botd_ensure_log_roles(text) FROM PUBLIC;
+
+-- A reader's role, made if it is missing. The login may grant the role to
+-- itself, which is how a query reaches it for the length of one transaction.
+CREATE FUNCTION botd_make_reader(kind text, name text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    tag text := botd_role_tag();
+    reader text := tag || '_' || kind || '_' || botd_reader_hash(name);
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = reader) THEN
+        EXECUTE format('CREATE ROLE %I NOLOGIN IN ROLE %I', reader, tag || '_reader');
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_auth_members
+        WHERE roleid = reader::regrole AND member = (tag || '_log')::regrole AND admin_option
+    ) THEN
+        EXECUTE format('GRANT %I TO %I WITH ADMIN TRUE, INHERIT FALSE, SET FALSE',
+                       reader, tag || '_log');
+    END IF;
+    RETURN reader;
+END
+$$;
+REVOKE ALL ON FUNCTION botd_make_reader(text, text) FROM PUBLIC;
+
+CREATE FUNCTION botd_ensure_session_role(session text) RETURNS text LANGUAGE sql
+    AS $$ SELECT botd_make_reader('s', session) $$;
+REVOKE ALL ON FUNCTION botd_ensure_session_role(text) FROM PUBLIC;
+
+-- A bot's role, with exactly `oversees` as the bots it reaches.
+CREATE FUNCTION botd_ensure_bot_role(bot text, oversees text[]) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    reader text := botd_make_reader('b', bot);
+    reach text[] := ARRAY(SELECT botd_make_reader('b', o) FROM unnest(oversees) AS o WHERE o <> bot);
+    held text;
+    wanted text;
+BEGIN
+    FOR held IN
+        SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
+        WHERE m.member = reader::regrole AND r.rolname ~ '^botd_[0-9a-f]{12}_b_[0-9a-f]{20}$'
+    LOOP
+        IF NOT held = ANY (reach) THEN
+            EXECUTE format('REVOKE %I FROM %I', held, reader);
+        END IF;
+    END LOOP;
+    FOREACH wanted IN ARRAY reach LOOP
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_auth_members WHERE roleid = wanted::regrole AND member = reader::regrole
+        ) THEN
+            EXECUTE format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', wanted, reader);
+        END IF;
+    END LOOP;
+    RETURN reader;
+END
+$$;
+REVOKE ALL ON FUNCTION botd_ensure_bot_role(text, text[]) FROM PUBLIC;
+";
 
 /// The read-model tables of [`READ_MODEL_VERSION`]. Every name starts with
 /// `rm_`, which is how a rebuild finds the tables to drop.

@@ -43,6 +43,7 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
     let db = TestDatabase::new();
     drop(open(&db));
     let session = db.session();
+    session.execute(support::UNDO_READERS);
     session.execute(
         "DROP VIEW spans, activity;
          DROP FUNCTION botd_event_uuid, botd_event_sequence;
@@ -53,7 +54,7 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
     drop(open(&db));
     assert_eq!(
         session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
-        "2"
+        "3"
     );
     assert_eq!(count(&session, "SELECT count(*) FROM steps"), 0);
     assert_eq!(count(&session, "SELECT count(*) FROM activity"), 0);

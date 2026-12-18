@@ -265,3 +265,20 @@ pub fn next_turn_step(
         message: message(&format!("message {n}")),
     })
 }
+
+/// Takes a database at the current schema back to what version 2 left, so a
+/// test can migrate it forward again.
+pub const UNDO_READERS: &str = "
+    DROP POLICY events_scoped ON events;
+    ALTER TABLE events DISABLE ROW LEVEL SECURITY;
+    DROP POLICY steps_scoped ON steps;
+    ALTER TABLE steps DISABLE ROW LEVEL SECURITY;
+    DROP TRIGGER steps_append_only ON steps;
+    CREATE TRIGGER steps_append_only BEFORE UPDATE OR DELETE ON steps
+        FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('the activity log is append-only');
+    DROP FUNCTION botd_steps_guard, botd_prune_steps(timestamptz),
+        botd_ensure_bot_role(text, text[]), botd_ensure_session_role(text),
+        botd_make_reader(text, text), botd_ensure_log_roles(text), botd_role_tag,
+        botd_visible(text), botd_reader_hash(text);
+    DROP INDEX steps_session;
+    UPDATE meta SET value = '2' WHERE key = 'schema_version'";
