@@ -14,7 +14,7 @@ pub const SCHEMA_VERSION: u32 = 3;
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
 /// drops every `rm_` table and rebuilds them from the log.
-pub const READ_MODEL_VERSION: u32 = 3;
+pub const READ_MODEL_VERSION: u32 = 4;
 
 /// The table every write transaction locks, in `EXCLUSIVE` mode, before it
 /// reads anything: `LOCK TABLE botd_write_lock IN EXCLUSIVE MODE`. It makes
@@ -119,8 +119,8 @@ CREATE TABLE pending_effects (
 ///
 /// A step's ids are text and `COLLATE "C"`, as an event's stream is, so a
 /// filter on the `activity` view uses the table's indexes: `session` is the thread's
-/// id until bots exist, because every thread is a session with no bot. `body`
-/// is `jsonb`, so a query can reach into it; the writer replaces a NUL in a
+/// id, whether the thread is a session or a bot's, and `bot` is the bot's id
+/// where the step belongs to one. `body` is `jsonb`, so a query can reach into it; the writer replaces a NUL in a
 /// string, which `jsonb` refuses, before it inserts.
 ///
 /// The views are `security_invoker`, so a reader's own row-level security
@@ -537,7 +537,19 @@ CREATE TABLE rm_threads (
     active_turn text,
     active_phase text,
     tools text NOT NULL,
-    origin text NOT NULL
+    origin text NOT NULL,
+    bot_id text
+);
+
+CREATE TABLE rm_bots (
+    bot_id text COLLATE "C" PRIMARY KEY,
+    name text NOT NULL,
+    description text NOT NULL,
+    standing_thread text,
+    standing_provider text,
+    removed boolean NOT NULL,
+    created_at bigint NOT NULL,
+    CHECK ((standing_thread IS NULL) = (standing_provider IS NULL))
 );
 
 CREATE INDEX rm_threads_activity ON rm_threads (last_activity_at, thread_id);

@@ -2,10 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, TurnId};
+use crate::id::{ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId};
 use crate::vocab::{
-    ItemOutcome, ModelSelection, PermissionMode, ProviderContent, RequestAnswer, RequestDetails,
-    ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent, RequestAnswer,
+    RequestDetails, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
 };
 
 /// What a client asks of a thread.
@@ -13,17 +13,10 @@ use crate::vocab::{
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ThreadCommand {
+    /// Creates a session: a thread of no bot.
     Create {
-        project: ProjectId,
-        title: String,
-        provider: ProviderInstanceId,
-        model: ModelSelection,
-        permission_mode: PermissionMode,
-        /// The kinds of tool the agent may use. Fixed for the thread's life.
-        #[serde(default)]
-        tools: Tools,
-        #[serde(default)]
-        origin: ThreadOrigin,
+        #[serde(flatten)]
+        spec: ThreadSpec,
     },
     Rename {
         title: String,
@@ -66,6 +59,17 @@ pub enum ThreadCommand {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineCommand {
+    /// Creates a thread that belongs to a bot. A client creates only
+    /// sessions, with [`ThreadCommand::Create`].
+    CreateForBot {
+        #[serde(flatten)]
+        spec: ThreadSpec,
+        role: ThreadRole,
+    },
+    /// Archives a thread the engine replaced, as a bot's standing thread
+    /// that a newer one took the place of. A client archives with
+    /// [`ThreadCommand::SetArchived`].
+    ArchiveReplaced,
     /// Starts the oldest queued turn when no other turn is unsettled.
     StartTurn { turn: TurnId },
     /// The provider confirmed it started the turn.
@@ -118,6 +122,9 @@ pub enum EngineCommand {
         provider: ProviderInstanceId,
         native: NativeThreadRef,
     },
+    /// The memory server primed the starting turn. Recorded before the turn
+    /// runs, so a restart still knows what the turn was told.
+    RecordPriming { turn: TurnId, priming: Priming },
     /// The provider says it dropped the turn's prompt without acting on it,
     /// so the message never reached the agent.
     ReportPromptDropped { turn: TurnId },

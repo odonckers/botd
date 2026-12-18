@@ -3,9 +3,13 @@
 //! server runs.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use botd_config::{Config, Location, ProviderInstance, XdgPaths};
 use botd_engine::{ActivityConfig, Engine};
+
+use crate::bots::BotFiles;
+use crate::info::Info;
 
 /// How the activity log is kept: where a large body goes, how large is
 /// large, and the secret values that never reach a step or an event.
@@ -76,21 +80,27 @@ fn credential_file(path: &Path) -> Option<String> {
 }
 
 /// The keys the server applies while it runs, from a configuration loaded
-/// again. Today that is `store.inline_limit`.
+/// again: `store.inline_limit`, and the defaults a thread takes, which a bot
+/// whose file leaves a model unsaid takes too.
 #[derive(Clone)]
 pub struct LiveKeys {
     engine: Engine,
+    info: Info,
+    bots: Arc<BotFiles>,
 }
 
 impl LiveKeys {
-    pub(crate) const fn new(engine: Engine) -> Self {
-        Self { engine }
+    pub(crate) const fn new(engine: Engine, info: Info, bots: Arc<BotFiles>) -> Self {
+        Self { engine, info, bots }
     }
 
     /// Applies the live keys of `config`. A step written from now on follows
-    /// them; one already written stays as it was.
-    pub fn apply(&self, config: &Config) {
+    /// them; one already written stays as it was. A bot's standing thread
+    /// follows once the bot has been told, which is when this returns.
+    pub async fn apply(&self, config: &Config) {
         self.engine.set_inline_limit(inline_limit(config));
+        self.info.reload(config);
+        self.bots.apply().await;
     }
 }
 

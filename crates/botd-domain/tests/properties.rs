@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 
 use botd_domain::{
     ApplyOutcome, ClosedStatus, CommandId, EVENT_SCHEMA_VERSION, EngineCommand, Event, ItemContent,
-    ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, ProviderContent, ProviderInstanceId,
-    ReadModel, RecordedEvent, RequestResolution, Sequence, StreamVersion, Thread, ThreadCommand,
-    ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, Usage,
+    ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, Priming, ProviderContent,
+    ProviderInstanceId, ReadModel, RecordedEvent, RequestResolution, Sequence, StreamVersion,
+    Thread, ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint, TurnId,
+    TurnOutcome, TurnPhase, Usage,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -182,6 +183,14 @@ fn arb_engine() -> impl Strategy<Value = EngineCommand> {
             .prop_map(|(turn, checkpoint)| EngineCommand::SettleTurn { turn, checkpoint }),
         1 => arb_turn().prop_map(|turn| EngineCommand::RecoverTurn { turn }),
         1 => arb_turn().prop_map(|turn| EngineCommand::ReportPromptDropped { turn }),
+        1 => arb_turn().prop_map(|turn| EngineCommand::RecordPriming {
+            turn,
+            priming: Priming {
+                decision_id: "d".to_owned(),
+                refs: vec![],
+            },
+        }),
+        1 => Just(EngineCommand::ArchiveReplaced),
         1 => (0..2_u8, 0..2_u8).prop_map(|(p, n)| EngineCommand::BindNativeThread {
             provider: ProviderInstanceId(format!("provider-{p}")),
             native: NativeThreadRef(format!("native-{n}")),
@@ -218,6 +227,13 @@ fn arb_event() -> impl Strategy<Value = ThreadEvent> {
             permission_mode: PermissionMode::Auto,
         }),
         arb_turn().prop_map(|turn| ThreadEvent::TurnCancelled { turn }),
+        arb_turn().prop_map(|turn| ThreadEvent::TurnPrimed {
+            turn,
+            priming: Priming {
+                decision_id: "d".to_owned(),
+                refs: vec!["0193a1b2".to_owned()],
+            },
+        }),
         arb_turn().prop_map(|turn| ThreadEvent::TurnRunning { turn }),
         arb_turn().prop_map(|turn| ThreadEvent::InterruptRequested { turn }),
         (arb_turn(), i(), arb_content(), arb_record_outcome()).prop_map(
@@ -466,6 +482,13 @@ fn commands_naming(t: TurnId) -> Vec<Cmd> {
         Cmd::Client(ThreadCommand::CancelQueuedTurn { turn: t }),
         Cmd::Engine(EngineCommand::StartTurn { turn: t }),
         Cmd::Engine(EngineCommand::ConfirmTurnStarted { turn: t }),
+        Cmd::Engine(EngineCommand::RecordPriming {
+            turn: t,
+            priming: Priming {
+                decision_id: "d".to_owned(),
+                refs: vec![],
+            },
+        }),
         Cmd::Engine(EngineCommand::RecordUsage {
             turn: t,
             usage: Usage {
@@ -570,7 +593,7 @@ proptest! {
                 let payload = event.encode().unwrap();
                 match Event::decode(event.stream(), EVENT_SCHEMA_VERSION, payload).unwrap() {
                     Event::Thread { event, .. } => event,
-                    Event::Project { .. } => unreachable!(),
+                    Event::Project { .. } | Event::Bot { .. } => unreachable!(),
                 }
             })
             .collect();
@@ -667,13 +690,16 @@ proptest! {
     ) {
         let mut stream = ThreadStream::new(THREAD);
         let created = ThreadEvent::ThreadCreated {
-            project: PROJECT,
-            title: "t".to_owned(),
-            provider: ProviderInstanceId("claude".to_owned()),
-            model: model("opus"),
-            permission_mode: PermissionMode::Auto,
-            tools: botd_domain::Tools::all(),
-            origin: botd_domain::ThreadOrigin::Session,
+            spec: botd_domain::ThreadSpec {
+                project: PROJECT,
+                title: "t".to_owned(),
+                provider: ProviderInstanceId("claude".to_owned()),
+                model: model("opus"),
+                permission_mode: PermissionMode::Auto,
+                tools: botd_domain::Tools::all(),
+                origin: botd_domain::ThreadOrigin::Session,
+            },
+            role: botd_domain::ThreadRole::Session,
         };
         stream.apply(&created, Timestamp(0)).unwrap();
         for event in &events {

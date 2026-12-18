@@ -19,10 +19,12 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Running {
     _dir: tempfile::TempDir,
-    _db: Option<TestDatabase>,
+    db: Option<TestDatabase>,
     paths: XdgPaths,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
+    /// Applies a configuration loaded again.
+    live: botd_server::LiveKeys,
 }
 
 impl Running {
@@ -33,20 +35,78 @@ impl Running {
     /// A server on `db`, or on the PostgreSQL it runs itself.
     async fn start_on(db: Option<TestDatabase>) -> Self {
         let (dir, paths, config) = setup(db.as_ref(), &[]);
-        let server = Server::start(&paths, &config, |_| Vec::new())
-            .await
-            .unwrap();
+        Self::boot(dir, db, paths, &config, false).await
+    }
+
+    /// A server with a fake provider instance, which bots need to run on.
+    async fn start_with_provider() -> Self {
+        let db = TestDatabase::new();
+        let (dir, paths, config) = setup(Some(&db), &[]);
+        Self::boot(dir, Some(db), paths, &config, true).await
+    }
+
+    async fn boot(
+        dir: tempfile::TempDir,
+        db: Option<TestDatabase>,
+        paths: XdgPaths,
+        config: &botd_config::Config,
+        provider: bool,
+    ) -> Self {
+        let server = Server::start(&paths, config, |ledger| {
+            if provider {
+                vec![fake_driver(ledger)]
+            } else {
+                Vec::new()
+            }
+        })
+        .await
+        .unwrap();
+        let live = server.live_keys();
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(server.run(async {
             let _ = stopped.await;
         }));
         Self {
             _dir: dir,
-            _db: db,
+            db,
             paths,
             stop: Some(stop),
             task: Some(task),
+            live,
         }
+    }
+
+    /// Stops the server and starts another on what it left.
+    async fn restart(mut self) -> Self {
+        let _ = self.stop.take().unwrap().send(());
+        self.task.take().unwrap().await.unwrap();
+        let Self {
+            _dir: dir,
+            db,
+            paths,
+            live,
+            ..
+        } = self;
+        // It holds the engine, and the ledger is free only without one.
+        drop(live);
+        let config = botd_config::load(&Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[
+                "store.durability=normal".to_owned(),
+                format!("store.database={}", db.as_ref().unwrap().url()),
+            ],
+            key_names: None,
+        })
+        .unwrap()
+        .config;
+        Self::boot(dir, db, paths, &config, true).await
+    }
+
+    /// The database the server runs on, if the test made one.
+    fn database(&self) -> Option<&TestDatabase> {
+        self.db.as_ref()
     }
 
     async fn stop(mut self) {
@@ -70,6 +130,22 @@ impl Running {
         }
         stream
     }
+}
+
+/// A provider instance named `fake` that no turn runs on.
+fn fake_driver(
+    ledger: &std::sync::Arc<botd_engine::ProcessLedger>,
+) -> std::sync::Arc<dyn botd_engine::ProviderDriver> {
+    std::sync::Arc::new(botd_engine::fake::FakeDriver::new(
+        botd_domain::ProviderInstanceId("fake".to_owned()),
+        botd_engine::fake::FakeProgram {
+            program: "/bin/false".into(),
+            args: Vec::new(),
+        },
+        "",
+        None,
+        std::sync::Arc::clone(ledger),
+    ))
 }
 
 /// A directory of its own with the XDG layout in it, and the configuration
@@ -725,10 +801,11 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
     }));
     let running = Running {
         _dir: tempfile::tempdir().unwrap(),
-        _db: None,
+        db: None,
         paths,
         stop: Some(stop),
         task: Some(task),
+        live: live.clone(),
     };
     let mut client = running.connect().await;
     // The thread does not exist, so the domain refuses, and the refusal's
@@ -763,9 +840,241 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
 
     refuse(&mut client, 1).await;
     assert_eq!(attached(), "0", "under the default limit the body stays");
-    live.apply(&smaller);
+    live.apply(&smaller).await;
     refuse(&mut client, 2).await;
     assert_eq!(attached(), "1", "the new limit applies to the next step");
+    running.stop().await;
+}
+
+/// Takes the shell subscription and returns its snapshot.
+async fn shell_snapshot(
+    client: &mut UnixStream,
+    subscription: u64,
+) -> botd_protocol::ShellSnapshot {
+    send(
+        client,
+        &request(
+            subscription,
+            RequestBody::Subscribe {
+                subscription: SubscriptionId(subscription),
+                target: Target::Shell,
+                after: None,
+            },
+        ),
+    )
+    .await;
+    let (mut subscribed, mut snapshot) = (false, None);
+    while !subscribed || snapshot.is_none() {
+        match recv(client).await {
+            ServerFrame::Response(_) => subscribed = true,
+            ServerFrame::Snapshot(s) => match s.body {
+                SnapshotBody::Shell(shell) => snapshot = Some(shell),
+                other @ SnapshotBody::Thread(_) => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+    snapshot.unwrap()
+}
+
+/// The first start writes chief, which the shell lists with the standing
+/// thread the bot talks in. A restart finds the same bot and thread, and
+/// writes nothing again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread() {
+    let running = Running::start_with_provider().await;
+    let config = running.paths.dir(botd_config::Dir::Config).to_owned();
+    assert!(config.join("bots/chief.toml").is_file());
+    assert!(config.join("bots/chief.soul.md").is_file());
+
+    let mut client = running.connect().await;
+    let shell = shell_snapshot(&mut client, 1).await;
+    let [chief] = shell.bots.as_slice() else {
+        panic!("one bot: {:?}", shell.bots)
+    };
+    assert_eq!(chief.name, "chief");
+    let thread = chief.standing_thread.expect("a standing thread");
+    let summary = shell.thread(thread).expect("the thread is in the shell");
+    assert_eq!(summary.bot, Some(chief.id));
+    assert_eq!(shell.bot_of(thread).map(|b| b.name.as_str()), Some("chief"));
+    drop(client);
+
+    // Edits to the files survive a restart, and nothing is written over them.
+    std::fs::write(config.join("bots/chief.soul.md"), "my own soul\n").unwrap();
+    let running = running.restart().await;
+    assert_eq!(
+        std::fs::read_to_string(config.join("bots/chief.soul.md")).unwrap(),
+        "my own soul\n"
+    );
+    let mut client = running.connect().await;
+    let again = shell_snapshot(&mut client, 1).await;
+    assert_eq!(again.bots, shell.bots, "the same bot, in the same thread");
+    assert_eq!(
+        again.threads.iter().filter(|t| t.bot.is_some()).count(),
+        1,
+        "no second standing thread"
+    );
+    running.stop().await;
+}
+
+/// A bot file added or removed while the server runs changes the shell, and
+/// a file that cannot be used leaves its bot as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_file_changed_while_the_server_runs_changes_the_shell() {
+    let running = Running::start_with_provider().await;
+    let bots = running.paths.path(Location::Bots);
+    let mut client = running.connect().await;
+    let shell = shell_snapshot(&mut client, 1).await;
+    assert_eq!(shell.bots.len(), 1);
+
+    let next = async |client: &mut UnixStream, want: fn(&ShellChange) -> bool| loop {
+        if let ServerFrame::Event(event) = recv(client).await {
+            let botd_protocol::EventBody::Shell(shell) = event.body else {
+                continue;
+            };
+            if let Some(change) = shell.changes.into_iter().find(want) {
+                return change;
+            }
+        }
+    };
+
+    std::fs::write(bots.join("scout.toml"), "instructions = \"Look around.\"\n").unwrap();
+    let ShellChange::BotUpserted { bot } = next(
+        &mut client,
+        |c| matches!(c, ShellChange::BotUpserted { bot } if bot.name == "scout"),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(bot.name, "scout");
+
+    // A typo leaves the bot as it was; fixing it applies from then on.
+    std::fs::write(bots.join("scout.toml"), "instructions = \n").unwrap();
+    std::fs::remove_file(bots.join("chief.toml")).unwrap();
+    let ShellChange::BotRemoved { bot: removed } =
+        next(&mut client, |c| matches!(c, ShellChange::BotRemoved { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(shell.bots[0].id, removed, "chief went with its file");
+    let mut late = running.connect().await;
+    let names: Vec<_> = shell_snapshot(&mut late, 1)
+        .await
+        .bots
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    assert_eq!(names, ["scout"], "scout stayed with its typo");
+    running.stop().await;
+}
+
+/// The shell as the server has it once `check` holds of it, read again
+/// until it does.
+async fn shell_where(
+    running: &Running,
+    check: impl Fn(&botd_protocol::ShellSnapshot) -> bool,
+) -> botd_protocol::ShellSnapshot {
+    let mut last = None;
+    for _ in 0..300 {
+        let mut client = running.connect().await;
+        let shell = shell_snapshot(&mut client, 1).await;
+        if check(&shell) {
+            return shell;
+        }
+        last = Some(shell);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the shell never became what was waited for: {last:?}");
+}
+
+/// What `describe_server` answers.
+async fn describe(running: &Running) -> botd_protocol::ServerInfo {
+    let mut client = running.connect().await;
+    send(&mut client, &request(1, RequestBody::DescribeServer)).await;
+    match recv(&mut client).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Server(info) => info,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A bot whose file says no model takes the configuration's, and a
+/// configuration loaded again changes it for the bot and for the answer of
+/// `describe_server`, with no change to a file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reloaded_default_model_reaches_the_bots_that_take_it() {
+    let running = Running::start_with_provider().await;
+    let (_other, _, reloaded) = setup(
+        running.database(),
+        &[
+            "threads.default_model=fake/another".to_owned(),
+            "threads.permission_mode=full_access".to_owned(),
+            "bots.default=scout".to_owned(),
+        ],
+    );
+    let shell = shell_where(&running, |s| {
+        s.bots
+            .first()
+            .and_then(|b| b.standing_thread)
+            .is_some_and(|t| s.thread(t).is_some())
+    })
+    .await;
+    let thread = shell.bots[0].standing_thread.unwrap();
+    assert_eq!(shell.thread(thread).unwrap().model.model.0, "default");
+    let before = describe(&running).await;
+    assert_eq!(before.defaults.model.model.0, "default");
+    assert_eq!(before.default_bot.as_deref(), Some("chief"));
+
+    running.live.apply(&reloaded).await;
+
+    let after = shell_where(&running, |s| {
+        s.thread(thread)
+            .is_some_and(|t| t.model.model.0 == "another")
+    })
+    .await;
+    assert_eq!(
+        after.thread(thread).unwrap().permission_mode,
+        botd_domain::PermissionMode::FullAccess
+    );
+    let info = describe(&running).await;
+    assert_eq!(info.defaults.model.model.0, "another");
+    assert_eq!(info.default_bot.as_deref(), Some("scout"));
+    running.stop().await;
+}
+
+/// A `bots/` directory that cannot be listed says nothing of the bots, so no
+/// bot is removed for it, and the bots come back to what the files say once
+/// it can.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bots_directory_that_cannot_be_listed_removes_no_bot() {
+    let running = Running::start_with_provider().await;
+    let bots = running.paths.path(Location::Bots);
+    let chief = std::fs::read_to_string(bots.join("chief.toml")).unwrap();
+    let soul = std::fs::read_to_string(bots.join("chief.soul.md")).unwrap();
+    let shell = shell_where(&running, |s| s.bots.len() == 1).await;
+
+    // A file where the directory was lists as nothing and as nothing else:
+    // the failure holds when the tests run as a user that reads anything.
+    std::fs::remove_dir_all(&bots).unwrap();
+    std::fs::write(&bots, "not a directory").unwrap();
+    // The watch looks every couple of seconds; give it two looks.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(shell_where(&running, |_| true).await.bots, shell.bots);
+
+    // Back, with another bot too: the files are the truth again.
+    std::fs::remove_file(&bots).unwrap();
+    std::fs::create_dir(&bots).unwrap();
+    std::fs::write(bots.join("chief.toml"), chief).unwrap();
+    std::fs::write(bots.join("chief.soul.md"), soul).unwrap();
+    std::fs::write(bots.join("scout.toml"), "instructions = \"Look.\"\n").unwrap();
+    let after = shell_where(&running, |s| s.bots.len() == 2).await;
+    assert!(
+        after.bots.iter().any(|b| b.id == shell.bots[0].id),
+        "chief is the bot it was"
+    );
     running.stop().await;
 }
 

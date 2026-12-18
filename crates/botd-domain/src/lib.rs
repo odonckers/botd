@@ -11,6 +11,7 @@
 //! ids and timestamps.
 
 mod activity;
+mod bot;
 mod capability;
 mod event;
 mod id;
@@ -27,12 +28,13 @@ pub use activity::{
     ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, BadCursor, BadTime,
     DEFAULT_ROWS, MAX_ROWS, SpanRow, StepKind,
 };
+pub use bot::{Bot, BotEngineCommand, BotEvent, BotStream, Standing};
 pub use capability::{
     Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,
 };
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use id::{
-    CommandId, ContentHash, ItemId, LogId, MemoryId, ModelId, NativeThreadRef,
+    BotId, CommandId, ContentHash, ItemId, LogId, MemoryId, ModelId, NativeThreadRef,
     ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId, RequestId, Sequence,
     StreamId, StreamVersion, ThreadId, Timestamp, TurnId,
 };
@@ -51,8 +53,8 @@ pub use thread::{
 };
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
-    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
+    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode, Priming,
     ProviderContent, Question, QuestionAnswer, RequestAnswer, RequestDetails, RequestOption,
-    RequestResolution, ThreadOrigin, ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage,
-    UserMessage,
+    RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools, TurnCheckpoint,
+    TurnOutcome, Usage, UserMessage,
 };

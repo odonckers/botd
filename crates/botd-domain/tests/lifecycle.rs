@@ -4,7 +4,7 @@ mod support;
 
 use botd_domain::{
     ClosedStatus, EngineCommand, Ignored, ItemContent, ItemOutcome, ItemResult, ItemStatus,
-    PermissionMode, ProviderContent, ProviderInstanceId, Rejection, RequestResolution,
+    PermissionMode, Priming, ProviderContent, ProviderInstanceId, Rejection, RequestResolution,
     ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint, TurnOutcome, TurnPhase,
     Usage,
 };
@@ -1358,4 +1358,93 @@ fn a_native_thread_is_resumable_only_by_the_instance_that_bound_it() {
     );
     // The same reference from another instance is a new binding.
     assert_eq!(stream.decide_engine(&bind("personal")).unwrap().len(), 1);
+}
+
+fn priming(decision: &str) -> Priming {
+    Priming {
+        decision_id: decision.to_owned(),
+        refs: vec!["0193a1b2".to_owned()],
+    }
+}
+
+#[test]
+fn a_starting_turn_records_what_it_was_primed_with_once() {
+    let mut stream = queued();
+    engine(&mut stream, EngineCommand::StartTurn { turn: turn(0) }).unwrap();
+    let record = EngineCommand::RecordPriming {
+        turn: turn(0),
+        priming: priming("d1"),
+    };
+    assert_eq!(
+        stream.decide_engine(&record),
+        Ok(vec![ThreadEvent::TurnPrimed {
+            turn: turn(0),
+            priming: priming("d1"),
+        }])
+    );
+    engine(&mut stream, record.clone()).unwrap();
+    assert_eq!(stream.decide_engine(&record), Ok(vec![]));
+    let t = stream.thread().unwrap().turn(turn(0)).unwrap();
+    assert_eq!(t.priming(), Some(&priming("d1")));
+}
+
+#[test]
+fn a_turn_keeps_the_priming_it_was_first_recorded_with() {
+    let mut stream = queued();
+    engine(&mut stream, EngineCommand::StartTurn { turn: turn(0) }).unwrap();
+    engine(
+        &mut stream,
+        EngineCommand::RecordPriming {
+            turn: turn(0),
+            priming: priming("d1"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        stream.decide_engine(&EngineCommand::RecordPriming {
+            turn: turn(0),
+            priming: priming("d2"),
+        }),
+        Err(Rejection::WrongPhase {
+            turn: turn(0),
+            phase: TurnPhase::Starting
+        })
+    );
+}
+
+#[test]
+fn a_turn_is_primed_only_while_it_starts() {
+    let record = EngineCommand::RecordPriming {
+        turn: turn(0),
+        priming: priming("d1"),
+    };
+    assert_eq!(
+        queued().decide_engine(&record),
+        Err(Rejection::WrongPhase {
+            turn: turn(0),
+            phase: TurnPhase::Queued
+        })
+    );
+    assert_eq!(
+        running().decide_engine(&record),
+        Err(Rejection::WrongPhase {
+            turn: turn(0),
+            phase: TurnPhase::Running
+        })
+    );
+}
+
+#[test]
+fn a_replaced_thread_is_archived_once() {
+    let mut stream = queued();
+    assert_eq!(
+        stream.decide_engine(&EngineCommand::ArchiveReplaced),
+        Ok(vec![ThreadEvent::ThreadArchived])
+    );
+    engine(&mut stream, EngineCommand::ArchiveReplaced).unwrap();
+    assert_eq!(
+        stream.decide_engine(&EngineCommand::ArchiveReplaced),
+        Ok(vec![])
+    );
+    assert!(stream.thread().unwrap().is_archived());
 }

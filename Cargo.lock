@@ -160,6 +160,7 @@ dependencies = [
  "proptest",
  "tempfile",
  "toml_edit",
+ "uuid",
 ]
 
 [[package]]
@@ -266,6 +267,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

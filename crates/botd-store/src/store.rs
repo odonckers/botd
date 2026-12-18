@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use botd_domain::{
-    CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence, StreamId,
-    StreamVersion, ThreadStream, Timestamp,
+    BotStream, CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence,
+    StreamId, StreamVersion, ThreadStream, Timestamp,
 };
 use postgres::{Client, Transaction};
 use uuid::Uuid;
@@ -337,6 +337,11 @@ fn rebuild_in(tx: &mut Transaction<'_>) -> Result<RebuildReport, StoreError> {
                 }
                 StreamId::Thread(t) => {
                     let s = fold_stream(tx, ThreadStream::new(t), &mut on_ignored)?;
+                    s.write_all(tx)?;
+                    s.version()
+                }
+                StreamId::Bot(b) => {
+                    let s = fold_stream(tx, BotStream::new(b), &mut on_ignored)?;
                     s.write_all(tx)?;
                     s.version()
                 }

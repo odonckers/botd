@@ -21,7 +21,7 @@ use botd_config::{Config, XdgPaths, schema::ProfileFile};
 use clap::{Args, ValueEnum};
 
 use crate::session::{
-    Failed, accepted, answer, ensure_project, fail, find, new_id, project_folder, prompt,
+    Failed, Scope, accepted, answer, ensure_project, fail, find, new_id, project_folder, prompt,
     run_configured, shell,
 };
 
@@ -95,7 +95,7 @@ pub fn ask(args: Ask, flags: &[String]) -> ExitCode {
         }
         let shell = shell(&client).await?;
         let resumed = if let Some(wanted) = &args.resume {
-            Some(find(&shell, wanted)?)
+            Some(find(&shell, wanted, Scope::Sessions)?)
         } else if args.last {
             Some(newest_ask(&shell)?)
         } else {
@@ -166,13 +166,15 @@ async fn start(
     let project = ensure_project(client, shell, &root).await?;
     let thread = ThreadId::from_uuid(new_id());
     let create = ThreadCommand::Create {
-        project,
-        title: botd_tui::title_from(question),
-        provider: settings.provider,
-        model: settings.model,
-        permission_mode: settings.permission_mode,
-        tools: settings.tools,
-        origin: ThreadOrigin::Ask,
+        spec: botd_client::domain::ThreadSpec {
+            project,
+            title: botd_tui::title_from(question),
+            provider: settings.provider,
+            model: settings.model,
+            permission_mode: settings.permission_mode,
+            tools: settings.tools,
+            origin: ThreadOrigin::Ask,
+        },
     };
     accepted(
         "starting the session",
@@ -575,6 +577,7 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
         let mut threads: Vec<&ThreadSummary> = shell
             .threads
             .iter()
+            .filter(|t| t.bot.is_none())
             .filter(|t| said.as_ref().is_none_or(|s| s.contains(&t.id.to_string())))
             .filter(|t| args.archived || !t.archived)
             .filter(|t| !args.asks || t.origin == ThreadOrigin::Ask)

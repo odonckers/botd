@@ -164,8 +164,9 @@ impl NewStep {
         Self::new(kind, Phase::End, Some(span), summary)
     }
 
-    /// The thread the step belongs to. Until bots exist every thread is a
-    /// session with no bot, so the step's session is the thread too.
+    /// The thread the step belongs to. Every thread is a session of its own
+    /// as far as who may read its steps goes, so the step's session is the
+    /// thread too, whether or not a bot owns the thread.
     #[must_use]
     pub const fn on_thread(mut self, thread: ThreadId) -> Self {
         self.thread = Some(thread);

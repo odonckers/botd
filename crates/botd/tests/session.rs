@@ -203,8 +203,14 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
     .unwrap();
     let mirror = view.mirror.as_ref().unwrap();
     let canonical = project.canonicalize().unwrap();
-    assert_eq!(mirror.shell.projects.len(), 1);
-    assert_eq!(Path::new(&mirror.shell.projects[0].root), canonical);
+    // Beside the project of the session is the home of chief.
+    assert!(
+        mirror
+            .shell
+            .projects
+            .iter()
+            .any(|p| Path::new(&p.root) == canonical)
+    );
     let summary = mirror.shell.thread(thread).expect("the thread's summary");
     assert_eq!(summary.title, "list the files");
     assert_eq!(summary.status, ThreadStatus::Waiting);
@@ -273,13 +279,17 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
         shell.wait_for(|v| {
             v.mirror
                 .as_ref()
-                .is_some_and(|m| m.shell.threads.len() == 2)
+                .is_some_and(|m| m.shell.threads.iter().filter(|t| t.bot.is_none()).count() == 2)
         }),
     )
     .await
     .expect("the second thread appears")
     .unwrap();
-    assert_eq!(view.mirror.as_ref().unwrap().shell.projects.len(), 1);
+    let shell = &view.mirror.as_ref().unwrap().shell;
+    assert_eq!(
+        shell.projects.iter().filter(|p| p.title != "chief").count(),
+        1
+    );
     drop(view);
 
     // The server restarts: the client reconnects, resumes and stays live.
@@ -370,6 +380,60 @@ async fn attach_finds_a_session_by_a_prefix_of_its_id() {
 
     let both = home.bot(&["attach", "--session", "a", "--thread", "b"]);
     assert_eq!(both.status.code(), Some(2), "{}", text(&both).1);
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+/// The first start gives the person chief, `bot bots` lists it, and chief's
+/// standing thread is no session: `bot sessions` leaves it out and
+/// `bot attach` opens it by the bot's name.
+#[tokio::test(flavor = "multi_thread")]
+async fn bots_lists_chief_and_attach_finds_its_standing_thread() {
+    let home = Home::new();
+    let (stop, served) = serve(&home).await;
+
+    let bots = home.bot(&["bots"]);
+    let (out, err) = text(&bots);
+    assert!(bots.status.success(), "{err}");
+    assert!(out.starts_with("chief  idle  "), "{out}");
+    assert!(out.contains("(default)"), "{out}");
+
+    let json = home.bot(&["bots", "--json"]);
+    let listed: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(listed.len(), 1);
+    let thread = listed[0]["standing_thread"].as_str().unwrap().to_owned();
+    assert!(out.contains(&thread), "{out}");
+
+    let sessions = home.bot(&["sessions"]);
+    assert!(
+        text(&sessions).1.contains("no sessions"),
+        "{}",
+        text(&sessions).1
+    );
+    assert_eq!(text(&sessions).0, "");
+
+    let unknown = home.bot(&["attach", "scout"]);
+    assert!(!unknown.status.success());
+    let (_, err) = text(&unknown);
+    assert!(
+        err.contains("no bot is called scout; the bots are chief"),
+        "{err}"
+    );
+
+    // Found by the bot's name, then refused only because a test has no
+    // terminal. The command it points a script to takes the same id.
+    let found = home.bot(&["attach", "chief"]);
+    assert!(!found.status.success());
+    let (_, err) = text(&found);
+    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
+    let by_id = home.bot(&["attach", "--session", &thread]);
+    assert!(!by_id.status.success());
+    let (_, err) = text(&by_id);
+    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
+
+    let clash = home.bot(&["attach", "chief", "--thread", "b"]);
+    assert_eq!(clash.status.code(), Some(2), "{}", text(&clash).1);
 
     stop.send(()).unwrap();
     served.await.unwrap();

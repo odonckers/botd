@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ContentHash, ItemId, ModelId, ThreadId, TurnId};
+use crate::id::{
+    BotId, ContentHash, ItemId, ModelId, ProjectId, ProviderInstanceId, ThreadId, TurnId,
+};
 
 /// How much a provider may do without asking the user.
 ///
@@ -97,6 +99,69 @@ pub enum ThreadOrigin {
     Session,
     /// A quick question asked with `bot ask`.
     Ask,
+}
+
+/// What a thread is for: a session of its own, or part of a bot.
+///
+/// Fixed when the thread is created. A thread of a bot is not a session:
+/// listings of sessions leave it out, and its turns carry what the bot's
+/// declaration adds to them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ThreadRole {
+    /// One agent on one project, with no bot or task.
+    #[default]
+    Session,
+    /// The bot's one standing thread, where the person talks to it.
+    Standing { bot: BotId },
+}
+
+impl ThreadRole {
+    pub const fn is_session(&self) -> bool {
+        matches!(self, Self::Session)
+    }
+
+    /// The bot the thread belongs to, if any.
+    pub const fn bot(&self) -> Option<BotId> {
+        match self {
+            Self::Session => None,
+            Self::Standing { bot } => Some(*bot),
+        }
+    }
+}
+
+/// What a thread is made of: where it runs, which agent runs it, and how.
+/// Fixed at creation, apart from the model and the permission mode, which
+/// later commands change.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ThreadSpec {
+    pub project: ProjectId,
+    pub title: String,
+    pub provider: ProviderInstanceId,
+    pub model: ModelSelection,
+    pub permission_mode: PermissionMode,
+    /// The kinds of tool the agent may use. Fixed for the thread's life.
+    /// Absent in events recorded before tool kinds existed, which allowed
+    /// every kind.
+    #[serde(default)]
+    pub tools: Tools,
+    #[serde(default)]
+    pub origin: ThreadOrigin,
+}
+
+/// What the memory server offered a bot for one turn, which the turn's
+/// `Remember` call reports back so the server can tell which items the reply
+/// used.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Priming {
+    /// The memory server's id for the decision to prime.
+    pub decision_id: String,
+    /// The refs of the items the priming offered, in the order offered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
 }
 
 /// A model and its per-model options, such as reasoning effort.

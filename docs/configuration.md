@@ -533,30 +533,33 @@ recent_window = "30d"
 
 `$XDG_CONFIG_HOME/botd/bots/<name>.toml`. The file name without `.toml` is the bot's name: lowercase letters, digits and `-`. A bot is a long-lived agent with one standing thread. Its working directory is its home, `$XDG_DATA_HOME/botd/bots/<name>/`, where it keeps its own notes. Changes apply from its next turn.
 
+A bot's `id` keeps its standing thread and its history when you rename the file. botd writes one into chief's file. Without an `id` key, the id comes from the file name, so renaming the file makes a new bot: add `id = "…"` (any lowercase UUID) before you rename one.
+
 A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Souls](./souls.md).
 
 A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](./skills.md) and [Marketplace](./marketplace.md). Neither is built yet.
 
 <!-- generated from the schema: bot -->
 
-| Key               | Type   | Default                         | Meaning                                                                                                |
-| ----------------- | ------ | ------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `description`     | string | `""`                            | Shown beside the bot in the TUI and in `bot run --help`.                                               |
-| `instructions`    | string | required                        | Standing instructions, given to the agent ahead of everything else in its thread.                      |
-| `model`           | string | `threads.default_model`         | `instance/model`.                                                                                      |
-| `model_options`   | table  | `threads.default_model_options` | Model options by id.                                                                                   |
-| `permission_mode` | string | `threads.permission_mode`       | The bot's own permission mode. Worker threads it starts take theirs from their profile or `[threads]`. |
+| Key               | Type   | Default                         | Meaning                                                                                                                                                                                      |
+| ----------------- | ------ | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | string | derived from the name           | The bot's stable id, which keeps its standing thread and its history when the file is renamed. Without it the id comes from the file name. No two files may have one id.                     |
+| `description`     | string | `""`                            | Shown beside the bot in the TUI and in `bot run --help`.                                                                                                                                     |
+| `instructions`    | string | required                        | Standing instructions, given to the agent ahead of everything else in its thread.                                                                                                            |
+| `model`           | string | `threads.default_model`         | `instance/model`.                                                                                                                                                                            |
+| `model_options`   | table  | `threads.default_model_options` | Model options by id.                                                                                                                                                                         |
+| `permission_mode` | string | `threads.permission_mode`       | The bot's own permission mode. Worker threads it starts take theirs from their profile or `[threads]`.                                                                                       |
+| `soul`            | string | `bots/<name>.soul.md`           | The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`, and under it: no absolute path and no `..`. Empty means no soul. A file named here that does not exist is an error that names it. |
 
 <!-- end of generated table -->
 
 ### chief
 
-> **Not yet available.** chief arrives with bots, in milestone 3.
-
 The first time botd starts and finds no `bots/` directory, it writes one bot file, `chief.toml`, and its soul, [`chief.soul.md`](./souls.md#chiefs-soul), and `[bots] default` already names it. chief is an ordinary bot. Edit it, rename it or delete it, and botd leaves your change alone: it never writes the file again. To get the original back, delete the whole `bots/` directory while botd is stopped.
 
 ```text
 # ~/.config/botd/bots/chief.toml
+id = "<a new id, written once>"
 description = "Your first bot. Takes any task, and sets botd up with you."
 instructions = """
 You are chief, the first bot on this machine. Take any task I hand you,
@@ -567,17 +570,9 @@ script or a change in settings, make it with `bot`, then show me what
 you wrote. Ask when you are not sure what I want. A change to access
 waits for my yes in the decision queue, so tell me when one is there.
 """
-
-[access]
-configure = ["self", "all", "routines", "scripts", "settings"]
-create_bots = "yes"
-talk_to = ["all"]
-delegate_to = ["all"]
-oversee = "team"
-sessions = "manage"
 ```
 
-The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. Its access lets it change any setting through `bot`, but never its own access or another bot's without you. See [Set up botd](./setup.md).
+The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. The file has no `[access]` table yet, because [Access](#access) is not built. When it is, chief gets the table shown in the specification: it will be able to change any setting through `bot`, but never its own access or another bot's without you. See [Set up botd](./setup.md).
 
 ### Access
 

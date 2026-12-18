@@ -72,9 +72,11 @@ pub enum Viewer {
     Admin,
     /// A bot's agent. Reads the rows of the bot and of every bot in
     /// `oversees`, the whole set the bot reaches, which the caller works out.
-    Bot { name: String, oversees: Vec<String> },
-    /// The agent of a session with no bot. Reads that session's rows. The
-    /// session is the thread's id until bots exist.
+    /// A bot is named by its id, which is what a step's `bot` holds.
+    Bot { bot: String, oversees: Vec<String> },
+    /// The agent of a thread. Reads that thread's rows, whether the thread
+    /// belongs to a bot or is a session of its own: every step of a thread
+    /// names the thread as its session.
     Session(ThreadId),
 }
 

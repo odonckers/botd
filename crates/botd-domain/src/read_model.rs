@@ -2,18 +2,20 @@
 
 use std::collections::BTreeMap;
 
+use crate::bot::{Bot, BotStream};
 use crate::event::{Event, RecordedEvent};
-use crate::id::{ProjectId, Sequence, StreamVersion, ThreadId};
+use crate::id::{BotId, ProjectId, Sequence, StreamVersion, ThreadId};
 use crate::ignored::Ignored;
 use crate::project::{Project, ProjectStream};
 use crate::thread::{Thread, ThreadStream};
 
-/// All projects and threads, folded from the log in sequence order.
+/// All projects, threads and bots, folded from the log in sequence order.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct ReadModel {
     sequence: Option<Sequence>,
     projects: BTreeMap<ProjectId, ProjectStream>,
     threads: BTreeMap<ThreadId, ThreadStream>,
+    bots: BTreeMap<BotId, BotStream>,
 }
 
 /// What [`ReadModel::apply`] did with an event.
@@ -49,6 +51,14 @@ impl ReadModel {
         self.threads.get(&id)
     }
 
+    pub fn bot(&self, id: BotId) -> Option<&Bot> {
+        self.bots.get(&id).and_then(BotStream::bot)
+    }
+
+    pub fn bots(&self) -> impl Iterator<Item = &Bot> {
+        self.bots.values().filter_map(BotStream::bot)
+    }
+
     pub fn projects(&self) -> impl Iterator<Item = &Project> {
         self.projects.values().filter_map(ProjectStream::project)
     }
@@ -81,6 +91,15 @@ impl ReadModel {
                 self.threads
                     .entry(*thread)
                     .or_insert_with(|| ThreadStream::new(*thread))
+                    .apply(event, at)
+            }
+            Event::Bot { bot, event } => {
+                if next(self.bots.get(bot).map(BotStream::version)) != recorded.version {
+                    return ApplyOutcome::Gap;
+                }
+                self.bots
+                    .entry(*bot)
+                    .or_insert_with(|| BotStream::new(*bot))
                     .apply(event, at)
             }
         };

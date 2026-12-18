@@ -7,9 +7,9 @@
 //! batch was decided against.
 
 use botd_domain::{
-    Event, Ignored, Item, ItemContent, ItemResult, ProjectEvent, ProjectId, ProjectStream, Request,
-    StreamId, StreamVersion, Thread, ThreadEvent, ThreadId, ThreadStream, Timestamp, Turn,
-    TurnPhase,
+    BotEvent, BotId, BotStream, Event, Ignored, Item, ItemContent, ItemResult, ProjectEvent,
+    ProjectId, ProjectStream, Request, StreamId, StreamVersion, Thread, ThreadEvent, ThreadId,
+    ThreadStream, Timestamp, Turn, TurnPhase,
 };
 use postgres::Transaction;
 use serde::Serialize;
@@ -17,19 +17,20 @@ use serde::Serialize;
 use crate::codec::{StoredContent, int, int4, json, nul_free, params, tag};
 use crate::error::StoreError;
 
-/// A stream state the store can load and commit: [`ProjectStream`] or
-/// [`ThreadStream`]. Sealed, because the store must know each stream's rows.
+/// A stream state the store can load and commit: [`ProjectStream`],
+/// [`ThreadStream`] or [`BotStream`]. Sealed, because the store must know each stream's rows.
 pub trait Stream: sealed::StreamState {}
 
 impl Stream for ProjectStream {}
 impl Stream for ThreadStream {}
+impl Stream for BotStream {}
 
 pub(crate) mod sealed {
     use super::{Event, Ignored, StoreError, StreamId, StreamVersion, Timestamp, Transaction};
 
     pub trait StreamState: Sized {
         type Id: Copy;
-        type Event;
+        type Event: Clone;
 
         fn empty(id: Self::Id) -> Self;
         fn stream_id(&self) -> StreamId;
@@ -68,11 +69,9 @@ pub(crate) fn column_text(event: &Event) -> Vec<(&'static str, &str)> {
             ..
         } => vec![("title", title)],
         Event::Thread {
-            event: ThreadEvent::ThreadCreated {
-                title, provider, ..
-            },
+            event: ThreadEvent::ThreadCreated { spec, .. },
             ..
-        } => vec![("title", title), ("provider", &provider.0)],
+        } => vec![("title", &spec.title), ("provider", &spec.provider.0)],
         _ => Vec::new(),
     }
 }
@@ -107,7 +106,7 @@ impl sealed::StreamState for ProjectStream {
     fn unwrap(event: Event) -> Option<Self::Event> {
         match event {
             Event::Project { event, .. } => Some(event),
-            Event::Thread { .. } => None,
+            Event::Thread { .. } | Event::Bot { .. } => None,
         }
     }
 
@@ -167,7 +166,7 @@ impl sealed::StreamState for ThreadStream {
     fn unwrap(event: Event) -> Option<ThreadEvent> {
         match event {
             Event::Thread { event, .. } => Some(event),
-            Event::Project { .. } => None,
+            Event::Project { .. } | Event::Bot { .. } => None,
         }
     }
 
@@ -210,6 +209,72 @@ impl sealed::StreamState for ThreadStream {
     }
 }
 
+impl sealed::StreamState for BotStream {
+    type Id = BotId;
+    type Event = BotEvent;
+
+    fn empty(id: BotId) -> Self {
+        Self::new(id)
+    }
+
+    fn stream_id(&self) -> StreamId {
+        StreamId::Bot(self.id())
+    }
+
+    fn version(&self) -> StreamVersion {
+        Self::version(self)
+    }
+
+    fn fold(&mut self, event: &BotEvent, at: Timestamp) -> Result<(), Ignored> {
+        self.apply(event, at)
+    }
+
+    fn wrap(&self, event: BotEvent) -> Event {
+        Event::Bot {
+            bot: self.id(),
+            event,
+        }
+    }
+
+    fn unwrap(event: Event) -> Option<BotEvent> {
+        match event {
+            Event::Bot { event, .. } => Some(event),
+            Event::Project { .. } | Event::Thread { .. } => None,
+        }
+    }
+
+    fn write_changed(&self, db: &mut Transaction<'_>, _: StreamVersion) -> Result<(), StoreError> {
+        self.write_all(db)
+    }
+
+    fn write_all(&self, db: &mut Transaction<'_>) -> Result<(), StoreError> {
+        let Some(bot) = self.bot() else {
+            return Ok(());
+        };
+        let standing = bot.standing();
+        db.execute(
+            "INSERT INTO rm_bots (bot_id, name, description, standing_thread,
+                 standing_provider, removed, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (bot_id) DO UPDATE SET name = EXCLUDED.name,
+                 description = EXCLUDED.description,
+                 standing_thread = EXCLUDED.standing_thread,
+                 standing_provider = EXCLUDED.standing_provider,
+                 removed = EXCLUDED.removed, created_at = EXCLUDED.created_at",
+            params![
+                bot.id().to_string(),
+                bot.name().as_str(),
+                nul_free(bot.description()),
+                standing.map(|s| s.thread.to_string()),
+                standing.map(|s| nul_free(&s.provider().0)),
+                bot.is_removed(),
+                bot.created_at().0
+            ],
+        )?;
+        Ok(())
+    }
+}
+
 fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreError> {
     let active = thread.in_flight_turn();
     let queued = thread
@@ -220,8 +285,8 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
     db.execute(
         "INSERT INTO rm_threads (thread_id, project_id, title, provider, model,
              permission_mode, archived, created_at, last_activity_at, turn_count, queued_turns,
-             item_count, active_turn, active_phase, tools, origin)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+             item_count, active_turn, active_phase, tools, origin, bot_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          ON CONFLICT (thread_id) DO UPDATE SET project_id = EXCLUDED.project_id,
              title = EXCLUDED.title, provider = EXCLUDED.provider, model = EXCLUDED.model,
              permission_mode = EXCLUDED.permission_mode, archived = EXCLUDED.archived,
@@ -229,7 +294,7 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
              turn_count = EXCLUDED.turn_count, queued_turns = EXCLUDED.queued_turns,
              item_count = EXCLUDED.item_count, active_turn = EXCLUDED.active_turn,
              active_phase = EXCLUDED.active_phase, tools = EXCLUDED.tools,
-             origin = EXCLUDED.origin",
+             origin = EXCLUDED.origin, bot_id = EXCLUDED.bot_id",
         params![
             thread.id().to_string(),
             thread.project().to_string(),
@@ -247,6 +312,7 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
             active.map(|t| tag(&t.phase())).transpose()?,
             json(thread.tools())?,
             tag(&thread.origin())?,
+            thread.role().bot().map(|b| b.to_string()),
         ],
     )?;
     Ok(())
