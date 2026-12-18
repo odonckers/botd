@@ -1168,6 +1168,51 @@ async fn a_response_whose_error_is_not_a_string_still_settles_its_call() {
 }
 
 #[tokio::test]
+async fn pis_words_in_a_failure_are_redacted_like_the_rest_of_its_output() {
+    let endpoint = || {
+        Some(ToolEndpoint {
+            url: "http://127.0.0.1:1/mcp".to_owned(),
+            token: "thread-token-0123".to_owned(),
+        })
+    };
+    // A refusal that echoes the token.
+    let script = format!(
+        "{}expect prompt\nreplyerr bad header Bearer thread-token-0123 and sk-the-instance-key\n",
+        start("s")
+    );
+    let mut spec = RigSpec::new(vec![script]);
+    spec.configured = vec![("OPENAI_API_KEY", "sk-the-instance-key")];
+    let rig = spec.build();
+    let session = rig.open_with(true, endpoint()).await;
+    session.runtime.ensure_thread(ensure(None)).await.unwrap();
+    let why = failure(session.runtime.start_turn(turn("go")).await.unwrap_err());
+    assert!(
+        why.starts_with("pi refused: ") && why.contains("[redacted]"),
+        "{why}"
+    );
+    assert!(
+        !why.contains("thread-token-0123") && !why.contains("sk-the-instance-key"),
+        "{why}"
+    );
+
+    // A process that dies with the token on its error output.
+    let script = format!(
+        "{}{PROMPT_STARTED}stderr fatal: sk-the-instance-key rejected\nexit 3\n",
+        start("s")
+    );
+    let mut spec = RigSpec::new(vec![script]);
+    spec.configured = vec![("OPENAI_API_KEY", "sk-the-instance-key")];
+    let rig = spec.build();
+    let mut session = rig.open_with(true, endpoint()).await;
+    session.runtime.ensure_thread(ensure(None)).await.unwrap();
+    session.runtime.start_turn(turn("go")).await.unwrap();
+    let events = until(&mut session.events, turn_ended).await;
+    let shown = format!("{events:?}");
+    assert!(shown.contains("fatal: [redacted] rejected"), "{shown}");
+    assert!(!shown.contains("sk-the-instance-key"), "{shown}");
+}
+
+#[tokio::test]
 async fn secrets_in_pis_environment_are_redacted_from_what_a_command_prints() {
     let print = json!({"content":[{"type":"text","text":"TOKEN=thread-token-0123 KEY=sk-the-instance-key"}]});
     let script = format!(

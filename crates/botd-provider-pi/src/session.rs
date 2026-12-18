@@ -59,6 +59,9 @@ struct Hosted {
 
 struct Inner {
     launch: Launch,
+    /// Hides the instance's keys and the endpoint's token wherever pi's own
+    /// words reach botd's records.
+    redactor: Redactor,
     transport: Mutex<Option<Arc<Transport>>>,
     hosted: Mutex<Option<Hosted>>,
     mapper: Mutex<Option<Mapper>>,
@@ -99,10 +102,12 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn failed(error: &CallError) -> ProviderError {
+fn failed(redactor: &Redactor, error: &CallError) -> ProviderError {
     match error {
         CallError::Refused(message) if signed_out(message) => ProviderError::SignInRequired,
-        CallError::Refused(message) => ProviderError::Failed(format!("pi refused: {message}")),
+        CallError::Refused(message) => {
+            ProviderError::Failed(format!("pi refused: {}", redactor.text(message)))
+        }
         CallError::Closed => ProviderError::SessionStopped,
     }
 }
@@ -116,8 +121,15 @@ impl PiSession {
     pub fn open(launch: Launch) -> Session {
         let (tx, events) = mpsc::channel(SESSION_EVENT_BUFFER);
         let _ = tx.try_send(ProviderEvent::Status(SessionStatus::Starting));
+        let secrets = launch
+            .secrets
+            .iter()
+            .cloned()
+            .chain(launch.tools.as_ref().map(|endpoint| endpoint.token.clone()));
+        let redactor = Redactor::new(secrets);
         let inner = Arc::new(Inner {
             launch,
+            redactor,
             transport: Mutex::new(None),
             hosted: Mutex::new(None),
             mapper: Mutex::new(None),
@@ -161,7 +173,7 @@ impl Inner {
         self.transport()?
             .call(command)
             .await
-            .map_err(|e| failed(&e))
+            .map_err(|e| failed(&self.redactor, &e))
     }
 
     /// Settles the open turn, if any, and tells the engine.
@@ -205,7 +217,7 @@ impl Inner {
 
     fn exit_reason(&self) -> String {
         let stderr = lock(&self.exit_stderr).clone();
-        let stderr = stderr.trim();
+        let stderr = self.redactor.text(stderr.trim());
         if stderr.is_empty() {
             "the pi process exited".to_owned()
         } else {
@@ -368,15 +380,10 @@ impl PiSession {
             .map_err(ProviderError::Failed)?;
         let transport = Arc::clone(&started.transport);
         *lock(&inner.transport) = Some(Arc::clone(&transport));
-        let secrets = launch
-            .secrets
-            .iter()
-            .cloned()
-            .chain(launch.tools.as_ref().map(|endpoint| endpoint.token.clone()));
         *lock(&inner.mapper) = Some(Mapper::new(
             request.thread,
             launch.cwd.clone(),
-            Redactor::new(secrets),
+            inner.redactor.clone(),
         ));
         *lock(&inner.process) = Some(started.process);
         inner.reading.store(true, Ordering::SeqCst);
@@ -570,7 +577,7 @@ impl ProviderSession for PiSession {
                 Err(e) => {
                     self.inner.map(Mapper::abandon);
                     self.inner.active.send_replace(None);
-                    return Err(failed(&e));
+                    return Err(failed(&self.inner.redactor, &e));
                 }
             };
             // An extension command can consume the prompt, so no run starts
@@ -623,7 +630,7 @@ impl ProviderSession for PiSession {
                 transport
                     .call(wire::command("abort"))
                     .await
-                    .map_err(|e| failed(&e))?;
+                    .map_err(|e| failed(&self.inner.redactor, &e))?;
                 active
                     .wait_for(|a| *a != Some(turn))
                     .await
