@@ -324,7 +324,7 @@ You can run any bot or session on Mistral, through Mistral Vibe or straight agai
 - The `acp` driver: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
 - Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and `[providers.mistral]` known by name.
 - The `pi` driver through `pi --mode rpc`, with sessions in a folder botd gives each instance and `full_access` only.
-- The `api` driver, modeled on pi: the agent loop, the conversation in the store, steer, rollback, fork and compact, and approvals through the decision queue.
+- The `api` driver, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
 - botd's own tools for the `api` driver, by kind, with commands in the process ledger, and `search` scripts for `web`.
-- The `mistral` and `openai` APIs, model lists from each API, token counts in the activity log, and `[providers.mistral-api]` known by name.
+- The `mistral` and `openai` APIs, token counts per turn, and `[providers.mistral-api]` known by name. Built. The adapter reads each API's model list, but the provider interface has no call to show it in the picker yet.
 - The spec changes: the `provider_acp`, `provider_pi` and `provider_api_loop` components, `no_unsolicited_egress` widened to the model APIs of configured instances, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.

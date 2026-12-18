@@ -3,7 +3,7 @@ title: Providers
 description: Where a bot's thinking comes from. botd drives a vendor's agent CLI, or runs the agent loop itself against a model API with your key. Mistral comes both ways.
 ---
 
-> **Partly available.** Claude Code and ACP agents, Mistral Vibe among them, work today. The `api` and `pi` drivers, and so `mistral-api`, arrive in milestone 13. This page is the specification.
+> **Partly available.** Claude Code, ACP agents (Mistral Vibe among them) and the `api` driver, so `mistral-api`, work today. The `pi` driver arrives in milestone 13. This page is the specification, and says where the `api` driver does less than it will.
 
 A provider is where a thread's model comes from. A provider instance is one account on one provider, configured as a `[providers.<instance>]` table in `config.toml`. A bot or a profile names a model as `instance/model`, so the same bot can run on Claude Code at work and on Mistral at home.
 
@@ -94,7 +94,9 @@ Vibe's approval options reach you unchanged, as with every provider. A Mistral p
 env_files = { MISTRAL_API_KEY = "~/.config/botd/keys/mistral" }
 ```
 
-botd lists the models from the API's own `/models` route and offers those that can call tools. `hidden_models` hides any of them. Nothing else is needed: no CLI, no sign-in.
+The key is `MISTRAL_API_KEY` in the instance's environment, from a key file in `env_files` or a variable in `inherit_env`. Nothing else is needed: no CLI, no sign-in. An instance with no key reports that it needs one.
+
+The driver reads the models from the API's own `/models` route and keeps those whose capabilities say they can call functions, because the loop is all tool calls. `hidden_models` leaves any of them out. botd's provider interface has no call for a model list yet, so a model picker does not show them: name the model in full, as `mistral-api/mistral-small-latest`.
 
 ## pi
 
@@ -144,16 +146,21 @@ For agents botd knows, such as Mistral Vibe, a small table in the adapter maps b
 
 With `driver = "api"`, botd is the agent. It keeps the conversation, sends it to the model, runs the tools the model calls, and loops until the model answers without a tool call or the turn is interrupted.
 
-The loop is modeled on pi's: one small loop, a handful of tools, a short system prompt, and nothing hidden. It is written in Rust inside botd, not run as pi, because botd's store owns the conversation. That is what lets resume, fork and the activity log work the same on every model.
+The loop is modeled on pi's: one small loop, a handful of tools, a short system prompt, and nothing hidden. It is written in Rust inside botd, not run as pi, and it runs as tasks in the server, not as a child process. Only the commands it runs are processes.
 
 ### Where the conversation lives
 
-The conversation is part of the thread, in botd's own store. So every thread operation is real, not emulated:
+The adapter may not reach botd's store, so it keeps each conversation as a file of its own, in botd's data folder: `$XDG_DATA_HOME/botd/conversations/<instance>/<id>.jsonl`. It is plain JSONL you can read, in the shape pi keeps its sessions. Every line is an entry with an id and the id of its parent, and the newest line is the end of the conversation. A line marks where each botd turn starts. The thread's native reference is the conversation's id.
 
-- **Resume** reads the thread back. There is no native session to lose.
-- **Steer** adds your message before the model's next step.
-- **Rollback** and **fork** cut or copy the stored conversation at a turn.
-- **Compact** asks the model for a summary and starts the next step from it.
+Every thread operation is real, not emulated:
+
+- **Resume** reads the file. A thread whose file is gone cannot resume, and botd says so.
+- **Steer** adds your message before the model's next call. A message that arrives after the loop decided to stop waits for the next turn, and so does one with an attachment.
+- **Rollback** appends a line that points back at the end of a turn, or at the start. Nothing is rewritten, so the file keeps what was cut.
+- **Fork** copies the entries up to a turn into a file of its own for the new thread.
+- **Compact** asks the model for a summary and appends it. The next request starts from the summary.
+
+The API driver takes no attachments yet: a message with one fails its turn and says so.
 
 ### Tools
 
@@ -166,11 +173,13 @@ botd's own tools, one set for every model, one kind each. `tools` in a profile, 
 | `shell` | `bash` |
 | `web` | `fetch`, and `search` where a search script is configured |
 
-The agent tool endpoint's tools (`bot` commands, `message_bot`, memory and the rest) and the thread's skills are offered as they are to any provider.
+The agent tool endpoint's tools (`bot` commands, `message_bot`, memory and the rest) reach the model whatever the kinds. The loop is a small MCP client over HTTP for the endpoint: it lists the tools when the thread's first turn starts and offers them as `botd__<name>`. They run without asking, as they do for Claude Code. If the endpoint does not answer, the turn fails and says so. Skills are not built yet, so the loop offers none.
 
-Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any provider process. Its environment is the instance's. botd runs no sandbox of its own at first, so `bash` needs approval in every mode but `full_access`, and the docs say so plainly.
+Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any provider process. An interrupt, or closing the session, kills the group, and anything a command left running ends with the command. Its environment is the instance's, less the API key: a command never sees the key. Standard error joins standard output, and the model gets the last 2000 lines or 50 KiB. `read`, `grep` and `find` give the first 2000 lines or 50 KiB, and say how to ask for more.
 
-`search` needs a search backend, and botd does not pick one for you. `[providers.<instance>] search` names a script that takes a query and prints results, in the same form as the [routine scripts](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts). With no script, `web` gives only `fetch`, and the instance's capabilities say so.
+botd runs no sandbox of its own at first, and a path may name any file you can, so `bash` needs approval in every mode but `full_access`, and the docs say so plainly. `fetch` asks nothing in any mode: a thread you give `web` can send a URL anywhere, and the page it fetches can say what to fetch next.
+
+`search` needs a search backend, and botd does not pick one for you. `[providers.<instance>] search` names a script that takes a query and prints results, in the same form as the [routine scripts](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts). The script must be an executable file. botd runs it in the thread's folder with the instance's environment less the key, gives it the query as its one argument, and waits 60 seconds at most. With no script, `web` gives only `fetch`, and the model is offered no `search`.
 
 ### Approvals
 
@@ -182,11 +191,17 @@ The permission modes work as they do for every provider. botd asks you through t
 | `auto_accept_edits` | every command |
 | `full_access` | nothing |
 
+The ask is a request with two options, allow once and deny. A denied call is not run, and the model is told the user denied it. An interrupt withdraws a request that is open. There is no "always" option yet.
+
 `auto` is not offered: it means the provider's own judgement of what to ask, and the API driver has none. botd does not invent one.
+
+### What the instance declares
+
+`approval_required`, `auto_accept_edits` and `full_access`; resume, rollback, fork and compact; interrupt; a model change that applies at once; command approval; MCP tools; and steering with text. It declares no plan mode, no subagents and no structured questions, because the loop has none. A change of permission mode applies from the next turn.
 
 ### The system prompt
 
-botd writes the system prompt for API threads: the bot's soul and instructions, the botd skill, the names and descriptions of its skills, and, in a trusted project, the project's `AGENTS.md`. `bot log` shows the prompt each turn was sent.
+The system prompt is short, as pi's is: what the agent is, the tools it has with a line each, a few rules, the project's `AGENTS.md` (or else `CLAUDE.md`) when the user trusts the project, today's date and the working folder. A bot's soul, instructions and memory reach the model in the message, as they do for every provider, so the prompt holds none of them.
 
 ### APIs
 
@@ -213,8 +228,8 @@ base_url = "http://127.0.0.1:11434/v1"   # Ollama
 - **Plan logins stay in their CLI.** A Claude, ChatGPT or Mistral plan is signed in to through the vendor's own CLI, by the one person who runs the server. botd drives that CLI unmodified and never touches the plan's tokens. The API driver never uses a plan login.
 - **API keys are yours to use directly.** The API driver sends your key only to the instance's `base_url`, from a key file in `env_files` or a variable in `inherit_env`. It never appears on a command line or in `bot log`.
 - **Shared bots run on keys.** A daemon with more than one member runs its bots on API keys or cloud accounts its owners hold, through any driver.
-- **Nothing else leaves the machine.** The API driver sends requests only to the configured `base_url` and, for `search`, through your search script. It reports nothing to anyone.
+- **Nothing else leaves the machine.** The API driver sends requests only to the configured `base_url`, to the pages a thread you gave `web` fetches, and, for `search`, through your search script. The key goes only to `base_url`. It reports nothing to anyone.
 
 ## Usage
 
-Every API turn records its input and output tokens, as the model's reply reports them, in the activity log, where `bot log` shows them. botd does not guess prices.
+Every API turn records its input and output tokens, as the model's reply reports them, summed over the turn's model calls. Cached input tokens are counted where the server reports them. botd does not guess prices.
