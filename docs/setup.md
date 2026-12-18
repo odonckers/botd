@@ -5,7 +5,7 @@ description: "Three ways to set botd up: talk to chief, its default bot; have yo
 
 > **Draft.** chief and bots arrive in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
 
-botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
+botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Mistral and model APIs, including local models, are on the way; see [Providers](./providers.md). Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
 
 ## Talk to chief
 
