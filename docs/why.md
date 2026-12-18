@@ -21,7 +21,7 @@ A service is only as open as the way in. Every line between two parts of botd is
 
 - The [wire protocol](./protocol/index.md) is how front ends talk to the daemon. Anyone can write a new front end, or a new daemon that the existing front ends can attach to.
 - [Priming](./memory/priming.md) and the [memory protocol](./memory/protocol.md) are how bots reach their memory, and how any other client reads and fixes it.
-- The agent tool endpoint, still being written, is how agents call back into the daemon.
+- The [agent tool endpoint](./protocol/agent-tools.md) is how agents call back into the daemon.
 
 These specifications live in this repository, beside the code that implements them. A change that a front end or another server could notice goes into the specification first. [How botd fits together](./architecture.md) draws each part and the protocol between them.
 
@@ -50,4 +50,4 @@ Treating agents as part of the system shapes how botd is built:
 
 ## Where it stands
 
-botd is early. The daemon runs Claude Code sessions today, and botmemd serves memory over the memory protocol. Bots, tasks and links between daemons are being built now. The [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) has the order.
+botd is early. [Status](./status.md) says what works today, and the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) has the order of the rest.

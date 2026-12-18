@@ -3,7 +3,7 @@ title: Souls
 description: Give a bot a voice, values and limits of its own in a plain Markdown file beside its bot file, and let it grow only with your say.
 ---
 
-> **What works today.** A bot's soul file is read at the start of every turn of its standing thread, and `bot` opens that thread. `bot soul edit`, `bot soul show` and the `[access] soul` setting are not built yet, so a soul changes only when you edit the file. See [Bots](./bots.md).
+> **Partly built.** `bot soul edit`, `bot soul show` and the `[access] soul` setting come later in milestone 3, so a soul changes only when you edit its file. [Status](./status.md) has the rest.
 
 A soul is who a bot is: how it sounds, what it cares about, and what it will not do. You write it in plain Markdown, in a file beside the bot's own file. botd puts it ahead of everything else in each of the bot's turns, so the bot sounds like itself in every thread.
 

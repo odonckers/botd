@@ -56,7 +56,8 @@ export default defineConfig({
       {
         label: "Project",
         items: [
-          "/brand",
+          "/status",
+        "/brand",
           { label: "Roadmap", href: "https://github.com/odonckers/botd/blob/main/ROADMAP.md" },
           { label: "Contributing", href: "https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md" },
         ],

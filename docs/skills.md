@@ -3,7 +3,7 @@ title: Skills
 description: Give a bot know-how it loads only when a job calls for it, as Agent Skills folders that you attach to the bot by name in its bot file.
 ---
 
-> **Not yet available.** Skills arrive in milestone 12, with the marketplace. This page is the specification.
+> **Planned for milestone 12.** This page describes skills as they will work. [Status](./status.md) says what works today.
 
 A skill is know-how a bot loads when a job calls for it: how to write a release note, how to file an expense, how your team reviews a pull request. A bot's soul says who it is and its instructions say what its job is. Its skills say how to do the parts of the job that need more than a line.
 

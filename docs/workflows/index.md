@@ -5,7 +5,7 @@ description: "How working with botd feels day to day: a tab per bot, your own to
 
 botd is built for one way of working: you keep a few bots running, you talk to them when you have something to say, and they do the work in the background and come back when they need you. Nothing about that asks you to change terminals, editors or Git tools. This section shows how it fits together, so you can picture your own day with it before you install anything.
 
-> **Where this stands.** Sessions, `bot ask` and memory work today. Bots, tasks and capture arrive in milestone 3, and the Rex tabs and tool splits in milestone 4. Each page says what you can do now. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **Partly built.** Bots, tasks, captures and decisions work today. The Rex tabs and tool splits come in milestone 4, and the task archive in milestone 5. [Status](../status.md) has the rest.
 
 ## The shape of a day
 

@@ -5,7 +5,7 @@ description: "botd without Rex: one window with a picker to switch bots, tools t
 
 botd works in every terminal that speaks the standard sequences: Ghostty, kitty, WezTerm, iTerm2, Alacritty, the macOS Terminal, a Linux console, or an SSH session from your phone. Rex adds a few comforts, and nothing depends on it.
 
-> **What works today.** `bot` opens the TUI on your sessions, and `^x p` opens the picker to switch or start one. `bot attach --session <id>` opens one session in the TUI, wherever you run it. `bot attach <bot>` opens a bot's standing thread, and bare `bot` opens the default bot's. `[tools]` arrives in milestone 4. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **Partly built.** The `[tools]` settings come in milestone 4, so `bot` does not open your tools for you yet. [Status](../status.md) has the rest.
 
 ## One window
 

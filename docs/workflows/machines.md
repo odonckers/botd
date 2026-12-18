@@ -5,7 +5,7 @@ description: "Run botd on more than one machine: a bot on an always-on home serv
 
 A daemon on your laptop sleeps when the lid closes. A daemon on a home server or a NAS does not, so its bots keep working through the night. botd is built for both: every front end can attach to any daemon it is allowed into, and daemons can be linked so their bots work together.
 
-> **Planned.** Attaching to another machine (`bot bridge`, pairing and TLS) is milestone 7. Linking daemons and shared bots is milestone 10. Today `bot` reaches the daemon on its own machine. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **Planned for milestones 7 and 10.** Attaching to another machine comes in milestone 7, and linked daemons and shared bots in milestone 10. Today `bot` reaches the daemon on its own machine. [Status](../status.md) has the rest.
 
 ## A laptop and a home server
 

@@ -71,7 +71,7 @@ Every thread, whoever started it, runs one agent turn at a time and records each
 | Between | Protocol | What it carries | Specification |
 | --- | --- | --- | --- |
 | Front end and daemon | Wire protocol | Requests, snapshots, events and streamed output, as length-prefixed JSON over a socket, TLS or any byte stream | [Wire protocol](./protocol/index.md) |
-| Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, message a thread, create a subtask, report a task, and later raise a decision and file a capture. MCP over HTTP on loopback, one token per thread | [Agent tool endpoint](./protocol/agent-tools.md) |
+| Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, message a thread, raise a decision, file a capture, create a subtask and report a task. MCP over HTTP on loopback, one token per thread | [Agent tool endpoint](./protocol/agent-tools.md) |
 | Daemon and memory server | Priming | What a bot reads before each turn, and the record of the turn after it | [Priming](./memory/priming.md) |
 | Anyone and memory server | Memory protocol | Priming over HTTP, plus the calls to list, read, edit, pin and forget memories | [Memory protocol](./memory/protocol.md) |
 | Daemon and agent | Provider adapters | Each agent's own stdio protocol: `claude` stream-json, `codex app-server` JSON-RPC | In the code, behind one Rust interface |

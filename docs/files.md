@@ -3,7 +3,7 @@ title: Files a task touched
 description: botd keeps no artifact store. A task links to the files its work made or changed, in place on your disk, and the link follows a file you move or rename.
 ---
 
-> **Not yet available.** File links arrive with artifacts and the archive, in milestone 5. This page is the specification.
+> **Planned for milestone 5.** This page describes file links as they will work. [Status](./status.md) says what works today.
 
 botd has no artifact store. The plans, reports, notes and code a bot writes are plain files, in the folders where you would put them yourself, and you open them with the tools you already use. A task keeps a link to each file its work made, changed or was handed. A link is more than a path, so when you move or rename the file, the task still finds it.
 

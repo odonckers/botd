@@ -3,8 +3,6 @@ title: Tasks
 description: A task is work you hand to a bot. This page says how to hand it over, what the bot does with it, and how to follow it with bot run, bot tasks and bot task.
 ---
 
-> **What works today.** `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, decisions an agent raises, and the task tree on the wire. Files, archiving and search arrive later in milestone 3 and after. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
-
 A task is a described chunk of work that one [bot](./bots.md) owns. You hand the bot the work in your own words. The bot files it as a task, starts threads to do it, and reports as it goes.
 
 ## Hand a bot work

@@ -86,7 +86,7 @@ In normal mode, the composer takes vim's keys:
 
 The composer's title shows the mode: `INSERT` in green, `NORMAL` in blue, `VISUAL` in magenta. Keys typed toward a command, such as `2d`, show on the right of its title until the command is done.
 
-> **Not yet available:** `.` to repeat, search with `/`, marks, macros and named registers. Copy and paste stay inside `bot`; the system clipboard is not used yet.
+> **Not built yet.** `.` to repeat, search with `/`, marks, macros and named registers. Copy and paste stay inside `bot`; the system clipboard is not used yet.
 
 ## Borders, spacing and color
 
@@ -108,4 +108,4 @@ The options bar shows each key in bold cyan and what it does in your terminal's 
 
 The TUI draws only with your terminal's sixteen named colors and its own foreground and background, so it follows your terminal's theme, light or dark. It never sets a color of its own. To turn color off and keep only bold, dim and reverse, set `NO_COLOR` to any value, as [no-color.org](https://no-color.org) describes.
 
-> **Not yet available:** rebinding these keys in `[keys]`, which the [configuration reference](./configuration.md) describes. The TUI does not read `[keys]` yet.
+> **Not built yet.** Rebinding these keys in `[keys]`, which the [configuration reference](./configuration.md) describes. The TUI does not read `[keys]` yet.

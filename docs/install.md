@@ -82,15 +82,13 @@ cd botd
 cargo install --locked --path crates/botd
 ```
 
-## Start a session
+## Start
 
 ```sh
 bot
 ```
 
-`bot` with no command opens the TUI. Pick **New session** in the picker, write a message and press enter. Press `?` for every key.
-
-> **Coming in milestone 3.** The first start also writes your first bot, `chief`, and plain `bot` opens it instead of a session. See [Set up botd](./setup.md).
+`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. Write a message and press enter. Press `?` for every key, and `^x p` to switch to another bot or start a plain session. [Set up botd](./setup.md) says what chief is for.
 
 To start a session from a script:
 

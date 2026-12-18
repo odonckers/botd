@@ -5,7 +5,7 @@ description: "The setup botd is designed around: one Rex tab for each bot, diffs
 
 [Rex](https://www.superlogical.com/rex) is the terminal botd treats as its first-class host. botd leaves tabs and splits to the terminal, and Rex lets `bot` drive them: name a tab, open a split, and bring the tab back after a restart. The result feels like a small office where each bot has its own desk.
 
-> **Planned for milestone 4.** `bot attach`, tab names, resume commands, tool splits and the capture key are not built yet. Today, run `bot` in a Rex tab and it works as it does [in any terminal](./terminal.md). See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **Planned for milestone 4.** Tab names, resume commands, tool splits and the capture key are not built yet. Today, run `bot` or `bot attach <bot>` in a Rex tab and it works as it does [in any terminal](./terminal.md). [Status](../status.md) has the rest.
 
 ## The layout
 

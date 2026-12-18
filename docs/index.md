@@ -20,4 +20,4 @@ botd runs in the background on your machine and drives the coding agents you alr
 
 `bot` attaches from any terminal, on that machine or another. Or write your own front end: the protocols between the daemon, its front ends and its agents are published here as specifications. [About botd](./about.md) covers its goals and its parts, [A day with botd](./workflows/index.md) shows how you work with it, and [How botd fits together](./architecture.md) draws the layers and protocols.
 
-> **Status: early.** The daemon runs Claude Code sessions, which you start and work in from the TUI or with `bot new`. Bots and tasks come next. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **Status: early.** Sessions, bots, tasks and memory work today. [Status](./status.md) says what works and what comes next.

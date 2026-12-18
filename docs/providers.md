@@ -3,7 +3,7 @@ title: Providers
 description: Where a bot's thinking comes from. botd drives a vendor's agent CLI, or runs the agent loop itself against a model API with your key. Mistral comes both ways.
 ---
 
-> **Partly available.** Claude Code and ACP agents, Mistral Vibe among them, work today. The `api` and `pi` drivers, and so `mistral-api`, arrive in milestone 13. This page is the specification.
+> **Partly built.** Claude Code and ACP agents, Mistral Vibe among them, work today. The `codex` driver comes in milestone 8, and the `api` and `pi` drivers, and so `mistral-api`, in milestone 13. [Status](./status.md) has the rest.
 
 A provider is where a thread's model comes from. A provider instance is one account on one provider, configured as a `[providers.<instance>]` table in `config.toml`. A bot or a profile names a model as `instance/model`, so the same bot can run on Claude Code at work and on Mistral at home.
 
