@@ -283,8 +283,15 @@ pub fn tool_server(url: &str, token: &str) -> Value {
     })
 }
 
-pub fn prompt(native: &str, text: &str) -> Value {
-    json!({"sessionId": native, "prompt": [{"type": "text", "text": text}]})
+/// A prompt: the words, with `intro` ahead of them as a block of its own
+/// when the agent has not yet been given the skills botd hands it.
+pub fn prompt(native: &str, intro: Option<&str>, text: &str) -> Value {
+    let blocks: Vec<Value> = intro
+        .into_iter()
+        .chain([text])
+        .map(|text| json!({"type": "text", "text": text}))
+        .collect();
+    json!({"sessionId": native, "prompt": blocks})
 }
 
 pub fn set_mode(native: &str, mode: &str) -> Value {

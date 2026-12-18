@@ -17,7 +17,7 @@ use botd_harness::domain::{
 };
 use botd_harness::{
     BoxFuture, EnsureThread, ForkThread, HarnessError, HarnessEvent, HarnessSession, OwnedProcess,
-    RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus, Stderr, SteerInput,
+    RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus, Skill, Stderr, SteerInput,
     ThreadDisposition, ToolEndpoint, TurnInput,
 };
 use serde_json::Value;
@@ -47,6 +47,8 @@ pub struct Launch {
     pub session_dir: PathBuf,
     /// Credentials that are in pi's environment, and so in its commands'.
     pub secrets: Vec<String>,
+    /// The skills botd hands pi, in the first prompt of a new session.
+    pub skills: Vec<Skill>,
 }
 
 /// The thread the process hosts.
@@ -78,6 +80,9 @@ struct Inner {
     /// Set by `close`, so the turn it ends is interrupted, not failed.
     closing: AtomicBool,
     exit_stderr: Mutex<String>,
+    /// The skills, as text, until the first prompt of a new session carries
+    /// them.
+    intro: Mutex<Option<String>>,
     events: Mutex<Option<mpsc::Sender<HarnessEvent>>>,
     stopped: watch::Sender<bool>,
 }
@@ -140,6 +145,7 @@ impl PiSession {
             reading: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             exit_stderr: Mutex::new(String::new()),
+            intro: Mutex::new(None),
             events: Mutex::new(Some(tx)),
             stopped: watch::channel(false).0,
         });
@@ -403,6 +409,9 @@ impl PiSession {
                 )));
             }
         }
+        if request.resume.is_none() {
+            *lock(&inner.intro) = botd_harness::skills_text(&launch.skills);
+        }
         *lock(&inner.hosted) = Some(Hosted {
             thread: request.thread,
             native: state.session_id.clone(),
@@ -561,7 +570,12 @@ impl HarnessSession for PiSession {
             self.inner
                 .emit(HarnessEvent::Status(SessionStatus::Running))
                 .await;
-            let answer = match transport.call(wire::prompt(&input.message.text)).await {
+            let intro = lock(&self.inner.intro).take();
+            let text = match intro {
+                Some(intro) => format!("{intro}\n\n{}", input.message.text),
+                None => input.message.text.clone(),
+            };
+            let answer = match transport.call(wire::prompt(&text)).await {
                 Ok(answer) => answer,
                 Err(e) => {
                     self.inner.map(Mapper::abandon);

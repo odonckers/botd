@@ -18,7 +18,7 @@ use botd_harness::domain::{
 };
 use botd_harness::{
     BoxFuture, EnsureThread, ForkThread, HarnessError, HarnessEvent, HarnessSession, OwnedProcess,
-    RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus, Stderr, SteerInput,
+    RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus, Skill, Stderr, SteerInput,
     ThreadDisposition, ToolEndpoint, TurnInput, ids,
 };
 use serde_json::Value;
@@ -52,6 +52,10 @@ pub struct Launch {
     pub cwd: PathBuf,
     /// botd's tool endpoint, when the thread has one.
     pub tools: Option<ToolEndpoint>,
+    /// The know-how botd hands the agent. ACP has no system prompt and no
+    /// place for a skill, so a new session gets it as a block ahead of its
+    /// first prompt, and a session it resumes already has it.
+    pub skills: Vec<Skill>,
 }
 
 /// The thread the process hosts, and the settings it runs with now.
@@ -84,6 +88,9 @@ struct Inner {
     /// Set by `close`, so the turn it ends is interrupted, not failed.
     closing: AtomicBool,
     exit_stderr: Mutex<String>,
+    /// The skills, as text, until the first prompt of a new session carries
+    /// them.
+    intro: Mutex<Option<String>>,
     events: Mutex<Option<mpsc::Sender<HarnessEvent>>>,
     stopped: watch::Sender<bool>,
 }
@@ -129,6 +136,7 @@ impl AcpSession {
             reading: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             exit_stderr: Mutex::new(String::new()),
+            intro: Mutex::new(None),
             events: Mutex::new(Some(tx)),
             stopped: watch::channel(false).0,
         });
@@ -456,6 +464,7 @@ impl AcpSession {
             let native = answer.session_id.clone().ok_or_else(|| {
                 HarnessError::Failed("the agent opened a session with no id".to_owned())
             })?;
+            *lock(&inner.intro) = botd_harness::skills_text(&inner.launch.skills);
             (native, answer)
         };
         let mode = opened
@@ -643,6 +652,7 @@ impl HarnessSession for AcpSession {
             self.set_model(&input.model).await?;
             let native = self.native()?;
             let transport = self.inner.transport()?;
+            let intro = lock(&self.inner.intro).take();
             let started = self.inner.map(|m| Some(m.begin(input.turn)));
             self.inner.active.send_replace(Some(input.turn));
             if let Some(event) = started {
@@ -652,7 +662,10 @@ impl HarnessSession for AcpSession {
                 .emit(HarnessEvent::Status(SessionStatus::Running))
                 .await;
             let pending = match transport
-                .send("session/prompt", wire::prompt(&native, &input.message.text))
+                .send(
+                    "session/prompt",
+                    wire::prompt(&native, intro.as_deref(), &input.message.text),
+                )
                 .await
             {
                 Ok(pending) => pending,

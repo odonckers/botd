@@ -15,7 +15,7 @@ use botd_harness::domain::{
 };
 use botd_harness::{
     BoxFuture, EnsureThread, ForkThread, HarnessError, HarnessEvent, HarnessSession, OpenSession,
-    RollbackTarget, SteerInput, ToolEndpoint, TurnInput,
+    RollbackTarget, Skill, SteerInput, ToolEndpoint, TurnInput,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -36,6 +36,8 @@ pub struct Launch {
     pub cwd: std::path::PathBuf,
     pub trusted: bool,
     pub tools: Option<ToolEndpoint>,
+    /// The know-how botd hands the agent, which goes in the system prompt.
+    pub skills: Vec<Skill>,
 }
 
 pub struct Inner {
@@ -101,6 +103,7 @@ impl BotdSession {
                     cwd: request.cwd,
                     trusted: request.trusted,
                     tools: request.tools,
+                    skills: request.skills,
                 },
                 events: Mutex::new(Some(tx)),
                 threads: Mutex::new(HashMap::new()),

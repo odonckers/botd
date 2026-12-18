@@ -84,6 +84,22 @@ pub struct Skill {
     pub body: String,
 }
 
+/// The skills as one block of text for an agent that has no system prompt
+/// to put them in, or `None` when there are none.
+pub fn skills_text(skills: &[Skill]) -> Option<String> {
+    let blocks: Vec<String> = skills
+        .iter()
+        .map(|skill| {
+            format!(
+                "<skill name=\"{}\">\n{}\n</skill>",
+                skill.name,
+                skill.body.trim_end()
+            )
+        })
+        .collect();
+    (!blocks.is_empty()).then(|| blocks.join("\n\n"))
+}
+
 /// Where an agent reaches the daemon's tools, and the token that says whose
 /// call it is. The token is void once the session closes.
 #[derive(Clone, PartialEq, Eq)]
