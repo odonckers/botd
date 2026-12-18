@@ -100,6 +100,43 @@ pub fn skills_text(skills: &[Skill]) -> Option<String> {
     (!blocks.is_empty()).then(|| blocks.join("\n\n"))
 }
 
+/// The skills an adapter puts ahead of the first prompt of a session that
+/// has no system prompt to hold them.
+///
+/// The adapter sets it when it opens a session that is new to the agent, asks
+/// for it with [`pending`](Self::pending) when it sends a prompt, and calls
+/// [`sent`](Self::sent) once the agent has accepted that prompt. A prompt the
+/// agent did not accept leaves the intro for the next one, so the agent
+/// is never left without the skills.
+#[derive(Default)]
+pub struct FirstPromptIntro(std::sync::Mutex<Option<String>>);
+
+impl FirstPromptIntro {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Holds `skills` as the intro of the next prompt, or nothing when there
+    /// are none.
+    pub fn set(&self, skills: &[Skill]) {
+        *self.slot() = skills_text(skills);
+    }
+
+    /// The intro the next prompt carries, left in place until [`sent`].
+    ///
+    /// [`sent`]: Self::sent
+    pub fn pending(&self) -> Option<String> {
+        self.slot().clone()
+    }
+
+    /// The agent accepted the prompt that carried the intro.
+    pub fn sent(&self) {
+        *self.slot() = None;
+    }
+}
+
 /// Where an agent reaches the daemon's tools, and the token that says whose
 /// call it is. The token is void once the session closes.
 #[derive(Clone, PartialEq, Eq)]

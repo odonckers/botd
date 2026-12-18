@@ -164,13 +164,8 @@ pub fn system_prompt(
             "\nRules:\n- Use read to look at files, not cat or sed.\n- Use edit for precise changes and write for whole files.\n- Be concise. Show file paths clearly when you speak of files.\n",
         );
     }
-    for skill in skills {
-        let _ = write!(
-            prompt,
-            "\n<skill name=\"{}\">\n{}\n</skill>\n",
-            skill.name,
-            skill.body.trim_end()
-        );
+    if let Some(text) = botd_harness::skills_text(skills) {
+        let _ = write!(prompt, "\n{text}\n");
     }
     if trusted && let Some(text) = instructions(cwd) {
         prompt.push_str("\n<project_instructions>\n");

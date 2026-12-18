@@ -17,9 +17,9 @@ use botd_harness::domain::{
     RequestId, RequestOption, ThreadId, Tools, TurnId, TurnOutcome,
 };
 use botd_harness::{
-    BoxFuture, EnsureThread, ForkThread, HarnessError, HarnessEvent, HarnessSession, OwnedProcess,
-    RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus, Skill, Stderr, SteerInput,
-    ThreadDisposition, ToolEndpoint, TurnInput, ids,
+    BoxFuture, EnsureThread, FirstPromptIntro, ForkThread, HarnessError, HarnessEvent,
+    HarnessSession, OwnedProcess, RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus,
+    Skill, Stderr, SteerInput, ThreadDisposition, ToolEndpoint, TurnInput, ids,
 };
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
@@ -90,7 +90,7 @@ struct Inner {
     exit_stderr: Mutex<String>,
     /// The skills, as text, until the first prompt of a new session carries
     /// them.
-    intro: Mutex<Option<String>>,
+    intro: FirstPromptIntro,
     events: Mutex<Option<mpsc::Sender<HarnessEvent>>>,
     stopped: watch::Sender<bool>,
 }
@@ -136,7 +136,7 @@ impl AcpSession {
             reading: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             exit_stderr: Mutex::new(String::new()),
-            intro: Mutex::new(None),
+            intro: FirstPromptIntro::default(),
             events: Mutex::new(Some(tx)),
             stopped: watch::channel(false).0,
         });
@@ -464,7 +464,7 @@ impl AcpSession {
             let native = answer.session_id.clone().ok_or_else(|| {
                 HarnessError::Failed("the agent opened a session with no id".to_owned())
             })?;
-            *lock(&inner.intro) = botd_harness::skills_text(&inner.launch.skills);
+            inner.intro.set(&inner.launch.skills);
             (native, answer)
         };
         let mode = opened
@@ -652,7 +652,7 @@ impl HarnessSession for AcpSession {
             self.set_model(&input.model).await?;
             let native = self.native()?;
             let transport = self.inner.transport()?;
-            let intro = lock(&self.inner.intro).take();
+            let intro = self.inner.intro.pending();
             let started = self.inner.map(|m| Some(m.begin(input.turn)));
             self.inner.active.send_replace(Some(input.turn));
             if let Some(event) = started {
@@ -675,6 +675,8 @@ impl HarnessSession for AcpSession {
                     return Err(failed(&e));
                 }
             };
+            // The agent has the prompt, and the intro with it.
+            self.inner.intro.sent();
             let inner = Arc::clone(&self.inner);
             tokio::spawn(async move {
                 let (outcome, usage) = match pending.answer().await {

@@ -18,9 +18,9 @@ mod process;
 pub mod fake;
 
 pub use adapter::{
-    BoxFuture, EnsureThread, ForkThread, HarnessDriver, HarnessError, HarnessSession, OpenSession,
-    Probe, RollbackTarget, SESSION_EVENT_BUFFER, Session, Skill, SteerInput, ToolEndpoint,
-    TurnInput, skills_text,
+    BoxFuture, EnsureThread, FirstPromptIntro, ForkThread, HarnessDriver, HarnessError,
+    HarnessSession, OpenSession, Probe, RollbackTarget, SESSION_EVENT_BUFFER, Session, Skill,
+    SteerInput, ToolEndpoint, TurnInput, skills_text,
 };
 /// The domain vocabulary the interface is written in, for adapters, which
 /// reach the domain only through this crate.
