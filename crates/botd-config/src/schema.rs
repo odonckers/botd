@@ -550,7 +550,8 @@ table! {
         tools: Vec<ToolClass> = r#"["read", "edit", "shell", "web"]"#, Live, Machine;
         /// Steps that wait for your approval in the threads this profile starts, on top of
         /// `threads.ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`,
-        /// `create_bot`, `run_script`, `send`, `configure`.
+        /// `create_bot`, `run_script`, `send`, `configure`. Read and checked now, and used once a
+        /// thread with agent tools starts from a profile.
         ask_before: Vec<AskStep> = "[]", Live, Machine;
     }
 }

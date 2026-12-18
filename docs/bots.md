@@ -55,9 +55,9 @@ flowchart TD
     chief -.->|escalate| you
 ```
 
-Bots form a tree. A bot's `reports_to` names the bot above it, and a bot with none reports to you. Its manager, the bots that report to it, its team (its manager's reports) and its peers (its team without it) are the groups that `talk_to`, `delegate_to` and `oversee` can name. botd refuses a file whose `reports_to` names no bot or closes a loop.
+Bots form a tree. A bot's `reports_to` names the bot above it, and a bot with none reports to you. Its manager, the bots that report to it (its reports), every bot below it (its team) and the bots with the same manager (its peers) are the groups that `talk_to` and `delegate_to` can name, and `oversee` reads as its reports or its team. botd refuses a file whose `reports_to` names no bot or closes a loop.
 
-An agent in a bot's standing thread has four tools for this, besides `list_bots`. Each is checked against the file of the bot that calls it, when the call arrives, so a change to the file applies at once, and an agent can never widen its own access.
+An agent in a bot's standing thread has four tools for this, besides `list_bots`, which shows the bots it may reach. Each is checked against the file of the bot that calls it, when the call arrives, so a change to the file applies at once, and an agent can never widen its own access.
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ An agent in a bot's standing thread has four tools for this, besides `list_bots`
 | `escalate` | Sends a question, a blocker or a result to the manager. | `escalate` is `true`, the default, and the bot has a manager. A bot that reports to you raises a decision instead. |
 | `create_bot` | Writes a new bot file, never over one that exists. | `create_bots` is `"ask"` or `"yes"`. The new bot never outranks its maker. |
 
-A worker thread has none of the four: only the standing thread of a bot reaches other bots.
+A worker thread has none of them: only the standing thread of a bot reaches other bots.
 
 Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./tasks.md#decisions), and you clear it with `bot decide <id> ok`.
 
