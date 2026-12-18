@@ -20,8 +20,10 @@ use botd_config::value::{self as cv, AskIn, AskMode, Name, ToolClass};
 use botd_config::{Config, XdgPaths, schema::ProfileFile};
 use clap::{Args, ValueEnum};
 
+use crate::decisions::answer;
+use crate::log::plain;
 use crate::session::{
-    Failed, Scope, accepted, answer, ensure_project, fail, find, new_id, project_folder, prompt,
+    Failed, Scope, accepted, ensure_project, fail, find, new_id, project_folder, prompt,
     run_configured, shell,
 };
 
@@ -597,7 +599,7 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
         for t in threads {
-            let project = shell.project(t.project).map_or("?", |p| p.title.as_str());
+            let project = plain(shell.project(t.project).map_or("?", |p| p.title.as_str()));
             let origin = match t.origin {
                 ThreadOrigin::Session => "session",
                 ThreadOrigin::Ask => "ask",
@@ -606,7 +608,7 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
                 "{}  {:>4}  {origin:<7}  {project}  {}",
                 t.id,
                 crate::time::age(now - t.last_activity_at.0),
-                t.title
+                plain(&t.title)
             );
         }
         Ok(())
