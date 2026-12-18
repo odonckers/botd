@@ -62,6 +62,7 @@ impl Shell {
                     .map(|b| BotSummary {
                         id: b.id(),
                         name: b.name().to_string(),
+                        description: b.description().to_owned(),
                         standing_thread: b.standing().map(|s| s.thread),
                     });
                 match now {

@@ -11,7 +11,7 @@ use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
     CallId, ClientFrame, CommandOutcome, ErrorCode, ErrorFrame, PROTOCOL_VERSION, RequestBody,
     RequestFrame, ResponseBody, ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame,
-    ServerHello, ServerInfo,
+    ServerHello,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Semaphore, mpsc, oneshot};
@@ -61,7 +61,7 @@ impl Caller {
 pub(crate) struct Context {
     pub(crate) engine: Engine,
     pub(crate) hub: mpsc::UnboundedSender<hub::Msg>,
-    pub(crate) info: ServerInfo,
+    pub(crate) info: crate::info::Info,
     pub(crate) next: AtomicU64,
     pub(crate) heartbeat: Duration,
 }
@@ -169,7 +169,7 @@ async fn greet(
     outbox
         .send(ServerFrame::Hello(ServerHello {
             protocol: PROTOCOL_VERSION,
-            server: context.info.name.clone(),
+            server: context.info.get().name,
             log_id: context.engine.log_id(),
             high_water,
             role: caller.role(),
@@ -303,7 +303,7 @@ async fn request(
             };
             ask(msg, rx).await
         }
-        RequestBody::DescribeServer => respond(ResponseBody::Server(context.info.clone())),
+        RequestBody::DescribeServer => respond(ResponseBody::Server(context.info.get())),
         RequestBody::ItemOutput { thread, item } => {
             let (reply, rx) = oneshot::channel();
             let _ = context.hub.send(hub::Msg::ItemOutput {
