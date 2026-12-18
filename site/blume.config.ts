@@ -43,7 +43,7 @@ export default defineConfig({
         label: "Workflows",
         items: ["/workflows", "/workflows/rex", "/workflows/terminal", "/workflows/machines"],
       },
-      { label: "Guides", items: ["/souls", "/skills", "/marketplace", "/ask", "/tools"] },
+      { label: "Guides", items: ["/souls", "/skills", "/marketplace", "/ask", "/files", "/tools"] },
       {
         label: "Reference",
         items: [
