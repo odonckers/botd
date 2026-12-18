@@ -436,7 +436,7 @@ pub(crate) async fn shape(shared: &Shared, mut input: TurnInput) -> TurnInput {
     if let Soul::Refused(reason) = &soul {
         tracing::warn!(bot = %bot.name, %reason, "a turn runs with no soul");
         shared.steps.record(
-            botd_store::NewStep::point("bot.soul_refused", reason.clone())
+            botd_store::NewStep::point(botd_domain::StepKind::BotSoulRefused, reason.clone())
                 .on_thread(thread)
                 .in_turn(input.turn)
                 .for_bot(bot.name.as_str()),

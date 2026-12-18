@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::activity::{self, StepSink};
 use crate::batch::{Batch, Committed, Decision, NewEffect, Outcome};
 use crate::codec::{int, int4, json, params};
-use crate::connection::{self, Connection, Durability, begin_write};
+use crate::connection::{self, Connection, Durability, begin_migration, begin_write};
 use crate::error::{CommitError, OpenError, StoreError};
 use crate::import::{self, Imported};
 use crate::meta::{check_not_newer, meta_version, read_log_id, schema_version, set_meta};
@@ -50,8 +50,8 @@ pub struct RebuildReport {
 /// The event store: one PostgreSQL connection to the database.
 ///
 /// Every method blocks. The engine calls it from one dedicated thread. A
-/// second `Store` on the same database is safe: every write takes the same
-/// advisory lock first, so writers take turns, and a commit checks the
+/// second `Store` on the same database is safe: every write locks the same
+/// table first, so writers take turns, and a commit checks the
 /// stream version inside its write transaction, so two writers of one
 /// stream cannot both succeed. Nothing is cached between transactions.
 pub struct Store {
@@ -587,7 +587,7 @@ fn add_effects(
 /// with the first. Refuses a database any of whose versions is newer than
 /// this build's before it changes anything.
 fn migrate(client: &mut Client) -> Result<(), OpenError> {
-    let mut tx = begin_write(client)?;
+    let mut tx = begin_migration(client)?;
     check_not_newer(&mut tx)?;
     let from = schema_version(&mut tx)?;
     let pending = MIGRATIONS

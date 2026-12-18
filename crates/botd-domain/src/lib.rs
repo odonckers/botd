@@ -10,6 +10,7 @@
 //! Nothing here does I/O or reads a clock or a random source. Callers mint
 //! ids and timestamps.
 
+mod activity;
 mod bot;
 mod capability;
 mod event;
@@ -22,6 +23,11 @@ mod rejection;
 mod thread;
 mod vocab;
 
+pub use activity::{
+    ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
+    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, BadCursor, BadTime,
+    DEFAULT_ROWS, MAX_ROWS, SpanRow, StepKind,
+};
 pub use bot::{Bot, BotEngineCommand, BotEvent, BotStream, Standing};
 pub use capability::{
     Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,

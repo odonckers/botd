@@ -4,6 +4,7 @@
 pub mod ask;
 pub mod bots;
 pub mod config;
+pub mod log;
 pub mod memory;
 pub mod project;
 pub mod reload;

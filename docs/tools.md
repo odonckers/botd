@@ -40,7 +40,7 @@ The command runs in the directory of the thread on screen, its worktree when it 
 
 ## Markdown
 
-Bots write plans, notes and reports in Markdown, and tasks can carry Markdown files as artifacts.
+Bots write plans, notes and reports in Markdown, and a task links to each file its work touched, even after you move it. See [Files a task touched](./files.md).
 
 | Tool | Why |
 | --- | --- |
