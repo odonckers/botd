@@ -2,6 +2,7 @@
 //! `botmemd` memory server's entry point, which share the code here.
 
 pub mod ask;
+pub mod bots;
 pub mod config;
 pub mod memory;
 pub mod project;
