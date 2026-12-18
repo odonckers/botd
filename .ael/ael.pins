@@ -1672,6 +1672,21 @@
         }
       },
       "verifier_symbols": {
+        "crates::botd-server::src::agent_tools::tests::a_body_that_is_slow_to_arrive_is_answered_408": {
+          "file": "crates/botd-server/src/agent_tools.rs",
+          "signature_hash": "07cbd8115b9282c2b48983641f409a9d170866d64d2866f8c2e270190419a45d",
+          "body_hash": "2adccba12b812e7e2fd2b965526e28ff15c64cfcb538520fe2037476840ce0d4"
+        },
+        "crates::botd-server::src::agent_tools::tests::a_connection_that_is_slow_to_send_its_headers_is_closed": {
+          "file": "crates/botd-server/src/agent_tools.rs",
+          "signature_hash": "43c8c780583183d0e676e2c070c7216d0c8b7479fce60da129d02e22efc1f121",
+          "body_hash": "e380c621a642cb7c72362d4247a867eee428c8d8d6d8899323af5a4d47296a60"
+        },
+        "crates::botd-server::src::agent_tools::tests::a_new_connection_is_closed_while_every_place_is_taken": {
+          "file": "crates/botd-server/src/agent_tools.rs",
+          "signature_hash": "0e9e6b852889cd1b1caec4291a5300634716bbbcce2d2f45ecf0464f6c36b341",
+          "body_hash": "c2f96f958f53ed7ea3b99e75a7694c31b123f6c3bd44702a4dc2c10dd2b530d5"
+        },
         "crates::botd-server::tests::wire::a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools": {
           "file": "crates/botd-server/tests/wire.rs",
           "signature_hash": "2ab902f4d9027526582f20705b64123ec7f8fd89e80db307e289a1eb10ad3ddc",

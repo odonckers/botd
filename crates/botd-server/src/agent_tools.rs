@@ -2,8 +2,11 @@
 //! token per thread. `docs/protocol/agent-tools.md` is the specification.
 
 use std::convert::Infallible;
+use std::future::Future;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
 
 use botd_domain::ThreadId;
 use botd_engine::{AgentTool, Engine};
@@ -13,9 +16,10 @@ use hyper::body::Incoming;
 use hyper::header::{ALLOW, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, WWW_AUTHENTICATE};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 /// The protocol version the endpoint speaks.
@@ -26,6 +30,26 @@ const MAX_BODY: usize = 1024 * 1024;
 
 /// The path of the endpoint.
 const PATH: &str = "/mcp";
+
+/// What bounds the connections, and how long a client has to send.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// The connections served at once. A new one is closed while they are all
+    /// taken.
+    connections: usize,
+    /// How long a request's headers may take to arrive, which an idle
+    /// connection counts against too.
+    headers: Duration,
+    /// How long a request's body may take to arrive.
+    body: Duration,
+}
+
+/// The limits `docs/protocol/agent-tools.md` states.
+const LIMITS: Limits = Limits {
+    connections: 64,
+    headers: Duration::from_secs(10),
+    body: Duration::from_secs(10),
+};
 
 /// The listener, bound before the engine starts so that its address can go
 /// to the engine, which hands it to the providers.
@@ -49,25 +73,45 @@ impl Endpoint {
     /// Answers requests until the task is dropped or aborted, which ends
     /// every connection too.
     pub(crate) async fn serve(self, engine: Engine) {
-        let mut connections = JoinSet::new();
-        loop {
-            while connections.try_join_next().is_some() {}
-            let (stream, _) = match self.listener.accept().await {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    tracing::warn!(%error, "accepting a tool connection failed");
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    continue;
-                }
-            };
-            let engine = engine.clone();
-            connections.spawn(async move {
-                let service = service_fn(move |request| handle(engine.clone(), request));
-                let _ = hyper::server::conn::http1::Builder::new()
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await;
-            });
-        }
+        serve(self.listener, LIMITS, move |request| {
+            handle(engine.clone(), LIMITS, request)
+        })
+        .await;
+    }
+}
+
+/// Serves `listener`'s connections within `limits`, each request answered by
+/// `handler`.
+async fn serve<H, F>(listener: TcpListener, limits: Limits, handler: H)
+where
+    H: Fn(Request<Incoming>) -> F + Clone + Send + 'static,
+    F: Future<Output = Result<Reply, Infallible>> + Send + 'static,
+{
+    let room = Arc::new(Semaphore::new(limits.connections));
+    let mut connections = JoinSet::new();
+    loop {
+        while connections.try_join_next().is_some() {}
+        let (stream, _) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                tracing::warn!(%error, "accepting a tool connection failed");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let Ok(place) = Arc::clone(&room).try_acquire_owned() else {
+            // Closed with nothing said: the agent's client reconnects.
+            continue;
+        };
+        let handler = handler.clone();
+        connections.spawn(async move {
+            let _place = place;
+            let _ = hyper::server::conn::http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(limits.headers)
+                .serve_connection(TokioIo::new(stream), service_fn(handler))
+                .await;
+        });
     }
 }
 
@@ -89,7 +133,11 @@ fn json_reply(code: StatusCode, body: &Value) -> Reply {
 }
 
 /// The checks in the order the page lists them, then the message.
-async fn handle(engine: Engine, request: Request<Incoming>) -> Result<Reply, Infallible> {
+async fn handle(
+    engine: Engine,
+    limits: Limits,
+    request: Request<Incoming>,
+) -> Result<Reply, Infallible> {
     let (parts, body) = request.into_parts();
     let Some(thread) = thread_of(&engine, &parts.headers) else {
         let mut reply = status(StatusCode::UNAUTHORIZED);
@@ -116,14 +164,23 @@ async fn handle(engine: Engine, request: Request<Incoming>) -> Result<Reply, Inf
     if announced.is_some_and(|n| n > MAX_BODY) {
         return Ok(status(StatusCode::PAYLOAD_TOO_LARGE));
     }
-    let bytes = match Limited::new(body, MAX_BODY).collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(e) if e.is::<http_body_util::LengthLimitError>() => {
-            return Ok(status(StatusCode::PAYLOAD_TOO_LARGE));
+    match read_body(body, limits.body).await {
+        Ok(bytes) => Ok(answer(&engine, thread, &bytes).await),
+        Err(code) => Ok(status(code)),
+    }
+}
+
+/// The request's body, or the status that refuses it: too large, too slow, or
+/// not read to its end.
+async fn read_body(body: Incoming, within: Duration) -> Result<Bytes, StatusCode> {
+    match tokio::time::timeout(within, Limited::new(body, MAX_BODY).collect()).await {
+        Ok(Ok(collected)) => Ok(collected.to_bytes()),
+        Ok(Err(e)) if e.is::<http_body_util::LengthLimitError>() => {
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
         }
-        Err(_) => return Ok(status(StatusCode::BAD_REQUEST)),
-    };
-    Ok(answer(&engine, thread, &bytes).await)
+        Ok(Err(_)) => Err(StatusCode::BAD_REQUEST),
+        Err(_) => Err(StatusCode::REQUEST_TIMEOUT),
+    }
 }
 
 /// The thread the bearer token belongs to, while its session is open.
@@ -266,4 +323,111 @@ async fn call(engine: &Engine, thread: ThreadId, id: &Value, params: Option<&Val
         }),
     };
     rpc_result(id, &result)
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpStream;
+
+    use super::*;
+
+    /// How long a test waits for the endpoint before it says it hung.
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    /// A server whose requests are answered 200 once their body is read.
+    async fn start(limits: Limits) -> SocketAddr {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, limits, move |request| async move {
+            Ok(match read_body(request.into_body(), limits.body).await {
+                Ok(_) => status(StatusCode::OK),
+                Err(code) => status(code),
+            })
+        }));
+        address
+    }
+
+    fn limits(connections: usize, wait: Duration) -> Limits {
+        Limits {
+            connections,
+            headers: wait,
+            body: wait,
+        }
+    }
+
+    /// What the server sends until the headers end, or until it closes.
+    async fn head(stream: &mut TcpStream) -> String {
+        let mut read = Vec::new();
+        let mut chunk = [0; 512];
+        while !read.windows(4).any(|w| w == b"\r\n\r\n") {
+            let read_some = tokio::time::timeout(PATIENCE, stream.read(&mut chunk));
+            let n = read_some
+                .await
+                .expect("the endpoint neither answered nor closed")
+                .unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            read.extend_from_slice(&chunk[..n]);
+        }
+        String::from_utf8_lossy(&read).into_owned()
+    }
+
+    const EMPTY: &[u8] = b"POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n";
+
+    #[tokio::test]
+    async fn a_new_connection_is_closed_while_every_place_is_taken() {
+        let address = start(limits(2, PATIENCE)).await;
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            stream.write_all(EMPTY).await.unwrap();
+            assert!(head(&mut stream).await.starts_with("HTTP/1.1 200"));
+            held.push(stream);
+        }
+
+        let mut third = TcpStream::connect(address).await.unwrap();
+        let _ = third.write_all(EMPTY).await;
+        assert_eq!(head(&mut third).await, "", "closed with nothing said");
+
+        // A place that is let go is served to the next.
+        drop(held.pop());
+        for _ in 0..50 {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            let _ = stream.write_all(EMPTY).await;
+            if head(&mut stream).await.starts_with("HTTP/1.1 200") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("a place that was let go was never served again");
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_is_slow_to_send_its_headers_is_closed() {
+        let address = start(limits(4, Duration::from_millis(200))).await;
+        // One that says nothing, and one that stops in the middle.
+        let mut idle = TcpStream::connect(address).await.unwrap();
+        assert_eq!(head(&mut idle).await, "");
+        let mut stalled = TcpStream::connect(address).await.unwrap();
+        stalled
+            .write_all(b"POST /mcp HTTP/1.1\r\nHost:")
+            .await
+            .unwrap();
+        assert!(!head(&mut stalled).await.contains("200"));
+        // One that sends in time is answered, and may be used again.
+        let mut quick = TcpStream::connect(address).await.unwrap();
+        quick.write_all(EMPTY).await.unwrap();
+        assert!(head(&mut quick).await.starts_with("HTTP/1.1 200"));
+    }
+
+    #[tokio::test]
+    async fn a_body_that_is_slow_to_arrive_is_answered_408() {
+        let address = start(limits(4, Duration::from_millis(200))).await;
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let slow = b"POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc";
+        stream.write_all(slow).await.unwrap();
+        assert!(head(&mut stream).await.starts_with("HTTP/1.1 408"));
+    }
 }
