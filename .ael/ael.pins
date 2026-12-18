@@ -45,7 +45,7 @@
         "crates::botd-store::tests::log::a_reader_cannot_leave_its_role_with_sql": {
           "file": "crates/botd-store/tests/log.rs",
           "signature_hash": "d6c680b38352f24062feaac6da786c2fa4d4299082aef674481eaf67298e6de8",
-          "body_hash": "37b67109d413b2e6d7896963849e8796cc73b90c04e938299bef6e520e0aa7d5"
+          "body_hash": "e5c45d1340f10d8863c68d7435c74f1a6b4db9e2db290d2b027d5c7d6cd3eb58"
         },
         "crates::botd-store::tests::log::a_reader_sees_through_raw_sql_only_its_own_rows": {
           "file": "crates/botd-store/tests/log.rs",
