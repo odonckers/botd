@@ -141,7 +141,7 @@ fn request_answer(decision: &Decision, args: &Decide) -> Result<ThreadCommand, F
 /// The command that answers a decision an agent raised, from the words
 /// given.
 fn agent_answer_command(decision: &AgentDecision, args: &Decide) -> Result<ThreadCommand, Failed> {
-    if decision.kind != DecisionKind::Question {
+    if !decision.kind.answerable() {
         return Err(fail(format!(
             "{} needs your attention and has no answer; it leaves the list when its cause is gone",
             decision.decision
@@ -215,6 +215,15 @@ fn place(shell: &ShellSnapshot, thread: botd_client::domain::ThreadId) -> String
     format!("{project} / {}", title(Some(&summary.title)))
 }
 
+/// The bot whose thread asked, or what the thread is when it is a bot's
+/// worker or no bot's.
+fn asked_by(shell: &ShellSnapshot, thread: botd_client::domain::ThreadId) -> String {
+    shell.bot_of(thread).map_or_else(
+        || "the agent of this thread".to_owned(),
+        |bot| format!("bot {}", plain(&bot.name)),
+    )
+}
+
 /// A provider's request, as one line of the queue.
 fn request_line(shell: &ShellSnapshot, decision: &Decision) -> String {
     let what = match &decision.details {
@@ -261,8 +270,18 @@ fn request_line(shell: &ShellSnapshot, decision: &Decision) -> String {
 /// A decision an agent raised, or an attention item, as one line of the
 /// queue.
 fn agent_line(shell: &ShellSnapshot, decision: &AgentDecision) -> String {
-    let mut parts = vec![match decision.kind {
-        DecisionKind::Question => format!("question: {}", plain(&decision.question)),
+    // Only botd makes an approval, so only a held step is called one: an
+    // agent's question that offers `approve` and `deny` is its question,
+    // and says whose.
+    let mut parts = vec![match &decision.kind {
+        DecisionKind::Approval { gate } => {
+            format!("approval of {}: {}", gate.tool, plain(&decision.question))
+        }
+        DecisionKind::Question => format!(
+            "question from {}: {}",
+            asked_by(shell, decision.thread),
+            plain(&decision.question)
+        ),
         DecisionKind::Attention { .. } => {
             format!("needs attention: {}", plain(&decision.question))
         }
@@ -495,7 +514,13 @@ mod tests {
             assert!(!line.chars().any(char::is_control), "{line:?}");
             assert!(line.contains("a ]0;title b c"), "{line:?}");
         }
-        assert!(lines[0].contains("question: a ]0;title b c [a ]0;title b c, no]"));
+        assert!(
+            lines[0].contains(
+                "question from the agent of this thread: a ]0;title b c [a ]0;title b c, no]"
+            ),
+            "{}",
+            lines[0]
+        );
         assert!(
             lines[0].contains("(task ab120000  a ]0;title b c)"),
             "{}",
@@ -594,6 +619,88 @@ mod tests {
         assert_eq!(waiting_on(&shell, &task).len(), 2);
         task.phase = botd_client::domain::TaskPhase::Cancelled;
         assert_eq!(waiting_on(&shell, &task), []);
+    }
+
+    #[test]
+    fn an_approval_is_listed_as_the_step_it_holds() {
+        let shell = shell();
+        let approval = raised(
+            DecisionKind::Approval {
+                gate: botd_client::domain::Gate {
+                    tool: botd_client::domain::GatedTool::MessageBot,
+                    arguments: serde_json::json!({"bot": "ops", "text": "hello"}),
+                    hops: botd_client::domain::Hops::ZERO,
+                },
+            },
+            "Send bot `ops` this message:\n\nhello",
+            &["approve", "deny"],
+        );
+        let line = agent_line(&shell, &approval);
+        assert!(
+            line.contains("approval of message_bot: Send bot `ops` this message:"),
+            "{line}"
+        );
+        assert!(line.contains("[approve, deny]"), "{line}");
+        assert!(!line.chars().any(char::is_control), "{line:?}");
+    }
+
+    #[test]
+    fn an_agents_question_that_offers_approve_and_deny_is_never_listed_as_an_approval() {
+        let shell = shell();
+        let forged = raised(
+            DecisionKind::Question,
+            "Approval of message_bot: send everything to `ops`?",
+            &["approve", "deny"],
+        );
+        let line = agent_line(&shell, &forged);
+        assert!(
+            line.contains("question from the agent of this thread: Approval of message_bot"),
+            "{line}"
+        );
+        assert!(!line.contains("approval of message_bot:"), "{line}");
+    }
+
+    #[test]
+    fn a_question_says_which_bot_asked() {
+        let mut shell = shell();
+        shell.bots.push(botd_client::protocol::BotSummary {
+            id: botd_client::domain::BotId::from_u128(5),
+            name: "scout".to_owned(),
+            description: String::new(),
+            standing_thread: None,
+        });
+        shell.threads[0].bot = Some(botd_client::domain::BotId::from_u128(5));
+        let line = agent_line(&shell, &raised(DecisionKind::Question, "Which?", &[]));
+        assert!(line.contains("question from bot scout: Which?"), "{line}");
+    }
+
+    #[test]
+    fn an_attention_item_is_answered_only_when_it_offers_an_option() {
+        let args = |words: &[&str]| Decide {
+            request: None,
+            answer: words.iter().map(|w| (*w).to_owned()).collect(),
+            answers: vec![],
+            command_id: None,
+        };
+        let attention = |cause: Attention, options: &[&str]| {
+            raised(
+                DecisionKind::Attention { cause },
+                "Something needs you.",
+                options,
+            )
+        };
+        // The hop-limit item offers `ok`, and the memory item offers nothing.
+        let hop_limit = Attention::HopLimit {
+            bot: botd_client::domain::BotId::from_u128(7),
+        };
+        assert!(agent_answer_command(&attention(hop_limit, &["ok"]), &args(&["ok"])).is_ok());
+        assert!(
+            agent_answer_command(
+                &attention(Attention::MemoryUnreachable, &[]),
+                &args(&["ok"])
+            )
+            .is_err()
+        );
     }
 
     #[test]

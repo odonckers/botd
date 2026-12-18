@@ -44,6 +44,41 @@ Before each turn in a bot's standing thread, botd builds the start of the prompt
 
 Memory never holds a turn up. If the server does not answer in three seconds, the turn starts without it and the bot is told its memory could not be reached; the turn is recorded later, when the server is back, and a restart does not lose it. While the server cannot be reached, or refuses the bot's credentials, the decision queue holds one item that says so. A soul that cannot be used, because its file is too long or unreadable, leaves that turn with no soul, and the bot is told why.
 
+## Bots working together
+
+A bot can reach another bot only as far as its own file says, in its [`[access]` table](./configuration.md#access). Nothing is open by default: a bot with no `[access]` table cannot message, hand a task to or write another bot.
+
+```mermaid
+flowchart TD
+    you([you]) --> chief
+    chief -->|delegate_to| writer
+    chief -->|delegate_to| editor
+    writer -->|talk_to| editor
+    writer -.->|escalate| chief
+    chief -.->|escalate| you
+```
+
+Bots form a tree. A bot's `reports_to` names the bot above it, and a bot with none reports to you. Its manager, the bots that report to it (its reports), every bot below it (its team) and the bots with the same manager (its peers) are the groups that `talk_to` and `delegate_to` can name, and `oversee` reads as its reports or its team. botd refuses a file whose `reports_to` names no bot or closes a loop.
+
+An agent in a bot's standing thread has four tools for this, besides `list_bots`, which shows the bots it may reach. Each is checked against the file of the bot that calls it, when the call arrives, so a change to the file applies at once, and an agent can never widen its own access.
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| `message_bot` | Puts a message in another bot's inbox. | The receiver in `talk_to`, or a reply to a message from it, or a shared task with its manager or a bot it oversees. |
+| `hand_off_task` | Gives a task to another bot, which coordinates it. The outcome comes back as an inbox item. | The receiver in `delegate_to`. |
+| `escalate` | Sends a question, a blocker or a result to the manager. | `escalate` is `true`, the default, and the bot has a manager. A bot that reports to you raises a decision instead. `ask_before = ["message_bot"]` holds it too. |
+| `create_bot` | Writes a new bot file, never over one that exists. | `create_bots` is `"ask"` or `"yes"`. The new bot never outranks its maker. |
+
+`escalate` and `oversee` give reach as well as their own powers: a bot may message the bot it reports to, with `escalate` on, and every bot it oversees, about a task they share, whatever its `talk_to` says. A worker thread has none of the tools: only the standing thread of a bot reaches other bots.
+
+A refusal says which key would allow the request. It never says whether a bot exists that the caller may not reach in any way: the answer is that no bot the caller can reach has that name, the same as for a name no bot has.
+
+These rules bind botd's tools. They do not bind an agent that can write the folder the bot files are in, because botd reads such an edit as yours. Keep bots' projects and homes out of the configuration folder, and see [what the table binds](./configuration.md#access).
+
+Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. The count goes through the threads a bot starts as well: a worker's result, and what a restarted thread reads of work under way, carry the count of the work, so a chain that goes through workers ends at the limit like any other. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./commands.md#bot-decide), and you clear it with `bot decide <id> ok`.
+
+`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./commands.md#bot-decide) shows the whole step: the message, the brief or the file. `bot decide <id> approve` does it, with access checked again and only if the step still reads as you read it, and anything else refuses it. That list holds an escalation to a bot too, under `message_bot`. [Agent tools](./specs/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
+
 ## Tasks and threads
 
 A task is a described chunk of work handed to one bot: a brief, a journal of what happened, and an outcome. You hand it over with [`bot run`](./commands.md#bot-run), or the bot makes one from a [captured](./commands.md#bot-capture) thought. The bot coordinates it. It can split the task into subtasks, start worker threads to do the work, and ask you for decisions.
@@ -65,6 +100,8 @@ stateDiagram-v2
 4. **Reported.** When a worker's turn ends, the bot is told what it said. The bot decides what comes next, and reports the task `done` or `failed`. A task is done only when every subtask is.
 
 A task that fails or is cancelled cancels its subtasks and stops its worker threads, and its open decisions are withdrawn. A task has at most 32 worker threads, a worker is at most 3 levels below the bot's thread, and each text an agent writes is capped, so a runaway agent cannot fill the log.
+
+A bot may also hand a task to another bot, if its [access](./configuration.md#access) says so. The other bot coordinates it like any task, under a hand-off that records the bot and the task it came from, and the bot that handed it off reads the outcome when it ends. A task cannot be reported done while a task handed off from it is open. Failing or cancelling a task does not end the tasks it handed off, which go on until their own bot or you end them. See [bots working together](#bots-working-together).
 
 A thread is one agent conversation. Every thread, whoever started it, runs one turn at a time.
 

@@ -19,12 +19,12 @@ use std::path::PathBuf;
 use botd_domain::{
     ApprovalAction, Attachment, Attention, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
     DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecodeError, EVENT_SCHEMA_VERSION,
-    Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, InboxId, InboxSource,
-    ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, Priming, ProjectEvent,
-    ProviderContent, ProviderInstanceId, Question, QuestionAnswer, Rejection, RequestAnswer,
-    RequestDetails, RequestOption, RequestResolution, StreamId, TaskId, TaskOutcome, TaskPhase,
-    TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools, TurnCheckpoint,
-    TurnOutcome, TurnPhase, Usage, UserMessage,
+    Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, Gate, GatedTool, HandOffSpec,
+    Hops, InboxId, InboxSource, ItemOutcome, ItemResult, NativeThreadRef, Origin, PermissionMode,
+    Priming, ProjectEvent, ProviderContent, ProviderInstanceId, Question, QuestionAnswer,
+    Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId,
+    TaskOutcome, TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind,
+    Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -61,6 +61,9 @@ fn variant(event: &Event) -> &'static str {
             BotEvent::CaptureFiled { .. } => "capture_filed",
             BotEvent::TaskNoted { .. } => "task_noted",
             BotEvent::TaskCreated { .. } => "task_created",
+            BotEvent::TaskHandedOff { .. } => "task_handed_off",
+            BotEvent::TaskReceived { .. } => "task_received",
+            BotEvent::HandedOffEnded { .. } => "handed_off_ended",
         },
         Event::Thread { event, .. } => match event {
             ThreadEvent::ThreadCreated { .. } => "thread_created",
@@ -165,7 +168,10 @@ impl Vocab {
                     CaptureStored,
                     CaptureFiled,
                     TaskNoted,
-                    TaskCreated
+                    TaskCreated,
+                    TaskHandedOff,
+                    TaskReceived,
+                    HandedOffEnded
                 }
             ),
         }
@@ -295,23 +301,33 @@ impl Vocab {
                 self.field("ModelSelection.options", !model.options.is_empty());
             }
             ThreadEvent::TurnQueued {
-                message, carries, ..
+                message,
+                carries,
+                hops,
+                ..
             } => {
                 self.field("UserMessage.attachments", !message.attachments.is_empty());
                 self.field("TurnQueued.carries", carries.is_some());
+                self.field("TurnQueued.hops", !hops.is_zero());
             }
-            ThreadEvent::InboxQueued { source, .. } => tag!(
-                self,
-                source,
-                InboxSource {
-                    Task,
-                    WorkerResult,
-                    Message,
-                    Capture,
-                    Answer,
-                    Restart
-                }
-            ),
+            ThreadEvent::InboxQueued { source, hops, .. } => {
+                self.field("InboxQueued.hops", !hops.is_zero());
+                tag!(
+                    self,
+                    source,
+                    InboxSource {
+                        Task,
+                        WorkerResult,
+                        Message,
+                        BotMessage,
+                        Escalation,
+                        HandedOff,
+                        Capture,
+                        Answer,
+                        Restart
+                    }
+                );
+            }
             ThreadEvent::DecisionRaised {
                 kind,
                 task,
@@ -323,6 +339,7 @@ impl Vocab {
                     kind,
                     DecisionKind {
                         Question,
+                        Approval,
                         Attention
                     }
                 );
@@ -332,7 +349,8 @@ impl Vocab {
                         cause,
                         Attention {
                             MemoryUnreachable,
-                            CaptureUnfiled
+                            CaptureUnfiled,
+                            HopLimit
                         }
                     );
                 }
@@ -545,6 +563,7 @@ impl Vocab {
                 NoSuchTask,
                 TaskNotOpen,
                 OpenSubtasks,
+                HandedOffOpen,
                 TooLong,
                 TooManyWorkers,
                 WorkersTooDeep,
@@ -596,6 +615,7 @@ impl Vocab {
                     Reason,
                     Message,
                     Question,
+                    Approval,
                     Option,
                     Answer,
                     Capture,
@@ -852,12 +872,14 @@ fn samples() -> Vec<Event> {
                 }],
             },
             carries: None,
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::TurnQueued {
             turn: turn(1),
             item: item(2),
             message: message("and then commit"),
             carries: None,
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::TurnCancelled { turn: turn(1) }),
         thread(ThreadEvent::TurnStarting {
@@ -1159,6 +1181,7 @@ fn samples() -> Vec<Event> {
             item: INBOX,
             source: InboxSource::Task { task: TASK },
             text: "New task: port the lexer".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b1),
@@ -1167,16 +1190,43 @@ fn samples() -> Vec<Event> {
                 thread: WORKER,
             },
             text: "The worker finished.".to_owned(),
+            hops: Hops::new(1),
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b2),
             source: InboxSource::Message { from: WORKER },
             text: "Which branch?".to_owned(),
+            hops: Hops::new(2),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b5),
+            source: InboxSource::BotMessage {
+                from: BotId::from_u128(0xb2),
+            },
+            text: "Message from bot writer.".to_owned(),
+            hops: Hops::new(1),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b6),
+            source: InboxSource::Escalation {
+                from: BotId::from_u128(0xb2),
+            },
+            text: "Escalation from bot writer.".to_owned(),
+            hops: Hops::new(2),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b7),
+            source: InboxSource::HandedOff {
+                handed: TaskId::from_u128(0x7e),
+            },
+            text: "The task you handed over ended.".to_owned(),
+            hops: Hops::new(1),
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b3),
             source: InboxSource::Restart,
             text: "You were restarted.".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b4),
@@ -1184,11 +1234,13 @@ fn samples() -> Vec<Event> {
                 capture: InboxId::from_u128(0xca),
             },
             text: "The person handed you a thought.".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxQueued {
             item: DECISION.answer_item(),
             source: InboxSource::Answer { decision: DECISION },
             text: "The person answered your decision.".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxDropped {
             item: InboxId::from_u128(0x1b2),
@@ -1199,6 +1251,19 @@ fn samples() -> Vec<Event> {
             task: Some(TASK),
             question: "Which branch?".to_owned(),
             options: vec!["main".to_owned(), "dev".to_owned()],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd5),
+            kind: DecisionKind::Approval {
+                gate: Gate {
+                    tool: GatedTool::MessageBot,
+                    arguments: serde_json::json!({"bot": "writer", "text": "Please draft it."}),
+                    hops: Hops::new(2),
+                },
+            },
+            task: Some(TASK),
+            question: "Message to bot `writer`:\n\nPlease draft it.".to_owned(),
+            options: vec![],
         }),
         thread(ThreadEvent::DecisionRaised {
             decision: DecisionId::from_u128(0xd2),
@@ -1215,6 +1280,15 @@ fn samples() -> Vec<Event> {
             task: None,
             question: "The memory server could not be reached.".to_owned(),
             options: vec![],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd6),
+            kind: DecisionKind::Attention {
+                cause: Attention::HopLimit { bot: BOT },
+            },
+            task: None,
+            question: "A chain of steps between bots reached the limit.".to_owned(),
+            options: vec!["ok".to_owned()],
         }),
         thread(ThreadEvent::DecisionRaised {
             decision: DecisionId::from_u128(0xd4),
@@ -1247,6 +1321,7 @@ fn samples() -> Vec<Event> {
             item: item(3),
             message: message("New task: port the lexer"),
             carries: Some(INBOX),
+            hops: Hops::new(1),
         }),
         bot(BotEvent::TaskSubmitted {
             task: TASK,
@@ -1288,7 +1363,33 @@ fn samples() -> Vec<Event> {
                 turn: turn(0),
                 item: item(0),
                 message: message("Port the lexer."),
+                hops: Hops::new(1),
             },
+        }),
+        bot(BotEvent::TaskHandedOff {
+            handed: TaskId::from_u128(0x7e),
+            spec: HandOffSpec {
+                to: BotId::from_u128(0xb2),
+                task: Some(TASK),
+                title: "check the facts".to_owned(),
+                brief: "Check the facts in the post.".to_owned(),
+                hops: Hops::new(1),
+                chain: vec![BOT],
+            },
+        }),
+        bot(BotEvent::TaskReceived {
+            task: TaskId::from_u128(0x7e),
+            origin: Origin {
+                bot: BotId::from_u128(0xb1),
+                chain: vec![BotId::from_u128(0xb1)],
+            },
+            title: "check the facts".to_owned(),
+            brief: "Check the facts in the post.".to_owned(),
+            hops: Hops::new(1),
+        }),
+        bot(BotEvent::HandedOffEnded {
+            handed: TaskId::from_u128(0x7e),
+            outcome: "done: all true".to_owned(),
         }),
         bot(BotEvent::TaskFinished {
             task: TASK,
@@ -1426,6 +1527,7 @@ fn rejection_samples() -> Vec<Rejection> {
             (TextField::Reason, 20_000),
             (TextField::Message, 22_000),
             (TextField::Question, 1_000),
+            (TextField::Approval, 22_000),
             (TextField::Option, 120),
             (TextField::Answer, 20_000),
             (TextField::Capture, 20_000),
@@ -1439,6 +1541,10 @@ fn rejection_samples() -> Vec<Rejection> {
         Rejection::OpenSubtasks {
             task: TASK,
             open: vec![TaskId::from_u128(0x7c)],
+        },
+        Rejection::HandedOffOpen {
+            task: TASK,
+            open: vec![TaskId::from_u128(0x7e)],
         },
         Rejection::TooManyWorkers {
             task: TASK,

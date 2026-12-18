@@ -100,7 +100,7 @@ impl LiveKeys {
     pub async fn apply(&self, config: &Config) {
         self.engine.set_inline_limit(inline_limit(config));
         self.info.reload(config);
-        self.bots.apply().await;
+        self.bots.reload(config).await;
     }
 }
 

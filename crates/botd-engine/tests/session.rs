@@ -391,7 +391,7 @@ async fn an_idle_session_is_closed_and_the_next_turn_resumes() {
     let (engine, _) = env
         .start_setup(Setup {
             session_idle_timeout: Duration::from_millis(300),
-            bots: botd_engine::Bots::default(),
+            bots: botd_engine::BotsConfig::default(),
             ..Setup::new("started\nsay hi\n")
         })
         .await;
@@ -614,7 +614,7 @@ async fn an_interrupt_before_a_queued_start_keeps_the_turn_from_the_provider() {
     let (engine, _) = env
         .start_setup(Setup {
             session_idle_timeout: Duration::from_millis(200),
-            bots: botd_engine::Bots::default(),
+            bots: botd_engine::BotsConfig::default(),
             ..Setup::new("ignore-eof\nstarted\nsay done\n")
         })
         .await;

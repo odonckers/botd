@@ -456,6 +456,7 @@ impl Server {
             &drivers,
             &paths.path(Location::Asks),
         ));
+        let settings = bots::Settings::of(config);
         bots::write_chief(paths);
         // Taken before the files are read, so a change made while the
         // engine starts is seen.
@@ -487,7 +488,7 @@ impl Server {
             session_idle_timeout: Duration::from_secs(300),
             memory: memory(paths, config),
             activity: live::activity(paths, config),
-            bots: bots::read(paths, &info.get()),
+            bots: bots::read(paths, &info, &settings),
             tool_endpoint: tools.as_ref().map(|t| t.url().to_owned()),
         })
         .await
@@ -504,7 +505,7 @@ impl Server {
         );
         match Self::attach(paths, &engine, socket).await {
             Ok((hub, hub_task, listener, record)) => Ok(Booted {
-                bot_files: bots::BotFiles::new(paths, &info, &engine),
+                bot_files: bots::BotFiles::new(paths, &info, &engine, settings),
                 engine,
                 info,
                 hub,

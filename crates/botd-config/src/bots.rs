@@ -8,17 +8,19 @@
 //! A soul is read at each turn, not here, so that an edit applies from the
 //! next turn: [`SoulSource`] says where it is and [`SoulSource::read`] reads it.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use uuid::Uuid;
 
+use crate::build::BotDocument;
 use crate::error::Diagnostic;
 use crate::paths::{Location, XdgPaths};
 use crate::read::{Links, read_text};
-use crate::schema::BotFile;
-use crate::value::Name;
+use crate::schema::{Access, BotFile};
+use crate::value::{Group, Name};
 
 /// The most characters a soul may hold. A longer one is never cut.
 pub const MAX_SOUL_CHARS: usize = 16_000;
@@ -38,7 +40,89 @@ pub struct BotDeclaration {
     /// The id the file declares, or the one its name gives ([`bot_id`]).
     pub id: Uuid,
     pub file: BotFile,
+    /// What the file's `[access]` table says, with the defaults for what it leaves out.
+    pub access: Access,
     pub soul: SoulSource,
+}
+
+impl BotDeclaration {
+    /// The bot this one reports to, or `None` when it reports to the person.
+    pub fn manager(&self) -> Option<&str> {
+        self.access.reports_to.bot().map(Name::as_str)
+    }
+}
+
+/// Who reports to whom, by bot name: the one place that reads the reporting
+/// lines of the bot files, for the loader and for the engine alike.
+#[derive(Debug, Clone, Default)]
+pub struct Tree {
+    /// Each bot, and the bot above it, or `None` when it reports to the
+    /// person.
+    manager: BTreeMap<String, Option<String>>,
+}
+
+impl Tree {
+    pub fn new<'a>(lines: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> Self {
+        Self {
+            manager: lines
+                .into_iter()
+                .map(|(bot, manager)| (bot.to_owned(), manager.map(str::to_owned)))
+                .collect(),
+        }
+    }
+
+    /// The bot `bot` reports to, when it reports to a bot.
+    pub fn manager_of(&self, bot: &str) -> Option<&str> {
+        self.manager.get(bot)?.as_deref()
+    }
+
+    /// The bots that report to `bot`.
+    pub fn reports_of<'a>(&'a self, bot: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.manager
+            .iter()
+            .filter(move |(_, manager)| manager.as_deref() == Some(bot))
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// The bots with the same manager as `bot`, or that report to the person
+    /// as it does. Never `bot` itself.
+    pub fn peers_of<'a>(&'a self, bot: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        let own = self.manager.get(bot);
+        self.manager
+            .iter()
+            .filter(move |(name, manager)| name.as_str() != bot && Some(*manager) == own)
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Every bot below `bot`, at any depth. A loop is cut where it returns,
+    /// so a bad file never makes this run for ever.
+    pub fn below<'a>(&'a self, bot: &'a str) -> BTreeSet<&'a str> {
+        let mut found = BTreeSet::new();
+        let mut frontier = vec![bot];
+        while let Some(at) = frontier.pop() {
+            for report in self.reports_of(at) {
+                if report != bot && found.insert(report) {
+                    frontier.push(report);
+                }
+            }
+        }
+        found
+    }
+
+    /// The bots in the loop of reporting lines `bot` is part of, `bot`
+    /// first, or `None` when it is in none.
+    pub fn loop_of<'a>(&'a self, bot: &'a str) -> Option<Vec<&'a str>> {
+        let mut chain = vec![bot];
+        let mut at = self.manager_of(bot);
+        while let Some(next) = at {
+            if let Some(start) = chain.iter().position(|n| *n == next) {
+                return (start == 0).then_some(chain);
+            }
+            chain.push(next);
+            at = self.manager_of(next);
+        }
+        None
+    }
 }
 
 /// A bot file that could not be used, and why.
@@ -146,8 +230,18 @@ pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
             });
             continue;
         };
-        let file = match read_bot(&path) {
-            Ok(file) => file,
+        if Group::reserves(name.as_str()) {
+            found.problems.push(BotProblem {
+                path,
+                name: None,
+                reason: "is a name the access keys read as a group of bots, or `self`: name the \
+                         bot something else"
+                    .to_owned(),
+            });
+            continue;
+        }
+        let BotDocument { file, access } = match read_bot(&path) {
+            Ok(document) => document,
             Err(reason) => {
                 found.problems.push(BotProblem {
                     path,
@@ -176,6 +270,7 @@ pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
                 name,
                 id,
                 file,
+                access,
                 soul,
             }),
             Err(reason) => found.problems.push(BotProblem {
@@ -185,7 +280,65 @@ pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
             }),
         }
     }
+    reject_broken_tree(&dir, &mut found);
     Ok(found)
+}
+
+/// Moves out of `found.bots` the bots whose `reports_to` names a bot with no
+/// file, or whose reporting line closes a loop. A bot whose manager has a
+/// file that does not load is not one of them: that file keeps what it had,
+/// and the manager is still its manager.
+fn reject_broken_tree(dir: &Path, found: &mut Bots) {
+    let known = |name: &str| {
+        found.bots.iter().any(|b| b.name.as_str() == name)
+            || found
+                .problems
+                .iter()
+                .any(|p| p.name.as_ref().is_some_and(|n| n.as_str() == name))
+    };
+    let mut rejected: Vec<(Name, String)> = Vec::new();
+    for bot in &found.bots {
+        if let Some(manager) = bot.manager()
+            && !known(manager)
+        {
+            rejected.push((
+                bot.name.clone(),
+                format!("reports to `{manager}`, which has no bot file"),
+            ));
+        }
+    }
+    let tree = Tree::new(found.bots.iter().map(|b| (b.name.as_str(), b.manager())));
+    for bot in &found.bots {
+        if let Some(chain) = tree.loop_of(bot.name.as_str()) {
+            let names = chain
+                .iter()
+                .chain(chain.first())
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>();
+            rejected.push((
+                bot.name.clone(),
+                format!(
+                    "is in a loop of reporting lines: {}",
+                    names.join(" reports to ")
+                ),
+            ));
+        }
+    }
+    for (name, reason) in rejected {
+        if found
+            .problems
+            .iter()
+            .any(|p| p.name.as_ref() == Some(&name))
+        {
+            continue;
+        }
+        found.bots.retain(|b| b.name != name);
+        found.problems.push(BotProblem {
+            path: bots_file(dir, &name),
+            name: Some(name),
+            reason,
+        });
+    }
 }
 
 /// The file of the bot called `name`.
@@ -193,13 +346,13 @@ fn bots_file(dir: &Path, name: &Name) -> PathBuf {
     dir.join(format!("{}.toml", name.as_str()))
 }
 
-fn read_bot(path: &Path) -> Result<BotFile, String> {
+fn read_bot(path: &Path) -> Result<BotDocument, String> {
     let text = match read_text(path, Links::Follow) {
         Ok(Some(text)) => text,
         Ok(None) => return Err("is gone".to_owned()),
         Err(e) => return Err(format!("cannot be read: {e}")),
     };
-    BotFile::parse(path, &text).map_err(|diagnostics| {
+    BotDocument::parse(path, &text).map_err(|diagnostics| {
         diagnostics
             .iter()
             .map(Diagnostic::to_string)
@@ -256,6 +409,12 @@ script or a change in settings, make it with `bot`, then show me what
 you wrote. Ask when you are not sure what I want. A change to access
 waits for my yes in the decision queue, so tell me when one is there.
 """
+
+[access]
+talk_to = ["all"]
+delegate_to = ["all"]
+oversee = "team"
+create_bots = "ask"
 "#;
 
 /// chief's soul. Its text is the one in the souls docs.

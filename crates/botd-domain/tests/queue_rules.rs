@@ -5,8 +5,8 @@
 mod support;
 
 use botd_domain::{
-    Attention, BotId, DecisionId, EngineCommand, InboxId, InboxSource, JournalKind, LINE_LIMIT,
-    PermissionMode, ProviderInstanceId, Raise, Rejection, TaskId, TextField, ThreadId,
+    Attention, BotId, DecisionId, EngineCommand, Hops, InboxId, InboxSource, JournalKind,
+    LINE_LIMIT, PermissionMode, ProviderInstanceId, Raise, Rejection, TaskId, TextField, ThreadId,
     ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream, Tools,
 };
 use support::{PROJECT, engine, item, model, turn};
@@ -65,6 +65,7 @@ fn a_turn_says_where_the_message_it_delivers_came_from() {
             item: capture,
             source: InboxSource::Capture { capture },
             text: "a thought".to_owned(),
+            hops: Hops::ZERO,
         },
     )
     .unwrap();
@@ -126,4 +127,49 @@ fn a_journal_line_is_a_status_unless_it_says_it_is_a_note() {
         serde_json::to_string(&JournalKind::Note).unwrap(),
         "\"note\""
     );
+}
+
+#[test]
+fn a_turn_carries_the_hops_of_the_item_it_delivers_and_a_message_has_none() {
+    let mut stream = standing();
+    let message = InboxId::from_u128(0x78);
+    engine(
+        &mut stream,
+        EngineCommand::QueueInbox {
+            item: message,
+            source: InboxSource::BotMessage {
+                from: BotId::from_u128(0xb2),
+            },
+            text: "Message from bot writer.".to_owned(),
+            hops: Hops::new(3),
+        },
+    )
+    .unwrap();
+    // Queueing it again with another count is a different item.
+    assert_eq!(
+        engine(
+            &mut stream,
+            EngineCommand::QueueInbox {
+                item: message,
+                source: InboxSource::BotMessage {
+                    from: BotId::from_u128(0xb2),
+                },
+                text: "Message from bot writer.".to_owned(),
+                hops: Hops::new(4),
+            },
+        ),
+        Err(Rejection::AlreadyExists)
+    );
+    engine(
+        &mut stream,
+        EngineCommand::DeliverInbox {
+            item: message,
+            turn: turn(1),
+            prompt: item(1),
+        },
+    )
+    .unwrap();
+    let thread = stream.thread().unwrap();
+    assert_eq!(thread.inbox_entry(message).unwrap().hops(), Hops::new(3));
+    assert_eq!(thread.turn(turn(1)).unwrap().hops(), Hops::new(3));
 }

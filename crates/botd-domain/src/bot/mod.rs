@@ -6,12 +6,14 @@
 //! and the tasks it was handed with the threads it started for them.
 
 mod captures;
+mod handoff;
 mod tasks;
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hops::Hops;
 use crate::id::{
     BotId, InboxId, ProjectId, ProviderInstanceId, StreamVersion, TaskId, ThreadId, Timestamp,
 };
@@ -23,6 +25,7 @@ use crate::thread::FirstTurn;
 use crate::vocab::ThreadSpec;
 
 pub use captures::{Capture, FileAs, Filed};
+pub use handoff::{HandOffSpec, Handed, Origin};
 
 /// What the engine records on a bot.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -84,6 +87,26 @@ pub enum BotEngineCommand {
     /// The bot files a capture it read: as a note on a task, a subtask or a
     /// task. Filing a capture the same way again holds.
     FileCapture { capture: InboxId, filing: FileAs },
+    /// The bot hands a task to the bot `to`. The caller mints `handed`, so
+    /// asking again hands over no second task. `task` is the bot's own task
+    /// it is part of, which is not done until this one ends.
+    HandOffTask {
+        handed: TaskId,
+        #[serde(flatten)]
+        spec: HandOffSpec,
+    },
+    /// The bot receives a task another bot handed it. The id is the one
+    /// the other bot minted.
+    ReceiveTask {
+        task: TaskId,
+        origin: Origin,
+        title: String,
+        brief: String,
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
+    },
+    /// The bot that took a task it handed off says how it ended.
+    EndHandedOff { handed: TaskId, outcome: String },
 }
 
 /// What a client asks of a bot.
@@ -164,6 +187,27 @@ pub enum BotEvent {
         spec: ThreadSpec,
         first: FirstTurn,
     },
+    /// The bot handed a task to another bot.
+    TaskHandedOff {
+        handed: TaskId,
+        #[serde(flatten)]
+        spec: HandOffSpec,
+    },
+    /// Another bot handed the bot a task, which waits for the standing
+    /// thread to read it.
+    TaskReceived {
+        task: TaskId,
+        origin: Origin,
+        title: String,
+        brief: String,
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
+    },
+    /// The bot that took the task it handed off ended it, and says how.
+    HandedOffEnded {
+        handed: TaskId,
+        outcome: String,
+    },
     /// The person handed the bot a thought, which waits for the bot to file.
     CaptureStored {
         capture: InboxId,
@@ -216,6 +260,7 @@ pub struct Bot {
     standing: Option<Standing>,
     removed: bool,
     tasks: BTreeMap<TaskId, Task>,
+    handed: BTreeMap<TaskId, Handed>,
     captures: BTreeMap<InboxId, Capture>,
     created_at: Timestamp,
 }
@@ -420,6 +465,22 @@ impl BotStream {
             (BotEngineCommand::FileCapture { capture, filing }, Some(bot)) => {
                 bot.file_capture(*capture, filing)
             }
+            (BotEngineCommand::HandOffTask { handed, spec }, Some(bot)) => {
+                bot.hand_off(*handed, spec)
+            }
+            (
+                BotEngineCommand::ReceiveTask {
+                    task,
+                    origin,
+                    title,
+                    brief,
+                    hops,
+                },
+                Some(bot),
+            ) => bot.receive(*task, origin, title, brief, *hops),
+            (BotEngineCommand::EndHandedOff { handed, outcome }, Some(bot)) => {
+                bot.end_handed(*handed, outcome)
+            }
         }
     }
 
@@ -455,6 +516,7 @@ impl BotStream {
                     standing: None,
                     removed: false,
                     tasks: BTreeMap::new(),
+                    handed: BTreeMap::new(),
                     captures: BTreeMap::new(),
                     created_at: at,
                 });
@@ -479,6 +541,12 @@ impl BotStream {
             ) => {
                 bot.apply_capture(event, at)?;
             }
+            (
+                event @ (BotEvent::TaskHandedOff { .. }
+                | BotEvent::TaskReceived { .. }
+                | BotEvent::HandedOffEnded { .. }),
+                Some(bot),
+            ) => bot.apply_handoff(event, at)?,
             (
                 event @ (BotEvent::TaskSubmitted { .. }
                 | BotEvent::TaskCreated { .. }

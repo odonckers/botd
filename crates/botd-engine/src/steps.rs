@@ -278,6 +278,7 @@ fn decision_steps(event: &ThreadEvent) -> Vec<NewStep> {
             task,
             question,
             options,
+            ..
         } => vec![
             NewStep::start(
                 StepKind::DecisionRaised,

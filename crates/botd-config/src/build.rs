@@ -385,7 +385,7 @@ pub fn check_text(kind: FileKind, path: &Path, text: &str) -> Result<(), Vec<Dia
                 .collect();
             build_config(&overrides).map(drop)
         }
-        FileKind::Bot => BotFile::parse(path, text).map(drop),
+        FileKind::Bot => BotDocument::parse(path, text).map(drop),
         FileKind::Profile => ProfileFile::parse(path, text).map(drop),
     }
 }
@@ -419,9 +419,20 @@ fn parse_root<T>(
     build(&under(&entries, &[])).map_err(|e| vec![build_error(&entries, &[], e)])
 }
 
-impl BotFile {
+/// A bot file: its own keys and its `[access]` table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BotDocument {
+    pub file: BotFile,
+    pub access: Access,
+}
+
+impl BotDocument {
     pub fn parse(path: &Path, text: &str) -> Result<Self, Vec<Diagnostic>> {
-        parse_root(FileKind::Bot, path, text, Self::build)
+        let entries = read_document(FileKind::Bot, path, text)?.entries;
+        let file = BotFile::build(&under(&entries, &[]))
+            .map_err(|e| vec![build_error(&entries, &[], e)])?;
+        let access = fixed(&entries, "access", Access::build)?;
+        Ok(Self { file, access })
     }
 }
 

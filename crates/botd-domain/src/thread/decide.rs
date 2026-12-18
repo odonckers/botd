@@ -1,5 +1,6 @@
 //! How a thread decides events for a command.
 
+use crate::hops::Hops;
 use crate::id::{InboxId, ItemId, RequestId, TurnId};
 use crate::rejection::Rejection;
 use crate::text::TextField;
@@ -89,9 +90,12 @@ impl ThreadStream {
             EngineCommand::CreateForBot { spec, role, first } => {
                 thread.recreated(spec, *role, first.as_ref())
             }
-            EngineCommand::QueueInbox { item, source, text } => {
-                queue_inbox(thread, *item, *source, text)
-            }
+            EngineCommand::QueueInbox {
+                item,
+                source,
+                text,
+                hops,
+            } => queue_inbox(thread, *item, *source, text, *hops),
             EngineCommand::DeliverInbox { item, turn, prompt } => {
                 deliver_inbox(thread, *item, *turn, *prompt)
             }
@@ -231,6 +235,7 @@ fn created(spec: &ThreadSpec, role: ThreadRole, first: Option<&FirstTurn>) -> Ve
         item: first.item,
         message: first.message.clone(),
         carries: None,
+        hops: first.hops,
     }));
     events
 }
@@ -242,6 +247,7 @@ fn queue_inbox(
     item: InboxId,
     source: InboxSource,
     text: &str,
+    hops: Hops,
 ) -> Result<Vec<ThreadEvent>, Rejection> {
     TextField::Message.require(text)?;
     match thread.inbox_entry(item) {
@@ -249,8 +255,9 @@ fn queue_inbox(
             item,
             source,
             text: text.to_owned(),
+            hops,
         }]),
-        Some(e) if e.source == source && e.text == text => Ok(vec![]),
+        Some(e) if e.source == source && e.text == text && e.hops == hops => Ok(vec![]),
         Some(_) => Err(Rejection::AlreadyExists),
     }
 }
@@ -343,6 +350,7 @@ fn deliver_inbox(
             attachments: Vec::new(),
         },
         carries: Some(item),
+        hops: entry.hops,
     }])
 }
 
@@ -431,6 +439,7 @@ fn send_message(
         item,
         message: message.clone(),
         carries: None,
+        hops: Hops::ZERO,
     }])
 }
 

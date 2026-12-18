@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bot::Origin;
+use crate::hops::Hops;
 use crate::id::{ProjectId, TaskId, ThreadId, Timestamp};
 use crate::text::TextField;
 use crate::thread::FirstTurn;
@@ -185,6 +187,10 @@ pub struct Task {
     pub(crate) journal: Vec<JournalLine>,
     pub(crate) outcome: Option<TaskOutcome>,
     pub(crate) workers: Vec<Worker>,
+    /// Where a task another bot handed over came from.
+    pub(crate) origin: Option<Origin>,
+    /// How many bot-to-bot steps led to the task, for one handed over.
+    pub(crate) hops: Hops,
     pub(crate) created_at: Timestamp,
     pub(crate) updated_at: Timestamp,
 }
@@ -209,6 +215,8 @@ impl Task {
             journal: Vec::new(),
             outcome: None,
             workers: Vec::new(),
+            origin: None,
+            hops: Hops::ZERO,
             created_at: at,
             updated_at: at,
         }
@@ -225,6 +233,16 @@ impl Task {
         for worker in &mut self.workers {
             worker.first = None;
         }
+    }
+
+    /// Where the task came from, when another bot handed it over.
+    pub const fn origin(&self) -> Option<&Origin> {
+        self.origin.as_ref()
+    }
+
+    /// How many bot-to-bot steps led to the task.
+    pub const fn hops(&self) -> Hops {
+        self.hops
     }
 
     pub const fn id(&self) -> TaskId {

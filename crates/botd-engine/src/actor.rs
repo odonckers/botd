@@ -27,6 +27,7 @@
 
 mod commit;
 mod decisions;
+mod handoff;
 mod inbox;
 mod memory;
 
@@ -46,6 +47,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use self::commit::{Id, decide_all};
+use self::handoff::ReleaseJob;
 use self::inbox::Redelivery;
 pub(crate) use self::memory::Remembered;
 use crate::bots::RememberJob;
@@ -95,6 +97,12 @@ pub(crate) enum Msg {
         effect: Effect,
         outcome: Remembered,
     },
+    /// What came of a step the person approved, or `None` when botd could
+    /// not try it.
+    Released {
+        effect: Effect,
+        said: Option<String>,
+    },
     Shutdown {
         done: oneshot::Sender<()>,
     },
@@ -115,7 +123,7 @@ impl Msg {
             }
             // The store still holds the effect pending; the next actor
             // picks it up.
-            Self::Settled { .. } | Self::Remembered { .. } => {}
+            Self::Settled { .. } | Self::Remembered { .. } | Self::Released { .. } => {}
         }
     }
 }
@@ -334,7 +342,7 @@ async fn stopped(control: &mut mpsc::UnboundedReceiver<Msg>, reason: &str) {
                 let _ = done.send(());
                 return;
             }
-            Msg::Settled { .. } | Msg::Remembered { .. } => {}
+            Msg::Settled { .. } | Msg::Remembered { .. } | Msg::Released { .. } => {}
         }
     }
 }
@@ -454,6 +462,7 @@ impl Actor {
                 let _ = done.send(Ok(()));
             }
             Msg::Remembered { effect, outcome } => self.remembered(effect, outcome).await?,
+            Msg::Released { effect, said } => self.released(effect, said).await?,
             Msg::Settled { effect, checkpoint } => {
                 let Subject::Turn(turn) = effect.subject else {
                     return Ok(());
@@ -617,6 +626,14 @@ impl Actor {
                 .standing_bot()
                 .map(|bot| Handout::BotFact(bot, BotEngineCommand::StartTask { task })),
             (Kind::WorkerStop, Subject::Task(_)) => Some(Handout::fact(EngineCommand::StopWork)),
+            (Kind::HandOff, Subject::Task(handed)) => self.handing_off(handed).await?,
+            (Kind::HandBack, Subject::Task(task)) => self.handing_back(task).await?,
+            (Kind::HandedReport, Subject::Task(handed)) => {
+                self.handed_report(effect, handed).await?.map(Handout::fact)
+            }
+            (Kind::Release, Subject::Decision(decision)) => {
+                self.releasing(decision).map(Handout::Release)
+            }
             _ => handout(self.id, &self.state, &self.shared.drivers, effect),
         };
         let Some(handout) = handed else {
@@ -626,7 +643,11 @@ impl Actor {
         };
         if matches!(
             handout,
-            Handout::Job(_) | Handout::Interrupt(_) | Handout::Settle(_) | Handout::Remember(_)
+            Handout::Job(_)
+                | Handout::Interrupt(_)
+                | Handout::Settle(_)
+                | Handout::Remember(_)
+                | Handout::Release(_)
         ) {
             self.count_attempt(effect).await;
         }
@@ -635,6 +656,7 @@ impl Actor {
             Handout::Interrupt(interrupt) => self.runner.interrupt(interrupt),
             Handout::Settle(turn) => self.settle(effect, turn),
             Handout::Remember(job) => self.remember(effect, job),
+            Handout::Release(job) => self.release(effect, job),
             Handout::Facts(commands) => {
                 self.running.remove(&effect.id);
                 self.record_done(effect, &commands).await?;
@@ -800,6 +822,8 @@ enum Handout {
     Settle(TurnId),
     /// By a memory call on a task of its own.
     Remember(RememberJob),
+    /// By the step the person approved, on a task of its own.
+    Release(ReleaseJob),
     /// By recording facts on the thread's own stream, at once, as one batch.
     Facts(Vec<EngineCommand>),
     /// By recording a fact on the bot's stream, at once, under the effect's

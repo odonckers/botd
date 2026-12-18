@@ -198,6 +198,9 @@ table! {
         /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider
         /// lacks is shown as unavailable and never emulated.
         permission_mode: PermissionMode = r#""auto""#, Live, Machine;
+        /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
+        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker` and `create_bot`.
+        ask_before: Vec<AskStep> = "[]", Live, Machine;
         /// Where a new thread runs: `project` (the project folder) or `worktree` (a new git
         /// worktree and branch).
         run_in: RunIn = r#""project""#, Live, Project;
@@ -412,6 +415,11 @@ table! {
         /// name one. The name is checked against `bots/` when it is used, not when the
         /// file loads.
         default: NameRef = r#""chief""#, Live, Machine;
+        /// How many steps from one bot to another one action may cause: a message, a handed-off
+        /// task or an escalation counts one, and what the bot that receives it does in turn counts
+        /// the next. A step past the limit is refused and raised to you. `0` lets no bot reach
+        /// another.
+        max_hops: MaxHops = "6", Live, Machine;
     }
 }
 
@@ -488,6 +496,46 @@ table! {
         /// path and no `..`. Empty means no soul. A file named here that does not exist is an
         /// error that names it.
         soul: String = (? "`bots/<name>.soul.md`"), Live, Machine;
+    }
+}
+
+table! {
+    /// `[access]` in a bot file: what the bot may do beyond its own tasks.
+    Access {
+        /// The bot this one reports to. Empty means it reports to you. A loop, or a name with no
+        /// bot file, makes the file unusable and names the bots involved.
+        reports_to: ReportsTo = r#""""#, Live, Machine;
+        /// Bots it may message on its own: names, and the groups `manager`, `reports`, `team`,
+        /// `peers` and `all`. A bot may always answer a message it received.
+        talk_to: Vec<Target> = "[]", Live, Machine;
+        /// Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its
+        /// own task waits for it. Empty by default: a bot hands a task to no bot until its file
+        /// says so.
+        delegate_to: Vec<Target> = "[]", Live, Machine;
+        /// Whether it may take a question or blocker to the bot it reports to, and so message
+        /// that bot about a task they share. A bot that reports to you escalates as a decision in
+        /// your queue.
+        escalate: bool = "true", Live, Machine;
+        /// Whose steps in `bot log` it may read: `none`, `reports` or `team`. A bot that oversees
+        /// a bot may also message it about a task they share.
+        oversee: Oversee = r#""none""#, Live, Machine;
+        /// `no`, `ask` (you see the whole file in the decision queue before it is written) or
+        /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
+        create_bots: CreateBots = r#""no""#, Live, Machine;
+        /// Steps that wait for your approval: `message_bot` (which also holds an escalation to a
+        /// bot), `hand_off_task`, `start_worker` and `create_bot`.
+        ask_before: Vec<AskStep> = "[]", Live, Machine;
+    }
+}
+
+impl Access {
+    /// What a bot with no `[access]` table may do: nothing beyond its own tasks.
+    ///
+    /// # Panics
+    ///
+    /// Never: every key of the table has a default, which a test checks.
+    pub fn none() -> Self {
+        Self::build(&|_| None).expect("every key of the access table has a default")
     }
 }
 
@@ -662,7 +710,11 @@ pub const PROJECT: Node = Node::Table {
 };
 
 /// `bots/<name>.toml`.
-pub const BOT: Node = keys(BotFile::KEYS);
+pub const BOT: Node = Node::Table {
+    keys: BotFile::KEYS,
+    tables: &[("access", keys(Access::KEYS))],
+    extends: None,
+};
 
 /// `profiles/<name>.toml`.
 pub const PROFILE: Node = keys(ProfileFile::KEYS);

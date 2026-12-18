@@ -10,7 +10,7 @@ use botd_domain::{
     MemoryQuery, Mind, ThreadCommand, ThreadId, TurnPhase,
 };
 use botd_engine::{
-    ActivityError, ActivityViewer as Viewer, Bots, Engine, EngineError, MemoryClient,
+    ActivityError, ActivityViewer as Viewer, BotsConfig, Engine, EngineError, MemoryClient,
     MemoryDeadlines, MemoryTarget,
 };
 use botd_memory::fake::FakeMemoryServer;
@@ -429,9 +429,9 @@ async fn a_memory_call_is_a_span_for_the_bot() {
     let bot = support::bot(dir.path(), "scout", BotId::from_u128(0x5c), None);
     assert!(
         engine
-            .set_bots(Bots {
+            .set_bots(BotsConfig {
                 declared: vec![bot],
-                broken: Vec::new(),
+                ..BotsConfig::default()
             })
             .await
             .is_empty()

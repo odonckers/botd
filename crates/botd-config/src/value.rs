@@ -71,6 +71,8 @@ pub enum StrRule {
     DatabaseUrl,
     /// A preset name (lowercase letters, digits and `-`), or `""` for none.
     NameOrEmpty,
+    /// A preset name: lowercase letters, digits and `-`.
+    Name,
     /// A UUID in lowercase hexadecimal, `8-4-4-4-12`.
     Uuid,
     /// Any string, and a secret: shown only as [`REDACTED`]. See [`SecretString`].
@@ -264,6 +266,7 @@ impl StrRule {
                 .iter()
                 .any(|scheme| s.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty())),
             Self::NameOrEmpty => s.is_empty() || Name::new(s).is_ok(),
+            Self::Name => Name::new(s).is_ok(),
             Self::Uuid => is_uuid(s),
         };
         if ok {
@@ -295,6 +298,7 @@ impl StrRule {
                 "`managed`, or a `postgres://user@host/database` URL with no password"
             }
             Self::NameOrEmpty => "a name of lowercase letters, digits and `-`, or empty",
+            Self::Name => "a name of lowercase letters, digits and `-`",
             Self::Uuid => {
                 "a UUID in lowercase hexadecimal, such as `0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7`"
             }
@@ -467,24 +471,10 @@ impl ConfigValue for u16 {
     }
 }
 
-/// A whole percentage from 0 to 1000.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Percent(u16);
-
-impl Percent {
-    pub fn get(self) -> u16 {
-        self.0
-    }
-}
-
-impl ConfigValue for Percent {
-    const KIND: Kind = Kind::Integer { min: 0, max: 1000 };
-    fn parse(value: &Value) -> Result<Self, String> {
-        Self::KIND.check(value)?;
-        let n = value.as_integer().ok_or_else(|| expected("an integer"))?;
-        u16::try_from(n).map(Self).map_err(|e| e.to_string())
-    }
-}
+mod access;
+mod bounded;
+pub use access::{Group, ReportsTo, Target};
+pub use bounded::{MaxHops, Percent};
 
 /// Where the memory server is. See `memory.server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -619,6 +609,13 @@ impl Name {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl Scalar for Name {
+    const RULE: StrRule = StrRule::Name;
+    fn parse_str(s: &str) -> Result<Self, String> {
+        Self::new(s)
     }
 }
 
@@ -773,7 +770,7 @@ impl Scalar for ModelRef {
 macro_rules! choice {
     ($($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? })*) => {$(
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         pub enum $name { $($variant),+ }
 
         impl $name {
@@ -838,6 +835,15 @@ choice! {
     ToolClass { Web = "web", Read = "read", Edit = "edit", Shell = "shell" }
     AskMode { Once = "once", Continue = "continue", Tui = "tui" }
     AskIn { Scratch = "scratch", Here = "here" }
+    // The two below run from the narrowest to the widest, so `>` says one is wider than another.
+    Oversee { None = "none", Reports = "reports", Team = "team" }
+    CreateBots { No = "no", Ask = "ask", Yes = "yes" }
+    AskStep {
+        MessageBot = "message_bot",
+        HandOffTask = "hand_off_task",
+        StartWorker = "start_worker",
+        CreateBot = "create_bot",
+    }
 }
 
 /// One model option's value.

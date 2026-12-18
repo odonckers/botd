@@ -8,12 +8,12 @@ mod support;
 use std::path::Path;
 
 use botd_domain::{
-    BotCommand, BotId, BotStream, InboxSource, InboxState, ItemContent, PermissionMode,
+    BotCommand, BotId, BotStream, Hops, InboxSource, InboxState, ItemContent, PermissionMode,
     ProjectSelector, Rejection, StreamId, Task, TaskId, TaskPhase, ThreadId, ThreadRole,
     TurnOutcome,
 };
 use botd_engine::{
-    AgentTool, BotDecl, Bots, Engine, Handed, Outcome, SubmitError, TaskRequest, ToolError,
+    AgentTool, BotDecl, BotsConfig, Engine, Handed, Outcome, SubmitError, TaskRequest, ToolError,
 };
 use serde_json::{Value, json};
 use support::{Env, PATIENCE, Setup, command, state_of, wait_no_pending_effects, wait_until_on};
@@ -49,10 +49,11 @@ fn chief(root: &Path) -> BotDecl {
     )
 }
 
-fn declared(bots: &[&BotDecl]) -> Bots {
-    Bots {
+fn declared(bots: &[&BotDecl]) -> BotsConfig {
+    BotsConfig {
         declared: bots.iter().map(|b| (*b).clone()).collect(),
-        broken: Vec::new(),
+        max_hops: Hops::new(6),
+        ..BotsConfig::default()
     }
 }
 
@@ -177,6 +178,7 @@ async fn tool(
     tool: AgentTool,
     arguments: Value,
 ) -> Result<Value, ToolError> {
+    support::standing::in_turn(engine, caller).await;
     engine.call_tool(caller, tool, Some(arguments)).await
 }
 
@@ -389,7 +391,7 @@ async fn a_task_filed_as_the_server_stops_is_read_once_after_it_restarts() {
 async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, SAYS_THEN_HANGS, dir.path()).await;
     let submitted = engine
         .submit_task(command(1), request("Build it."))
         .await
@@ -401,6 +403,14 @@ async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
         "the task to be taken",
         |t| t.phase() == TaskPhase::Working,
     )
+    .await;
+    // The bot has read the task and ended its turn. It starts the worker in
+    // the next, which waits.
+    wait_until_on(&engine, standing, "the task's turn to settle", |s| {
+        s.thread().is_some_and(|t| {
+            !t.turns().is_empty() && t.turns().iter().all(|turn| turn.phase().is_settled())
+        })
+    })
     .await;
 
     let (worker, served) = start_worker(
@@ -435,10 +445,12 @@ async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
         state_of(&engine, standing).await.thread().unwrap().model()
     );
 
-    // The bot's thread is told what the worker said, as a turn of its own.
+    // The bot's thread is told what the worker said, as a turn of its own,
+    // once the one it is in ends.
+    support::standing::end_turn(&engine, standing).await;
     let after = wait_until_on(&engine, standing, "the result to be read", |s| {
         let t = s.thread().unwrap();
-        t.turns().len() == 2 && t.turns().iter().all(|turn| turn.phase().is_settled())
+        t.turns().len() == 3 && t.turns().iter().all(|turn| turn.phase().is_settled())
     })
     .await;
     let inbox = after.thread().unwrap().inbox();
@@ -458,7 +470,7 @@ async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
     );
     wait_no_pending_effects(&engine).await;
     // Told once.
-    assert_eq!(prompts(&after).len(), 2);
+    assert_eq!(prompts(&after).len(), 3);
     engine.shutdown().await;
 }
 
@@ -633,7 +645,7 @@ async fn messages_go_between_the_threads_of_one_bot_only() {
         move |s: &botd_domain::ThreadStream| {
             s.thread().is_some_and(|t| {
                 t.inbox().iter().any(|e| {
-                    matches!(e.source(), InboxSource::Message { from } if from == sender)
+                    matches!(e.source(), InboxSource::Message { from, .. } if from == sender)
                         && e.text() == text
                 })
             })

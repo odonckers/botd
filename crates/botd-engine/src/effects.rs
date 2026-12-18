@@ -12,8 +12,9 @@
 //! So every derived id names its thread as well as its source.
 
 use botd_domain::{
-    BotEvent, BotId, BotStream, CommandId, InboxId, InboxSource, ItemId, RequestId,
-    RequestResolution, StreamId, TaskId, ThreadEvent, ThreadId, ThreadRole, ThreadStream, TurnId,
+    APPROVE, BotEvent, BotId, BotStream, CommandId, DecisionAnswer, DecisionId, InboxId,
+    InboxSource, ItemId, RequestId, RequestResolution, StreamId, TaskId, ThreadEvent, ThreadId,
+    ThreadRole, ThreadStream, TurnId,
 };
 use botd_store::{EffectKind, NewEffect, PendingEffect};
 use serde_json::json;
@@ -89,6 +90,17 @@ pub(crate) enum Kind {
     /// filed it, the standing thread raises an item that says so. The turn
     /// is the subject, so a capture read in two turns is checked twice.
     CaptureCheck,
+    /// `DecisionAnswered` approving a held step: do the step, and tell the
+    /// thread what came of it.
+    Release,
+    /// `TaskHandedOff` on a bot: the other bot receives the task.
+    HandOff,
+    /// A task another bot handed over ended: the bot that handed it over
+    /// is told how.
+    HandBack,
+    /// `HandedOffEnded` on a bot: its standing thread reads how the task it
+    /// handed over ended.
+    HandedReport,
 }
 
 impl Kind {
@@ -108,6 +120,10 @@ impl Kind {
             Self::WithdrawTask => "decision.withdraw_task",
             Self::WithdrawCapture => "decision.withdraw_capture",
             Self::CaptureCheck => "capture.check",
+            Self::Release => "gate.release",
+            Self::HandOff => "bot.hand_off",
+            Self::HandBack => "bot.hand_back",
+            Self::HandedReport => "inbox.handed",
         }
     }
 
@@ -127,6 +143,10 @@ impl Kind {
             Self::WithdrawTask,
             Self::WithdrawCapture,
             Self::CaptureCheck,
+            Self::Release,
+            Self::HandOff,
+            Self::HandBack,
+            Self::HandedReport,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -144,6 +164,8 @@ pub(crate) enum Subject {
     Task(TaskId),
     /// A capture of the bot the effect's thread belongs to.
     Capture(InboxId),
+    /// A decision of the effect's thread.
+    Decision(DecisionId),
     /// The turn of a worker thread that came to an end.
     Worker {
         thread: ThreadId,
@@ -169,6 +191,7 @@ impl Effect {
             Subject::Bot(b) => b.as_uuid(),
             Subject::Task(t) => t.as_uuid(),
             Subject::Capture(c) => c.as_uuid(),
+            Subject::Decision(d) => d.as_uuid(),
             // A turn id is the worker's own, so the thread names it.
             Subject::Worker { thread, turn } => derived("worker", thread, turn.as_uuid()).as_uuid(),
         };
@@ -187,6 +210,7 @@ impl Effect {
             Subject::Bot(b) => json!({ "bot": b.to_string() }),
             Subject::Task(t) => json!({ "task": t.to_string() }),
             Subject::Capture(c) => json!({ "capture": c.to_string() }),
+            Subject::Decision(d) => json!({ "decision": d.to_string() }),
             Subject::Worker { thread, turn } => {
                 json!({ "thread": thread.to_string(), "turn": turn.to_string() })
             }
@@ -222,6 +246,8 @@ impl Effect {
             Subject::Bot(BotId::from_uuid(bot))
         } else if let Some(task) = field("task") {
             Subject::Task(TaskId::from_uuid(task))
+        } else if let Some(decision) = field("decision") {
+            Subject::Decision(DecisionId::from_uuid(decision))
         } else {
             Subject::Capture(InboxId::from_uuid(field("capture")?))
         };
@@ -271,6 +297,21 @@ pub(crate) fn owed(
             )),
             ThreadEvent::TurnFinishing { turn, .. } if !settled_here(turn) => {
                 owed.push(Effect::new(thread, Kind::Settle, Subject::Turn(*turn)));
+            }
+            ThreadEvent::DecisionAnswered {
+                decision,
+                answer: DecisionAnswer::Choose { option },
+            } if option == APPROVE
+                && before
+                    .thread()
+                    .and_then(|t| t.decision(*decision))
+                    .is_some_and(|d| d.gate().is_some()) =>
+            {
+                owed.push(Effect::new(
+                    thread,
+                    Kind::Release,
+                    Subject::Decision(*decision),
+                ));
             }
             ThreadEvent::TurnRunning { turn } => {
                 if let Some(InboxSource::Task { task }) = carried(turn) {
@@ -356,9 +397,23 @@ pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
             BotEvent::WorkerStarted { thread, .. } => {
                 owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)));
             }
-            BotEvent::TaskSubmitted { task, .. } => {
+            BotEvent::TaskSubmitted { task, .. } | BotEvent::TaskReceived { task, .. } => {
                 if let Some(thread) = standing {
                     owed.push(Effect::new(thread, Kind::InboxQueue, Subject::Task(*task)));
+                }
+            }
+            BotEvent::TaskHandedOff { handed, .. } => {
+                if let Some(thread) = standing {
+                    owed.push(Effect::new(thread, Kind::HandOff, Subject::Task(*handed)));
+                }
+            }
+            BotEvent::HandedOffEnded { handed, .. } => {
+                if let Some(thread) = standing {
+                    owed.push(Effect::new(
+                        thread,
+                        Kind::HandedReport,
+                        Subject::Task(*handed),
+                    ));
                 }
             }
             BotEvent::CaptureStored { capture, .. } => {
@@ -380,6 +435,13 @@ pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
                 }
             }
             BotEvent::TaskFinished { task, .. } | BotEvent::TaskCancelled { task } => {
+                let handed_over = before
+                    .bot()
+                    .and_then(|b| b.task(*task))
+                    .is_some_and(|t| t.origin().is_some() && t.phase().is_open());
+                if let (Some(thread), true) = (standing, handed_over) {
+                    owed.push(Effect::new(thread, Kind::HandBack, Subject::Task(*task)));
+                }
                 if let Some(thread) = standing {
                     owed.push(Effect::new(
                         thread,

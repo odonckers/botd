@@ -49,9 +49,12 @@ impl BotEvent {
             | Self::SubtaskCreated { task, .. }
             | Self::TaskNoted { task, .. }
             | Self::TaskCreated { task, .. }
+            | Self::TaskReceived { task, .. }
             | Self::WorkerStarted { task, .. } => Some(*task),
             Self::CaptureFiled { filed, .. } => Some(filed.task()),
             Self::CaptureStored { .. }
+            | Self::TaskHandedOff { .. }
+            | Self::HandedOffEnded { .. }
             | Self::BotRegistered { .. }
             | Self::BotRenamed { .. }
             | Self::BotDescribed { .. }
@@ -154,19 +157,26 @@ impl Bot {
                 spec,
                 first,
             } => {
-                if self.worker(*thread).is_some() {
-                    return Err(Ignored::WorkerExists(*thread));
-                }
-                self.edit_open(*task, at)?.workers.push(Worker {
+                let worker = Worker {
                     thread: *thread,
                     parent: *parent,
                     spec: spec.clone(),
                     first: Some(first.clone()),
-                });
+                };
+                self.add_worker(*task, worker, at)?;
             }
             // Dispatched to the bot or its captures by `BotStream::apply`.
             _ => {}
         }
+        Ok(())
+    }
+
+    /// A worker on an open task, once.
+    fn add_worker(&mut self, task: TaskId, worker: Worker, at: Timestamp) -> Result<(), Ignored> {
+        if self.worker(worker.thread).is_some() {
+            return Err(Ignored::WorkerExists(worker.thread));
+        }
+        self.edit_open(task, at)?.workers.push(worker);
         Ok(())
     }
 
@@ -305,6 +315,10 @@ impl Bot {
                 .collect();
             if !open.is_empty() {
                 return Err(Rejection::OpenSubtasks { task, open });
+            }
+            let handed = self.handed_open_under(task);
+            if !handed.is_empty() {
+                return Err(Rejection::HandedOffOpen { task, open: handed });
             }
         }
         Ok(self.close(task, BotEvent::TaskFinished { task, outcome }))

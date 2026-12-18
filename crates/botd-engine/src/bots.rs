@@ -12,15 +12,16 @@
 //! instructions, then the memory server's priming, then the event. The turn
 //! is recorded in the bot's memory afterwards, as a pending effect.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use botd_config::bots::{Soul, SoulSource};
+use botd_config::schema::Access;
+use botd_config::value::{AskStep, CreateBots, Oversee};
 use botd_domain::{
-    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, InboxSource,
+    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, Hops, InboxSource,
     ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId,
     ProjectStream, ProviderContent, ProviderInstanceId, StepKind, TEXT_LIMIT, Task, TaskPhase,
     Thread, ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId,
@@ -33,6 +34,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use crate::access::Directory;
 use crate::actor::Msg;
 use crate::steps::Whose;
 use crate::{Engine, EngineError, Shared, effects, stream};
@@ -73,17 +75,47 @@ pub struct BotDecl {
     pub soul: SoulSource,
     /// The bot's working directory, which its threads run in.
     pub home: PathBuf,
+    /// What the bot's file lets it do beyond its own tasks, as the file says
+    /// it. The steps `[threads]` holds for every bot are not in it: the
+    /// directory adds them when it is asked what waits for approval.
+    pub access: Access,
 }
 
-/// The bots the server loaded: the ones whose files declare them, and the
-/// names of the files that exist but could not be used.
+impl BotDecl {
+    /// The bot as it stands while its file cannot be read: its persona and
+    /// its place in the tree stay, and what it may do beyond its own tasks
+    /// is the least there is, so a file edited into one that does not load
+    /// never leaves the bot with more reach than the edit meant to leave it.
+    /// The steps it holds for approval stay held.
+    pub(crate) fn narrowed(&self) -> Self {
+        let mut bot = self.clone();
+        bot.access.talk_to.clear();
+        bot.access.delegate_to.clear();
+        bot.access.oversee = Oversee::None;
+        bot.access.create_bots = CreateBots::No;
+        bot.access.escalate = false;
+        bot
+    }
+}
+
+/// What the server tells the engine about the bots: the ones whose files
+/// declare them, the names of the files that exist but could not be used,
+/// and what holds for all of them.
 #[derive(Clone, Debug, Default)]
-pub struct Bots {
+pub struct BotsConfig {
     pub declared: Vec<BotDecl>,
-    /// A bot of one of these names keeps the declaration it had and is never
-    /// removed: a typo in a file must not cost the bot its soul, its
-    /// instructions or its memory.
+    /// A bot of one of these names keeps the declaration it had, narrowed,
+    /// and is never removed: a typo in a file must not cost the bot its
+    /// soul, its instructions or its memory.
     pub broken: Vec<BotName>,
+    /// How many steps between bots one action may cause, from `[bots]
+    /// max_hops`. Nothing is allowed until it is set.
+    pub max_hops: Hops,
+    /// The steps `[threads] ask_before` holds for every bot.
+    pub held: Vec<AskStep>,
+    /// Where the bot files are, so that a bot can write another. Without it
+    /// no bot can.
+    pub dir: Option<PathBuf>,
 }
 
 /// A bot that could not be set up, and why. The others still were.
@@ -93,56 +125,38 @@ pub struct BotFailure {
     pub error: EngineError,
 }
 
-/// The declared bots, by id.
-#[derive(Default)]
+/// The directory of the declared bots, as the server last said it is.
 pub(crate) struct Registry {
-    decls: Mutex<BTreeMap<BotId, BotDecl>>,
+    current: Mutex<Arc<Directory>>,
 }
 
 impl Registry {
-    pub(crate) fn new(bots: Option<&Bots>) -> Self {
-        let registry = Self::default();
-        if let Some(bots) = bots {
-            registry.replace(bots);
+    pub(crate) fn new(config: Option<&BotsConfig>) -> Self {
+        let directory = Directory::new(&config.cloned().unwrap_or_default(), None);
+        Self {
+            current: Mutex::new(Arc::new(directory)),
         }
-        registry
     }
 
-    /// Makes `bots.declared` the declarations. A bot named in
-    /// `bots.broken` that is not declared keeps the one it had.
-    pub(crate) fn replace(&self, bots: &Bots) {
-        let mut decls = self.decls.lock().unwrap_or_else(PoisonError::into_inner);
-        let kept: Vec<BotDecl> = decls
-            .values()
-            .filter(|d| {
-                bots.broken.contains(&d.name) && !bots.declared.iter().any(|b| b.id == d.id)
-            })
-            .cloned()
-            .collect();
-        *decls = bots
-            .declared
-            .iter()
-            .cloned()
-            .chain(kept)
-            .map(|d| (d.id, d))
-            .collect();
+    /// Makes `config` the bots. A bot named in `config.broken` that is not
+    /// declared keeps the declaration it had, narrowed.
+    pub(crate) fn replace(&self, config: &BotsConfig) {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        *current = Arc::new(Directory::new(config, Some(&current)));
+    }
+
+    /// The directory as it is now. A call reads it once, so what it checks
+    /// is what it does.
+    pub(crate) fn directory(&self) -> Arc<Directory> {
+        Arc::clone(&self.current.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(crate) fn decl(&self, bot: BotId) -> Option<BotDecl> {
-        self.decls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&bot)
-            .cloned()
+        self.directory().decl(bot).cloned()
     }
 
     pub(crate) fn id_of(&self, name: &BotName) -> Option<BotId> {
-        self.decls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .find(|d| &d.name == name)
-            .map(|d| d.id)
+        self.directory().named(name.as_str()).map(|d| d.id)
     }
 }
 
@@ -157,7 +171,7 @@ impl Engine {
     /// same bots, and after a crash it finishes what the crash cut short.
     /// A bot that cannot be set up is logged here, once, and returned; the
     /// others still are set up.
-    pub async fn set_bots(&self, bots: Bots) -> Vec<BotFailure> {
+    pub async fn set_bots(&self, bots: BotsConfig) -> Vec<BotFailure> {
         self.shared.bots.replace(&bots);
         let mut failed = Vec::new();
         for bot in &bots.declared {
@@ -181,7 +195,7 @@ impl Engine {
         clippy::redundant_closure_for_method_calls,
         reason = "the method path is not general over the reader's lifetime"
     )]
-    async fn remove_missing(&self, bots: &Bots) -> Result<(), EngineError> {
+    async fn remove_missing(&self, bots: &BotsConfig) -> Result<(), EngineError> {
         let stored = self
             .shared
             .store
@@ -385,7 +399,11 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// was filed and not yet read is put in its inbox, and when work was already
 /// under way the thread is told it was restarted. A worker is made with the
 /// message it starts from.
-pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<EngineCommand>> {
+pub(crate) fn creation(
+    state: &BotStream,
+    thread: ThreadId,
+    directory: &Directory,
+) -> Option<Vec<EngineCommand>> {
     let bot = state.bot()?;
     if let Some(standing) = bot.standing().filter(|s| s.thread == thread) {
         let mut commands = vec![EngineCommand::CreateForBot {
@@ -396,7 +414,7 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
         commands.extend(
             bot.open_tasks()
                 .filter(|t| t.phase() == TaskPhase::Queued)
-                .map(|t| task_item(thread, t)),
+                .map(|t| task_item(thread, t, directory)),
         );
         // A thought the bot did not file is the new thread's to read.
         commands.extend(
@@ -413,6 +431,9 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
                 item: effects::inbox_id(thread, "restart", bot.id().as_uuid()),
                 source: InboxSource::Restart,
                 text: restart_text(&working),
+                // The tasks are still under way, so what led to them still
+                // counts in what the restarted thread does about them.
+                hops: working.iter().map(|t| t.hops()).max().unwrap_or_default(),
             });
         }
         return Some(commands);
@@ -433,12 +454,32 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<Engine
 }
 
 /// The command that puts a task in `thread`'s inbox, read as the task it is.
-pub(crate) fn task_item(thread: ThreadId, task: &Task) -> EngineCommand {
+/// A task another bot handed over says so, and how far along the chain of
+/// steps between bots it came.
+pub(crate) fn task_item(thread: ThreadId, task: &Task, directory: &Directory) -> EngineCommand {
+    let mut text = task_text(task);
+    if let Some(origin) = task.origin() {
+        text = format!(
+            "Handed to you by {} (step {} of {}). It reads how this ends.\n\n{text}",
+            named_bot(directory, origin.bot),
+            task.hops(),
+            directory.max_hops()
+        );
+    }
     EngineCommand::QueueInbox {
         item: effects::inbox_id(thread, "task", task.id().as_uuid()),
         source: InboxSource::Task { task: task.id() },
-        text: task_text(task),
+        text,
+        hops: task.hops(),
     }
+}
+
+/// How a bot reads another by name in what it is told: `bot writer`, or
+/// `another bot` when the file of that one is gone.
+pub(crate) fn named_bot(directory: &Directory, bot: BotId) -> String {
+    directory
+        .decl(bot)
+        .map_or_else(|| "another bot".to_owned(), |d| format!("bot {}", d.name))
 }
 
 /// What a bot reads when it is handed a task.
@@ -849,123 +890,4 @@ fn cited(reply: &str, priming: Option<&Priming>) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn priming(refs: &[&str]) -> Priming {
-        Priming {
-            decision_id: "d".to_owned(),
-            refs: refs.iter().map(|r| (*r).to_owned()).collect(),
-        }
-    }
-
-    /// A bot with `tasks` working tasks, each titled at the longest, and the
-    /// notice its new standing thread reads.
-    fn restart_notice(tasks: u128) -> (String, usize) {
-        let standing = ThreadId::from_u128(0x77);
-        let mut state = BotStream::new(BotId::from_u128(0xb0));
-        let declare = BotEngineCommand::Declare {
-            name: BotName::new("chief").unwrap(),
-            description: String::new(),
-            standing,
-            spec: ThreadSpec {
-                project: ProjectId::from_u128(1),
-                title: "chief".to_owned(),
-                provider: ProviderInstanceId("fake".to_owned()),
-                model: ModelSelection {
-                    model: botd_domain::ModelId("m".to_owned()),
-                    options: BTreeMap::new(),
-                },
-                permission_mode: PermissionMode::Auto,
-                tools: Tools::all(),
-                origin: ThreadOrigin::default(),
-            },
-        };
-        let mut facts = vec![declare];
-        for n in 0..tasks {
-            let task = botd_domain::TaskId::from_u128(0x1000 + n);
-            facts.push(BotEngineCommand::SubmitTask {
-                task,
-                title: "t".repeat(botd_domain::TITLE_LIMIT),
-                brief: "go".to_owned(),
-                project: None,
-            });
-            facts.push(BotEngineCommand::StartTask { task });
-        }
-        for fact in &facts {
-            for event in state.decide(fact).unwrap() {
-                state.apply(&event, botd_domain::Timestamp(1)).unwrap();
-            }
-        }
-        let commands = creation(&state, standing).unwrap();
-        let text = commands
-            .into_iter()
-            .find_map(|c| match c {
-                EngineCommand::QueueInbox {
-                    source: InboxSource::Restart,
-                    text,
-                    ..
-                } => Some(text),
-                _ => None,
-            })
-            .unwrap();
-        let listed = text.matches("\n- ").count();
-        (text, listed)
-    }
-
-    #[test]
-    fn a_restart_notice_lists_what_an_inbox_item_holds_and_counts_the_rest() {
-        let (all, listed) = restart_notice(3);
-        assert_eq!(listed, 3);
-        assert!(!all.contains("more are open"), "{all}");
-
-        let (some, listed) = restart_notice(400);
-        assert!(listed > 3 && listed < 400, "{listed}");
-        assert!(some.chars().count() <= botd_domain::INBOX_LIMIT);
-        assert!(
-            some.contains(&format!("{} more are open", 400 - listed)),
-            "{some}"
-        );
-        assert!(some.ends_with("Report on each, and carry on."));
-    }
-
-    #[test]
-    fn a_reply_cites_only_refs_the_priming_offered() {
-        let reply = "Done. Memories used: 0193a1b2, deadbeef";
-        assert_eq!(cited(reply, Some(&priming(&["0193a1b2"]))), ["0193a1b2"]);
-        assert_eq!(
-            cited("No citation.", Some(&priming(&["0193a1b2"]))),
-            Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn a_turn_that_was_not_primed_cites_nothing() {
-        assert_eq!(
-            cited("Done. Memories used: 0193a1b2", None),
-            Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn an_episode_fits_what_the_memory_protocol_takes() {
-        let long = "x".repeat(50_000);
-        let content = episode(&long, &long);
-        assert_eq!(content.chars().count(), MEMORY_LIMIT);
-        assert!(content.starts_with("Event: "));
-        assert!(content.contains("\n\nReply: "));
-        // A short event leaves the reply the rest.
-        let short = episode("hi", &long);
-        assert_eq!(short.chars().count(), MEMORY_LIMIT);
-        // What fits is kept whole.
-        assert_eq!(episode("hi", "yo"), "Event: hi\n\nReply: yo");
-    }
-
-    #[test]
-    fn clipping_counts_characters_not_bytes() {
-        let text = "é".repeat(10);
-        assert_eq!(clip(&text, 10), text);
-        assert_eq!(clip(&text, 4).chars().count(), 4);
-        assert!(clip(&text, 4).ends_with('…'));
-    }
-}
+mod tests;
