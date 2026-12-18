@@ -244,6 +244,11 @@
           "file": "crates/botd-engine/tests/access.rs",
           "signature_hash": "9a1e1d80db224136bc6f814ffadf418389f9372a0b8e7a1a1762a53c265b83a3",
           "body_hash": "6163d8d8c0ddabbeb5d0bb7a0a81411db0532032e80fbd37490528141986a053"
+        },
+        "crates::botd-engine::tests::access::a_new_bot_holds_every_step_for_approval_that_its_maker_holds": {
+          "file": "crates/botd-engine/tests/access.rs",
+          "signature_hash": "3765b71fc0d414e1f0b46f05e6b881ea8e196319f70aaa32556075723bb911a8",
+          "body_hash": "25553611db11285e832d3b13ae951eb3b3b54d434f9cbaee756af471ac45af8e"
         }
       }
     },
