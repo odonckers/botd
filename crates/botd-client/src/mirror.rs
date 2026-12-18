@@ -218,6 +218,7 @@ mod tests {
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_domain::Tools::all(),
             origin: botd_domain::ThreadOrigin::Session,
+            role: botd_domain::ThreadRole::Session,
         };
         mirror
             .apply(Sequence(2), &record(2, Some(created)))

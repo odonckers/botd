@@ -11,7 +11,8 @@ use crate::id::{
 use crate::rejection::Rejection;
 use crate::vocab::{
     ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    RequestDetails, RequestResolution, ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage,
+    RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, Tools, TurnCheckpoint,
+    TurnOutcome, Usage,
 };
 
 /// The phases of `state.engine::thread_run`.
@@ -384,6 +385,7 @@ pub struct Thread {
     pub(super) permission_mode: PermissionMode,
     pub(super) tools: Tools,
     pub(super) origin: ThreadOrigin,
+    pub(super) role: ThreadRole,
     pub(super) native: Option<NativeBinding>,
     pub(super) archived: bool,
     pub(super) created_at: Timestamp,
@@ -433,6 +435,11 @@ impl Thread {
 
     pub const fn origin(&self) -> ThreadOrigin {
         self.origin
+    }
+
+    /// What the thread is for: a session, or part of a bot.
+    pub const fn role(&self) -> ThreadRole {
+        self.role
     }
 
     /// The provider's name for the thread's conversation, once a provider

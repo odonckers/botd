@@ -17,15 +17,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use botd_domain::{
-    ApprovalAction, Attachment, Capability, ClosedStatus, ContentHash, DecodeError,
-    EVENT_SCHEMA_VERSION, Event, Feature, FileChange, FileChangeKind, ItemOutcome, ItemResult,
-    NativeThreadRef, PermissionMode, ProjectEvent, ProviderContent, ProviderInstanceId, Question,
-    QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution,
-    StreamId, ThreadEvent, ThreadOrigin, ToolKind, Tools, TurnCheckpoint, TurnOutcome, TurnPhase,
-    Usage, UserMessage,
+    ApprovalAction, Attachment, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
+    DecodeError, EVENT_SCHEMA_VERSION, Event, Feature, FileChange, FileChangeKind, ItemOutcome,
+    ItemResult, NativeThreadRef, PermissionMode, ProjectEvent, ProviderContent, ProviderInstanceId,
+    Question, QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption,
+    RequestResolution, StreamId, ThreadEvent, ThreadOrigin, ThreadRole, ToolKind, Tools,
+    TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
+
+/// A bot, sampled from version 3 on.
+const BOT: BotId = BotId::from_u128(0xb0);
 
 /// The name each payload's `type` field carries. No wildcard, so a new
 /// variant does not compile until it is named here.
@@ -37,6 +40,13 @@ fn variant(event: &Event) -> &'static str {
             ProjectEvent::ProjectTrusted => "project_trusted",
             ProjectEvent::ProjectUntrusted => "project_untrusted",
             ProjectEvent::ProjectRemoved => "project_removed",
+        },
+        Event::Bot { event, .. } => match event {
+            BotEvent::BotRegistered { .. } => "bot_registered",
+            BotEvent::BotRenamed { .. } => "bot_renamed",
+            BotEvent::BotRevived => "bot_revived",
+            BotEvent::BotRemoved => "bot_removed",
+            BotEvent::StandingThreadOpened { .. } => "standing_thread_opened",
         },
         Event::Thread { event, .. } => match event {
             ThreadEvent::ThreadCreated { .. } => "thread_created",
@@ -93,7 +103,15 @@ impl Vocab {
     }
 
     fn event(&mut self, event: &Event) {
-        tag!(self, event, Event { Project, Thread });
+        tag!(
+            self,
+            event,
+            Event {
+                Project,
+                Thread,
+                Bot
+            }
+        );
         match event {
             Event::Project { event, .. } => tag!(
                 self,
@@ -107,11 +125,23 @@ impl Vocab {
                 }
             ),
             Event::Thread { event, .. } => self.thread_event(event),
+            Event::Bot { event, .. } => tag!(
+                self,
+                event,
+                BotEvent {
+                    BotRegistered,
+                    BotRenamed,
+                    BotRevived,
+                    BotRemoved,
+                    StandingThreadOpened
+                }
+            ),
         }
     }
 
-    fn created(&mut self, tools: &Tools, origin: ThreadOrigin) {
+    fn created(&mut self, tools: &Tools, origin: ThreadOrigin, role: ThreadRole) {
         tag!(self, origin, ThreadOrigin { Session, Ask });
+        tag!(self, role, ThreadRole { Session, Standing });
         for kind in tools.iter() {
             tag!(
                 self,
@@ -153,8 +183,14 @@ impl Vocab {
                 TurnSettled,
             }
         );
-        if let ThreadEvent::ThreadCreated { tools, origin, .. } = event {
-            self.created(tools, *origin);
+        if let ThreadEvent::ThreadCreated {
+            tools,
+            origin,
+            role,
+            ..
+        } = event
+        {
+            self.created(tools, *origin, *role);
         }
         match event {
             ThreadEvent::ThreadCreated {
@@ -412,6 +448,13 @@ fn project(event: ProjectEvent) -> Event {
 /// A thread started by `bot ask`, sampled from version 2 on.
 const ASK: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xa5);
 
+/// A bot's standing thread, sampled from version 3 on.
+const STANDING: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb1);
+
+fn bot(event: BotEvent) -> Event {
+    Event::Bot { bot: BOT, event }
+}
+
 fn thread(event: ThreadEvent) -> Event {
     Event::Thread {
         thread: THREAD,
@@ -505,7 +548,33 @@ fn samples() -> Vec<Event> {
             permission_mode: PermissionMode::ApprovalRequired,
             tools: Tools::all(),
             origin: ThreadOrigin::Session,
+            role: ThreadRole::Session,
         }),
+        Event::Thread {
+            thread: STANDING,
+            event: ThreadEvent::ThreadCreated {
+                project: PROJECT,
+                title: "chief".to_owned(),
+                provider: claude.clone(),
+                model: opus.clone(),
+                permission_mode: PermissionMode::Auto,
+                tools: Tools::all(),
+                origin: ThreadOrigin::Session,
+                role: ThreadRole::Standing { bot: BOT },
+            },
+        },
+        bot(BotEvent::BotRegistered {
+            name: "chief".parse().unwrap(),
+        }),
+        bot(BotEvent::BotRenamed {
+            name: "boss".parse().unwrap(),
+        }),
+        bot(BotEvent::StandingThreadOpened {
+            thread: STANDING,
+            provider: claude.clone(),
+        }),
+        bot(BotEvent::BotRemoved),
+        bot(BotEvent::BotRevived),
         Event::Thread {
             thread: ASK,
             event: ThreadEvent::ThreadCreated {
@@ -516,6 +585,7 @@ fn samples() -> Vec<Event> {
                 permission_mode: PermissionMode::Auto,
                 tools: [ToolKind::Web, ToolKind::Read].into_iter().collect(),
                 origin: ThreadOrigin::Ask,
+                role: ThreadRole::Session,
             },
         },
         thread(ThreadEvent::ThreadRenamed {
@@ -926,7 +996,7 @@ fn every_payload_names_its_type() {
 
 #[test]
 fn the_stored_form_matches_the_golden_file() {
-    assert_golden("events-v2.json", &stored(&samples()));
+    assert_golden("events-v3.json", &stored(&samples()));
 }
 
 fn decode_golden(name: &str) -> Vec<Event> {
@@ -945,7 +1015,7 @@ fn decode_golden(name: &str) -> Vec<Event> {
 
 #[test]
 fn the_golden_file_decodes_to_the_samples() {
-    assert_eq!(decode_golden("events-v2.json"), samples());
+    assert_eq!(decode_golden("events-v3.json"), samples());
 }
 
 /// Version 1 had no tool kinds or origin on a new thread. Its threads
@@ -955,6 +1025,8 @@ fn version_1_events_decode_as_sessions_with_every_tool() {
     let as_v1 = samples()
         .into_iter()
         .filter(|e| e.stream() != StreamId::Thread(ASK))
+        .filter(|e| e.stream() != StreamId::Thread(STANDING))
+        .filter(|e| !matches!(e, Event::Bot { .. }))
         .filter(|e| {
             !matches!(
                 e,
@@ -976,6 +1048,16 @@ fn version_1_events_decode_as_sessions_with_every_tool() {
             event
         });
     assert_eq!(decode_golden("events-v1.json"), as_v1.collect::<Vec<_>>());
+}
+
+/// Version 2 had no bots. Its threads read as sessions.
+#[test]
+fn version_2_events_decode_as_sessions() {
+    let as_v2 = samples()
+        .into_iter()
+        .filter(|e| e.stream() != StreamId::Thread(STANDING))
+        .filter(|e| !matches!(e, Event::Bot { .. }));
+    assert_eq!(decode_golden("events-v2.json"), as_v2.collect::<Vec<_>>());
 }
 
 #[test]
@@ -1118,7 +1200,11 @@ fn a_payload_on_the_wrong_stream_kind_is_refused() {
 
 #[test]
 fn stream_ids_round_trip_through_their_string_form() {
-    for stream in [StreamId::Project(PROJECT), StreamId::Thread(THREAD)] {
+    for stream in [
+        StreamId::Project(PROJECT),
+        StreamId::Thread(THREAD),
+        StreamId::Bot(BOT),
+    ] {
         let text = stream.to_string();
         assert_eq!(text.parse::<StreamId>().unwrap(), stream);
         let json = serde_json::to_string(&stream).unwrap();
@@ -1128,8 +1214,12 @@ fn stream_ids_round_trip_through_their_string_form() {
         StreamId::Thread(THREAD).to_string(),
         "thread:00000000-0000-0000-0000-000000000007"
     );
+    assert_eq!(
+        StreamId::Bot(BOT).to_string(),
+        "bot:00000000-0000-0000-0000-0000000000b0"
+    );
     assert!(
-        "bot:00000000-0000-0000-0000-000000000007"
+        "task:00000000-0000-0000-0000-000000000007"
             .parse::<StreamId>()
             .is_err()
     );

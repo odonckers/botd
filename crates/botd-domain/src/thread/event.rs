@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::id::{ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, TurnId};
 use crate::vocab::{
     ItemOutcome, ModelSelection, PermissionMode, ProviderContent, RequestDetails,
-    RequestResolution, ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    RequestResolution, ThreadOrigin, ThreadRole, Tools, TurnCheckpoint, TurnOutcome, Usage,
+    UserMessage,
 };
 
 /// What happened to a thread. Stored forever.
@@ -25,6 +26,10 @@ pub enum ThreadEvent {
         tools: Tools,
         #[serde(default)]
         origin: ThreadOrigin,
+        /// Absent in events recorded before bots existed, whose threads
+        /// were all sessions.
+        #[serde(default, skip_serializing_if = "ThreadRole::is_session")]
+        role: ThreadRole,
     },
     ThreadRenamed {
         title: String,

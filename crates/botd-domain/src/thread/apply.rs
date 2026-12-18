@@ -35,6 +35,7 @@ impl ThreadStream {
             permission_mode,
             tools,
             origin,
+            role,
         } = event
         {
             if self.thread.is_some() {
@@ -49,6 +50,7 @@ impl ThreadStream {
                 permission_mode: *permission_mode,
                 tools: tools.clone(),
                 origin: *origin,
+                role: *role,
                 native: None,
                 archived: false,
                 created_at: at,
