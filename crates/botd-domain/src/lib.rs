@@ -10,6 +10,7 @@
 //! Nothing here does I/O or reads a clock or a random source. Callers mint
 //! ids and timestamps.
 
+mod bot;
 mod capability;
 mod event;
 mod id;
@@ -21,12 +22,13 @@ mod rejection;
 mod thread;
 mod vocab;
 
+pub use bot::{Bot, BotEngineCommand, BotEvent, BotStream, Standing};
 pub use capability::{
     Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,
 };
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use id::{
-    CommandId, ContentHash, ItemId, LogId, MemoryId, ModelId, NativeThreadRef,
+    BotId, CommandId, ContentHash, ItemId, LogId, MemoryId, ModelId, NativeThreadRef,
     ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId, RequestId, Sequence,
     StreamId, StreamVersion, ThreadId, Timestamp, TurnId,
 };
@@ -47,6 +49,6 @@ pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
     ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
     ProviderContent, Question, QuestionAnswer, RequestAnswer, RequestDetails, RequestOption,
-    RequestResolution, ThreadOrigin, ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage,
-    UserMessage,
+    RequestResolution, ThreadOrigin, ThreadRole, ToolKind, Tools, TurnCheckpoint, TurnOutcome,
+    Usage, UserMessage,
 };

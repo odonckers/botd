@@ -570,7 +570,7 @@ proptest! {
                 let payload = event.encode().unwrap();
                 match Event::decode(event.stream(), EVENT_SCHEMA_VERSION, payload).unwrap() {
                     Event::Thread { event, .. } => event,
-                    Event::Project { .. } => unreachable!(),
+                    Event::Project { .. } | Event::Bot { .. } => unreachable!(),
                 }
             })
             .collect();
@@ -674,6 +674,7 @@ proptest! {
             permission_mode: PermissionMode::Auto,
             tools: botd_domain::Tools::all(),
             origin: botd_domain::ThreadOrigin::Session,
+            role: botd_domain::ThreadRole::Session,
         };
         stream.apply(&created, Timestamp(0)).unwrap();
         for event in &events {

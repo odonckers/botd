@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::id::{ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, TurnId};
 use crate::vocab::{
     ItemOutcome, ModelSelection, PermissionMode, ProviderContent, RequestAnswer, RequestDetails,
-    ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    ThreadOrigin, ThreadRole, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
 };
 
 /// What a client asks of a thread.
@@ -66,6 +66,17 @@ pub enum ThreadCommand {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineCommand {
+    /// Creates a thread that belongs to a bot. A client creates only
+    /// sessions, with [`ThreadCommand::Create`].
+    CreateWithRole {
+        project: ProjectId,
+        title: String,
+        provider: ProviderInstanceId,
+        model: ModelSelection,
+        permission_mode: PermissionMode,
+        tools: Tools,
+        role: ThreadRole,
+    },
     /// Starts the oldest queued turn when no other turn is unsettled.
     StartTurn { turn: TurnId },
     /// The provider confirmed it started the turn.

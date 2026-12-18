@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ContentHash, ItemId, ModelId, ThreadId, TurnId};
+use crate::id::{BotId, ContentHash, ItemId, ModelId, ThreadId, TurnId};
 
 /// How much a provider may do without asking the user.
 ///
@@ -97,6 +97,36 @@ pub enum ThreadOrigin {
     Session,
     /// A quick question asked with `bot ask`.
     Ask,
+}
+
+/// What a thread is for: a session of its own, or part of a bot.
+///
+/// Fixed when the thread is created. A thread of a bot is not a session:
+/// listings of sessions leave it out, and its turns carry what the bot's
+/// declaration adds to them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ThreadRole {
+    /// One agent on one project, with no bot or task.
+    #[default]
+    Session,
+    /// The bot's one standing thread, where the person talks to it.
+    Standing { bot: BotId },
+}
+
+impl ThreadRole {
+    pub const fn is_session(&self) -> bool {
+        matches!(self, Self::Session)
+    }
+
+    /// The bot the thread belongs to, if any.
+    pub const fn bot(&self) -> Option<BotId> {
+        match self {
+            Self::Session => None,
+            Self::Standing { bot } => Some(*bot),
+        }
+    }
 }
 
 /// A model and its per-model options, such as reasoning effort.
