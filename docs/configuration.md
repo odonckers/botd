@@ -678,7 +678,7 @@ botd looks at the `bots/` directory every two seconds and applies an added, edit
 
 - A file that does not load, or names a provider instance that is not configured, is reported in the server log and leaves its bot as it was. A server that starts while the file is broken runs that bot with no soul and no instructions until it is fixed.
 - A `bots/` directory that cannot be listed changes nothing: no bot is removed because botd could not read the folder.
-- A bot is never named `botd`: that is the daemon's own name in the [origin](./commands.md#who-wrote-a-step) of what it writes. A file that names it is reported and ignored, as is a bot another bot tries to create under it.
+- A bot is never named `botd` or for you. `botd` is the daemon's own name in the [origin](./commands.md#who-wrote-a-step) of what it writes, and your name, the account that runs the daemon, is your own address, so a bot of that name would write as you. A file that names either is reported and ignored, as is a bot another bot tries to create under either.
 - No two files may have the same `id`. botd uses the first, by name, and reports the second with both paths.
 - Change a bot's provider instance and its standing thread is archived and replaced. Changing only the model or the permission mode keeps the same thread.
 - Delete a file and the bot leaves the shell. Its threads and its memory stay.

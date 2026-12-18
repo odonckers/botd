@@ -297,8 +297,8 @@ impl StrRule {
             Self::DatabaseUrl => {
                 "`managed`, or a `postgres://user@host/database` URL with no password"
             }
-            Self::NameOrEmpty => "a name of at most 64 lowercase letters, digits and `-`, or empty",
-            Self::Name => "a name of 1 to 64 lowercase letters, digits and `-`",
+            Self::NameOrEmpty => "a name of lowercase letters, digits and `-`, or empty",
+            Self::Name => "a name of lowercase letters, digits and `-`",
             Self::Uuid => {
                 "a UUID in lowercase hexadecimal, such as `0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7`"
             }
@@ -595,14 +595,14 @@ pub struct Name(String);
 
 impl Name {
     pub fn new(s: &str) -> Result<Self, String> {
-        let ok = (1..=64).contains(&s.len())
+        let ok = !s.is_empty()
             && s.chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         if ok {
             Ok(Self(s.to_owned()))
         } else {
             Err(format!(
-                "`{s}` is not a name of 1 to 64 lowercase letters, digits and `-`"
+                "`{s}` is not a name of lowercase letters, digits and `-`"
             ))
         }
     }

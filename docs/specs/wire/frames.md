@@ -288,11 +288,19 @@ Every event and every step of the activity log carries an origin, which says who
 
 | Field | Meaning |
 | --- | --- |
-| `author` | The address of whoever wrote it, as `name@daemon`. A name is 1 to 64 lowercase letters, digits and `-`, and so is a daemon's name. A person's address names the daemon's owner, and a bot's names the bot. The address `botd@<daemon>` stands for the daemon itself, and for the agent of a session that has no bot. `botd` is never a bot's name. |
+| `author` | The address of whoever wrote it, as `name@daemon`. A name is 1 to 64 lowercase letters, digits and `-`, and so is a daemon's name. A person's address names the daemon's owner, and a bot's names the bot. The address `botd@<daemon>` stands for the daemon itself, and for the agent of a session that has no bot. `botd` is never a bot's name, and nor is the name of the person who runs the daemon, so no bot has the address of the daemon or of the person. |
 | `via` | How it came in, an object whose `type` is one of: `device`, typed in a front end, with `device` naming where (`local` for a front end on the server's own socket); `tool`, the call of a bot's agent to the [agent tool endpoint](../agent-tools.md); `provider`, what a thread's agent wrote or did in its own turn; `daemon`, the server itself acted, as it does when it starts a turn or settles one. A reader skips a `type` it does not know. |
 | `on_behalf_of` | The people and bots the author acts for, the first one a person, in the order the work passed through them. Empty for a person typing and for the daemon's own housekeeping. A bot that answers what a person typed acts for that person. A bot that answers another bot's message acts for the chain that message acted for, and for that bot. An address is in the list once: a bot that answers a message that came through it closes the loop, and the list goes back to where that bot stood. The list holds at most 16 addresses, keeping the first and the latest. |
 
 A fact the server carries from one stream to another, such as a message one bot sent to another or a task it handed over, keeps the origin of the fact it carries: the receiving bot's event names the sending bot as its author, not the daemon. A fact the server adds on its own, such as the start of a turn, has the daemon as its author and acts for the chain of the fact that led to it.
+
+Three rules keep the chain true:
+
+- The author is never in its own `on_behalf_of`, and the daemon is never in anyone's. A bot's tool call acts for the chain of the turn it is made in, and a hand-off from the person to `alice` to `bob` reads `owen`, then `owen, alice`, whatever `bob` does with it after.
+- A turn works for the chain of the message or inbox item it answers, fixed when the turn starts. A request that arrives while the turn runs, from another bot or from the person, waits for the next turn and does not change whom this one works for. Everything the daemon and the agent write in the turn, a worker's turns included, acts for that chain. A refused request starts no turn and so changes no chain.
+- Work that waits keeps its chain. An effect the server owes, such as starting a turn or carrying a message to another bot, is stored with the origin it will act by, so a restart does not change it. A step the person approves acts for the chain the bot had when it asked, not the chain of whatever it was doing at the time of the approval. An event written before origins existed has no origin, and what follows from it acts for the person who runs the daemon.
+
+`on_behalf_of` says who the work acts for, by address, and is what a reader filters and reads. The count and the loop checks of bot-to-bot work go by the hand-off chain a task carries, which names bots by id, and not by `on_behalf_of`: a task never goes to a bot it has already come through, whatever the addresses say. The two can differ, since a person's message in the middle of a chain starts the count again but not the loop check of a task.
 
 A row written before origins existed has no author. Its step has `{"via":"daemon"}`, `{"via":"user"}` or `{"via":"provider"}`, and its event has `{}`.
 
