@@ -1227,6 +1227,9 @@ impl.Bind(ref.component("server").operation("serve_agent_tools")) {
     verified_by = [
         impl.symbol("the_tool_endpoint_checks_the_token_the_request_and_the_message", file = "crates/botd-server/tests/wire.rs", purpose = "No token or a wrong one is 401, a wrong path 404, GET 405, an oversize body 413, and each JSON-RPC message gets the answer the page gives it.")
         impl.symbol("a_worker_has_the_tools_a_worker_may_call", file = "crates/botd-server/tests/wire.rs", purpose = "A worker's token lists and may call two tools, and a tool only a standing thread may call is refused.")
+        impl.symbol("a_new_connection_is_closed_while_every_place_is_taken", file = "crates/botd-server/src/agent_tools.rs", purpose = "The endpoint serves a fixed number of connections at once and closes a new one while they are all taken, and serves the next when one is let go.")
+        impl.symbol("a_connection_that_is_slow_to_send_its_headers_is_closed", file = "crates/botd-server/src/agent_tools.rs", purpose = "A connection that says nothing, or stops in the middle of its headers, is closed.")
+        impl.symbol("a_body_that_is_slow_to_arrive_is_answered_408", file = "crates/botd-server/src/agent_tools.rs", purpose = "A body that takes more than the limit to arrive is answered 408.")
         impl.symbol("a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools", file = "crates/botd-server/tests/wire.rs", purpose = "A standing thread's token lists four tools, and a call that is not well formed is refused with the argument named.")
     ]
     unverified = [impl.Gap { reason = "Four of the tools exist: start_worker, message_thread, create_subtask and report_task. The decision, capture, artifact, search, script and other-bot tools arrive with what they act on. That a refused token does not fail the agent's turn was seen with a real Claude Code, which connects, lists the tools and goes on, but no test runs it." }]
