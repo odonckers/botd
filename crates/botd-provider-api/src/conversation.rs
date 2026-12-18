@@ -177,7 +177,7 @@ pub fn file_of(data_dir: &Path, instance: &str, id: &str) -> PathBuf {
 }
 
 /// Whether `id` can only name a file in the conversations folder.
-fn is_plain_id(id: &str) -> bool {
+pub fn is_plain_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 

@@ -1492,3 +1492,31 @@ async fn a_call_a_crash_left_unanswered_does_not_make_later_requests_invalid() {
     assert_eq!(wire[asked + 1]["tool_call_id"], "lostcall1");
     assert_eq!(wire[asked + 2]["role"], "user");
 }
+
+#[tokio::test]
+async fn a_resumed_id_that_is_a_path_is_a_broken_thread_and_reads_nothing() {
+    let fake = Fake::start(scripted(vec![])).await;
+    let rig = rig(&fake);
+    // A file outside the conversations folder that looks like a conversation.
+    let outside = rig.dir.path().join("outside.jsonl");
+    std::fs::write(&outside, "not a conversation\n").unwrap();
+    let session = rig.open().await;
+    for bad in ["../../outside", "a/b", "", "x.y"] {
+        let err = session
+            .runtime
+            .ensure_thread(EnsureThread {
+                thread: THREAD,
+                model: model(),
+                permission_mode: PermissionMode::FullAccess,
+                tools: Tools::all(),
+                resume: Some(botd_provider::domain::NativeThreadRef(bad.to_owned())),
+            })
+            .await
+            .expect_err("a path is not a conversation id");
+        assert!(err.to_string().contains("not a conversation id"), "{err}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "not a conversation\n"
+    );
+}

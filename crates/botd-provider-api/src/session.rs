@@ -178,6 +178,14 @@ impl ProviderSession for ApiSession {
                     let file =
                         |id: &str| conversation::file_of(&config.data_dir, &config.instance, id);
                     if let Some(native) = resume {
+                        // The id names a file, so it must be a plain one: a
+                        // recorded id with a path in it is a broken thread.
+                        if !conversation::is_plain_id(&native.0) {
+                            return Err(failed(format!(
+                                "the conversation {:?} cannot be resumed: it is not a conversation id",
+                                native.0
+                            )));
+                        }
                         Conversation::resume(file(&native.0)).map_err(|e| {
                             failed(format!(
                                 "the conversation {} cannot be resumed: {e}",
