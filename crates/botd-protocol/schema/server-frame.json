@@ -2116,7 +2116,7 @@
       "type": "string"
     },
     "Origin": {
-      "description": "Where a fact came from. See the [module](self) for who fills it in.",
+      "description": "Where a fact came from: who wrote it, how it came in, and whom the\nauthor acts for.\n\nOnly the daemon makes one, from what it authenticated, through\n`Identity`. The fields are private and the constructors keep them\nconsistent: the author is never in its own `on_behalf_of`, the daemon is\nnever in it, an address is in it once, and it is never longer than\n`MAX_CHAIN`.",
       "type": "object",
       "properties": {
         "author": {

@@ -1,13 +1,13 @@
 //! Who wrote an event or a step, how it came in, and whom it acts for.
 //!
-//! Every person and every bot has an [`Address`], `name@daemon`. An
-//! [`Origin`] names the author's address, how the fact came in ([`Via`]), and
+//! Every person and every bot has an `Address`, `name@daemon`. An
+//! `Origin` names the author's address, how the fact came in (`Via`), and
 //! the addresses the author acts for. Only the daemon makes one, from what it
 //! authenticated: no command, frame or tool argument has a field for it, so
 //! nothing a client or an agent sends can claim another author.
 //!
 //! The store keeps an origin beside each event and each step, as JSON in the
-//! shape [`Origin`] serializes to.
+//! shape `Origin` serializes to.
 
 use std::fmt;
 use std::str::FromStr;
@@ -225,10 +225,10 @@ pub enum Via {
 /// author acts for.
 ///
 /// Only the daemon makes one, from what it authenticated, through
-/// [`crate::Identity`]. The fields are private and the constructors keep them
+/// `Identity`. The fields are private and the constructors keep them
 /// consistent: the author is never in its own `on_behalf_of`, the daemon is
 /// never in it, an address is in it once, and it is never longer than
-/// [`MAX_CHAIN`].
+/// `MAX_CHAIN`.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Origin {
