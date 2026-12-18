@@ -174,6 +174,7 @@ fn api(
         base_url: endpoint.base_url.clone(),
         env: environment(instance)?,
         search,
+        fetch_allow: instance.settings.fetch_allow.clone(),
         data_dir: data_dir.to_owned(),
     };
     botd_provider_api::driver(

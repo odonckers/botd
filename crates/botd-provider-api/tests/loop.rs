@@ -232,6 +232,7 @@ fn rig_with(api: Api, base_url: String, key: Option<(&str, &str)>, search: Optio
                 configured,
             },
             search,
+            fetch_allow: vec![],
             data_dir: dir.path().join("data"),
         },
         ledger,
@@ -1285,6 +1286,7 @@ fn settings_for(api: Api, fake: &Fake, key: Option<&str>, data: &Path) -> Settin
                 .collect(),
         },
         search: None,
+        fetch_allow: vec![],
         data_dir: data.to_owned(),
     }
 }
@@ -1395,6 +1397,7 @@ async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() 
                 ],
             },
             search: None,
+            fetch_allow: vec![],
             data_dir: dir.path().join("data"),
         },
         ledger_in(&dir),
@@ -1661,4 +1664,76 @@ async fn a_long_write_is_shown_cut_short() {
     let summary = asked_summary(&mut session).await;
     assert!(summary.len() < 2500, "{}", summary.len());
     assert!(summary.contains("10000 bytes"), "{summary}");
+}
+
+/// A model that asks to fetch `url`, then answers. The result of the fetch
+/// is what the second request carries.
+async fn fetched(
+    fetch_allow: &[&str],
+    url_of: impl Fn(u16) -> String + Send + Sync + 'static,
+) -> String {
+    let chat = AtomicUsize::new(0);
+    let port = Arc::new(std::sync::atomic::AtomicU16::new(0));
+    let seen_port = Arc::clone(&port);
+    let fake = Fake::start(move |req| {
+        if req.path == "/page" {
+            return Reply::Status(200, "the page text".to_owned());
+        }
+        match chat.fetch_add(1, Ordering::SeqCst) {
+            0 => call(
+                "call00001",
+                "fetch",
+                &json!({"url": url_of(seen_port.load(Ordering::SeqCst))}),
+            ),
+            _ => say("done"),
+        }
+    })
+    .await;
+    port.store(fake.addr.port(), Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    let mut settings = settings_for(Api::Openai, &fake, None, &dir.path().join("data"));
+    // The instance's own API is at a name, so its host is not the address.
+    settings.base_url = format!("http://localhost:{}/v1", fake.addr.port());
+    settings.fetch_allow = fetch_allow.iter().map(|h| (*h).to_owned()).collect();
+    let driver = botd_provider_api::driver(
+        ProviderInstanceId("api".to_owned()),
+        settings,
+        ledger_in(&dir),
+    )
+    .unwrap();
+    let mut session = driver
+        .open_session(OpenSession {
+            cwd,
+            thread: THREAD,
+            trusted: false,
+            tools: None,
+        })
+        .await
+        .unwrap();
+    let mode = PermissionMode::FullAccess;
+    ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "fetch it").await;
+    let events = until_end(&mut session.events).await;
+    assert_eq!(outcome(&events), TurnOutcome::Completed, "{events:#?}");
+    history_text(&fake.chats()[1])
+}
+
+#[tokio::test]
+async fn fetch_reaches_the_api_s_own_host_and_not_another_local_address() {
+    let own = fetched(&[], |port| format!("http://localhost:{port}/page")).await;
+    assert!(own.contains("the page text"), "{own}");
+    let other = fetched(&[], |port| format!("http://127.0.0.1:{port}/page")).await;
+    assert!(!other.contains("the page text"), "{other}");
+    assert!(other.contains("fetch does not reach"), "{other}");
+}
+
+#[tokio::test]
+async fn fetch_allow_adds_a_host_fetch_may_reach() {
+    let allowed = fetched(&["127.0.0.1"], |port| {
+        format!("http://127.0.0.1:{port}/page")
+    })
+    .await;
+    assert!(allowed.contains("the page text"), "{allowed}");
 }

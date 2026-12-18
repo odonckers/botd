@@ -689,7 +689,7 @@ impl TurnCtx {
                 tokio::select! {
                     biased;
                     () = self.active.cancel.cancelled() => ("Interrupted.".to_owned(), true, None, true),
-                    fetched = run::fetch(&self.config().client, url) => plain(fetched),
+                    fetched = self.config().fetcher.fetch(url) => plain(fetched),
                 }
             }
             "search" => {

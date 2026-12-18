@@ -12,7 +12,7 @@ use botd_provider::{BoxFuture, ProcessLedger, ProgramSpec, Stderr};
 use tokio::io::AsyncReadExt as _;
 use tokio_util::sync::CancellationToken;
 
-use crate::files::{head, tail};
+use crate::files::tail;
 
 /// How much of a command's output is kept to answer with. The model gets
 /// the last [`crate::files::MAX_BYTES`] of it.
@@ -177,43 +177,6 @@ Command timed out after {} seconds",
         text.push_str("(no output)");
     }
     (text, is_error)
-}
-
-/// Fetches `url` and answers with its text. A page is reduced to the text
-/// a reader would see. The instance's API key is never sent here.
-pub async fn fetch(client: &reqwest::Client, url: &str) -> Result<String, String> {
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("{url}: {e}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("{url}: only http and https URLs can be fetched"));
-    }
-    let response = client
-        .get(parsed)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|e| format!("{url}: {e}"))?;
-    let status = response.status();
-    let html = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|t| t.contains("html"));
-    let bytes = response.bytes().await.map_err(|e| format!("{url}: {e}"))?;
-    let bytes = &bytes[..bytes.len().min(2 * 1024 * 1024)];
-    let text = String::from_utf8_lossy(bytes);
-    if !status.is_success() {
-        return Err(format!("{url}: the server answered {status}"));
-    }
-    let text = if html {
-        html_text(&text)
-    } else {
-        text.into_owned()
-    };
-    let (mut out, cut) = head(&text);
-    if cut {
-        out.push_str("\n[Output truncated]");
-    }
-    Ok(out)
 }
 
 /// The text of an HTML page: tags dropped, scripts and styles removed.

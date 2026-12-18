@@ -18,6 +18,7 @@ use botd_provider::{
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use tokio::sync::mpsc;
 
+use crate::fetch::{self, Allow, Fetcher};
 use crate::models::{self, Model};
 use crate::session::ApiSession;
 use crate::{Api, Settings};
@@ -55,6 +56,9 @@ pub struct Config {
     /// thread's bearer token. It never goes through the instance's proxy,
     /// which would see the token.
     pub mcp_client: reqwest::Client,
+    /// `fetch`'s own client, which reaches the internet and not this
+    /// machine.
+    pub fetcher: Fetcher,
     /// What `bash` and `search` get: the instance's environment, less the key.
     pub tool_env: Vec<(OsString, OsString)>,
     pub search: Option<PathBuf>,
@@ -128,30 +132,46 @@ impl ApiDriver {
             .filter(|(name, _)| name != variable)
             .cloned()
             .collect();
-        let mut builder = reqwest::Client::builder()
-            .user_agent(concat!("botd/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(120))
-            .no_proxy();
         let lookup = |names: [&str; 2]| {
             env.iter()
                 .find(|(n, v)| names.iter().any(|x| n == x) && !v.is_empty())
                 .and_then(|(_, v)| v.to_str())
                 .map(str::to_owned)
         };
-        let https = lookup(["HTTPS_PROXY", "https_proxy"]);
-        let http = lookup(["HTTP_PROXY", "http_proxy"]);
-        if let Some(url) = https.or(http) {
-            let proxy = reqwest::Proxy::all(&url)
-                .map_err(|e| format!("the instance's proxy setting is not a URL: {e}"))?
-                .no_proxy(reqwest::NoProxy::from_string(
-                    &lookup(["NO_PROXY", "no_proxy"]).unwrap_or_default(),
-                ));
-            builder = builder.proxy(proxy);
-        }
-        let client = builder
+        let proxy_url =
+            lookup(["HTTPS_PROXY", "https_proxy"]).or_else(|| lookup(["HTTP_PROXY", "http_proxy"]));
+        let no_proxy = lookup(["NO_PROXY", "no_proxy"]).unwrap_or_default();
+        let builder = || -> Result<reqwest::ClientBuilder, String> {
+            let mut builder = reqwest::Client::builder()
+                .user_agent(concat!("botd/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(120))
+                .no_proxy();
+            if let Some(url) = &proxy_url {
+                let proxy = reqwest::Proxy::all(url)
+                    .map_err(|e| format!("the instance's proxy setting is not a URL: {e}"))?
+                    .no_proxy(reqwest::NoProxy::from_string(&no_proxy));
+                builder = builder.proxy(proxy);
+            }
+            Ok(builder)
+        };
+        let client = builder()?
             .build()
             .map_err(|e| format!("the HTTP client could not start: {e}"))?;
+        // `fetch` may reach what the instance's own API is at, which is
+        // often a server on this machine, and what the user listed.
+        let allow = Allow::new(
+            settings
+                .fetch_allow
+                .iter()
+                .cloned()
+                .chain(fetch::host_of(&settings.base_url)),
+        );
+        let fetcher = Fetcher::new(
+            builder()?,
+            allow,
+            proxy_url.as_deref().and_then(fetch::host_of),
+        )?;
         let mcp_client = reqwest::Client::builder()
             .user_agent(concat!("botd/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(15))
@@ -167,6 +187,7 @@ impl ApiDriver {
                 base_url: settings.base_url,
                 key,
                 client,
+                fetcher,
                 mcp_client,
                 tool_env,
                 search: settings.search,

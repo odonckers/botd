@@ -14,6 +14,7 @@
 mod catalog;
 mod conversation;
 mod driver;
+mod fetch;
 mod files;
 mod mcp;
 mod models;
@@ -66,6 +67,9 @@ pub struct Settings {
     pub env: Environment,
     /// A script that gives the `web` tools a `search`.
     pub search: Option<PathBuf>,
+    /// Hosts `fetch` may reach although they are local, besides the host
+    /// of `base_url`, which it always may.
+    pub fetch_allow: Vec<String>,
     /// botd's data folder, under which conversations are kept.
     pub data_dir: PathBuf,
 }
