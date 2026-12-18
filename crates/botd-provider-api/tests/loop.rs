@@ -1344,3 +1344,87 @@ async fn the_capabilities_name_what_the_driver_really_has() {
     }
     assert!(!caps.has(Feature::ProposedPlan) && !caps.has(Feature::Subagents));
 }
+
+#[tokio::test]
+async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() {
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy.local_addr().unwrap();
+    let proxied = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&proxied);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = proxy.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut sink = [0u8; 1024];
+            let _ = socket.read(&mut sink).await;
+        }
+    });
+    let chat = AtomicUsize::new(0);
+    let fake = Fake::start(move |req| {
+        if req.path == "/mcp" {
+            let id = req.body["id"].clone();
+            return match req.body["method"].as_str().unwrap_or_default() {
+                "initialize" => Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
+                "tools/list" => {
+                    Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": [{
+                    "name": "ping", "description": "Ping", "inputSchema": {"type": "object"}}]}}))
+                }
+                _ => Reply::Status(202, String::new()),
+            };
+        }
+        match chat.fetch_add(1, Ordering::SeqCst) {
+            0 => say("ok"),
+            _ => say("again"),
+        }
+    })
+    .await;
+    // The model's API is reached by name, and the proxy skips that name, so
+    // only the tool endpoint's address (an IP) would go to the proxy.
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    let driver = botd_provider_api::driver(
+        ProviderInstanceId("api".to_owned()),
+        Settings {
+            api: Api::Openai,
+            base_url: format!("http://localhost:{}/v1", fake.addr.port()),
+            env: Environment {
+                inherited: vec![],
+                configured: vec![
+                    ("HTTP_PROXY".into(), format!("http://{proxy_addr}").into()),
+                    ("NO_PROXY".into(), "localhost".into()),
+                ],
+            },
+            search: None,
+            data_dir: dir.path().join("data"),
+        },
+        ledger_in(&dir),
+    )
+    .unwrap();
+    let mut session = driver
+        .open_session(OpenSession {
+            cwd,
+            thread: THREAD,
+            trusted: false,
+            tools: Some(ToolEndpoint {
+                url: format!("http://{}/mcp", fake.addr),
+                token: "thread-token-secret".to_owned(),
+            }),
+        })
+        .await
+        .unwrap();
+    ensure(
+        &session,
+        THREAD,
+        PermissionMode::ApprovalRequired,
+        Tools::from_iter([]),
+        None,
+    )
+    .await;
+    turn(&session, THREAD, 1, PermissionMode::ApprovalRequired, "hi").await;
+    let events = until_end(&mut session.events).await;
+    assert_eq!(outcome(&events), TurnOutcome::Completed, "{events:#?}");
+    assert_eq!(proxied.load(Ordering::SeqCst), 0, "the proxy saw a request");
+    assert!(fake.all().iter().any(
+        |r| r.path == "/mcp" && r.header("authorization") == Some("Bearer thread-token-secret")
+    ));
+}

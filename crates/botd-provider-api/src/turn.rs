@@ -138,7 +138,7 @@ impl TurnCtx {
             let mut slot = self.inner.mcp.lock().await;
             if slot.is_none() {
                 *slot = Some(
-                    mcp::Mcp::connect(config.client.clone(), endpoint)
+                    mcp::Mcp::connect(config.mcp_client.clone(), endpoint)
                         .await
                         .map_err(Stop::Failed)?,
                 );

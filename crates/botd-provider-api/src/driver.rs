@@ -51,6 +51,10 @@ pub struct Config {
     pub key: Option<Key>,
     /// The key goes only on requests to the model's API, never on a fetch.
     pub client: reqwest::Client,
+    /// For botd's own tool endpoint, which is on this machine and gets the
+    /// thread's bearer token. It never goes through the instance's proxy,
+    /// which would see the token.
+    pub mcp_client: reqwest::Client,
     /// What `bash` and `search` get: the instance's environment, less the key.
     pub tool_env: Vec<(OsString, OsString)>,
     pub search: Option<PathBuf>,
@@ -148,6 +152,13 @@ impl ApiDriver {
         let client = builder
             .build()
             .map_err(|e| format!("the HTTP client could not start: {e}"))?;
+        let mcp_client = reqwest::Client::builder()
+            .user_agent(concat!("botd/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(120))
+            .no_proxy()
+            .build()
+            .map_err(|e| format!("the HTTP client could not start: {e}"))?;
         Ok(Self {
             capabilities: capabilities(),
             config: Arc::new(Config {
@@ -156,6 +167,7 @@ impl ApiDriver {
                 base_url: settings.base_url,
                 key,
                 client,
+                mcp_client,
                 tool_env,
                 search: settings.search,
                 data_dir: settings.data_dir,
