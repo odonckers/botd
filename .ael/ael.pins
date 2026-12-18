@@ -167,7 +167,7 @@
     "invariant.handoff_is_durable_before_acknowledged": {
       "verifier_files": {
         "crates/botd-domain/tests/tasks.rs": {
-          "content_hash": "61ceb29bbe8fd40674d06e5d082443f5fc01cba65bb86bd80340582f5cd42de1"
+          "content_hash": "702b27f84a4b7edb466ec628fd9f7f2d3e991bf0fa14d2e6b64282e460d73e16"
         }
       },
       "verifier_symbols": {
@@ -565,7 +565,7 @@
     "interface.event_log_format": {
       "verifier_files": {
         "crates/botd-domain/tests/stored_format.rs": {
-          "content_hash": "90954d273b9c6463651b54a5c111cac00b03d6474ad71dbacc2a36d71390449b"
+          "content_hash": "7491147c01815593e173a210053e1962d9f78700ef1b3625acb0cf413be0a231"
         }
       },
       "verifier_symbols": {
@@ -640,7 +640,7 @@
       },
       "verifier_files": {
         "crates/botd-domain/tests/tasks.rs": {
-          "content_hash": "61ceb29bbe8fd40674d06e5d082443f5fc01cba65bb86bd80340582f5cd42de1"
+          "content_hash": "702b27f84a4b7edb466ec628fd9f7f2d3e991bf0fa14d2e6b64282e460d73e16"
         }
       },
       "verifier_symbols": {
@@ -654,7 +654,7 @@
     "state.engine::task": {
       "signatures": {
         "crates::botd-domain::src::bot::BotStream": {
-          "file": "crates/botd-domain/src/bot.rs",
+          "file": "crates/botd-domain/src/bot/mod.rs",
           "signature_hash": "e1b9ead7551c76b6dbac3dd7b80ae4812ff58fe47e2d3268a770d2c4aafcc93e"
         },
         "crates::botd-domain::src::task::Task": {
@@ -664,7 +664,7 @@
       },
       "verifier_files": {
         "crates/botd-domain/tests/tasks.rs": {
-          "content_hash": "61ceb29bbe8fd40674d06e5d082443f5fc01cba65bb86bd80340582f5cd42de1"
+          "content_hash": "702b27f84a4b7edb466ec628fd9f7f2d3e991bf0fa14d2e6b64282e460d73e16"
         },
         "crates/botd-protocol/tests/shell.rs": {
           "content_hash": "530e89e863cfc3e5f1eba25279e22c3e683ef40d9fb9f43f0bc1db9ba737aca1"
