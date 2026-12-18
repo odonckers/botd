@@ -8,6 +8,7 @@ botd installs three programs. `bot` is the one you use: it opens the terminal UI
 A few rules hold for every command:
 
 - `-c table.key=value` sets a [configuration](./configuration.md) key for one run. Repeat it for more keys.
+- `--host <name>` runs the command against a daemon from [`[hosts]`](./configuration.md#hostsname), such as one on another machine, instead of the default host. `bot config`, `bot soul`, `bot backup`, `bot restore` and `bot bridge` work on this machine only and refuse it.
 - An id, of a task, session, thread, decision, memory or step, can be given as a prefix of it when the prefix names one thing. Lists print the fewest digits that do, eight at least.
 - A command that takes words (a prompt, a question, a thought) reads them from standard input when you give `-`, or give none and the input is not a terminal.
 - `--json` prints JSON for scripts, where a command has it.
@@ -381,6 +382,24 @@ bot soul edit writer          # opens $EDITOR on a terminal
 ```
 
 Reads and writes a bot's [soul](./souls.md). `show <bot>` prints it. `edit <bot>` reads the new text from standard input when it is not a terminal and opens `$EDITOR` when it is. The change is checked and recorded like any [`bot config`](#bot-config) change, and what happens to it follows the `soul` key of the bot whose soul it is: `ask` waits for your yes in the decision queue, `tell` writes it at once, and `locked` refuses an agent. You are never held to those.
+
+## `bot bridge`
+
+```sh
+ssh nas bot bridge
+```
+
+Copies its standard input and output to the daemon on its own machine, starting it first when none runs and the `local` host's `autostart` allows. You rarely run it yourself: a host's bridge route runs it on the other machine, over SSH or Tailscale SSH, and `bot` on this machine talks to that daemon through it.
+
+```toml
+[hosts.nas]
+routes = [{ kind = "bridge", command = ["ssh", "nas", "bot", "bridge"] }]
+```
+
+Then `bot --host nas` opens the TUI on the daemon on `nas`, and the commands that talk to a daemon take `--host nas` too. A folder on this machine means nothing to `nas`, so name a project by its full path there: `bot --host nas new --project /srv/site`.
+
+- **No prompts.** The bridge runs outside the terminal's foreground, so it cannot ask for a password or a passphrase. Use a key in your SSH agent, or Tailscale SSH. A bridge that fails shows what its command printed.
+- **Who you are there.** The bridge reads no frames. The daemon on `nas` sees an operator on its own socket, since SSH already checked who you are. That holds for anything that can run `ssh nas`, an agent on this machine included, so give agents no SSH key you would not let them use.
 
 ## `bot help`
 

@@ -27,6 +27,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [`bot project`](./docs/commands.md#bot-project) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
+| Remote attach over a bridge | `bot --host <name>` through a host's bridge route, such as `ssh nas bot bridge`. | [`bot bridge`](./docs/commands.md#bot-bridge) |
 
 ### Being built in milestone 3
 
@@ -45,7 +46,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Notifications from the daemon | 4 | [Configuration](./docs/configuration.md#notify) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
-| Remote attach with `bot bridge` | 7 | [Working across machines](./plans/machines.md) |
+| Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |
 | Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
 | The Codex harness, Git checkpoints and worktrees, presets and workflows | 8 | [Harnesses](./docs/harnesses.md) |
 | Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
