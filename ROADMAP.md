@@ -143,6 +143,21 @@ botd is not only one daemon on one laptop. You run one on your own machine for y
 - **Memory follows the reader.** botmemd serves one person, so a shared daemon points its bots at a memory server built for many readers. The memory protocol already names who is reading, so a shared bot recalls only what each reader may see.
 - **Open like the rest.** Addresses, message origins, daemon links and membership are part of the published protocols, so another daemon can join a botd team, and any front end can follow any daemon it is allowed into.
 
+## A desktop for bots
+
+Some work has no command line: a web app with no API, a form, a desktop program. A bot can do that work on a Linux desktop of its own, which runs in a container in the background and never touches your screen, mouse or keyboard. You can watch it and take over at any time.
+
+- **A container, on every system.** botd starts the desktop with the container runtime you already have: Podman or Docker on Linux, Apple's `container`, Podman, Docker or OrbStack on macOS, and Docker or Podman under WSL 2 on Windows. `[desktop] runtime` names one, or `auto` takes the first it finds. botd ships no virtual machine of its own. On a Mac each desktop is then a small Linux VM, and on Linux it is an ordinary container.
+- **One image, built in the open.** The image, `ghcr.io/odonckers/botd-desktop`, is built in CI from a Containerfile in this repository: Debian, a virtual X display (Xvfb), a light window manager, Firefox and a few common apps. `[desktop] image` can name your own image built on it, with the apps your work needs.
+- **X11 inside, for now.** Screenshots and input through X11 work for every app and need nothing from the app. A small Rust program in the image, `botd-desktopd`, takes screenshots and sends clicks and keys through the X server, and answers botd over a socket. Wayland can come later behind the same program.
+- **One desktop per bot.** A bot's desktop keeps its home folder in a volume, so its browser sign-ins and settings outlast a restart, the way its memory does. A task can ask for a throwaway desktop instead, removed when the task ends. A desktop starts when a bot first uses it and stops after `[desktop] idle_stop` with no use.
+- **A tool kind like the others.** `desktop` joins `web`, `read`, `edit` and `shell` in the `tools` of a profile or bot file, and is off unless listed. Agents get the desktop as tools on the agent tool endpoint: screenshot, zoom, click, drag, scroll, type, key and wait, the same actions as Claude's computer use tool, so Claude models use them as they were trained to. Codex and any other provider get the same tools. Screenshots are scaled to 1280 by 800 by default, which keeps each one cheap.
+- **Scripts before screenshots.** `bot desktop exec <bot> <command>` runs a command inside a bot's desktop, and a script can do the same, so a flow that is the same every time runs as a script with no model. A bot that clicks through the same steps twice proposes a script for them, as it does for any repeated work.
+- **Watch it, take it over.** Each desktop serves VNC on the loopback address only, with a password botd makes for it. `bot desktop view <bot>` opens it in the viewer named in `[tools] vnc`, by default your system's own: Screen Sharing on macOS, or Remmina or TigerVNC on Linux. When you move the mouse or type in it, the bot's desktop tools wait until you hand the desktop back. A bot that needs you, to sign in or to solve a captcha, asks with a decision and waits.
+- **Walled off from your machine.** A desktop sees none of your files. It shares one folder with botd, `exchange/` in the desktop's directory under `$XDG_DATA_HOME/botd/desktops/`, and a file a bot leaves there can be attached to its task. Its network is open by default, since most of the work is on the web, and `[desktop] network = "none"` closes it. botd never types a secret into a desktop; you sign in yourself.
+- **Out in the open.** `botd status` lists each running desktop with its container, and `bot desktop list`, `stop` and `reset` manage them. Every desktop action is a step in the activity log, and `[desktop] record` keeps the screenshot of each step as an attachment, so you can see what a bot saw and did. `desktop` can go in `ask_before` like any other gated step.
+- **Your own screen, later.** Driving your real apps on your own screen is a separate, opt-in mode for later. It needs a different permission model, since a bot there acts as you on everything you have open.
+
 ## Milestones
 
 Each milestone has a tracking issue. Each one ends with something you can run.
@@ -253,3 +268,14 @@ Your bots reach bots on your other daemons and on a team's, and everyone follows
 - Shared threads: many members' front ends subscribed to one bot's thread, and a picker that spans daemons.
 - A refusal to run a shared bot on a plan login, and the docs for running a team daemon on an API key.
 - The daemon link and membership specifications, with validation cases.
+
+### 11. A desktop for bots
+
+A bot can do work that needs a screen, on a Linux desktop in a container, while you keep working.
+
+- The `botd-desktop` image and its Containerfile, with `botd-desktopd` for screenshots and input, built and published by CI.
+- Runtime discovery and `[desktop]` settings: runtime, image, size, network, idle stop and record.
+- Desktops per bot with a home volume, throwaway desktops per task, and `botd status` showing both.
+- The `desktop` tool kind and its tools on the agent tool endpoint, mapped by each provider adapter.
+- `bot desktop list`, `view`, `exec`, `stop` and `reset`, with VNC on loopback and take-over that pauses the bot.
+- The `exchange/` folder, desktop steps in the activity log, and `desktop` in `ask_before`.
