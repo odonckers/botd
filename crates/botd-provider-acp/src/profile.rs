@@ -29,6 +29,8 @@ pub struct AcpAgent {
     pub modes: &'static [(PermissionMode, &'static str)],
     /// How to hold the agent to some kinds of tool, if it can be.
     pub tools: Option<ToolLimit>,
+    /// The agent's own files that decide what it loads, if botd knows them.
+    pub files: Option<AgentFiles>,
     /// The ids of the config options that pick the model and its thinking
     /// level, for an agent that does not label them with a category.
     pub model_option: &'static str,
@@ -47,6 +49,29 @@ pub struct ToolLimit {
     pub nothing: &'static str,
 }
 
+/// Files of the agent that can undo what botd asks of it. Paths are relative:
+/// to the agent's home folder, or to the project's folder.
+#[derive(Debug)]
+pub struct AgentFiles {
+    /// The home folder under the user's own home, when the home variable is
+    /// not set.
+    pub default_home: &'static str,
+    /// The agent's store of the folders it trusts, in its home. A folder it
+    /// trusts gets its project configuration loaded.
+    pub trust_file: &'static str,
+    /// The key of the store's list of trusted folders.
+    pub trusted_key: &'static str,
+    /// The key of the store's list of folders it does not trust.
+    pub untrusted_key: &'static str,
+    /// The folder of agent profiles in the agent's home.
+    pub user_profiles: &'static str,
+    /// The folder of agent profiles in a project.
+    pub project_profiles: &'static str,
+    /// The top-level keys of a profile file that set which tools the agent
+    /// has, and so outrank the environment's tool allowlist.
+    pub tool_keys: &'static [&'static str],
+}
+
 impl AcpAgent {
     /// An agent botd has no table entry for.
     pub const UNKNOWN: Self = Self {
@@ -56,6 +81,7 @@ impl AcpAgent {
         fixed_env: &[],
         modes: &[],
         tools: None,
+        files: None,
         model_option: "model",
         thinking_option: None,
     };
@@ -91,7 +117,9 @@ impl AcpAgent {
 /// `vibe/core/agents/models.py`. A server may hide `smart-approve`, so a mode
 /// counts only when the session lists it. Its settings read `VIBE_*`
 /// variables over its user and project config, and a list setting is a JSON
-/// array.
+/// array. An agent profile outranks those variables, though, so a profile file
+/// that sets `enabled_tools` or `disabled_tools` (`$VIBE_HOME/agents/*.toml`,
+/// or `.vibe/agents/*.toml` in a project Vibe trusts) undoes the allowlist.
 const VIBE: AcpAgent = AcpAgent {
     name: "Mistral Vibe",
     binary: "vibe-acp",
@@ -107,6 +135,15 @@ const VIBE: AcpAgent = AcpAgent {
         variable: "VIBE_ENABLED_TOOLS",
         names: vibe_tools,
         nothing: "re:^$",
+    }),
+    files: Some(AgentFiles {
+        default_home: ".vibe",
+        trust_file: "trusted_folders.toml",
+        trusted_key: "trusted",
+        untrusted_key: "untrusted",
+        user_profiles: "agents",
+        project_profiles: ".vibe/agents",
+        tool_keys: &["enabled_tools", "disabled_tools"],
     }),
     model_option: "model",
     thinking_option: Some("thinking"),

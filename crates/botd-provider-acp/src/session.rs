@@ -25,6 +25,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
 use crate::agent_process::{Reader, Spawn, decline};
+use crate::files::Files;
 use crate::profile::AcpAgent;
 use crate::transport::{CallError, Inbound, Transport};
 use crate::turn::Mapper;
@@ -348,11 +349,36 @@ impl AcpSession {
         )])
     }
 
+    /// Fails when a file of the agent's own would give the thread tools the
+    /// limit leaves out. The environment's allowlist is the lowest layer that
+    /// can be overruled, and botd does not emulate a limit the agent does not
+    /// keep.
+    fn refuse_overridden_tools(&self, tools: &Tools) -> Result<(), ProviderError> {
+        if tools.is_all() {
+            return Ok(());
+        }
+        let launch = &self.inner.launch;
+        let Some(files) = Files::of(launch.agent, &launch.spawn.env) else {
+            return Ok(());
+        };
+        let overriding = files.tool_overrides(&launch.cwd);
+        if overriding.is_empty() {
+            return Ok(());
+        }
+        let list: Vec<String> = overriding.iter().map(|p| p.display().to_string()).collect();
+        Err(ProviderError::Failed(format!(
+            "{} would ignore botd's tool limit: {} sets which tools it has, and its own files outrank the limit botd passes. Remove that setting, or run this thread where `tools` lists every kind",
+            launch.agent.name,
+            list.join(", ")
+        )))
+    }
+
     /// Starts the process for `request` and opens the conversation.
     async fn start(&self, request: &EnsureThread) -> Result<NativeThreadRef, ProviderError> {
         let inner = &self.inner;
         let agent = inner.launch.agent;
         let extra = self.tool_env(&request.tools)?;
+        self.refuse_overridden_tools(&request.tools)?;
         let started = inner
             .launch
             .spawn

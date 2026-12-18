@@ -17,6 +17,7 @@ use botd_provider::{
 };
 
 use crate::agent_process::{Reader, Spawn, decline};
+use crate::files::Files;
 use crate::profile::AcpAgent;
 use crate::session::{AcpSession, Launch};
 use crate::transport::CallError;
@@ -124,7 +125,11 @@ pub async fn discover(spawn: &Spawn) -> Result<Found, Missing> {
     }
     let found = tokio::time::timeout(DISCOVERY_DEADLINE, ask(spawn, &scratch))
         .await
-        .unwrap_or_else(|_| Err(Missing::NotAcp("no answer in time".to_owned())));
+        .unwrap_or_else(|_| {
+            Err(Missing::NotAcp(
+                "it gave no answer within the discovery deadline".to_owned(),
+            ))
+        });
     let _ = std::fs::remove_dir(&scratch);
     found
 }
@@ -269,6 +274,21 @@ impl ProviderDriver for AcpDriver {
 
     fn open_session(&self, request: OpenSession) -> BoxFuture<'_, Result<Session, ProviderError>> {
         Box::pin(async move {
+            // The agent loads a project's own configuration, hooks and tools
+            // from a folder it trusts. botd does not trust this project, and
+            // would not know the agent loaded it.
+            if !request.trusted
+                && let Some(files) = Files::of(self.agent, &self.spawn.env)
+                && let Some(entry) = files.trusts(&request.cwd)
+            {
+                return Err(ProviderError::Failed(format!(
+                    "{} trusts {} (listed in {}), so it would load the project's own configuration, but botd does not trust this project. Trust the project in botd, or untrust it in {} by removing that entry",
+                    self.agent.name,
+                    entry.display(),
+                    files.trust_file().display(),
+                    self.agent.name
+                )));
+            }
             Ok(AcpSession::open(Launch {
                 spawn: Arc::clone(&self.spawn),
                 agent: self.agent,
