@@ -295,6 +295,14 @@ table! {
         /// one argument and prints the results. Empty means the instance has `fetch` and no
         /// `search`. An absolute path or one under `~/`.
         search: MaybePath = r#""""#, Boot, Machine;
+        /// Hosts an `api` instance's `fetch` may reach although they are on this machine or its
+        /// network: names or addresses, with no scheme or port, as in
+        /// `["docs.internal", "10.0.0.7"]`. `fetch` refuses loopback, private, shared
+        /// (`100.64.0.0/10`), link-local, unspecified and multicast addresses, so a page the model
+        /// reads cannot send it to a service on this machine. The host of `base_url` is always
+        /// allowed. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names, and botd can check
+        /// only addresses written in the URL.
+        fetch_allow: Vec<String> = "[]", Boot, Machine;
         /// Model ids to leave out of the model picker.
         hidden_models: Vec<String> = "[]", Live, Machine;
         /// Close a session's process after this long with no turn running. The thread resumes in

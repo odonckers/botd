@@ -278,6 +278,9 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
                     .map(crate::value::CredentialPath::as_str)
             )
         }
+        ["providers", name, "fetch_allow"] => {
+            format!("{:?}", config.providers.get(name)?.settings.fetch_allow)
+        }
         ["hosts", name, "routes"] => format!("{:?}", config.hosts.get(name)?.routes),
         ["hosts", name, "default"] => host(name)?.default.to_string(),
         ["hosts", name, "autostart"] => host(name)?.autostart.to_string(),

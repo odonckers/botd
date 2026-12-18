@@ -1111,3 +1111,27 @@ fn an_api_instance_names_its_format_unless_it_is_mistral_api() {
     let error = load(&paths).unwrap_err().to_string();
     assert!(error.contains("providers.local.base_url"), "{error}");
 }
+
+/// `fetch_allow` names the hosts an `api` instance's `fetch` may reach
+/// although they are on this machine's network, and is empty by default.
+#[test]
+fn fetch_allow_lists_hosts_and_is_empty_by_default() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(
+        &paths,
+        "[providers.local]\ndriver = \"api\"\napi = \"openai\"\n",
+    );
+    let config = load(&paths).unwrap().config;
+    assert!(config.providers["local"].settings.fetch_allow.is_empty());
+
+    write_config(
+        &paths,
+        "[providers.local]\ndriver = \"api\"\napi = \"openai\"\nfetch_allow = [\"docs.internal\", \"10.0.0.7\"]\n",
+    );
+    let config = load(&paths).unwrap().config;
+    assert_eq!(
+        config.providers["local"].settings.fetch_allow,
+        ["docs.internal", "10.0.0.7"]
+    );
+}
