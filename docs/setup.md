@@ -1,5 +1,5 @@
 ---
-title: Set up botd
+title: Set up your bots
 description: "Three ways to set botd up: talk to chief, its default bot; have your own coding agent run bot commands; or edit the TOML files by hand."
 ---
 

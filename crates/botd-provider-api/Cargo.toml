@@ -1,0 +1,29 @@
+[package]
+name = "botd-provider-api"
+description = "botd provider adapter that runs the agent loop itself against a model API, Mistral first"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+botd-provider.workspace = true
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "json"] }
+futures-util = { version = "0.3.34", default-features = false }
+regex = "1.13.2"
+ignore = "0.4.35"
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v4"] }
+globset = { version = "0.4.22", default-features = false }
+tokio-util = { version = "0.7.20", default-features = false }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net"] }
+
+[lints]
+workspace = true

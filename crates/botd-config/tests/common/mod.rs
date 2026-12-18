@@ -53,6 +53,7 @@ fn string_sample(rule: StrRule, default: Option<&str>) -> String {
         StrRule::NameOrEmpty | StrRule::Name => "chief",
         StrRule::Uuid => "0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7",
         StrRule::MemoryServer => "http://127.0.0.1:4673",
+        StrRule::HttpUrl => "http://127.0.0.1:11434/v1",
         StrRule::DatabaseUrl => "postgres://botd@db.example/botd",
     };
     format!("\"{text}\"")

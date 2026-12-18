@@ -123,7 +123,8 @@ ael.Operation(ref.component("store"), "commit") {
         VersionConflict = "The stream version moved since the caller read it. Nothing is written. The caller must reload and decide again."
         IgnoredEvent = "The reducer did not apply one of the batch's events to the state the caller decided against. Nothing is written. This is a bug in the caller, not a retryable condition."
         CommandIdTaken = "The command id already has a receipt on another stream. Nothing is written. A client reused an id, and telling it the command was accepted would be false."
-        Unencodable = "An event of the batch has no stored form, for example a payload with no type. Nothing is written. This is a bug in the caller."
+        Unencodable = "An event of the batch has no stored form, for example a payload with no type, or text that PostgreSQL cannot keep in a column, which is a NUL. Nothing is written. This is a bug in the caller."
+        UnencodableEffect = "A pending effect of the batch holds text that PostgreSQL cannot keep in a column, which is a NUL. Nothing is written. This is a bug in the caller."
         EffectIdTaken = "A pending effect in the batch uses a command id that is already pending, already has a receipt, or is the batch's own command. Nothing is written."
         StorageFailure = "PostgreSQL reported an error or could not be reached. The outcome is unknown, because a commit that fails late can still be found committed after a restart. The caller retries with the same command id, which returns the stored outcome if the batch did commit, and never decides the command again under a new id."
     }
@@ -620,7 +621,7 @@ ael.Invariant("secrets_stay_out_of_the_record") {
     statement = "No thread token, device token, database password or value of a config key marked secret is written to a step or an event. Adapters redact them from prompts, tool input and tool output before recording."
     rationale = "The record is kept forever and bots can read it. A secret in it would leak to every reader for good."
     category = "security"
-    scope = [ref.component("store"), ref.component("engine"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
+    scope = [ref.component("store"), ref.component("engine"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_api_loop")]
 }
 
 ael.Operation(ref.component("store"), "record_step") {
@@ -678,7 +679,7 @@ ael.Config(ref.component("store"), "database") {
 
 ael.Config(ref.component("store"), "postgres_bin") {
     title = "store.postgres_bin"
-    statement = "The directory holding `initdb` and `postgres` for the managed cluster. Empty means the first found on `PATH`."
+    statement = "The directory holding `initdb`, `postgres` and `pg_ctl` for the managed cluster, which must be PostgreSQL 16 or newer. Empty means the first directory with all three whose `postgres` is that new, looking on `PATH`, then where `pg_config --bindir` points, then in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`, the newest version first."
     set_at = "boot"
 }
 

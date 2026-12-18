@@ -249,6 +249,38 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
         ["store", "postgres_bin"] => format!("{:?}", config.store.postgres_bin),
         ["tui", "rex"] => format!("{:?}", config.tui.rex),
         ["providers", name, "driver"] => format!("{:?}", config.providers.get(name)?.driver),
+        ["providers", name, "api"] => {
+            format!(
+                "{:?}",
+                config.providers.get(name)?.api.as_ref().map(|e| e.api)
+            )
+        }
+        ["providers", name, "base_url"] => {
+            format!(
+                "{:?}",
+                config
+                    .providers
+                    .get(name)?
+                    .api
+                    .as_ref()
+                    .map(|e| &e.base_url)
+            )
+        }
+        ["providers", name, "search"] => {
+            format!(
+                "{:?}",
+                config
+                    .providers
+                    .get(name)?
+                    .settings
+                    .search
+                    .get()
+                    .map(crate::value::CredentialPath::as_str)
+            )
+        }
+        ["providers", name, "fetch_allow"] => {
+            format!("{:?}", config.providers.get(name)?.settings.fetch_allow)
+        }
         ["hosts", name, "routes"] => format!("{:?}", config.hosts.get(name)?.routes),
         ["hosts", name, "default"] => host(name)?.default.to_string(),
         ["hosts", name, "autostart"] => host(name)?.autostart.to_string(),

@@ -5,7 +5,7 @@
 //! server, the wire protocol and `bot log`. A time, a cursor and a kind are
 //! checked where they come in, from the command line or off the wire, so
 //! everything past that holds a value that is valid, never text that might
-//! not be. The [activity log](../../../docs/log.md) describes the rows.
+//! not be. [`bot log`](../../../docs/commands.md#bot-log) describes the rows.
 
 use std::fmt;
 use std::str::FromStr;
@@ -33,7 +33,7 @@ macro_rules! step_kinds {
         /// event's type. That is no kind of step, and the `activity` view
         /// makes it.
         ///
-        /// The [activity log](../../../docs/log.md) lists the kinds, and a
+        /// [`bot log`](../../../docs/commands.md#bot-log) lists the kinds, and a
         /// test holds it to this list.
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         pub enum StepKind {
@@ -653,15 +653,16 @@ mod tests {
 
     use super::*;
 
-    /// The kinds in the table of `docs/log.md` are the kinds there are.
+    /// The kinds in the table under `bot log` in `docs/commands.md` are the
+    /// kinds there are.
     #[test]
     fn the_kinds_of_step_are_the_ones_the_docs_list() {
-        let page = include_str!("../../../docs/log.md");
+        let page = include_str!("../../../docs/commands.md");
         let table = page
-            .split("### Kinds")
+            .split("| Kind | Records |")
             .nth(1)
-            .and_then(|rest| rest.split("\n## ").next())
-            .expect("a Kinds section");
+            .and_then(|rest| rest.split("\n\n").next())
+            .expect("a table of kinds");
         let mut documented: Vec<&str> = table
             .lines()
             .filter(|line| line.starts_with("| `"))

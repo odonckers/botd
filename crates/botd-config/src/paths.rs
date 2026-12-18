@@ -130,10 +130,19 @@ locations! {
     LegacyDatabase: Data, "botd.db", "botd.db",
         "botd's event log before 0.2, imported once into PostgreSQL and kept.",
         "Yes, once botd has started and imported it. Until then it holds your history.";
+    /// What `bot backup` writes by default: one folder for each backup.
+    Backups: Data, "backups", "backups/botd-<time>/",
+        "What `bot backup` writes: a folder for each backup, with `database.dump` and `attachments/`. See [Back up and restore](./backup.md).",
+        "Yes. Keep a copy somewhere else first: a backup beside the data it protects does not survive losing the disk.";
     ServerLock: Data, "server.lock", "server.lock",
         "The lock that keeps a second server from opening the database.", "Not while the server runs.";
     Attachments: Data, "attachments", "attachments/",
         "Files and images you attached, stored by content hash.", "No. Threads refer to them.";
+    /// The folder of an `api` instance's conversations. A conversation's file is
+    /// `<this>/<instance>/<id>.jsonl`.
+    Conversations: Data, "conversations", "conversations/<instance>/<id>.jsonl",
+        "Each conversation an `api` provider instance holds, as a JSONL file you can read.",
+        "No. The threads that use them cannot resume.";
     Worktrees: Data, "worktrees", "worktrees/", "Git worktrees botd created for threads.", "No. Remove worktrees from botd instead.";
     /// The directory of bot homes. See [`XdgPaths::bot_home`].
     BotHomes: Data, "bots", "bots/<name>/",

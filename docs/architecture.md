@@ -44,7 +44,7 @@ flowchart TB
 
 ## Bots, tasks, threads and sessions
 
-The engine runs bots, the tasks handed to them, the threads that do the work, and plain sessions. [Concepts](./concepts.md) draws how they relate and defines each one.
+The engine runs bots, the tasks handed to them, the threads that do the work, and plain sessions. [Architecture](./concepts.md) draws how they relate and defines each one.
 
 ## The protocols
 
@@ -95,6 +95,7 @@ flowchart LR
     cmp_protocol["protocol"]
     cmp_provider_5f_acp["provider_acp"]
     cmp_provider_5f_api["provider_api"]
+    cmp_provider_5f_api_5f_loop["provider_api_loop"]
     cmp_provider_5f_claude["provider_claude"]
     cmp_provider_5f_codex["provider_codex"]
     cmp_server["server"]
@@ -108,6 +109,7 @@ flowchart LR
     cmp_codex_5f_cli["codex_cli"]
     cmp_git_5f_cli["git_cli"]
     cmp_memory_5f_server["memory_server"]
+    cmp_model_5f_api["model_api"]
     cmp_postgres["postgres"]
     cmp_rex["rex"]
   end
@@ -115,6 +117,7 @@ flowchart LR
   cmp_cli --> cmp_client
   cmp_cli --> cmp_engine
   cmp_cli --> cmp_provider_5f_acp
+  cmp_cli --> cmp_provider_5f_api_5f_loop
   cmp_cli --> cmp_provider_5f_claude
   cmp_cli --> cmp_provider_5f_codex
   cmp_cli --> cmp_server
@@ -128,6 +131,8 @@ flowchart LR
   cmp_memory --> cmp_memory_5f_server
   cmp_provider_5f_acp --> cmp_acp_5f_agent
   cmp_provider_5f_acp -->|"via provider_adapter"| cmp_provider_5f_api
+  cmp_provider_5f_api_5f_loop --> cmp_model_5f_api
+  cmp_provider_5f_api_5f_loop -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_provider_5f_claude --> cmp_claude_5f_cli
   cmp_provider_5f_claude -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_provider_5f_codex --> cmp_codex_5f_cli

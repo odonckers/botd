@@ -61,6 +61,8 @@ pub enum StrRule {
     CredentialPath,
     /// An absolute path or one under `~/`, or `""` for none.
     PathOrEmpty,
+    /// An `http://` or `https://` URL with a host.
+    HttpUrl,
     /// `botmemd`, `off`, an absolute path or a path under `~/` to a Unix
     /// socket, or an `http://` or `https://` URL.
     MemoryServer,
@@ -260,6 +262,9 @@ impl StrRule {
                         .map_err(|reason| format!("is not {}: {reason}", self.describe()))
                 };
             }
+            Self::HttpUrl => ["http://", "https://"]
+                .iter()
+                .any(|scheme| s.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty())),
             Self::NameOrEmpty => s.is_empty() || Name::new(s).is_ok(),
             Self::Name => Name::new(s).is_ok(),
             Self::Uuid => is_uuid(s),
@@ -285,6 +290,7 @@ impl StrRule {
             Self::EnvName => "an environment variable name",
             Self::CredentialPath => "an absolute path or a path under `~/`",
             Self::PathOrEmpty => "an absolute path, a path under `~/`, or empty",
+            Self::HttpUrl => "an `http://` or `https://` URL",
             Self::MemoryServer => {
                 "`botmemd`, `off`, a socket path, or an `http://` or `https://` URL"
             }
@@ -672,6 +678,8 @@ string_newtype! {
     EnvName => StrRule::EnvName;
     /// A path to a file that holds a credential. Never the credential itself.
     CredentialPath => StrRule::CredentialPath;
+    /// An `http://` or `https://` URL.
+    HttpUrl => StrRule::HttpUrl;
     /// The name of a bot, or empty.
     NameRef => StrRule::NameOrEmpty;
     /// A UUID, such as a bot's id.
@@ -805,7 +813,9 @@ choice! {
         ConventionalCommits = "conventional_commits",
         Custom = "custom",
     }
-    Driver { Claude = "claude", Codex = "codex", Acp = "acp" }
+    Driver { Claude = "claude", Codex = "codex", Acp = "acp", Api = "api" }
+    /// The wire format an `api` instance speaks.
+    Api { Mistral = "mistral", Openai = "openai" }
     Rex { Auto = "auto", Off = "off" }
     Border { Rounded = "rounded", Plain = "plain", Thick = "thick", Double = "double", None = "none" }
     Panes { Relaxed = "relaxed", Boxed = "boxed", Compact = "compact" }

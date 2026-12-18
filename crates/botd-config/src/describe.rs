@@ -112,6 +112,7 @@ fn string_schema(rule: StrRule) -> Json {
         StrRule::EnvName => Some("^[A-Za-z_][A-Za-z0-9_]*$"),
         StrRule::CredentialPath => Some("^(/|~/)"),
         StrRule::PathOrEmpty => Some("^((/|~/).*)?$"),
+        StrRule::HttpUrl => Some("^https?://.+$"),
         StrRule::MemoryServer => Some("^(botmemd|off|/.*|~/.*|https?://.+)$"),
         StrRule::DatabaseUrl => Some("^(managed|postgres(ql)?://.+)$"),
         StrRule::NameOrEmpty => Some("^[a-z0-9-]*$"),

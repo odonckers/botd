@@ -1,5 +1,5 @@
 ---
-title: Why botd is a daemon
+title: Why a daemon
 description: "botd runs agents as a service of the operating system, open to anyone through published protocols, with memory owned by the people whose data it is."
 ---
 
@@ -36,7 +36,7 @@ In botd, memory is its own service, reached only through the open memory protoco
 - **You can take it with you.** Export a mind, import it elsewhere, or swap botmemd for another memory server by changing one line of config. botd keeps working, because it knows memory only through the protocol.
 - **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](https://github.com/odonckers/botd/blob/main/plans/machines.md).
 
-[Manage a bot's memory](./memory.md) covers how to set this up and how to see or fix what a bot remembers.
+[Bot memory](./botmemd.md) covers the server botd ships, and [`bot memory`](./commands.md#bot-memory) how to see or fix what a bot remembers.
 
 ## What this asks of botd
 

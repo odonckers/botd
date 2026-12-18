@@ -20,7 +20,7 @@ ael.Invariant("capabilities_are_honest") {
     statement = "An adapter declares a capability only when the provider really has it. It never emulates a missing permission mode, plan mode, rollback or steering by other means, and it passes the provider's own approval options through unchanged."
     rationale = "The engine and the client decide what to offer from capabilities alone. An emulated capability behaves differently from the real one in ways the user cannot see."
     category = "consistency"
-    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_api_loop")]
 }
 
 ael.Invariant("instances_are_isolated") {
@@ -28,7 +28,7 @@ ael.Invariant("instances_are_isolated") {
     statement = "Two configured instances of one provider share no session, credential, model catalog or environment. An adapter passes its child process only the environment the instance configured, with inherited variables that would leak a parent agent session removed. No adapter puts a credential or a botd token on a command line, where other local users can read it."
     rationale = "A user with a work account and a personal account must never have a turn run under the wrong one. botd itself often runs inside an agent's shell, whose variables would make a child CLI think it is nested."
     category = "security"
-    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_api_loop")]
 }
 
 ael.Invariant("child_processes_are_owned") {
@@ -41,8 +41,8 @@ ael.Invariant("child_processes_are_owned") {
 
 ael.Constraint("provider_account_terms") {
     title = "Provider accounts keep their terms"
-    statement = "botd drives a provider account only through that provider's unmodified CLI, signed in by the one person who runs the server."
-    description = "A plan login (Claude Free, Pro, Max or Ultra, a ChatGPT plan for Codex, or a Mistral plan signed in through Vibe) serves only the person who signed in. A paired device is that person's own device, never another person's. Other people attach to their own server or to an instance configured with their own API key. A daemon with more than one member runs on an API key or a cloud account its owners hold, never on a plan login. Sign-in happens only through the CLI's own flow, which the user runs; botd never offers a sign-in, and never asks for, reads, copies, stores, logs or forwards an account's session or OAuth token. The configuration reference describes API keys and cloud credentials for an instance, not plan tokens. The adapter runs the CLI as its vendor ships it and keeps the CLI's own system prompt and client identity."
+    statement = "botd drives a provider's plan login only through that provider's unmodified CLI, signed in by the one person who runs the server. An API key the user configured may be used by botd directly, sent only to its instance's `base_url`."
+    description = "A plan login (Claude Free, Pro, Max or Ultra, a ChatGPT plan for Codex, or a Mistral plan signed in through Vibe) serves only the person who signed in. A paired device is that person's own device, never another person's. Other people attach to their own server or to an instance configured with their own API key. A daemon with more than one member runs on an API key or a cloud account its owners hold, never on a plan login. Sign-in happens only through the CLI's own flow, which the user runs; botd never offers a sign-in, and never asks for, reads, copies, stores, logs or forwards an account's session or OAuth token. The configuration reference describes API keys and cloud credentials for an instance, not plan tokens. The adapter runs the CLI as its vendor ships it and keeps the CLI's own system prompt and client identity. The API adapter never uses a plan login: it takes only an API key from the instance's environment, never logs it, never puts it on a command line or in a command's environment, and sends it only to the instance's `base_url`."
     rationale = "Anthropic's terms let a person drive their own signed-in, unmodified Claude Code from scripts, but bar routing plan credentials on behalf of other users, handling plan tokens, and sharing a login. Advertised plan limits assume ordinary, individual use. Breaking these terms can get the user's account suspended without notice."
     category = "policy"
     scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("server"), ref.component("config")]
@@ -207,7 +207,7 @@ ael.Decision("speak_the_cli_protocols_directly") {
         drive_the_interactive_tui_in_a_pty = "Scraping a terminal UI is fragile and loses structured approvals, usage and tool data."
     }
     motivated_by = [ref.constraint("rust_only"), ref.constraint("provider_cli_protocols")]
-    governs = [ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
+    governs = [ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_api_loop")]
     assumes = [ref.assumption("claude_stream_json_is_stable_enough"), ref.assumption("claude_transcript_files_are_readable")]
 }
 
@@ -264,4 +264,29 @@ ael.Operation(ref.component("provider_acp"), "run_acp_agent") {
         "A profile's fixed environment, such as the variable that turns an agent's telemetry off, replaces what the instance configures."
     ]
     preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated")]
+}
+
+ael.Operation(ref.component("provider_api_loop"), "run_api_loop") {
+    title = "Run the API loop"
+    statement = "Runs each turn as a task of the session: it appends the user's message to the thread's conversation file, sends the conversation to the model API, streams the reply, runs the tools the model called and sends the results, until the model answers without a tool call. No child process runs the loop. Every `bash` command, and the `search` script, is a child process in a group of its own, recorded in the process ledger, in the thread's folder, with the instance's environment less its API key."
+    interface = ref.interface("provider_adapter")
+    effects = ["io"]
+    post = [
+        "The conversation is an append-only JSONL file under botd's data folder, one line per entry with its id and its parent's id and one marker line per botd turn. Resume reads it. Rollback appends a line that points back at the end of a turn. Fork copies the entries up to a turn into a file of its own. Compact asks the model for a summary and appends it, and the next request starts from it. No line is rewritten. A last line a crash cut short is cut off the file when it is opened to continue, every line is on disk before the loop acts on it, and a tool call with no reply is answered as interrupted in the next request. A recorded conversation id that is not a plain id fails the thread."
+        "The model is offered only the built-in tools of the kinds the thread allows, `read`, `grep`, `find` and `ls` for `read`, `edit` and `write` for `edit`, `bash` for `shell`, `fetch` for `web` and `search` for `web` when the instance has a search script. A call to any other tool is answered as an error and never run. The tools of botd's tool endpoint are offered under a `botd__` prefix whatever the kinds, and run without asking."
+        "`approval_required` asks before `edit`, `write`, `bash` and `fetch`, `auto_accept_edits` asks before `bash`, and `full_access` asks nothing. The ask is a request with the options allow and deny, and only the user's answer settles it. It names the file an `edit` or `write` would really touch and shows the change, and for `fetch` the URL. `auto` is not offered."
+        "The file tools refuse the credential files of every configured instance and the daemon's own `/proc` entries by any path to them, and may otherwise leave the thread's folder. Whatever a tool brings back is stripped of every configured secret and the thread's tool token before the model sees it or the conversation keeps it. `fetch` does not reach loopback, private, shared, link-local, unspecified or multicast addresses, by address, by name or by redirect, except the host of `base_url` and the hosts the instance lists, and reads a body only up to a cap."
+        "A model stream that ends before its end marker or a finish reason fails the turn, and no call in it is run."
+        "An interrupt ends the model call and the running command, terminates the command's process group, withdraws any open request, and only then reports the turn interrupted. Closing the session does the same for every turn. Dropping the session ends its tasks, which kills the groups."
+        "A message sent while a turn runs joins the conversation before the next model call, and one that arrives after the loop decided to stop is declined."
+        "The API key is read from the instance's environment, sent only to the instance's `base_url`, and never logged, put on a command line, or passed to a command. botd's tool endpoint is reached without the instance's proxy, so its token passes through none."
+        "Each model call's token counts are added to the turn's usage."
+    ]
+    preserves = [
+        ref.invariant("capabilities_are_honest")
+        ref.invariant("instances_are_isolated")
+        ref.invariant("requests_are_never_auto_answered")
+        ref.invariant("every_turn_settles")
+        ref.invariant("child_processes_are_owned")
+    ]
 }

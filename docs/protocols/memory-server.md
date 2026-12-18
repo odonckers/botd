@@ -33,7 +33,7 @@ Set `memory.server` in `config.toml` to your socket's path or your loopback URL,
 server = "/run/user/1000/mymemory.sock"
 ```
 
-For a TCP server, give botd each bot's token with `bot memory login <bot>`. [Manage a bot's memory](../memory.md) covers the client side.
+For a TCP server, give botd each bot's token with `bot memory login <bot>`. [`bot memory`](../commands.md#bot-memory) covers the client side.
 
 ## 6. Check it
 
