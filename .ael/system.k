@@ -704,6 +704,7 @@ ael.Component("botmemd") {
     implements = [ref.interface("memory_protocol")]
     uses = [
         ael.Use(ref.component("config")) { purpose = "Its settings from the `[botmemd]` table and its paths from the XDG layout." }
+        ael.Use(ref.component("memory_server_package")) { purpose = "The protocol's types, Priming's bookkeeping and the socket it serves on. botmemd supplies the layers and keeps the files." }
     ]
     satisfies = [ref.requirement("memory_works_out_of_the_box"), ref.requirement("see_and_fix_memory")]
     preserves = [ref.invariant("memory_files_are_the_record")]
@@ -712,6 +713,22 @@ ael.Component("botmemd") {
         ael.Forbid(ref.component("store")) { reason = "Memories live in botmemd's own files, never in botd's database." }
         ael.Forbid(ref.component("server")) { reason = "botmemd is one memory server among many. It knows botd only through the protocol." }
         ael.Forbid(ref.component("memory")) { reason = "The client must not share code with one server, or the protocol stops being the boundary." }
+    ]
+}
+
+ael.Component("memory_server_package") {
+    title = "Memory server package"
+    statement = "`botd-memory-server`, the Rust package for writing a memory server, which botmemd is built on. It owns the memory protocol's requests, memory object and errors, and Priming's bookkeeping: the memory block, token estimate, refs, context hash, decision id and answer. It serves the protocol on an owner-only Unix socket: it reads the `Memory-Agent` header, checks each body before a server sees it, keeps an agent to its own mind and the person's, and answers `GET /v1/capabilities` from the curation calls the server says it offers, with `501` for the rest. A server supplies the memories for each layer and stores what it is told; how it chooses them is its own."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    implements = [ref.interface("memory_protocol")]
+    satisfies = [ref.requirement("open_protocol")]
+    forbids = [
+        ael.Forbid(ref.component("engine")) { reason = "A memory server knows botd only through the protocol." }
+        ael.Forbid(ref.component("store")) { reason = "A memory server keeps its memories itself, never in botd's database." }
+        ael.Forbid(ref.component("server")) { reason = "A memory server knows botd only through the protocol." }
+        ael.Forbid(ref.component("memory")) { reason = "The client must not share code with the servers, or the protocol stops being the boundary." }
+        ael.Forbid(ref.component("botmemd")) { reason = "The package is what every server builds on. botmemd's policy stays in botmemd." }
     ]
 }
 
@@ -1916,6 +1933,10 @@ impl.Bind(ref.component("cli").operation("log")) {
 
 impl.Bind(ref.component("botmemd")) {
     owns = [impl.glob("crates/botmemd/**")]
+}
+
+impl.Bind(ref.component("memory_server_package")) {
+    owns = [impl.glob("crates/botd-memory-server/**")]
 }
 
 impl.Bind(ref.invariant("origins_are_set_by_the_daemon")) {

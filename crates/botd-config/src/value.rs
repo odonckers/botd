@@ -938,7 +938,7 @@ pub const ROUTE_KEYS: &[(&str, Kind, &str, &str)] = &[
         "address",
         Kind::Str(StrRule::HostPort),
         "`tcp`",
-        "`host:port` of a server's TCP listener. Needs pairing first.",
+        "`host:port` of a server's TCP listener. Needs pairing first, which milestone 7 brings; until then `bot` passes over a `tcp` route.",
     ),
 ];
 

@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use botd_client::domain::{CONFIGURE, ConfigChange, ConfigOutcome};
 use botd_client::protocol::Role;
-use botd_client::{Client, CommandError, ConnectOptions};
+use botd_client::{Client, CommandError, ConnectOptions, Route};
 use botd_config::{Location, XdgPaths, bots};
 use botd_engine::{AGENT_MARKER, ConfigError, Folder, runs_under_agent};
 use botd_server::server_runs;
@@ -148,7 +148,7 @@ fn via_server(
         .ok()?;
     runtime.block_on(async {
         let options = ConnectOptions {
-            socket: paths.path(Location::Socket),
+            routes: vec![Route::Socket(paths.path(Location::Socket))],
             autostart: None,
             name: format!("bot {}", env!("CARGO_PKG_VERSION")),
         };

@@ -334,6 +334,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "botd-memory-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "botd-protocol"
 version = "0.1.0"
 dependencies = [
@@ -409,14 +426,10 @@ name = "botmemd"
 version = "0.1.0"
 dependencies = [
  "botd-config",
- "bytes",
- "http-body-util",
- "hyper",
- "hyper-util",
+ "botd-memory-server",
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "time",
  "tokio",

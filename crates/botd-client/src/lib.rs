@@ -2,8 +2,10 @@
 //! subscription in step with it, and sends commands. It has no user
 //! interface, so every front end can build on it.
 //!
-//! [`Client::connect`] opens the local socket, starting a server first when
-//! none answers and [`ConnectOptions::autostart`] says how. The connection
+//! [`Client::connect`] opens the first [`Route`] that answers: the local
+//! socket, starting a server first when none answers and
+//! [`ConnectOptions::autostart`] says how, or a bridge command such as
+//! `ssh nas bot bridge` that reaches a server on another machine. The connection
 //! then lives in a background task that reconnects with capped, jittered
 //! backoff when the stream drops or goes silent, and resubscribes every
 //! open [`Subscription`] with its mirror's cursor. A mirror is a snapshot
@@ -18,13 +20,14 @@
 
 mod agent;
 mod autostart;
+mod host;
 mod mirror;
+mod route;
 mod tasks;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io;
-use std::path::PathBuf;
+
 use std::time::Duration;
 
 use botd_domain::{
@@ -38,20 +41,20 @@ use botd_protocol::{
     RequestBody, RequestFrame, ResponseBody, Role, ServerFrame, ServerHello, ServerInfo,
     SnapshotBody, SnapshotFrame, SubscriptionId, Target,
 };
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, timeout};
 
 pub use autostart::AutoStart;
+pub use host::{Host, HostError, LOCAL};
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
+use route::Stream;
+pub use route::{Route, open_socket};
 pub use tasks::{NewCapture, NewTask};
 /// The domain and protocol types this crate's API takes and returns.
 pub use {botd_domain as domain, botd_protocol as protocol};
 
 /// How long the client waits for the server's hello.
 const HELLO: Duration = Duration::from_secs(30);
-/// How long an auto-started server has to open its socket.
-const STARTUP: Duration = Duration::from_secs(15);
 /// The longest pause between reconnect attempts.
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
 /// Delta credit granted per thread subscription, topped up at half.
@@ -60,9 +63,11 @@ const CREDIT: u32 = 256;
 /// Where and how to connect.
 #[derive(Clone, Debug)]
 pub struct ConnectOptions {
-    /// The server's local socket.
-    pub socket: PathBuf,
-    /// How to start a server when none answers. `None` turns auto-start off.
+    /// The routes to try, in order. The first whose server says hello is
+    /// used, on every reconnect too.
+    pub routes: Vec<Route>,
+    /// How to start a server when none answers on a socket route. `None`
+    /// turns auto-start off.
     pub autostart: Option<AutoStart>,
     /// The client's name and version, for the server's log.
     pub name: String,
@@ -71,8 +76,9 @@ pub struct ConnectOptions {
 /// Why a connection could not be made.
 #[derive(Debug)]
 pub enum ConnectError {
-    /// Nothing answered on the socket, and no server could be started.
-    Unreachable { socket: PathBuf, reason: String },
+    /// No route reached a server, and none could be started. `reason`
+    /// says what each route ran into.
+    Unreachable { reason: String },
     /// The server refused the connection.
     Refused { code: ErrorCode, message: String },
 }
@@ -80,9 +86,7 @@ pub enum ConnectError {
 impl fmt::Display for ConnectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreachable { socket, reason } => {
-                write!(f, "no botd server at {}: {reason}", socket.display())
-            }
+            Self::Unreachable { reason } => write!(f, "no botd server answered: {reason}"),
             Self::Refused { message, .. } => {
                 write!(f, "the server refused the connection: {message}")
             }
@@ -460,69 +464,93 @@ struct Sub {
     spent: u32,
 }
 
-/// Opens the socket, starting a server when allowed, and says hello.
+/// Opens the first route whose server says hello, starting a local server
+/// when allowed.
 async fn open(
     options: &ConnectOptions,
     may_start: bool,
-) -> Result<(UnixStream, ServerHello), ConnectError> {
-    let unreachable = |reason: String| ConnectError::Unreachable {
-        socket: options.socket.clone(),
-        reason,
-    };
-    let mut stream = match UnixStream::connect(&options.socket).await {
-        Ok(stream) => stream,
-        Err(e) if may_start && options.autostart.is_some() && absent(&e) => {
-            let autostart = options.autostart.as_ref().expect("checked above");
-            autostart
-                .spawn()
-                .map_err(|e| unreachable(format!("starting a server failed: {e}")))?;
-            let until = Instant::now() + STARTUP;
-            loop {
-                sleep(Duration::from_millis(50)).await;
-                match UnixStream::connect(&options.socket).await {
-                    Ok(stream) => break stream,
-                    Err(e) if Instant::now() > until => {
-                        return Err(unreachable(format!(
-                            "the server started but its socket did not open: {e}"
-                        )));
-                    }
-                    Err(_) => {}
-                }
-            }
+) -> Result<(Box<dyn Stream>, ServerHello), ConnectError> {
+    let autostart = options.autostart.as_ref().filter(|_| may_start);
+    let mut reasons = Vec::new();
+    for route in &options.routes {
+        match hello(route, autostart, &options.name).await {
+            Ok(opened) => return Ok(opened),
+            Err(Failed::Refused(e)) => return Err(e),
+            Err(Failed::Unreachable(reason)) => reasons.push(format!("{route}: {reason}")),
         }
-        Err(e) => return Err(unreachable(e.to_string())),
-    };
+    }
+    if reasons.is_empty() {
+        reasons.push("no routes to try".to_owned());
+    }
+    Err(ConnectError::Unreachable {
+        reason: reasons.join("; "),
+    })
+}
+
+enum Failed {
+    Unreachable(String),
+    Refused(ConnectError),
+}
+
+/// Opens one route and says hello on it.
+async fn hello(
+    route: &Route,
+    autostart: Option<&AutoStart>,
+    name: &str,
+) -> Result<(Box<dyn Stream>, ServerHello), Failed> {
+    let route::Opened { stream, stderr } = route
+        .open(autostart)
+        .await
+        .map_err(|e| Failed::Unreachable(e.to_string()))?;
+    match say_hello(stream, name).await {
+        Err(Failed::Unreachable(reason)) => {
+            // What a bridge command said is often why it failed. The stream
+            // is gone by now, so the command was killed and its standard
+            // error ends.
+            let said = match stderr {
+                Some(stderr) => stderr.said().await,
+                None => String::new(),
+            };
+            Err(Failed::Unreachable(if said.is_empty() {
+                reason
+            } else {
+                format!("{reason} ({said})")
+            }))
+        }
+        other => other,
+    }
+}
+
+async fn say_hello(
+    mut stream: Box<dyn Stream>,
+    name: &str,
+) -> Result<(Box<dyn Stream>, ServerHello), Failed> {
+    let unreachable = Failed::Unreachable;
     let hello = ClientFrame::Hello(ClientHello {
         protocol: PROTOCOL_VERSION,
-        client: options.name.clone(),
+        client: name.to_owned(),
     });
-    codec::write(&mut stream, &hello)
-        .await
-        .map_err(|e| unreachable(e.to_string()))?;
+    if let Err(e) = codec::write(&mut stream, &hello).await {
+        return Err(unreachable(e.to_string()));
+    }
     loop {
-        let frame = timeout(HELLO, codec::read::<ServerFrame>(&mut stream))
-            .await
-            .map_err(|_| unreachable("the server did not answer hello".to_owned()))?
-            .map_err(|e| unreachable(e.to_string()))?;
+        let frame = match timeout(HELLO, codec::read::<ServerFrame>(&mut stream)).await {
+            Err(_) => return Err(unreachable("the server did not answer hello".to_owned())),
+            Ok(Err(e)) => return Err(unreachable(e.to_string())),
+            Ok(Ok(frame)) => frame,
+        };
         match frame {
             Some(Decoded::Frame(ServerFrame::Hello(hello))) => return Ok((stream, hello)),
             Some(Decoded::Frame(ServerFrame::Error(e))) => {
-                return Err(ConnectError::Refused {
+                return Err(Failed::Refused(ConnectError::Refused {
                     code: e.code,
                     message: e.message,
-                });
+                }));
             }
             Some(_) => {}
             None => return Err(unreachable("the server closed the connection".to_owned())),
         }
     }
-}
-
-fn absent(e: &io::Error) -> bool {
-    matches!(
-        e.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-    )
 }
 
 struct Conn {
@@ -541,7 +569,7 @@ enum Pending {
 
 async fn run(
     options: ConnectOptions,
-    stream: UnixStream,
+    stream: Box<dyn Stream>,
     hello: ServerHello,
     status: watch::Sender<Status>,
     mut inbox: mpsc::UnboundedReceiver<Cmd>,
@@ -664,7 +692,7 @@ impl Conn {
 
     async fn serve(
         &mut self,
-        stream: UnixStream,
+        stream: Box<dyn Stream>,
         hello: &ServerHello,
         inbox: &mut mpsc::UnboundedReceiver<Cmd>,
     ) -> Ended {
@@ -683,7 +711,7 @@ impl Conn {
         }
         let heartbeat = heartbeat(hello);
         let silence = heartbeat * 3;
-        let (mut reader, mut writer) = stream.into_split();
+        let (mut reader, mut writer) = tokio::io::split(stream);
         let (frames_tx, mut frames) = mpsc::channel(64);
         let reading = tokio::spawn(async move {
             loop {

@@ -352,11 +352,14 @@ pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
             .find(|p| p.root == root)
             .map_or_else(|| folder_name(root), |p| p.title.clone())
     };
-    rows.push(PickerRow {
-        label: format!("+ New session in {}", project_name(&model.home)),
-        detail: model.home.clone(),
-        pick: Pick::New(model.home.clone()),
-    });
+    // A TUI on another machine's daemon has no folder of its own there.
+    if !model.home.is_empty() {
+        rows.push(PickerRow {
+            label: format!("+ New session in {}", project_name(&model.home)),
+            detail: model.home.clone(),
+            pick: Pick::New(model.home.clone()),
+        });
+    }
     let mut threads: Vec<_> = shell.threads.iter().filter(|t| !t.archived).collect();
     threads.sort_by_key(|t| (t.open_decisions == 0, std::cmp::Reverse(t.last_activity_at)));
     for thread in threads {

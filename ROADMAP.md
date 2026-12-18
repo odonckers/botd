@@ -30,6 +30,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [`bot project`](./docs/commands.md#bot-project) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
+| Remote attach over a bridge | `bot --host <name>` through a host's bridge route, such as `ssh nas bot bridge`. | [`bot bridge`](./docs/commands.md#bot-bridge) |
 
 ### Planned
 
@@ -41,7 +42,8 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
 | Reading, messaging and stopping the plain sessions a bot did not open (`sessions = "manage"` lists them only) | 4 | [Access](./docs/configuration.md#access) |
-| Remote attach with `bot bridge` | 7 | [Working across machines](./plans/machines.md) |
+| Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |
+| Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
 | The Codex harness, with the botd skill handed to it, Git checkpoints and worktrees, presets and workflows | 8 | [Harnesses](./docs/harnesses.md) |
 | Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
 | A Linux desktop for bots | 11 | |
@@ -326,6 +328,7 @@ Anyone can write a front end or a server from the docs alone.
 - The wire protocol and agent tool specifications, with overview, concepts, reference pages and validation cases.
 - The conformance suite, runnable against any server.
 - Remote attach: `bot bridge` over SSH, and paired TCP with TLS.
+- Client and memory server packages in Rust, TypeScript, Python and Go, with the TUI and botmemd built on the Rust ones. Started early: [Client packages](./plans/sdks.md).
 - A daemon's own key and name, and the address format in the protocol specifications.
 
 ### 8. Breadth

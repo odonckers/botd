@@ -65,8 +65,7 @@ pub enum WrittenBy {
     Person,
 }
 
-/// A mind's name: an agent's, or `person`. It is also the name of the
-/// mind's folder.
+/// A mind's name: an agent's, or `person`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct Mind(String);
@@ -117,9 +116,6 @@ pub struct Memory {
     #[serde(serialize_with = "times::serialize")]
     pub updated_at: OffsetDateTime,
     pub payload: Map<String, Value>,
-    /// The memories a turn's reply cited, for an episode.
-    #[serde(skip)]
-    pub cited_ids: Vec<Uuid>,
 }
 
 impl Memory {

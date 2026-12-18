@@ -344,7 +344,7 @@ Route keys:
 | `kind`    | string           | all      | `socket`, `bridge` or `tcp`.                                                                                                              |
 | `path`    | string           | `socket` | Socket path. Empty means this machine's default socket.                                                                                   |
 | `command` | array of strings | `bridge` | A command whose standard input and output become the connection. `bot host add --ssh <host>` writes `["ssh", "<host>", "bot", "bridge"]`. |
-| `address` | string           | `tcp`    | `host:port` of a server's TCP listener. Needs pairing first.                                                                              |
+| `address` | string           | `tcp`    | `host:port` of a server's TCP listener. Needs pairing first, which milestone 7 brings; until then `bot` passes over a `tcp` route.        |
 
 <!-- end of generated table -->
 
