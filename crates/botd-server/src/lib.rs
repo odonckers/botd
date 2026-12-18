@@ -614,6 +614,7 @@ fn server_info(config: &Config, drivers: &[Arc<dyn ProviderDriver>], asks: &Path
         .map(|d| ProviderInfo {
             instance: d.instance().clone(),
             capabilities: d.capabilities().clone(),
+            sessions: None,
         })
         .collect();
     let (provider, model) = match config.threads.default_model.parts() {

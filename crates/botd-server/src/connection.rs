@@ -8,9 +8,9 @@ use std::time::Duration;
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
-    CallId, ClientFrame, CommandOutcome, ErrorCode, ErrorFrame, PROTOCOL_VERSION, RequestBody,
-    RequestFrame, ResponseBody, ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame,
-    ServerHello, ServerInfo,
+    CallId, ClientFrame, CommandOutcome, ErrorCode, ErrorFrame, PROTOCOL_VERSION, ProviderSessions,
+    RequestBody, RequestFrame, ResponseBody, ResponseFrame, ResyncFrame, ResyncReason, Role,
+    ServerFrame, ServerHello, ServerInfo,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Semaphore, mpsc, oneshot};
@@ -190,6 +190,19 @@ async fn read(
 
 /// Answers one request. Each runs on its own, so a slow one does not hold
 /// up the next.
+/// The server, with each instance's sessions as they stand now.
+fn describe(context: &Context) -> ServerInfo {
+    let mut info = context.info.clone();
+    for provider in &mut info.providers {
+        let count = context.engine.sessions(&provider.instance);
+        provider.sessions = count.max.map(|max| ProviderSessions {
+            running: u32::try_from(count.running).unwrap_or(u32::MAX),
+            max: u32::try_from(max.get()).unwrap_or(u32::MAX),
+        });
+    }
+    info
+}
+
 async fn request(
     context: &Context,
     conn: ConnId,
@@ -237,7 +250,7 @@ async fn request(
             };
             ask(msg, rx).await
         }
-        RequestBody::DescribeServer => respond(ResponseBody::Server(context.info.clone())),
+        RequestBody::DescribeServer => respond(ResponseBody::Server(describe(context))),
         RequestBody::ItemOutput { thread, item } => {
             let (reply, rx) = oneshot::channel();
             let _ = context.hub.send(hub::Msg::ItemOutput {

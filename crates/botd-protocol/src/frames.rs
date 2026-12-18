@@ -256,6 +256,18 @@ pub struct ServerInfo {
 pub struct ProviderInfo {
     pub instance: ProviderInstanceId,
     pub capabilities: ProviderCapabilities,
+    /// Absent from a server that does not report them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<ProviderSessions>,
+}
+
+/// How many sessions a provider instance runs, and its cap.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ProviderSessions {
+    /// How many sessions the instance runs now.
+    pub running: u32,
+    /// How many it may run at once: `providers.<instance>.max_sessions`.
+    pub max: u32,
 }
 
 /// The settings a new thread takes when the client names none.

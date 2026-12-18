@@ -94,6 +94,8 @@ The server's answer to the client's hello. See [Framing](./framing.md#hello).
 | `item_output` | `item_output` | `result`, the item's output. Absent when the thread or item is unknown, or the item has no result yet. |
 | `memory` | `curate_memory` | `answer`, what the memory server answered. See below. |
 
+In a `server` response, each provider instance carries `sessions`, optional: `running`, how many sessions the instance runs now, and `max`, how many it may run at once (`providers.<instance>.max_sessions`). A server that does not report them leaves it out.
+
 A `memory` response's `answer.answer` names the answer:
 
 | `answer` | Fields |

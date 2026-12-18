@@ -37,9 +37,10 @@ mod shell;
 
 pub use frames::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,
-    EventBody, EventFrame, ProviderInfo, RequestBody, RequestFrame, ResponseBody, ResponseFrame,
-    ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo, SnapshotBody,
-    SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord, ThreadSnapshot,
+    EventBody, EventFrame, ProviderInfo, ProviderSessions, RequestBody, RequestFrame, ResponseBody,
+    ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
+    SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
+    ThreadSnapshot,
 };
 pub use shell::{
     Decision, ProjectSummary, ShellChange, ShellEvent, ShellSnapshot, ThreadStatus, ThreadSummary,
