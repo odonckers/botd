@@ -128,6 +128,7 @@ flowchart LR
   cmp_cli --> cmp_harness_5f_codex
   cmp_cli --> cmp_harness_5f_pi
   cmp_cli --> cmp_memory
+  cmp_cli --> cmp_memory_5f_server_5f_package
   cmp_cli --> cmp_server
   cmp_cli --> cmp_store
   cmp_cli --> cmp_tui

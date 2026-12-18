@@ -595,6 +595,7 @@ ael.Component("cli") {
         ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
         ael.Use(ref.component("botmemd")) { purpose = "The `botmemd` entry point, its user service, and `botd status` asking whether it answers on its socket." }
         ael.Use(ref.component("memory")) { purpose = "`bot memory check`, which speaks the memory protocol to a memory server itself to check it." }
+        ael.Use(ref.component("memory_server_package")) { purpose = "Only in tests: a small memory server built on the package, for `bot memory check` to check." }
     ]
 }
 
