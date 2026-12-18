@@ -342,6 +342,39 @@ async fn an_idle_client_stays_connected() {
     served.await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn attach_finds_a_session_by_a_prefix_of_its_id() {
+    let home = Home::new();
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let (stop, served) = serve(&home).await;
+
+    let new = home.bot(&["new", "--project", project.to_str().unwrap(), "hello"]);
+    let (out, err) = text(&new);
+    assert!(new.status.success(), "{err}");
+    let thread = out.trim().to_owned();
+
+    let unknown = home.bot(&["attach", "--session", "ffffffff"]);
+    assert!(!unknown.status.success());
+    assert!(
+        text(&unknown).1.contains("no session has the id ffffffff"),
+        "{}",
+        text(&unknown).1
+    );
+
+    // Found by its prefix, then refused only because a test has no terminal.
+    let found = home.bot(&["attach", "--session", &thread[..8]]);
+    assert!(!found.status.success());
+    let (_, err) = text(&found);
+    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
+
+    let both = home.bot(&["attach", "--session", "a", "--thread", "b"]);
+    assert_eq!(both.status.code(), Some(2), "{}", text(&both).1);
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
 #[test]
 fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
     let home = Home::new();

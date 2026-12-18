@@ -19,8 +19,8 @@ use botd_config::{Config, XdgPaths, schema::ProfileFile};
 use clap::{Args, ValueEnum};
 
 use crate::session::{
-    Failed, accepted, answer, ensure_project, fail, new_id, project_folder, prompt, run_configured,
-    shell,
+    Failed, accepted, answer, ensure_project, fail, find, new_id, project_folder, prompt,
+    run_configured, shell,
 };
 
 #[derive(Args)]
@@ -263,22 +263,6 @@ const fn tool_kind(class: ToolClass) -> ToolKind {
         ToolClass::Read => ToolKind::Read,
         ToolClass::Edit => ToolKind::Edit,
         ToolClass::Shell => ToolKind::Shell,
-    }
-}
-
-/// The session whose id is `wanted` or starts with it.
-fn find(shell: &ShellSnapshot, wanted: &str) -> Result<ThreadId, Failed> {
-    let matching: Vec<&ThreadSummary> = shell
-        .threads
-        .iter()
-        .filter(|t| t.id.to_string().starts_with(wanted))
-        .collect();
-    match matching.as_slice() {
-        [one] => Ok(one.id),
-        [] => Err(fail(format!("no session has the id {wanted}"))),
-        _ => Err(fail(format!(
-            "{wanted} names more than one session; give more of the id"
-        ))),
     }
 }
 
