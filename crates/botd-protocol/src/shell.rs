@@ -1,9 +1,10 @@
 //! The shell subscription: projects, thread summaries and the decision
 //! queue, and how its changes fold.
 
+pub use botd_domain::JournalKind;
 use botd_domain::{
-    BotId, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId, RequestDetails,
-    RequestId, TaskId, TaskPhase, ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
+    BotId, DecisionId, DecisionKind, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId,
+    RequestDetails, RequestId, TaskId, TaskPhase, ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,8 +16,12 @@ pub struct ShellSnapshot {
     pub projects: Vec<ProjectSummary>,
     /// Every thread, archived ones included, by id.
     pub threads: Vec<ThreadSummary>,
-    /// Every open decision, oldest first.
+    /// Every open provider request, oldest first.
     pub decisions: Vec<Decision>,
+    /// Every open decision an agent raised and every open attention item
+    /// botd raised, oldest first. With `decisions` it is the decision queue.
+    #[serde(default)]
+    pub agent_decisions: Vec<AgentDecision>,
     /// Every configured bot, by id.
     #[serde(default)]
     pub bots: Vec<BotSummary>,
@@ -95,10 +100,13 @@ pub enum TaskResult {
     Cancelled,
 }
 
-/// A line the bot reported on a task.
+/// A line the bot reported or noted on a task.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct JournalEntry {
     pub at: Timestamp,
+    /// Absent for a status line.
+    #[serde(default, skip_serializing_if = "JournalKind::is_status")]
+    pub kind: JournalKind,
     pub line: String,
 }
 
@@ -146,7 +154,8 @@ pub struct ThreadSummary {
     pub turns: u32,
     /// Turns waiting for the one in flight.
     pub queued_turns: u32,
-    /// Requests of this thread waiting on the user.
+    /// Provider requests, decisions and attention items of this thread
+    /// waiting on the user.
     pub open_decisions: u32,
     pub created_at: Timestamp,
     pub last_activity_at: Timestamp,
@@ -177,6 +186,35 @@ pub struct Decision {
     pub project: ProjectId,
     pub turn: TurnId,
     pub details: RequestDetails,
+    /// The task it waits for: the one a worker thread serves, or the one the
+    /// standing thread was working when it asked. Absent when it belongs to
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    /// When the request opened. A server that does not say leaves the time
+    /// zero, which sorts it first.
+    #[serde(default)]
+    pub raised_at: Timestamp,
+}
+
+/// One item of the decision queue that is not a provider request: a decision
+/// an agent raised with its `raise_decision` tool, or an attention item botd
+/// raised to say something needs the person.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct AgentDecision {
+    /// Answered with the thread's `answer_decision` command, on `thread`.
+    pub decision: DecisionId,
+    /// The thread that raised it.
+    pub thread: ThreadId,
+    pub project: ProjectId,
+    /// The task it is about. Absent when it belongs to none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    pub kind: DecisionKind,
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    pub raised_at: Timestamp,
 }
 
 /// The shell changes one log event caused, in order.
@@ -224,6 +262,16 @@ pub enum ShellChange {
     DecisionClosed {
         request: RequestId,
     },
+    /// A decision an agent raised, or an attention item, entered the queue.
+    /// It joins the end.
+    AgentDecisionOpened {
+        decision: AgentDecision,
+    },
+    /// A decision of an agent, or an attention item, left the queue:
+    /// answered, withdrawn or its cause gone.
+    AgentDecisionClosed {
+        decision: DecisionId,
+    },
     /// A change this build does not know, from a newer server. Folding it
     /// changes nothing.
     #[serde(other)]
@@ -252,6 +300,14 @@ impl ShellSnapshot {
             }
             ShellChange::DecisionClosed { request } => {
                 self.decisions.retain(|d| d.request != *request);
+            }
+            ShellChange::AgentDecisionOpened { decision } => {
+                self.agent_decisions
+                    .retain(|d| d.decision != decision.decision);
+                self.agent_decisions.push(decision.clone());
+            }
+            ShellChange::AgentDecisionClosed { decision } => {
+                self.agent_decisions.retain(|d| d.decision != *decision);
             }
             ShellChange::Unknown => {}
         }

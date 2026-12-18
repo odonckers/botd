@@ -815,3 +815,32 @@ async fn a_project_runs_with_its_own_agent_config_only_once_trusted() {
     stop.send(()).unwrap();
     served.await.unwrap();
 }
+
+/// A title and a project title are the person's or an agent's words, so
+/// `bot sessions` prints them without the controls that move a cursor.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_lists_a_title_with_no_control_characters() {
+    let home = Home::new();
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let (stop, served) = serve(&home).await;
+
+    let hostile = "fix\u{1b}]0;owned\u{7} it\rnow";
+    let new = home.bot(&[
+        "new",
+        "--project",
+        project.to_str().unwrap(),
+        "--title",
+        hostile,
+        "hello",
+    ]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    let listed = home.bot(&["sessions"]);
+    let (out, err) = text(&listed);
+    assert!(listed.status.success(), "{err}");
+    assert!(out.contains("fix ]0;owned  it now"), "{out:?}");
+    assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}

@@ -17,9 +17,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use botd_domain::{
-    BotEngineCommand, BotId, BotStream, EngineCommand, FirstTurn, InboxSource, ItemId,
-    PermissionMode, ReportKind, TEXT_LIMIT, TaskId, TaskReport, ThreadId, ThreadOrigin, ThreadSpec,
-    TurnId, UserMessage, title_of,
+    BotEngineCommand, BotId, BotStream, CommandId, EngineCommand, FirstTurn, InboxSource, ItemId,
+    PermissionMode, Rejection, ReportKind, TaskId, TaskReport, TextField, ThreadId, ThreadOrigin,
+    ThreadSpec, TurnId, UserMessage, title_of,
 };
 use botd_store::{Outcome, ThreadView};
 use schemars::JsonSchema;
@@ -33,6 +33,8 @@ use uuid::Uuid;
 use crate::actor::Msg;
 use crate::{Engine, EngineError, bots, effects, stream};
 
+mod decisions;
+
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d74_6f6c_7300_0000_0000_0001);
 
 /// A tool of the agent tool endpoint.
@@ -42,15 +44,21 @@ pub enum AgentTool {
     MessageThread,
     CreateSubtask,
     ReportTask,
+    RaiseDecision,
+    WithdrawDecision,
+    FileCapture,
 }
 
 impl AgentTool {
     /// Every tool, in the order the endpoint lists them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
         Self::StartWorker,
         Self::MessageThread,
+        Self::RaiseDecision,
+        Self::WithdrawDecision,
         Self::CreateSubtask,
         Self::ReportTask,
+        Self::FileCapture,
     ];
 
     pub fn named(name: &str) -> Option<Self> {
@@ -63,6 +71,9 @@ impl AgentTool {
             Self::MessageThread => "message_thread",
             Self::CreateSubtask => "create_subtask",
             Self::ReportTask => "report_task",
+            Self::RaiseDecision => "raise_decision",
+            Self::WithdrawDecision => "withdraw_decision",
+            Self::FileCapture => "file_capture",
         }
     }
 
@@ -88,6 +99,18 @@ impl AgentTool {
                 "Report a task's progress or end: `status` for a line of progress, `done` when \
                  the work is complete and `failed` when it cannot be. Done refuses while a \
                  subtask is open."
+            }
+            Self::RaiseDecision => {
+                "Ask the person to decide something, and go on: the call returns at once. The \
+                 person reads the question and the options, not this conversation. The answer \
+                 arrives later as a message of its own, whether or not your turn is still running."
+            }
+            Self::WithdrawDecision => {
+                "Take back a decision you raised and no longer need answered."
+            }
+            Self::FileCapture => {
+                "File a thought the person handed you, once: as a `note` on an open task, as a \
+                 `subtask` of one, or as a `task` of its own. Do not leave a thought unfiled."
             }
         }
     }
@@ -123,6 +146,9 @@ impl AgentTool {
             Self::MessageThread => schema_of::<MessageThread>(),
             Self::CreateSubtask => schema_of::<CreateSubtask>(),
             Self::ReportTask => schema_of::<ReportTask>(),
+            Self::RaiseDecision => schema_of::<decisions::RaiseDecision>(),
+            Self::WithdrawDecision => schema_of::<decisions::WithdrawDecision>(),
+            Self::FileCapture => schema_of::<decisions::FileCapture>(),
         }
     }
 }
@@ -146,7 +172,8 @@ pub enum Audience {
     /// The bot's standing thread: every tool.
     Bot,
     /// A worker thread, started for this task: it starts workers for its own
-    /// task and sends messages, and reports by its last message.
+    /// task, sends messages and asks the person for decisions about its task,
+    /// and reports by its last message.
     Worker(TaskId),
 }
 
@@ -154,7 +181,10 @@ impl Audience {
     pub const fn allows(self, tool: AgentTool) -> bool {
         match self {
             Self::Bot => true,
-            Self::Worker(_) => !matches!(tool, AgentTool::CreateSubtask | AgentTool::ReportTask),
+            Self::Worker(_) => !matches!(
+                tool,
+                AgentTool::CreateSubtask | AgentTool::ReportTask | AgentTool::FileCapture
+            ),
         }
     }
 
@@ -359,6 +389,12 @@ impl Engine {
             AgentTool::MessageThread => self.message_thread(&caller, read(tool, arguments)?).await,
             AgentTool::CreateSubtask => self.create_subtask(&caller, read(tool, arguments)?).await,
             AgentTool::ReportTask => self.report_task(&caller, read(tool, arguments)?).await,
+            AgentTool::RaiseDecision => self.raise_decision(&caller, read(tool, arguments)?).await,
+            AgentTool::WithdrawDecision => {
+                self.withdraw_decision(&caller, read(tool, arguments)?)
+                    .await
+            }
+            AgentTool::FileCapture => self.file_capture(&caller, read(tool, arguments)?).await,
         }
     }
 
@@ -474,13 +510,10 @@ impl Engine {
                 ),
             });
         }
-        if text.trim().is_empty() {
-            return refuse("The message is empty.");
-        }
-        if text.chars().count() > TEXT_LIMIT {
-            return refuse(format!(
-                "The message is longer than the {TEXT_LIMIT} characters a message may be."
-            ));
+        // The framed text is what the thread's stream checks, so the words
+        // are checked here: they are the person's or the agent's to shorten.
+        if let Err(rejection) = TextField::Message.require(&text) {
+            return refuse(format!("The {rejection}."));
         }
         let from = caller.thread;
         let framed = match caller.audience {
@@ -491,33 +524,15 @@ impl Engine {
         };
         // The same words from the same thread in the same turn are one
         // message, however often the call is sent again.
-        let turn = caller
-            .view
-            .active_turn
-            .map_or(Uuid::nil(), |(t, _)| t.as_uuid());
-        let mut name = from.as_uuid().as_bytes().to_vec();
-        name.extend_from_slice(turn.as_bytes());
-        name.extend_from_slice(text.as_bytes());
-        let source = Uuid::new_v5(&NAMESPACE, &name);
-        let (reply, rx) = oneshot::channel();
-        self.shared.send(
-            thread,
-            Msg::Engine {
-                id: effects::derived("message", thread, source),
-                command: EngineCommand::QueueInbox {
-                    item: effects::inbox_id(thread, "message", source),
-                    source: InboxSource::Message { from },
-                    text: framed,
-                },
-                reply,
-            },
-        );
-        match rx.await.map_err(|_| EngineError::Unavailable)?? {
-            Outcome::Accepted { .. } => Ok(json!({"queued": true})),
-            Outcome::Rejected(rejection) => {
-                refuse(format!("Thread {thread} refused it: {rejection}."))
-            }
-        }
+        let source = call_source(caller, &[text.as_bytes()]);
+        let command = EngineCommand::QueueInbox {
+            item: effects::inbox_id(thread, "message", source),
+            source: InboxSource::Message { from },
+            text: framed,
+        };
+        let id = effects::derived("message", thread, source);
+        self.thread_fact(caller, thread, id, command).await?;
+        Ok(json!({"queued": true}))
     }
 
     /// Files `brief` as a part of `parent`, a task of the caller's bot.
@@ -614,9 +629,59 @@ impl Engine {
         .await?;
         match outcome {
             Outcome::Accepted { .. } => Ok(()),
-            Outcome::Rejected(rejection) => refuse(format!("{rejection}.")),
+            Outcome::Rejected(rejection) => Err(refusal(&rejection, &caller.state)),
         }
     }
+
+    /// Commits a fact on `thread`'s stream, under `id`, and says why the
+    /// stream refuses it. The thread's actor decides it, so it is durable
+    /// when this returns.
+    async fn thread_fact(
+        &self,
+        caller: &Caller,
+        thread: ThreadId,
+        id: CommandId,
+        command: EngineCommand,
+    ) -> Result<(), ToolError> {
+        let (reply, rx) = oneshot::channel();
+        self.shared.send(thread, Msg::Engine { id, command, reply });
+        match rx.await.map_err(|_| EngineError::Unavailable)?? {
+            Outcome::Accepted { .. } => Ok(()),
+            Outcome::Rejected(rejection) => Err(refusal(&rejection, &caller.state)),
+        }
+    }
+}
+
+/// The tool's refusal for what a stream refused. One about a task goes on to
+/// list the tasks the bot may name.
+fn refusal(rejection: &Rejection, state: &BotStream) -> ToolError {
+    match rejection {
+        Rejection::NoSuchTask { .. } | Rejection::TaskNotOpen { .. } => {
+            ToolError::Refused(format!(
+                "{rejection}, so it is not one of this bot's open tasks. {}",
+                open_tasks(state)
+            ))
+        }
+        _ => ToolError::Refused(format!("{rejection}.")),
+    }
+}
+
+/// An id for what the same call from the same thread in the same turn is.
+/// The turn is part of it, so the same words asked in another turn are
+/// another call. Each part comes with its length, so parts cannot run
+/// together into the same call as other parts.
+fn call_source(caller: &Caller, parts: &[&[u8]]) -> Uuid {
+    let turn = caller
+        .view
+        .active_turn
+        .map_or(Uuid::nil(), |(t, _)| t.as_uuid());
+    let mut name = caller.thread.as_uuid().as_bytes().to_vec();
+    name.extend_from_slice(turn.as_bytes());
+    for part in parts {
+        name.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        name.extend_from_slice(part);
+    }
+    Uuid::new_v5(&NAMESPACE, &name)
 }
 
 /// A sentence that lists the bot's open tasks, for a refusal that names a
@@ -659,7 +724,12 @@ mod tests {
         let worker = Audience::Worker(TaskId::from_uuid(Uuid::now_v7()));
         assert_eq!(
             worker.tools().collect::<Vec<_>>(),
-            [AgentTool::StartWorker, AgentTool::MessageThread]
+            [
+                AgentTool::StartWorker,
+                AgentTool::MessageThread,
+                AgentTool::RaiseDecision,
+                AgentTool::WithdrawDecision
+            ]
         );
         assert_eq!(Audience::Bot.tools().collect::<Vec<_>>(), AgentTool::ALL);
         for tool in AgentTool::ALL {

@@ -14,6 +14,7 @@
 mod activity;
 mod agent_tools;
 mod bots;
+mod captures;
 mod connection;
 mod hub;
 mod info;

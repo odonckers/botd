@@ -87,36 +87,37 @@ pub(crate) async fn command(
 }
 
 /// The server's default bot, or the sentence that says there is none.
-fn default_bot(context: &Context) -> Result<BotName, String> {
+pub(crate) fn default_bot(context: &Context) -> Result<BotName, String> {
     let name = context.info.get().default_bot.ok_or_else(|| {
         "the server has no default bot; name one with `bot`, or set `[bots] default`".to_owned()
     })?;
     BotName::new(&name).map_err(|e| format!("the default bot `{name}` is not a bot name: {e}"))
 }
 
-/// The wire's code for a submit that failed, and the sentence for it.
-fn failure(error: &SubmitError) -> (ErrorCode, String) {
+/// The wire's code for a submit or a capture that failed, and the sentence
+/// for it.
+pub(crate) fn failure(error: &SubmitError) -> (ErrorCode, String) {
     let code = match error {
         SubmitError::NoSuchBot { .. } => ErrorCode::NoSuchBot,
         SubmitError::ProjectNotFound(_) => ErrorCode::ProjectNotFound,
-        SubmitError::Rejected(Rejection::EmptyMessage | Rejection::TooLong { .. }) => {
-            ErrorCode::Malformed
-        }
+        SubmitError::Rejected {
+            rejection: Rejection::EmptyMessage | Rejection::TooLong { .. },
+            ..
+        } => ErrorCode::Malformed,
         // The command id was used for other work: the client's to change.
-        SubmitError::Rejected(Rejection::AlreadyExists) => ErrorCode::CommandIdTaken,
-        SubmitError::Rejected(_) => ErrorCode::Unavailable,
+        SubmitError::Rejected {
+            rejection: Rejection::AlreadyExists,
+            ..
+        } => ErrorCode::CommandIdTaken,
+        SubmitError::Rejected { .. } => ErrorCode::Unavailable,
         SubmitError::Engine(e) => engine_code(e),
     };
-    let message = match error {
-        SubmitError::Rejected(Rejection::EmptyMessage) => "the prompt is empty".to_owned(),
-        other => other.to_string(),
-    };
-    (code, message)
+    (code, error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use botd_engine::EngineError;
+    use botd_engine::{EngineError, Handed};
 
     use super::*;
 
@@ -132,10 +133,7 @@ mod tests {
                 SubmitError::ProjectNotFound("no project is titled `x`".to_owned()),
                 ErrorCode::ProjectNotFound,
             ),
-            (
-                SubmitError::Rejected(Rejection::EmptyMessage),
-                ErrorCode::Malformed,
-            ),
+            (rejected(Rejection::EmptyMessage), ErrorCode::Malformed),
             (
                 SubmitError::Engine(EngineError::CommandIdTaken {
                     stream: botd_domain::StreamId::Bot(botd_domain::BotId::from_u128(1)),
@@ -143,18 +141,18 @@ mod tests {
                 ErrorCode::CommandIdTaken,
             ),
             (
-                SubmitError::Rejected(Rejection::TooLong {
+                rejected(Rejection::TooLong {
                     field: botd_domain::TextField::Title,
                     limit: 120,
                 }),
                 ErrorCode::Malformed,
             ),
             (
-                SubmitError::Rejected(Rejection::AlreadyExists),
+                rejected(Rejection::AlreadyExists),
                 ErrorCode::CommandIdTaken,
             ),
             (
-                SubmitError::Rejected(Rejection::NoStandingThread),
+                rejected(Rejection::NoStandingThread),
                 ErrorCode::Unavailable,
             ),
             (
@@ -170,5 +168,25 @@ mod tests {
             assert_eq!(failure(&error).0, code, "{error}");
         }
         assert!(failure(&known()).1.contains("chief"));
+    }
+
+    fn rejected(rejection: Rejection) -> SubmitError {
+        SubmitError::Rejected {
+            what: Handed::Task,
+            rejection,
+        }
+    }
+
+    #[test]
+    fn an_empty_message_says_what_was_empty() {
+        let thought = SubmitError::Rejected {
+            what: Handed::Thought,
+            rejection: Rejection::EmptyMessage,
+        };
+        assert_eq!(failure(&thought).1, "the thought is empty");
+        assert_eq!(
+            failure(&rejected(Rejection::EmptyMessage)).1,
+            "the prompt is empty"
+        );
     }
 }

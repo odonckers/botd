@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, backup, bots, config, log, memory, project, session, tasks};
+use botd::{ask, backup, bots, capture, config, decisions, log, memory, project, session, tasks};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -38,12 +38,15 @@ enum Command {
     Bots(bots::Bots),
     /// Hand a bot work. It files the work as a task and starts threads for it.
     Run(tasks::Run),
+    /// Hand a bot a thought. It files the thought as a note, a subtask or a
+    /// task.
+    Capture(capture::Capture),
     /// List the tasks, as a tree.
     Tasks(tasks::Tasks),
     /// Read one task in full, or cancel it.
     Task(tasks::Task),
     /// List the decisions waiting on you, or answer one.
-    Decide(session::Decide),
+    Decide(decisions::Decide),
     /// See and fix what a bot remembers.
     Memory(memory::MemoryArgs),
     /// Read what botd did, step by step: prompts, replies, tool calls,
@@ -69,9 +72,10 @@ fn main() -> ExitCode {
         Some(Command::Sessions(args)) => ask::sessions(&args, &cli.config),
         Some(Command::Bots(args)) => bots::list(&args, &cli.config),
         Some(Command::Run(args)) => tasks::hand_over(args, &cli.config),
+        Some(Command::Capture(args)) => capture::capture(&args, &cli.config),
         Some(Command::Tasks(args)) => tasks::list(&args, &cli.config),
         Some(Command::Task(args)) => tasks::show(args, &cli.config),
-        Some(Command::Decide(args)) => session::decide(args, &cli.config),
+        Some(Command::Decide(args)) => decisions::decide(args, &cli.config),
         Some(Command::Memory(args)) => memory::memory(args, &cli.config),
         Some(Command::Log(args)) => log::log(args, &cli.config),
         Some(Command::Backup(args)) => backup::backup(&args, &cli.config),

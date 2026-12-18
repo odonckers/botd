@@ -291,7 +291,9 @@ impl Hub {
                 return false;
             }
         }
-        let changes = self.shell.update(&self.model, &event.event);
+        let changes = self
+            .shell
+            .update(&self.model, &event.event, event.recorded_at);
         let shell = (!changes.is_empty()).then_some(ShellEvent { changes });
         let thread = match &event.event {
             Event::Thread { thread, event: e } => Some((*thread, e)),

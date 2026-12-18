@@ -10,7 +10,7 @@ use crate::id::{
 };
 use crate::rejection::Rejection;
 
-use super::InboxEntry;
+use super::{Decision, InboxEntry};
 use crate::vocab::{
     ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode, Priming,
     RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnCheckpoint,
@@ -417,6 +417,8 @@ pub struct Thread {
     pub(super) last_started: Option<usize>,
     /// What the thread has been given to read, oldest first.
     pub(super) inbox: Vec<InboxEntry>,
+    /// What the thread asked the person, oldest first.
+    pub(super) decisions: Vec<Decision>,
     pub(super) items: Indexed<ItemId, Item>,
     pub(super) requests: Indexed<RequestId, Request>,
 }

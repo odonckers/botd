@@ -1,6 +1,6 @@
 ---
 title: Agent tool endpoint
-description: How an agent in a bot's thread calls back into botd, over MCP on a loopback address with a token per thread, to start workers, make subtasks and report a task.
+description: How an agent in a bot's thread calls back into botd, over MCP on loopback with a token per thread, to start workers, raise decisions, file captures and report.
 ---
 
 > **Draft specification.** The tools in this page are the first of the endpoint. Tool names and input schemas are only added to, so a client written against this page keeps working. The reference implementation is the `botd-server` crate.
@@ -43,9 +43,9 @@ If the server cannot bind the loopback address when it starts, it starts without
 
 A tool call answers with a `result` of the MCP tool-result form: `content` holds one `text` item, and `isError` is true when the tool refused. A tool that succeeds puts a JSON object in the text. A tool that refuses puts a sentence for the agent in it, which says what is wrong and what the agent can do. Arguments that are missing, of the wrong type or not an id are refused the same way, with a sentence that says what is wrong, as far as it can, and lists the tool's arguments and which are required. A refusal is never a JSON-RPC error, so it never ends the agent's turn. When botd cannot do a call now, because the store or a thread is unavailable, the sentence says only that and that the agent may try again. It never repeats the server's own error text, which the server writes to its log.
 
-Every text an agent gives a tool has a limit, counted in characters, so that what an agent writes cannot grow what a front end loads. A title is at most 120 characters, a status line at most 500, and a brief, a prompt, a summary, a reason or a message at most 20,000. A call over a limit is refused with a sentence that names the argument and its limit, and nothing is recorded.
+Every text an agent gives a tool has a limit, counted in characters, so that what an agent writes cannot grow what a front end loads. A title is at most 120 characters, a status line at most 500, a decision's question at most 1,000 and each of its options at most 120, and a brief, a prompt, a summary, a reason, a note or a message at most 20,000. A call over a limit is refused with a sentence that names the argument and its limit, and nothing is recorded.
 
-`tools/list` leaves out the tools the thread may not call: a worker's list has `start_worker` and `message_thread` only. A call to one it left out is refused all the same, by the same check.
+`tools/list` leaves out the tools the thread may not call: a worker's list has `start_worker`, `message_thread`, `raise_decision` and `withdraw_decision` only. A call to one it left out is refused all the same, by the same check.
 
 ## The tools
 
@@ -79,6 +79,48 @@ Sends a message to a thread of the same bot.
 
 The message is not read as the person's own words. The receiving thread reads it framed, as `Message from worker thread <id> (task <id>):` or `Message from the bot's standing thread <id>:` and then the text, so that an agent that reads it knows who sent it. It waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own, as the next message the thread reads. It answers with `queued: true`. A call sent again within the same turn of the caller with the same thread and text queues no second message. It refuses when the thread is not one the caller may reach, or is the caller's own. A worker whose task has ended has stopped: its waiting messages are dropped, and a message does not start it again.
 
+### raise_decision
+
+Asks the person to decide something, and goes on.
+
+| Argument | Meaning |
+| --- | --- |
+| `question` | What the person is asked, of at most 1,000 characters. The person reads this and the options, not the conversation, so it says what is needed to decide. |
+| `options` | The choices, as strings. Optional. At most 8, each at most 120 characters. The person picks one or answers in their own words. |
+| `task` | The id of the task the decision is about. Optional. A standing thread may name one of its bot's open tasks, or leave it out for a decision that belongs to none. A worker's decision belongs to its own task, and it leaves `task` out. |
+
+The call returns at once with `decision`, the decision's id, and `task`. The decision is stored before the call returns. It stays open across restarts of the server and of the provider, and is in the decision queue for the person, who answers it with `bot decide`. A front end that lists the queue's `agent_decisions` answers it there too. The agent is not blocked: it may carry on with other work or end its turn.
+
+The answer arrives later as a message in the thread's inbox, as the next message the thread reads, in the form `The person answered your decision <id> ("<question>"): <answer>`. It arrives whether or not the turn that raised the decision is still running. A decision that is open when its task ends is withdrawn, and one raised for a task that has ended is refused. When a bot's standing thread is replaced, because its provider changed, the questions the old thread had open are asked again on the new one, which reads each answer with the question's words in it.
+
+A call sent again within the same turn of the caller with the same question, options and task raises no second decision and answers the first one's id. A thread may have at most 16 open decisions. It refuses when the question is empty or the options are too many, too long or empty, when the thread already has 16 open, and when the task is not one of the bot's or is finished or the caller is a worker naming another task.
+
+### withdraw_decision
+
+Takes back a decision the agent no longer needs answered.
+
+| Argument | Meaning |
+| --- | --- |
+| `decision` | The id of a decision this thread raised. |
+
+It answers with `withdrawn: true`, and the decision leaves the decision queue. Withdrawing one that is already withdrawn changes nothing. It refuses a decision the thread did not raise, one the person already answered, and an attention item, which botd raised and clears itself.
+
+### file_capture
+
+Files a thought the person handed over as a note, a subtask or a task. Only a bot's standing thread may call it, and only for its own bot's captures.
+
+| Argument | Meaning |
+| --- | --- |
+| `capture` | The id of the capture, as the message that carried it says. |
+| `filing` | `note` to add the thought to an open task's journal, `subtask` to file it as a part of an open task, or `task` to file it as a task of its own. |
+| `task` | The id of the open task a `note` is added to or a `subtask` is a part of. For `task`, leave it out. |
+| `text` | The note, or the brief of the subtask or task. Optional: it defaults to the capture's own words. |
+| `title` | A line to show for the subtask or task. Optional: it defaults to the first line of `text`. |
+
+It answers with `filed`, which is the `filing`, and `task`, the task the capture went to: the one the note is on, or the subtask or task it made. A subtask or a task made from a capture starts in the `working` phase, since the bot has already taken it, and a task made from a capture runs in the project the capture named, if it named one. The capture records where it went, and leaves its bot's unfiled captures. A note is kept in the task's journal, where `read_task` shows it as a note, and it is never the line the task is `doing`.
+
+A capture can be filed once. Calling it again to file the same capture the same way answers the same `task` and changes nothing. It refuses a capture filed another way, and says where it went, a capture that is not the bot's, a task that is not one of the bot's open tasks (and lists them), and a `filing` that needs a `task` and has none. The message that carries a capture lists the bot's open tasks, so the bot can choose. A capture a bot reads and does not file is raised as an attention item in the decision queue when the bot goes idle, and the item clears when the capture is filed.
+
 ### create_subtask
 
 Files a part of a task as a task of its own.
@@ -105,4 +147,4 @@ A `status` report is kept in the task's journal, and the latest one is the `doin
 
 ## Not yet
 
-The endpoint will also carry tools to raise a decision, file a capture, attach a file, search and read tasks, run scripts, reach other bots and open sessions. They arrive with the milestones that build what they act on, and the page gains a section for each.
+The endpoint will also carry tools to attach a file, search and read tasks, run scripts, reach other bots and open sessions. They arrive with the milestones that build what they act on, and the page gains a section for each.

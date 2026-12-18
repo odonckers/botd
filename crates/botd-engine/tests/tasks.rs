@@ -12,7 +12,9 @@ use botd_domain::{
     ProjectSelector, Rejection, StreamId, Task, TaskId, TaskPhase, ThreadId, ThreadRole,
     TurnOutcome,
 };
-use botd_engine::{AgentTool, BotDecl, Bots, Engine, Outcome, SubmitError, TaskRequest, ToolError};
+use botd_engine::{
+    AgentTool, BotDecl, Bots, Engine, Handed, Outcome, SubmitError, TaskRequest, ToolError,
+};
 use serde_json::{Value, json};
 use support::{Env, PATIENCE, Setup, command, state_of, wait_no_pending_effects, wait_until_on};
 
@@ -1193,10 +1195,13 @@ async fn text_an_agent_writes_is_bounded() {
     assert!(
         matches!(
             refused_title,
-            Err(SubmitError::Rejected(Rejection::TooLong {
-                field: botd_domain::TextField::Title,
-                limit: 120
-            }))
+            Err(SubmitError::Rejected {
+                what: Handed::Task,
+                rejection: Rejection::TooLong {
+                    field: botd_domain::TextField::Title,
+                    limit: 120
+                }
+            })
         ),
         "{refused_title:?}"
     );
@@ -1206,10 +1211,13 @@ async fn text_an_agent_writes_is_bounded() {
     assert!(
         matches!(
             long_prompt,
-            Err(SubmitError::Rejected(Rejection::TooLong {
-                field: botd_domain::TextField::Brief,
-                ..
-            }))
+            Err(SubmitError::Rejected {
+                what: Handed::Task,
+                rejection: Rejection::TooLong {
+                    field: botd_domain::TextField::Brief,
+                    ..
+                }
+            })
         ),
         "{long_prompt:?}"
     );

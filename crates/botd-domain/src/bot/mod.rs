@@ -5,19 +5,24 @@
 //! identity across renames, the standing thread the person talks to it in,
 //! and the tasks it was handed with the threads it started for them.
 
+mod captures;
 mod tasks;
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{BotId, ProjectId, ProviderInstanceId, StreamVersion, TaskId, ThreadId, Timestamp};
+use crate::id::{
+    BotId, InboxId, ProjectId, ProviderInstanceId, StreamVersion, TaskId, ThreadId, Timestamp,
+};
 use crate::ignored::Ignored;
 use crate::memory::BotName;
 use crate::rejection::Rejection;
 use crate::task::{Task, TaskOutcome, TaskPhase, TaskReport, Worker};
 use crate::thread::FirstTurn;
 use crate::vocab::ThreadSpec;
+
+pub use captures::{Capture, FileAs, Filed};
 
 /// What the engine records on a bot.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -69,6 +74,16 @@ pub enum BotEngineCommand {
         spec: ThreadSpec,
         first: FirstTurn,
     },
+    /// The person hands the bot a thought. The caller mints `capture`, so
+    /// handing it over again stores no second one.
+    StoreCapture {
+        capture: InboxId,
+        text: String,
+        project: Option<ProjectId>,
+    },
+    /// The bot files a capture it read: as a note on a task, a subtask or a
+    /// task. Filing a capture the same way again holds.
+    FileCapture { capture: InboxId, filing: FileAs },
 }
 
 /// What a client asks of a bot.
@@ -149,6 +164,33 @@ pub enum BotEvent {
         spec: ThreadSpec,
         first: FirstTurn,
     },
+    /// The person handed the bot a thought, which waits for the bot to file.
+    CaptureStored {
+        capture: InboxId,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
+    },
+    /// The bot filed the capture.
+    CaptureFiled {
+        capture: InboxId,
+        #[serde(flatten)]
+        filed: Filed,
+    },
+    /// The bot added a note to the task's journal, from a capture.
+    TaskNoted {
+        task: TaskId,
+        note: String,
+    },
+    /// The bot made a task of its own from a capture. It starts working at
+    /// once, in the project the capture named.
+    TaskCreated {
+        task: TaskId,
+        title: String,
+        brief: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
+    },
 }
 
 /// A bot's standing thread and what it was made as.
@@ -174,6 +216,7 @@ pub struct Bot {
     standing: Option<Standing>,
     removed: bool,
     tasks: BTreeMap<TaskId, Task>,
+    captures: BTreeMap<InboxId, Capture>,
     created_at: Timestamp,
 }
 
@@ -196,6 +239,12 @@ impl Bot {
 
     pub const fn is_removed(&self) -> bool {
         self.removed
+    }
+
+    /// Whether `thread` is the bot's current standing thread, the one that
+    /// reads what the bot is handed.
+    pub fn is_standing(&self, thread: ThreadId) -> bool {
+        self.standing.as_ref().is_some_and(|s| s.thread == thread)
     }
 
     pub const fn created_at(&self) -> Timestamp {
@@ -225,6 +274,41 @@ impl Bot {
                 .map(|w| (task, w))
         })
     }
+}
+
+/// The events that make `bot` as its file declares it.
+fn declare(
+    bot: Option<&Bot>,
+    name: &BotName,
+    description: &str,
+    standing: ThreadId,
+    spec: &ThreadSpec,
+) -> Vec<BotEvent> {
+    let mut events = Vec::new();
+    match bot {
+        None => events.push(BotEvent::BotRegistered { name: name.clone() }),
+        Some(bot) => {
+            if bot.removed {
+                events.push(BotEvent::BotRevived);
+            }
+            if &bot.name != name {
+                events.push(BotEvent::BotRenamed { name: name.clone() });
+            }
+        }
+    }
+    if bot.map_or("", Bot::description) != description {
+        events.push(BotEvent::BotDescribed {
+            description: description.to_owned(),
+        });
+    }
+    let current = bot.and_then(|b| b.standing.as_ref());
+    if current.is_none_or(|s| s.provider() != &spec.provider) {
+        events.push(BotEvent::StandingThreadOpened {
+            thread: standing,
+            spec: spec.clone(),
+        });
+    }
+    events
 }
 
 /// The state of one bot stream: what `decide` reads and `apply` folds into.
@@ -269,33 +353,7 @@ impl BotStream {
                     spec,
                 },
                 bot,
-            ) => {
-                let mut events = Vec::new();
-                match bot {
-                    None => events.push(BotEvent::BotRegistered { name: name.clone() }),
-                    Some(bot) => {
-                        if bot.removed {
-                            events.push(BotEvent::BotRevived);
-                        }
-                        if &bot.name != name {
-                            events.push(BotEvent::BotRenamed { name: name.clone() });
-                        }
-                    }
-                }
-                if bot.as_ref().map_or("", Bot::description) != description {
-                    events.push(BotEvent::BotDescribed {
-                        description: description.clone(),
-                    });
-                }
-                let current = bot.as_ref().and_then(|b| b.standing.as_ref());
-                if current.is_none_or(|s| s.provider() != &spec.provider) {
-                    events.push(BotEvent::StandingThreadOpened {
-                        thread: *standing,
-                        spec: spec.clone(),
-                    });
-                }
-                Ok(events)
-            }
+            ) => Ok(declare(bot.as_ref(), name, description, *standing, spec)),
             (_, None) => Err(Rejection::NotCreated),
             (BotEngineCommand::Remove, Some(bot)) if bot.removed => Ok(vec![]),
             (BotEngineCommand::Remove, Some(bot)) => {
@@ -351,6 +409,17 @@ impl BotStream {
                 },
                 Some(bot),
             ) => bot.start_worker(*task, *thread, *parent, spec, first),
+            (
+                BotEngineCommand::StoreCapture {
+                    capture,
+                    text,
+                    project,
+                },
+                Some(bot),
+            ) => bot.store_capture(*capture, text, *project),
+            (BotEngineCommand::FileCapture { capture, filing }, Some(bot)) => {
+                bot.file_capture(*capture, filing)
+            }
         }
     }
 
@@ -386,6 +455,7 @@ impl BotStream {
                     standing: None,
                     removed: false,
                     tasks: BTreeMap::new(),
+                    captures: BTreeMap::new(),
                     created_at: at,
                 });
             }
@@ -403,7 +473,24 @@ impl BotStream {
                     spec: spec.clone(),
                 });
             }
-            (event, Some(bot)) => bot.apply_task(event, at)?,
+            (
+                event @ (BotEvent::CaptureStored { .. } | BotEvent::CaptureFiled { .. }),
+                Some(bot),
+            ) => {
+                bot.apply_capture(event, at)?;
+            }
+            (
+                event @ (BotEvent::TaskSubmitted { .. }
+                | BotEvent::TaskCreated { .. }
+                | BotEvent::SubtaskCreated { .. }
+                | BotEvent::TaskStarted { .. }
+                | BotEvent::TaskReported { .. }
+                | BotEvent::TaskNoted { .. }
+                | BotEvent::TaskFinished { .. }
+                | BotEvent::TaskCancelled { .. }
+                | BotEvent::WorkerStarted { .. }),
+                Some(bot),
+            ) => bot.apply_task(event, at)?,
         }
         Ok(())
     }

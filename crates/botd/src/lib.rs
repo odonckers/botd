@@ -4,7 +4,9 @@
 pub mod ask;
 pub mod backup;
 pub mod bots;
+pub mod capture;
 pub mod config;
+pub mod decisions;
 pub mod log;
 pub mod memory;
 pub mod project;

@@ -6,6 +6,8 @@
 
 #![allow(dead_code, reason = "each test binary uses part of the support")]
 
+pub mod standing;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

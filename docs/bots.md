@@ -3,7 +3,7 @@ title: Bots
 description: A bot is a file you own, a standing thread you talk to, a soul, and a memory. This page says how botd runs one, and which parts exist today.
 ---
 
-> **What works today.** Bots, their standing threads, souls and memory, [tasks](./tasks.md) with `bot run`, and `bot`, `bot attach <bot>` and `bot bots`. Captures and access rules arrive later in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **What works today.** Bots, their standing threads, souls and memory, [tasks](./tasks.md) with `bot run`, and `bot`, `bot attach <bot>` and `bot bots`. Captures and decisions are in [tasks](./tasks.md), and access rules arrive later in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
 
 A bot is a named agent that remembers. You declare it in a file and talk to it in a thread that never ends. botd keeps the rest.
 
@@ -37,7 +37,7 @@ Before each turn in a bot's standing thread, botd builds the start of the prompt
 
 Memory never holds a turn up. If the memory server does not answer in three seconds, the turn starts without it and the bot is told its memory could not be reached. What the memory server offered stays with the turn, so the turn is recorded with it later, when the server is back, and a restart does not lose it. A message with no text, such as one that only attaches a file, is not primed.
 
-A turn is recorded as one episode of at most 20,000 characters, the most the memory server takes, so a long turn is cut and never refused. A memory server that refuses a turn in a way that asking again cannot change, as one without the `remember` call does, is not asked again, and `bot log` shows a `bot.remember_dropped` step. A memory server that cannot be reached is asked again every minute.
+A turn is recorded as one episode of at most 20,000 characters, the most the memory server takes, so a long turn is cut and never refused. A memory server that refuses a turn in a way that asking again cannot change, as one without the `remember` call does, is not asked again, and `bot log` shows a `bot.remember_dropped` step. A memory server that cannot be reached is asked again every minute, and while it cannot be reached, or refuses the bot's credentials, the [decision queue](./tasks.md#decisions) holds one item that says so for the bot, which goes when the server answers. A server that is only slow raises nothing.
 
 A soul that cannot be used, because its file is too long or cannot be read, leaves that turn with no soul, and the bot is told why. `bot log` shows the step.
 

@@ -39,6 +39,9 @@ struct State {
     remember_failures: usize,
     /// How long a `prime` call takes to answer.
     prime_delay: std::time::Duration,
+    /// Whether every call an agent makes is refused for want of a token the
+    /// server knows.
+    refuse_agents: bool,
 }
 
 impl State {
@@ -124,6 +127,12 @@ impl FakeMemoryServer {
     /// Makes every `prime` call take `delay` to answer, as a slow server does.
     pub fn delay_primes(&self, delay: std::time::Duration) {
         lock(&self.state).prime_delay = delay;
+    }
+
+    /// Makes the server refuse every call an agent makes, as one that does
+    /// not know the bot's token does, or lets them through again.
+    pub fn refuse_agents(&self, refuse: bool) {
+        lock(&self.state).refuse_agents = refuse;
     }
 
     /// The agent each request named, in order; empty for none.
@@ -227,6 +236,13 @@ async fn serve(state: &Mutex<State>, request: Request<Incoming>) -> Response<Ful
                 "server": {"name": "fake", "version": "0"},
                 "calls": state.calls,
             }),
+        );
+    }
+    if state.refuse_agents {
+        return refuse(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "The server does not know this bot's token.",
         );
     }
     let Some(agent) = agent else {

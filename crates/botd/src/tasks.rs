@@ -1,15 +1,17 @@
 //! `bot run`, `bot tasks` and `bot task`: handing a bot work and following it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
 
 use botd_client::domain::{BotCommand, BotName, TaskId, ThreadId};
 use botd_client::protocol::{
-    ProjectSelector, ShellSnapshot, TaskDetail, TaskResult, TaskSummary, ThreadSummary,
+    JournalKind, ProjectSelector, ShellSnapshot, TaskDetail, TaskResult, TaskSummary, ThreadSummary,
 };
 use botd_client::{Client, NewTask, SyncState, command_id};
 use clap::Args;
 
+use crate::decisions::waiting_on;
 use crate::log::plain;
 use crate::session::{self, Failed, accepted, fail, project_folder, run, shell};
 use crate::time::utc;
@@ -99,7 +101,7 @@ pub fn hand_over(args: Run, flags: &[String]) -> ExitCode {
 
 /// The prompt from the words, or from standard input for `-` and for no
 /// words on a command line that is not a terminal.
-fn prompt(words: &[String]) -> std::io::Result<Option<String>> {
+pub(crate) fn prompt(words: &[String]) -> std::io::Result<Option<String>> {
     match words {
         [dash] if dash == "-" => {
             let mut text = String::new();
@@ -118,7 +120,7 @@ fn is_path(value: &str) -> bool {
 
 /// The project a task runs in: the one `--project` names, or the one around
 /// the current directory.
-fn selector(given: Option<&str>) -> Result<ProjectSelector, String> {
+pub(crate) fn selector(given: Option<&str>) -> Result<ProjectSelector, String> {
     let Some(value) = given else {
         return folder(None);
     };
@@ -145,19 +147,30 @@ fn folder(given: Option<&Path>) -> Result<ProjectSelector, String> {
     })
 }
 
-/// Prints each status line as the bot reports it, then the outcome. Ends
-/// `Ok` when the task is done.
+/// Prints each status line as the bot reports it and each decision the
+/// task waits on, then the outcome. Ends `Ok` when the task is done.
+///
+/// A status line goes to standard output. A decision is for you rather than
+/// for a script's data, and goes to standard error.
 async fn follow(client: &Client, task: TaskId) -> Result<(), Failed> {
     let mut shell = client.subscribe_shell();
     let mut seen: Option<TaskSummary> = None;
     let mut printed = 0;
+    let mut announced = BTreeSet::new();
     loop {
-        let now = {
+        let (now, waiting) = {
             let view = shell.view();
             match (&view.sync, &view.mirror) {
                 (SyncState::Failed(e), _) => return Err(fail(e)),
-                (_, Some(mirror)) => mirror.shell.task(task).cloned(),
-                _ => None,
+                (_, Some(mirror)) => {
+                    let now = mirror.shell.task(task).cloned();
+                    let waiting = now
+                        .as_ref()
+                        .map(|t| waiting_on(&mirror.shell, t))
+                        .unwrap_or_default();
+                    (now, waiting)
+                }
+                _ => (None, Vec::new()),
             }
         };
         // Any change to the summary may be a line to print, and a bot that
@@ -165,10 +178,20 @@ async fn follow(client: &Client, task: TaskId) -> Result<(), Failed> {
         if now.is_some() && now != seen {
             let detail = client.read_task(task).await.map_err(fail)?;
             for entry in detail.journal.iter().skip(printed) {
-                println!("{}", plain(&entry.line));
+                if entry.kind == JournalKind::Status {
+                    println!("{}", plain(&entry.line));
+                }
             }
             printed = detail.journal.len();
-            if now.as_ref().is_some_and(|n| n.needs_user)
+            let mut asked = false;
+            for (id, line) in waiting {
+                if announced.insert(id) {
+                    eprintln!("waiting on you: {line}");
+                    asked = true;
+                }
+            }
+            if !asked
+                && now.as_ref().is_some_and(|n| n.needs_user)
                 && seen.as_ref().is_none_or(|s| !s.needs_user)
             {
                 eprintln!("the task is waiting on you; `bot decide` lists what");
@@ -308,7 +331,7 @@ fn digits(id: impl std::fmt::Display) -> String {
 }
 
 /// A task's id as the output shows it: see [`abbreviate`].
-fn task_id(shell: &ShellSnapshot, id: TaskId) -> String {
+pub(crate) fn task_id(shell: &ShellSnapshot, id: TaskId) -> String {
     abbreviate(shell.tasks.iter().map(|t| t.id), id)
 }
 
@@ -408,10 +431,10 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
     section(
         &mut lines,
         "journal",
-        detail
-            .journal
-            .iter()
-            .map(|e| format!("{}  {}", utc(e.at.0), plain(&e.line))),
+        detail.journal.iter().map(|e| match e.kind {
+            JournalKind::Status => format!("{}  {}", utc(e.at.0), plain(&e.line)),
+            JournalKind::Note => format!("{}  note: {}", utc(e.at.0), plain(&e.line)),
+        }),
     );
     if let Some(outcome) = &detail.outcome {
         lines.push(String::new());
@@ -584,6 +607,7 @@ mod tests {
             brief: format!("{hostile}\n{hostile}"),
             journal: vec![botd_client::protocol::JournalEntry {
                 at: botd_client::domain::Timestamp(0),
+                kind: botd_client::protocol::JournalKind::Status,
                 line: hostile.to_owned(),
             }],
             outcome: Some(TaskResult::Failed {
