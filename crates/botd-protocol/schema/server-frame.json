@@ -361,6 +361,58 @@
       "description": "An instant: a date, or a date and a time with an offset, as RFC 3339 has\nit. Whether the date exists is the database's to say.",
       "type": "string"
     },
+    "AgentDecision": {
+      "description": "One item of the decision queue that is not a provider request: a decision\nan agent raised with its `raise_decision` tool, or an attention item botd\nraised to say something needs the person.",
+      "type": "object",
+      "properties": {
+        "decision": {
+          "description": "Answered with `answer_decision`, on `thread`.",
+          "$ref": "#/$defs/DecisionId"
+        },
+        "kind": {
+          "$ref": "#/$defs/DecisionKind"
+        },
+        "options": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "question": {
+          "type": "string"
+        },
+        "raised_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "task": {
+          "description": "The task it is about. Absent when it belongs to none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thread": {
+          "description": "The thread that raised it.",
+          "$ref": "#/$defs/ThreadId"
+        }
+      },
+      "required": [
+        "decision",
+        "thread",
+        "project",
+        "kind",
+        "question",
+        "raised_at"
+      ]
+    },
     "ApprovalAction": {
       "type": "string",
       "enum": [
@@ -580,6 +632,204 @@
         "details"
       ]
     },
+    "Decision2": {
+      "description": "Read model of one decision.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "kind": {
+          "$ref": "#/$defs/DecisionKind"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "question": {
+          "type": "string"
+        },
+        "raised_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "task": {
+          "description": "The task the decision is about.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "open"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/DecisionAnswer"
+            },
+            "state": {
+              "type": "string",
+              "const": "answered"
+            }
+          },
+          "required": [
+            "state",
+            "answer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "withdrawn"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ],
+      "required": [
+        "id",
+        "kind",
+        "question",
+        "raised_at"
+      ]
+    },
+    "DecisionAnswer": {
+      "description": "How a person answers a decision.",
+      "oneOf": [
+        {
+          "description": "One of the decision's options.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "choose"
+            },
+            "option": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "option"
+          ]
+        },
+        {
+          "description": "Words of the person's own, which a decision with options takes too.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        }
+      ]
+    },
+    "DecisionEnd": {
+      "description": "How a decision ended.",
+      "type": "string",
+      "enum": [
+        "answered",
+        "withdrawn"
+      ]
+    },
+    "DecisionId": {
+      "description": "One decision an agent raised, or one attention item botd raised: a\nthing that waits on the person. It lives on the stream of the thread\nthat raised it.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "DecisionKind": {
+      "description": "What kind of item waits on the person.",
+      "oneOf": [
+        {
+          "description": "An agent asked, and the person answers.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "question"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "botd says something needs an action. It has no answer, and leaves\nthe queue when its cause is gone.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "attention"
+            }
+          },
+          "oneOf": [
+            {
+              "description": "The memory server could not be reached for a turn of a bot, which\nran without its memory.",
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "type": "string",
+                  "const": "memory_unreachable"
+                }
+              },
+              "required": [
+                "cause"
+              ]
+            },
+            {
+              "description": "The bot read a thought the person handed it and went idle without\nfiling it.",
+              "type": "object",
+              "properties": {
+                "capture": {
+                  "$ref": "#/$defs/InboxId"
+                },
+                "cause": {
+                  "type": "string",
+                  "const": "capture_unfiled"
+                }
+              },
+              "required": [
+                "cause",
+                "capture"
+              ]
+            }
+          ],
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
     "Delta": {
       "description": "Streaming text or command output for a running turn.\n\nPublished to subscribers and never stored. The settled item in the log\nreplaces whatever was streamed. This type is deliberately not an\n[`Event`](crate::Event), so it cannot be committed.",
       "type": "object",
@@ -747,17 +997,17 @@
           "const": "timed_out"
         },
         {
-          "description": "`submit_task` or `bot_command` names a bot the server does not have.\nThe message lists the bots it has.",
+          "description": "`submit_task`, `capture` or `bot_command` names a bot the server does\nnot have. The message lists the bots it has.",
           "type": "string",
           "const": "no_such_bot"
         },
         {
-          "description": "`submit_task` named no bot, and the server has no default bot.",
+          "description": "`submit_task` or `capture` named no bot, and the server has no\ndefault bot.",
           "type": "string",
           "const": "no_default_bot"
         },
         {
-          "description": "`submit_task` named a project the server does not know, or a path\nthat is not a directory on the server's machine.",
+          "description": "`submit_task` or `capture` named a project the server does not know,\nor a path that is not a directory on the server's machine.",
           "type": "string",
           "const": "project_not_found"
         },
@@ -953,6 +1203,59 @@
         "delete"
       ]
     },
+    "Filed": {
+      "description": "Where a filed capture went.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "filing": {
+              "type": "string",
+              "const": "note"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "filing",
+            "task"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "filing": {
+              "type": "string",
+              "const": "subtask"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "filing",
+            "task"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "filing": {
+              "type": "string",
+              "const": "task"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "filing",
+            "task"
+          ]
+        }
+      ]
+    },
     "InboxEntry": {
       "description": "One item in a thread's inbox.",
       "type": "object",
@@ -1055,6 +1358,40 @@
           "required": [
             "type",
             "from"
+          ]
+        },
+        {
+          "description": "A thought the person handed to the bot, which the bot is to file.\n`capture` names it on the bot's stream.",
+          "type": "object",
+          "properties": {
+            "capture": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "capture"
+            }
+          },
+          "required": [
+            "type",
+            "capture"
+          ]
+        },
+        {
+          "description": "The person's answer to a decision this thread raised.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "answer"
+            }
+          },
+          "required": [
+            "type",
+            "decision"
           ]
         },
         {
@@ -1210,11 +1547,15 @@
       ]
     },
     "JournalEntry": {
-      "description": "A line the bot reported on a task.",
+      "description": "A line the bot reported or noted on a task.",
       "type": "object",
       "properties": {
         "at": {
           "$ref": "#/$defs/Timestamp"
+        },
+        "kind": {
+          "description": "Absent for a status line.",
+          "$ref": "#/$defs/JournalKind"
         },
         "line": {
           "type": "string"
@@ -1223,6 +1564,21 @@
       "required": [
         "at",
         "line"
+      ]
+    },
+    "JournalKind": {
+      "description": "What a journal line is.",
+      "oneOf": [
+        {
+          "description": "The bot reported progress.",
+          "type": "string",
+          "const": "status"
+        },
+        {
+          "description": "The bot added what the person handed it, which is not progress.",
+          "type": "string",
+          "const": "note"
+        }
       ]
     },
     "LogId": {
@@ -2350,6 +2706,158 @@
           ]
         },
         {
+          "description": "The thread has no decision with this id.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "no_such_decision"
+            }
+          },
+          "required": [
+            "type",
+            "decision"
+          ]
+        },
+        {
+          "description": "The decision was answered or withdrawn, and `ended` says which.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "ended": {
+              "$ref": "#/$defs/DecisionEnd"
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_not_open"
+            }
+          },
+          "required": [
+            "type",
+            "decision",
+            "ended"
+          ]
+        },
+        {
+          "description": "An attention item has no answer, and an agent cannot take it back:\nbotd clears it when its cause is gone.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_not_answerable"
+            }
+          },
+          "required": [
+            "type",
+            "decision"
+          ]
+        },
+        {
+          "description": "The choice is not one of the decision's options.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "option": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "option_not_offered"
+            }
+          },
+          "required": [
+            "type",
+            "decision",
+            "option"
+          ]
+        },
+        {
+          "description": "A decision offers only so many options.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "too_many_options"
+            }
+          },
+          "required": [
+            "type",
+            "limit"
+          ]
+        },
+        {
+          "description": "A thread may have only so many decisions open at once.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "too_many_decisions"
+            }
+          },
+          "required": [
+            "type",
+            "limit"
+          ]
+        },
+        {
+          "description": "The bot has no capture with this id.",
+          "type": "object",
+          "properties": {
+            "capture": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "no_such_capture"
+            }
+          },
+          "required": [
+            "type",
+            "capture"
+          ]
+        },
+        {
+          "description": "The capture was filed, and `filed` says where it went.",
+          "type": "object",
+          "properties": {
+            "capture": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "filed": {
+              "$ref": "#/$defs/Filed"
+            },
+            "type": {
+              "type": "string",
+              "const": "capture_filed"
+            }
+          },
+          "required": [
+            "type",
+            "capture",
+            "filed"
+          ]
+        },
+        {
           "description": "No provider instance of this name is configured.",
           "type": "object",
           "properties": {
@@ -2759,6 +3267,27 @@
             "kind",
             "task"
           ]
+        },
+        {
+          "description": "The capture a `capture` request stored, and the bot that took it.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "capture": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "capture_stored"
+            }
+          },
+          "required": [
+            "kind",
+            "capture",
+            "bot"
+          ]
         }
       ]
     },
@@ -3072,6 +3601,40 @@
             "kind",
             "request"
           ]
+        },
+        {
+          "description": "A decision an agent raised, or an attention item, entered the queue.\nIt joins the end.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/AgentDecision"
+            },
+            "kind": {
+              "type": "string",
+              "const": "agent_decision_opened"
+            }
+          },
+          "required": [
+            "kind",
+            "decision"
+          ]
+        },
+        {
+          "description": "A decision of an agent, or an attention item, left the queue:\nanswered, withdrawn or its cause gone.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "agent_decision_closed"
+            }
+          },
+          "required": [
+            "kind",
+            "decision"
+          ]
         }
       ]
     },
@@ -3094,6 +3657,14 @@
       "description": "Everything the shell subscription shows, at a sequence.",
       "type": "object",
       "properties": {
+        "agent_decisions": {
+          "description": "Every open decision an agent raised and every open attention item\nbotd raised, oldest first. With `decisions` it is the decision queue.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AgentDecision"
+          }
+        },
         "bots": {
           "description": "Every configured bot, by id.",
           "type": "array",
@@ -3103,7 +3674,7 @@
           }
         },
         "decisions": {
-          "description": "Every open decision, oldest first.",
+          "description": "Every open provider request, oldest first.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Decision"
@@ -3590,6 +4161,31 @@
           "description": "What waits in a thread's inbox.",
           "type": "string",
           "const": "message"
+        },
+        {
+          "description": "What a decision asks.",
+          "type": "string",
+          "const": "question"
+        },
+        {
+          "description": "One choice a decision offers.",
+          "type": "string",
+          "const": "option"
+        },
+        {
+          "description": "What the person answers a decision.",
+          "type": "string",
+          "const": "answer"
+        },
+        {
+          "description": "A thought handed to a bot.",
+          "type": "string",
+          "const": "capture"
+        },
+        {
+          "description": "A line a bot adds to a task's journal from a thought handed to it.",
+          "type": "string",
+          "const": "note"
         }
       ]
     },
@@ -3602,6 +4198,13 @@
         },
         "created_at": {
           "$ref": "#/$defs/Timestamp"
+        },
+        "decisions": {
+          "description": "The decisions the thread raised, oldest first. A snapshot may leave\nout those that are over.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Decision2"
+          }
         },
         "id": {
           "$ref": "#/$defs/ThreadId"
@@ -3908,6 +4511,142 @@
           "required": [
             "type",
             "item"
+          ]
+        },
+        {
+          "description": "A question for the person, or an item that needs them to act. It is\nopen until [`ThreadEvent::DecisionAnswered`] or\n[`ThreadEvent::DecisionWithdrawn`].",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "question": {
+              "type": "string"
+            },
+            "task": {
+              "description": "The task the decision is about.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_raised"
+            }
+          },
+          "oneOf": [
+            {
+              "description": "An agent asked, and the person answers.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "question"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "description": "botd says something needs an action. It has no answer, and leaves\nthe queue when its cause is gone.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "attention"
+                }
+              },
+              "oneOf": [
+                {
+                  "description": "The memory server could not be reached for a turn of a bot, which\nran without its memory.",
+                  "type": "object",
+                  "properties": {
+                    "cause": {
+                      "type": "string",
+                      "const": "memory_unreachable"
+                    }
+                  },
+                  "required": [
+                    "cause"
+                  ]
+                },
+                {
+                  "description": "The bot read a thought the person handed it and went idle without\nfiling it.",
+                  "type": "object",
+                  "properties": {
+                    "capture": {
+                      "$ref": "#/$defs/InboxId"
+                    },
+                    "cause": {
+                      "type": "string",
+                      "const": "capture_unfiled"
+                    }
+                  },
+                  "required": [
+                    "cause",
+                    "capture"
+                  ]
+                }
+              ],
+              "required": [
+                "kind"
+              ]
+            }
+          ],
+          "required": [
+            "type",
+            "decision",
+            "question"
+          ]
+        },
+        {
+          "description": "The person answered. The `InboxQueued` that carries the answer to the\nthread follows in the same batch.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/DecisionAnswer"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_answered"
+            }
+          },
+          "required": [
+            "type",
+            "decision",
+            "answer"
+          ]
+        },
+        {
+          "description": "The decision is no longer needed: its agent took it back, its task\nended, or the cause of an attention item is gone.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_withdrawn"
+            }
+          },
+          "required": [
+            "type",
+            "decision"
           ]
         },
         {
@@ -4449,7 +5188,7 @@
           "$ref": "#/$defs/ModelSelection"
         },
         "open_decisions": {
-          "description": "Requests of this thread waiting on the user.",
+          "description": "Provider requests, decisions and attention items of this thread\nwaiting on the user.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0

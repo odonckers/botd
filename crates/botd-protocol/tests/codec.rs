@@ -324,3 +324,75 @@ fn the_task_requests_read_as_the_frames_page_writes_them() {
         }
     );
 }
+
+#[test]
+fn the_capture_and_answer_requests_read_as_the_frames_page_writes_them() {
+    use botd_domain::{BotName, CommandId, DecisionAnswer, DecisionId, ThreadCommand, ThreadId};
+    use botd_protocol::ProjectSelector;
+    let request = |text: &str| match codec::decode::<ClientFrame>(text.as_bytes()).unwrap() {
+        Decoded::Frame(ClientFrame::Request(RequestFrame { body, .. })) => body,
+        other => panic!("not a request: {other:?}"),
+    };
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":16,"body":{"method":"capture","command_id":"01938a6e-9e4d-7b5f-a063-4c7d8e9f0a12","text":"the export button does nothing on Safari","bot":"chief","project":{"kind":"name","name":"botd"}}}"#
+        ),
+        RequestBody::Capture {
+            command_id: "01938a6e-9e4d-7b5f-a063-4c7d8e9f0a12"
+                .parse::<CommandId>()
+                .unwrap(),
+            text: "the export button does nothing on Safari".to_owned(),
+            bot: Some(BotName::new("chief").unwrap()),
+            project: Some(ProjectSelector::Name {
+                name: "botd".to_owned()
+            }),
+        }
+    );
+    // Only the thought is required.
+    assert!(matches!(
+        request(
+            r#"{"type":"request","id":1,"body":{"method":"capture","command_id":"01938a6e-9e4d-7b5f-a063-4c7d8e9f0a12","text":"x"}}"#
+        ),
+        RequestBody::Capture {
+            bot: None,
+            project: None,
+            ..
+        }
+    ));
+    let thread = "0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01"
+        .parse::<ThreadId>()
+        .unwrap();
+    let decision = "0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01"
+        .parse::<DecisionId>()
+        .unwrap();
+    let answer = DecisionAnswer::Choose {
+        option: "ship it".to_owned(),
+    };
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":17,"body":{"method":"answer_decision","thread":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01","decision":"0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01","command_id":"01938a6e-aa1e-7c60-b174-5d8e9f0a1b23","answer":{"kind":"choose","option":"ship it"}}}"#
+        ),
+        RequestBody::AnswerDecision {
+            thread,
+            decision,
+            command_id: "01938a6e-aa1e-7c60-b174-5d8e9f0a1b23".parse().unwrap(),
+            answer: answer.clone(),
+        }
+    );
+    // The same answer, as a command of the thread.
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":18,"body":{"method":"thread_command","thread":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01","command_id":"01938a6e-aa1e-7c60-b174-5d8e9f0a1b23","command":{"type":"answer_decision","decision":"0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01","answer":{"kind":"text","text":"ship it"}}}}"#
+        ),
+        RequestBody::ThreadCommand {
+            thread,
+            command_id: "01938a6e-aa1e-7c60-b174-5d8e9f0a1b23".parse().unwrap(),
+            command: ThreadCommand::AnswerDecision {
+                decision,
+                answer: DecisionAnswer::Text {
+                    text: "ship it".to_owned()
+                },
+            },
+        }
+    );
+}

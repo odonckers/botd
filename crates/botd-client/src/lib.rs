@@ -43,7 +43,7 @@ use tokio::time::{Instant, sleep, timeout};
 
 pub use autostart::AutoStart;
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
-pub use tasks::NewTask;
+pub use tasks::{NewCapture, NewTask};
 /// The domain and protocol types this crate's API takes and returns.
 pub use {botd_domain as domain, botd_protocol as protocol};
 

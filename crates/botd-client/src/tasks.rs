@@ -1,6 +1,8 @@
 //! What a client sends a bot, and reads of the tasks it files.
 
-use botd_domain::{BotCommand, BotId, BotName, CommandId, TaskId};
+use botd_domain::{
+    BotCommand, BotId, BotName, CommandId, DecisionAnswer, DecisionId, InboxId, TaskId, ThreadId,
+};
 use botd_protocol::{CommandOutcome, ProjectSelector, RequestBody, ResponseBody, TaskDetail};
 
 use crate::{Client, CommandError, outcome, unexpected};
@@ -16,6 +18,17 @@ pub struct NewTask {
     pub project: Option<ProjectSelector>,
     /// A line to show for the task. `None` is the prompt's first line.
     pub title: Option<String>,
+}
+
+/// The thought a client hands a bot with [`Client::capture`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NewCapture {
+    /// The thought, in the person's words.
+    pub text: String,
+    /// The bot's name. `None` is the server's default bot.
+    pub bot: Option<BotName>,
+    /// Where a task made from the thought runs. `None` is the bot's home.
+    pub project: Option<ProjectSelector>,
 }
 
 impl Client {
@@ -62,5 +75,44 @@ impl Client {
             ResponseBody::Task { task } => Ok(*task),
             other => Err(unexpected(&other)),
         }
+    }
+
+    /// Hands a bot a loose thought, which it files as a note, a subtask or a
+    /// task, and returns the capture and the bot that took it. The capture's
+    /// id comes from `id`, so a retry under the same one stores no second.
+    /// With no `bot`, the server's default bot takes it.
+    pub async fn capture(
+        &self,
+        id: CommandId,
+        capture: NewCapture,
+    ) -> Result<(InboxId, BotId), CommandError> {
+        let body = RequestBody::Capture {
+            command_id: id,
+            text: capture.text,
+            bot: capture.bot,
+            project: capture.project,
+        };
+        match self.request(body).await? {
+            ResponseBody::CaptureStored { capture, bot } => Ok((capture, bot)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Answers a decision an agent raised on `thread`, with the same retry
+    /// rule as a command.
+    pub async fn answer_decision(
+        &self,
+        thread: ThreadId,
+        decision: DecisionId,
+        id: CommandId,
+        answer: DecisionAnswer,
+    ) -> Result<CommandOutcome, CommandError> {
+        let body = RequestBody::AnswerDecision {
+            thread,
+            decision,
+            command_id: id,
+            answer,
+        };
+        outcome(self.request(body).await?)
     }
 }
