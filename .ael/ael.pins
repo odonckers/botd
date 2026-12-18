@@ -317,7 +317,7 @@
         "crates::botd::src::decisions::tests::an_attention_item_is_answered_only_when_it_offers_an_option": {
           "file": "crates/botd/src/decisions.rs",
           "signature_hash": "76c659ab37e5101947a494fde9584ba85cd3d4987cc07e8f2f987b2f5d6b77b3",
-          "body_hash": "070f81416fb33074804ce29c827171e649bc64339f7455a3abc2a638c019f290"
+          "body_hash": "c528f2368056ce6c295f8c339ab3b8dc35b14714dfa02ed3b979b7ec4ccdd308"
         },
         "crates::botd::tests::decisions::an_item_that_needs_attention_is_listed_and_has_no_answer": {
           "file": "crates/botd/tests/decisions.rs",
@@ -1178,7 +1178,7 @@
         "crates::botd::src::decisions::tests::a_line_of_the_queue_holds_no_control_character": {
           "file": "crates/botd/src/decisions.rs",
           "signature_hash": "219333bbd84c7014ef4a11902dccd32343a91af3082e9f657da769b216f58e15",
-          "body_hash": "ca81485a6bdae91994f4092a4228abccfc08e0792bd51b6745bef79bf53b37da"
+          "body_hash": "b54e3deb914bc91988153ec894becd61dbd01f2d1eaac2fcba861c46f0a48f03"
         },
         "crates::botd::src::decisions::tests::a_task_lists_what_the_server_says_waits_for_it_and_nothing_once_it_ended": {
           "file": "crates/botd/src/decisions.rs",
@@ -1203,7 +1203,7 @@
         "crates::botd::tests::decisions::a_decision_is_told_listed_and_answered_from_the_command_line": {
           "file": "crates/botd/tests/decisions.rs",
           "signature_hash": "e004361c386598d8d9e7efe9912871dcce32e52bcc660af5be89b737dfb79a5c",
-          "body_hash": "f5ff7fd8826cccf6e047513f6cc213ee857bedac49cfd5c2dc2f5051cccbecea"
+          "body_hash": "593e23ae1b80796ad1fe87ed65bbd212178936e51cab1ac07b9acca2a9578e52"
         },
         "crates::botd::tests::decisions::an_item_that_needs_attention_is_listed_and_has_no_answer": {
           "file": "crates/botd/tests/decisions.rs",
@@ -1277,7 +1277,7 @@
         "crates::botd::tests::decisions::a_decision_is_told_listed_and_answered_from_the_command_line": {
           "file": "crates/botd/tests/decisions.rs",
           "signature_hash": "e004361c386598d8d9e7efe9912871dcce32e52bcc660af5be89b737dfb79a5c",
-          "body_hash": "f5ff7fd8826cccf6e047513f6cc213ee857bedac49cfd5c2dc2f5051cccbecea"
+          "body_hash": "593e23ae1b80796ad1fe87ed65bbd212178936e51cab1ac07b9acca2a9578e52"
         },
         "crates::botd::tests::decisions::a_note_is_shown_by_bot_task_and_is_not_progress": {
           "file": "crates/botd/tests/decisions.rs",
