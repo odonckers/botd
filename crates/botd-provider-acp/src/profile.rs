@@ -71,7 +71,10 @@ impl AcpAgent {
 
     /// The agent's mode id for `mode`.
     pub fn mode_id(&self, mode: PermissionMode) -> Option<&'static str> {
-        self.modes.iter().find(|(m, _)| *m == mode).map(|(_, id)| *id)
+        self.modes
+            .iter()
+            .find(|(m, _)| *m == mode)
+            .map(|(_, id)| *id)
     }
 
     /// The botd permission mode an agent mode id stands for.

@@ -145,14 +145,15 @@ async fn ask(spawn: &Spawn, scratch: &std::path::Path) -> Result<Found, Missing>
                 wire::PROTOCOL_VERSION
             )));
         }
-        match transport.call("session/new", wire::new_session(scratch)).await {
+        match transport
+            .call("session/new", wire::new_session(scratch))
+            .await
+        {
             Ok(value) => Ok(Found::Ready {
                 init,
                 opened: serde_json::from_value(value).unwrap_or_default(),
             }),
-            Err(CallError::Rpc(e)) if e.code == AUTH_REQUIRED => {
-                Ok(Found::SignInRequired { init })
-            }
+            Err(CallError::Rpc(e)) if e.code == AUTH_REQUIRED => Ok(Found::SignInRequired { init }),
             Err(_) => Err(Missing::NotAcp("it did not open a session".to_owned())),
         }
     }
@@ -210,8 +211,7 @@ pub fn capabilities(agent: &AcpAgent, found: Option<&Found>) -> ProviderCapabili
                 features.insert(Feature::LivePermissionModeSwitch);
             }
         }
-        if permission_modes.contains(&PermissionMode::ApprovalRequired) && !agent.modes.is_empty()
-        {
+        if permission_modes.contains(&PermissionMode::ApprovalRequired) && !agent.modes.is_empty() {
             features.insert(Feature::CommandApproval);
         }
         if opened.option("model", Some(agent.model_option)).is_some() {

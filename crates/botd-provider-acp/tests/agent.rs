@@ -141,10 +141,7 @@ fn vibe_session(id: &str, mode: &str) -> String {
 }
 
 fn discovery(session: &str) -> String {
-    format!(
-        "{}expect session/new\nreply {session}\n",
-        init(LOAD)
-    )
+    format!("{}expect session/new\nreply {session}\n", init(LOAD))
 }
 
 fn update(update: &Value) -> String {
@@ -355,7 +352,10 @@ async fn probe_says_ready_signed_out_or_not_installed() {
         }
     );
 
-    let signed_out = format!("{}expect session/new\nreplyerr -32000 Sign in to Mistral\n", init(LOAD));
+    let signed_out = format!(
+        "{}expect session/new\nreplyerr -32000 Sign in to Mistral\n",
+        init(LOAD)
+    );
     let rig = RigSpec::vibe(vec![signed_out]).build().await;
     assert_eq!(
         rig.driver.probe().await,
@@ -404,7 +404,10 @@ async fn capabilities_come_from_what_the_agent_says() {
 
     // An agent with no modes asks before it acts; one with modes botd
     // cannot name offers botd nothing to select.
-    let plain = format!("{}expect session/new\nreply {{\"sessionId\":\"s\"}}\n", init("{}"));
+    let plain = format!(
+        "{}expect session/new\nreply {{\"sessionId\":\"s\"}}\n",
+        init("{}")
+    );
     let rig = RigSpec::other(vec![plain]).build().await;
     let caps = rig.driver.capabilities();
     assert_eq!(
@@ -426,17 +429,27 @@ async fn a_turn_streams_text_and_tool_calls_and_ends() {
     let session = format!(
         "{}{}{}{}{}{}{}",
         init(LOAD),
-        format_args!("expect session/new\nreply {}\n", vibe_session("sess-1", "ask")),
+        format_args!(
+            "expect session/new\nreply {}\n",
+            vibe_session("sess-1", "ask")
+        ),
         "expect session/prompt\n",
         text("Hello "),
         text("world"),
-        update(&json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"cargo test","kind":"execute","status":"in_progress","rawInput":{"command":"cargo test"}})),
-        update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]})),
+        update(
+            &json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"cargo test","kind":"execute","status":"in_progress","rawInput":{"command":"cargo test"}})
+        ),
+        update(
+            &json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]})
+        ),
     ) + END_TURN;
     let rig = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask")), session])
         .build()
         .await;
-    let Session { runtime, mut events } = rig.open().await;
+    let Session {
+        runtime,
+        mut events,
+    } = rig.open().await;
     let native = runtime.ensure_thread(ensure(ASK, None)).await.unwrap();
     assert_eq!(native, NativeThreadRef("sess-1".to_owned()));
     runtime.start_turn(turn(ASK, "hi")).await.unwrap();
@@ -460,8 +473,14 @@ async fn a_turn_streams_text_and_tool_calls_and_ends() {
             }
         ]
     );
-    assert!(matches!(seen.first(), Some(ProviderEvent::TurnStarted { .. })));
-    assert!(seen.iter().any(|e| matches!(e, ProviderEvent::ItemClosed { .. })));
+    assert!(matches!(
+        seen.first(),
+        Some(ProviderEvent::TurnStarted { .. })
+    ));
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, ProviderEvent::ItemClosed { .. }))
+    );
     assert!(matches!(
         seen.last(),
         Some(ProviderEvent::TurnEnded {
@@ -498,17 +517,26 @@ async fn a_permission_request_round_trips_with_the_agents_option_ids() {
     let rig = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask")), session])
         .build()
         .await;
-    let Session { runtime, mut events } = rig.open().await;
+    let Session {
+        runtime,
+        mut events,
+    } = rig.open().await;
     runtime.ensure_thread(ensure(ASK, None)).await.unwrap();
     runtime.start_turn(turn(ASK, "clean")).await.unwrap();
-    let seen = until(&mut events, |e| matches!(e, ProviderEvent::RequestOpened { .. })).await;
+    let seen = until(&mut events, |e| {
+        matches!(e, ProviderEvent::RequestOpened { .. })
+    })
+    .await;
     let Some(ProviderEvent::RequestOpened {
         request, details, ..
     }) = seen.last().cloned()
     else {
         panic!("{seen:?}");
     };
-    let RequestDetails::Approval { options, summary, .. } = &details else {
+    let RequestDetails::Approval {
+        options, summary, ..
+    } = &details
+    else {
         panic!("{details:?}");
     };
     assert_eq!(summary, "rm -rf target");
@@ -518,7 +546,13 @@ async fn a_permission_request_round_trips_with_the_agents_option_ids() {
     );
     // An option the agent did not offer is refused.
     let bad = runtime
-        .answer(THREAD, request, RequestAnswer::Choose { option: "yes".to_owned() })
+        .answer(
+            THREAD,
+            request,
+            RequestAnswer::Choose {
+                option: "yes".to_owned(),
+            },
+        )
         .await;
     assert!(matches!(bad, Err(ProviderError::Failed(_))));
     runtime
@@ -555,7 +589,10 @@ async fn an_interrupt_cancels_the_prompt_and_the_turn_ends_interrupted() {
     let rig = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask")), session])
         .build()
         .await;
-    let Session { runtime, mut events } = rig.open().await;
+    let Session {
+        runtime,
+        mut events,
+    } = rig.open().await;
     runtime.ensure_thread(ensure(ASK, None)).await.unwrap();
     runtime.start_turn(turn(ASK, "long")).await.unwrap();
     until(&mut events, |e| matches!(e, ProviderEvent::Delta(_))).await;
@@ -603,7 +640,11 @@ async fn a_thread_resumes_with_session_load_and_the_recorded_id() {
         .unwrap();
     assert_eq!(load["params"]["sessionId"], "sess-old");
     // Only the discovery opened a new session.
-    let news = rig.received().iter().filter(|m| m["method"] == "session/new").count();
+    let news = rig
+        .received()
+        .iter()
+        .filter(|m| m["method"] == "session/new")
+        .count();
     assert_eq!(news, 1);
     runtime.close().await;
 
@@ -618,12 +659,19 @@ async fn a_thread_resumes_with_session_load_and_the_recorded_id() {
         .ensure_thread(ensure(ASK, Some("sess-old")))
         .await
         .unwrap();
-    assert!(rig.received().iter().any(|m| m["method"] == "session/resume"));
+    assert!(
+        rig.received()
+            .iter()
+            .any(|m| m["method"] == "session/resume")
+    );
 }
 
 #[tokio::test]
 async fn a_tool_limit_is_refused_for_an_agent_botd_cannot_limit() {
-    let plain = format!("{}expect session/new\nreply {{\"sessionId\":\"s\"}}\n", init(LOAD));
+    let plain = format!(
+        "{}expect session/new\nreply {{\"sessionId\":\"s\"}}\n",
+        init(LOAD)
+    );
     let rig = RigSpec::other(vec![plain]).build().await;
     let Session { runtime, .. } = rig.open().await;
     let mut request = ensure(ASK, None);
@@ -646,7 +694,10 @@ async fn the_vibe_profile_sets_its_modes_tools_telemetry_and_home() {
     );
     let mut spec = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask")), session]);
     // The user's own `VIBE_ENABLE_TELEMETRY=true` cannot win.
-    spec.env = vec![("VIBE_ENABLE_TELEMETRY", "true"), ("VIBE_ENABLED_TOOLS", "[]")];
+    spec.env = vec![
+        ("VIBE_ENABLE_TELEMETRY", "true"),
+        ("VIBE_ENABLED_TOOLS", "[]"),
+    ];
     spec.home = Some("/home/me/.vibe-work");
     let rig = spec.build().await;
     let Session { runtime, .. } = rig.open().await;
@@ -672,13 +723,18 @@ async fn the_vibe_profile_sets_its_modes_tools_telemetry_and_home() {
         .into_iter()
         .find(|m| m["method"] == "session/set_mode")
         .unwrap();
-    assert_eq!(set["params"], json!({"sessionId":"sess-1","modeId":"accept-edits"}));
+    assert_eq!(
+        set["params"],
+        json!({"sessionId":"sess-1","modeId":"accept-edits"})
+    );
     runtime.close().await;
 }
 
 #[tokio::test]
 async fn calls_the_agent_lacks_are_declined_or_unsupported() {
-    let rig = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask"))]).build().await;
+    let rig = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask"))])
+        .build()
+        .await;
     let Session { runtime, .. } = rig.open().await;
     let steer = runtime
         .steer(botd_provider::SteerInput {
@@ -706,7 +762,10 @@ async fn calls_the_agent_lacks_are_declined_or_unsupported() {
 
 #[tokio::test]
 async fn a_signed_out_agent_fails_the_thread_with_sign_in_required() {
-    let signed_out = format!("{}expect session/new\nreplyerr -32000 Sign in to Mistral\n", init(LOAD));
+    let signed_out = format!(
+        "{}expect session/new\nreplyerr -32000 Sign in to Mistral\n",
+        init(LOAD)
+    );
     let rig = RigSpec::vibe(vec![signed_out]).build().await;
     let Session { runtime, events } = rig.open().await;
     let error = runtime.ensure_thread(ensure(ASK, None)).await.unwrap_err();

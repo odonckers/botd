@@ -165,7 +165,11 @@ impl TurnState {
         let Some(text) = text.filter(|t| !t.is_empty()) else {
             return;
         };
-        if self.text.as_ref().is_some_and(|open| open.reasoning != reasoning) {
+        if self
+            .text
+            .as_ref()
+            .is_some_and(|open| open.reasoning != reasoning)
+        {
             self.settle_text(thread, out);
         }
         let run = self.run;

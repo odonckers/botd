@@ -233,9 +233,7 @@ impl Inner {
         let parsed = serde_json::from_value::<PermissionRequest>(params).ok();
         let (Some(thread), Some(turn), Some(request)) = (thread, turn, parsed) else {
             // Nothing is waiting on an answer botd could give.
-            let _ = transport
-                .respond(&id, wire::permission_outcome(None))
-                .await;
+            let _ = transport.respond(&id, wire::permission_outcome(None)).await;
             return;
         };
         let native = id.to_string();
@@ -302,7 +300,9 @@ async fn read(inner: Arc<Inner>, transport: Arc<Transport>, stdout: tokio::proce
             message: inner.exit_reason(),
         }
     };
-    inner.end_turn(outcome, ThreadDisposition::Broken, None).await;
+    inner
+        .end_turn(outcome, ThreadDisposition::Broken, None)
+        .await;
     inner
         .emit(ProviderEvent::Status(SessionStatus::Stopped))
         .await;
@@ -321,14 +321,21 @@ impl AcpSession {
         let Some(limit) = &agent.tools else {
             return Err(ProviderError::Failed(format!(
                 "botd cannot limit {} to some kinds of tool, and does not pretend to. Run this thread where `tools` lists every kind",
-                if agent.is_known() { agent.name } else { "this ACP agent" },
+                if agent.is_known() {
+                    agent.name
+                } else {
+                    "this ACP agent"
+                },
             )));
         };
         let mut names: Vec<&str> = tools.iter().flat_map(limit.names).copied().collect();
         if names.is_empty() {
             names.push(limit.nothing);
         }
-        Ok(vec![(limit.variable.into(), serde_json::json!(names).to_string().into())])
+        Ok(vec![(
+            limit.variable.into(),
+            serde_json::json!(names).to_string().into(),
+        )])
     }
 
     /// Starts the process for `request` and opens the conversation.
@@ -339,7 +346,12 @@ impl AcpSession {
         let started = inner
             .launch
             .spawn
-            .start(&inner.launch.cwd, Some(request.thread), Stderr::Kept, &extra)
+            .start(
+                &inner.launch.cwd,
+                Some(request.thread),
+                Stderr::Kept,
+                &extra,
+            )
             .await
             .map_err(ProviderError::Failed)?;
         let transport = Arc::clone(&started.transport);
@@ -389,7 +401,9 @@ impl AcpSession {
                 (native.clone(), answer)
             }
             None => {
-                let answer = self.open_or_stop("session/new", wire::new_session(cwd)).await?;
+                let answer = self
+                    .open_or_stop("session/new", wire::new_session(cwd))
+                    .await?;
                 let native = answer.session_id.clone().ok_or_else(|| {
                     ProviderError::Failed("the agent opened a session with no id".to_owned())
                 })?;
@@ -493,7 +507,8 @@ impl AcpSession {
         }
         let name = model.model.0.trim();
         if !name.is_empty() && name != "default" {
-            self.set_option("model", Some(agent.model_option), name).await?;
+            self.set_option("model", Some(agent.model_option), name)
+                .await?;
         }
         if let Some(level) = thinking {
             self.set_option("thought_level", agent.thinking_option, level)
@@ -517,7 +532,11 @@ impl AcpSession {
                     self.inner.launch.agent.name
                 ))
             })?;
-            let now = option.current_value.as_ref().and_then(Value::as_str).map(str::to_owned);
+            let now = option
+                .current_value
+                .as_ref()
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             (h.native.clone(), option.id.clone(), now)
         };
         if now.as_deref() == Some(value) {
@@ -525,7 +544,10 @@ impl AcpSession {
         }
         let answer = self
             .inner
-            .call("session/set_config_option", wire::set_config_option(&native, &id, value))
+            .call(
+                "session/set_config_option",
+                wire::set_config_option(&native, &id, value),
+            )
             .await?;
         // The answer lists every option again, as a model changes the
         // levels the next one offers.
@@ -764,9 +786,13 @@ fn stop_outcome(reason: &str) -> TurnOutcome {
         "end_turn" => TurnOutcome::Completed,
         "cancelled" => TurnOutcome::Interrupted,
         "max_tokens" => failure("the model reached its token limit"),
-        "max_turn_requests" => failure("the agent reached its limit of model requests for one turn"),
+        "max_turn_requests" => {
+            failure("the agent reached its limit of model requests for one turn")
+        }
         "refusal" => failure("the agent refused to continue"),
-        other => failure(&format!("the agent stopped with an unknown reason: {other}")),
+        other => failure(&format!(
+            "the agent stopped with an unknown reason: {other}"
+        )),
     }
 }
 
