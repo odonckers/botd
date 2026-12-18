@@ -69,6 +69,8 @@ An agent in a bot's standing thread has four tools for this, besides `list_bots`
 | `escalate` | Sends a question, a blocker or a result to the manager. | `escalate` is `true`, the default, and the bot has a manager. A bot that reports to you raises a decision instead. `ask_before = ["message_bot"]` holds it too. |
 | `create_bot` | Writes a new bot file, never over one that exists. | `create_bots` is `"ask"` or `"yes"`. The new bot never outranks its maker. |
 
+A bot's own thread can also open sessions, which is a command of `bot` and not a tool: `bot new --project <folder> --prompt <text>` opens a plain session and `bot sessions` lists them. It needs `sessions` to be `start` for the first and `manage` for the second, and `start_session` in `ask_before` holds it for your yes. The session runs in no wider a permission mode than the bot's own thread. See [Agents using `bot`](#agents-using-bot).
+
 `escalate` and `oversee` give reach as well as their own powers: a bot may message the bot it reports to, with `escalate` on, and every bot it oversees, about a task they share, whatever its `talk_to` says. A worker thread has none of the tools: only the standing thread of a bot reaches other bots.
 
 A refusal says which key would allow the request. It never says whether a bot exists that the caller may not reach in any way: the answer is that no bot the caller can reach has that name, the same as for a name no bot has.

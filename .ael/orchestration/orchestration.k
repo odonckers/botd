@@ -594,6 +594,7 @@ ael.Operation(ref.component("cli"), "new") {
     post = [
         "It exits with success only after the server committed the session and, when one was given, its first prompt."
         "It starts a local server when none is running and auto-start is enabled."
+        "Run by an agent, it needs a first prompt and the bot's `sessions` to be `start` or `manage`, and prints that the session waits when `start_session` is in `ask_before`."
     ]
     errors = {
         Unreachable = "No route to the host worked. Nothing was started and the exit status is a failure."
@@ -1115,13 +1116,15 @@ ael.Operation(ref.component("engine"), "create_bot") {
 
 ael.Operation(ref.component("engine"), "manage_sessions") {
     title = "Open, watch and steer sessions and threads"
-    statement = "Lets a bot open a plain session on a project for the user (`start_session`), and read, message, interrupt or stop a session or a thread it did not start (`read_thread`, `message_thread`, `stop_thread`), as its `sessions` and `oversee` keys allow. A session a bot opened shows which bot opened it and why, in the picker and the session's first message."
-    interface = ref.interface("agent_tools")
+    statement = "Lets a bot open a plain session on a project for the user (`bot new`, the step `start_session`), list plain sessions (`bot sessions`), and read, message, interrupt or stop a session or a thread it did not start (`read_thread`, `message_thread`, `stop_thread`), as its `sessions` and `oversee` keys allow. A session a bot opened shows which bot opened it and why, in the picker and the session's first message."
+    interface = ref.interface("wire_protocol")
     calls = [ref.component("store").operation("commit"), ref.component("engine").operation("dispatch"), ref.component("engine").operation("raise_decision")]
     writes = [ref.component("engine").state("inbox")]
     post = [
-        "`sessions = \"start\"` allows opening sessions. `\"manage\"` also allows reading, messaging and stopping any plain session. `oversee` allows the same for the threads of the tasks of the bots it covers."
-        "A session a bot opens runs with a permission mode no higher than the bot's own."
+        "`sessions = \"start\"` allows opening sessions. `\"manage\"` also allows listing, reading, messaging and stopping any plain session. `oversee` allows the same for the threads of the tasks of the bots it covers."
+        "A session a bot opens runs with a permission mode no higher than the bot's own, with no more tools, and with the bot's origin."
+        "A bot's worker thread may not open or list sessions."
+        "When `start_session` is in `ask_before`, the session opens only after the user approves the decision that shows the project and the prompt whole."
     ]
     errors = {
         NotAllowed = "The caller's `sessions` or `oversee` does not cover the session or thread."
@@ -1386,7 +1389,7 @@ ael.Operation(ref.component("cli"), "sessions") {
     statement = "Lists the plain sessions on the default or named host, newest activity first, with each one's id, title, project and last activity: `--asks` for only those `bot ask` started, `--project <dir>` for one project, `--grep <text>` to search what was said through the activity log, and `--json` for scripts."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
-    post = ["Run by an agent, it lists only the sessions its bot's `sessions` and `oversee` keys cover."]
+    post = ["Run by an agent, it lists plain sessions only when its bot's `sessions` is `manage`, and then every one that is not archived."]
     preserves = [ref.invariant("clients_see_only_the_wire")]
     satisfies = [ref.requirement("any_session_can_be_resumed")]
 }
