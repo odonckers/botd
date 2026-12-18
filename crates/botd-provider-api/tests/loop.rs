@@ -1428,3 +1428,31 @@ async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() 
         |r| r.path == "/mcp" && r.header("authorization") == Some("Bearer thread-token-secret")
     ));
 }
+
+#[tokio::test]
+async fn a_conversation_with_a_torn_last_line_resumes_and_stays_readable() {
+    let fake = Fake::start(scripted(vec![say("r1"), say("r2")])).await;
+    let rig = rig(&fake);
+    let mode = PermissionMode::FullAccess;
+    let mut session = rig.open().await;
+    let native = ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "first question").await;
+    until_end(&mut session.events).await;
+    session.runtime.close().await;
+    // A crash in the middle of writing a line.
+    let file = rig.conversations().join(format!("{native}.jsonl"));
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("{\"id\":99,\"parent\":4,\"type\":\"mess");
+    std::fs::write(&file, text).unwrap();
+
+    for (n, question) in [(2, "second question"), (3, "third question")] {
+        let mut session = rig.open().await;
+        ensure(&session, THREAD, mode, Tools::all(), Some(&native)).await;
+        turn(&session, THREAD, n, mode, question).await;
+        let events = until_end(&mut session.events).await;
+        assert_eq!(outcome(&events), TurnOutcome::Completed, "{events:#?}");
+        session.runtime.close().await;
+    }
+    let seen = history_text(fake.chats().last().unwrap());
+    assert!(seen.contains("first question") && seen.contains("second question"));
+}

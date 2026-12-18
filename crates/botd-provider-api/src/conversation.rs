@@ -9,7 +9,7 @@
 //! folder, as plain text a person can read.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead as _, BufReader, Write as _};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use botd_provider::domain::{NativeThreadRef, ThreadId, TurnId};
@@ -176,14 +176,47 @@ impl Conversation {
     }
 
     /// Reads a conversation file. A last line cut short by a crash is
-    /// dropped, because nothing after it was ever written.
+    /// dropped from what is read, because nothing after it was ever
+    /// written. The file itself is left as it is: [`Self::resume`] is what
+    /// makes it safe to append to.
     pub fn open(path: PathBuf) -> Result<Self, Error> {
-        let reader = BufReader::new(File::open(&path)?);
+        Ok(Self::read(path)?.0)
+    }
+
+    /// Opens a conversation to carry on writing to it. A torn last line is
+    /// cut off the file, and a last line that lacks its newline gets one,
+    /// so the next entry starts a line of its own and never glues onto
+    /// the debris of a crash.
+    pub fn resume(path: PathBuf) -> Result<Self, Error> {
+        let (conversation, good_end, len) = Self::read(path)?;
+        if good_end < len {
+            let file = OpenOptions::new().write(true).open(&conversation.path)?;
+            file.set_len(good_end)?;
+            file.sync_all()?;
+        }
+        let mut file = OpenOptions::new().append(true).open(&conversation.path)?;
+        if !ends_with_newline(&conversation.path)? {
+            file.write_all(b"\n")?;
+            file.sync_data()?;
+        }
+        Ok(conversation)
+    }
+
+    /// The conversation, the byte where its last good line ends, and the
+    /// file's length.
+    fn read(path: PathBuf) -> Result<(Self, u64, u64), Error> {
+        let bytes = std::fs::read(&path)?;
         let mut lines: Vec<Line> = Vec::new();
         let mut broken = None;
-        for (n, text) in reader.lines().enumerate() {
-            let text = text?;
+        let mut good_end = 0;
+        let mut at = 0;
+        for (n, raw) in bytes.split_inclusive(|b| *b == b'\n').enumerate() {
+            at += raw.len();
+            let text = String::from_utf8_lossy(raw);
             if text.trim().is_empty() {
+                if broken.is_none() {
+                    good_end = at;
+                }
                 continue;
             }
             if broken.is_some() {
@@ -194,7 +227,10 @@ impl Conversation {
                 )));
             }
             match serde_json::from_str::<Line>(&text) {
-                Ok(line) => lines.push(line),
+                Ok(line) => {
+                    lines.push(line);
+                    good_end = at;
+                }
                 Err(_) => broken = Some(n + 1),
             }
         }
@@ -208,12 +244,16 @@ impl Conversation {
             return Err(Error::Corrupt(format!("{} has no header", path.display())));
         };
         let leaf = lines.last().map_or(0, |l| l.id);
-        Ok(Self {
-            path,
-            id,
-            lines,
-            leaf,
-        })
+        Ok((
+            Self {
+                path,
+                id,
+                lines,
+                leaf,
+            },
+            u64::try_from(good_end).unwrap_or(u64::MAX),
+            u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        ))
     }
 
     /// The reference botd records for the thread: the conversation's id.
@@ -356,11 +396,27 @@ impl Conversation {
     }
 }
 
+/// Writes one line and has it on disk before returning, so an entry the
+/// loop has acted on survives a crash.
 fn write_line(file: &mut File, line: &Line) -> Result<(), Error> {
     let mut text = serde_json::to_string(line).map_err(|e| Error::Corrupt(e.to_string()))?;
     text.push('\n');
     file.write_all(text.as_bytes())?;
+    file.sync_data()?;
     Ok(())
+}
+
+/// Whether the file is empty or its last byte is a newline.
+fn ends_with_newline(path: &Path) -> io::Result<bool> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = File::open(path)?;
+    if file.metadata()?.len() == 0 {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    Ok(last[0] == b'\n')
 }
 
 /// Every conversation file of an instance, to find the one that serves a
@@ -491,6 +547,46 @@ mod tests {
             .unwrap();
         let reopened = Conversation::open(path).unwrap();
         assert_eq!(texts(&reopened), ["kept"]);
+    }
+
+    #[test]
+    fn a_torn_line_is_cut_off_on_resume_so_the_next_entry_does_not_glue_onto_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c1.jsonl");
+        let mut c = started(dir.path());
+        c.append(user("kept")).unwrap();
+        drop(c);
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(b"{\"id\":9,\"parent\":2,\"type\":\"mess")
+            .unwrap();
+        let mut c = Conversation::resume(path.clone()).unwrap();
+        c.append(user("after")).unwrap();
+        c.append(user("later")).unwrap();
+        drop(c);
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("mess{"), "{on_disk}");
+        assert!(
+            on_disk
+                .lines()
+                .all(|l| serde_json::from_str::<Line>(l).is_ok())
+        );
+        let again = Conversation::open(path).unwrap();
+        assert_eq!(texts(&again), ["kept", "after", "later"]);
+    }
+
+    #[test]
+    fn a_last_line_that_lacks_its_newline_is_kept_and_ended_on_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c1.jsonl");
+        let mut c = started(dir.path());
+        c.append(user("kept")).unwrap();
+        drop(c);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.trim_end_matches('\n')).unwrap();
+        let mut c = Conversation::resume(path.clone()).unwrap();
+        c.append(user("after")).unwrap();
+        drop(c);
+        assert_eq!(texts(&Conversation::open(path).unwrap()), ["kept", "after"]);
     }
 
     #[test]

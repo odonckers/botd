@@ -178,7 +178,7 @@ impl ProviderSession for ApiSession {
                     let file =
                         |id: &str| conversation::file_of(&config.data_dir, &config.instance, id);
                     if let Some(native) = resume {
-                        Conversation::open(file(&native.0)).map_err(|e| {
+                        Conversation::resume(file(&native.0)).map_err(|e| {
                             failed(format!(
                                 "the conversation {} cannot be resumed: {e}",
                                 native.0
