@@ -40,6 +40,7 @@ botd-provider-claude.workspace = true
 botd-provider-acp.workspace = true
 botd-provider-api.workspace = true
 botd-provider-codex.workspace = true
+botd-provider-pi.workspace = true
 botd-store.workspace = true
 botd-tui.workspace = true
 botd-client.workspace = true

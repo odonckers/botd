@@ -170,6 +170,7 @@ dependencies = [
  "botd-provider-api",
  "botd-provider-claude",
  "botd-provider-codex",
+ "botd-provider-pi",
  "botd-server",
  "botd-store",
  "botd-tui",
