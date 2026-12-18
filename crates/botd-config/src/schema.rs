@@ -270,7 +270,9 @@ table! {
         /// the proxy and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, in either
         /// case, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`).
         inherit_env: Vec<EnvName> = "[]", Live, Machine, credential;
-        /// Variables whose value is read from a file, such as an API key.
+        /// Variables whose value is read from a file, such as an API key. Never a Claude plan's
+        /// token: a plan signs in through `claude` itself, and `CLAUDE_CODE_OAUTH_TOKEN` and the
+        /// CLI's other plan-token variables are refused here, in `env` and in `inherit_env`.
         /// The file must be yours, and no other user may read or write it: the instance is not
         /// started otherwise.
         env_files: std::collections::BTreeMap<String, CredentialPath> = "{}", Live, Machine, credential;

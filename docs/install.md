@@ -30,7 +30,7 @@ Run it again to upgrade. To uninstall, delete the three commands. Read the scrip
 
 ## Install with Homebrew
 
-botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
+botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Using your Claude plan](./claude-plan.md) says how botd uses your sign-in.
 
 ```sh
 brew install odonckers/tap/botd
