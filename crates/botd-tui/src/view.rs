@@ -717,7 +717,7 @@ fn conversation(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) 
         let at = Rect::new(area.x + area.width - w, area.y + area.height - 1, w, 1);
         frame.render_widget(Paragraph::new(Span::styled(note, reversed())), at);
     }
-    composer(frame, model, layout);
+    composer(frame, model, data, layout);
 }
 
 /// What the keys typed so far wait on, as vim's showcmd: a count, an
@@ -743,7 +743,27 @@ fn pending_keys(model: &Model) -> String {
     keys
 }
 
-fn composer(frame: &mut Frame, model: &Model, layout: &Layout) {
+/// The agent's question the composer answers, with its numbered options.
+fn answering(model: &Model, data: &Data) -> Option<String> {
+    let question = model
+        .answering
+        .and_then(|d| crate::update::open_question(data, d))
+        .filter(|d| model.thread() == Some(d.thread))?;
+    let options = question
+        .options
+        .iter()
+        .enumerate()
+        .map(|(n, o)| format!("{} {o}", n + 1))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(if options.is_empty() {
+        format!("? {}", question.question)
+    } else {
+        format!("? {}  {options}", question.question)
+    })
+}
+
+fn composer(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) {
     let area = layout.composer_box;
     if area.height == 0 {
         return;
@@ -764,6 +784,14 @@ fn composer(frame: &mut Frame, model: &Model, layout: &Layout) {
             Mode::Visual { lines: true, .. } => Badge::VisualLine,
         };
         title.push(Span::styled(badge.label(), badge.style()));
+    }
+    if let Some(words) = answering(model, data) {
+        let used: u16 = title.iter().map(|s| text_width(&s.content)).sum();
+        let room = area.width.saturating_sub(used + 6);
+        title.push(Span::styled(
+            format!(" {} ", clip(&words, room)),
+            theme::attention(),
+        ));
     }
     let mut block = panel(model.look, false)
         .border_style(edge(model, mode.is_some()))

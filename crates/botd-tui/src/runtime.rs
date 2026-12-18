@@ -240,6 +240,10 @@ fn perform(
                         "answering",
                         ThreadCommand::AnswerRequest { request, answer },
                     ),
+                    Command::Decide { decision, answer } => (
+                        "answering",
+                        ThreadCommand::AnswerDecision { decision, answer },
+                    ),
                     Command::Interrupt(turn) => ("interrupting", ThreadCommand::Interrupt { turn }),
                 };
                 let outcome = client.thread_command(thread, command_id(), command).await;

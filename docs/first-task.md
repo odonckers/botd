@@ -65,5 +65,5 @@ You talked to a bot in its standing thread, handed it a task with `bot run`, fol
 ## Next
 
 - [Set up botd](./setup.md): make more bots, and change what chief and the others do.
-- [Hand work to a bot](./tasks.md): captures, decisions and everything `bot run` can take.
+- [Commands](./commands.md): `bot run`, `bot capture`, `bot decide` and every other command.
 - [Concepts](./concepts.md): what bots, tasks, threads and sessions are, and how they relate.
