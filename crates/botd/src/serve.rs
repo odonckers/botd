@@ -8,8 +8,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use botd_client::domain::ProviderInstanceId;
-use botd_config::value::{CredentialPath, Driver};
-use botd_config::{Config, Effective, Location, ProviderInstance, XdgPaths};
+use botd_config::value::{Api, CredentialPath, Driver};
+use botd_config::{Config, Dir, Effective, Location, ProviderInstance, XdgPaths};
 use botd_engine::{Environment, ProcessLedger, ProviderDriver};
 use botd_server::{ServeError, Server};
 
@@ -51,6 +51,7 @@ pub fn register(
     config: &Config,
     configured: &BTreeSet<String>,
     ledger: &Arc<ProcessLedger>,
+    data_dir: &Path,
 ) -> Vec<Arc<dyn ProviderDriver>> {
     let drivers: Vec<_> = config
         .providers
@@ -61,7 +62,7 @@ pub fn register(
                 Driver::Claude => claude(name, instance, ledger),
                 Driver::Codex => Err("this build has no codex adapter".to_owned()),
                 Driver::Acp => acp(name, instance, ledger),
-                Driver::Api => Err("this build has no api adapter".to_owned()),
+                Driver::Api => api(name, instance, ledger, data_dir),
             };
             driver
                 .inspect_err(|why| {
@@ -140,6 +141,46 @@ fn acp(
         Arc::clone(ledger),
     );
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(driver))
+}
+
+/// The driver of an API instance, which keeps its conversations under
+/// `data_dir`. It reads the instance's key from the environment and sends
+/// nothing until a turn runs.
+fn api(
+    name: &str,
+    instance: &ProviderInstance,
+    ledger: &Arc<ProcessLedger>,
+    data_dir: &Path,
+) -> Result<Arc<dyn ProviderDriver>, String> {
+    let endpoint = instance
+        .api
+        .as_ref()
+        .ok_or_else(|| "the instance has no `api`".to_owned())?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let search = instance
+        .settings
+        .search
+        .get()
+        .map(|path| {
+            path.resolve(home.as_deref())
+                .ok_or_else(|| format!("{}: HOME is not set", path.as_str()))
+        })
+        .transpose()?;
+    let settings = botd_provider_api::Settings {
+        api: match endpoint.api {
+            Api::Mistral => botd_provider_api::Api::Mistral,
+            Api::Openai => botd_provider_api::Api::Openai,
+        },
+        base_url: endpoint.base_url.clone(),
+        env: environment(instance)?,
+        search,
+        data_dir: data_dir.to_owned(),
+    };
+    botd_provider_api::driver(
+        ProviderInstanceId(name.to_owned()),
+        settings,
+        Arc::clone(ledger),
+    )
 }
 
 /// `binary` as an absolute path to an executable file: a path as given,
@@ -267,6 +308,7 @@ pub fn serve(flags: &[String]) -> ExitCode {
     };
     let configured = configured_instances(&effective);
     let config = effective.config;
+    let data_dir = paths.dir(Dir::Data).to_owned();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(e) => {
@@ -276,7 +318,7 @@ pub fn serve(flags: &[String]) -> ExitCode {
     };
     runtime.block_on(async {
         let server = match Server::start(&paths, &config, |ledger| {
-            register(&config, &configured, ledger)
+            register(&config, &configured, ledger, &data_dir)
         })
         .await
         {

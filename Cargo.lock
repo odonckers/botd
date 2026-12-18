@@ -167,6 +167,7 @@ dependencies = [
  "botd-config",
  "botd-engine",
  "botd-provider-acp",
+ "botd-provider-api",
  "botd-provider-claude",
  "botd-provider-codex",
  "botd-server",
