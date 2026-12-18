@@ -7,7 +7,7 @@
 //! The output caps are pi's: 2000 lines or 50 KiB, whichever comes first.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use ignore::WalkBuilder;
 use regex::RegexBuilder;
@@ -35,6 +35,33 @@ pub fn resolve(cwd: &Path, path: &str) -> PathBuf {
     } else {
         cwd.join(path)
     }
+}
+
+/// `path` made absolute with every symlink in it resolved, as far as it
+/// exists: the rest, which a `write` would create, is joined to the
+/// resolved part with its `.` and `..` folded in. This is the file a call
+/// would really touch.
+pub fn real_path(path: &Path) -> PathBuf {
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    let Some((base, rest)) = path.ancestors().find_map(|a| {
+        let real = a.canonicalize().ok()?;
+        Some((real, path.strip_prefix(a).ok()?.to_owned()))
+    }) else {
+        return path.to_owned();
+    };
+    let mut real = base;
+    for part in rest.components() {
+        match part {
+            Component::Normal(name) => real.push(name),
+            Component::ParentDir => {
+                real.pop();
+            }
+            _ => {}
+        }
+    }
+    real
 }
 
 /// The first lines of `text` within the caps, and whether it was cut.
@@ -420,6 +447,54 @@ pub fn write(cwd: &Path, input: &Value) -> ToolResult {
     }
     std::fs::write(&path, &a.content).map_err(|e| format!("{}: {e}", a.path))?;
     Ok(format!("Wrote {} bytes to {}", a.content.len(), a.path))
+}
+
+/// How much of a change an approval shows, so a long file does not bury the
+/// question.
+const SHOWN_CHARS: usize = 2000;
+const SHOWN_LINES: usize = 20;
+
+/// What the user is shown when asked to allow an `edit` or a `write`: the
+/// file it would really touch, and the change itself, cut short.
+pub fn describe_change(cwd: &Path, name: &str, input: &Value) -> String {
+    let path = real_path(&resolve(cwd, &path_of(input)));
+    let mut out = format!("{name} {}", path.display());
+    let text = |key: &str| input.get(key).and_then(Value::as_str);
+    if name == "write" {
+        let content = text("content").unwrap_or_default();
+        let state = if path.exists() {
+            "replaces the file"
+        } else {
+            "creates the file"
+        };
+        let _ = write!(out, " ({} bytes, {state})", content.len());
+        diff_lines(&mut out, "+", content);
+    } else {
+        let edits = input
+            .get("edits")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        for edit in edits {
+            let side = |key| edit.get(key).and_then(Value::as_str).unwrap_or_default();
+            out.push_str("\n@@");
+            diff_lines(&mut out, "-", side("old_text"));
+            diff_lines(&mut out, "+", side("new_text"));
+        }
+    }
+    if out.chars().count() > SHOWN_CHARS {
+        out = out.chars().take(SHOWN_CHARS).collect();
+        out.push_str("\n[cut]");
+    }
+    out
+}
+
+fn diff_lines(out: &mut String, mark: &str, text: &str) {
+    for line in text.lines().take(SHOWN_LINES) {
+        let _ = write!(out, "\n{mark} {line}");
+    }
+    if text.lines().count() > SHOWN_LINES {
+        let _ = write!(out, "\n{mark} [more lines]");
+    }
 }
 
 /// The path the call names, for the file-change item and the approval.

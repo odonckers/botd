@@ -484,7 +484,7 @@ impl TurnCtx {
         }
         let input = input.unwrap_or_default();
         if needs_approval(settings.mode, name) {
-            let allowed = self.ask_user(&native, name, &content).await?;
+            let allowed = self.ask_user(&native, name, &content, &input).await?;
             if !allowed {
                 self.emit(close(ClosedStatus::Failed, None)).await;
                 return Ok(("The user denied this tool call.".to_owned(), true));
@@ -525,18 +525,16 @@ impl TurnCtx {
         native: &str,
         name: &str,
         content: &ProviderContent,
+        input: &Value,
     ) -> Result<bool, Stop> {
         let request = ids::request(self.thread_id, self.turn, native);
         let (answer, waiting) = tokio::sync::oneshot::channel();
         lock(&self.active.approvals).insert(request, answer);
         let (action, summary) = match content {
             ProviderContent::Command { command } => (ApprovalAction::Command, command.clone()),
-            ProviderContent::FileChange { files } => (
+            ProviderContent::FileChange { .. } => (
                 ApprovalAction::FileChange,
-                format!(
-                    "{name} {}",
-                    files.first().map(|f| f.path.as_str()).unwrap_or_default()
-                ),
+                files::describe_change(&self.inner.launch.cwd, name, input),
             ),
             _ => (ApprovalAction::Tool, name.to_owned()),
         };

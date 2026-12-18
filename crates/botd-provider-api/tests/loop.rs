@@ -1557,3 +1557,108 @@ async fn a_last_event_with_no_blank_line_after_it_still_counts() {
     assert_eq!(outcome(&events), TurnOutcome::Completed, "{events:#?}");
     assert_eq!(replies(&events), ["all of it"]);
 }
+
+/// Runs a turn whose one tool call needs approval, and answers with the
+/// summary the user was asked about.
+async fn asked_summary(session: &mut Session) -> String {
+    ensure(
+        session,
+        THREAD,
+        PermissionMode::ApprovalRequired,
+        Tools::all(),
+        None,
+    )
+    .await;
+    turn(session, THREAD, 1, PermissionMode::ApprovalRequired, "go").await;
+    let (_, request, details) = until_request(&mut session.events).await;
+    let RequestDetails::Approval { summary, .. } = details else {
+        panic!("an approval");
+    };
+    session
+        .runtime
+        .answer(
+            THREAD,
+            request,
+            RequestAnswer::Choose {
+                option: "deny".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    until_end(&mut session.events).await;
+    summary
+}
+
+#[tokio::test]
+async fn the_approval_for_a_write_names_the_real_file_and_shows_what_goes_in_it() {
+    let fake = Fake::start(scripted(vec![
+        call(
+            "call00001",
+            "write",
+            &json!({"path": "sub/../out.txt", "content": "hello world\nsecond line"}),
+        ),
+        say("ok"),
+    ]))
+    .await;
+    let rig = rig(&fake);
+    let mut session = rig.open().await;
+    let summary = asked_summary(&mut session).await;
+    let real = rig.cwd.canonicalize().unwrap().join("out.txt");
+    assert!(
+        summary.starts_with(&format!("write {}", real.display())),
+        "{summary}"
+    );
+    assert!(!summary.contains(".."), "{summary}");
+    assert!(summary.contains("creates the file"), "{summary}");
+    assert!(
+        summary.contains("+ hello world\n+ second line"),
+        "{summary}"
+    );
+}
+
+#[tokio::test]
+async fn the_approval_for_an_edit_through_a_symlink_names_its_target_and_shows_the_change() {
+    let fake = Fake::start(scripted(vec![
+        call(
+            "call00001",
+            "edit",
+            &json!({"path": "link.txt", "edits": [{"old_text": "alpha", "new_text": "omega"}]}),
+        ),
+        say("ok"),
+    ]))
+    .await;
+    let rig = rig(&fake);
+    std::fs::write(rig.dir.path().join("target.txt"), "alpha\n").unwrap();
+    std::os::unix::fs::symlink(rig.dir.path().join("target.txt"), rig.cwd.join("link.txt"))
+        .unwrap();
+    let mut session = rig.open().await;
+    let summary = asked_summary(&mut session).await;
+    let real = rig.dir.path().canonicalize().unwrap().join("target.txt");
+    assert!(
+        summary.starts_with(&format!("edit {}", real.display())),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("- alpha") && summary.contains("+ omega"),
+        "{summary}"
+    );
+}
+
+#[tokio::test]
+async fn a_long_write_is_shown_cut_short() {
+    let long = "x".repeat(10_000);
+    let fake = Fake::start(scripted(vec![
+        call(
+            "call00001",
+            "write",
+            &json!({"path": "big.txt", "content": long}),
+        ),
+        say("ok"),
+    ]))
+    .await;
+    let rig = rig(&fake);
+    let mut session = rig.open().await;
+    let summary = asked_summary(&mut session).await;
+    assert!(summary.len() < 2500, "{}", summary.len());
+    assert!(summary.contains("10000 bytes"), "{summary}");
+}
