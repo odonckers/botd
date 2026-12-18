@@ -4,8 +4,8 @@
 mod support;
 
 use botd_domain::{
-    BotCommand, BotEngineCommand, BotEvent, BotId, BotStream, EngineCommand, FirstTurn, InboxId,
-    InboxSource, InboxState, LINE_LIMIT, MAX_WORKER_DEPTH, MAX_WORKERS, PermissionMode,
+    BotCommand, BotEngineCommand, BotEvent, BotId, BotStream, EngineCommand, FirstTurn, Hops,
+    InboxId, InboxSource, InboxState, LINE_LIMIT, MAX_WORKER_DEPTH, MAX_WORKERS, PermissionMode,
     ProviderInstanceId, Rejection, ReportKind, TEXT_LIMIT, TITLE_LIMIT, TaskId, TaskOutcome,
     TaskPhase, TaskReport, TextField, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream,
     Timestamp, Tools, TurnPhase, title_of,
@@ -340,6 +340,7 @@ fn first(n: u8) -> FirstTurn {
         turn: turn(n),
         item: item(n),
         message: message("go"),
+        hops: Hops::ZERO,
     }
 }
 
@@ -354,7 +355,6 @@ fn a_worker_is_started_once_for_an_open_task_and_found_by_its_thread() {
         parent: STANDING,
         spec: spec(),
         first: first(0),
-        hops: 0,
     };
     run(&mut bot, &start).unwrap();
     assert_eq!(run(&mut bot, &start).unwrap(), Vec::new());
@@ -372,7 +372,6 @@ fn a_worker_is_started_once_for_an_open_task_and_found_by_its_thread() {
                 parent: STANDING,
                 spec: spec(),
                 first: first(0),
-                hops: 0,
             }
         ),
         Err(Rejection::AlreadyExists)
@@ -387,7 +386,6 @@ fn a_worker_is_started_once_for_an_open_task_and_found_by_its_thread() {
                 parent: STANDING,
                 spec: spec(),
                 first: first(0),
-                hops: 0,
             }
         ),
         Err(Rejection::TaskNotOpen { .. })
@@ -408,7 +406,6 @@ fn start_worker(
             parent,
             spec: spec(),
             first: first(0),
-            hops: 0,
         },
     )
 }
@@ -602,11 +599,9 @@ fn queue(stream: &mut ThreadStream, n: u128, text: &str) {
         stream,
         EngineCommand::QueueInbox {
             item: INBOX(n),
-            source: InboxSource::Message {
-                from: STANDING,
-                hops: 0,
-            },
+            source: InboxSource::Message { from: STANDING },
             text: text.to_owned(),
+            hops: Hops::ZERO,
         },
     )
     .unwrap();
@@ -644,11 +639,9 @@ fn an_inbox_item_waits_until_a_turn_delivers_it() {
             &mut stream,
             EngineCommand::QueueInbox {
                 item: INBOX(1),
-                source: InboxSource::Message {
-                    from: STANDING,
-                    hops: 0,
-                },
+                source: InboxSource::Message { from: STANDING },
                 text: "other".to_owned(),
+                hops: Hops::ZERO,
             }
         ),
         Err(Rejection::AlreadyExists)

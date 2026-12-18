@@ -76,7 +76,7 @@ pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Ta
 // Who asks the activity log, and why it may refuse.
 pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
-pub use crate::bots::{BotDecl, BotFailure, Bots};
+pub use crate::bots::{BotDecl, BotFailure, BotsConfig};
 pub use crate::captures::{CaptureRequest, Captured};
 pub use crate::steps::ActivityConfig;
 pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};
@@ -130,7 +130,7 @@ pub struct EngineConfig {
     /// with its soul at boot. [`Engine::start`] sets them up once the
     /// threads have recovered, and [`Engine::set_bots`] replaces them when
     /// the files change.
-    pub bots: Option<Bots>,
+    pub bots: Option<BotsConfig>,
     /// How the activity log is kept.
     pub activity: ActivityConfig,
     /// The URL of the agent tool endpoint, on a loopback address, which the

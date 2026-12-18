@@ -261,6 +261,7 @@ fn running(prompt: &str) -> Vec<ThreadEvent> {
                 attachments: Vec::new(),
             },
             carries: None,
+            hops: botd_client::domain::Hops::ZERO,
         },
         ThreadEvent::TurnStarting {
             turn: TURN,

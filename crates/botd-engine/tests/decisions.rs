@@ -11,8 +11,8 @@ use botd_domain::{
 use botd_engine::{AgentTool, Engine, Outcome, ToolError};
 use serde_json::json;
 use support::standing::{
-    HANGS, SAYS, id_in, open_decisions, prompts, raise, refused, running_worker, started, tool,
-    working_task,
+    HANGS, HANGS_THEN_SAYS, end_turn, id_in, open_decisions, prompts, raise, refused,
+    running_worker, started, tool, working_task,
 };
 use support::{Env, command, state_of, wait_no_pending_effects, wait_until_on};
 
@@ -48,14 +48,8 @@ fn choose(option: &str) -> DecisionAnswer {
 async fn a_decision_is_durable_when_the_call_returns_and_its_answer_reaches_the_thread() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, HANGS_THEN_SAYS, dir.path()).await;
     let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
-    wait_until_on(&engine, standing, "the task's turn to settle", |s| {
-        s.thread().is_some_and(|t| {
-            !t.turns().is_empty() && t.turns().iter().all(|u| u.phase().is_settled())
-        })
-    })
-    .await;
 
     let decision = raise(
         &engine,
@@ -72,13 +66,15 @@ async fn a_decision_is_durable_when_the_call_returns_and_its_answer_reaches_the_
     assert_eq!(open[0].question(), "Which branch?");
     assert_eq!(open[0].options(), ["main", "dev"]);
     assert_eq!(open[0].task(), Some(task));
-    assert_eq!(open[0].kind(), DecisionKind::Question);
+    assert_eq!(*open[0].kind(), DecisionKind::Question);
 
     let outcome = answer(&engine, standing, 20, decision, choose("dev")).await;
     assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
     assert_eq!(open_decisions(&engine, standing).await, []);
 
-    // The answer is a message the thread reads in a turn of its own.
+    // The answer is a message the thread reads in a turn of its own, the
+    // next one.
+    end_turn(&engine, standing).await;
     let state = wait_until_on(&engine, standing, "the answer to be read", |s| {
         s.thread().is_some_and(|t| {
             t.inbox().iter().any(|e| {
@@ -106,7 +102,7 @@ async fn a_decision_is_durable_when_the_call_returns_and_its_answer_reaches_the_
 async fn raising_the_same_decision_in_a_turn_again_answers_the_first() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, _, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, _, standing) = started(&env, HANGS, dir.path()).await;
     let ask = json!({"question": "Ship it?", "options": ["yes", "no"]});
     let first = raise(&engine, standing, ask.clone()).await.unwrap();
     let again = raise(&engine, standing, ask).await.unwrap();
@@ -123,7 +119,7 @@ async fn raising_the_same_decision_in_a_turn_again_answers_the_first() {
 async fn a_decision_survives_a_restart_and_its_answer_still_reaches_the_thread() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let decision = raise(
         &engine,
         standing,
@@ -135,7 +131,7 @@ async fn a_decision_survives_a_restart_and_its_answer_still_reaches_the_thread()
     drop(engine);
     env.wait_ledger_free().await;
 
-    let mut setup = support::Setup::new(SAYS);
+    let mut setup = support::Setup::new(HANGS);
     setup.bots = support::standing::declared(&[&bot]);
     let (engine, _) = env.start_setup(setup).await;
     let open = open_decisions(&engine, standing).await;
@@ -158,7 +154,7 @@ async fn a_decision_survives_a_restart_and_its_answer_still_reaches_the_thread()
 async fn a_worker_asks_about_its_own_task_and_its_answer_reaches_the_worker() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, HANGS_THEN_SAYS, dir.path()).await;
     let task = working_task(&engine, bot.id, 1, "Build it.").await;
     let started_worker = tool(
         &engine,
@@ -169,10 +165,8 @@ async fn a_worker_asks_about_its_own_task_and_its_answer_reaches_the_worker() {
     .await
     .unwrap();
     let worker: botd_domain::ThreadId = id_in(&started_worker, "thread");
-    wait_until_on(&engine, worker, "the worker's turn to settle", |s| {
-        s.thread().is_some_and(|t| {
-            !t.turns().is_empty() && t.turns().iter().all(|u| u.phase().is_settled())
-        })
+    wait_until_on(&engine, worker, "the worker's turn to run", |s| {
+        s.thread().is_some_and(|t| t.in_flight_turn().is_some())
     })
     .await;
 
@@ -191,6 +185,7 @@ async fn a_worker_asks_about_its_own_task_and_its_answer_reaches_the_worker() {
     assert_eq!(open_decisions(&engine, standing).await, []);
 
     answer(&engine, worker, 30, decision, choose("spaces")).await;
+    end_turn(&engine, worker).await;
     let state = wait_until_on(&engine, worker, "the worker to read the answer", |s| {
         s.thread().is_some_and(|t| {
             t.inbox()
@@ -316,7 +311,7 @@ async fn a_decision_names_only_a_task_the_caller_may() {
 async fn a_decision_has_a_bounded_question_options_and_count() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, _, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, _, standing) = started(&env, HANGS, dir.path()).await;
 
     let empty = raise(&engine, standing, json!({"question": "  "})).await;
     assert!(matches!(empty, Err(ToolError::Refused(_))), "{empty:?}");
@@ -415,7 +410,7 @@ async fn a_decision_is_taken_back_once_and_only_by_the_thread_that_raised_it() {
 async fn the_person_answers_only_what_is_open_and_a_choice_is_one_of_the_options() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, _, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, _, standing) = started(&env, HANGS, dir.path()).await;
     let decision = raise(
         &engine,
         standing,
@@ -466,7 +461,7 @@ async fn the_person_answers_only_what_is_open_and_a_choice_is_one_of_the_options
 async fn a_decision_is_a_step_of_the_activity_log() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, _, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, _, standing) = started(&env, HANGS, dir.path()).await;
     let decision = raise(
         &engine,
         standing,
@@ -560,7 +555,7 @@ async fn a_replaced_standing_thread_asks_its_open_questions_again_on_the_new_one
 async fn two_questions_whose_options_run_together_are_two_questions() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, _, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, _, standing) = started(&env, HANGS, dir.path()).await;
     let first = raise(
         &engine,
         standing,

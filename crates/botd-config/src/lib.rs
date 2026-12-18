@@ -15,6 +15,7 @@ mod error;
 mod load;
 pub mod paths;
 pub mod read;
+mod render;
 pub mod schema;
 pub mod value;
 

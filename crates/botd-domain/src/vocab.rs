@@ -129,32 +129,15 @@ pub enum InboxSource {
     Task { task: TaskId },
     /// A worker thread's turn ended, and this is what it came to.
     WorkerResult { task: TaskId, thread: ThreadId },
-    /// Another thread of the same bot sent a message. `hops` is how many
-    /// bot-to-bot steps led to the turn that sent it.
-    Message {
-        from: ThreadId,
-        #[serde(default, skip_serializing_if = "is_zero")]
-        hops: u32,
-    },
+    /// Another thread of the same bot sent a message.
+    Message { from: ThreadId },
     /// Another bot sent a message.
-    BotMessage {
-        from: BotId,
-        #[serde(default, skip_serializing_if = "is_zero")]
-        hops: u32,
-    },
+    BotMessage { from: BotId },
     /// Another bot took a question, a blocker or a result to its manager,
     /// which is this one.
-    Escalation {
-        from: BotId,
-        #[serde(default, skip_serializing_if = "is_zero")]
-        hops: u32,
-    },
+    Escalation { from: BotId },
     /// A task this bot handed to another bot ended.
-    HandedOff {
-        handed: TaskId,
-        #[serde(default, skip_serializing_if = "is_zero")]
-        hops: u32,
-    },
+    HandedOff { handed: TaskId },
     /// A thought the person handed to the bot, which the bot is to file.
     /// `capture` names it on the bot's stream.
     Capture { capture: InboxId },
@@ -162,11 +145,6 @@ pub enum InboxSource {
     Answer { decision: DecisionId },
     /// The bot's standing thread was replaced while it had work open.
     Restart,
-}
-
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
-const fn is_zero(n: &u32) -> bool {
-    *n == 0
 }
 
 impl InboxSource {

@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::bot::Origin;
+use crate::hops::Hops;
 use crate::id::{ProjectId, TaskId, ThreadId, Timestamp};
 use crate::text::TextField;
 use crate::thread::FirstTurn;
@@ -172,8 +173,6 @@ pub struct Worker {
     /// is kept while the task is open and let go when the task ends: a
     /// worker of an ended task is never made, and the message is in the log.
     pub first: Option<FirstTurn>,
-    /// How many bot-to-bot steps led to the turn that started it.
-    pub hops: u32,
 }
 
 /// Read model of one task.
@@ -191,7 +190,7 @@ pub struct Task {
     /// Where a task another bot handed over came from.
     pub(crate) origin: Option<Origin>,
     /// How many bot-to-bot steps led to the task, for one handed over.
-    pub(crate) hops: u32,
+    pub(crate) hops: Hops,
     pub(crate) created_at: Timestamp,
     pub(crate) updated_at: Timestamp,
 }
@@ -217,7 +216,7 @@ impl Task {
             outcome: None,
             workers: Vec::new(),
             origin: None,
-            hops: 0,
+            hops: Hops::ZERO,
             created_at: at,
             updated_at: at,
         }
@@ -242,7 +241,7 @@ impl Task {
     }
 
     /// How many bot-to-bot steps led to the task.
-    pub const fn hops(&self) -> u32 {
+    pub const fn hops(&self) -> Hops {
         self.hops
     }
 

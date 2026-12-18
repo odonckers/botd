@@ -6,9 +6,9 @@ use super::{ConfigValue, Kind, expected};
 
 /// How many bot-to-bot steps one action may cause, from 0 to 64.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Hops(u8);
+pub struct MaxHops(u8);
 
-impl Hops {
+impl MaxHops {
     /// The most `max_hops` allows.
     pub const MAX: u8 = 64;
 
@@ -17,7 +17,7 @@ impl Hops {
     }
 }
 
-impl ConfigValue for Hops {
+impl ConfigValue for MaxHops {
     const KIND: Kind = Kind::Integer {
         min: 0,
         max: Self::MAX as i64,

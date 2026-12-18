@@ -99,9 +99,8 @@ impl LiveKeys {
     /// follows once the bot has been told, which is when this returns.
     pub async fn apply(&self, config: &Config) {
         self.engine.set_inline_limit(inline_limit(config));
-        self.engine.set_max_hops(config.bots.max_hops.get());
         self.info.reload(config);
-        self.bots.apply().await;
+        self.bots.reload(config).await;
     }
 }
 

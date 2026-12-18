@@ -990,6 +990,7 @@
   },
   {
     "payload": {
+      "hops": 1,
       "item": "00000000-0000-0000-0000-0000000001b1",
       "source": {
         "task": "00000000-0000-0000-0000-00000000007a",
@@ -1004,10 +1005,10 @@
   },
   {
     "payload": {
+      "hops": 2,
       "item": "00000000-0000-0000-0000-0000000001b2",
       "source": {
         "from": "00000000-0000-0000-0000-0000000000b2",
-        "hops": 2,
         "type": "message"
       },
       "text": "Which branch?",
@@ -1018,10 +1019,10 @@
   },
   {
     "payload": {
+      "hops": 1,
       "item": "00000000-0000-0000-0000-0000000001b5",
       "source": {
         "from": "00000000-0000-0000-0000-0000000000b2",
-        "hops": 1,
         "type": "bot_message"
       },
       "text": "Message from bot writer.",
@@ -1032,10 +1033,10 @@
   },
   {
     "payload": {
+      "hops": 2,
       "item": "00000000-0000-0000-0000-0000000001b6",
       "source": {
         "from": "00000000-0000-0000-0000-0000000000b2",
-        "hops": 2,
         "type": "escalation"
       },
       "text": "Escalation from bot writer.",
@@ -1046,10 +1047,10 @@
   },
   {
     "payload": {
+      "hops": 1,
       "item": "00000000-0000-0000-0000-0000000001b7",
       "source": {
         "handed": "00000000-0000-0000-0000-00000000007e",
-        "hops": 1,
         "type": "handed_off"
       },
       "text": "The task you handed over ended.",
@@ -1130,11 +1131,7 @@
         "hops": 2,
         "tool": "message_bot"
       },
-      "kind": "question",
-      "options": [
-        "approve",
-        "deny"
-      ],
+      "kind": "approval",
       "question": "Message to bot `writer`:\n\nPlease draft it.",
       "task": "00000000-0000-0000-0000-00000000007a",
       "type": "decision_raised"
@@ -1225,6 +1222,7 @@
   {
     "payload": {
       "carries": "00000000-0000-0000-0000-0000000001b0",
+      "hops": 1,
       "item": "00000000-0000-0000-0000-000000000203",
       "message": {
         "text": "New task: port the lexer"
@@ -1287,13 +1285,13 @@
   {
     "payload": {
       "first": {
+        "hops": 1,
         "item": "00000000-0000-0000-0000-000000000200",
         "message": {
           "text": "Port the lexer."
         },
         "turn": "00000000-0000-0000-0000-000000000100"
       },
-      "hops": 1,
       "model": {
         "model": "opus",
         "options": {

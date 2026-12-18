@@ -369,17 +369,6 @@
           "description": "Answered with the thread's `answer_decision` command, on `thread`.",
           "$ref": "#/$defs/DecisionId"
         },
-        "gate": {
-          "description": "The step that waits for the answer, when this is an approval: the tool\nand its arguments. `question` says it whole, in words.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Gate"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "kind": {
           "$ref": "#/$defs/DecisionKind"
         },
@@ -663,17 +652,6 @@
       "description": "Read model of one decision.",
       "type": "object",
       "properties": {
-        "gate": {
-          "description": "The step that waits for the answer, when this is an approval.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Gate"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "id": {
           "$ref": "#/$defs/DecisionId"
         },
@@ -822,7 +800,24 @@
           ]
         },
         {
-          "description": "botd says something needs an action. It has no answer, and leaves\nthe queue when its cause is gone.",
+          "description": "A step an agent asked for that botd holds. The person answers with\n[`APPROVE`] or [`DENY`], and a yes makes botd do the step.",
+          "type": "object",
+          "properties": {
+            "gate": {
+              "$ref": "#/$defs/Gate"
+            },
+            "kind": {
+              "type": "string",
+              "const": "approval"
+            }
+          },
+          "required": [
+            "kind",
+            "gate"
+          ]
+        },
+        {
+          "description": "botd says something needs an action. It leaves the queue when its\ncause is gone, and has an answer only when the person must say they\nsaw it.",
           "type": "object",
           "properties": {
             "kind": {
@@ -1312,24 +1307,39 @@
       ]
     },
     "Gate": {
-      "description": "A step an agent asked for that waits for the person's yes: the tool, by\nits name on the agent tool endpoint, and the arguments the agent sent.\nWhat the step is, shown whole, is the decision's question.",
+      "description": "A step an agent asked for that waits for the person's yes: the tool that\ndoes it and the arguments to call it with once the person says yes. What\nthe step is, shown whole, is the decision's question.",
       "type": "object",
       "properties": {
         "arguments": true,
         "hops": {
-          "description": "How many bot-to-bot steps led to the turn that asked, which the step\ncarries on when it is done.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
+          "description": "How many steps between bots led to the turn that asked, which the\nstep carries on when it is done.",
+          "$ref": "#/$defs/Hops"
         },
         "tool": {
-          "type": "string"
+          "$ref": "#/$defs/GatedTool"
         }
       },
       "required": [
         "tool",
         "arguments"
       ]
+    },
+    "GatedTool": {
+      "description": "The tools an agent calls whose step botd can hold for the person's yes.\nEach is the tool's name on the agent tool endpoint.",
+      "type": "string",
+      "enum": [
+        "start_worker",
+        "message_bot",
+        "hand_off_task",
+        "escalate",
+        "create_bot"
+      ]
+    },
+    "Hops": {
+      "description": "A count of steps between bots.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
     },
     "InboxEntry": {
       "description": "One item in a thread's inbox.",
@@ -1355,6 +1365,10 @@
         "dropped": {
           "description": "The thread gave up on the item.",
           "type": "boolean"
+        },
+        "hops": {
+          "description": "How many steps between bots led to the item.",
+          "$ref": "#/$defs/Hops"
         },
         "id": {
           "$ref": "#/$defs/InboxId"
@@ -1419,16 +1433,11 @@
           ]
         },
         {
-          "description": "Another thread of the same bot sent a message. `hops` is how many\nbot-to-bot steps led to the turn that sent it.",
+          "description": "Another thread of the same bot sent a message.",
           "type": "object",
           "properties": {
             "from": {
               "$ref": "#/$defs/ThreadId"
-            },
-            "hops": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
             },
             "type": {
               "type": "string",
@@ -1447,11 +1456,6 @@
             "from": {
               "$ref": "#/$defs/BotId"
             },
-            "hops": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
-            },
             "type": {
               "type": "string",
               "const": "bot_message"
@@ -1469,11 +1473,6 @@
             "from": {
               "$ref": "#/$defs/BotId"
             },
-            "hops": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
-            },
             "type": {
               "type": "string",
               "const": "escalation"
@@ -1490,11 +1489,6 @@
           "properties": {
             "handed": {
               "$ref": "#/$defs/TaskId"
-            },
-            "hops": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
             },
             "type": {
               "type": "string",
@@ -4650,6 +4644,10 @@
           "description": "Something for the thread to read, held in its inbox until the thread\nis free to. A turn that carries it delivers it.",
           "type": "object",
           "properties": {
+            "hops": {
+              "description": "How many steps between bots led to the item, which the turn that\ndelivers it carries on.",
+              "$ref": "#/$defs/Hops"
+            },
             "item": {
               "$ref": "#/$defs/InboxId"
             },
@@ -4695,17 +4693,6 @@
             "decision": {
               "$ref": "#/$defs/DecisionId"
             },
-            "gate": {
-              "description": "The step that waits for the answer, when this is an approval.",
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Gate"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "options": {
               "type": "array",
               "items": {
@@ -4746,7 +4733,24 @@
               ]
             },
             {
-              "description": "botd says something needs an action. It has no answer, and leaves\nthe queue when its cause is gone.",
+              "description": "A step an agent asked for that botd holds. The person answers with\n[`APPROVE`] or [`DENY`], and a yes makes botd do the step.",
+              "type": "object",
+              "properties": {
+                "gate": {
+                  "$ref": "#/$defs/Gate"
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "approval"
+                }
+              },
+              "required": [
+                "kind",
+                "gate"
+              ]
+            },
+            {
+              "description": "botd says something needs an action. It leaves the queue when its\ncause is gone, and has an answer only when the person must say they\nsaw it.",
               "type": "object",
               "properties": {
                 "kind": {
@@ -4865,6 +4869,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "hops": {
+              "description": "How many steps between bots led to the turn: a person's message\nis none, and a turn that delivers an item has the item's.",
+              "$ref": "#/$defs/Hops"
             },
             "item": {
               "$ref": "#/$defs/ItemId"
@@ -5539,6 +5547,10 @@
               "type": "null"
             }
           ]
+        },
+        "hops": {
+          "description": "How many steps between bots led to this turn. A person's message is\nnone, and an item's is carried on to the turn that delivers it.",
+          "$ref": "#/$defs/Hops"
         },
         "id": {
           "$ref": "#/$defs/TurnId"

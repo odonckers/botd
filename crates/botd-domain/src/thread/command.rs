@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::decision::{DecisionAnswer, Raise, Withdraw};
+use crate::hops::Hops;
 use crate::id::{
     DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId,
 };
@@ -70,6 +71,9 @@ pub struct FirstTurn {
     pub turn: TurnId,
     pub item: ItemId,
     pub message: UserMessage,
+    /// How many steps between bots led to the turn that started the worker.
+    #[serde(default, skip_serializing_if = "Hops::is_zero")]
+    pub hops: Hops,
 }
 
 /// What the engine records on a thread: provider facts, settling and recovery.
@@ -96,6 +100,9 @@ pub enum EngineCommand {
         item: InboxId,
         source: InboxSource,
         text: String,
+        /// How many steps between bots led to the item.
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
     },
     /// Queues a turn that delivers the oldest inbox item no turn has
     /// delivered, with the item's text as its message. The caller mints both

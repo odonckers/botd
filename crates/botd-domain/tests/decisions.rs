@@ -5,11 +5,11 @@
 mod support;
 
 use botd_domain::{
-    APPROVE, Attention, BotId, DENY, DecisionAnswer, DecisionEnd, DecisionId, DecisionKind,
-    DecisionState, EngineCommand, Gate, InboxSource, InboxState, MAX_OPEN_DECISIONS, MAX_OPTIONS,
-    OPTION_LIMIT, PermissionMode, ProviderInstanceId, QUESTION_LIMIT, Raise, Rejection, TEXT_LIMIT,
-    TaskId, TextField, ThreadCommand, ThreadEvent, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec,
-    ThreadStream, Tools, Withdraw,
+    APPROVAL_LIMIT, APPROVE, Attention, BotId, DENY, DecisionAnswer, DecisionEnd, DecisionId,
+    DecisionKind, DecisionState, EngineCommand, Gate, GatedTool, Hops, INBOX_LIMIT, InboxSource,
+    InboxState, MAX_OPEN_DECISIONS, MAX_OPTIONS, OPTION_LIMIT, PermissionMode, ProviderInstanceId,
+    QUESTION_LIMIT, Raise, Rejection, TEXT_LIMIT, TaskId, TextField, ThreadCommand, ThreadEvent,
+    ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream, Tools, Withdraw,
 };
 use support::{PROJECT, apply, client, engine, model};
 
@@ -61,7 +61,6 @@ fn raise(
             raise: Raise::Question {
                 task: Some(TASK),
                 options: options.iter().map(|o| (*o).to_owned()).collect(),
-                gate: None,
             },
         },
     )
@@ -122,7 +121,7 @@ fn a_raised_decision_is_open_with_its_question_options_and_task() {
     assert_eq!(found.question(), "Which branch?");
     assert_eq!(found.options(), ["main", "dev"]);
     assert_eq!(found.task(), Some(TASK));
-    assert_eq!(found.kind(), DecisionKind::Question);
+    assert_eq!(found.kind(), &DecisionKind::Question);
     assert_eq!(open(&stream), [id(1)]);
 }
 
@@ -151,7 +150,9 @@ fn an_answer_is_recorded_with_the_inbox_item_that_carries_it() {
     let events = choose(&mut stream, 1, "dev").unwrap();
     let [
         ThreadEvent::DecisionAnswered { decision, answer },
-        ThreadEvent::InboxQueued { item, source, text },
+        ThreadEvent::InboxQueued {
+            item, source, text, ..
+        },
     ] = events.as_slice()
     else {
         panic!("one batch records the answer and queues it: {events:?}");
@@ -424,7 +425,6 @@ fn the_questions_of_a_task_are_withdrawn_when_it_ends() {
             raise: Raise::Question {
                 task: Some(TaskId::from_u128(0x7b)),
                 options: vec![],
-                gate: None,
             },
         },
     )
@@ -492,7 +492,6 @@ fn an_event_about_a_decision_that_does_not_fit_changes_nothing() {
         task: None,
         question: "again".to_owned(),
         options: vec![],
-        gate: None,
     };
     let before = stream.clone();
     assert!(stream.apply(&event, botd_domain::Timestamp(5)).is_err());
@@ -539,26 +538,21 @@ fn a_snapshot_keeps_open_decisions_and_its_window_leaves_out_ended_ones() {
 
 fn gate() -> Gate {
     Gate {
-        tool: "message_bot".to_owned(),
+        tool: GatedTool::MessageBot,
         arguments: serde_json::json!({"bot": "ops", "text": "hello"}),
-        hops: 1,
+        hops: Hops::new(1),
     }
 }
 
-fn raise_gated(
-    stream: &mut ThreadStream,
-    n: u128,
-    options: &[&str],
-) -> Result<Vec<ThreadEvent>, Rejection> {
+fn raise_gated(stream: &mut ThreadStream, n: u128) -> Result<Vec<ThreadEvent>, Rejection> {
     engine(
         stream,
         EngineCommand::RaiseDecision {
             decision: id(n),
             question: "Send bot `ops` this message:\n\nhello".to_owned(),
-            raise: Raise::Question {
+            raise: Raise::Approval {
                 task: None,
-                options: options.iter().map(|o| (*o).to_owned()).collect(),
-                gate: Some(gate()),
+                gate: gate(),
             },
         },
     )
@@ -567,21 +561,37 @@ fn raise_gated(
 #[test]
 fn an_approval_offers_approve_and_deny_and_keeps_its_step() {
     let mut stream = worker();
-    assert!(raise_gated(&mut stream, 1, &["yes"]).is_err());
-    assert!(raise_gated(&mut stream, 1, &[]).is_err());
-    raise_gated(&mut stream, 1, &[APPROVE, DENY]).unwrap();
+    raise_gated(&mut stream, 1).unwrap();
     let found = stream.thread().unwrap().decision(id(1)).unwrap();
     assert_eq!(found.options(), [APPROVE, DENY]);
+    assert_eq!(found.kind().gate(), Some(&gate()));
     assert_eq!(found.gate(), Some(&gate()));
     assert!(!found.approved());
-    // The same approval again holds.
-    assert_eq!(raise_gated(&mut stream, 1, &[APPROVE, DENY]), Ok(vec![]));
+    // The same approval again holds, and another step under the id is refused.
+    assert_eq!(raise_gated(&mut stream, 1), Ok(vec![]));
+    assert_eq!(
+        engine(
+            &mut stream,
+            EngineCommand::RaiseDecision {
+                decision: id(1),
+                question: "Send bot `ops` this message:\n\nhello".to_owned(),
+                raise: Raise::Approval {
+                    task: None,
+                    gate: Gate {
+                        tool: GatedTool::Escalate,
+                        ..gate()
+                    },
+                },
+            },
+        ),
+        Err(Rejection::AlreadyExists)
+    );
 }
 
 #[test]
 fn only_choosing_approve_lets_the_step_happen_and_it_queues_nothing() {
     let mut stream = worker();
-    raise_gated(&mut stream, 1, &[APPROVE, DENY]).unwrap();
+    raise_gated(&mut stream, 1).unwrap();
     let events = choose(&mut stream, 1, APPROVE).unwrap();
     // The step is done by botd, which tells the thread what came of it.
     assert!(matches!(
@@ -594,8 +604,8 @@ fn only_choosing_approve_lets_the_step_happen_and_it_queues_nothing() {
 #[test]
 fn a_denial_and_any_other_words_tell_the_thread_nothing_was_done() {
     let mut stream = worker();
-    raise_gated(&mut stream, 1, &[APPROVE, DENY]).unwrap();
-    raise_gated(&mut stream, 2, &[APPROVE, DENY]).unwrap();
+    raise_gated(&mut stream, 1).unwrap();
+    raise_gated(&mut stream, 2).unwrap();
     for (n, answer) in [
         (1, choose(&mut stream, 1, DENY)),
         (2, say(&mut stream, 2, "yes, go ahead")),
@@ -632,5 +642,86 @@ fn an_attention_item_that_offers_an_option_is_dismissed_and_tells_nobody() {
     assert_eq!(
         choose(&mut stream, 2, "ok"),
         Err(Rejection::DecisionNotAnswerable { decision: id(2) })
+    );
+}
+
+#[test]
+fn an_approval_counts_against_the_open_limit_and_ends_with_its_task() {
+    let mut stream = worker();
+    for n in 0..MAX_OPEN_DECISIONS as u128 {
+        raise_gated(&mut stream, n + 1).unwrap();
+    }
+    assert_eq!(
+        raise_gated(&mut stream, 100),
+        Err(Rejection::TooManyDecisions {
+            limit: MAX_OPEN_DECISIONS
+        })
+    );
+    // An approval about the task is taken back with the task's questions.
+    let mut stream = worker();
+    engine(
+        &mut stream,
+        EngineCommand::RaiseDecision {
+            decision: id(1),
+            question: "Send it?".to_owned(),
+            raise: Raise::Approval {
+                task: Some(TASK),
+                gate: gate(),
+            },
+        },
+    )
+    .unwrap();
+    attention(&mut stream, 2, Attention::MemoryUnreachable);
+    engine(
+        &mut stream,
+        EngineCommand::WithdrawDecisions {
+            scope: Withdraw::Task { task: TASK },
+        },
+    )
+    .unwrap();
+    assert_eq!(open(&stream), [id(2)]);
+}
+
+#[test]
+fn only_what_offers_the_person_an_answer_is_answerable() {
+    assert!(DecisionKind::Question.answerable());
+    assert!(DecisionKind::Approval { gate: gate() }.answerable());
+    assert!(
+        DecisionKind::Attention {
+            cause: Attention::HopLimit { bot: BOT }
+        }
+        .answerable()
+    );
+    assert!(
+        !DecisionKind::Attention {
+            cause: Attention::MemoryUnreachable
+        }
+        .answerable()
+    );
+}
+
+#[test]
+fn an_approval_has_room_for_the_largest_step_that_passes_ungated() {
+    let ungated = "x".repeat(INBOX_LIMIT);
+    assert_eq!(TextField::Message.require(&ungated), Ok(()));
+    let mut stream = worker();
+    let raise = engine(
+        &mut stream,
+        EngineCommand::RaiseDecision {
+            decision: id(1),
+            question: format!("Message to bot `writer`:\n\n{ungated}"),
+            raise: Raise::Approval {
+                task: None,
+                gate: gate(),
+            },
+        },
+    );
+    assert!(raise.is_ok(), "{raise:?}");
+    assert_eq!(
+        TextField::Approval.require(&"x".repeat(APPROVAL_LIMIT + 1)),
+        Err(Rejection::TooLong {
+            field: TextField::Approval,
+            limit: APPROVAL_LIMIT
+        })
     );
 }

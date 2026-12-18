@@ -388,10 +388,12 @@ impl Server {
         socket: &Path,
     ) -> Result<Booted, ServeError> {
         let drivers = register(ledger);
-        let info = Info::new(
-            info::server_info(config, &drivers, &paths.path(Location::Asks)),
+        let info = Info::new(info::server_info(
             config,
-        );
+            &drivers,
+            &paths.path(Location::Asks),
+        ));
+        let settings = bots::Settings::of(config);
         bots::write_chief(paths);
         // Taken before the files are read, so a change made while the
         // engine starts is seen.
@@ -423,13 +425,11 @@ impl Server {
             session_idle_timeout: Duration::from_secs(300),
             memory: memory(paths, config),
             activity: live::activity(paths, config),
-            bots: bots::read(paths, &info),
+            bots: bots::read(paths, &info, &settings),
             tool_endpoint: tools.as_ref().map(|t| t.url().to_owned()),
         })
         .await
         .map_err(ServeError::Engine)?;
-        engine.set_max_hops(config.bots.max_hops.get());
-        engine.set_bots_dir(paths.path(Location::Bots));
         // The engine has set the bots up, and reported the ones it could
         // not, before the hub folds the log, so a front end's first
         // snapshot has the bots and their standing threads.
@@ -442,7 +442,7 @@ impl Server {
         );
         match Self::attach(paths, &engine, socket).await {
             Ok((hub, hub_task, listener, record)) => Ok(Booted {
-                bot_files: bots::BotFiles::new(paths, &info, &engine),
+                bot_files: bots::BotFiles::new(paths, &info, &engine, settings),
                 engine,
                 info,
                 hub,

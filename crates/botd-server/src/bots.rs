@@ -10,11 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_config::bots::{self, BotDeclaration};
-use botd_config::schema::Access;
 use botd_config::value::{AskStep, Name};
-use botd_config::{Location, XdgPaths};
-use botd_domain::BotId;
-use botd_engine::{BotDecl, Bots, Engine};
+use botd_config::{Config, Location, XdgPaths};
+use botd_domain::{BotId, Hops};
+use botd_engine::{BotDecl, BotsConfig, Engine};
 use uuid::Uuid;
 
 use crate::info::{Choice, Info, resolve_model};
@@ -41,10 +40,28 @@ pub(crate) fn stamp(paths: &XdgPaths) -> Stamp {
     Stamp::of_dir(&paths.path(Location::Bots), "toml")
 }
 
+/// What holds for every bot, whatever its file says: keys of the
+/// configuration, which a reload can change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Settings {
+    /// `[bots] max_hops`.
+    max_hops: Hops,
+    /// `[threads] ask_before`.
+    held: Vec<AskStep>,
+}
+
+impl Settings {
+    pub(crate) fn of(config: &Config) -> Self {
+        Self {
+            max_hops: Hops::new(config.bots.max_hops.get()),
+            held: config.threads.ask_before.clone(),
+        }
+    }
+}
+
 /// Reads every bot file and says what each declares, or `None` when the
 /// directory cannot be listed, which says nothing about any bot.
-pub(crate) fn read(paths: &XdgPaths, info: &Info) -> Option<Bots> {
-    let held = info.ask_before();
+pub(crate) fn read(paths: &XdgPaths, info: &Info, settings: &Settings) -> Option<BotsConfig> {
     let info = info.get();
     let loaded = match bots::load(paths) {
         Ok(loaded) => loaded,
@@ -64,7 +81,7 @@ pub(crate) fn read(paths: &XdgPaths, info: &Info) -> Option<Bots> {
         broken.extend(problem.name.as_ref().and_then(|name| bot_name(name).ok()));
     }
     for declaration in &loaded.bots {
-        match declare(paths, &info, &held, declaration) {
+        match declare(paths, &info, declaration) {
             Ok(decl) => declared.push(decl),
             Err(reason) => {
                 tracing::warn!(bot = %declaration.name.as_str(), %reason, "a bot is not used");
@@ -72,14 +89,19 @@ pub(crate) fn read(paths: &XdgPaths, info: &Info) -> Option<Bots> {
             }
         }
     }
-    Some(Bots { declared, broken })
+    Some(BotsConfig {
+        declared,
+        broken,
+        max_hops: settings.max_hops,
+        held: settings.held.clone(),
+        dir: Some(paths.path(Location::Bots)),
+    })
 }
 
 /// A bot with every default filled in, or why it cannot run.
 fn declare(
     paths: &XdgPaths,
     info: &botd_protocol::ServerInfo,
-    held: &[AskStep],
     declaration: &BotDeclaration,
 ) -> Result<BotDecl, String> {
     let name = bot_name(&declaration.name)?;
@@ -111,21 +133,8 @@ fn declare(
         permission_mode: chosen.permission_mode,
         soul: declaration.soul.clone(),
         home: paths.bot_home(&declaration.name),
-        access: access_of(&declaration.access, held),
+        access: declaration.access.clone(),
     })
-}
-
-/// What the bot's file lets it do, with the steps `[threads]` holds for
-/// approval added to its own `ask_before`: one list cannot lift what the
-/// other asks for.
-fn access_of(declared: &Access, held: &[AskStep]) -> Access {
-    let mut access = declared.clone();
-    for step in held {
-        if !access.ask_before.contains(step) {
-            access.ask_before.push(*step);
-        }
-    }
-    access
 }
 
 /// Tells the engine what the bot files say, whenever either the files or the
@@ -134,17 +143,25 @@ pub(crate) struct BotFiles {
     paths: XdgPaths,
     info: Info,
     engine: Engine,
+    /// What holds for every bot, as the configuration last said.
+    settings: std::sync::Mutex<Settings>,
     /// A change of the files and a change of the configuration may come
     /// together; the engine is told of one at a time.
     one_at_a_time: tokio::sync::Mutex<()>,
 }
 
 impl BotFiles {
-    pub(crate) fn new(paths: &XdgPaths, info: &Info, engine: &Engine) -> Arc<Self> {
+    pub(crate) fn new(
+        paths: &XdgPaths,
+        info: &Info,
+        engine: &Engine,
+        settings: Settings,
+    ) -> Arc<Self> {
         Arc::new(Self {
             paths: paths.clone(),
             info: info.clone(),
             engine: engine.clone(),
+            settings: std::sync::Mutex::new(settings),
             one_at_a_time: tokio::sync::Mutex::new(()),
         })
     }
@@ -160,49 +177,23 @@ impl BotFiles {
     /// set up.
     pub(crate) async fn apply(&self) {
         let _turn = self.one_at_a_time.lock().await;
-        if let Some(bots) = read(&self.paths, &self.info) {
+        let settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(bots) = read(&self.paths, &self.info, &settings) {
             self.engine.set_bots(bots).await;
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use botd_config::BotDocument;
-
-    use super::*;
-
-    fn declared(table: &str) -> Access {
-        BotDocument::parse(
-            Path::new("x.toml"),
-            &format!("instructions = \"x\"\n{table}"),
-        )
-        .unwrap()
-        .access
-    }
-
-    #[test]
-    fn the_steps_threads_holds_are_added_to_the_ones_a_bot_file_holds() {
-        let own = declared("[access]\nask_before = [\"send\", \"message_bot\"]\n");
-        let merged = access_of(&own, &[AskStep::MessageBot, AskStep::CreateBot]);
-        assert_eq!(
-            merged.ask_before,
-            [AskStep::Send, AskStep::MessageBot, AskStep::CreateBot]
-        );
-        // Nothing else of the table changes.
-        assert_eq!(merged.talk_to, own.talk_to);
-        assert_eq!(merged.create_bots, own.create_bots);
-    }
-
-    #[test]
-    fn a_bot_file_cannot_lift_a_step_threads_holds() {
-        let none = declared("");
-        assert_eq!(
-            access_of(&none, &[AskStep::RunScript]).ask_before,
-            [AskStep::RunScript]
-        );
-        assert_eq!(access_of(&none, &[]).ask_before, []);
+    /// Takes what the configuration says holds for every bot, and tells the
+    /// engine the bots again with it.
+    pub(crate) async fn reload(&self, config: &Config) {
+        *self
+            .settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Settings::of(config);
+        self.apply().await;
     }
 }

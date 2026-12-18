@@ -17,7 +17,7 @@ mod state;
 pub use command::{EngineCommand, FirstTurn, ThreadCommand};
 pub use decision::{
     APPROVE, Attention, DENY, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState,
-    Gate, MAX_OPEN_DECISIONS, MAX_OPTIONS, Raise, Withdraw,
+    Gate, GatedTool, MAX_OPEN_DECISIONS, MAX_OPTIONS, Raise, Withdraw,
 };
 pub use event::ThreadEvent;
 pub use inbox::{InboxEntry, InboxState};

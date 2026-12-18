@@ -31,6 +31,11 @@ pub const TEXT_LIMIT: usize = 20_000;
 /// [`TEXT_LIMIT`] with the lines that frame it.
 pub const INBOX_LIMIT: usize = TEXT_LIMIT + 2_000;
 
+/// The longest approval, in characters: an item of [`INBOX_LIMIT`] with the
+/// lines that say which step it is for, so a step that passes ungated is
+/// never refused for the lines an approval adds.
+pub const APPROVAL_LIMIT: usize = INBOX_LIMIT + 2_000;
+
 /// Which text a limit is on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -76,7 +81,8 @@ impl TextField {
             | Self::Answer
             | Self::Capture
             | Self::Note => TEXT_LIMIT,
-            Self::Message | Self::Approval => INBOX_LIMIT,
+            Self::Message => INBOX_LIMIT,
+            Self::Approval => APPROVAL_LIMIT,
         }
     }
 
