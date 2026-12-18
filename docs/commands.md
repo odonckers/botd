@@ -298,6 +298,22 @@ bot log prune --before 90d
 
 Deletes the steps recorded before a time, and the body files no remaining step or event uses. It never deletes an event, only you can run it, and nothing is pruned unless you do. botd records it as a `log.pruned` step. A file that could not be removed stays queued, and the next prune removes it.
 
+## `bot backup`
+
+```sh
+bot backup [<folder>]
+```
+
+Copies the database and its attachments into a new folder, `$XDG_DATA_HOME/botd/backups/botd-<time>/` or the folder you name, which must not exist yet. See [Back up and restore](./backup.md).
+
+## `bot restore`
+
+```sh
+bot restore <folder>
+```
+
+Loads a backup into an empty database, with the server stopped. See [Back up and restore](./backup.md).
+
 ## `bot project`
 
 ```sh

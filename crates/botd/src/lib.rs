@@ -2,6 +2,7 @@
 //! `botmemd` memory server's entry point, which share the code here.
 
 pub mod ask;
+pub mod backup;
 pub mod bots;
 pub mod capture;
 pub mod config;
@@ -13,6 +14,7 @@ pub mod reload;
 pub mod serve;
 pub mod service;
 pub mod session;
+pub(crate) mod size;
 pub mod status;
 pub mod tasks;
 pub mod time;

@@ -550,7 +550,7 @@ ael.Component("cli") {
         ael.Use(ref.component("provider_codex")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("provider_acp")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("provider_api_loop")) { purpose = "The only place adapters are named and registered." }
-        ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands." }
+        ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands: `bot backup` and `bot restore` dump and load it, and `botd status` asks it for its version and size." }
         ael.Use(ref.component("tui")) { purpose = "The default command." }
         ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
         ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
@@ -622,7 +622,7 @@ ael.Component("model_api") {
 
 ael.Component("postgres") {
     title = "PostgreSQL"
-    statement = "PostgreSQL 16 or newer, installed by the user or by the Homebrew formula. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory, shown in `botd status` and `processes.toml`, started before the engine and stopped after it. With `store.database` set to a URL, the user runs the server."
+    statement = "PostgreSQL 16 or newer, installed by the user or by the Homebrew formula. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory, started before the engine and stopped after it. `pg_dump` and `pg_restore` from the same installation back it up and restore it. With `store.database` set to a URL, the user runs the server."
     external = True
     runtime = "subprocess_cli"
 }
@@ -979,7 +979,8 @@ impl.Bind(ref.component("store").operation("query_activity")) {
         impl.symbol("LogReader::query", purpose = "Answers a filter, a show or a SQL statement as a viewer, in one read-only transaction that is always rolled back, with a statement timeout and a row limit. The user's runs as the owner. An agent's runs as its reader role, by SET LOCAL ROLE on a login that holds no table privilege. Nothing it can lock holds up a writer: the writers lock a table no reader role may lock.")
         impl.symbol("Plan::of", file = "crates/botd-store/src/log/plan.rs", purpose = "Turns a typed question into SQL and parameters with no database in reach: a time is already an ActivityBound and a cursor an ActivityCursor, and a limit is checked once.")
         impl.symbol("LogReader::open", purpose = "Makes the roles the readers use and the login their questions run on, and keeps the login's password in meta.")
-        impl.symbol("READERS_MIGRATION", file = "crates/botd-store/src/schema.rs", purpose = "Migration 3: row-level security on events and steps by the ids a role reaches, the functions that make a reader role for a bot or a session and replace what a bot reaches with the list it is given, the write order of rows, and the prune function that queues the body files the deleted steps linked, and the revoke of the advisory lock functions from PUBLIC.")
+        impl.symbol("READERS_MIGRATION", file = "crates/botd-store/src/schema.rs", purpose = "Migration 3: row-level security on events and steps by the ids a role reaches, the functions that make a reader role for a bot or a session and replace what a bot reaches with the list it is given, the write order of rows, and the prune function that queues the body files the deleted steps linked.")
+        impl.symbol("HARDENING", file = "crates/botd-store/src/schema.rs", purpose = "The revoke from PUBLIC of the functions that make roles and prune, and of the advisory lock functions, run on every open of the store, when the log's login is made, and after a restore, so a database that lost its privileges to pg_restore --no-acl has them again.")
     ]
     verified_by = [
         impl.symbol("filters_narrow_rows", file = "crates/botd-store/tests/log.rs", purpose = "Bot, session, thread, task and kind patterns narrow a listing.")
@@ -1018,7 +1019,7 @@ impl.Bind(ref.invariant("activity_reads_are_scoped")) {
         impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Two agents run bot log in their provider processes against a real server. Each reads one thread, cannot reset its role, and cannot prune, and the user reads both.")
     ]
     unverified = [
-        impl.Gap { reason = "The statement says a connection logged in as the bot's own role and a row limit. The code logs in as one login role that holds no table privilege, and runs each question as the reader's role by SET LOCAL ROLE, as the brief asked, so the statement should say so, and a filter has a limit of its own but a raw statement is held by the answer's size and its limit of 1000 rows. A bot reaches the bots in the list it was last made with and no others, and the statement's word 'reaches' should say it does not follow a chain. The store tests prove the bot's role and its list, but no caller passes a bot yet, because bots do not exist, so only sessions are proven end to end. The advisory lock functions, in all eight forms, are revoked from PUBLIC where the owner may, and where they are not an agent can still take a lock, but none blocks botd: its writers lock a table that no reader role holds a privilege on, and take no advisory lock. The one advisory lock botd takes, to make that table, is taken only while the table is missing, in a database no reader role has been made in. A step's written time is the database clock's, ordered by the write lock every writer holds, so a clock that steps back could hide rows from a follower for the length of the step. The login's password is kept in plain text in meta, which only the owner reads. Not run on PostgreSQL 18, which CI uses." }
+        impl.Gap { reason = "The statement says a connection logged in as the bot's own role and a row limit. The code logs in as one login role that holds no table privilege, and runs each question as the reader's role by SET LOCAL ROLE, as the brief asked, so the statement should say so, and a filter has a limit of its own but a raw statement is held by the answer's size and its limit of 1000 rows. A bot reaches the bots in the list it was last made with and no others, and the statement's word 'reaches' should say it does not follow a chain. The store tests prove the bot's role and its list, but no caller passes a bot yet, because bots do not exist, so only sessions are proven end to end. The advisory lock functions, in all eight forms, are revoked from PUBLIC where the owner may, and where they are not an agent can still take a lock, but none blocks botd: its writers lock a table that no reader role holds a privilege on, and take no advisory lock. The one advisory lock botd takes, to make that table, is taken only while the table is missing, in a database no reader role has been made in. A step's written time is the database clock's, ordered by the write lock every writer holds, so a clock that steps back could hide rows from a follower for the length of the step. The login's password is kept in plain text in meta, which only the owner reads. A dump holds it too, and a restore removes the copy it loads. Not run on PostgreSQL 18, which CI uses." }
     ]
 }
 
@@ -1624,6 +1625,65 @@ impl.Bind(ref.invariant("every_action_is_in_the_action_table")) {
 
 impl.Bind(ref.component("cli")) {
     owns = [impl.glob("crates/botd/**")]
+}
+
+impl.Bind(ref.component("cli").operation("backup")) {
+    code = [
+        impl.symbol("make", file = "crates/botd/src/backup.rs", purpose = "bot backup: picks the folder without a trailing slash, finds the programs of the database's version, dumps with pg_dump, copies the attachments after it, and renames the folder from its temporary name and syncs the folder above.")
+        impl.symbol("write_managed", file = "crates/botd/src/backup.rs", purpose = "Takes the server lock and starts the cluster, or, where the lock is held and a server answers on its socket, reaches that server's cluster, and refuses where the lock is held and none answers.")
+    ]
+    verified_by = [
+        impl.symbol("a_backup_holds_the_dump_and_the_attachments_and_never_replaces_one", file = "crates/botd/tests/backup.rs", purpose = "A backup is an owner-only folder with database.dump and attachments/, copies a file and not a write in progress, leaves the server's folder as it was, refuses a folder that exists and one whose parent is missing, and leaves no temporary folder.")
+        impl.symbol("a_backup_with_no_name_goes_under_the_data_directory_by_the_time", file = "crates/botd/tests/backup.rs", purpose = "With no name the folder is backups/botd-<UTC time>, owner-only.")
+        impl.symbol("the_managed_database_is_backed_up_and_restored_with_no_server_running", file = "crates/botd/tests/backup.rs", purpose = "With no server, a backup starts the managed cluster and stops it again; with no cluster there is nothing to back up and it says so.")
+        impl.symbol("a_backup_beside_a_running_server_uses_its_cluster_and_leaves_it_running", file = "crates/botd/tests/backup.rs", purpose = "With a server holding the lock, a backup dumps from the server's cluster and leaves it running.")
+        impl.symbol("a_dump_restores_the_log_the_read_models_and_the_scoped_reads", file = "crates/botd-store/tests/backup.rs", purpose = "A dump restores the log, the read models and row-level security, and the roles that scope reads are made again.")
+        impl.symbol("a_dump_is_one_snapshot_while_commits_land", file = "crates/botd-store/tests/backup.rs", purpose = "A dump taken while transactions commit never holds half of one.")
+        impl.symbol("a_folder_named_with_a_trailing_slash_is_the_folder_and_not_one_inside_it", file = "crates/botd/tests/backup.rs", purpose = "A folder named with a trailing slash is written as that folder, and a name that is no folder is refused.")
+        impl.symbol("a_backup_of_a_database_with_no_store_is_refused_and_leaves_nothing", file = "crates/botd/tests/backup.rs", purpose = "A database with no schema version is no backup, and no folder is left.")
+        impl.symbol("a_held_lock_with_no_server_behind_it_is_no_server_to_back_up_beside", file = "crates/botd/tests/backup.rs", purpose = "A lock held while no server answers on its socket refuses the backup, and starts no cluster.")
+        impl.symbol("a_name_in_the_attachments_that_is_no_hash_is_warned_of_and_left_out", file = "crates/botd/tests/backup.rs", purpose = "A name that is not a hash in the attachments is named in a warning and not copied.")
+        impl.symbol("only_a_database_with_a_store_is_dumped", file = "crates/botd-store/tests/backup.rs", purpose = "A database with no store is refused, and one with a store is not.")
+        impl.symbol("the_programs_are_the_servers_version_or_else_the_oldest_newer", file = "crates/botd-store/src/backup.rs", purpose = "For a server of the user's the pg_dump is the server's major version or else the oldest newer, and never an older one.")
+        impl.symbol("the_managed_socket_is_reached_whatever_the_users_libpq_settings_say", file = "crates/botd-store/src/backup.rs", purpose = "The settings that change a libpq session are taken out of the environment of a program that reaches the managed socket, and not of one that reaches the user's server.")
+        impl.symbol("a_folder_is_copied_whole_without_touching_the_source", file = "crates/botd-store/tests/attachments.rs", purpose = "The attachments are copied from a live folder without removing its temporary files, and a folder that is not there holds nothing.")
+        impl.symbol("a_name_that_is_not_a_hash_is_left_out_and_named", file = "crates/botd-store/tests/attachments.rs", purpose = "A name in the folder that is not 64 lowercase hex digits is not copied and is named in the result.")
+        impl.symbol("a_cluster_a_server_runs_is_dumped_by_another_process_without_leaking_its_password", file = "crates/botd-store/tests/cluster.rs", purpose = "A process that did not start the cluster reaches it by its socket and password file, dumps it with the programs of its version, and neither the dump nor an error holds the password.")
+    ]
+    unverified = [impl.Gap { reason = "Attachments are copied after the dump, and a file the activity log prune removes in between is missing from the backup while the dump still links it. Nothing holds the prune back during a backup." }]
+}
+
+impl.Bind(ref.component("cli").operation("restore")) {
+    code = [
+        impl.symbol("load", file = "crates/botd/src/backup.rs", purpose = "bot restore: takes the server lock and holds it to the end, then restores into the managed cluster it makes or the URL's database.")
+        impl.symbol("restore_into_new", file = "crates/botd/src/backup.rs", purpose = "Claims the managed cluster's paths, which must hold nothing, starts a new cluster, restores into it, and removes what the claim covers when that fails.")
+        impl.symbol("restore_into", file = "crates/botd/src/backup.rs", purpose = "Checks once that the database is empty, copies the attachments, then loads the dump.")
+        impl.symbol("ClusterSpec::claim_new", file = "crates/botd-store/src/cluster.rs", purpose = "Refuses a data directory that holds anything and a password file that exists, and its NewCluster removes the cluster, the initdb folder and the password a failed restore made.")
+    ]
+    verified_by = [
+        impl.symbol("a_restore_brings_back_the_tables_and_the_attachments_and_goes_over_nothing", file = "crates/botd/tests/backup.rs", purpose = "A restore loads the tables and the attachments into an empty database, and a second restore into it is refused with the data kept.")
+        impl.symbol("a_restore_waits_for_the_server_and_a_folder_that_is_not_a_backup_is_refused", file = "crates/botd/tests/backup.rs", purpose = "A held server lock refuses a restore before anything changes, and so does a folder with no database.dump.")
+        impl.symbol("a_restore_that_fails_removes_the_cluster_it_made_so_the_next_can_make_another", file = "crates/botd/tests/backup.rs", purpose = "A truncated dump fails the restore and leaves no cluster or password, and the whole backup then restores.")
+        impl.symbol("a_restore_leaves_a_data_directory_that_holds_anything_exactly_as_it_was", file = "crates/botd/tests/backup.rs", purpose = "A data directory with a file in it, and a password file with no cluster, each refuse the restore and are left as they were.")
+        impl.symbol("a_restore_takes_a_folder_whose_name_starts_with_a_dash", file = "crates/botd/tests/backup.rs", purpose = "A backup folder whose name starts with a dash is restored, as a file and not an option.")
+        impl.symbol("a_new_cluster_is_claimed_over_nothing_and_removed_with_what_it_made", file = "crates/botd-store/tests/cluster.rs", purpose = "A claim over nothing or an empty directory succeeds, and removing it takes the cluster, the initdb folder and the password.")
+        impl.symbol("a_directory_that_holds_anything_or_a_password_is_in_the_way_and_left_alone", file = "crates/botd-store/tests/cluster.rs", purpose = "A data directory with a file in it, or a password file, is refused and untouched.")
+        impl.symbol("a_restore_keeps_botds_functions_and_advisory_locks_from_an_agent", file = "crates/botd-store/tests/backup.rs", purpose = "After a restore no function PUBLIC may call is botd's, an agent cannot call them or take an advisory lock, and the log login has a new password.")
+        impl.symbol("a_dump_loaded_by_hand_has_its_privileges_taken_away_at_the_next_open", file = "crates/botd-store/tests/backup.rs", purpose = "A dump loaded with pg_restore --no-acl has its functions open to PUBLIC until the store is opened, and closed after.")
+        impl.symbol("a_file_the_folder_already_has_is_not_written_again", file = "crates/botd-store/tests/attachments.rs", purpose = "An attachment already in the folder keeps its file when the import runs again.")
+        impl.symbol("a_database_that_holds_tables_is_not_restored_into", file = "crates/botd-store/tests/backup.rs", purpose = "A database with tables is refused and keeps its rows.")
+        impl.symbol("a_restore_that_fails_leaves_the_database_empty", file = "crates/botd-store/tests/backup.rs", purpose = "A dump that is cut short loads nothing.")
+    ]
+    unverified = [impl.Gap { reason = "A backup whose attachment file does not match its name is refused after the files before it were copied, so a retry copies them again; and the restore does not check that the dump's schema is one this build opens. botd refuses a newer database when it starts." }]
+}
+
+impl.Bind(ref.component("cli").operation("status")) {
+    code = [impl.symbol("database", file = "crates/botd/src/status.rs", purpose = "The database section of botd status: managed or the user's own, whether it answers, its version, folder and socket or URL, and its size, or the folder's size when the managed cluster is stopped.")]
+    verified_by = [
+        impl.symbol("status_shows_the_users_own_database_and_no_password", file = "crates/botd/tests/backup.rs", purpose = "The user's own database shows its URL, version and size, a server that is not there shows running no and a problem, and the password in the environment is printed nowhere.")
+        impl.symbol("status_shows_a_managed_database_that_is_not_running", file = "crates/botd/tests/backup.rs", purpose = "A managed database that is not running shows its folder, its socket and its size on disk, and starts nothing.")
+        impl.symbol("botd_status_shows_botmemd_running_on_its_socket", file = "crates/botd/tests/session.rs", purpose = "botd status shows botmemd's unit, socket and data folder, and running only when its socket answers.")
+    ]
 }
 
 impl.Bind(ref.component("cli").operation("log")) {

@@ -23,6 +23,7 @@
 
 mod activity;
 mod attachments;
+mod backup;
 mod batch;
 mod cluster;
 mod codec;
@@ -43,12 +44,13 @@ pub mod testing;
 mod url;
 
 pub use activity::{DEFAULT_INLINE_LIMIT, NewStep, Phase, PreparedStep, SpanId, StepSink, Via};
-pub use attachments::Attachments;
+pub use attachments::{Attachments, Copied};
+pub use backup::{BackupError, EmptyDatabase, Find, Tools, ensure_empty, ensure_store};
 pub use batch::{
     Batch, Committed, Decision, EffectKind, EffectPosition, NewEffect, Outcome, PendingEffect,
     Receipt,
 };
-pub use cluster::{Cluster, ClusterError, ClusterSpec};
+pub use cluster::{Cluster, ClusterError, ClusterSpec, NewCluster};
 pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;
@@ -62,4 +64,4 @@ pub use redact::{MIN_SECRET_LEN, REDACTED, Redactor};
 pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK_TABLE};
 pub use store::{ReadHandle, RebuildReport, Store, StoreSettings};
 pub use stream::Stream;
-pub use target::{Target, TargetError};
+pub use target::{DatabaseInfo, Target, TargetError};
