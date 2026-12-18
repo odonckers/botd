@@ -139,6 +139,39 @@
         "media_type"
       ]
     },
+    "BotId": {
+      "description": "A bot: a named agent with a stream, a standing thread and a memory.\nIt comes from the bot's file, so renaming the file keeps it.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "BotSummary": {
+      "description": "A bot as the shell shows it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "name": {
+          "description": "The name its file has, such as `chief`.",
+          "type": "string"
+        },
+        "standing_thread": {
+          "description": "The bot's one current standing thread. Absent until the server has\nmade it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
     "CallId": {
       "description": "The id a request and its response or error share. The client picks it\nand must not reuse one on a connection while its request is open.",
       "type": "integer",
@@ -2216,6 +2249,40 @@
           ]
         },
         {
+          "description": "A bot was configured or changed. Replaces any entry with its id.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotSummary"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bot_upserted"
+            }
+          },
+          "required": [
+            "kind",
+            "bot"
+          ]
+        },
+        {
+          "description": "A bot's file is gone. Its threads stay.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bot_removed"
+            }
+          },
+          "required": [
+            "kind",
+            "bot"
+          ]
+        },
+        {
           "description": "A decision entered the queue. It joins the end.",
           "type": "object",
           "properties": {
@@ -2270,6 +2337,14 @@
       "description": "Everything the shell subscription shows, at a sequence.",
       "type": "object",
       "properties": {
+        "bots": {
+          "description": "Every configured bot, by id.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BotSummary"
+          }
+        },
         "decisions": {
           "description": "Every open decision, oldest first.",
           "type": "array",
@@ -2444,6 +2519,9 @@
             "$ref": "#/$defs/Request"
           }
         },
+        "role": {
+          "$ref": "#/$defs/ThreadRole"
+        },
         "title": {
           "type": "string"
         },
@@ -2527,6 +2605,10 @@
             },
             "provider": {
               "$ref": "#/$defs/ProviderInstanceId"
+            },
+            "role": {
+              "description": "Absent in events recorded before bots existed, whose threads\nwere all sessions.",
+              "$ref": "#/$defs/ThreadRole"
             },
             "title": {
               "type": "string"
@@ -2991,6 +3073,41 @@
         "recorded_at"
       ]
     },
+    "ThreadRole": {
+      "description": "What a thread is for: a session of its own, or part of a bot.\n\nFixed when the thread is created. A thread of a bot is not a session:\nlistings of sessions leave it out, and its turns carry what the bot's\ndeclaration adds to them.",
+      "oneOf": [
+        {
+          "description": "One agent on one project, with no bot or task.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "session"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The bot's one standing thread, where the person talks to it.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "type": {
+              "type": "string",
+              "const": "standing"
+            }
+          },
+          "required": [
+            "type",
+            "bot"
+          ]
+        }
+      ]
+    },
     "ThreadSnapshot": {
       "description": "One thread's transcript window at the snapshot's sequence: the thread\nwith its latest turns, their items and requests, folded the way the\nserver folds them. Every turn that is not over is in it. The first\nturn's `ordinal` says how many earlier turns it leaves out.\n\nIt carries no output bodies: every command result's `output` is empty\nand every tool result's is null. Fetch one with `item_output`. The\nevents that follow fold into `stream` with the same reducer the server\nuses, and carry their bodies unless `output_elided` says otherwise.",
       "type": "object",
@@ -3058,6 +3175,17 @@
       "properties": {
         "archived": {
           "type": "boolean"
+        },
+        "bot": {
+          "description": "The bot the thread belongs to. Absent for a plain session.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "created_at": {
           "$ref": "#/$defs/Timestamp"

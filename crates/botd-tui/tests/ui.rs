@@ -197,6 +197,7 @@ impl Ui {
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_client::domain::Tools::all(),
             origin: botd_client::domain::ThreadOrigin::Session,
+            bot: None,
             status: ThreadStatus::Running,
             archived: false,
             turns: 1,

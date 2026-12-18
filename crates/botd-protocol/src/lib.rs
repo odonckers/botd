@@ -42,7 +42,8 @@ pub use frames::{
     SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord, ThreadSnapshot,
 };
 pub use shell::{
-    Decision, ProjectSummary, ShellChange, ShellEvent, ShellSnapshot, ThreadStatus, ThreadSummary,
+    BotSummary, Decision, ProjectSummary, ShellChange, ShellEvent, ShellSnapshot, ThreadStatus,
+    ThreadSummary,
 };
 
 /// The protocol version this build speaks. A peer on another version is
