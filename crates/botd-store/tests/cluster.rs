@@ -18,6 +18,24 @@ use botd_store::{Cluster, ClusterError, ClusterSpec, Find, Target, Tools};
 
 const CHILD_ROOT: &str = "BOTD_TEST_CLUSTER_CHILD";
 
+/// Writes a program `sh` can run. `sh` writes it, not this process: a file
+/// this process has open for writing is open as well in every child another
+/// test thread forks meanwhile, and running it then fails with "Text file
+/// busy".
+fn write_program(path: &std::path::Path, text: &str) {
+    use std::io::Write as _;
+    let mut sh = std::process::Command::new("sh")
+        .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = sh.stdin.take().unwrap();
+    stdin.write_all(text.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(sh.wait().unwrap().success(), "sh wrote {}", path.display());
+}
+
 /// A directory short enough for a socket path, which a `TMPDIR` of the
 /// platform's usual length leaves room for. It goes when the value drops.
 fn scratch() -> tempfile::TempDir {
@@ -445,9 +463,7 @@ fn a_named_directory_without_postgresql_16_is_an_error_that_says_so() {
         ("initdb", "exit 1"),
         ("pg_ctl", "exit 1"),
     ] {
-        let program = old.join(name);
-        std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&old.join(name), &format!("#!/bin/sh\n{body}\n"));
     }
     for (dir, said) in [(&empty, "does not hold"), (&old, "version 15")] {
         let spec =
