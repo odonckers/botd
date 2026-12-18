@@ -328,10 +328,15 @@ pub struct StepSink {
 
 impl StepSink {
     /// A sink that keeps a body over `inline_limit` bytes in `attachments`.
+    ///
+    /// The folder is shared, and opened once: [`Attachments::open`] removes
+    /// the temporary files it finds, which are those of a crash and also
+    /// those of a write in flight, so whatever else reads or prunes the
+    /// folder holds this one and does not open it again.
     #[must_use]
-    pub fn new(attachments: Attachments, inline_limit: usize) -> Self {
+    pub fn new(attachments: Arc<Attachments>, inline_limit: usize) -> Self {
         Self {
-            attachments: Some(Arc::new(attachments)),
+            attachments: Some(attachments),
             inline_limit: Arc::new(AtomicUsize::new(inline_limit)),
         }
     }

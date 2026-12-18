@@ -377,8 +377,7 @@ impl Engine {
         }
         let (database, durability) = (config.database.clone(), config.durability);
         let legacy = config.legacy_database.clone();
-        let attachments = config.activity.attachments.clone();
-        let sink = steps::open_sink(&config.activity).map_err(EngineError::Store)?;
+        let (sink, attachments) = steps::open_sink(&config.activity).map_err(EngineError::Store)?;
         let store = {
             let (database, sink) = (database.clone(), sink.clone());
             tokio::task::spawn_blocking(move || {

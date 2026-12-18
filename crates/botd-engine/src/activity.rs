@@ -8,8 +8,7 @@
 //! statement timeout. The agents take turns on theirs: the server lets each
 //! of its connections ask one question at a time.
 
-use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use botd_domain::{ActivityAnswer, ActivityBound, ActivityQuery, ContentHash};
 use botd_store::{Attachments, LogError, LogReader, MAX_ANSWER_BYTES, Pruned, Target, Viewer};
@@ -17,7 +16,10 @@ use serde_json::Value;
 
 pub(crate) struct ActivityLog {
     database: Target,
-    attachments: PathBuf,
+    /// The folder the recorder writes step bodies to, shared with it. It is
+    /// not opened again here: opening removes the temporary files of the
+    /// writes in flight.
+    attachments: Arc<Attachments>,
     /// The user's questions, and the prune.
     user: Lane,
     /// Every agent's questions.
@@ -61,7 +63,7 @@ impl Lane {
 }
 
 impl ActivityLog {
-    pub(crate) fn new(database: Target, attachments: PathBuf) -> Self {
+    pub(crate) fn new(database: Target, attachments: Arc<Attachments>) -> Self {
         Self {
             database,
             attachments,
@@ -116,10 +118,9 @@ impl ActivityLog {
     }
 
     pub(crate) fn prune(&self, before: &ActivityBound) -> Result<Pruned, LogError> {
-        let files = Attachments::open(&self.attachments)
-            .map_err(|e| LogError::Unavailable(format!("the attachment folder: {e}")))?;
-        self.user
-            .with(&self.database, |reader| reader.prune(before, &files))
+        self.user.with(&self.database, |reader| {
+            reader.prune(before, &self.attachments)
+        })
     }
 
     /// Reads the body a row or a span keeps in an attachment file into the
@@ -136,8 +137,10 @@ impl ActivityLog {
 
     fn read_attachment(&self, hash: &ContentHash) -> Result<Value, String> {
         use std::io::Read as _;
-        let files = Attachments::open(&self.attachments).map_err(|e| e.to_string())?;
-        let file = files.open_file(hash).map_err(|e| format!("{hash}: {e}"))?;
+        let file = self
+            .attachments
+            .open_file(hash)
+            .map_err(|e| format!("{hash}: {e}"))?;
         let mut text = String::new();
         file.take(u64::try_from(MAX_ANSWER_BYTES).unwrap_or(u64::MAX))
             .read_to_string(&mut text)

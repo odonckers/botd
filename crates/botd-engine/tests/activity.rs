@@ -295,6 +295,45 @@ async fn a_body_over_the_inline_limit_is_an_attachment() {
     );
 }
 
+/// Opening the attachment folder removes the temporary files it finds, which
+/// are what a crash leaves and also what a write in flight is. The log opens
+/// it once, with the recorder, and a read or a prune that opened it again
+/// would take a file from under a write that is finishing.
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_and_pruning_the_log_leave_a_write_in_flight_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let output = "x".repeat(1000);
+    let (engine, _) = env
+        .start(&format!(
+            "started\ncommand cat big\ndone {output}\ncomplete\n"
+        ))
+        .await;
+    engine.set_inline_limit(300);
+    create_thread(&engine).await;
+    send(&engine, 0, "print it").await;
+    wait_phase(&engine, turn(0), TurnPhase::Completed).await;
+    assert!(engine.flush_steps(PATIENCE).await);
+
+    let inflight = env.root.join("attachments").join(".tmp-in-flight");
+    std::fs::write(&inflight, "half a body").unwrap();
+    let id = env
+        .session()
+        .scalar("SELECT id::text FROM steps WHERE kind = 'tool.call' AND phase = 'end'");
+    let Answer::Row { row } = engine
+        .read_activity(Viewer::Admin, Query::Show { id })
+        .await
+        .unwrap()
+    else {
+        panic!("not a row");
+    };
+    assert_eq!(row.body.unwrap()["output"]["result"]["output"], output);
+    assert!(inflight.exists(), "a read removed a write in flight");
+    engine.prune_activity("1d".parse().unwrap()).await.unwrap();
+    assert!(inflight.exists(), "a prune removed a write in flight");
+    engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_command_is_a_step_once_however_often_it_is_sent() {
     let dir = tempfile::tempdir().unwrap();

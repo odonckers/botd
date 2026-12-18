@@ -4,7 +4,7 @@
 
 mod support;
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use botd_domain::{CommandId, ContentHash, StepKind, ThreadStream, TurnId};
@@ -483,7 +483,7 @@ fn a_flood_of_large_bodies_is_held_to_the_byte_bound() {
 fn a_body_over_the_inline_limit_goes_to_an_attachment() {
     let db = TestDatabase::new();
     let dir = tempfile::tempdir().unwrap();
-    let sink = StepSink::new(Attachments::open(dir.path()).unwrap(), 1024);
+    let sink = StepSink::new(Arc::new(Attachments::open(dir.path()).unwrap()), 1024);
     let rec = recorder_with(
         &db,
         sink.clone(),
@@ -543,7 +543,7 @@ fn a_body_that_cannot_be_attached_is_lost_and_never_fails_the_command() {
     let db = TestDatabase::new();
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("attachments");
-    let sink = StepSink::new(Attachments::open(&folder).unwrap(), 100);
+    let sink = StepSink::new(Arc::new(Attachments::open(&folder).unwrap()), 100);
     let rec = recorder_with(
         &db,
         sink.clone(),

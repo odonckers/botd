@@ -64,12 +64,17 @@ impl ActivityConfig {
     }
 }
 
-/// Opens the attachment folder and makes the sink the store commits steps
-/// through and the recorder writes them through. The recorder is started
-/// with [`start`] once the store holds the `steps` table.
-pub(crate) fn open_sink(config: &ActivityConfig) -> Result<StepSink, StoreError> {
-    let attachments = Attachments::open(&config.attachments)?;
-    Ok(StepSink::new(attachments, config.inline_limit))
+/// Opens the attachment folder, once, and makes the sink the store commits
+/// steps through and the recorder writes them through. The folder is
+/// returned with it, for whatever else reads the folder to share: opening it
+/// again would remove the temporary files of a write in flight. The recorder
+/// is started with [`start`] once the store holds the `steps` table.
+pub(crate) fn open_sink(
+    config: &ActivityConfig,
+) -> Result<(StepSink, Arc<Attachments>), StoreError> {
+    let attachments = Arc::new(Attachments::open(&config.attachments)?);
+    let sink = StepSink::new(Arc::clone(&attachments), config.inline_limit);
+    Ok((sink, attachments))
 }
 
 /// Starts the recorder, with the secrets the engine knows of already in it:
