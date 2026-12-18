@@ -415,9 +415,14 @@ fn commit_batch<S: Stream>(
             state.write_changed(db, actual)?;
             let end = append_events(
                 db,
-                stream,
-                (actual, start),
-                (&command, batch.recorded_at, &batch.origin),
+                &Append {
+                    stream,
+                    after: actual,
+                    start,
+                    command: &command,
+                    at: batch.recorded_at,
+                    origin: &batch.origin,
+                },
                 encoded,
             )?;
             add_effects(db, &command, batch.recorded_at, effects)?;
@@ -504,21 +509,30 @@ fn event_type(payload: &serde_json::Value) -> Result<String, String> {
     }
 }
 
-/// Inserts the encoded events of an accepted batch, after version `from` of
-/// the stream and from sequence `start`, and its receipt, and returns the
-/// sequence after the last event. The command, the time and the origin are
-/// the batch's, and every event of it carries them.
+/// Where an accepted batch's events go and what every one of them carries:
+/// the batch's command, time and origin.
+struct Append<'a> {
+    stream: StreamId,
+    /// The version the stream is at, after which the events go.
+    after: StreamVersion,
+    /// The sequence of the first event.
+    start: u64,
+    command: &'a str,
+    at: Timestamp,
+    origin: &'a Origin,
+}
+
+/// Inserts the encoded events of an accepted batch and its receipt, and
+/// returns the sequence after the last event.
 fn append_events(
     db: &mut Transaction<'_>,
-    stream: StreamId,
-    (from, start): (StreamVersion, u64),
-    (command, at, origin): (&str, Timestamp, &Origin),
+    put: &Append<'_>,
     events: Vec<(String, String)>,
 ) -> Result<u64, CommitError> {
-    let stream = stream.to_string();
-    let origin = json(origin)?;
-    let mut next = start;
-    for (version, (kind, payload)) in (from.0 + 1..).zip(events) {
+    let (stream, command, at) = (put.stream.to_string(), put.command, put.at);
+    let origin = json(put.origin)?;
+    let mut next = put.start;
+    for (version, (kind, payload)) in (put.after.0 + 1..).zip(events) {
         db.execute(
             "INSERT INTO events (sequence, stream, version, command_id, recorded_at,
                  schema_version, type, payload, origin)
@@ -541,7 +555,7 @@ fn append_events(
         "INSERT INTO command_receipts (command_id, stream, recorded_at, first_sequence,
              end_sequence)
          VALUES ($1, $2, $3, $4, $5)",
-        params![command, stream, at.0, int(start)?, int(next)?],
+        params![command, stream, at.0, int(put.start)?, int(next)?],
     )?;
     Ok(next)
 }
@@ -567,8 +581,8 @@ fn add_effects(
         }
         db.execute(
             "INSERT INTO pending_effects (command_id, source_command, target, kind,
-                 schema_version, payload, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                 schema_version, payload, created_at, origin)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb)",
             params![
                 id,
                 source,
@@ -576,7 +590,8 @@ fn add_effects(
                 effect.kind.0,
                 int4(effect.schema_version)?,
                 json(&effect.payload)?,
-                at.0
+                at.0,
+                json(&effect.origin)?
             ],
         )?;
     }

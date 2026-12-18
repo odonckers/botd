@@ -51,6 +51,7 @@ column pending_effects.created_at bigint not null
 column pending_effects.attempts integer not null default 0
 column pending_effects.last_attempt_at bigint
 column pending_effects.last_error text
+column pending_effects.origin jsonb
 column rm_bots.bot_id text not null collate C
 column rm_bots.name text not null
 column rm_bots.description text not null
@@ -173,7 +174,8 @@ constraint steps steps_phase CHECK ((phase = ANY (ARRAY['point'::text, 'start'::
 constraint steps steps_pkey PRIMARY KEY (id)
 constraint steps steps_span CHECK (((phase = 'point'::text) = (span IS NULL)))
 
-index CREATE INDEX events_author ON public.events USING btree (((origin ->> 'author'::text))) WHERE (origin IS NOT NULL)
+index CREATE INDEX events_author ON public.events USING btree (((COALESCE(origin, '{}'::jsonb) ->> 'author'::text)))
+index CREATE INDEX events_origin_roots ON public.events USING btree (stream, type, version DESC) WHERE (type = ANY (ARRAY['turn_queued'::text, 'turn_starting'::text, 'inbox_queued'::text, 'decision_raised'::text]))
 index CREATE INDEX events_recorded_at ON public.events USING btree (to_timestamp((((recorded_at)::numeric / 1000.0))::double precision))
 index CREATE INDEX events_thread ON public.events USING btree (botd_stream_thread(stream))
 index CREATE INDEX events_written ON public.events USING btree (COALESCE(written_at, to_timestamp((((recorded_at)::numeric / 1000.0))::double precision)), botd_event_uuid(sequence))

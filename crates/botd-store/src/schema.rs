@@ -233,13 +233,22 @@ WHERE s.phase = 'start';
 /// author's address, how it came in, and whom it acts for. It is a column and
 /// not part of the payload, so no payload changes and the event schema stays
 /// as it was. An event written before this version has none, and the
-/// `activity` view shows it as `{}`. A step's `origin` is already `jsonb`.
-/// The view is made again to read the column.
+/// `activity` view shows it as `{}`. A pending effect keeps the origin of the
+/// batch that owes it in a column of its own. A step's `origin` is already
+/// `jsonb`. The view is made again to read the column.
 const ORIGINS_MIGRATION: &str = r"
 ALTER TABLE events ADD COLUMN IF NOT EXISTS origin jsonb;
+ALTER TABLE pending_effects ADD COLUMN IF NOT EXISTS origin jsonb;
 
-CREATE INDEX IF NOT EXISTS events_author ON events ((origin->>'author')) WHERE origin IS NOT NULL;
+-- The expressions the `activity` view shows and `--from` filters on, so a
+-- filter on a log of millions of rows is an index scan.
+CREATE INDEX IF NOT EXISTS events_author ON events ((coalesce(origin, '{}'::jsonb)->>'author'));
 CREATE INDEX IF NOT EXISTS steps_author ON steps ((origin->>'author'));
+
+-- The events whose origin says whom a turn, an inbox item or a held step
+-- acts for, newest first in a stream.
+CREATE INDEX IF NOT EXISTS events_origin_roots ON events (stream, type, version DESC)
+    WHERE type IN ('turn_queued', 'turn_starting', 'inbox_queued', 'decision_raised');
 
 DROP VIEW IF EXISTS activity;
 

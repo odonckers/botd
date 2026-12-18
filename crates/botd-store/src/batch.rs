@@ -88,6 +88,9 @@ pub struct NewEffect {
     /// upcast a payload an earlier one wrote.
     pub schema_version: u32,
     pub payload: serde_json::Value,
+    /// Who the work the effect carries out acts for: the origin of the batch
+    /// that owes it, or the daemon's origin for the chain of that batch.
+    pub origin: Origin,
 }
 
 /// Where a pending effect is in the order effects were added. Never reused.
@@ -110,4 +113,7 @@ pub struct PendingEffect {
     pub attempts: u32,
     pub last_attempt_at: Option<Timestamp>,
     pub last_error: Option<String>,
+    /// The origin the effect was added with, `None` for one added before
+    /// origins existed.
+    pub origin: Option<Origin>,
 }

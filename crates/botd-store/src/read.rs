@@ -139,47 +139,6 @@ impl Reader<'_> {
         collect(&rows, recorded_event)
     }
 
-    /// The origin of the events `command` committed, `None` when it
-    /// committed none, or they were written before origins.
-    pub fn origin_of_command(&mut self, command: CommandId) -> Result<Option<Origin>, StoreError> {
-        let rows = self.tx.query(
-            "SELECT e.origin::text FROM command_receipts r
-             JOIN events e ON e.sequence = r.first_sequence
-             WHERE r.command_id = $1",
-            params![command.to_string()],
-        )?;
-        Ok(rows.first().and_then(parse_origin))
-    }
-
-    /// The origin of the events that owe the pending effect `effect`: the
-    /// command that added it, which is where what it carries came from.
-    pub fn origin_of_effect(&mut self, effect: CommandId) -> Result<Option<Origin>, StoreError> {
-        let rows = self.tx.query(
-            "SELECT e.origin::text FROM pending_effects p
-             JOIN command_receipts r ON r.command_id = p.source_command
-             JOIN events e ON e.sequence = r.first_sequence
-             WHERE p.command_id = $1",
-            params![effect.to_string()],
-        )?;
-        Ok(rows.first().and_then(parse_origin))
-    }
-
-    /// The origin of the latest event of `stream` that a person or a bot
-    /// asked for, as one typed in a front end or one from a tool call, which
-    /// is what work on the stream goes on to act for.
-    pub fn latest_request_origin(
-        &mut self,
-        stream: StreamId,
-    ) -> Result<Option<Origin>, StoreError> {
-        let rows = self.tx.query(
-            "SELECT origin::text FROM events
-             WHERE stream = $1 AND origin->'via'->>'type' IN ('device', 'tool')
-             ORDER BY version DESC LIMIT 1",
-            params![stream.to_string()],
-        )?;
-        Ok(rows.first().and_then(parse_origin))
-    }
-
     /// Up to `limit` events of one stream after version `after`, in version order.
     pub fn stream_events(
         &mut self,
@@ -211,7 +170,7 @@ impl Reader<'_> {
     ) -> Result<Vec<PendingEffect>, StoreError> {
         let rows = self.tx.query(
             "SELECT position, command_id, source_command, target, kind, schema_version, payload,
-                 created_at, attempts, last_attempt_at, last_error
+                 created_at, attempts, last_attempt_at, last_error, origin::text
              FROM pending_effects WHERE position > $1 ORDER BY position LIMIT $2",
             params![int(after.map_or(0, |p| p.0))?, self::limit(limit)],
         )?;
@@ -228,6 +187,7 @@ impl Reader<'_> {
                 attempts: u32_at(row, 8)?,
                 last_attempt_at: row.try_get::<_, Option<i64>>(9)?.map(Timestamp),
                 last_error: row.try_get(10)?,
+                origin: parse_origin(row, 11)?,
             })
         })
     }
@@ -548,10 +508,12 @@ fn collect<T>(
     rows.iter().map(read).collect()
 }
 
-/// The origin in column 0, `None` when it is null or this build cannot read it.
-fn parse_origin(row: &Row) -> Option<Origin> {
-    let text: Option<String> = row.try_get(0).ok()?;
-    serde_json::from_str(&text?).ok()
+/// The origin in column `at`, `None` when it is null or this build cannot
+/// read it, as one a newer daemon wrote: the row itself still reads.
+pub(crate) fn parse_origin(row: &Row, at: usize) -> Result<Option<Origin>, StoreError> {
+    Ok(row
+        .try_get::<_, Option<String>>(at)?
+        .and_then(|text| serde_json::from_str(&text).ok()))
 }
 
 fn recorded_event(row: &Row) -> Result<RecordedEvent, StoreError> {
@@ -567,9 +529,7 @@ fn recorded_event(row: &Row) -> Result<RecordedEvent, StoreError> {
         recorded_at: Timestamp(row.try_get(4)?),
         // An origin this build cannot read, as a newer daemon wrote it,
         // reads as none: the event itself still folds.
-        origin: row
-            .try_get::<_, Option<String>>(7)?
-            .and_then(|text| serde_json::from_str(&text).ok()),
+        origin: parse_origin(row, 7)?,
         event,
     })
 }

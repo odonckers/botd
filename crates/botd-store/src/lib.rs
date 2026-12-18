@@ -32,6 +32,7 @@ mod error;
 mod import;
 mod log;
 mod meta;
+mod origins;
 mod read;
 mod record;
 mod redact;
@@ -55,6 +56,7 @@ pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;
 pub use log::{LogError, LogReader, MAX_ANSWER_BYTES, Pruned, STATEMENT_TIMEOUT_MS, Viewer};
+pub use origins::EventRef;
 pub use read::{
     BotView, ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView,
     TurnView,

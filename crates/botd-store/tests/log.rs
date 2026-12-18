@@ -1412,7 +1412,7 @@ fn the_recorder_writes_a_body_file_only_with_the_write_lock() {
         sink,
         Redactor::new(),
         RecorderSettings::default(),
-        botd_domain::DaemonName::new("test").unwrap(),
+        botd_store::testing::origin(),
     )
     .unwrap();
     let engine = log.db.session();
@@ -1420,7 +1420,8 @@ fn the_recorder_writes_a_body_file_only_with_the_write_lock() {
         "BEGIN; LOCK TABLE {WRITE_LOCK_TABLE} IN EXCLUSIVE MODE"
     ));
     recorder.record(
-        NewStep::point(StepKind::PromptSent, "big").with_body(json!({"text": "x".repeat(100)})),
+        NewStep::point(botd_store::testing::origin(), StepKind::PromptSent, "big")
+            .with_body(json!({"text": "x".repeat(100)})),
     );
     std::thread::sleep(Duration::from_millis(500));
     let files = || std::fs::read_dir(folder.path()).unwrap().count();
@@ -1463,7 +1464,7 @@ fn a_follower_misses_no_row_that_commits_while_another_is_in_flight() {
         StepSink::inline_only(),
         Redactor::new(),
         RecorderSettings::default(),
-        botd_domain::DaemonName::new("test").unwrap(),
+        botd_store::testing::origin(),
     )
     .unwrap();
     log.step("10:00:01", (None, Some("s1")), "first", "first");
@@ -1476,7 +1477,11 @@ fn a_follower_misses_no_row_that_commits_while_another_is_in_flight() {
         "INSERT INTO steps (id, at, session, thread, kind, origin, summary)
          VALUES ('018f0000-0000-7000-8000-0000000000ff', now(), 's', 's', 'engine', '\"daemon\"', 'engine')",
     );
-    recorder.record(NewStep::point(StepKind::PromptSent, "recorded"));
+    recorder.record(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::PromptSent,
+        "recorded",
+    ));
     std::thread::sleep(Duration::from_millis(500));
 
     let poll = |log: &mut Log, after: Option<ActivityCursor>| {

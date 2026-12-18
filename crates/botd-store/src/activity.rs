@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use botd_domain::{DaemonName, Origin, StepKind, ThreadId, TurnId};
+use botd_domain::{Origin, StepKind, ThreadId, TurnId};
 use postgres::GenericClient;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -103,12 +103,18 @@ pub struct NewStep {
     thread: Option<ThreadId>,
     turn: Option<TurnId>,
     task: Option<String>,
-    origin: Option<Origin>,
+    origin: Origin,
     body: Option<Value>,
 }
 
 impl NewStep {
-    fn new(kind: StepKind, phase: Phase, span: Option<SpanId>, summary: impl Into<String>) -> Self {
+    fn new(
+        origin: Origin,
+        kind: StepKind,
+        phase: Phase,
+        span: Option<SpanId>,
+        summary: impl Into<String>,
+    ) -> Self {
         Self {
             id: Uuid::now_v7(),
             at: SystemTime::now(),
@@ -120,24 +126,25 @@ impl NewStep {
             thread: None,
             turn: None,
             task: None,
-            origin: None,
+            origin,
             body: None,
         }
     }
 
-    /// A step that happens at one moment. `summary` is one line.
-    pub fn point(kind: StepKind, summary: impl Into<String>) -> Self {
-        Self::new(kind, Phase::Point, None, summary)
+    /// A step by `origin` that happens at one moment. `summary` is one line.
+    /// Every step is by someone, so every constructor takes who.
+    pub fn point(origin: Origin, kind: StepKind, summary: impl Into<String>) -> Self {
+        Self::new(origin, kind, Phase::Point, None, summary)
     }
 
     /// The first row of a span.
-    pub fn start(kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
-        Self::new(kind, Phase::Start, Some(span), summary)
+    pub fn start(origin: Origin, kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
+        Self::new(origin, kind, Phase::Start, Some(span), summary)
     }
 
     /// The last row of a span. Its kind is usually the start's.
-    pub fn end(kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
-        Self::new(kind, Phase::End, Some(span), summary)
+    pub fn end(origin: Origin, kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
+        Self::new(origin, kind, Phase::End, Some(span), summary)
     }
 
     /// The thread the step belongs to. Every thread is a session of its own
@@ -161,13 +168,6 @@ impl NewStep {
         self
     }
 
-    /// Who wrote the step. A step with none is the daemon's own.
-    #[must_use]
-    pub fn by(mut self, origin: Origin) -> Self {
-        self.origin = Some(origin);
-        self
-    }
-
     #[must_use]
     pub fn with_body(mut self, body: Value) -> Self {
         self.body = Some(body);
@@ -186,7 +186,7 @@ impl NewStep {
     }
 
     /// Redacts and encodes the step. Called by [`Recorder::prepare`](crate::Recorder::prepare).
-    pub(crate) fn prepare(self, redactor: &Redactor, daemon: &DaemonName) -> PreparedStep {
+    pub(crate) fn prepare(self, redactor: &Redactor) -> PreparedStep {
         let text = |s: &str| redactor.redact(&nul_free(s)).into_owned();
         let body = self.body.map(|mut body| {
             redactor.scrub_value(&mut body);
@@ -203,11 +203,7 @@ impl NewStep {
             kind: self.kind,
             phase: self.phase,
             span: self.span.map(SpanId::as_uuid),
-            origin: origin_json(
-                &self
-                    .origin
-                    .unwrap_or_else(|| Origin::daemon(daemon, Vec::new())),
-            ),
+            origin: origin_json(&self.origin),
             summary: text(&self.summary),
             body,
         }
@@ -262,7 +258,7 @@ impl PreparedStep {
 
     /// The step the writer records when it dropped some, in place of them.
     pub(crate) fn dropped(
-        daemon: &DaemonName,
+        origin: &Origin,
         count: u64,
         first: SystemTime,
         last: SystemTime,
@@ -283,7 +279,7 @@ impl PreparedStep {
             kind: StepKind::LogDropped,
             phase: Phase::Point,
             span: None,
-            origin: origin_json(&Origin::daemon(daemon, Vec::new())),
+            origin: origin_json(origin),
             summary: format!("dropped {count} steps: {reason}"),
             body: Some(
                 json!({

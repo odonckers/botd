@@ -193,6 +193,7 @@ impl Bench {
             kind: EffectKind("provider.deliver".to_owned()),
             schema_version: 1,
             payload: serde_json::json!({ "turn": n.to_string() }),
+            origin: botd_store::testing::origin(),
         };
         batch(CommandId::from_u128(n), events, vec![effect])
     }

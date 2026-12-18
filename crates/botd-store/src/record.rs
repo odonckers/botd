@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use botd_domain::DaemonName;
+use botd_domain::Origin;
 use postgres::Client;
 
 use crate::activity::{NewStep, PreparedStep, StepSink, insert};
@@ -92,8 +92,8 @@ struct Shared {
     /// A flush waits here for the writer to catch up.
     caught_up: Condvar,
     settings: RecorderSettings,
-    /// The author of a step that names none.
-    daemon: DaemonName,
+    /// Who the notes of dropped steps are by.
+    notes_by: Origin,
 }
 
 #[derive(Default)]
@@ -182,7 +182,7 @@ impl Shared {
         let notes: Vec<_> = state
             .dropped
             .drain(..)
-            .map(|d| PreparedStep::dropped(&self.daemon, d.count, d.first, d.last, &d.reason))
+            .map(|d| PreparedStep::dropped(&self.notes_by, d.count, d.first, d.last, &d.reason))
             .collect();
         batch.splice(0..0, notes);
         state.in_flight = batch.len();
@@ -223,14 +223,14 @@ impl Recorder {
         sink: StepSink,
         redactor: Redactor,
         settings: RecorderSettings,
-        daemon: DaemonName,
+        notes_by: Origin,
     ) -> Result<Self, StoreError> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
             caught_up: Condvar::new(),
             settings,
-            daemon,
+            notes_by,
         });
         let writer = Writer {
             shared: Arc::clone(&shared),
@@ -255,7 +255,7 @@ impl Recorder {
     /// with a command.
     #[must_use]
     pub fn prepare(&self, step: NewStep) -> PreparedStep {
-        step.prepare(&self.inner.redactor, &self.inner.shared.daemon)
+        step.prepare(&self.inner.redactor)
     }
 
     /// Queues a step and returns at once. It reaches the database a moment

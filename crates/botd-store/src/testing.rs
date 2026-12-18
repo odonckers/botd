@@ -308,13 +308,18 @@ fn explain(e: &postgres::Error) -> String {
         .map_or_else(|| e.to_string(), ToString::to_string)
 }
 
-/// Who a test's commands are by: the person who runs the daemon `test`,
-/// typing on its local socket.
+/// Who a test's daemon is: the daemon `test`, run by the account `owen`.
+#[must_use]
+pub fn identity() -> botd_domain::Identity {
+    botd_domain::Identity::new(
+        botd_domain::DaemonName::new("test").expect("a valid daemon name"),
+        "owen",
+    )
+}
+
+/// Who a test's commands are by: the person who runs the daemon, typing on
+/// its local socket.
 #[must_use]
 pub fn origin() -> botd_domain::Origin {
-    let daemon = botd_domain::DaemonName::new("test").expect("a valid daemon name");
-    botd_domain::Origin::on_device(
-        botd_domain::Address::person("owen", &daemon),
-        botd_domain::DeviceName::local(),
-    )
+    identity().local_origin()
 }
