@@ -50,6 +50,43 @@ fn a_project_is_created_renamed_and_removed_and_repeats_change_nothing() {
     );
 }
 
+#[test]
+fn a_project_starts_untrusted_and_trust_is_given_and_taken_back_once() {
+    let mut stream = ProjectStream::new(PROJECT);
+    assert_eq!(
+        stream.decide(&ProjectCommand::Trust),
+        Err(Rejection::NotCreated)
+    );
+    dispatch(&mut stream, &create_project()).unwrap();
+    assert!(!stream.project().unwrap().is_trusted());
+    assert_eq!(dispatch(&mut stream, &ProjectCommand::Untrust), Ok(0));
+
+    assert_eq!(
+        stream.decide(&ProjectCommand::Trust),
+        Ok(vec![ProjectEvent::ProjectTrusted])
+    );
+    assert_eq!(dispatch(&mut stream, &ProjectCommand::Trust), Ok(1));
+    assert_eq!(dispatch(&mut stream, &ProjectCommand::Trust), Ok(0));
+    assert!(stream.project().unwrap().is_trusted());
+
+    assert_eq!(
+        stream.decide(&ProjectCommand::Untrust),
+        Ok(vec![ProjectEvent::ProjectUntrusted])
+    );
+    assert_eq!(dispatch(&mut stream, &ProjectCommand::Untrust), Ok(1));
+    assert_eq!(dispatch(&mut stream, &ProjectCommand::Untrust), Ok(0));
+    assert!(!stream.project().unwrap().is_trusted());
+
+    dispatch(&mut stream, &ProjectCommand::Remove).unwrap();
+    for command in [ProjectCommand::Trust, ProjectCommand::Untrust] {
+        assert_eq!(
+            stream.decide(&command),
+            Err(Rejection::Removed),
+            "{command:?}"
+        );
+    }
+}
+
 fn recorded(sequence: u64, version: u64, event: Event) -> RecordedEvent {
     RecordedEvent {
         sequence: Sequence(sequence),
