@@ -824,6 +824,45 @@ async fn a_bot_cannot_write_a_bot_that_outranks_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_bot_holds_every_step_for_approval_that_its_maker_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let maker = "[access]\ncreate_bots = \"yes\"\nask_before = [\"message_bot\"]\n";
+    let (engine, [alice, ..]) = team(&env, dir.path(), [maker, "", ""]).await;
+    let made = made_dir(&engine, dir.path());
+
+    // Leaving the list out, or asking for none, keeps the maker's steps, and
+    // asking for more adds to them.
+    let calls = [
+        json!({"name": "left", "instructions": "x"}),
+        json!({"name": "none", "instructions": "x", "access": {"ask_before": []}}),
+        json!({"name": "more", "instructions": "x", "access": {"ask_before": ["hand_off_task"]}}),
+    ];
+    for call in calls {
+        let name = call["name"].as_str().unwrap().to_owned();
+        tool(&engine, alice, AgentTool::CreateBot, call)
+            .await
+            .unwrap();
+        let path = made.join(format!("{name}.toml"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let held: Vec<_> = BotDocument::parse(&path, &text)
+            .unwrap()
+            .access
+            .ask_before
+            .iter()
+            .map(|step| step.as_str().to_owned())
+            .collect();
+        let expected: &[&str] = if name == "more" {
+            &["message_bot", "hand_off_task"]
+        } else {
+            &["message_bot"]
+        };
+        assert_eq!(held, expected, "{name}: {text}");
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_bot_whose_create_bots_asks_shows_the_whole_file_and_writes_it_on_approval() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
