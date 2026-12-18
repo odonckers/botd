@@ -248,7 +248,6 @@ pub(crate) async fn ensure_project(
     Ok(id)
 }
 
-/// Opens the TUI on the local server, starting one if none answers.
 #[derive(Args)]
 pub struct Attach {
     /// The session to open: its id, or a unique prefix of it.
@@ -276,7 +275,9 @@ pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
             .find(|t| t.id == thread)
             .and_then(|t| shell.project(t.project))
             .map(|p| p.root.clone())
-            .ok_or_else(|| fail(format!("session {thread} has no project")))?;
+            .ok_or_else(|| fail(format!("{thread} has no project")))?;
+        // Checked after the lookup on purpose, so a script learns whether
+        // the id names a session before it learns it needs a terminal.
         if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
             return Err(fail(format!(
                 "the TUI needs a terminal; use `bot ask -r {thread}` in scripts"
@@ -310,6 +311,7 @@ pub(crate) fn find(shell: &ShellSnapshot, wanted: &str) -> Result<ThreadId, Fail
     }
 }
 
+/// Opens the TUI on the local server, starting one if none answers.
 pub fn tui(flags: &[String]) -> ExitCode {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         return fail("the TUI needs a terminal; use `bot new` or `bot decide` in scripts").0;
