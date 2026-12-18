@@ -86,6 +86,43 @@ pub struct ToolCall {
     pub arguments: String,
 }
 
+/// What the model is told of a tool call that never got a reply.
+const UNANSWERED: &str = "Interrupted: this call was not run.";
+
+/// Gives every tool call an answer. A turn that ended without replying to
+/// its calls, as a crash or an abort leaves it, would make the server
+/// refuse every later request, so each unanswered call gets a reply in
+/// place, before whatever message follows.
+fn answer_every_call(messages: Vec<Message>) -> Vec<Message> {
+    let mut out = Vec::with_capacity(messages.len());
+    // The calls of the latest assistant message that have no reply yet.
+    let mut open: Vec<(String, String)> = Vec::new();
+    for message in messages {
+        match &message {
+            Message::Tool { call_id, .. } => open.retain(|(id, _)| id != call_id),
+            _ => out.extend(open.drain(..).map(unanswered)),
+        }
+        if let Message::Assistant { tool_calls, .. } = &message {
+            open = tool_calls
+                .iter()
+                .map(|c| (c.id.clone(), c.name.clone()))
+                .collect();
+        }
+        out.push(message);
+    }
+    out.extend(open.into_iter().map(unanswered));
+    out
+}
+
+fn unanswered((call_id, name): (String, String)) -> Message {
+    Message::Tool {
+        call_id,
+        name,
+        content: UNANSWERED.to_owned(),
+        is_error: true,
+    }
+}
+
 /// A conversation file, read into memory and kept in step with the file.
 pub struct Conversation {
     path: PathBuf,
@@ -328,7 +365,7 @@ impl Conversation {
             Body::Message { message } => Some(message.clone()),
             _ => None,
         }));
-        messages
+        answer_every_call(messages)
     }
 
     /// Marks where a botd turn starts.
@@ -587,6 +624,78 @@ mod tests {
         c.append(user("after")).unwrap();
         drop(c);
         assert_eq!(texts(&Conversation::open(path).unwrap()), ["kept", "after"]);
+    }
+
+    fn assistant_calling(ids: &[&str]) -> Body {
+        Body::Message {
+            message: Message::Assistant {
+                text: String::new(),
+                reasoning: String::new(),
+                tool_calls: ids
+                    .iter()
+                    .map(|id| ToolCall {
+                        id: (*id).to_owned(),
+                        name: "read".to_owned(),
+                        arguments: "{}".to_owned(),
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    fn reply(id: &str) -> Body {
+        Body::Message {
+            message: Message::Tool {
+                call_id: id.to_owned(),
+                name: "read".to_owned(),
+                content: "ok".to_owned(),
+                is_error: false,
+            },
+        }
+    }
+
+    #[test]
+    fn a_call_with_no_reply_is_answered_in_the_next_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = started(dir.path());
+        c.begin_turn(TurnId::from_u128(1)).unwrap();
+        c.append(user("go")).unwrap();
+        c.append(assistant_calling(&["a", "b", "c"])).unwrap();
+        c.append(reply("b")).unwrap();
+        // The turn never ended: the next one starts here.
+        c.begin_turn(TurnId::from_u128(2)).unwrap();
+        c.append(user("again")).unwrap();
+        let shape: Vec<String> = c
+            .context()
+            .into_iter()
+            .map(|m| match m {
+                Message::User { text } => format!("user {text}"),
+                Message::Assistant { .. } => "assistant".to_owned(),
+                Message::Tool {
+                    call_id, content, ..
+                } => format!("tool {call_id} {}", content.starts_with("Interrupted")),
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                "user go",
+                "assistant",
+                "tool b false",
+                "tool a true",
+                "tool c true",
+                "user again"
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_at_the_very_end_are_answered_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = started(dir.path());
+        c.append(assistant_calling(&["x"])).unwrap();
+        let context = c.context();
+        assert!(matches!(&context[1], Message::Tool { call_id, .. } if call_id == "x"));
     }
 
     #[test]

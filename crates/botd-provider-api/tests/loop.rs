@@ -1456,3 +1456,39 @@ async fn a_conversation_with_a_torn_last_line_resumes_and_stays_readable() {
     let seen = history_text(fake.chats().last().unwrap());
     assert!(seen.contains("first question") && seen.contains("second question"));
 }
+
+#[tokio::test]
+async fn a_call_a_crash_left_unanswered_does_not_make_later_requests_invalid() {
+    let fake = Fake::start(scripted(vec![say("r1"), say("r2")])).await;
+    let rig = rig(&fake);
+    let mode = PermissionMode::FullAccess;
+    let mut session = rig.open().await;
+    let native = ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "first question").await;
+    until_end(&mut session.events).await;
+    session.runtime.close().await;
+    // The process died after the model asked for a call and before it ran.
+    let file = rig.conversations().join(format!("{native}.jsonl"));
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    let last: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    let id = last["id"].as_u64().unwrap();
+    let asked = json!({"id": id + 1, "parent": id, "type": "message", "message": {
+        "role": "assistant", "text": "",
+        "tool_calls": [{"id": "lostcall1", "name": "read", "arguments": "{}"}]}});
+    writeln!(text, "{asked}").unwrap();
+    std::fs::write(&file, text).unwrap();
+
+    let mut session = rig.open().await;
+    ensure(&session, THREAD, mode, Tools::all(), Some(&native)).await;
+    turn(&session, THREAD, 2, mode, "second question").await;
+    until_end(&mut session.events).await;
+    let sent = &fake.chats()[1];
+    let wire = sent.body["messages"].as_array().unwrap();
+    let asked = wire
+        .iter()
+        .position(|m| m["tool_calls"][0]["id"] == "lostcall1")
+        .expect("the call is in the request");
+    assert_eq!(wire[asked + 1]["role"], "tool");
+    assert_eq!(wire[asked + 1]["tool_call_id"], "lostcall1");
+    assert_eq!(wire[asked + 2]["role"], "user");
+}
