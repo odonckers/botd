@@ -63,14 +63,18 @@ An agent in a bot's standing thread has four tools for this, besides `list_bots`
 | --- | --- | --- |
 | `message_bot` | Puts a message in another bot's inbox. | The receiver in `talk_to`, or a reply to a message from it, or a shared task with its manager or a bot it oversees. |
 | `hand_off_task` | Gives a task to another bot, which coordinates it. The outcome comes back as an inbox item. | The receiver in `delegate_to`. |
-| `escalate` | Sends a question, a blocker or a result to the manager. | `escalate` is `true`, the default, and the bot has a manager. A bot that reports to you raises a decision instead. |
+| `escalate` | Sends a question, a blocker or a result to the manager. | `escalate` is `true`, the default, and the bot has a manager. A bot that reports to you raises a decision instead. `ask_before = ["message_bot"]` holds it too. |
 | `create_bot` | Writes a new bot file, never over one that exists. | `create_bots` is `"ask"` or `"yes"`. The new bot never outranks its maker. |
 
-A worker thread has none of them: only the standing thread of a bot reaches other bots.
+`escalate` and `oversee` give reach as well as their own powers: a bot may message the bot it reports to, with `escalate` on, and every bot it oversees, about a task they share, whatever its `talk_to` says. A worker thread has none of the tools: only the standing thread of a bot reaches other bots.
 
-Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./tasks.md#decisions), and you clear it with `bot decide <id> ok`.
+A refusal says which key would allow the request. It never says whether a bot exists that the caller may not reach in any way: the answer is that no bot the caller can reach has that name, the same as for a name no bot has.
 
-`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./tasks.md#decisions) shows the whole step: the message, the brief or the file. `bot decide <id> approve` does it, with access checked again, and anything else refuses it. [Agent tools](./protocol/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
+These rules bind botd's tools. They do not bind an agent that can write the folder the bot files are in, because botd reads such an edit as yours. Keep bots' projects and homes out of the configuration folder, and see [what the table binds](./configuration.md#access).
+
+Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. The count goes through the threads a bot starts as well: a worker's result, and what a restarted thread reads of work under way, carry the count of the work, so a chain that goes through workers ends at the limit like any other. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./tasks.md#decisions), and you clear it with `bot decide <id> ok`.
+
+`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./tasks.md#decisions) shows the whole step: the message, the brief or the file. `bot decide <id> approve` does it, with access checked again and only if the step still reads as you read it, and anything else refuses it. That list holds an escalation to a bot too, under `message_bot`. [Agent tools](./protocol/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
 
 ## Changing a bot
 
