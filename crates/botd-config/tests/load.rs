@@ -902,6 +902,47 @@ fn a_boot_key_written_at_its_effective_value_is_not_pending() {
     );
 }
 
+/// `mistral` is known by name but not built in: it exists only when its table
+/// is written, and then needs nothing else. A table with no key in it names
+/// nothing, so one key, such as `enabled`, is what brings it in.
+#[test]
+fn mistral_exists_only_when_configured_and_then_has_its_defaults() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "");
+    let config = load(&paths).unwrap().config;
+    assert!(!config.providers.contains_key("mistral"));
+
+    write_config(&paths, "[providers.mistral]\nenabled = true\n");
+    let config = load(&paths).unwrap().config;
+    assert_eq!(
+        config.providers["mistral"].driver,
+        botd_config::value::Driver::Acp
+    );
+    assert_eq!(config.providers["mistral"].binary, "vibe-acp");
+}
+
+/// An `acp` instance runs any agent, so botd needs to be told which one,
+/// except for the one it knows by name.
+#[test]
+fn an_acp_instance_names_its_agent_unless_it_is_mistral() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(
+        &paths,
+        "[providers.goose]\ndriver = \"acp\"\nbinary = \"goose\"\nargs = [\"acp\"]\n\
+         [providers.mistral]\nbinary = \"/opt/vibe/vibe-acp\"\n",
+    );
+    let config = load(&paths).unwrap().config;
+    assert_eq!(config.providers["goose"].binary, "goose");
+    assert_eq!(config.providers["goose"].settings.args, ["acp"]);
+    assert_eq!(config.providers["mistral"].binary, "/opt/vibe/vibe-acp");
+
+    write_config(&paths, "[providers.goose]\ndriver = \"acp\"\n");
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("providers.goose.binary"), "{error}");
+}
+
 /// A boot key is read from the configuration the process started with; the
 /// accessor for live keys is the only one that shows a reloaded boot value.
 #[test]

@@ -1,0 +1,28 @@
+[package]
+name = "botd-provider-acp"
+description = "botd provider adapter that drives any Agent Client Protocol agent, Mistral Vibe first"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+# ACP is JSON-RPC 2.0 over the agent's stdin and stdout, one object per line.
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# The child process's pipes, the event channel and call deadlines.
+tokio = { version = "1.54.1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+botd-provider.workspace = true
+# The agent's own trust store and profile files are TOML.
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
+# v4: the scratch folder name of a discovery session.
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v4"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true
