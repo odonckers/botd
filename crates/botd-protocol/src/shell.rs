@@ -38,6 +38,9 @@ pub struct BotSummary {
     pub id: BotId,
     /// The name its file has, such as `chief`.
     pub name: String,
+    /// What its file says the bot is for. Empty when it says nothing.
+    #[serde(default)]
+    pub description: String,
     /// The bot's one current standing thread. Absent until the server has
     /// made it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

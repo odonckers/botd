@@ -136,7 +136,7 @@ The server's answer to the client's hello. See [Framing](./framing.md#hello).
 | --- | --- | --- |
 | `subscribed` | `subscribe` | `resumed`: true when the events after `after` follow, false when a snapshot follows. |
 | `unsubscribed` | `unsubscribe` | Nothing. |
-| `server` | `describe_server` | The server, its provider instances and the defaults a new thread takes. |
+| `server` | `describe_server` | The server, its provider instances, the defaults a new thread takes, and `default_bot`, the name of the bot a client attaches to when the person names none. `default_bot` is the server's `[bots] default` and absent when that is empty. The server may have no bot of that name. The defaults and `default_bot` change when the server's configuration is loaded again. |
 | `outcome` | `thread_command`, `project_command` | `result` is `accepted`, with `events`, the number of events recorded, and `through`, the highest committed sequence after them (absent for an empty log). Or `result` is `rejected`, with the `rejection`. The server keeps a rejection, so a retry under the same id gets it again. |
 | `item_output` | `item_output` | `result`, the item's output. Absent when the thread or item is unknown, or the item has no result yet. |
 | `memory` | `curate_memory` | `answer`, what the memory server answered. See below. |
@@ -194,7 +194,7 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 
 A subscription's state at `sequence`, which is absent for an empty log. Every event frame that follows on the subscription comes after it. `body.kind` is `shell` or `thread`.
 
-A thread snapshot holds the thread's latest turns, their items and requests. Every turn that is not over is in it. The first turn's `ordinal` says how many earlier turns it leaves out. It carries no output: every command result's `output` is empty and every tool result's is null. Fetch output with `item_output`.
+A thread snapshot holds the thread's latest turns, their items and requests. A turn in a bot's standing thread that the memory server primed carries `priming`, with the memory server's `decision_id` and the `refs` it offered, which is what the server reports back when it records the turn. Every turn that is not over is in it. The first turn's `ordinal` says how many earlier turns it leaves out. It carries no output: every command result's `output` is empty and every tool result's is null. Fetch output with `item_output`.
 
 ### The shell
 
@@ -205,7 +205,7 @@ A `shell` snapshot's body holds what a front end needs to draw its pickers and q
 | `projects` | Each project that is not removed: `id`, `title`, `root`, `created_at`. |
 | `threads` | Each thread, archived ones included: `id`, `project`, `title`, `provider`, `model`, `permission_mode`, `tools`, `origin`, `status`, `archived`, `turns`, `queued_turns`, `open_decisions`, `created_at`, `last_activity_at`, and `bot`. |
 | `decisions` | Each open provider approval or question, oldest first. |
-| `bots` | Each configured bot: `id`, `name`, and `standing_thread`, the id of its one current standing thread, absent until the server has made it. |
+| `bots` | Each configured bot: `id`, `name`, `description` (what its file says it is for, empty when it says nothing), and `standing_thread`, the id of its one current standing thread, absent until the server has made it. |
 
 `bot` on a thread summary is the id of the bot the thread belongs to, and is absent for a plain session. A bot's standing thread is the thread whose id is its `standing_thread`. A front end that lists sessions skips every thread with a `bot`. The `thread_created` event, and so a thread snapshot, says it with a `role` of `{"type": "standing", "bot": id}`, and leaves `role` out for a session. A front end shows a bot by the `name` of the entry in `bots` that has its id, so a rename changes one entry and no thread summary.
 

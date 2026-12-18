@@ -400,6 +400,11 @@
       "description": "A bot as the shell shows it.",
       "type": "object",
       "properties": {
+        "description": {
+          "description": "What its file says the bot is for. Empty when it says nothing.",
+          "type": "string",
+          "default": ""
+        },
         "id": {
           "$ref": "#/$defs/BotId"
         },
@@ -1474,6 +1479,26 @@
         }
       ]
     },
+    "Priming": {
+      "description": "What the memory server offered a bot for one turn, which the turn's\n`Remember` call reports back so the server can tell which items the reply\nused.",
+      "type": "object",
+      "properties": {
+        "decision_id": {
+          "description": "The memory server's id for the decision to prime.",
+          "type": "string"
+        },
+        "refs": {
+          "description": "The refs of the items the priming offered, in the order offered.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "decision_id"
+      ]
+    },
     "ProjectId": {
       "description": "A project: a folder on the server's machine that threads run in.",
       "type": "string",
@@ -2483,6 +2508,13 @@
           "description": "The root of the `asks` project on the server's machine. A thread in\na project with this root runs in a folder of its own under it.",
           "type": "string"
         },
+        "default_bot": {
+          "description": "The name of the bot a client attaches to when the person names none,\nwhich is the server's `[bots] default`. The server may have no bot of\nthat name. Absent when the server names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "defaults": {
           "$ref": "#/$defs/ThreadDefaults"
         },
@@ -3021,6 +3053,7 @@
       "description": "What happened to a thread. Stored forever.",
       "oneOf": [
         {
+          "description": "What a thread is made of: where it runs, which agent runs it, and how.\nFixed at creation, apart from the model and the permission mode, which\nlater commands change.",
           "type": "object",
           "properties": {
             "model": {
@@ -3047,7 +3080,7 @@
               "type": "string"
             },
             "tools": {
-              "description": "Absent in events recorded before tool kinds existed, which\nallowed every kind.",
+              "description": "The kinds of tool the agent may use. Fixed for the thread's life.\nAbsent in events recorded before tool kinds existed, which allowed\nevery kind.",
               "$ref": "#/$defs/Tools",
               "default": [
                 "web",
@@ -3232,6 +3265,27 @@
             "provider",
             "model",
             "permission_mode"
+          ]
+        },
+        {
+          "description": "The memory server primed the turn, so the turn's reply can be\nreported back against what it was offered. Recorded while the turn\nstarts, before the agent sees the message.",
+          "type": "object",
+          "properties": {
+            "priming": {
+              "$ref": "#/$defs/Priming"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            },
+            "type": {
+              "type": "string",
+              "const": "turn_primed"
+            }
+          },
+          "required": [
+            "type",
+            "turn",
+            "priming"
           ]
         },
         {
@@ -3759,6 +3813,17 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "priming": {
+          "description": "What the memory server offered the turn, when the turn's bot has memory.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Priming"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "prompt": {
           "$ref": "#/$defs/ItemId"

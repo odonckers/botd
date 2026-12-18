@@ -264,6 +264,11 @@ pub struct ServerInfo {
     /// The root of the `asks` project on the server's machine. A thread in
     /// a project with this root runs in a folder of its own under it.
     pub asks: String,
+    /// The name of the bot a client attaches to when the person names none,
+    /// which is the server's `[bots] default`. The server may have no bot of
+    /// that name. Absent when the server names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_bot: Option<String>,
 }
 
 /// One provider instance the server can run threads on.
