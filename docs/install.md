@@ -1,6 +1,6 @@
 ---
 title: Install
-description: Install botd with one command, Homebrew, winget or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
+description: Install botd with one command, Homebrew, winget or Cargo, or from source, then start the daemon and open your first session from the bot TUI or command line.
 ---
 
 Install botd with one command, Homebrew, on Windows with PowerShell or winget, or with Cargo, or build it from source.
