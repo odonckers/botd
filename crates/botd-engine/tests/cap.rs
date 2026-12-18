@@ -108,6 +108,7 @@ async fn a_turn_waiting_for_a_session_can_be_interrupted() {
         .dispatch(
             OTHER,
             command(301),
+            botd_store::testing::origin(),
             botd_domain::ThreadCommand::Interrupt { turn: turn(0) },
         )
         .await
