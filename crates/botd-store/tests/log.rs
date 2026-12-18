@@ -329,16 +329,13 @@ fn a_reader_cannot_leave_its_role_with_sql() {
     }
     // The refusals that must name the reason.
     for attempt in [
-        "reset role; select * from steps",
-        "set role postgres",
-        "delete from steps",
-        "commit; select 1",
-        "select set_config('role', 'postgres', false)",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .chain([format!("select set_config('role', '{beta_role}', false)")])
-    {
+        "reset role; select * from steps".to_owned(),
+        format!("set role {admin_login}"),
+        "delete from steps".to_owned(),
+        "commit; select 1".to_owned(),
+        format!("select set_config('role', '{admin_login}', false)"),
+        format!("select set_config('role', '{beta_role}', false)"),
+    ] {
         let result = log.sql(&alpha, &attempt);
         assert!(
             matches!(result, Err(LogError::NotReadOnly(_))),
