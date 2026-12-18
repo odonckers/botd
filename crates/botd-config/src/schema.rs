@@ -388,7 +388,7 @@ table! {
         /// Order threads within a project by `updated` or `created`.
         thread_sort: ThreadSort = r#""updated""#, Live, Machine, Free;
         /// Ask before deleting a thread, reverting a checkpoint or cancelling a task.
-        confirm_destructive: bool = "true", Live, Machine, Free;
+        confirm_destructive: bool = "true", Live, Machine, Held("it turns off the question before something is deleted, reverted or cancelled");
     }
 }
 
@@ -401,7 +401,7 @@ pub const BINDING: KeyDef = KeyDef {
     applies: Applies::Live,
     scope: Scope::Machine,
     names_credential: false,
-    agent: Free,
+    agent: Held("a binding can hide or remap the keys you rely on"),
     doc: "The keys bound to an action in a context. An empty array unbinds the action.",
 };
 
@@ -584,14 +584,14 @@ table! {
         /// Given to the agent ahead of the prompt.
         instructions: String = (!), Live, Machine, Held("it is what an agent is told when a session starts from the profile");
         /// `instance/model`.
-        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Free;
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model a session from the profile runs on, and `bot ask` uses the profile you name in `ask.profile`");
         /// Model options by id.
-        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Free;
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Held("it changes the options of the model a session from the profile runs on");
         /// As in `[threads]`.
         permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine, MODE;
         /// Start in plan mode, where the agent proposes a plan before it edits. Needs a provider
         /// with plan mode.
-        plan: bool = "false", Live, Machine, Free;
+        plan: bool = "false", Live, Machine, Held("it changes whether a session from the profile plans before it edits");
         /// `project` or `worktree`.
         run_in: RunIn = (? "`threads.run_in`"), Live, Machine, Held("it changes where a session from the profile runs");
         /// The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read
