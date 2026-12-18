@@ -11,5 +11,6 @@ Each guide gets one job done. If a word is new, [Concepts](./concepts.md) define
 - [Give a bot a soul](./souls.md): a voice, values and limits in a plain Markdown file.
 - [Manage a bot's memory](./memory.md): see, fix or replace what a bot remembers, or swap in another memory server.
 - [Read the activity log](./log.md): every step botd took, filtered, timed, followed or queried with SQL.
+- [Trust a project](./trust.md): let botd use a project's own Claude Code settings, hooks and MCP servers once you have read them.
 - [Use your Claude plan](./claude-plan.md): what botd does with your Claude sign-in, and when to use an API key instead.
 - [A day with botd](./workflows/index.md): how working with bots feels, and the setups to pick from: a tab per bot in Rex, or any other terminal.

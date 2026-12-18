@@ -88,34 +88,13 @@ cargo install --locked --path crates/botd
 bot
 ```
 
-`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. Write a message and press enter. Press `?` for every key, and `^x p` to switch to another bot or start a plain session. [Set up botd](./setup.md) says what chief is for.
-
-To start a session from a script:
+`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. [Hand your first task to a bot](./first-task.md) walks you through a first run. To start a plain session from a script instead:
 
 ```sh
 bot new "explain this repository"
 ```
 
-## Trust a project
-
-A session runs Claude Code with only your own Claude Code settings until you trust the project, so a cloned repository cannot run code as you before you have read it. Until then botd passes `--setting-sources user`, and Claude Code skips everything the project supplies:
-
-- `.claude/settings.json` and `.claude/settings.local.json`, with their hooks, `env` and helpers;
-- the MCP servers in `.mcp.json`;
-- `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`;
-- the project's skills, commands and subagents.
-
-Your own settings in `~/.claude` still load. Every project starts untrusted, including projects you used before this release, so trust the ones you rely on.
-
-After you read the project's settings, trust it from its folder:
-
-```sh
-bot project trust
-```
-
-`bot project trust PATH` trusts the project at `PATH` instead. The project must already exist on the server, so start a session in it first. A change applies from each session's next turn: a session that loaded the project's settings does not take another turn once you take trust back. To take trust back, run `bot project untrust`.
-
-botd does not yet ask you in the decision queue when an untrusted project has its own settings. Trust a project with `bot project trust`.
+Before botd runs an agent with a project's own settings, hooks and MCP servers, you trust the project. See [Trust a project](./trust.md).
 
 ## Run the daemon
 

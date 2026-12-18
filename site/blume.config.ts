@@ -50,6 +50,7 @@ export default defineConfig({
           "/souls",
           "/memory",
           "/log",
+          "/trust",
           "/claude-plan",
           { label: "Ways to work", root: "/workflows", items: ["/workflows/rex", "/workflows/terminal", "/tools"] },
         ],
