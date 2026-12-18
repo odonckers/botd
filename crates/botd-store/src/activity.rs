@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use botd_domain::{ThreadId, TurnId};
+use botd_domain::{StepKind, ThreadId, TurnId};
 use postgres::GenericClient;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -119,7 +119,7 @@ impl Via {
 pub struct NewStep {
     id: Uuid,
     at: SystemTime,
-    kind: String,
+    kind: StepKind,
     phase: Phase,
     span: Option<SpanId>,
     summary: String,
@@ -132,11 +132,11 @@ pub struct NewStep {
 }
 
 impl NewStep {
-    fn new(kind: &str, phase: Phase, span: Option<SpanId>, summary: impl Into<String>) -> Self {
+    fn new(kind: StepKind, phase: Phase, span: Option<SpanId>, summary: impl Into<String>) -> Self {
         Self {
             id: Uuid::now_v7(),
             at: SystemTime::now(),
-            kind: kind.to_owned(),
+            kind,
             phase,
             span,
             summary: summary.into(),
@@ -149,19 +149,18 @@ impl NewStep {
         }
     }
 
-    /// A step that happens at one moment. `kind` is dotted, such as
-    /// `prompt.sent`; `summary` is one line.
-    pub fn point(kind: &str, summary: impl Into<String>) -> Self {
+    /// A step that happens at one moment. `summary` is one line.
+    pub fn point(kind: StepKind, summary: impl Into<String>) -> Self {
         Self::new(kind, Phase::Point, None, summary)
     }
 
     /// The first row of a span.
-    pub fn start(kind: &str, span: SpanId, summary: impl Into<String>) -> Self {
+    pub fn start(kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
         Self::new(kind, Phase::Start, Some(span), summary)
     }
 
     /// The last row of a span. Its kind is usually the start's.
-    pub fn end(kind: &str, span: SpanId, summary: impl Into<String>) -> Self {
+    pub fn end(kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
         Self::new(kind, Phase::End, Some(span), summary)
     }
 
@@ -223,7 +222,7 @@ impl NewStep {
             thread: self.thread.map(|t| t.to_string()),
             task: self.task.map(|t| text(&t)),
             turn: self.turn.map(|t| t.to_string()),
-            kind: nul_free(&self.kind).into_owned(),
+            kind: self.kind,
             phase: self.phase,
             span: self.span.map(SpanId::as_uuid),
             origin: self.via.origin().to_string(),
@@ -244,7 +243,7 @@ pub struct PreparedStep {
     thread: Option<String>,
     task: Option<String>,
     turn: Option<String>,
-    kind: String,
+    kind: StepKind,
     phase: Phase,
     span: Option<Uuid>,
     origin: String,
@@ -257,14 +256,14 @@ impl PreparedStep {
         self.id
     }
 
-    pub fn kind(&self) -> &str {
-        &self.kind
+    pub const fn kind(&self) -> StepKind {
+        self.kind
     }
 
     /// What the step costs to hold in the queue.
     pub(crate) fn weight(&self) -> usize {
         std::mem::size_of::<Self>()
-            + self.kind.len()
+            + self.kind.as_str().len()
             + self.summary.len()
             + self.origin.len()
             + self.body.as_ref().map_or(0, String::len)
@@ -288,7 +287,7 @@ impl PreparedStep {
             thread: None,
             task: None,
             turn: None,
-            kind: "log.dropped".to_owned(),
+            kind: StepKind::LogDropped,
             phase: Phase::Point,
             span: None,
             origin: Via::Daemon.origin().to_string(),

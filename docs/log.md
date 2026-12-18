@@ -58,7 +58,7 @@ bot log --kind 'tool.*' --since 2h --grep cargo
 | `model.wait` | A span. The time botd waited for the model after a prompt or an answer, until the next sign of life. |
 | `tool.call` | A span. One tool call, from its request to its result. |
 | `turn` | A span. A turn, from start to end. |
-| `decision.raised` | A span. A request that waits for you, ended by `decision.answered`, `decision.withdrawn` or `decision.expired`. |
+| `decision.raised`, `decision.answered`, `decision.withdrawn`, `decision.expired` | A span. A request that waits for you starts as `decision.raised`, and ends as one of the other three: you answered, the provider withdrew it, or the turn ended with it open. |
 | `session.started`, `session.stopped` | botd opened or closed a provider session. |
 | `memory.prime`, `memory.remember`, `memory.curate` | A call to the memory server. |
 | `command.refused` | A command the server did not accept, and why. |

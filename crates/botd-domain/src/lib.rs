@@ -25,7 +25,7 @@ mod vocab;
 pub use activity::{
     ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
     ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, BadCursor, BadTime,
-    DEFAULT_ROWS, MAX_ROWS, SpanRow,
+    DEFAULT_ROWS, MAX_ROWS, SpanRow, StepKind,
 };
 pub use capability::{
     Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,

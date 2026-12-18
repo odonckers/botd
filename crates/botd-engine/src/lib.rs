@@ -44,8 +44,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StreamId,
-    ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StepKind,
+    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
 use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
@@ -616,7 +616,7 @@ impl Engine {
             .map_err(|e| ActivityError::Unavailable(format!("the prune did not finish: {e}")))??;
         self.shared.steps.record(
             NewStep::point(
-                "log.pruned",
+                StepKind::LogPruned,
                 format!(
                     "pruned {} steps and {} body files recorded {asked}",
                     pruned.steps, pruned.bodies

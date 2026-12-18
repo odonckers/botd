@@ -22,6 +22,81 @@ pub const MAX_ROWS: u32 = 1000;
 /// How many rows a filter returns when it names no limit.
 pub const DEFAULT_ROWS: u32 = 100;
 
+// ---- Kinds of step ------------------------------------------------------------
+
+/// Lists the kinds of step once, and makes of the list the enum, its text and
+/// every kind there is.
+macro_rules! step_kinds {
+    ($($(#[$doc:meta])* $variant:ident => $text:literal,)*) => {
+        /// What a step is, which the `kind` of its row says. The log also
+        /// holds a row for each domain event, whose kind is `event.` and the
+        /// event's type. That is no kind of step, and the `activity` view
+        /// makes it.
+        ///
+        /// The [activity log](../../../docs/log.md) lists the kinds, and a
+        /// test holds it to this list.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum StepKind {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl StepKind {
+            /// Every kind of step.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+
+            /// The dotted text of the kind, as the log stores it.
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)*
+                }
+            }
+        }
+    };
+}
+
+step_kinds! {
+    /// A prompt reached the provider.
+    PromptSent => "prompt.sent",
+    /// A reply from the provider settled.
+    ReplyReceived => "reply.received",
+    /// A span: the wait for the model after a prompt or an answer.
+    ModelWait => "model.wait",
+    /// A span: one tool call, from its request to its result.
+    ToolCall => "tool.call",
+    /// A span: a turn, from start to end.
+    Turn => "turn",
+    /// A span's start: a request that waits for the user.
+    DecisionRaised => "decision.raised",
+    /// The end of a decision: the user answered.
+    DecisionAnswered => "decision.answered",
+    /// The end of a decision: the provider withdrew the request.
+    DecisionWithdrawn => "decision.withdrawn",
+    /// The end of a decision: the turn ended with the request open.
+    DecisionExpired => "decision.expired",
+    /// botd opened a provider session.
+    SessionStarted => "session.started",
+    /// botd closed a provider session.
+    SessionStopped => "session.stopped",
+    /// A span: a call to prime a bot from the memory server.
+    MemoryPrime => "memory.prime",
+    /// A span: a call to remember.
+    MemoryRemember => "memory.remember",
+    /// A span: a call to curate the memories.
+    MemoryCurate => "memory.curate",
+    /// A command the server did not accept.
+    CommandRefused => "command.refused",
+    /// A prune of the steps.
+    LogPruned => "log.pruned",
+    /// Steps dropped because the database stayed away.
+    LogDropped => "log.dropped",
+}
+
+impl fmt::Display for StepKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 // ---- Times ------------------------------------------------------------------
 
 /// Text that names no time the log understands.
@@ -569,6 +644,32 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// The kinds in the table of `docs/log.md` are the kinds there are.
+    #[test]
+    fn the_kinds_of_step_are_the_ones_the_docs_list() {
+        let page = include_str!("../../../docs/log.md");
+        let table = page
+            .split("### Kinds")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("a Kinds section");
+        let mut documented: Vec<&str> = table
+            .lines()
+            .filter(|line| line.starts_with("| `"))
+            .filter_map(|line| line.split('|').nth(1))
+            .flat_map(|cell| cell.split('`').skip(1).step_by(2))
+            .filter(|kind| !kind.contains('<'))
+            .collect();
+        documented.sort_unstable();
+        let mut built: Vec<&str> = StepKind::ALL.iter().map(|k| k.as_str()).collect();
+        built.sort_unstable();
+        assert_eq!(documented, built);
+        assert!(
+            built.iter().all(|kind| !kind.starts_with("event.")),
+            "an event is a row of the view, not a step"
+        );
+    }
 
     #[test]
     fn durations_and_dates_are_times() {

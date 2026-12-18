@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    CommandId, ItemContent, ItemId, ItemOutcome, ItemResult, ProviderContent, ProviderInstanceId,
-    Rejection, RequestAnswer, RequestDetails, RequestResolution, StreamId, ThreadCommand,
-    ThreadEvent, ThreadId, ThreadStream, TurnId, TurnOutcome,
+    ClosedStatus, CommandId, ItemContent, ItemId, ItemOutcome, ItemResult, ProviderContent,
+    ProviderInstanceId, Rejection, RequestAnswer, RequestDetails, RequestResolution, StepKind,
+    StreamId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, TurnId, TurnOutcome,
 };
 use botd_memory::{CallKind, Observation, Observer};
 use botd_provider::ProviderEvent;
@@ -130,7 +130,7 @@ fn event_steps(
             permission_mode,
         } => vec![
             NewStep::start(
-                "turn",
+                StepKind::Turn,
                 turn_span(*turn),
                 format!("turn started on {}", provider.0),
             )
@@ -142,9 +142,13 @@ fn event_steps(
             })),
         ],
         ThreadEvent::TurnFinishing { turn, outcome } => vec![
-            NewStep::end("turn", turn_span(*turn), turn_outcome_summary(outcome))
-                .in_turn(*turn)
-                .with_body(json!({ "outcome": outcome })),
+            NewStep::end(
+                StepKind::Turn,
+                turn_span(*turn),
+                turn_outcome_summary(outcome),
+            )
+            .in_turn(*turn)
+            .with_body(json!({ "outcome": outcome })),
         ],
         ThreadEvent::ItemRecorded {
             turn,
@@ -175,7 +179,7 @@ fn event_steps(
             details,
         } => vec![
             NewStep::start(
-                "decision.raised",
+                StepKind::DecisionRaised,
                 decision_span(request.as_uuid()),
                 decision_summary(details),
             )
@@ -189,16 +193,18 @@ fn event_steps(
             resolution,
         } => {
             let (kind, via, summary) = match resolution {
-                RequestResolution::Answered { answer } => {
-                    ("decision.answered", Via::User, answer_summary(answer))
-                }
+                RequestResolution::Answered { answer } => (
+                    StepKind::DecisionAnswered,
+                    Via::User,
+                    answer_summary(answer),
+                ),
                 RequestResolution::Withdrawn => (
-                    "decision.withdrawn",
+                    StepKind::DecisionWithdrawn,
                     Via::Provider,
                     "the provider withdrew the request".to_owned(),
                 ),
                 RequestResolution::Expired => (
-                    "decision.expired",
+                    StepKind::DecisionExpired,
                     Via::Daemon,
                     "the turn ended with the request open".to_owned(),
                 ),
@@ -268,7 +274,7 @@ pub(crate) fn refused(
     if let (Value::Object(body), Value::Object(why)) = (&mut body, why) {
         body.extend(why);
     }
-    NewStep::point("command.refused", summary)
+    NewStep::point(StepKind::CommandRefused, summary)
         .on_thread(thread)
         .via(via)
         .with_body(body)
@@ -300,21 +306,21 @@ const fn is_call(content: &ProviderContent) -> bool {
 fn item_recorded(turn: TurnId, item: ItemId, content: &ProviderContent) -> Vec<NewStep> {
     let step = match content {
         ProviderContent::AssistantMessage { text } => {
-            NewStep::point("reply.received", one_line(text))
+            NewStep::point(StepKind::ReplyReceived, one_line(text))
                 .with_body(json!({ "item": item, "text": text }))
         }
         ProviderContent::Command { command } => NewStep::start(
-            "tool.call",
+            StepKind::ToolCall,
             item_span(item),
             format!("command: {}", one_line(command)),
         )
         .with_body(json!({ "item": item, "input": content })),
         ProviderContent::Tool { name, .. } => {
-            NewStep::start("tool.call", item_span(item), format!("tool {name}"))
+            NewStep::start(StepKind::ToolCall, item_span(item), format!("tool {name}"))
                 .with_body(json!({ "item": item, "input": content }))
         }
         ProviderContent::FileChange { files } => NewStep::start(
-            "tool.call",
+            StepKind::ToolCall,
             item_span(item),
             format!("file change: {}", plural(files.len(), "file")),
         )
@@ -325,10 +331,11 @@ fn item_recorded(turn: TurnId, item: ItemId, content: &ProviderContent) -> Vec<N
 }
 
 fn call_end(turn: TurnId, item: ItemId, outcome: &ItemOutcome) -> NewStep {
-    let status = serde_json::to_value(outcome.status)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default();
+    let status = match outcome.status {
+        ClosedStatus::Completed => "completed",
+        ClosedStatus::Failed => "failed",
+        ClosedStatus::Interrupted => "interrupted",
+    };
     let summary = match &outcome.result {
         Some(ItemResult::Command {
             exit_code: Some(code),
@@ -337,9 +344,9 @@ fn call_end(turn: TurnId, item: ItemId, outcome: &ItemOutcome) -> NewStep {
         Some(ItemResult::Tool { is_error: true, .. }) => {
             format!("{status}, the tool reported an error")
         }
-        _ => status,
+        _ => status.to_owned(),
     };
-    NewStep::end("tool.call", item_span(item), summary)
+    NewStep::end(StepKind::ToolCall, item_span(item), summary)
         .in_turn(turn)
         .via(Via::Provider)
         .with_body(json!({ "item": item, "output": outcome }))
@@ -370,12 +377,9 @@ fn decision_summary(details: &RequestDetails) -> String {
 }
 
 fn answer_summary(answer: &RequestAnswer) -> String {
-    match serde_json::to_value(answer) {
-        Ok(Value::Object(map)) => match map.get("kind").and_then(Value::as_str) {
-            Some(kind) => format!("answered: {}", kind.replace('_', " ")),
-            None => "answered".to_owned(),
-        },
-        _ => "answered".to_owned(),
+    match answer {
+        RequestAnswer::Choose { .. } => "answered: choose".to_owned(),
+        RequestAnswer::Answers { .. } => "answered: answers".to_owned(),
     }
 }
 
@@ -396,6 +400,58 @@ fn plural(count: usize, noun: &str) -> String {
         format!("1 {noun}")
     } else {
         format!("{count} {noun}s")
+    }
+}
+
+/// What a wait for the model starts after.
+#[derive(Clone, Copy)]
+enum WaitStart {
+    Prompt,
+    Answer,
+    ToolResult,
+    Withdrawn,
+}
+
+impl WaitStart {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Prompt => "prompt",
+            Self::Answer => "answer",
+            Self::ToolResult => "tool_result",
+            Self::Withdrawn => "withdrawn",
+        }
+    }
+}
+
+/// What ended a wait for the model, or why none will end.
+#[derive(Clone, Copy)]
+pub(crate) enum WaitEnd {
+    /// A new prompt came while one was open.
+    Superseded,
+    Output,
+    Item,
+    Request,
+    TurnEnded,
+    /// The provider could not be started.
+    StartFailed,
+    /// The provider would not take a client's answer.
+    AnswerRefused,
+    /// The session closed under the wait.
+    SessionClosed,
+}
+
+impl WaitEnd {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Superseded => "superseded",
+            Self::Output => "output",
+            Self::Item => "item",
+            Self::Request => "request",
+            Self::TurnEnded => "turn_ended",
+            Self::StartFailed => "start_failed",
+            Self::AnswerRefused => "answer_refused",
+            Self::SessionClosed => "session_closed",
+        }
     }
 }
 
@@ -431,21 +487,21 @@ impl ModelWait {
 
     /// The prompt of `turn` reached the provider.
     pub(crate) fn prompted(&mut self, turn: TurnId) {
-        self.end("superseded");
+        self.end(WaitEnd::Superseded);
         self.turn = Some(turn);
         self.running.clear();
         self.asking = 0;
-        self.begin("prompt");
+        self.begin(WaitStart::Prompt);
     }
 
     /// The provider took a client's answer to a request.
     pub(crate) fn answered(&mut self) {
         self.asking = self.asking.saturating_sub(1);
-        self.begin_when_idle("answer");
+        self.begin_when_idle(WaitStart::Answer);
     }
 
     /// Whatever the provider was to answer never comes, for `why`.
-    pub(crate) fn stop(&mut self, why: &str) {
+    pub(crate) fn stop(&mut self, why: WaitEnd) {
         self.end(why);
         self.turn = None;
     }
@@ -454,72 +510,72 @@ impl ModelWait {
         let Some(turn) = self.turn else { return };
         let ours = |other: TurnId| other == turn;
         match event {
-            ProviderEvent::Delta(delta) if ours(delta.turn) => self.end("output"),
+            ProviderEvent::Delta(delta) if ours(delta.turn) => self.end(WaitEnd::Output),
             ProviderEvent::Item {
                 turn: of,
                 item,
                 outcome,
                 ..
             } if ours(*of) => {
-                self.end("item");
+                self.end(WaitEnd::Item);
                 if outcome.is_none() {
                     self.running.insert(*item);
                 }
             }
             ProviderEvent::ItemClosed { turn: of, item, .. } if ours(*of) => {
                 self.running.remove(item);
-                self.begin_when_idle("tool_result");
+                self.begin_when_idle(WaitStart::ToolResult);
             }
             ProviderEvent::RequestOpened { turn: of, .. } if ours(*of) => {
-                self.end("request");
+                self.end(WaitEnd::Request);
                 self.asking += 1;
             }
             ProviderEvent::RequestWithdrawn { turn: of, .. } if ours(*of) => {
                 self.asking = self.asking.saturating_sub(1);
-                self.begin_when_idle("withdrawn");
+                self.begin_when_idle(WaitStart::Withdrawn);
             }
             ProviderEvent::TurnEnded { turn: of, .. } if ours(*of) => {
-                self.end("turn_ended");
+                self.end(WaitEnd::TurnEnded);
                 self.turn = None;
             }
             _ => {}
         }
     }
 
-    fn begin_when_idle(&mut self, after: &str) {
+    fn begin_when_idle(&mut self, after: WaitStart) {
         if self.running.is_empty() && self.asking == 0 {
             self.begin(after);
         }
     }
 
-    fn begin(&mut self, after: &str) {
+    fn begin(&mut self, after: WaitStart) {
         let (Some(turn), None) = (self.turn, self.span) else {
             return;
         };
         let span = SpanId::new();
         self.span = Some(span);
         self.steps.record(
-            NewStep::start("model.wait", span, "waiting for the model")
+            NewStep::start(StepKind::ModelWait, span, "waiting for the model")
                 .on_thread(self.thread)
                 .in_turn(turn)
-                .with_body(json!({ "after": after })),
+                .with_body(json!({ "after": after.as_str() })),
         );
     }
 
-    fn end(&mut self, by: &str) {
+    fn end(&mut self, by: WaitEnd) {
         let (Some(turn), Some(span)) = (self.turn, self.span.take()) else {
             return;
         };
         self.steps.record(
             NewStep::end(
-                "model.wait",
+                StepKind::ModelWait,
                 span,
-                format!("the wait ended: {}", by.replace('_', " ")),
+                format!("the wait ended: {}", by.as_str().replace('_', " ")),
             )
             .on_thread(self.thread)
             .in_turn(turn)
             .via(Via::Provider)
-            .with_body(json!({ "ended_by": by })),
+            .with_body(json!({ "ended_by": by.as_str() })),
         );
     }
 }
@@ -570,17 +626,17 @@ impl Observer for MemorySteps {
     }
 }
 
-fn memory_kind(kind: CallKind) -> &'static str {
+fn memory_kind(kind: CallKind) -> StepKind {
     match kind {
-        CallKind::Prime => "memory.prime",
-        CallKind::Remember => "memory.remember",
-        CallKind::Curate => "memory.curate",
+        CallKind::Prime => StepKind::MemoryPrime,
+        CallKind::Remember => StepKind::MemoryRemember,
+        CallKind::Curate => StepKind::MemoryCurate,
     }
 }
 
 /// The prompt of a turn, as it was handed to the provider.
 pub(crate) fn prompt_sent(thread: ThreadId, input: &botd_provider::TurnInput) -> NewStep {
-    NewStep::point("prompt.sent", one_line(&input.message.text))
+    NewStep::point(StepKind::PromptSent, one_line(&input.message.text))
         .on_thread(thread)
         .in_turn(input.turn)
         .with_body(json!({
@@ -597,7 +653,7 @@ pub(crate) fn session_opened(
     cwd: &std::path::Path,
 ) -> NewStep {
     NewStep::point(
-        "session.started",
+        StepKind::SessionStarted,
         format!("session opened on {}", provider.0),
     )
     .on_thread(thread)
@@ -618,7 +674,7 @@ pub(crate) fn session_closed(
             provider.0
         ),
     };
-    let step = NewStep::point("session.stopped", summary)
+    let step = NewStep::point(StepKind::SessionStopped, summary)
         .on_thread(thread)
         .with_body(json!({
             "provider": provider,
