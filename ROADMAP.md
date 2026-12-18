@@ -21,7 +21,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [`bot run`](./docs/commands.md#bot-run) |
 | Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
-| Providers | Claude Code, and Agent Client Protocol agents such as Mistral Vibe. | [Providers](./docs/providers.md) |
+| Providers | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Providers](./docs/providers.md) |
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [`bot project`](./docs/commands.md#bot-project) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
@@ -49,7 +49,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
 | A Linux desktop for bots | 11 | |
 | Skills and the marketplace | 12 | [Skills](./plans/skills.md), [Marketplace](./plans/marketplace.md) |
-| The `api` and `pi` drivers, and the Mistral API | 13 | [Providers](./docs/providers.md) |
+| The `pi` driver | 13 | [Providers](./docs/providers.md) |
 
 ### Specifications
 
@@ -382,7 +382,7 @@ You can run any bot or session on Mistral, through Mistral Vibe or straight agai
 - The `acp` driver: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
 - Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and `[providers.mistral]` known by name.
 - The `pi` driver through `pi --mode rpc`, with sessions in a folder botd gives each instance and `full_access` only.
-- The `api` driver, modeled on pi: the agent loop, the conversation in the store, steer, rollback, fork and compact, and approvals through the decision queue.
+- The `api` driver, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
 - botd's own tools for the `api` driver, by kind, with commands in the process ledger, and `search` scripts for `web`.
-- The `mistral` and `openai` APIs, model lists from each API, token counts in the activity log, and `[providers.mistral-api]` known by name.
+- The `mistral` and `openai` APIs, token counts per turn, and `[providers.mistral-api]` known by name. Built. The adapter reads each API's model list, but the provider interface has no call to show it in the picker yet.
 - The spec changes: the `provider_acp`, `provider_pi` and `provider_api_loop` components, `no_unsolicited_egress` widened to the model APIs of configured instances, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.

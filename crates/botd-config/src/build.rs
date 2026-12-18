@@ -11,14 +11,27 @@ use crate::load::{Entries, FileKind, KeyPath, dotted, read_document};
 use crate::read::{Links, read_text};
 #[allow(clippy::wildcard_imports)]
 use crate::schema::*;
-use crate::value::{CommitStyle, ConfigValue, Driver, EnvName, KeyBinding, Name, Route, Routes};
+use crate::value::{
+    Api, CommitStyle, ConfigValue, Driver, EnvName, HttpUrl, KeyBinding, Name, Route, Routes,
+};
 
 /// A provider instance with its driver and binary resolved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderInstance {
     pub driver: Driver,
+    /// The program to run. Empty for an `api` instance, which runs none.
     pub binary: String,
+    /// The wire format of an `api` instance, and where it sends requests.
+    pub api: Option<ApiEndpoint>,
     pub settings: Provider,
+}
+
+/// Where an `api` instance sends its requests, resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiEndpoint {
+    pub api: Api,
+    /// Without a trailing slash.
+    pub base_url: String,
 }
 
 /// A host with its routes resolved.
@@ -36,8 +49,8 @@ pub struct Config {
     pub threads: Threads,
     pub worktrees: Worktrees,
     pub git: Git,
-    /// Always holds `claude` and `codex`. Holds `mistral` only when a
-    /// `[providers.mistral]` table is written.
+    /// Always holds `claude` and `codex`. Holds `mistral` and
+    /// `mistral-api` only when their tables are written.
     pub providers: BTreeMap<String, ProviderInstance>,
     /// Always holds `local`.
     pub hosts: BTreeMap<String, HostEntry>,
@@ -152,11 +165,20 @@ fn plan_token_refused(name: &str) -> String {
 /// `claude` and `codex` exist with no configuration. `mistral` exists only
 /// when the user writes its table, because starting its agent to ask what it
 /// can do takes time and a user who never configured it did not ask for that.
-const BUILTIN_INSTANCES: [(&str, Driver, &str); 3] = [
+const BUILTIN_INSTANCES: [(&str, Driver, &str); 4] = [
     ("claude", Driver::Claude, "claude"),
     ("codex", Driver::Codex, "codex"),
     ("mistral", Driver::Acp, "vibe-acp"),
+    ("mistral-api", Driver::Api, ""),
 ];
+
+/// What an `api` instance's `api` and `base_url` default to.
+const fn default_base_url(api: Api) -> &'static str {
+    match api {
+        Api::Mistral => "https://api.mistral.ai/v1",
+        Api::Openai => "https://api.openai.com/v1",
+    }
+}
 
 fn build_providers(
     c: &mut Conflicts<'_>,
@@ -174,7 +196,7 @@ fn build_providers(
             .map_err(|e| vec![build_error(c.entries, &prefix, e)])?;
         let builtin = BUILTIN_INSTANCES.iter().find(|(n, _, _)| *n == name);
         let Some(driver) = settings.driver.or(builtin.map(|(_, driver, _)| *driver)) else {
-            let message = "is required for an instance not named `claude`, `codex` or `mistral`";
+            let message = "is required for an instance not named `claude`, `codex`, `mistral` or `mistral-api`";
             c.report(&prefix, "driver", message.into());
             continue;
         };
@@ -198,12 +220,35 @@ fn build_providers(
             }
         }
         let default_binary = builtin.filter(|(_, builtin_driver, _)| *builtin_driver == driver);
+        let api = if driver == Driver::Api {
+            let Some(api) = settings
+                .api
+                .or_else(|| default_binary.map(|_| Api::Mistral))
+            else {
+                let message = "is required for an `api` instance not named `mistral-api`: botd cannot guess the wire format";
+                c.report(&prefix, "api", message.into());
+                continue;
+            };
+            let base_url = settings
+                .base_url
+                .as_ref()
+                .map_or(default_base_url(api), HttpUrl::as_str);
+            Some(ApiEndpoint {
+                api,
+                base_url: base_url.trim_end_matches('/').to_owned(),
+            })
+        } else {
+            None
+        };
         if driver == Driver::Acp && settings.binary.is_none() && default_binary.is_none() {
             let message = "is required for an `acp` instance not named `mistral`: botd cannot guess which agent to run";
             c.report(&prefix, "binary", message.into());
             continue;
         }
         let binary = settings.binary.clone().unwrap_or_else(|| {
+            if driver == Driver::Api {
+                return String::new();
+            }
             default_binary
                 .map_or(driver.as_str(), |(_, _, binary)| binary)
                 .to_owned()
@@ -211,6 +256,7 @@ fn build_providers(
         let instance = ProviderInstance {
             driver,
             binary,
+            api,
             settings,
         };
         providers.insert(name.to_owned(), instance);

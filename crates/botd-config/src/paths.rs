@@ -134,6 +134,11 @@ locations! {
         "The lock that keeps a second server from opening the database.", "Not while the server runs.";
     Attachments: Data, "attachments", "attachments/",
         "Files and images you attached, stored by content hash.", "No. Threads refer to them.";
+    /// The folder of an `api` instance's conversations. A conversation's file is
+    /// `<this>/<instance>/<id>.jsonl`.
+    Conversations: Data, "conversations", "conversations/<instance>/<id>.jsonl",
+        "Each conversation an `api` provider instance holds, as a JSONL file you can read.",
+        "No. The threads that use them cannot resume.";
     Worktrees: Data, "worktrees", "worktrees/", "Git worktrees botd created for threads.", "No. Remove worktrees from botd instead.";
     /// The directory of bot homes. See [`XdgPaths::bot_home`].
     BotHomes: Data, "bots", "bots/<name>/",
