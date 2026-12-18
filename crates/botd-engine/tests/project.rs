@@ -252,3 +252,50 @@ async fn a_thread_with_no_project_opens_an_untrusted_session() {
     assert_eq!(opened(&env, 1).await, ["untrusted"]);
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_stops_loading_project_config_on_its_next_turn_once_untrusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let root = dir.path().join("demo");
+    std::fs::create_dir(&root).unwrap();
+    let (engine, _) = env
+        .start("started\nsay hello\ncomplete\n---\nstarted\nsay again\ncomplete\n")
+        .await;
+    for (id, command) in [
+        (0x7, create(root.to_str().unwrap())),
+        (0x8, ProjectCommand::Trust),
+    ] {
+        let outcome = engine
+            .dispatch_project(
+                PROJECT,
+                CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0000 + id),
+                command,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
+    }
+    create_thread(&engine).await;
+    send(&engine, 0, "hi").await;
+    wait_phase(&engine, turn(0), TurnPhase::Completed).await;
+    assert_eq!(opened(&env, 1).await, ["trusted"]);
+
+    // The same thread's next turn does not reuse the trusted session.
+    let untrusted = engine
+        .dispatch_project(
+            PROJECT,
+            CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0009),
+            ProjectCommand::Untrust,
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(untrusted, Outcome::Accepted { .. }),
+        "{untrusted:?}"
+    );
+    send(&engine, 1, "again").await;
+    wait_phase(&engine, turn(1), TurnPhase::Completed).await;
+    assert_eq!(opened(&env, 2).await, ["trusted", "untrusted"]);
+    engine.shutdown().await;
+}

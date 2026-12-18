@@ -159,6 +159,9 @@ struct Live {
     /// The thread's tool kinds, read when the session opened. They never
     /// change, so they hold for every turn the session takes.
     tools: Tools,
+    /// Whether the session loaded its project's own agent configuration.
+    /// A session whose project's trust has changed since is not reused.
+    trusted: bool,
     runtime: Box<dyn ProviderSession>,
     events: mpsc::Receiver<ProviderEvent>,
     state: SessionState,
@@ -375,10 +378,13 @@ impl Runner {
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) -> Step<()> {
         let call = self.shared.timeouts.call;
-        let reusable = self
-            .session
-            .as_ref()
-            .is_some_and(|live| &live.instance == provider && live.takes_turns());
+        let trusted = match &self.session {
+            Some(_) => self.place().await.ok().map(|place| place.trusted),
+            None => None,
+        };
+        let reusable = self.session.as_ref().is_some_and(|live| {
+            &live.instance == provider && live.takes_turns() && Some(live.trusted) == trusted
+        });
         if !reusable {
             self.close().await;
             let opened = tokio::select! {
@@ -501,6 +507,7 @@ impl Runner {
         self.session = Some(Live {
             instance: provider.clone(),
             tools,
+            trusted,
             runtime: session.runtime,
             events: session.events,
             state: SessionState {

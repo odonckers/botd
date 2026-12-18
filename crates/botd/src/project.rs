@@ -69,11 +69,11 @@ pub fn run_command(command: Command, flags: &[String]) -> ExitCode {
             "{}",
             match (trust, changed) {
                 (true, true) => format!(
-                    "trusted {root}: new sessions there load its settings, hooks and MCP servers"
+                    "trusted {root}: from their next turn, its sessions load its Claude Code settings, hooks, MCP servers and CLAUDE.md"
                 ),
                 (true, false) => format!("{root} was already trusted"),
                 (false, true) => format!(
-                    "stopped trusting {root}: new sessions there run without its settings, hooks and MCP servers"
+                    "stopped trusting {root}: from their next turn, its sessions run without its Claude Code settings, hooks, MCP servers and CLAUDE.md"
                 ),
                 (false, false) => format!("{root} was not trusted"),
             }
