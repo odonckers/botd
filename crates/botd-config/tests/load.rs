@@ -675,7 +675,7 @@ fn durations_outside_their_bounds_are_errors() {
 }
 
 #[test]
-fn an_instance_runs_three_sessions_unless_set_from_1_to_64() {
+fn an_instance_runs_five_sessions_unless_set_from_1_to_64() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     let max = |e: &botd_config::Effective, name: &str| {
@@ -683,8 +683,8 @@ fn an_instance_runs_three_sessions_unless_set_from_1_to_64() {
     };
     write_config(&paths, "[providers.work]\ndriver = \"claude\"\n");
     let e = load(&paths).unwrap();
-    assert_eq!(max(&e, "claude"), 3);
-    assert_eq!(max(&e, "work"), 3);
+    assert_eq!(max(&e, "claude"), 5);
+    assert_eq!(max(&e, "work"), 5);
     for (text, n) in [("1", 1), ("64", 64)] {
         write_config(
             &paths,

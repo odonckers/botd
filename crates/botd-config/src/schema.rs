@@ -285,7 +285,7 @@ table! {
         /// session while the instance is at the cap closes its longest-idle session first; when
         /// every session is running a turn, it waits until one closes. A plan's limits assume
         /// ordinary, individual use, and the cap keeps an always-on server within it.
-        max_sessions: MaxSessions = "3", Live, Machine;
+        max_sessions: MaxSessions = "5", Live, Machine;
     }
 }
 

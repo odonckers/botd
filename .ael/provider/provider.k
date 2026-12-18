@@ -33,7 +33,7 @@ ael.Invariant("instances_are_isolated") {
 
 ael.Invariant("provider_sessions_are_capped") {
     title = "Each instance runs a bounded number of sessions"
-    statement = "A provider instance runs at most `providers.<instance>.max_sessions` sessions at once, 3 unless the user sets it. A turn that needs a session while its instance is at the cap first closes the instance's longest-idle session; when none is idle, the turn waits, shown as waiting for a session, until one closes. `bot status` shows each instance's running sessions and its cap."
+    statement = "A provider instance runs at most `providers.<instance>.max_sessions` sessions at once, 5 unless the user sets it. A turn that needs a session while its instance is at the cap first closes the instance's longest-idle session; when none is idle, the turn waits, shown as waiting for a session, until one closes. `bot status` shows each instance's running sessions and its cap."
     rationale = "A plan's limits assume ordinary, individual use. An always-on daemon with bots, workers and routines can pass that without the user noticing, and a cap keeps it visible and in the user's hands."
     category = "budget"
     scope = [ref.component("engine"), ref.component("config"), ref.component("provider_api")]
