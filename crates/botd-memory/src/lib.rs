@@ -19,6 +19,7 @@ mod tokens;
 mod transport;
 
 use std::fmt;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -138,11 +139,10 @@ impl Client {
 
     /// The bot's priming for one turn.
     pub async fn prime(&self, bot: &BotName, request: &PrimeRequest) -> Result<PrimeAnswer, Error> {
-        let watch = self.watch(CallKind::Prime, bot, value(request));
         let call = Call::new(Method::POST, "/v1/prime".to_owned()).body(request);
-        let answer = async { json(&self.send(Some(bot), call).await?) }.await;
-        finish(watch, &answer, value);
-        answer
+        let answer = async { json(&self.send(Some(bot), call).await?) };
+        self.report(CallKind::Prime, bot, value(request), answer, value)
+            .await
     }
 
     /// Stores a memory in the bot's mind and returns its id.
@@ -151,30 +151,34 @@ impl Client {
         struct Created {
             id: MemoryId,
         }
-        let watch = self.watch(CallKind::Remember, bot, value(memory));
         let call = Call::new(Method::POST, "/v1/memories".to_owned()).body(memory);
         let created = async {
             let created: Created = json(&self.send(Some(bot), call).await?)?;
             Ok(created.id)
-        }
-        .await;
-        finish(watch, &created, |id| serde_json::json!({ "id": id }));
-        created
+        };
+        self.report(
+            CallKind::Remember,
+            bot,
+            value(memory),
+            created,
+            |id| serde_json::json!({ "id": id }),
+        )
+        .await
     }
 
     /// Makes one curation call on `mind` as the bot. A call the server's
-    /// capabilities leave out is [`Error::Unsupported`] and never sent. A
-    /// refusal is the answer [`MemoryAnswer::Refused`].
+    /// capabilities do not list is [`Error::Unsupported`] without being
+    /// sent.
     pub async fn curate(
         &self,
         bot: &BotName,
         mind: Mind,
         call: MemoryCall,
     ) -> Result<MemoryAnswer, Error> {
-        let watch = self.watch(CallKind::Curate, bot, call_value(&call));
-        let answer = self.curate_unwatched(bot, mind, call).await;
-        finish(watch, &answer, answer_value);
-        answer
+        let input = call_value(&call);
+        let answer = self.curate_unwatched(bot, mind, call);
+        self.report(CallKind::Curate, bot, input, answer, answer_value)
+            .await
     }
 
     async fn curate_unwatched(
@@ -197,9 +201,30 @@ impl Client {
         }
     }
 
-    fn watch(&self, kind: CallKind, bot: &BotName, input: serde_json::Value) -> Option<Watch> {
-        let observer = self.observer.as_ref()?;
-        Some(Watch::begin(observer, kind, bot, input))
+    /// Runs `call` and reports it to the observer, if there is one, as
+    /// `kind` for `bot`: `input` as it started, and how it ended as
+    /// `describe` shows it. A call dropped before it answers is reported as
+    /// cancelled.
+    async fn report<T>(
+        &self,
+        kind: CallKind,
+        bot: &BotName,
+        input: serde_json::Value,
+        call: impl Future<Output = Result<T, Error>>,
+        describe: impl FnOnce(&T) -> serde_json::Value,
+    ) -> Result<T, Error> {
+        let watch = self
+            .observer
+            .as_ref()
+            .map(|observer| Watch::begin(observer, kind, bot, input));
+        let answer = call.await;
+        if let Some(watch) = watch {
+            watch.finish(match &answer {
+                Ok(answer) => Ok(describe(answer)),
+                Err(error) => Err(error.to_string()),
+            });
+        }
+        answer
     }
 
     async fn curation(
@@ -305,20 +330,6 @@ impl Client {
                 reply.status
             ))),
         }
-    }
-}
-
-/// Reports how a watched call ended.
-fn finish<T>(
-    watch: Option<Watch>,
-    answer: &Result<T, Error>,
-    describe: impl FnOnce(&T) -> serde_json::Value,
-) {
-    if let Some(watch) = watch {
-        watch.finish(match answer {
-            Ok(answer) => Ok(describe(answer)),
-            Err(error) => Err(error.to_string()),
-        });
     }
 }
 
