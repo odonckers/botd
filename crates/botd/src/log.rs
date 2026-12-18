@@ -548,7 +548,7 @@ impl Names {
 }
 
 /// The last eight hex digits of an id, which `bot log show` takes.
-fn short(id: &str) -> &str {
+pub(crate) fn short(id: &str) -> &str {
     let digits = id.bytes().filter(u8::is_ascii_hexdigit).count();
     if digits < 8 {
         return id;

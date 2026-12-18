@@ -27,7 +27,7 @@ echo "Rename the old API." | bot run -              # the prompt from standard i
 
 A prompt is the rest of the command line joined with spaces. `-`, or no prompt on a command line whose input is not a terminal, reads it from standard input.
 
-A task id is a UUID. Every command that takes one also takes a prefix of it, when the prefix names one task.
+A task id is a UUID. Every command that takes one also takes a prefix of it, with or without the hyphens, when the prefix names one task. The lists show each id as the fewest digits, eight at least, that name one task: ids made close together in time, such as a bot's subtasks, start the same way.
 
 ## What the bot does with it
 
@@ -59,4 +59,4 @@ bot task 0193b0a1          # one task in full: brief, journal, outcome, subtasks
 bot task 0193b0a1 --cancel
 ```
 
-`bot tasks` shows each task on a line: the start of its id, its phase, its bot, its title and, for an open task, the latest status line the bot reported. The oldest task comes first. Subtasks are indented under their parent, and a task that is waiting on you is marked. `--bot <name>` shows one bot's tasks. `bot task` also lists the task's threads, each under the thread that started it, and takes `--json`. It reads them from the [wire protocol](./protocol/frames.md#tasks), so a front end of your own can show the same.
+`bot tasks` shows each task on a line: the start of its id, its phase, its bot, its title and, for an open task, the latest status line the bot reported. The oldest task comes first. Subtasks are indented under their parent, and a task that is waiting on you is marked. `--bot <name>` shows one bot's tasks. `bot task` also lists the task's threads, each under the thread that started it and named by the last eight digits of its id, as [`bot log`](./log.md) names it, and takes `--json`. It reads them from the [wire protocol](./protocol/frames.md#tasks), so a front end of your own can show the same.

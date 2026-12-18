@@ -290,7 +290,7 @@ fn render(shell: &ShellSnapshot, tasks: &[&TaskSummary]) -> Vec<String> {
             let mut line = format!(
                 "{}{}  {:<9}  {:<bot_width$}  {}",
                 "  ".repeat(depth),
-                short(task.id),
+                short(shell, task.id),
                 task.phase.name(),
                 bot_name(shell, task),
                 task.title,
@@ -311,9 +311,28 @@ fn bot_name<'a>(shell: &'a ShellSnapshot, task: &TaskSummary) -> &'a str {
     shell.bot(task.bot).map_or("?", |b| b.name.as_str())
 }
 
-/// The start of an id.
-fn short(id: TaskId) -> String {
-    id.to_string().chars().take(8).collect()
+/// The fewest hex digits an id is shown with.
+const SHORT: usize = 8;
+
+/// An id as its hex digits alone.
+fn digits(id: impl std::fmt::Display) -> String {
+    id.to_string().replace('-', "")
+}
+
+/// The start of `id`, at least [`SHORT`] digits and long enough that no other
+/// task's id starts the same way. Ids a bot makes in the same minute share
+/// their first eight digits, so eight are not always enough to name one.
+fn short(shell: &ShellSnapshot, id: TaskId) -> String {
+    abbreviate(shell.tasks.iter().map(|t| t.id), id)
+}
+
+fn abbreviate(all: impl Iterator<Item = TaskId>, id: TaskId) -> String {
+    let full = digits(id);
+    let others: Vec<String> = all.filter(|o| *o != id).map(digits).collect();
+    let len = (SHORT..full.len())
+        .find(|n| others.iter().all(|o| o[..*n] != full[..*n]))
+        .unwrap_or(full.len());
+    full[..len].to_owned()
 }
 
 /// `bot task`: one task in full, or cancels it.
@@ -325,7 +344,7 @@ pub fn show(args: Task, flags: &[String]) -> ExitCode {
             let command = BotCommand::CancelTask { task: task.id };
             let outcome = client.bot_command(task.bot, command_id(), command).await;
             accepted("cancelling the task", outcome)?;
-            eprintln!("cancelled {}", short(task.id));
+            eprintln!("cancelled {}", short(&shell, task.id));
             return Ok(());
         }
         let detail = client.read_task(task.id).await.map_err(fail)?;
@@ -342,12 +361,13 @@ pub fn show(args: Task, flags: &[String]) -> ExitCode {
     })
 }
 
-/// The task whose id is `wanted` or starts with it.
+/// The task whose id is `wanted` or starts with it, with or without hyphens.
 fn find<'a>(shell: &'a ShellSnapshot, wanted: &str) -> Result<&'a TaskSummary, Failed> {
+    let typed = digits(wanted);
     let matching: Vec<&TaskSummary> = shell
         .tasks
         .iter()
-        .filter(|t| t.id.to_string().starts_with(wanted))
+        .filter(|t| digits(t.id).starts_with(&typed))
         .collect();
     match matching.as_slice() {
         [one] => Ok(one),
@@ -375,7 +395,7 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
     }
     if let Some(parent) = task.parent {
         let title = shell.task(parent).map_or("", |t| t.title.as_str());
-        lines.push(format!("part of  {}  {title}", short(parent)));
+        lines.push(format!("part of  {}  {title}", short(shell, parent)));
     }
     if let Some(doing) = task.doing.as_deref().filter(|_| task.phase.is_open()) {
         lines.push(format!("doing    {doing}"));
@@ -404,8 +424,8 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
         &mut lines,
         "subtasks",
         detail.subtasks.iter().map(|id| match shell.task(*id) {
-            Some(t) => format!("{}  {:<9}  {}", short(t.id), t.phase.name(), t.title),
-            None => short(*id),
+            Some(t) => format!("{}  {:<9}  {}", short(shell, t.id), t.phase.name(), t.title),
+            None => short(shell, *id),
         }),
     );
     let workers: Vec<&ThreadSummary> = task
@@ -437,7 +457,7 @@ fn thread_lines(workers: &[&ThreadSummary]) -> Vec<String> {
             format!(
                 "{}{}  {:<7}  {}",
                 "  ".repeat(depth),
-                thread.id.to_string().chars().take(8).collect::<String>(),
+                crate::log::short(&thread.id.to_string()),
                 status_word(thread),
                 thread.title
             )
@@ -511,6 +531,19 @@ mod tests {
             }
         );
         assert!(selector(Some("~someone/x")).is_err());
+    }
+
+    #[test]
+    fn ids_made_in_the_same_minute_are_shown_with_enough_digits_to_tell_them_apart() {
+        // Time-ordered ids share their first digits: these two agree on 13.
+        let first = TaskId::from_u128(0x01a2_880d_c071_73dd_9e4f_4b23_1111_31b5);
+        let second = TaskId::from_u128(0x01a2_880d_c071_7a10_8000_0000_0000_0001);
+        let other = TaskId::from_u128(0x62a2_2748_0c05_5a69_852f_db31_11fe_5e5e);
+        let all = [first, second, other];
+        assert_eq!(abbreviate(all.into_iter(), other), "62a22748");
+        assert_eq!(abbreviate(all.into_iter(), first), "01a2880dc07173");
+        assert_eq!(abbreviate(all.into_iter(), second), "01a2880dc0717a");
+        assert_eq!(abbreviate([first].into_iter(), first), "01a2880d");
     }
 
     #[test]

@@ -288,24 +288,45 @@ async fn subtasks_and_workers_are_shown_under_what_started_them() {
         "create_subtask",
         &json!({"parent": task, "title": "The first part", "brief": "A part."}),
     );
+    let second = agent.call(
+        "create_subtask",
+        &json!({"parent": task, "title": "The second part", "brief": "Another part."}),
+    );
     agent.call(
         "start_worker",
         &json!({"task": task, "prompt": "Edit the parser."}),
     );
-    let listed = until(&home, &["tasks"], "The first part");
+    let listed = until(&home, &["tasks"], "The second part");
     let lines: Vec<&str> = listed.lines().collect();
-    assert_eq!(lines.len(), 2, "{listed}");
+    assert_eq!(lines.len(), 3, "{listed}");
     assert!(lines[0].contains("Build it."), "{listed}");
-    assert!(
-        lines[1].starts_with("  ") && lines[1].contains("The first part"),
-        "{listed}"
-    );
+    for (line, title) in [(lines[1], "The first part"), (lines[2], "The second part")] {
+        assert!(line.starts_with("  ") && line.contains(title), "{listed}");
+    }
+    // Ids made together start alike, so the list shows more of them, and what
+    // it shows names the task.
+    for (line, made, title) in [
+        (lines[1], &subtask, "The first part"),
+        (lines[2], &second, "The second part"),
+    ] {
+        let shown = line.split_whitespace().next().unwrap();
+        assert!(
+            made["task"]
+                .as_str()
+                .unwrap()
+                .replace('-', "")
+                .starts_with(shown)
+        );
+        let one = home.bot(&["task", shown]);
+        assert!(
+            String::from_utf8_lossy(&one.stdout).contains(title),
+            "{shown}"
+        );
+    }
     let shown = until(&home, &["task", &task.to_string()], "Edit the parser.");
+    assert!(shown.contains("subtasks\n  "), "{shown}");
     assert!(
-        shown.contains(&format!(
-            "subtasks\n  {}",
-            &subtask["task"].as_str().unwrap()[..8]
-        )),
+        shown.contains("The first part") && shown.contains("The second part"),
         "{shown}"
     );
     stop(served).await;
