@@ -5,10 +5,11 @@ mod support;
 
 use std::time::Duration;
 
-use botd_store::{
-    Answer, Attachments, Durability, Filter, LogError, LogReader, Order, OrderBy, Query, Store,
-    Target, Viewer, WRITE_LOCK,
+use botd_domain::{
+    ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
+    ActivityQuery, ActivitySelect, ThreadId,
 };
+use botd_store::{Attachments, Durability, LogError, LogReader, Store, Target, Viewer, WRITE_LOCK};
 use serde_json::{Value, json};
 use support::{Session, TestDatabase, count, open};
 
@@ -61,6 +62,8 @@ impl Log {
         self.steps += 1;
         let id = format!("018f0000-0000-7000-8000-{:012x}", self.steps);
         let text = |v: Option<&str>| v.map_or("NULL".to_owned(), |v| format!("'{v}'"));
+        let session = session.map(|name| thread_id(name).to_string());
+        let session = session.as_deref();
         let body = body.map_or("NULL".to_owned(), |b| format!("'{b}'::jsonb"));
         self.session.execute(&format!(
             "INSERT INTO steps (id, at, bot, session, thread, kind, phase, span, origin, summary, body)
@@ -78,24 +81,23 @@ impl Log {
         let at = 1_780_308_060_000_u64 + u64::from(sequence) * 1000;
         self.session.execute(&format!(
             "INSERT INTO events (sequence, stream, version, command_id, recorded_at, schema_version, type, payload)
-             VALUES ({sequence}, 'thread:{thread}', {sequence}, 'c{sequence}', {at}, 1, '{kind}',
-                     '{{\"type\":\"{kind}\",\"turn\":\"t{sequence}\"}}')"
+             VALUES ({sequence}, 'thread:{}', {sequence}, 'c{sequence}', {at}, 1, '{kind}',
+                     '{{\"type\":\"{kind}\",\"turn\":\"t{sequence}\"}}')",
+            thread_id(thread)
         ));
     }
 
-    fn rows(&mut self, viewer: &Viewer, filter: Filter) -> Vec<Value> {
-        match self
-            .reader
-            .query(viewer, &Query::Filter(filter))
-            .expect("query")
-        {
-            Answer::Rows { rows, .. } => rows,
-            Answer::Spans { spans, .. } => spans,
+    /// The rows or the spans a filter finds, as the JSON they have on the wire.
+    fn rows(&mut self, viewer: &Viewer, filter: ActivityFilter) -> Vec<Value> {
+        let found = match self.reader.query(viewer, &ask(filter)).expect("query") {
+            ActivityAnswer::Rows { rows, .. } => json(&rows),
+            ActivityAnswer::Spans { spans, .. } => json(&spans),
             other => panic!("not rows: {other:?}"),
-        }
+        };
+        found.as_array().expect("a list").clone()
     }
 
-    fn kinds(&mut self, viewer: &Viewer, filter: Filter) -> Vec<String> {
+    fn kinds(&mut self, viewer: &Viewer, filter: ActivityFilter) -> Vec<String> {
         self.rows(viewer, filter)
             .iter()
             .map(|row| row["kind"].as_str().unwrap_or_default().to_owned())
@@ -103,12 +105,12 @@ impl Log {
     }
 
     fn sql(&mut self, viewer: &Viewer, statement: &str) -> Result<Vec<Vec<Value>>, LogError> {
-        let query = Query::Sql {
+        let query = ActivityQuery::Sql {
             statement: statement.to_owned(),
             limit: None,
         };
         match self.reader.query(viewer, &query)? {
-            Answer::Sql { rows, .. } => Ok(rows),
+            ActivityAnswer::Sql { rows, .. } => Ok(rows),
             other => panic!("not sql: {other:?}"),
         }
     }
@@ -121,12 +123,44 @@ fn bot(name: &str, oversees: &[&str]) -> Viewer {
     }
 }
 
-fn session(id: &str) -> Viewer {
-    Viewer::Session { id: id.to_owned() }
+/// The thread a test calls `name`: the same id each time, as a UUID.
+fn thread_id(name: &str) -> ThreadId {
+    let mut bytes = [0_u8; 16];
+    for (byte, b) in bytes.iter_mut().zip(name.bytes()) {
+        *byte = b;
+    }
+    ThreadId::from_u128(u128::from_be_bytes(bytes))
 }
 
-fn filter() -> Filter {
-    Filter::default()
+fn session(name: &str) -> Viewer {
+    Viewer::Session(thread_id(name))
+}
+
+/// The cursor that continues after `row`, going by its `key`: `at` or `written`.
+fn cursor(row: &Value, key: &str) -> ActivityCursor {
+    format!(
+        "{}|{}",
+        row[key].as_str().unwrap(),
+        row["id"].as_str().unwrap()
+    )
+    .parse()
+    .expect("a cursor")
+}
+
+fn json(value: &impl serde::Serialize) -> Value {
+    serde_json::to_value(value).expect("JSON")
+}
+
+fn ask(filter: ActivityFilter) -> ActivityQuery {
+    ActivityQuery::Filter(Box::new(filter))
+}
+
+fn bound(text: &str) -> ActivityBound {
+    text.parse().expect("a time")
+}
+
+fn filter() -> ActivityFilter {
+    ActivityFilter::default()
 }
 
 /// Two bots, and two sessions that belong to no bot, each with steps and events.
@@ -173,8 +207,8 @@ fn a_bot_reads_only_its_own_rows() {
     assert_eq!(sorted(beta), ["beta.one"]);
     let events = log.rows(
         &bot("beta", &[]),
-        Filter {
-            kinds: vec!["event.*".into()],
+        ActivityFilter {
+            kind: vec!["event.*".into()],
             ..filter()
         },
     );
@@ -397,11 +431,11 @@ fn a_statement_that_runs_too_long_is_cancelled() {
 #[test]
 fn a_statement_returns_at_most_its_row_limit() {
     let mut log = populated();
-    let query = Query::Sql {
+    let query = ActivityQuery::Sql {
         statement: "select n, 'x' as label from generate_series(1, 50) as n".into(),
         limit: Some(10),
     };
-    let Answer::Sql {
+    let ActivityAnswer::Sql {
         columns,
         rows,
         truncated,
@@ -414,11 +448,11 @@ fn a_statement_returns_at_most_its_row_limit() {
     assert!(truncated);
     assert_eq!(rows[9], [json!(10), json!("x")]);
     // The columns are named when no row comes back, and a comment may end it.
-    let empty = Query::Sql {
+    let empty = ActivityQuery::Sql {
         statement: "select id, kind from steps where false -- nothing;".into(),
         limit: None,
     };
-    let Answer::Sql {
+    let ActivityAnswer::Sql {
         columns,
         rows,
         truncated,
@@ -430,7 +464,7 @@ fn a_statement_returns_at_most_its_row_limit() {
         (columns, rows.len(), truncated),
         (vec!["id".into(), "kind".into()], 0, false)
     );
-    let zero = Query::Sql {
+    let zero = ActivityQuery::Sql {
         statement: "select 1".into(),
         limit: Some(0),
     };
@@ -443,11 +477,11 @@ fn a_statement_returns_at_most_its_row_limit() {
 #[test]
 fn filters_narrow_rows() {
     let mut log = populated();
-    let by = |log: &mut Log, f: Filter| log.kinds(&Viewer::Admin, f);
+    let by = |log: &mut Log, f: ActivityFilter| log.kinds(&Viewer::Admin, f);
     assert_eq!(
         by(
             &mut log,
-            Filter {
+            ActivityFilter {
                 bot: Some("beta".into()),
                 ..filter()
             }
@@ -457,8 +491,8 @@ fn filters_narrow_rows() {
     assert_eq!(
         by(
             &mut log,
-            Filter {
-                session: Some("s2".into()),
+            ActivityFilter {
+                session: Some(thread_id("s2").to_string()),
                 ..filter()
             }
         ),
@@ -467,8 +501,8 @@ fn filters_narrow_rows() {
     assert_eq!(
         by(
             &mut log,
-            Filter {
-                thread: Some("s1".into()),
+            ActivityFilter {
+                thread: Some(thread_id("s1").to_string()),
                 ..filter()
             }
         ),
@@ -477,7 +511,7 @@ fn filters_narrow_rows() {
     assert_eq!(
         by(
             &mut log,
-            Filter {
+            ActivityFilter {
                 task: Some("t".into()),
                 ..filter()
             }
@@ -487,8 +521,8 @@ fn filters_narrow_rows() {
     assert_eq!(
         by(
             &mut log,
-            Filter {
-                kinds: vec!["alpha.*".into()],
+            ActivityFilter {
+                kind: vec!["alpha.*".into()],
                 ..filter()
             }
         ),
@@ -497,8 +531,8 @@ fn filters_narrow_rows() {
     assert_eq!(
         by(
             &mut log,
-            Filter {
-                kinds: vec!["beta.one".into(), "s?.one".into(), "s1.*".into()],
+            ActivityFilter {
+                kind: vec!["beta.one".into(), "s?.one".into(), "s1.*".into()],
                 ..filter()
             }
         ),
@@ -510,11 +544,11 @@ fn filters_narrow_rows() {
 #[test]
 fn filters_narrow_rows_by_text_and_time() {
     let mut log = populated();
-    let by = |log: &mut Log, f: Filter| log.kinds(&Viewer::Admin, f);
+    let by = |log: &mut Log, f: ActivityFilter| log.kinds(&Viewer::Admin, f);
     assert_eq!(
         by(
             &mut log,
-            Filter {
+            ActivityFilter {
                 grep: Some("AGAIN".into()),
                 ..filter()
             }
@@ -525,7 +559,7 @@ fn filters_narrow_rows_by_text_and_time() {
     assert_eq!(
         by(
             &mut log,
-            Filter {
+            ActivityFilter {
                 grep: Some("%".into()),
                 ..filter()
             }
@@ -536,10 +570,10 @@ fn filters_narrow_rows_by_text_and_time() {
     assert_eq!(
         by(
             &mut log,
-            Filter {
-                since: Some("2026-06-01T10:00:03Z".into()),
-                until: Some("2026-06-01 10:00:04+00".into()),
-                kinds: vec!["s*".into()],
+            ActivityFilter {
+                since: Some(bound("2026-06-01T10:00:03Z")),
+                until: Some(bound("2026-06-01 10:00:04+00")),
+                kind: vec!["s*".into()],
                 ..filter()
             }
         ),
@@ -547,8 +581,8 @@ fn filters_narrow_rows_by_text_and_time() {
     );
     let long_ago = by(
         &mut log,
-        Filter {
-            since: Some("1h".into()),
+        ActivityFilter {
+            since: Some(bound("1h")),
             ..filter()
         },
     );
@@ -559,25 +593,15 @@ fn filters_narrow_rows_by_text_and_time() {
     assert_eq!(
         by(
             &mut log,
-            Filter {
-                until: Some("1h".into()),
-                kinds: vec!["alpha.*".into()],
+            ActivityFilter {
+                until: Some(bound("1h")),
+                kind: vec!["alpha.*".into()],
                 ..filter()
             }
         )
         .len(),
         2
     );
-    assert!(matches!(
-        log.reader.query(
-            &Viewer::Admin,
-            &Query::Filter(Filter {
-                since: Some("soon".into()),
-                ..filter()
-            })
-        ),
-        Err(LogError::Invalid(_))
-    ));
 }
 
 #[test]
@@ -601,7 +625,7 @@ fn a_filter_greps_the_body() {
     assert_eq!(
         log.kinds(
             &Viewer::Admin,
-            Filter {
+            ActivityFilter {
                 grep: Some("--workspace".into()),
                 ..filter()
             }
@@ -626,25 +650,32 @@ fn a_listing_pages_by_cursor_in_either_order() {
         );
     }
     for (order, expected) in [
-        (Order::Asc, vec!["k1", "k2", "k3", "k4", "k5", "k6", "k7"]),
-        (Order::Desc, vec!["k7", "k6", "k5", "k4", "k3", "k2", "k1"]),
+        (
+            ActivityOrder::Asc,
+            vec!["k1", "k2", "k3", "k4", "k5", "k6", "k7"],
+        ),
+        (
+            ActivityOrder::Desc,
+            vec!["k7", "k6", "k5", "k4", "k3", "k2", "k1"],
+        ),
     ] {
         let mut seen = Vec::new();
         let mut after = None;
         let mut pages = 0;
         loop {
-            let query = Query::Filter(Filter {
+            let query = ask(ActivityFilter {
                 order,
                 limit: Some(3),
                 after: after.clone(),
                 ..filter()
             });
-            let Answer::Rows { rows, next } = log.reader.query(&Viewer::Admin, &query).unwrap()
+            let ActivityAnswer::Rows { rows, next } =
+                log.reader.query(&Viewer::Admin, &query).unwrap()
             else {
                 panic!("not rows");
             };
             assert!(rows.len() <= 3);
-            seen.extend(rows.iter().map(|r| r["kind"].as_str().unwrap().to_owned()));
+            seen.extend(rows.iter().map(|r| r.kind.clone()));
             pages += 1;
             match next {
                 Some(cursor) => after = Some(cursor),
@@ -657,15 +688,7 @@ fn a_listing_pages_by_cursor_in_either_order() {
             "{order:?}"
         );
     }
-    let bad = Query::Filter(Filter {
-        after: Some("later".into()),
-        ..filter()
-    });
-    assert!(matches!(
-        log.reader.query(&Viewer::Admin, &bad),
-        Err(LogError::Invalid(_))
-    ));
-    let over = Query::Filter(Filter {
+    let over = ask(ActivityFilter {
         limit: Some(1001),
         ..filter()
     });
@@ -710,8 +733,8 @@ fn spans_pair_starts_with_ends_and_open_ones_are_listed() {
     log.step("10:00:05", (None, Some("s1")), "reply.received", "a point");
     let spans = log.rows(
         &Viewer::Admin,
-        Filter {
-            spans: true,
+        ActivityFilter {
+            select: ActivitySelect::Spans,
             ..filter()
         },
     );
@@ -723,8 +746,8 @@ fn spans_pair_starts_with_ends_and_open_ones_are_listed() {
     assert!(spans[1]["duration_ms"].is_null());
     let open = log.rows(
         &Viewer::Admin,
-        Filter {
-            open: true,
+        ActivityFilter {
+            select: ActivitySelect::OpenSpans,
             ..filter()
         },
     );
@@ -732,9 +755,9 @@ fn spans_pair_starts_with_ends_and_open_ones_are_listed() {
     assert_eq!(open[0]["kind"], "tool.call");
     let tools = log.rows(
         &Viewer::Admin,
-        Filter {
-            spans: true,
-            kinds: vec!["tool.*".into()],
+        ActivityFilter {
+            select: ActivitySelect::Spans,
+            kind: vec!["tool.*".into()],
             grep: Some("cargo".into()),
             ..filter()
         },
@@ -744,8 +767,8 @@ fn spans_pair_starts_with_ends_and_open_ones_are_listed() {
     assert_eq!(
         log.rows(
             &session("s2"),
-            Filter {
-                spans: true,
+            ActivityFilter {
+                select: ActivitySelect::Spans,
                 ..filter()
             }
         ),
@@ -754,8 +777,8 @@ fn spans_pair_starts_with_ends_and_open_ones_are_listed() {
     assert_eq!(
         log.rows(
             &session("s1"),
-            Filter {
-                spans: true,
+            ActivityFilter {
+                select: ActivitySelect::Spans,
                 ..filter()
             }
         )
@@ -780,17 +803,19 @@ fn show_finds_a_row_or_a_span_by_the_end_of_its_id() {
         "a turn",
         Some(&json!({"prompt": "go"})),
     );
-    let show =
-        |log: &mut Log, who: &Viewer, id: &str| log.reader.query(who, &Query::Show(id.to_owned()));
-    let Answer::Row(row) = show(&mut log, &Viewer::Admin, &id).unwrap() else {
+    let show = |log: &mut Log, who: &Viewer, id: &str| {
+        log.reader
+            .query(who, &ActivityQuery::Show { id: id.to_owned() })
+    };
+    let ActivityAnswer::Row { row } = show(&mut log, &Viewer::Admin, &id).unwrap() else {
         panic!("not a row")
     };
-    assert_eq!(row["summary"], "first");
-    let Answer::Row(row) = show(&mut log, &Viewer::Admin, &id[28..]).unwrap() else {
+    assert_eq!(json(&row)["summary"], "first");
+    let ActivityAnswer::Row { row } = show(&mut log, &Viewer::Admin, &id[28..]).unwrap() else {
         panic!("not a row")
     };
-    assert_eq!(row["kind"], "one", "the last eight digits");
-    let Answer::Row(event) = show(
+    assert_eq!(row.kind, "one", "the last eight digits");
+    let ActivityAnswer::Row { row: event } = show(
         &mut log,
         &Viewer::Admin,
         "00000000-0000-8000-8000-000000000007",
@@ -798,12 +823,13 @@ fn show_finds_a_row_or_a_span_by_the_end_of_its_id() {
     .unwrap() else {
         panic!("not a row")
     };
-    assert_eq!(event["kind"], "event.turn_queued");
-    assert_eq!(event["body"]["turn"], "t7");
-    let Answer::Span(found) = show(&mut log, &Viewer::Admin, "feedbeef").unwrap() else {
+    assert_eq!(event.kind, "event.turn_queued");
+    assert_eq!(event.body.unwrap()["turn"], "t7");
+    let ActivityAnswer::Span { span: found } = show(&mut log, &Viewer::Admin, "feedbeef").unwrap()
+    else {
         panic!("not a span")
     };
-    assert_eq!(found["start_body"], json!({"prompt": "go"}));
+    assert_eq!(found.start_body, Some(json!({"prompt": "go"})));
     // Eight digits that name two rows, or none.
     for first in ["aaaa", "bbbb"] {
         log.session.execute(&format!(
@@ -827,7 +853,7 @@ fn show_finds_a_row_or_a_span_by_the_end_of_its_id() {
     );
     assert!(matches!(
         show(&mut log, &session("s1"), &id),
-        Ok(Answer::Row(_))
+        Ok(ActivityAnswer::Row { .. })
     ));
 }
 
@@ -844,17 +870,22 @@ fn prune_deletes_old_steps_and_never_events() {
     );
     log.event(1, "s1", "turn_queued");
     assert_eq!(count(&log.session, "SELECT count(*) FROM events"), 1);
-    assert!(matches!(
-        log.reader.prune("tomorrow", &files),
-        Err(LogError::Invalid(_))
-    ));
-    assert_eq!(log.reader.prune("2020-06-01", &files).unwrap().steps, 1);
     assert_eq!(
-        log.reader.prune("2020-06-01", &files).unwrap().steps,
+        log.reader
+            .prune(&bound("2020-06-01"), &files)
+            .unwrap()
+            .steps,
+        1
+    );
+    assert_eq!(
+        log.reader
+            .prune(&bound("2020-06-01"), &files)
+            .unwrap()
+            .steps,
         0,
         "a second prune finds nothing"
     );
-    assert_eq!(log.reader.prune("1h", &files).unwrap().steps, 1);
+    assert_eq!(log.reader.prune(&bound("1h"), &files).unwrap().steps, 1);
     assert_eq!(
         log.kinds(&Viewer::Admin, filter()),
         ["event.turn_queued", "new.one"]
@@ -901,12 +932,13 @@ fn a_database_at_schema_2_gets_the_readers_when_it_is_opened() {
         "3"
     );
     let mut reader = LogReader::open(db.target()).unwrap();
-    direct.execute(
+    direct.execute(&format!(
         "INSERT INTO steps (id, at, session, kind, origin, summary)
-         VALUES ('018f0000-0000-7000-8000-000000000001', now(), 's1', 'k', '\"daemon\"', 'x')",
-    );
-    let Answer::Rows { rows, .. } = reader
-        .query(&session("s1"), &Query::Filter(Filter::default()))
+         VALUES ('018f0000-0000-7000-8000-000000000001', now(), '{}', 'k', '\"daemon\"', 'x')",
+        thread_id("s1")
+    ));
+    let ActivityAnswer::Rows { rows, .. } = reader
+        .query(&session("s1"), &ask(ActivityFilter::default()))
         .unwrap()
     else {
         panic!("not rows");
@@ -933,10 +965,10 @@ fn without_the_right_to_make_roles_only_the_user_reads() {
         .expect("a url for the limited role");
     let store = Store::open(&limited, Durability::Normal).expect("the owner migrates");
     let mut reader = LogReader::open(&limited).expect("the reader opens without a login");
-    let query = Query::Filter(Filter::default());
+    let query = ask(ActivityFilter::default());
     assert!(matches!(
         reader.query(&Viewer::Admin, &query),
-        Ok(Answer::Rows { .. })
+        Ok(ActivityAnswer::Rows { .. })
     ));
     let refused = reader.query(&session("s1"), &query);
     assert!(
@@ -960,13 +992,13 @@ fn the_login_survives_a_reopen_and_keeps_its_password() {
         .scalar("SELECT value FROM meta WHERE key = 'log_login_password'");
     assert_eq!(before, after);
     assert_eq!(before.len(), 64);
-    let Answer::Rows { rows, .. } = reader
-        .query(&session("s1"), &Query::Filter(Filter::default()))
+    let ActivityAnswer::Rows { rows, .. } = reader
+        .query(&session("s1"), &ask(ActivityFilter::default()))
         .unwrap()
     else {
         panic!("not rows");
     };
-    assert_eq!(rows, Vec::<Value>::new());
+    assert_eq!(rows, Vec::new());
 }
 
 /// Whether a writer could take the write lock now, from a connection of its own.
@@ -1085,32 +1117,40 @@ fn a_bot_reaches_exactly_the_list_it_asks_with() {
 
 /// A log of the size the reviewers measured: 100 000 events and 300 000
 /// steps, spread over 1 000 sessions, a third of the steps also a bot's.
+/// The SQL of a thread id from `n`, which the bulk log spreads its rows over.
+/// Thread `k` is `ThreadId::from_u128(k)`.
+const BULK_THREAD: &str = "('00000000-0000-0000-0000-' || lpad(to_hex(n % 1000), 12, '0'))";
+
+/// The session of the bulk log that went quiet.
+const QUIET: ThreadId = ThreadId::from_u128(0xffff);
+
 fn bulk() -> Log {
     let log = Log::new();
-    log.session.execute(
+    log.session.execute(&format!(
         "INSERT INTO steps (id, at, bot, session, thread, kind, phase, origin, summary)
          SELECT ('018f0000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid,
                 timestamptz '2026-06-01 00:00:00+00' + n * interval '10 milliseconds',
                 CASE WHEN n % 3 = 0 THEN 'bot' || (n % 100) END,
-                'session' || (n % 1000), 'session' || (n % 1000),
+                {BULK_THREAD}, {BULK_THREAD},
                 'tool.call', 'point', '\"daemon\"', 'step ' || n
-         FROM generate_series(1, 300000) AS n",
-    );
-    log.session.execute(
+         FROM generate_series(1, 300000) AS n"
+    ));
+    log.session.execute(&format!(
         "INSERT INTO events (sequence, stream, version, command_id, recorded_at, schema_version,
                              type, payload)
-         SELECT n, 'thread:session' || (n % 1000), n / 1000 + 1, 'c' || n,
+         SELECT n, 'thread:' || {BULK_THREAD}, n / 1000 + 1, 'c' || n,
                 1780272000000 + n * 30, 1, 'turn_queued',
-                '{\"type\":\"turn_queued\",\"turn\":\"t' || n || '\"}'
-         FROM generate_series(1, 100000) AS n",
-    );
+                '{{\"type\":\"turn_queued\",\"turn\":\"t' || n || '\"}}'
+         FROM generate_series(1, 100000) AS n"
+    ));
     // A session that went quiet long before the rest, so the newest rows of
     // the log are all someone else's.
     for n in 1..=3 {
+        let quiet = QUIET;
         log.session.execute(&format!(
             "INSERT INTO steps (id, at, session, thread, kind, origin, summary)
              VALUES ('018e0000-0000-7000-8000-{n:012x}', timestamptz '2026-05-01 00:00:00+00' + {n} * interval '1 second',
-                     'quiet', 'quiet', 'tool.call', '\"daemon\"', 'old {n}')"
+                     '{quiet}', '{quiet}', 'tool.call', '\"daemon\"', 'old {n}')"
         ));
     }
     // What autovacuum would have done by the time anyone reads.
@@ -1122,7 +1162,7 @@ fn bulk() -> Log {
 #[test]
 fn a_reader_of_a_large_log_is_as_quick_as_an_index_allows() {
     let mut log = bulk();
-    let slowest = |log: &mut Log, viewer: &Viewer, filter: Filter| {
+    let slowest = |log: &mut Log, viewer: &Viewer, filter: ActivityFilter| {
         // The first run finds out what is cached, so the second is the one timed.
         let first = log.rows(viewer, filter.clone()).len();
         let started = std::time::Instant::now();
@@ -1130,20 +1170,20 @@ fn a_reader_of_a_large_log_is_as_quick_as_an_index_allows() {
         assert_eq!(rows.len(), first);
         (rows.len(), started.elapsed())
     };
-    let newest = Filter {
+    let newest = ActivityFilter {
         limit: Some(100),
-        order: Order::Desc,
+        order: ActivityOrder::Desc,
         ..filter()
     };
-    let by_kind = Filter {
-        kinds: vec!["tool.*".into()],
-        since: Some("2026-06-01T00:10:00Z".into()),
+    let by_kind = ActivityFilter {
+        kind: vec!["tool.*".into()],
+        since: Some(bound("2026-06-01T00:10:00Z")),
         ..filter()
     };
     let mut report = Vec::new();
     for (name, viewer) in [
-        ("session", session("session7")),
-        ("quiet session", session("quiet")),
+        ("session", Viewer::Session(ThreadId::from_u128(7))),
+        ("quiet session", Viewer::Session(QUIET)),
         ("bot", bot("bot7", &["bot8", "bot9"])),
         ("admin", Viewer::Admin),
     ] {
@@ -1159,24 +1199,23 @@ fn a_reader_of_a_large_log_is_as_quick_as_an_index_allows() {
     // A follower's poll: the rows written after the newest one.
     let newest = log.rows(
         &Viewer::Admin,
-        Filter {
-            order_by: OrderBy::Written,
-            order: Order::Desc,
+        ActivityFilter {
+            order_by: ActivityOrderBy::Written,
+            order: ActivityOrder::Desc,
             limit: Some(1),
             ..filter()
         },
     );
-    let cursor = format!(
-        "{}|{}",
-        newest[0]["written"].as_str().unwrap(),
-        newest[0]["id"].as_str().unwrap()
-    );
-    let poll = Filter {
-        order_by: OrderBy::Written,
+    let cursor = cursor(&newest[0], "written");
+    let poll = ActivityFilter {
+        order_by: ActivityOrderBy::Written,
         after: Some(cursor),
         ..filter()
     };
-    for (name, viewer) in [("admin", Viewer::Admin), ("session", session("session7"))] {
+    for (name, viewer) in [
+        ("admin", Viewer::Admin),
+        ("session", Viewer::Session(ThreadId::from_u128(7))),
+    ] {
         let (rows, took) = slowest(&mut log, &viewer, poll.clone());
         report.push(format!(
             "{name} poll after the newest: {rows} rows in {took:?}"
@@ -1210,14 +1249,14 @@ fn prune_deletes_the_body_files_nothing_names_any_more() {
          VALUES (1, 'thread:s1', 1, 'c1', 1780308061000, 1, 'turn_queued',
                  '{{\"attachments\":[{{\"hash\":\"{event}\"}}]}}')"
     ));
-    let gone = log.reader.prune("1d", &files).unwrap();
+    let gone = log.reader.prune(&bound("1d"), &files).unwrap();
     assert_eq!((gone.steps, gone.bodies), (3, 1));
     let exists = |hash: &botd_domain::ContentHash| folder.path().join(hash.hex()).exists();
     assert!(!exists(&alone), "no step names it any more");
     assert!(exists(&shared), "a step that remains names it");
     assert!(exists(&event), "an event names it");
     // A file that is already gone is not an error, and not counted.
-    let again = log.reader.prune("1d", &files).unwrap();
+    let again = log.reader.prune(&bound("1d"), &files).unwrap();
     assert_eq!((again.steps, again.bodies), (0, 0));
 }
 
@@ -1225,18 +1264,11 @@ fn prune_deletes_the_body_files_nothing_names_any_more() {
 fn a_step_written_late_is_found_by_when_it_was_written() {
     let mut log = Log::new();
     let first = log.step("10:00:05", (None, Some("s1")), "first", "first");
-    let cursor = |row: &Value, key: &str| {
-        format!(
-            "{}|{}",
-            row[key].as_str().unwrap(),
-            row["id"].as_str().unwrap()
-        )
-    };
     let last = log.rows(
         &Viewer::Admin,
-        Filter {
-            order_by: OrderBy::Written,
-            order: Order::Desc,
+        ActivityFilter {
+            order_by: ActivityOrderBy::Written,
+            order: ActivityOrder::Desc,
             limit: Some(1),
             ..filter()
         },
@@ -1245,30 +1277,30 @@ fn a_step_written_late_is_found_by_when_it_was_written() {
     let (written, at) = (cursor(&last[0], "written"), cursor(&last[0], "at"));
     // Stamped an hour before the first, and written after it.
     log.step("09:00:00", (None, Some("s1")), "late", "late");
-    let after_written = |log: &mut Log, by, after: &str| {
+    let after_written = |log: &mut Log, by, after: &ActivityCursor| {
         log.kinds(
             &Viewer::Admin,
-            Filter {
+            ActivityFilter {
                 order_by: by,
-                after: Some(after.to_owned()),
+                after: Some(after.clone()),
                 ..filter()
             },
         )
     };
     assert_eq!(
-        after_written(&mut log, OrderBy::Written, &written),
+        after_written(&mut log, ActivityOrderBy::Written, &written),
         ["late"]
     );
     assert!(
-        after_written(&mut log, OrderBy::At, &at).is_empty(),
+        after_written(&mut log, ActivityOrderBy::At, &at).is_empty(),
         "going by when it happened, the late step is before the cursor"
     );
     // Spans have no write order.
     let spans = log.reader.query(
         &Viewer::Admin,
-        &Query::Filter(Filter {
-            order_by: OrderBy::Written,
-            spans: true,
+        &ask(ActivityFilter {
+            order_by: ActivityOrderBy::Written,
+            select: ActivitySelect::Spans,
             ..filter()
         }),
     );

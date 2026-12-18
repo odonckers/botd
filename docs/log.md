@@ -99,7 +99,7 @@ bot log sql "select kind, count(*) as n from activity group by kind order by n d
 
 | Relation | Holds |
 | --- | --- |
-| `activity` | Every step and every event, with `id`, `at`, `bot`, `session`, `thread`, `task`, `turn`, `kind`, `phase`, `span`, `origin`, `summary`, `body` and `body_attachment`. |
+| `activity` | Every step and every event, with `id`, `at`, `bot`, `session`, `thread`, `task`, `turn`, `kind`, `phase`, `span`, `origin`, `summary`, `body`, `body_attachment` and `written`, the time the row was written. |
 | `spans` | One row for each span, with `span`, `kind`, `bot`, `session`, `thread`, `task`, `turn`, `origin`, `summary`, `started`, `ended`, `duration`, `open`, `start_id`, `end_id`, `start_body`, `end_body`, `start_attachment` and `end_attachment`. |
 | `steps`, `events` | The tables behind `activity`. |
 
@@ -125,15 +125,9 @@ bot log -f
 
 You read everything. An agent that runs `bot log` from its shell reads the steps and events of its own session and nothing else. The server tells which session by the provider process the connection comes from. The process ledger records the thread each provider process serves, and a connection from that process group, or from a descendant of it, reads as that thread. When the server cannot tell the thread, it refuses the request with `forbidden`.
 
-PostgreSQL enforces this, so a mistake in a query cannot show an agent another session's history. For each session, botd makes a database role that has no login. Row-level security on `events` and `steps` limits that role to its own rows. A bot's role will read its own rows and those of the bots it oversees, when bots exist.
+A bot's agent reads the steps of its bot and of the bots it oversees, the list its bot was last made with, and no others. A bot that oversees a bot that oversees a third does not read the third. Bots keep no threads yet, so a bot's agent reads steps only.
 
-An agent's question runs like this:
-
-1. The server connects as a login role that owns nothing and cannot read any table.
-2. It starts a read-only transaction, with a statement timeout, and gives the login the right to switch to the session's role for that transaction.
-3. It switches to the session's role, runs the one statement, and rolls the transaction back.
-
-`RESET ROLE` in a statement returns to the login, which reads nothing. `SET ROLE` to another session's role is refused, because the login holds no right to it. A statement cannot commit, because the server runs it as a single prepared query inside a wrapper. An agent can read the `activity` and `spans` views and the `events` and `steps` tables, and no other table.
+PostgreSQL enforces this, so a mistake in a query cannot show an agent another session's history. An agent's statement runs in a read-only transaction as a role that sees only its own rows, and stops after 10 seconds. It cannot write, switch to another role, run a second statement, commit, or hold a lock past its question. It can read the `activity` and `spans` views and the `events` and `steps` tables, and no other table. The mechanism is described once, in the module documentation of the `log` module of `botd-store`.
 
 An agent cannot prune. An observer, which is a connection botd could not identify, cannot read the activity log or prune it.
 

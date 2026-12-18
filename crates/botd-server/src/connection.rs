@@ -30,14 +30,31 @@ pub const HEARTBEAT: Duration = Duration::from_secs(10);
 /// that sends requests and reads nothing costs a bounded amount.
 pub(crate) const MAX_IN_FLIGHT: usize = 64;
 
-/// Who is on the other end: the role the server decided on, and for an
-/// agent the thread whose provider process it runs in.
+/// Who is on the other end, as the server decided from its process.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Caller {
-    pub(crate) role: Role,
-    /// Set for an agent whose provider process the ledger names a thread
-    /// for. It is the one thread the agent may read the activity of.
-    pub(crate) thread: Option<ThreadId>,
+pub(crate) enum Caller {
+    /// The user, or something the user runs.
+    Operator,
+    /// A peer the server could not identify. It never reads the activity log.
+    Observer,
+    /// A provider's process or one it started.
+    Agent {
+        /// The thread of the provider process the ledger names. It is the
+        /// one thread the agent may read the activity of, and an entry that
+        /// names none gives the agent none.
+        thread: Option<ThreadId>,
+    },
+}
+
+impl Caller {
+    /// The role the hello tells the peer, and the role table goes by.
+    pub(crate) const fn role(self) -> Role {
+        match self {
+            Self::Operator => Role::Operator,
+            Self::Observer => Role::Observer,
+            Self::Agent { .. } => Role::Agent,
+        }
+    }
 }
 
 /// What every connection shares.
@@ -148,14 +165,14 @@ async fn greet(
         outbox.send(fail(ErrorCode::NotReady, message)).await;
         return None;
     };
-    tracing::debug!(conn, client = %hello.client, role = ?caller.role, "a client connected");
+    tracing::debug!(conn, client = %hello.client, role = ?caller.role(), "a client connected");
     outbox
         .send(ServerFrame::Hello(ServerHello {
             protocol: PROTOCOL_VERSION,
             server: context.info.name.clone(),
             log_id: context.engine.log_id(),
             high_water,
-            role: caller.role,
+            role: caller.role(),
             heartbeat_ms: u64::try_from(context.heartbeat.as_millis()).unwrap_or(u64::MAX),
         }))
         .await;
@@ -210,10 +227,10 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
-                if !allowed(caller.role, &body) {
+                if !allowed(caller.role(), &body) {
                     let message = format!(
                         "a connection with the {:?} role cannot do this",
-                        caller.role
+                        caller.role()
                     );
                     outbox
                         .send(error(id, ErrorCode::Forbidden, message.to_lowercase()))
@@ -512,7 +529,7 @@ mod tests {
             },
         };
         let prune = RequestBody::PruneActivity {
-            before: "30d".to_owned(),
+            before: "30d".parse().unwrap(),
         };
         for (role, asks, prunes) in [
             (Role::Operator, true, true),

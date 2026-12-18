@@ -43,9 +43,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
-    BotName, CommandId, Delta, LogId, MemoryAnswer, MemoryCall, Mind, ProjectCommand, ProjectId,
-    ProviderInstanceId, RecordedEvent, StreamId, ThreadCommand, ThreadId, Timestamp,
-    TurnCheckpoint, TurnId,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
+    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StreamId,
+    ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
 use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
@@ -67,12 +67,8 @@ pub use botd_store::testing;
 // What the server needs of the store without depending on it: the managed
 // cluster and the database it opens, and what a commit answers.
 pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
-// What a request for the activity log is made of and answered with.
-pub use botd_store::{
-    Answer as ActivityAnswer, DEFAULT_ROWS as ACTIVITY_DEFAULT_ROWS, Filter as ActivityFilter,
-    LogError as ActivityError, MAX_ROWS as ACTIVITY_MAX_ROWS, Order as ActivityOrder,
-    OrderBy as ActivityOrderBy, Query as ActivityQuery, Viewer as ActivityViewer,
-};
+// Who asks the activity log, and why it may refuse.
+pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
 pub use crate::steps::ActivityConfig;
 
@@ -609,9 +605,12 @@ impl Engine {
     /// or an RFC 3339 instant, and the body files no step left links, and
     /// records that it did. Returns how many steps. Never deletes an event.
     /// Only an operator may ask.
-    pub async fn prune_activity(&self, before: String) -> Result<u64, ActivityError> {
+    pub async fn prune_activity(&self, before: ActivityBound) -> Result<u64, ActivityError> {
         let log = Arc::clone(&self.shared.log);
-        let asked = before.clone();
+        let asked = match &before {
+            ActivityBound::Ago(_) => format!("more than {before} ago"),
+            ActivityBound::At(_) => format!("before {before}"),
+        };
         let pruned = tokio::task::spawn_blocking(move || log.prune(&before))
             .await
             .map_err(|e| ActivityError::Unavailable(format!("the prune did not finish: {e}")))??;
@@ -619,7 +618,7 @@ impl Engine {
             NewStep::point(
                 "log.pruned",
                 format!(
-                    "pruned {} steps and {} body files recorded before {asked}",
+                    "pruned {} steps and {} body files recorded {asked}",
                     pruned.steps, pruned.bodies
                 ),
             )

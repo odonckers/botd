@@ -121,9 +121,13 @@
             },
             "next": {
               "description": "The cursor of the page after this one, absent on the last.",
-              "type": [
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ActivityCursor"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "rows": {
@@ -146,9 +150,13 @@
               "const": "spans"
             },
             "next": {
-              "type": [
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ActivityCursor"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "spans": {
@@ -231,6 +239,10 @@
         }
       ]
     },
+    "ActivityCursor": {
+      "description": "Where the page after this one starts: the time and the id of the last row\nof a page, or of any row, going by the same time. On the wire and the\ncommand line it is the two joined by `|`.",
+      "type": "string"
+    },
     "ActivityPhase": {
       "description": "Whether a row is a whole step or one end of a span.",
       "oneOf": [
@@ -250,14 +262,18 @@
       "properties": {
         "at": {
           "description": "RFC 3339, in UTC.",
-          "type": "string"
+          "$ref": "#/$defs/ActivityTime"
         },
         "body": true,
         "body_attachment": {
           "description": "The content hash of the file that holds a body too large for its row.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentHash"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "body_unreadable": {
@@ -279,7 +295,8 @@
           "default": false
         },
         "id": {
-          "type": "string"
+          "type": "string",
+          "format": "uuid"
         },
         "kind": {
           "type": "string"
@@ -300,7 +317,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "format": "uuid"
         },
         "summary": {
           "description": "One line.",
@@ -325,21 +343,23 @@
           ]
         },
         "written": {
-          "description": "When the row was written, as `at`. A cursor to read on from this row\nwhen the query goes by `written` is this and the `id`, joined by `|`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "When the row was written, as `at`. The cursor that continues after a\nrow, going by `written`, is this and the `id`.",
+          "$ref": "#/$defs/ActivityTime"
         }
       },
       "required": [
         "id",
         "at",
+        "written",
         "kind",
         "phase",
         "origin",
         "summary"
       ]
+    },
+    "ActivityTime": {
+      "description": "An instant: a date, or a date and a time with an offset, as RFC 3339 has\nit. Whether the date exists is the database's to say.",
+      "type": "string"
     },
     "ApprovalAction": {
       "type": "string",
@@ -2663,9 +2683,13 @@
           "format": "double"
         },
         "end_attachment": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentHash"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "end_body": true,
@@ -2679,12 +2703,17 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "format": "uuid"
         },
         "ended": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivityTime"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "kind": {
@@ -2701,12 +2730,17 @@
           ]
         },
         "span": {
-          "type": "string"
+          "type": "string",
+          "format": "uuid"
         },
         "start_attachment": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentHash"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "start_body": true,
@@ -2717,10 +2751,11 @@
           ]
         },
         "start_id": {
-          "type": "string"
+          "type": "string",
+          "format": "uuid"
         },
         "started": {
-          "type": "string"
+          "$ref": "#/$defs/ActivityTime"
         },
         "summary": {
           "type": "string"

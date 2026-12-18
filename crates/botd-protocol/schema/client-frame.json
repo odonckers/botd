@@ -57,15 +57,27 @@
     }
   ],
   "$defs": {
+    "ActivityBound": {
+      "description": "A point in time a filter names. On the wire and the command line it is\ntext: `30s`, `15m`, `2h`, `7d` or `1w` for a duration ago, a date, or an\nRFC 3339 instant.",
+      "type": "string"
+    },
+    "ActivityCursor": {
+      "description": "Where the page after this one starts: the time and the id of the last row\nof a page, or of any row, going by the same time. On the wire and the\ncommand line it is the two joined by `|`.",
+      "type": "string"
+    },
     "ActivityFilter": {
       "description": "A filter over the activity log. Every field given must hold.",
       "type": "object",
       "properties": {
         "after": {
-          "description": "The `next` of an earlier answer.",
-          "type": [
-            "string",
-            "null"
+          "description": "The `next` of an earlier answer, or the cursor of a row.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivityCursor"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "bot": {
@@ -97,10 +109,6 @@
           "format": "uint32",
           "minimum": 0
         },
-        "open": {
-          "description": "Only spans that have not ended. Implies `spans`.",
-          "type": "boolean"
-        },
         "order": {
           "$ref": "#/$defs/ActivityOrder",
           "default": "asc"
@@ -108,6 +116,10 @@
         "order_by": {
           "description": "What `order` and `after` go by. Absent is the time a step happened.",
           "$ref": "#/$defs/ActivityOrderBy"
+        },
+        "select": {
+          "description": "Rows, spans, or only the spans that have not ended.",
+          "$ref": "#/$defs/ActivitySelect"
         },
         "session": {
           "type": [
@@ -117,14 +129,14 @@
         },
         "since": {
           "description": "The first instant to match: a duration ago (`30s`, `15m`, `2h`,\n`7d`, `1w`), a date, or an RFC 3339 instant.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivityBound"
+            },
+            {
+              "type": "null"
+            }
           ]
-        },
-        "spans": {
-          "description": "One row per span, with its duration, in place of rows.",
-          "type": "boolean"
         },
         "task": {
           "description": "Matches nothing until tasks exist.",
@@ -141,9 +153,13 @@
         },
         "until": {
           "description": "The last instant to match, as `since`.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivityBound"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       }
@@ -167,7 +183,7 @@
       "description": "What a page of the log is ordered and paged by.",
       "oneOf": [
         {
-          "description": "The time a step happened.",
+          "description": "The time a step happened. The order a log is read in.",
           "type": "string",
           "const": "at"
         },
@@ -182,7 +198,7 @@
       "description": "What a `query_activity` request asks for. Its `by` names the form.",
       "oneOf": [
         {
-          "description": "The rows, or with `spans` or `open` the spans, that match.",
+          "description": "The rows, or the spans, that match.",
           "type": "object",
           "properties": {
             "by": {
@@ -237,6 +253,26 @@
             "by",
             "statement"
           ]
+        }
+      ]
+    },
+    "ActivitySelect": {
+      "description": "What a filter selects.",
+      "oneOf": [
+        {
+          "description": "One row for each step and event.",
+          "type": "string",
+          "const": "rows"
+        },
+        {
+          "description": "One row for each span, with its duration, in place of its two rows.",
+          "type": "string",
+          "const": "spans"
+        },
+        {
+          "description": "The spans that have started and not ended.",
+          "type": "string",
+          "const": "open_spans"
         }
       ]
     },
@@ -944,7 +980,7 @@
           "type": "object",
           "properties": {
             "before": {
-              "type": "string"
+              "$ref": "#/$defs/ActivityBound"
             },
             "method": {
               "type": "string",

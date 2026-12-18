@@ -33,7 +33,7 @@ use botd_engine::{
     MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver,
     ServerInstanceId, Target,
 };
-use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
+use botd_protocol::{ProviderInfo, ServerInfo, ThreadDefaults};
 
 pub(crate) use connection::Caller;
 use tokio::net::{UnixListener, UnixStream};
@@ -573,23 +573,16 @@ fn parent(pid: i32) -> Option<i32> {
 /// reads nothing of the activity log.
 fn classify(peer: Option<&Peer>, leaders: Option<&[Leader]>) -> Caller {
     let (Some(peer), Some(leaders)) = (peer, leaders) else {
-        return Caller {
-            role: Role::Observer,
-            thread: None,
-        };
+        return Caller::Observer;
     };
     let leader = std::iter::once(peer.group)
         .chain(peer.ancestors.iter().copied())
         .find_map(|pid| leaders.iter().find(|l| l.group == pid));
     match leader {
-        Some(leader) => Caller {
-            role: Role::Agent,
+        Some(leader) => Caller::Agent {
             thread: leader.thread,
         },
-        None => Caller {
-            role: Role::Operator,
-            thread: None,
-        },
+        None => Caller::Operator,
     }
 }
 
@@ -734,16 +727,11 @@ mod tests {
         }
     }
 
-    fn who(peer: Option<&Peer>, leaders: Option<&[Leader]>) -> (Role, Option<ThreadId>) {
-        let caller = classify(peer, leaders);
-        (caller.role, caller.thread)
-    }
-
     #[test]
     fn a_peer_the_server_cannot_identify_is_an_observer() {
         let leaders = [leader(40, Some(1))];
-        assert_eq!(who(None, Some(&leaders)), (Role::Observer, None));
-        assert_eq!(who(Some(&peer(7, &[])), None), (Role::Observer, None));
+        assert_eq!(classify(None, Some(&leaders)), Caller::Observer);
+        assert_eq!(classify(Some(&peer(7, &[])), None), Caller::Observer);
     }
 
     #[test]
@@ -751,17 +739,17 @@ mod tests {
         let leaders = [leader(40, Some(1))];
         let one = Some(ThreadId::from_u128(1));
         assert_eq!(
-            who(Some(&peer(40, &[])), Some(&leaders)),
-            (Role::Agent, one)
+            classify(Some(&peer(40, &[])), Some(&leaders)),
+            Caller::Agent { thread: one }
         );
         // Left the group with setsid, but its ancestors say where it came from.
         assert_eq!(
-            who(Some(&peer(77, &[60, 40, 9])), Some(&leaders)),
-            (Role::Agent, one)
+            classify(Some(&peer(77, &[60, 40, 9])), Some(&leaders)),
+            Caller::Agent { thread: one }
         );
         assert_eq!(
-            who(Some(&peer(77, &[60, 9])), Some(&leaders)),
-            (Role::Operator, None)
+            classify(Some(&peer(77, &[60, 9])), Some(&leaders)),
+            Caller::Operator
         );
     }
 
@@ -772,20 +760,20 @@ mod tests {
         let leaders = [leader(40, Some(1)), leader(50, Some(2)), leader(60, None)];
         let thread = |n| Some(ThreadId::from_u128(n));
         assert_eq!(
-            who(Some(&peer(50, &[40])), Some(&leaders)),
-            (Role::Agent, thread(2))
+            classify(Some(&peer(50, &[40])), Some(&leaders)),
+            Caller::Agent { thread: thread(2) }
         );
         assert_eq!(
-            who(Some(&peer(77, &[50, 40])), Some(&leaders)),
-            (Role::Agent, thread(2))
+            classify(Some(&peer(77, &[50, 40])), Some(&leaders)),
+            Caller::Agent { thread: thread(2) }
         );
         assert_eq!(
-            who(Some(&peer(77, &[40, 50])), Some(&leaders)),
-            (Role::Agent, thread(1))
+            classify(Some(&peer(77, &[40, 50])), Some(&leaders)),
+            Caller::Agent { thread: thread(1) }
         );
         assert_eq!(
-            who(Some(&peer(77, &[60, 40])), Some(&leaders)),
-            (Role::Agent, None)
+            classify(Some(&peer(77, &[60, 40])), Some(&leaders)),
+            Caller::Agent { thread: None }
         );
     }
 

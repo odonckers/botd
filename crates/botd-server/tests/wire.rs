@@ -846,7 +846,7 @@ async fn the_operator_reads_and_prunes_the_activity_log() {
         request(
             7,
             RequestBody::PruneActivity {
-                before: before.to_owned(),
+                before: before.parse().unwrap(),
             },
         )
     };
@@ -855,9 +855,21 @@ async fn the_operator_reads_and_prunes_the_activity_log() {
         panic!("a response");
     };
     assert_eq!(r.body, ResponseBody::Pruned { steps: 0 });
-    send(&mut stream, &prune("lately")).await;
+    // A time that is none never reaches the log: the frame does not decode.
+    let raw = br#"{"type":"request","id":8,"body":{"method":"prune_activity","before":"lately"}}"#;
+    let mut frame = u32::try_from(raw.len()).unwrap().to_be_bytes().to_vec();
+    frame.extend_from_slice(raw);
+    tokio::io::AsyncWriteExt::write_all(&mut stream, &frame)
+        .await
+        .unwrap();
     match recv(&mut stream).await {
-        ServerFrame::Error(e) => assert_eq!(e.code, ErrorCode::InvalidQuery, "{e:?}"),
+        ServerFrame::Error(e) => {
+            assert_eq!(
+                (e.id, e.code),
+                (Some(CallId(8)), ErrorCode::Malformed),
+                "{e:?}"
+            );
+        }
         other => panic!("{other:?}"),
     }
     server.stop().await;

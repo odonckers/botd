@@ -192,7 +192,7 @@ fn a_curate_memory_request_reads_as_the_frames_page_writes_it() {
 
 #[test]
 fn the_activity_requests_read_as_the_frames_page_writes_them() {
-    use botd_protocol::{ActivityFilter, ActivityOrder, ActivityQuery};
+    use botd_protocol::{ActivityBound, ActivityFilter, ActivityOrder, ActivityQuery};
     let request = |text: &str| match codec::decode::<ClientFrame>(text.as_bytes()).unwrap() {
         Decoded::Frame(ClientFrame::Request(RequestFrame { body, .. })) => body,
         other => panic!("not a request: {other:?}"),
@@ -204,7 +204,7 @@ fn the_activity_requests_read_as_the_frames_page_writes_them() {
         RequestBody::QueryActivity {
             query: ActivityQuery::Filter(Box::new(ActivityFilter {
                 kind: vec!["tool.*".to_owned()],
-                since: Some("2h".to_owned()),
+                since: Some(ActivityBound::Ago(7200)),
                 grep: Some("cargo".to_owned()),
                 limit: Some(50),
                 order: ActivityOrder::Asc,
@@ -238,10 +238,19 @@ fn the_activity_requests_read_as_the_frames_page_writes_them() {
             r#"{"type":"request","id":12,"body":{"method":"prune_activity","before":"2026-01-01"}}"#
         ),
         RequestBody::PruneActivity {
-            before: "2026-01-01".to_owned()
+            before: "2026-01-01".parse().unwrap()
         }
     );
-    // A query of a form this build does not know is a bad request, not a crash.
+    // A time that is none, and a query of a form this build does not know, are
+    // bad requests, not a crash.
+    let yesterday = br#"{"type":"request","id":14,"body":{"method":"query_activity","query":{"by":"filter","since":"yesterday"}}}"#;
+    assert!(matches!(
+        codec::decode::<ClientFrame>(yesterday).unwrap(),
+        Decoded::BadRequest {
+            code: ErrorCode::Malformed,
+            ..
+        }
+    ));
     let odd =
         br#"{"type":"request","id":13,"body":{"method":"query_activity","query":{"by":"tail"}}}"#;
     assert!(matches!(

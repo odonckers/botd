@@ -1,15 +1,14 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    BotName, CommandId, Delta, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind,
-    ModelSelection, PermissionMode, ProjectCommand, ProjectId, ProviderCapabilities,
-    ProviderInstanceId, Rejection, Sequence, StreamVersion, ThreadCommand, ThreadEvent, ThreadId,
-    ThreadStream, Timestamp,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, ItemId, ItemResult,
+    LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection, PermissionMode, ProjectCommand,
+    ProjectId, ProviderCapabilities, ProviderInstanceId, Rejection, Sequence, StreamVersion,
+    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::activity::{ActivityAnswer, ActivityQuery};
 use crate::shell::{ShellEvent, ShellSnapshot};
 
 /// The id a request and its response or error share. The client picks it
@@ -115,7 +114,7 @@ pub enum RequestBody {
     /// Deletes the steps recorded before an instant, which is a duration
     /// ago, a date or an RFC 3339 instant. Never deletes an event. An
     /// operator only.
-    PruneActivity { before: String },
+    PruneActivity { before: ActivityBound },
 }
 
 /// What a subscription follows.

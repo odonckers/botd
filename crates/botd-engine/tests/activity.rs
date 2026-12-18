@@ -6,11 +6,11 @@ mod support;
 use std::time::Duration;
 
 use botd_domain::{
-    BotName, CommandId, MemoryCall, MemoryQuery, Mind, ThreadCommand, ThreadId, TurnPhase,
+    ActivityAnswer as Answer, ActivityQuery as Query, BotName, CommandId, MemoryCall, MemoryQuery,
+    Mind, ThreadCommand, ThreadId, TurnPhase,
 };
 use botd_engine::{
-    ActivityAnswer as Answer, ActivityQuery as Query, ActivityViewer as Viewer, Engine,
-    EngineError, MemoryClient, MemoryDeadlines, MemoryTarget,
+    ActivityViewer as Viewer, Engine, EngineError, MemoryClient, MemoryDeadlines, MemoryTarget,
 };
 use botd_memory::fake::FakeMemoryServer;
 use botd_store::Outcome;
@@ -411,9 +411,7 @@ async fn an_agents_slow_questions_do_not_hold_up_the_user() {
         statement: "select pg_sleep(3)".to_owned(),
         limit: None,
     };
-    let agent = Viewer::Session {
-        id: THREAD.to_string(),
-    };
+    let agent = Viewer::Session(THREAD);
     let asking: Vec<_> = (0..3)
         .map(|_| {
             let (engine, slow, agent) = (engine.clone(), slow.clone(), agent.clone());

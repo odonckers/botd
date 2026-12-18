@@ -8,12 +8,13 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use botd_client::protocol::{
-    ActivityAnswer, ActivityFilter, ActivityOrder, ActivityOrderBy, ActivityPhase, ActivityQuery,
-    ActivityRow, SpanRow,
+    ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
+    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, SpanRow,
 };
 use botd_client::{Client, CommandError};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::session::{Failed, fail, run};
 
@@ -63,7 +64,7 @@ enum Command {
         /// A duration ago (30s, 15m, 2h, 7d, 1w), a date (2026-06-01) or an
         /// RFC 3339 instant.
         #[arg(long, value_name = "WHEN", required = true)]
-        before: String,
+        before: ActivityBound,
     },
 }
 
@@ -89,10 +90,10 @@ struct List {
     /// Only steps since a duration ago (30s, 15m, 2h, 7d, 1w), a date or an
     /// RFC 3339 instant.
     #[arg(long, value_name = "WHEN", conflicts_with = "follow")]
-    since: Option<String>,
+    since: Option<ActivityBound>,
     /// Only steps up to a duration ago, a date or an RFC 3339 instant.
     #[arg(long, value_name = "WHEN", conflicts_with = "follow")]
-    until: Option<String>,
+    until: Option<ActivityBound>,
     /// Only steps whose summary or body holds this text, ignoring case.
     #[arg(long)]
     grep: Option<String>,
@@ -107,7 +108,7 @@ struct List {
     limit: u16,
     /// Continue after the cursor an earlier answer printed.
     #[arg(long, value_name = "CURSOR", conflicts_with = "follow")]
-    after: Option<String>,
+    after: Option<ActivityCursor>,
     /// Print one JSON object per line.
     #[arg(long)]
     json: bool,
@@ -128,12 +129,74 @@ struct Spans {
     open: bool,
 }
 
+impl Spans {
+    fn select(&self) -> ActivitySelect {
+        match (self.open, self.all) {
+            (true, _) => ActivitySelect::OpenSpans,
+            (false, true) => ActivitySelect::Spans,
+            (false, false) => ActivitySelect::Rows,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Order {
     /// Oldest first, from the oldest step.
     Asc,
     /// Newest first, from the newest step.
     Desc,
+}
+
+/// How a listing is read, which `--order` names, or does not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// The newest steps, oldest of them first, as a log is read. What
+    /// no `--order` asks for.
+    Tail,
+    /// From the oldest step on.
+    FromOldest,
+    /// From the newest step back.
+    FromNewest,
+}
+
+impl Reading {
+    fn of(order: Option<Order>) -> Self {
+        match order {
+            None => Self::Tail,
+            Some(Order::Asc) => Self::FromOldest,
+            Some(Order::Desc) => Self::FromNewest,
+        }
+    }
+
+    /// The order the server is asked for. A tail asks for the newest and
+    /// prints them reversed.
+    fn asks(self) -> ActivityOrder {
+        match self {
+            Self::FromOldest => ActivityOrder::Asc,
+            Self::Tail | Self::FromNewest => ActivityOrder::Desc,
+        }
+    }
+
+    fn prints_reversed(self) -> bool {
+        self == Self::Tail
+    }
+
+    /// The flag that repeats this reading, with its space, for a hint.
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Tail => "",
+            Self::FromOldest => " --order asc",
+            Self::FromNewest => " --order desc",
+        }
+    }
+
+    /// What the rest of the log is, for a hint.
+    fn rest(self) -> &'static str {
+        match self {
+            Self::FromOldest => "newer",
+            Self::Tail | Self::FromNewest => "older",
+        }
+    }
 }
 
 pub fn log(args: LogArgs, flags: &[String]) -> ExitCode {
@@ -153,47 +216,26 @@ async fn list(client: &Client, args: List) -> Result<(), Failed> {
     if args.follow {
         return follow(client, &args).await;
     }
-    // With no order, the newest steps are what is wanted, and they read
-    // oldest first, as a log does.
-    let newest_first = args.order != Some(Order::Asc);
-    let reversed = args.order.is_none();
-    let mut filter = filter_of(&args);
-    filter.order = if newest_first {
-        ActivityOrder::Desc
-    } else {
-        ActivityOrder::Asc
+    let reading = Reading::of(args.order);
+    let filter = ActivityFilter {
+        order: reading.asks(),
+        after: args.after.clone(),
+        ..filter_of(&args)
     };
-    filter.after = args.after.clone();
-    let (answer, next) = match ask(client, ActivityQuery::Filter(Box::new(filter))).await? {
-        ActivityAnswer::Rows { mut rows, next } => {
-            if reversed {
-                rows.reverse();
-            }
-            let empty = rows.is_empty();
-            print_rows(&rows, args.json)?;
-            (!empty, next)
-        }
-        ActivityAnswer::Spans { mut spans, next } => {
-            if reversed {
-                spans.reverse();
-            }
-            let empty = spans.is_empty();
-            print_spans(&spans, args.json)?;
-            (!empty, next)
-        }
+    let (any, next) = match ask(client, ActivityQuery::Filter(Box::new(filter))).await? {
+        ActivityAnswer::Rows { rows, next } => (print_page(rows, reading, args.json)?, next),
+        ActivityAnswer::Spans { spans, next } => (print_page(spans, reading, args.json)?, next),
         other => return Err(fail(format!("the server answered with {other:?}"))),
     };
-    if !answer {
+    if !any {
         eprintln!("no steps match");
     }
     if let Some(cursor) = next {
-        let toward = if newest_first { "older" } else { "newer" };
-        let order = match args.order {
-            Some(Order::Asc) => " --order asc",
-            Some(Order::Desc) => " --order desc",
-            None => "",
-        };
-        eprintln!("{toward} steps follow: add --after '{cursor}'{order}");
+        eprintln!(
+            "{} steps follow: add --after '{cursor}'{}",
+            reading.rest(),
+            reading.flag()
+        );
     }
     Ok(())
 }
@@ -214,8 +256,7 @@ fn filter_of(args: &List) -> ActivityFilter {
         order_by: ActivityOrderBy::At,
         limit: Some(u32::from(args.limit)),
         after: None,
-        spans: args.spans.all,
-        open: args.spans.open,
+        select: args.spans.select(),
     }
 }
 
@@ -237,8 +278,8 @@ async fn follow(client: &Client, args: &List) -> Result<(), Failed> {
         return Err(fail("the server did not answer with steps"));
     };
     rows.reverse();
-    print_rows(&rows, args.json)?;
-    let mut cursor = rows.last().map(written_cursor).transpose()?;
+    let mut cursor = rows.last().map(written_cursor);
+    print_all(&rows, args.json)?;
     loop {
         tokio::time::sleep(POLL).await;
         // A page at a time, until there is no more.
@@ -254,10 +295,10 @@ async fn follow(client: &Client, args: &List) -> Result<(), Failed> {
                 Err(Failed(_)) if !client_up(client) => break,
                 Err(failed) => return Err(failed),
             };
-            print_rows(&rows, args.json)?;
             if let Some(row) = rows.last() {
-                cursor = Some(written_cursor(row)?);
+                cursor = Some(written_cursor(row));
             }
+            print_all(&rows, args.json)?;
             if !more {
                 break;
             }
@@ -266,12 +307,8 @@ async fn follow(client: &Client, args: &List) -> Result<(), Failed> {
 }
 
 /// The cursor that reads on from `row`, in the order rows are written.
-fn written_cursor(row: &ActivityRow) -> Result<String, Failed> {
-    let written = row
-        .written
-        .as_deref()
-        .ok_or_else(|| fail("the server does not say when a step was written: update it"))?;
-    Ok(format!("{written}|{}", row.id))
+fn written_cursor(row: &ActivityRow) -> ActivityCursor {
+    row.cursor(ActivityOrderBy::Written)
 }
 
 /// Whether the client holds a connection now.
@@ -329,7 +366,7 @@ async fn sql(
     Ok(())
 }
 
-async fn prune(client: &Client, before: String) -> Result<(), Failed> {
+async fn prune(client: &Client, before: ActivityBound) -> Result<(), Failed> {
     let steps = client.prune_activity(before.clone()).await.map_err(fail)?;
     eprintln!("pruned {steps} steps recorded before {before}");
     Ok(())
@@ -358,22 +395,38 @@ fn to_json(value: &impl serde::Serialize) -> Result<String, Failed> {
     serde_json::to_string(value).map_err(|e| fail(format!("writing JSON: {e}")))
 }
 
-fn print_rows(rows: &[ActivityRow], json: bool) -> Result<(), Failed> {
-    for row in rows {
-        put(&if json { to_json(row)? } else { row_line(row) })?;
+/// A row or a span, which a listing prints a line for, or as JSON.
+trait Line: serde::Serialize {
+    fn line(&self) -> String;
+}
+
+impl Line for ActivityRow {
+    fn line(&self) -> String {
+        row_line(self)
+    }
+}
+
+impl Line for SpanRow {
+    fn line(&self) -> String {
+        span_line(self)
+    }
+}
+
+fn print_all<T: Line>(items: &[T], json: bool) -> Result<(), Failed> {
+    for item in items {
+        put(&if json { to_json(item)? } else { item.line() })?;
     }
     Ok(())
 }
 
-fn print_spans(spans: &[SpanRow], json: bool) -> Result<(), Failed> {
-    for span in spans {
-        put(&if json {
-            to_json(span)?
-        } else {
-            span_line(span)
-        })?;
+/// Prints a page in the order `reading` reads, and says whether it had
+/// anything.
+fn print_page<T: Line>(mut items: Vec<T>, reading: Reading, json: bool) -> Result<bool, Failed> {
+    if reading.prints_reversed() {
+        items.reverse();
     }
-    Ok(())
+    print_all(&items, json)?;
+    Ok(!items.is_empty())
 }
 
 /// One line for a step: its short id, the time, a mark for the start or the
@@ -386,7 +439,7 @@ fn row_line(row: &ActivityRow) -> String {
     };
     format!(
         "{}  {}  {mark} {:<KIND_WIDTH$}  {:<17}  {}",
-        short(&row.id),
+        short_id(row.id),
         clock(&row.at),
         row.kind,
         whose(row.bot.as_deref(), row.thread.as_deref()),
@@ -403,7 +456,7 @@ fn span_line(span: &SpanRow) -> String {
     };
     format!(
         "{}  {}  {:<KIND_WIDTH$}  {:<17}  {ran:>8}  {}",
-        short(&span.start_id),
+        short_id(span.start_id),
         clock(&span.started),
         span.kind,
         whose(span.bot.as_deref(), span.thread.as_deref()),
@@ -440,9 +493,15 @@ fn short(id: &str) -> &str {
     id
 }
 
+/// The last eight hex digits of an id.
+fn short_id(id: Uuid) -> String {
+    short(&id.to_string()).to_owned()
+}
+
 /// An instant as `2026-06-01 12:00:01.234`, in UTC, from the server's RFC
 /// 3339 text. Text of another shape is kept as it is.
-fn clock(at: &str) -> String {
+fn clock(at: &ActivityTime) -> String {
+    let at = at.as_str();
     let Some((date, rest)) = at.split_once('T') else {
         return at.to_owned();
     };
@@ -491,8 +550,9 @@ fn cell(value: &Value) -> String {
 /// A step in full: its fields, then its body as JSON.
 fn shown_row(row: &ActivityRow) -> String {
     let mut out = Fields::default();
-    out.add("id", Some(&row.id));
-    out.add("at", Some(&row.at));
+    out.add("id", Some(&row.id.to_string()));
+    out.add("at", Some(row.at.as_str()));
+    out.add("written", Some(row.written.as_str()));
     out.add("kind", Some(&row.kind));
     let phase = match row.phase {
         ActivityPhase::Start => Some("start"),
@@ -505,7 +565,7 @@ fn shown_row(row: &ActivityRow) -> String {
     out.add("thread", row.thread.as_deref());
     out.add("task", row.task.as_deref());
     out.add("turn", row.turn.as_deref());
-    out.add("span", row.span.as_deref());
+    out.add("span", row.span.map(|id| id.to_string()).as_deref());
     out.add("origin", Some(&row.origin.to_string()));
     out.add("summary", Some(&row.summary));
     out.body("body", row.body.as_ref(), row.body_unreadable.as_deref());
@@ -515,10 +575,10 @@ fn shown_row(row: &ActivityRow) -> String {
 /// A span in full: its fields, then the bodies of its two ends as JSON.
 fn shown_span(span: &SpanRow) -> String {
     let mut out = Fields::default();
-    out.add("span", Some(&span.span));
+    out.add("span", Some(&span.span.to_string()));
     out.add("kind", Some(&span.kind));
-    out.add("started", Some(&span.started));
-    out.add("ended", span.ended.as_deref());
+    out.add("started", Some(span.started.as_str()));
+    out.add("ended", span.ended.as_ref().map(ActivityTime::as_str));
     let ran = span.duration_ms.map(length);
     out.add("ran", ran.as_deref());
     out.add("bot", span.bot.as_deref());
@@ -528,8 +588,8 @@ fn shown_span(span: &SpanRow) -> String {
     out.add("turn", span.turn.as_deref());
     out.add("origin", Some(&span.origin.to_string()));
     out.add("summary", Some(&span.summary));
-    out.add("start", Some(&span.start_id));
-    out.add("end", span.end_id.as_deref());
+    out.add("start", Some(&span.start_id.to_string()));
+    out.add("end", span.end_id.map(|id| id.to_string()).as_deref());
     out.body(
         "start body",
         span.start_body.as_ref(),
@@ -589,7 +649,7 @@ mod tests {
 
     fn row(id: &str, at: &str, kind: &str, summary: &str) -> ActivityRow {
         serde_json::from_value(json!({
-            "id": id, "at": at, "kind": kind, "phase": "point",
+            "id": id, "at": at, "written": at, "kind": kind, "phase": "point",
             "origin": {"by": "daemon"}, "summary": summary,
         }))
         .unwrap()
@@ -606,6 +666,7 @@ mod tests {
 
     #[test]
     fn a_time_reads_to_the_millisecond_in_utc() {
+        let clock = |text: &str| clock(&ActivityTime::parse(text).unwrap());
         assert_eq!(
             clock("2026-06-01T12:00:01.234567+00:00"),
             "2026-06-01 12:00:01.234"
@@ -615,7 +676,7 @@ mod tests {
             "2026-06-01 12:00:01.500"
         );
         assert_eq!(clock("2026-06-01T12:00:01Z"), "2026-06-01 12:00:01.000");
-        assert_eq!(clock("not a time"), "not a time");
+        assert_eq!(clock("2026-06-01"), "2026-06-01");
     }
 
     #[test]
@@ -665,7 +726,8 @@ mod tests {
         assert!(line.ends_with("calling the model"), "{line}");
 
         let span: SpanRow = serde_json::from_value(json!({
-            "span": "s", "kind": "model.wait", "origin": {}, "summary": "waiting",
+            "span": "00000000-0000-8000-8000-0000000000bb", "kind": "model.wait",
+            "origin": {}, "summary": "waiting",
             "started": "2026-06-01T12:00:01Z", "ended": "2026-06-01T12:00:03Z",
             "duration_ms": 2000.0, "open": false,
             "start_id": "00000000-0000-8000-8000-0000000000aa",
@@ -724,5 +786,16 @@ mod tests {
         assert!(parse(&["show", "12345678", "--json"]).is_ok());
         assert!(parse(&["sql", "select 1", "--limit", "5"]).is_ok());
         assert!(parse(&["prune", "--before", "30d"]).is_ok());
+        // A time or a cursor that is none is refused before anything is sent.
+        for refused in [
+            &["--since", "yesterday"][..],
+            &["--until", "5 minutes"],
+            &["--after", "later"],
+            &["prune", "--before", "lately"],
+        ] {
+            assert!(parse(refused).is_err(), "{refused:?}");
+        }
+        let since = parse(&["--since", "2h"]).unwrap();
+        assert_eq!(since.log.list.since, Some(ActivityBound::Ago(7200)));
     }
 }
