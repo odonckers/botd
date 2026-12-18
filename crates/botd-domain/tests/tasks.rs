@@ -5,9 +5,10 @@ mod support;
 
 use botd_domain::{
     BotCommand, BotEngineCommand, BotEvent, BotId, BotStream, EngineCommand, FirstTurn, InboxId,
-    InboxSource, InboxState, PermissionMode, ProviderInstanceId, Rejection, TaskId, TaskOutcome,
-    TaskPhase, TaskReport, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream, Timestamp,
-    Tools, TurnPhase,
+    InboxSource, InboxState, LINE_LIMIT, MAX_WORKER_DEPTH, MAX_WORKERS, PermissionMode,
+    ProviderInstanceId, Rejection, ReportKind, TEXT_LIMIT, TITLE_LIMIT, TaskId, TaskOutcome,
+    TaskPhase, TaskReport, TextField, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream,
+    Timestamp, Tools, TurnPhase, title_of,
 };
 use support::{PROJECT, engine, item, message, model, turn};
 
@@ -390,6 +391,190 @@ fn a_worker_is_started_once_for_an_open_task_and_found_by_its_thread() {
     ));
 }
 
+fn start_worker(
+    bot: &mut BotStream,
+    task_n: u128,
+    thread: u128,
+    parent: ThreadId,
+) -> Result<Vec<BotEvent>, Rejection> {
+    run(
+        bot,
+        &BotEngineCommand::StartWorker {
+            task: task(task_n),
+            thread: ThreadId::from_u128(thread),
+            parent,
+            spec: spec(),
+            first: first(0),
+        },
+    )
+}
+
+fn submit_titled(
+    bot: &mut BotStream,
+    n: u128,
+    title: &str,
+    brief: &str,
+) -> Result<Vec<BotEvent>, Rejection> {
+    run(
+        bot,
+        &BotEngineCommand::SubmitTask {
+            task: task(n),
+            title: title.to_owned(),
+            brief: brief.to_owned(),
+            project: None,
+        },
+    )
+}
+
+fn subtask_titled(
+    bot: &mut BotStream,
+    n: u128,
+    parent: u128,
+    title: &str,
+) -> Result<Vec<BotEvent>, Rejection> {
+    run(
+        bot,
+        &BotEngineCommand::CreateSubtask {
+            task: task(n),
+            parent: task(parent),
+            title: title.to_owned(),
+            brief: "go".to_owned(),
+        },
+    )
+}
+
+fn too_long(field: TextField, limit: usize) -> Result<Vec<BotEvent>, Rejection> {
+    Err(Rejection::TooLong { field, limit })
+}
+
+#[test]
+fn text_over_its_limit_is_refused_and_text_at_it_is_not() {
+    let mut bot = bot();
+    let long_title = "t".repeat(TITLE_LIMIT + 1);
+    submit_titled(&mut bot, 1, &"t".repeat(TITLE_LIMIT), "go").unwrap();
+    assert_eq!(
+        submit_titled(&mut bot, 2, &long_title, "go"),
+        too_long(TextField::Title, TITLE_LIMIT)
+    );
+    assert_eq!(
+        submit_titled(&mut bot, 2, "short", &"b".repeat(TEXT_LIMIT + 1)),
+        too_long(TextField::Brief, TEXT_LIMIT)
+    );
+    assert_eq!(
+        report(
+            &mut bot,
+            1,
+            TaskReport::of(ReportKind::Status, "s".repeat(LINE_LIMIT + 1))
+        ),
+        too_long(TextField::StatusLine, LINE_LIMIT)
+    );
+    assert_eq!(
+        report(
+            &mut bot,
+            1,
+            TaskReport::of(ReportKind::Done, "s".repeat(TEXT_LIMIT + 1))
+        ),
+        too_long(TextField::Summary, TEXT_LIMIT)
+    );
+    assert_eq!(
+        report(
+            &mut bot,
+            1,
+            TaskReport::of(ReportKind::Failed, "s".repeat(TEXT_LIMIT + 1))
+        ),
+        too_long(TextField::Reason, TEXT_LIMIT)
+    );
+    assert_eq!(
+        subtask_titled(&mut bot, 3, 1, &long_title),
+        too_long(TextField::Title, TITLE_LIMIT)
+    );
+    report(
+        &mut bot,
+        1,
+        TaskReport::of(ReportKind::Status, "s".repeat(LINE_LIMIT)),
+    )
+    .unwrap();
+    // Nothing a refused command carried was recorded.
+    assert_eq!(bot.bot().unwrap().tasks().len(), 1);
+}
+
+#[test]
+fn the_title_derived_from_a_prompt_is_cut_to_the_limit() {
+    let long = format!("{}\nsecond line", "w".repeat(TITLE_LIMIT * 2));
+    let title = title_of(&long);
+    assert_eq!(title.chars().count(), TITLE_LIMIT);
+    assert!(title.ends_with('\u{2026}'));
+    assert_eq!(title_of("\n\n  first  \nsecond"), "first");
+}
+
+#[test]
+fn a_task_takes_only_so_many_workers() {
+    let mut bot = bot();
+    submit(&mut bot, 1).unwrap();
+    for n in 0..MAX_WORKERS {
+        start_worker(&mut bot, 1, 0xc000 + n as u128, STANDING).unwrap();
+    }
+    assert_eq!(
+        start_worker(&mut bot, 1, 0xcfff, STANDING),
+        Err(Rejection::TooManyWorkers {
+            task: task(1),
+            limit: MAX_WORKERS
+        })
+    );
+    // A worker that exists is not refused for being one too many.
+    assert_eq!(start_worker(&mut bot, 1, 0xc000, STANDING).unwrap(), vec![]);
+    // Another task has its own count.
+    submit(&mut bot, 2).unwrap();
+    start_worker(&mut bot, 2, 0xcfff, STANDING).unwrap();
+}
+
+#[test]
+fn workers_start_workers_only_so_deep() {
+    let mut bot = bot();
+    submit(&mut bot, 1).unwrap();
+    let mut parent = STANDING;
+    for level in 1..=MAX_WORKER_DEPTH {
+        let thread = 0xd000 + level as u128;
+        start_worker(&mut bot, 1, thread, parent).unwrap();
+        parent = ThreadId::from_u128(thread);
+    }
+    assert_eq!(
+        start_worker(&mut bot, 1, 0xd0ff, parent),
+        Err(Rejection::WorkersTooDeep {
+            limit: MAX_WORKER_DEPTH
+        })
+    );
+}
+
+#[test]
+fn a_task_that_ended_lets_go_of_what_its_workers_started_from() {
+    let mut bot = bot();
+    submit(&mut bot, 1).unwrap();
+    let worker = ThreadId::from_u128(0xc1);
+    start_worker(&mut bot, 1, 0xc1, STANDING).unwrap();
+    assert!(bot.bot().unwrap().worker(worker).unwrap().1.first.is_some());
+    report(&mut bot, 1, done()).unwrap();
+    assert!(bot.bot().unwrap().worker(worker).unwrap().1.first.is_none());
+    // Asking again for the worker that ended with its task still holds.
+    assert_eq!(start_worker(&mut bot, 1, 0xc1, STANDING).unwrap(), vec![]);
+}
+
+#[test]
+fn an_event_that_is_ignored_leaves_no_trace_on_a_finished_task() {
+    let mut bot = bot();
+    submit(&mut bot, 1).unwrap();
+    report(&mut bot, 1, done()).unwrap();
+    let before = bot.bot().unwrap().task(task(1)).unwrap().updated_at();
+    let late = BotEvent::TaskReported {
+        task: task(1),
+        line: "late".to_owned(),
+    };
+    assert!(bot.apply(&late, Timestamp(99)).is_err());
+    let found = bot.bot().unwrap().task(task(1)).unwrap();
+    assert_eq!(found.updated_at(), before);
+    assert_eq!(found.journal(), &[]);
+}
+
 // The thread's inbox.
 
 const INBOX: fn(u128) -> InboxId = InboxId::from_u128;
@@ -542,9 +727,10 @@ fn an_item_whose_turn_never_reached_the_provider_is_pending_again() {
 }
 
 #[test]
-fn a_queued_turn_that_is_cancelled_gives_its_item_back() {
+fn a_queued_turn_that_is_cancelled_drops_the_item_it_carried() {
     let mut stream = standing_thread();
     queue(&mut stream, 1, "first");
+    queue(&mut stream, 2, "second");
     deliver(&mut stream, 1, 0).unwrap();
     support::client(
         &mut stream,
@@ -555,7 +741,89 @@ fn a_queued_turn_that_is_cancelled_gives_its_item_back() {
         stream.thread().unwrap().turn(turn(0)).unwrap().phase(),
         TurnPhase::Cancelled
     );
-    assert_eq!(state_of(&stream, 1), InboxState::Pending);
+    // Whoever cancelled the turn meant not to read the item: it is not
+    // offered again, and the one behind it is next.
+    assert_eq!(state_of(&stream, 1), InboxState::Dropped);
+    assert_eq!(
+        stream
+            .thread()
+            .unwrap()
+            .next_inbox()
+            .map(botd_domain::InboxEntry::id),
+        Some(INBOX(2))
+    );
+    // Cancelling again holds.
+    assert_eq!(
+        support::client(
+            &mut stream,
+            botd_domain::ThreadCommand::CancelQueuedTurn { turn: turn(0) },
+        )
+        .unwrap(),
+        Vec::new()
+    );
+}
+
+#[test]
+fn a_pending_item_can_be_dropped_and_dropping_holds() {
+    let mut stream = standing_thread();
+    queue(&mut stream, 1, "first");
+    engine(&mut stream, EngineCommand::DropInbox { item: INBOX(1) }).unwrap();
+    assert_eq!(state_of(&stream, 1), InboxState::Dropped);
+    assert_eq!(stream.thread().unwrap().next_inbox(), None);
+    assert_eq!(
+        engine(&mut stream, EngineCommand::DropInbox { item: INBOX(1) }).unwrap(),
+        Vec::new()
+    );
+    // A dropped item is not delivered.
+    assert_eq!(
+        deliver(&mut stream, 1, 0),
+        Err(Rejection::InboxItemNotPending { item: INBOX(1) })
+    );
+    assert_eq!(
+        engine(&mut stream, EngineCommand::DropInbox { item: INBOX(9) }),
+        Err(Rejection::InboxItemNotFound { item: INBOX(9) })
+    );
+}
+
+#[test]
+fn an_item_a_turn_carries_is_not_dropped_out_from_under_it() {
+    let mut stream = standing_thread();
+    queue(&mut stream, 1, "first");
+    deliver(&mut stream, 1, 0).unwrap();
+    assert_eq!(
+        engine(&mut stream, EngineCommand::DropInbox { item: INBOX(1) }),
+        Err(Rejection::InboxItemNotPending { item: INBOX(1) })
+    );
+    assert_eq!(state_of(&stream, 1), InboxState::InTurn);
+}
+
+#[test]
+fn stopping_work_cancels_what_is_queued_and_drops_what_waits() {
+    let mut stream = standing_thread();
+    for n in 1..=3 {
+        queue(&mut stream, n, "item");
+    }
+    deliver(&mut stream, 1, 0).unwrap();
+    engine(&mut stream, EngineCommand::StartTurn { turn: turn(0) }).unwrap();
+    engine(
+        &mut stream,
+        EngineCommand::ConfirmTurnStarted { turn: turn(0) },
+    )
+    .unwrap();
+    deliver(&mut stream, 2, 1).unwrap();
+    engine(&mut stream, EngineCommand::StopWork).unwrap();
+    let thread = stream.thread().unwrap();
+    assert!(thread.turn(turn(0)).unwrap().interrupt_requested());
+    assert_eq!(thread.turn(turn(1)).unwrap().phase(), TurnPhase::Cancelled);
+    assert_eq!(state_of(&stream, 2), InboxState::Dropped);
+    assert_eq!(state_of(&stream, 3), InboxState::Dropped);
+    // The turn in flight took item 1; it ends on its own.
+    assert_eq!(state_of(&stream, 1), InboxState::Delivered);
+    // Nothing is left to stop.
+    assert_eq!(
+        engine(&mut stream, EngineCommand::StopWork).unwrap(),
+        Vec::new()
+    );
 }
 
 #[test]

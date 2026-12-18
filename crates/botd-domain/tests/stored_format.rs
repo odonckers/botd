@@ -22,8 +22,8 @@ use botd_domain::{
     InboxId, InboxSource, ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, Priming,
     ProjectEvent, ProviderContent, ProviderInstanceId, Question, QuestionAnswer, Rejection,
     RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId, TaskOutcome,
-    TaskPhase, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools, TurnCheckpoint,
-    TurnOutcome, TurnPhase, Usage, UserMessage,
+    TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools,
+    TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -66,6 +66,7 @@ fn variant(event: &Event) -> &'static str {
             ThreadEvent::ModelSet { .. } => "model_set",
             ThreadEvent::NativeThreadBound { .. } => "native_thread_bound",
             ThreadEvent::InboxQueued { .. } => "inbox_queued",
+            ThreadEvent::InboxDropped { .. } => "inbox_dropped",
             ThreadEvent::TurnQueued { .. } => "turn_queued",
             ThreadEvent::TurnCancelled { .. } => "turn_cancelled",
             ThreadEvent::TurnStarting { .. } => "turn_starting",
@@ -181,7 +182,8 @@ impl Vocab {
             ThreadRole {
                 Session,
                 Standing,
-                Worker
+                Worker,
+                Unknown
             }
         );
         for kind in tools.iter() {
@@ -215,6 +217,7 @@ impl Vocab {
                 ModelSet,
                 NativeThreadBound,
                 InboxQueued,
+                InboxDropped,
                 TurnQueued,
                 TurnCancelled,
                 TurnStarting,
@@ -307,6 +310,7 @@ impl Vocab {
             | ThreadEvent::ThreadArchived
             | ThreadEvent::ThreadUnarchived
             | ThreadEvent::TurnCancelled { .. }
+            | ThreadEvent::InboxDropped { .. }
             | ThreadEvent::TurnPrimed { .. }
             | ThreadEvent::TurnRunning { .. }
             | ThreadEvent::InterruptRequested { .. }
@@ -469,12 +473,30 @@ impl Vocab {
                 NoSuchTask,
                 TaskNotOpen,
                 OpenSubtasks,
+                TooLong,
+                TooManyWorkers,
+                WorkersTooDeep,
                 NoStandingThread,
                 InboxItemNotFound,
                 InboxItemNotPending,
                 NotNextInInbox,
             }
         );
+        if let Rejection::TooLong { field, .. } = rejection {
+            tag!(
+                self,
+                field,
+                TextField {
+                    Title,
+                    StatusLine,
+                    Brief,
+                    Prompt,
+                    Summary,
+                    Reason,
+                    Message
+                }
+            );
+        }
         if let Rejection::TaskNotOpen { phase, .. } = rejection {
             tag!(
                 self,
@@ -533,6 +555,9 @@ const STANDING: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb1);
 
 /// A bot's worker thread, and the task it serves, sampled from version 3 on.
 const WORKER: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb2);
+
+/// A thread whose role this build does not know.
+const FUTURE: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb3);
 const TASK: TaskId = TaskId::from_u128(0x7a);
 const INBOX: InboxId = InboxId::from_u128(0x1b0);
 
@@ -1007,6 +1032,21 @@ fn samples() -> Vec<Event> {
                 },
             },
         },
+        Event::Thread {
+            thread: FUTURE,
+            event: ThreadEvent::ThreadCreated {
+                spec: ThreadSpec {
+                    project: PROJECT,
+                    title: "from a newer botd".to_owned(),
+                    provider: claude.clone(),
+                    model: opus.clone(),
+                    permission_mode: PermissionMode::Auto,
+                    tools: Tools::all(),
+                    origin: ThreadOrigin::Session,
+                },
+                role: ThreadRole::Unknown,
+            },
+        },
         thread(ThreadEvent::InboxQueued {
             item: INBOX,
             source: InboxSource::Task { task: TASK },
@@ -1029,6 +1069,9 @@ fn samples() -> Vec<Event> {
             item: InboxId::from_u128(0x1b3),
             source: InboxSource::Restart,
             text: "You were restarted.".to_owned(),
+        }),
+        thread(ThreadEvent::InboxDropped {
+            item: InboxId::from_u128(0x1b2),
         }),
         thread(ThreadEvent::TurnQueued {
             turn: turn(2),
@@ -1158,12 +1201,30 @@ fn rejection_samples() -> Vec<Rejection> {
         .into_iter()
         .map(|phase| Rejection::TaskNotOpen { task: TASK, phase }),
     );
+    samples.extend(
+        [
+            (TextField::Title, 120),
+            (TextField::StatusLine, 500),
+            (TextField::Brief, 20_000),
+            (TextField::Prompt, 20_000),
+            (TextField::Summary, 20_000),
+            (TextField::Reason, 20_000),
+            (TextField::Message, 22_000),
+        ]
+        .into_iter()
+        .map(|(field, limit)| Rejection::TooLong { field, limit }),
+    );
     samples.extend([
         Rejection::NoSuchTask { task: TASK },
         Rejection::OpenSubtasks {
             task: TASK,
             open: vec![TaskId::from_u128(0x7c)],
         },
+        Rejection::TooManyWorkers {
+            task: TASK,
+            limit: 32,
+        },
+        Rejection::WorkersTooDeep { limit: 3 },
         Rejection::NoStandingThread,
         Rejection::InboxItemNotFound { item: INBOX },
         Rejection::InboxItemNotPending { item: INBOX },
@@ -1263,6 +1324,7 @@ fn not_primed(event: &Event) -> bool {
         Event::Thread {
             event: ThreadEvent::TurnPrimed { .. }
                 | ThreadEvent::InboxQueued { .. }
+                | ThreadEvent::InboxDropped { .. }
                 | ThreadEvent::TurnQueued {
                     carries: Some(_),
                     ..
@@ -1281,6 +1343,7 @@ fn version_1_events_decode_as_sessions_with_every_tool() {
         .filter(|e| e.stream() != StreamId::Thread(ASK))
         .filter(|e| e.stream() != StreamId::Thread(STANDING))
         .filter(|e| e.stream() != StreamId::Thread(WORKER))
+        .filter(|e| e.stream() != StreamId::Thread(FUTURE))
         .filter(|e| !matches!(e, Event::Bot { .. }))
         .filter(not_primed)
         .filter(|e| {
@@ -1313,6 +1376,7 @@ fn version_2_events_decode_as_sessions() {
         .into_iter()
         .filter(|e| e.stream() != StreamId::Thread(STANDING))
         .filter(|e| e.stream() != StreamId::Thread(WORKER))
+        .filter(|e| e.stream() != StreamId::Thread(FUTURE))
         .filter(|e| !matches!(e, Event::Bot { .. }))
         .filter(not_primed);
     assert_eq!(decode_golden("events-v2.json"), as_v2.collect::<Vec<_>>());

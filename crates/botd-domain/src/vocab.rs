@@ -116,6 +116,31 @@ pub enum InboxSource {
     Restart,
 }
 
+impl InboxSource {
+    /// The task the item is about, if it is about one. An item about a task
+    /// that has ended is not worth a turn.
+    pub const fn task(&self) -> Option<TaskId> {
+        match self {
+            Self::Task { task } | Self::WorkerResult { task, .. } => Some(*task),
+            Self::Message { .. } | Self::Restart => None,
+        }
+    }
+}
+
+/// Where a submitted task's work happens, as a client names it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProjectSelector {
+    /// The title of a project the server knows. The oldest such project
+    /// when several share it.
+    Name { name: String },
+    /// An absolute path to a directory on the server's machine. It names
+    /// the project whose root it is, and the server opens one when there
+    /// is none.
+    Path { path: String },
+}
+
 /// What a thread is for: a session of its own, or part of a bot.
 ///
 /// Fixed when the thread is created. A thread of a bot is not a session:
@@ -138,6 +163,10 @@ pub enum ThreadRole {
         task: TaskId,
         parent: ThreadId,
     },
+    /// A role a newer botd wrote, which this one does not know. It is
+    /// listed as no session and acted on as no bot's thread.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ThreadRole {
@@ -149,7 +178,7 @@ impl ThreadRole {
     /// of its workers.
     pub const fn bot(&self) -> Option<BotId> {
         match self {
-            Self::Session => None,
+            Self::Session | Self::Unknown => None,
             Self::Standing { bot } | Self::Worker { bot, .. } => Some(*bot),
         }
     }
@@ -159,7 +188,7 @@ impl ThreadRole {
     pub const fn standing_bot(&self) -> Option<BotId> {
         match self {
             Self::Standing { bot } => Some(*bot),
-            Self::Session | Self::Worker { .. } => None,
+            Self::Session | Self::Worker { .. } | Self::Unknown => None,
         }
     }
 
@@ -167,7 +196,7 @@ impl ThreadRole {
     pub const fn task(&self) -> Option<TaskId> {
         match self {
             Self::Worker { task, .. } => Some(*task),
-            Self::Session | Self::Standing { .. } => None,
+            Self::Session | Self::Standing { .. } | Self::Unknown => None,
         }
     }
 
@@ -175,7 +204,7 @@ impl ThreadRole {
     pub const fn parent(&self) -> Option<ThreadId> {
         match self {
             Self::Worker { parent, .. } => Some(*parent),
-            Self::Session | Self::Standing { .. } => None,
+            Self::Session | Self::Standing { .. } | Self::Unknown => None,
         }
     }
 }

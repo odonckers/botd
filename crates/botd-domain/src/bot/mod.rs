@@ -5,6 +5,8 @@
 //! identity across renames, the standing thread the person talks to it in,
 //! and the tasks it was handed with the threads it started for them.
 
+mod tasks;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +15,7 @@ use crate::id::{BotId, ProjectId, ProviderInstanceId, StreamVersion, TaskId, Thr
 use crate::ignored::Ignored;
 use crate::memory::BotName;
 use crate::rejection::Rejection;
-use crate::task::{JournalLine, Task, TaskOutcome, TaskPhase, TaskReport, Worker};
+use crate::task::{Task, TaskOutcome, TaskPhase, TaskReport, Worker};
 use crate::thread::FirstTurn;
 use crate::vocab::ThreadSpec;
 
@@ -223,328 +225,6 @@ impl Bot {
                 .map(|w| (task, w))
         })
     }
-
-    /// The tasks under `task`, at any depth, that are open, oldest first.
-    fn open_below(&self, task: TaskId) -> Vec<TaskId> {
-        let mut found = Vec::new();
-        let mut frontier = vec![task];
-        while let Some(parent) = frontier.pop() {
-            for child in self.tasks.values().filter(|t| t.parent == Some(parent)) {
-                if child.phase.is_open() {
-                    found.push(child.id);
-                }
-                frontier.push(child.id);
-            }
-        }
-        found.sort_by_key(|id| self.tasks.get(id).map(|t| (t.created_at, *id)));
-        found
-    }
-}
-
-impl Bot {
-    /// Folds an event about the bot's tasks and their workers. The events
-    /// about the bot itself are folded by [`BotStream::apply`].
-    fn apply_task(&mut self, event: &BotEvent, at: Timestamp) -> Result<(), Ignored> {
-        match event {
-            BotEvent::TaskSubmitted {
-                task,
-                title,
-                brief,
-                project,
-            } => self.add_task(
-                Task::new(*task, None, title, brief, *project, TaskPhase::Queued, at),
-                at,
-            )?,
-            BotEvent::SubtaskCreated {
-                task,
-                parent,
-                title,
-                brief,
-            } => {
-                let project = self.open_in(*parent)?.project;
-                self.add_task(
-                    Task::new(
-                        *task,
-                        Some(*parent),
-                        title,
-                        brief,
-                        project,
-                        TaskPhase::Working,
-                        at,
-                    ),
-                    at,
-                )?;
-            }
-            BotEvent::TaskStarted { task } => {
-                let found = self.edit_task(*task, at)?;
-                if found.phase != TaskPhase::Queued {
-                    return Err(Ignored::TaskNotOpen(*task));
-                }
-                found.phase = TaskPhase::Working;
-            }
-            BotEvent::TaskReported { task, line } => {
-                self.open_in(*task)?;
-                self.edit_task(*task, at)?.journal.push(JournalLine {
-                    at,
-                    line: line.clone(),
-                });
-            }
-            BotEvent::TaskFinished { task, outcome } => {
-                self.open_in(*task)?;
-                let found = self.edit_task(*task, at)?;
-                found.phase = match outcome {
-                    TaskOutcome::Done { .. } => TaskPhase::Done,
-                    TaskOutcome::Failed { .. } => TaskPhase::Failed,
-                };
-                found.outcome = Some(outcome.clone());
-            }
-            BotEvent::TaskCancelled { task } => {
-                self.open_in(*task)?;
-                self.edit_task(*task, at)?.phase = TaskPhase::Cancelled;
-            }
-            BotEvent::WorkerStarted {
-                task,
-                thread,
-                parent,
-                spec,
-                first,
-            } => {
-                if self.worker(*thread).is_some() {
-                    return Err(Ignored::WorkerExists(*thread));
-                }
-                self.open_in(*task)?;
-                self.edit_task(*task, at)?.workers.push(Worker {
-                    thread: *thread,
-                    parent: *parent,
-                    spec: spec.clone(),
-                    first: first.clone(),
-                });
-            }
-            BotEvent::BotRegistered { .. }
-            | BotEvent::BotRenamed { .. }
-            | BotEvent::BotDescribed { .. }
-            | BotEvent::BotRevived
-            | BotEvent::BotRemoved
-            | BotEvent::StandingThreadOpened { .. } => {}
-        }
-        Ok(())
-    }
-
-    /// The task, which an event may change only while it is open.
-    fn open_in(&self, id: TaskId) -> Result<&Task, Ignored> {
-        let task = self.tasks.get(&id).ok_or(Ignored::TaskNotFound(id))?;
-        if task.phase.is_open() {
-            Ok(task)
-        } else {
-            Err(Ignored::TaskNotOpen(id))
-        }
-    }
-
-    fn edit_task(&mut self, id: TaskId, at: Timestamp) -> Result<&mut Task, Ignored> {
-        let task = self.tasks.get_mut(&id).ok_or(Ignored::TaskNotFound(id))?;
-        task.updated_at = at;
-        Ok(task)
-    }
-
-    fn add_task(&mut self, task: Task, _at: Timestamp) -> Result<(), Ignored> {
-        if self.tasks.contains_key(&task.id) {
-            return Err(Ignored::TaskExists(task.id));
-        }
-        self.tasks.insert(task.id, task);
-        Ok(())
-    }
-
-    fn known_task(&self, id: TaskId) -> Result<&Task, Rejection> {
-        self.tasks
-            .get(&id)
-            .ok_or(Rejection::NoSuchTask { task: id })
-    }
-
-    /// The task, which must be open.
-    fn open_task(&self, id: TaskId) -> Result<&Task, Rejection> {
-        let task = self.known_task(id)?;
-        if task.phase.is_open() {
-            Ok(task)
-        } else {
-            Err(Rejection::TaskNotOpen {
-                task: id,
-                phase: task.phase,
-            })
-        }
-    }
-
-    /// The events that end `task` as the bot reported, and cancel each open
-    /// task below it: a task cannot outlive its parent.
-    fn end(&self, task: TaskId, outcome: TaskOutcome) -> Vec<BotEvent> {
-        let mut events = vec![BotEvent::TaskFinished { task, outcome }];
-        events.extend(
-            self.open_below(task)
-                .into_iter()
-                .map(|task| BotEvent::TaskCancelled { task }),
-        );
-        events
-    }
-
-    /// The events that cancel `task` and each open task below it.
-    fn cancel(&self, task: TaskId) -> Vec<BotEvent> {
-        let mut events = vec![BotEvent::TaskCancelled { task }];
-        events.extend(
-            self.open_below(task)
-                .into_iter()
-                .map(|task| BotEvent::TaskCancelled { task }),
-        );
-        events
-    }
-
-    fn submit(
-        &self,
-        task: TaskId,
-        title: &str,
-        brief: &str,
-        project: Option<ProjectId>,
-    ) -> Result<Vec<BotEvent>, Rejection> {
-        if let Some(existing) = self.tasks.get(&task) {
-            let same = existing.parent.is_none()
-                && existing.title == title
-                && existing.brief == brief
-                && existing.project == project;
-            return if same {
-                Ok(vec![])
-            } else {
-                Err(Rejection::AlreadyExists)
-            };
-        }
-        if self.removed {
-            return Err(Rejection::Removed);
-        }
-        if self.standing.is_none() {
-            return Err(Rejection::NoStandingThread);
-        }
-        if brief.trim().is_empty() {
-            return Err(Rejection::EmptyMessage);
-        }
-        Ok(vec![BotEvent::TaskSubmitted {
-            task,
-            title: title.to_owned(),
-            brief: brief.to_owned(),
-            project,
-        }])
-    }
-
-    fn report(&self, task: TaskId, report: &TaskReport) -> Result<Vec<BotEvent>, Rejection> {
-        let found = self.known_task(task)?;
-        match report {
-            TaskReport::Status { line } => {
-                self.open_task(task)?;
-                if line.trim().is_empty() {
-                    return Err(Rejection::EmptyMessage);
-                }
-                Ok(vec![BotEvent::TaskReported {
-                    task,
-                    line: line.clone(),
-                }])
-            }
-            TaskReport::Done { summary } => {
-                if found.outcome
-                    == Some(TaskOutcome::Done {
-                        summary: summary.clone(),
-                    })
-                {
-                    return Ok(vec![]);
-                }
-                self.open_task(task)?;
-                let open: Vec<TaskId> = self
-                    .tasks
-                    .values()
-                    .filter(|t| t.parent == Some(task) && t.phase.is_open())
-                    .map(|t| t.id)
-                    .collect();
-                if !open.is_empty() {
-                    return Err(Rejection::OpenSubtasks { task, open });
-                }
-                Ok(vec![BotEvent::TaskFinished {
-                    task,
-                    outcome: TaskOutcome::Done {
-                        summary: summary.clone(),
-                    },
-                }])
-            }
-            TaskReport::Failed { reason } => {
-                if found.outcome
-                    == Some(TaskOutcome::Failed {
-                        reason: reason.clone(),
-                    })
-                {
-                    return Ok(vec![]);
-                }
-                self.open_task(task)?;
-                Ok(self.end(
-                    task,
-                    TaskOutcome::Failed {
-                        reason: reason.clone(),
-                    },
-                ))
-            }
-        }
-    }
-
-    fn subtask(
-        &self,
-        task: TaskId,
-        parent: TaskId,
-        title: &str,
-        brief: &str,
-    ) -> Result<Vec<BotEvent>, Rejection> {
-        if let Some(existing) = self.tasks.get(&task) {
-            let same = existing.parent == Some(parent)
-                && existing.title == title
-                && existing.brief == brief;
-            return if same {
-                Ok(vec![])
-            } else {
-                Err(Rejection::AlreadyExists)
-            };
-        }
-        self.open_task(parent)?;
-        if brief.trim().is_empty() {
-            return Err(Rejection::EmptyMessage);
-        }
-        Ok(vec![BotEvent::SubtaskCreated {
-            task,
-            parent,
-            title: title.to_owned(),
-            brief: brief.to_owned(),
-        }])
-    }
-
-    fn start_worker(
-        &self,
-        task: TaskId,
-        thread: ThreadId,
-        parent: ThreadId,
-        spec: &ThreadSpec,
-        first: &FirstTurn,
-    ) -> Result<Vec<BotEvent>, Rejection> {
-        if let Some((found, worker)) = self.worker(thread) {
-            let same = found.id == task
-                && worker.parent == parent
-                && &worker.spec == spec
-                && &worker.first == first;
-            return if same {
-                Ok(vec![])
-            } else {
-                Err(Rejection::AlreadyExists)
-            };
-        }
-        self.open_task(task)?;
-        Ok(vec![BotEvent::WorkerStarted {
-            task,
-            thread,
-            parent,
-            spec: spec.clone(),
-            first: first.clone(),
-        }])
-    }
 }
 
 /// The state of one bot stream: what `decide` reads and `apply` folds into.
@@ -622,10 +302,13 @@ impl BotStream {
                 let mut events = Vec::new();
                 let roots = bot.open_tasks().filter(|t| t.parent.is_none());
                 for root in roots {
-                    events.extend(bot.end(
+                    events.extend(bot.close(
                         root.id,
-                        TaskOutcome::Failed {
-                            reason: "the bot was removed".to_owned(),
+                        BotEvent::TaskFinished {
+                            task: root.id,
+                            outcome: TaskOutcome::Failed {
+                                reason: "the bot was removed".to_owned(),
+                            },
                         },
                     ));
                 }

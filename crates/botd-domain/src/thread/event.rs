@@ -48,6 +48,11 @@ pub enum ThreadEvent {
         source: InboxSource,
         text: String,
     },
+    /// The thread gave up on an item before any turn delivered it: its
+    /// turn was cancelled, or what it is about ended. It is never read.
+    InboxDropped {
+        item: InboxId,
+    },
     /// A user message and the turn it queues. A turn that delivers an inbox
     /// item `carries` it, and its message is the item's text.
     TurnQueued {

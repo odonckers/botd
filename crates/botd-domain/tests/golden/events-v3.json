@@ -950,6 +950,33 @@
   },
   {
     "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "role": {
+        "type": "unknown"
+      },
+      "title": "from a newer botd",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "thread_created"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-0000000000b3"
+  },
+  {
+    "payload": {
       "item": "00000000-0000-0000-0000-0000000001b0",
       "source": {
         "task": "00000000-0000-0000-0000-00000000007a",
@@ -996,6 +1023,14 @@
       },
       "text": "You were restarted.",
       "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b2",
+      "type": "inbox_dropped"
     },
     "schema_version": 3,
     "stream": "thread:00000000-0000-0000-0000-000000000007"

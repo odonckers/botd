@@ -38,6 +38,8 @@ pub enum Ignored {
     TurnHasOpenWork(TurnId),
     InboxItemNotFound(InboxId),
     InboxItemExists(InboxId),
+    /// A turn carries the item, or delivered it, or it was dropped already.
+    InboxItemNotPending(InboxId),
     TaskNotFound(TaskId),
     TaskExists(TaskId),
     /// The event is not a step the task can take from its phase.
@@ -66,6 +68,7 @@ impl fmt::Display for Ignored {
             Self::TurnHasOpenWork(id) => write!(f, "turn {id} still has open items or requests"),
             Self::InboxItemNotFound(id) => write!(f, "inbox item {id} not found"),
             Self::InboxItemExists(id) => write!(f, "inbox item {id} already exists"),
+            Self::InboxItemNotPending(id) => write!(f, "inbox item {id} is not pending"),
             Self::TaskNotFound(id) => write!(f, "task {id} not found"),
             Self::TaskExists(id) => write!(f, "task {id} already exists"),
             Self::TaskNotOpen(id) => write!(f, "task {id} is not open"),

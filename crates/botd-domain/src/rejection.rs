@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::capability::Capability;
 use crate::id::{InboxId, ItemId, ProviderInstanceId, RequestId, TaskId, TurnId};
 use crate::task::TaskPhase;
+use crate::text::TextField;
 use crate::thread::TurnPhase;
 
 /// Why `decide` refused a command. A rejected command writes no events.
@@ -85,6 +86,21 @@ pub enum Rejection {
         task: TaskId,
         open: Vec<TaskId>,
     },
+    /// A text is longer than its field allows.
+    TooLong {
+        field: TextField,
+        limit: usize,
+    },
+    /// The task already has as many worker threads as it may.
+    TooManyWorkers {
+        task: TaskId,
+        limit: usize,
+    },
+    /// The worker would be further below the bot's standing thread than a
+    /// worker may be.
+    WorkersTooDeep {
+        limit: usize,
+    },
     /// The bot has no standing thread yet to read a task.
     NoStandingThread,
     InboxItemNotFound {
@@ -142,6 +158,19 @@ impl fmt::Display for Rejection {
                 write!(f, "task {task} still has open subtasks:")?;
                 open.iter().try_for_each(|sub| write!(f, " {sub}"))
             }
+            Self::TooLong { field, limit } => {
+                write!(f, "the {} is longer than {limit} characters", field.name())
+            }
+            Self::TooManyWorkers { task, limit } => {
+                write!(
+                    f,
+                    "task {task} already has {limit} worker threads, the most it may have"
+                )
+            }
+            Self::WorkersTooDeep { limit } => write!(
+                f,
+                "a worker may be at most {limit} levels below the bot's standing thread"
+            ),
             Self::NoStandingThread => f.write_str("the bot has no standing thread yet"),
             Self::InboxItemNotFound { item } => write!(f, "inbox item {item} not found"),
             Self::InboxItemNotPending { item } => {

@@ -2,6 +2,7 @@
 
 use crate::id::{InboxId, ItemId, RequestId, TurnId};
 use crate::rejection::Rejection;
+use crate::text::TextField;
 use crate::vocab::{
     ClosedStatus, InboxSource, ItemContent, ItemOutcome, Priming, ProviderContent, RequestAnswer,
     RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
@@ -57,7 +58,7 @@ impl ThreadStream {
                 message,
             } => send_message(thread, *turn, *item, message),
             ThreadCommand::CancelQueuedTurn { turn } => match thread.known_turn(*turn)?.phase() {
-                TurnPhase::Queued => Ok(vec![ThreadEvent::TurnCancelled { turn: *turn }]),
+                TurnPhase::Queued => Ok(cancel_queued(thread.known_turn(*turn)?)),
                 TurnPhase::Cancelled => Ok(vec![]),
                 _ => Err(wrong_phase(thread, *turn)),
             },
@@ -90,6 +91,8 @@ impl ThreadStream {
             EngineCommand::DeliverInbox { item, turn, prompt } => {
                 deliver_inbox(thread, *item, *turn, *prompt)
             }
+            EngineCommand::DropInbox { item } => drop_inbox(thread, *item),
+            EngineCommand::StopWork => Ok(stop_work(thread)),
             EngineCommand::ArchiveReplaced => {
                 Ok(unless(thread.archived, || ThreadEvent::ThreadArchived))
             }
@@ -232,6 +235,7 @@ fn queue_inbox(
     if text.trim().is_empty() {
         return Err(Rejection::EmptyMessage);
     }
+    TextField::Message.check(text)?;
     match thread.inbox_entry(item) {
         None => Ok(vec![ThreadEvent::InboxQueued {
             item,
@@ -241,6 +245,52 @@ fn queue_inbox(
         Some(e) if e.source == source && e.text == text => Ok(vec![]),
         Some(_) => Err(Rejection::AlreadyExists),
     }
+}
+
+/// Gives up on an item no turn carries. An item dropped already holds.
+fn drop_inbox(thread: &Thread, item: InboxId) -> Result<Vec<ThreadEvent>, Rejection> {
+    let entry = thread
+        .inbox_entry(item)
+        .ok_or(Rejection::InboxItemNotFound { item })?;
+    match thread.inbox_state(entry) {
+        InboxState::Dropped => Ok(vec![]),
+        InboxState::Pending => Ok(vec![ThreadEvent::InboxDropped { item }]),
+        InboxState::InTurn | InboxState::Delivered => Err(Rejection::InboxItemNotPending { item }),
+    }
+}
+
+/// The events that cancel a queued turn. The turn's inbox item, if it
+/// carries one, goes with it: whoever cancels the turn means not to read it.
+fn cancel_queued(turn: &Turn) -> Vec<ThreadEvent> {
+    let mut events = vec![ThreadEvent::TurnCancelled { turn: turn.id() }];
+    events.extend(
+        turn.carries()
+            .map(|item| ThreadEvent::InboxDropped { item }),
+    );
+    events
+}
+
+/// The events that end a thread's work: each queued turn is cancelled, the
+/// turn in flight is interrupted, and each item waiting in the inbox is
+/// dropped. A thread with nothing left to stop decides to none.
+fn stop_work(thread: &Thread) -> Vec<ThreadEvent> {
+    let mut events: Vec<ThreadEvent> = thread
+        .turns()
+        .iter()
+        .filter(|t| t.phase() == TurnPhase::Queued)
+        .flat_map(cancel_queued)
+        .collect();
+    if let Some(turn) = thread.in_flight_turn() {
+        events.extend(interrupt(thread, turn.id()).unwrap_or_default());
+    }
+    events.extend(
+        thread
+            .inbox()
+            .iter()
+            .filter(|e| thread.inbox_state(e) == InboxState::Pending)
+            .map(|e| ThreadEvent::InboxDropped { item: e.id() }),
+    );
+    events
 }
 
 /// Queues the turn that delivers the oldest undelivered inbox item. The

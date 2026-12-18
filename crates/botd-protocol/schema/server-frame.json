@@ -974,6 +974,10 @@
             }
           ]
         },
+        "dropped": {
+          "description": "The thread gave up on the item.",
+          "type": "boolean"
+        },
         "id": {
           "$ref": "#/$defs/InboxId"
         },
@@ -2215,6 +2219,71 @@
             "type",
             "task",
             "open"
+          ]
+        },
+        {
+          "description": "A text is longer than its field allows.",
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/TextField"
+            },
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "too_long"
+            }
+          },
+          "required": [
+            "type",
+            "field",
+            "limit"
+          ]
+        },
+        {
+          "description": "The task already has as many worker threads as it may.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "too_many_workers"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "limit"
+          ]
+        },
+        {
+          "description": "The worker would be further below the bot's standing thread than a\nworker may be.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "workers_too_deep"
+            }
+          },
+          "required": [
+            "type",
+            "limit"
           ]
         },
         {
@@ -3487,6 +3556,43 @@
         "updated_at"
       ]
     },
+    "TextField": {
+      "description": "Which text a limit is on.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "title",
+            "status_line"
+          ]
+        },
+        {
+          "description": "What a task is.",
+          "type": "string",
+          "const": "brief"
+        },
+        {
+          "description": "What a worker is asked to do.",
+          "type": "string",
+          "const": "prompt"
+        },
+        {
+          "description": "How a task ended well.",
+          "type": "string",
+          "const": "summary"
+        },
+        {
+          "description": "Why a task ended badly.",
+          "type": "string",
+          "const": "reason"
+        },
+        {
+          "description": "What waits in a thread's inbox.",
+          "type": "string",
+          "const": "message"
+        }
+      ]
+    },
     "Thread": {
       "description": "A thread's records on the wire.",
       "type": "object",
@@ -3785,6 +3891,23 @@
             "item",
             "source",
             "text"
+          ]
+        },
+        {
+          "description": "The thread gave up on an item before any turn delivered it: its\nturn was cancelled, or what it is about ended. It is never read.",
+          "type": "object",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "inbox_dropped"
+            }
+          },
+          "required": [
+            "type",
+            "item"
           ]
         },
         {
@@ -4217,6 +4340,19 @@
             "bot",
             "task",
             "parent"
+          ]
+        },
+        {
+          "description": "A role a newer botd wrote, which this one does not know. It is\nlisted as no session and acted on as no bot's thread.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "type"
           ]
         }
       ]

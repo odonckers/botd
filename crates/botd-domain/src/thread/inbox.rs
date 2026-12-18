@@ -25,6 +25,8 @@ pub enum InboxState {
     InTurn,
     /// A turn that carries it ran and the provider took its prompt.
     Delivered,
+    /// The thread gave up on it. No turn will carry it.
+    Dropped,
 }
 
 /// One item in a thread's inbox.
@@ -41,6 +43,9 @@ pub struct InboxEntry {
     /// How many turns have carried the item.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(super) attempts: u32,
+    /// The thread gave up on the item.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) dropped: bool,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
@@ -81,6 +86,9 @@ impl Thread {
     /// Where `entry` stands. A turn a snapshot window left out was long
     /// over, and delivered the item.
     pub fn inbox_state(&self, entry: &InboxEntry) -> InboxState {
+        if entry.dropped {
+            return InboxState::Dropped;
+        }
         let Some(id) = entry.carried_by else {
             return InboxState::Pending;
         };
@@ -96,14 +104,16 @@ impl Thread {
         }
     }
 
-    /// The oldest item no turn has delivered, which is the next to deliver
-    /// once nothing carries it. Items are delivered in order, so those
-    /// before it are all delivered and those after it wait.
+    /// The oldest item no turn has delivered and the thread has not dropped,
+    /// which is the next to deliver once nothing carries it. Items are
+    /// delivered in order, so those before it are delivered or dropped and
+    /// those after it wait.
     pub fn next_inbox(&self) -> Option<&InboxEntry> {
         self.inbox
             .iter()
             .rev()
             .take_while(|e| self.inbox_state(e) != InboxState::Delivered)
+            .filter(|e| self.inbox_state(e) != InboxState::Dropped)
             .last()
     }
 }

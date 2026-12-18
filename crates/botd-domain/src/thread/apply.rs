@@ -8,7 +8,7 @@ use crate::vocab::{
 };
 
 use super::decide::accepts_provider_output;
-use super::inbox::InboxEntry;
+use super::inbox::{InboxEntry, InboxState};
 use super::state::{Indexed, Item, NativeBinding, Request, Turn, TurnSettings, TurnState};
 use super::{Thread, ThreadEvent, ThreadStream, TurnPhase};
 
@@ -87,6 +87,7 @@ fn apply_to_thread(
         ThreadEvent::InboxQueued { item, source, text } => {
             queue_inbox(thread, *item, *source, text)?;
         }
+        ThreadEvent::InboxDropped { item } => drop_inbox(thread, *item)?,
         ThreadEvent::TurnQueued {
             turn,
             item,
@@ -218,7 +219,21 @@ fn queue_inbox(
         text: text.to_owned(),
         carried_by: None,
         attempts: 0,
+        dropped: false,
     });
+    Ok(())
+}
+
+fn drop_inbox(thread: &mut Thread, item: InboxId) -> Result<(), Ignored> {
+    let entry = thread
+        .inbox_entry(item)
+        .ok_or(Ignored::InboxItemNotFound(item))?;
+    if thread.inbox_state(entry) != InboxState::Pending {
+        return Err(Ignored::InboxItemNotPending(item));
+    }
+    if let Some(entry) = thread.inbox.iter_mut().rev().find(|e| e.id == item) {
+        entry.dropped = true;
+    }
     Ok(())
 }
 
