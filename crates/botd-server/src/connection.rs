@@ -188,8 +188,6 @@ async fn read(
     }
 }
 
-/// Answers one request. Each runs on its own, so a slow one does not hold
-/// up the next.
 /// The server, with each instance's sessions as they stand now.
 fn describe(context: &Context) -> ServerInfo {
     let mut info = context.info.clone();
@@ -203,6 +201,8 @@ fn describe(context: &Context) -> ServerInfo {
     info
 }
 
+/// Answers one request. Each runs on its own, so a slow one does not hold
+/// up the next.
 async fn request(
     context: &Context,
     conn: ConnId,

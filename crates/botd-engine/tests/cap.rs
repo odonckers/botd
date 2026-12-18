@@ -77,6 +77,7 @@ async fn a_turn_past_the_cap_waits_while_every_session_is_busy() {
     let other = support::state_of(&engine, OTHER).await;
     assert_eq!(phase(&other, turn(0)), Some(TurnPhase::Starting));
     assert_eq!(count_lines(&env, "pid"), 1, "no second session opened");
+    assert_eq!(running(&engine), 1, "the interrupted wait took no slot");
     assert_eq!(running(&engine), 1);
 
     answer(&engine, 0, state.thread().unwrap().requests()[0].id()).await;
