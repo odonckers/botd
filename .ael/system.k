@@ -1536,7 +1536,7 @@ impl.Bind(ref.component("engine").operation("escalate")) {
 impl.Bind(ref.component("engine").operation("create_bot")) {
     code = [
         impl.symbol("Engine::create_bot", file = "crates/botd-engine/src/tools/create.rs", purpose = "Renders the bot file from the arguments, checks it as the loader reads it and against what the maker may hand on, refuses a name or an identity that was a bot's, holds it for the person when the maker's create_bots is ask or ask_before says so, and writes exactly the approved text through a temporary file and a hard link, never over a file.")
-        impl.symbol("Directory::within", file = "crates/botd-engine/src/access.rs", purpose = "Says why a new bot's access would be wider than its maker's: reports_to, names in talk_to and delegate_to, escalate, oversee, sessions, create_bots and ask_before.")
+        impl.symbol("Directory::check_access", file = "crates/botd-engine/src/access.rs", purpose = "Says why a new bot's access would be wider than its maker's: reports_to, names in talk_to and delegate_to, escalate, oversee, sessions, create_bots and ask_before.")
     ]
     verified_by = [
         impl.symbol("a_bot_writes_another_bots_file_and_never_over_one", file = "crates/botd-engine/tests/access_make.rs", purpose = "The file is written, reads back as a bot file that reports to its maker and reaches no bot, text with quotes and newlines survives, the same call is the same file, and another is refused.")
