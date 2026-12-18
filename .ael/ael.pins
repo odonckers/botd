@@ -263,7 +263,7 @@
         "crates::botd-server::src::live::tests::the_values_the_credential_keys_lead_to_are_secrets": {
           "file": "crates/botd-server/src/live.rs",
           "signature_hash": "c06ce2c0d4da7d6663bcbaec1f841bb62a436f682b7d48d49a1bfe694c47de63",
-          "body_hash": "9dace8d81f1f390fc07470f203f21c1fd49ed4025dc99891c279a36b1dcebf68"
+          "body_hash": "69e50cf7d1b10973f307a7d7366ecc21b593f7b1a4defdfc56defeb286e93894"
         },
         "crates::botd-store::tests::activity::a_secret_never_reaches_the_table_by_either_path": {
           "file": "crates/botd-store/tests/activity.rs",
@@ -1439,7 +1439,7 @@
         "crates::botd-server::tests::wire::a_reloaded_inline_limit_applies_to_the_next_step": {
           "file": "crates/botd-server/tests/wire.rs",
           "signature_hash": "d38eb247650dca70fbdc4711ccdc91a7bd0ee44f188f97078b8d416e829fd085",
-          "body_hash": "f80e2e6f715518935014c087cc86563ac954048d07bf3a38181ee854db8fa0e9"
+          "body_hash": "230172b5e0911ffc0987f6d96d0d99d6cbf8720090a1c55ef32fbc7decfb88a5"
         },
         "crates::botd-store::tests::activity::a_body_over_the_inline_limit_goes_to_an_attachment": {
           "file": "crates/botd-store/tests/activity.rs",
