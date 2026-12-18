@@ -3,7 +3,7 @@ title: Tasks
 description: A task is work you hand to a bot. This page says how to hand it over, what the bot does with it, and how to follow it with bot run, bot tasks and bot task.
 ---
 
-> **What works today.** `bot run`, `bot tasks` and `bot task`, worker threads, and the task tree on the wire. Decisions, captures, files, archiving and search arrive later in milestone 3 and after. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **What works today.** `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, decisions an agent raises, and the task tree on the wire. Files, archiving and search arrive later in milestone 3 and after. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
 
 A task is a described chunk of work that one [bot](./bots.md) owns. You hand the bot the work in your own words. The bot files it as a task, starts threads to do it, and reports as it goes.
 
@@ -23,7 +23,7 @@ echo "Rename the old API." | bot run -              # the prompt from standard i
 | `--bot <name>` | The bot to hand the work to. The default is the bot `[bots] default` names, chief unless you changed it. |
 | `--project <name or path>` | Where the work happens: the title of a project, or a path to a folder on the daemon's machine. A value with a `/` in it, or that starts with `.` or `~`, is a path. The default is the folder you ran `bot` in. |
 | `--title <text>` | A line to show for the task. The default is the first line of the prompt. |
-| `--wait` | Stay attached and print each status line as the bot reports it, one that it repeats included, then the summary when the task is done. The exit status is 0 when the task is done, and 1 when it failed or was cancelled, with the reason on standard error. |
+| `--wait` | Stay attached and print each status line as the bot reports it, one that it repeats included, and each decision the task waits on, then the summary when the task is done. The exit status is 0 when the task is done, and 1 when it failed or was cancelled, with the reason on standard error. |
 
 A prompt is the rest of the command line joined with spaces. `-`, or no prompt on a command line whose input is not a terminal, reads it from standard input.
 
@@ -44,12 +44,45 @@ stateDiagram-v2
 
 1. **Filed.** botd records the task on the bot, in the `queued` phase, and puts it in the inbox of the bot's standing thread. The inbox keeps it, in order, until the thread is free to read it. A restart does not lose it. The thread reads it as a turn of its own, which you see queued in the thread: cancel that turn, as you cancel any queued turn, and the task is dropped from the inbox instead of read.
 2. **Taken.** When the standing thread starts the turn that carries the task, the task is `working`.
-3. **Worked.** The bot reads the task like any message. It can start worker threads with `start_worker`, split the task with `create_subtask`, and report with `report_task`. See [the agent tool endpoint](./protocol/agent-tools.md). A worker thread is an ordinary agent thread of the task's project. It has no soul and no memory, and takes its instructions from its prompt.
+3. **Worked.** The bot reads the task like any message. It can start worker threads with `start_worker`, split the task with `create_subtask`, ask you something with `raise_decision`, and report with `report_task`. See [the agent tool endpoint](./protocol/agent-tools.md). A worker thread is an ordinary agent thread of the task's project. It has no soul and no memory, and takes its instructions from its prompt.
 4. **Reported.** When a worker's turn ends, the bot's thread is told what the worker said, in its inbox. The bot decides what comes next, and reports the task `done` or `failed`. A task is done only when every one of its subtasks is.
 
-A task that fails or is cancelled cancels the subtasks under it, and its worker threads stop: their queued turns are cancelled, their running turn is interrupted, and whatever waited in their inboxes is dropped. A message or a worker's result that waits in the bot's inbox for a task that has ended is dropped too, and the bot is not told. A bot whose file is removed fails its open tasks.
+A task that fails or is cancelled cancels the subtasks under it, and its worker threads stop: their queued turns are cancelled, their running turn is interrupted, and whatever waited in their inboxes is dropped. Every decision that is open for a task that ends is withdrawn, so a task can finish while one is open. A message or a worker's result that waits in the bot's inbox for a task that has ended is dropped too, and the bot is not told. A bot whose file is removed fails its open tasks.
 
 A bot's threads are limited, so a runaway agent cannot fill the log: a task has at most 32 worker threads, a worker is at most 3 levels below the bot's thread, and each text an agent writes is capped (a title at 120 characters, a status line at 500, a brief, summary, reason or message at 20,000). [The agent tool endpoint](./protocol/agent-tools.md) says what happens at each limit.
+
+## Hand a bot a thought
+
+```sh
+bot capture "the export button does nothing on Safari"
+bot capture --bot writer --project notes "the intro needs a story, not a list"
+echo "rename the old API" | bot capture -
+```
+
+`bot capture` is for a thought that is not yet work: you have it while doing something else and do not want to decide where it goes. It sends the thought, prints the capture's id and returns as soon as the daemon has stored it. `--bot` and `--project` mean what they do in `bot run`, and a thought is the rest of the command line, or standard input for `-`. A thought names no project unless you give `--project`, since it rarely belongs to the folder you happen to be in.
+
+The bot reads the capture in its standing thread, in order with everything else it was handed, and files it with `file_capture`:
+
+- as a **note** in the journal of an open task it belongs to, which `bot task` shows as a note;
+- as a **subtask** of an open task, which starts working at once; or
+- as a **task** of its own, which starts working at once and runs in the project you named.
+
+The capture records where it went. A capture stays among the bot's unfiled captures from the moment the daemon stores it until the bot files it, whether or not the bot has read it yet, and a restart does not lose it. If the bot reads it, goes idle and files nothing, the decision queue shows it as something that needs you, and the item goes when the bot files the capture.
+
+## Decisions
+
+A bot or one of its workers asks you something with `raise_decision`. The question waits in the decision queue, with the other things that wait on you: a provider's approvals and questions in any thread, and the things botd itself tells you need an action. The agent is not held up. It goes on with other work or ends its turn, and your answer reaches it later as a message in its thread, even if the turn that asked has ended and the daemon has restarted since.
+
+```sh
+bot decide                       # the queue: every open decision, and what it is for
+bot decide 0193b0a2 "ship it"    # answer one by the start of its id, with an option or your own words
+```
+
+`bot decide` with no id lists everything that waits on you, oldest first, each with its id, where it came from and the question and options. With an id and an answer it answers that item: an agent's decision takes one of its options or any words of yours, and a provider approval or question takes what it did before. `bot decide` refuses to run inside a provider session, because an agent cannot answer.
+
+Some items have no answer, because they need an action rather than a choice: the memory server cannot be reached, so a bot runs without its memory, or a capture was read and not filed. `bot decide` lists them, marked as needing attention, and they leave the queue by themselves when the cause is gone.
+
+`bot run --wait` prints each decision its task waits on as it is raised, so a script that waits can say what it is waiting for. A decision belongs to the task it names, or to the task of the worker that raised it, and `bot tasks` marks a task that is waiting on you.
 
 ## Follow it
 
