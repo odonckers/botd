@@ -13,7 +13,7 @@ use std::sync::{Mutex, PoisonError};
 
 use botd_domain::ContentHash;
 use botd_store::{
-    Answer, Attachments, LogError, LogReader, MAX_ANSWER_BYTES, Query, Target, Viewer,
+    Answer, Attachments, LogError, LogReader, MAX_ANSWER_BYTES, Pruned, Query, Target, Viewer,
 };
 use serde_json::Value;
 
@@ -102,9 +102,11 @@ impl ActivityLog {
         drop(self.agents.close());
     }
 
-    pub(crate) fn prune(&self, before: &str) -> Result<u64, LogError> {
+    pub(crate) fn prune(&self, before: &str) -> Result<Pruned, LogError> {
+        let files = Attachments::open(&self.attachments)
+            .map_err(|e| LogError::Unavailable(format!("the attachment folder: {e}")))?;
         self.user
-            .with(&self.database, |reader| reader.prune(before))
+            .with(&self.database, |reader| reader.prune(before, &files))
     }
 
     /// Puts what the attachment named in `from` holds into `into`, when the

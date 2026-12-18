@@ -162,6 +162,7 @@ index CREATE INDEX rm_threads_active ON public.rm_threads USING btree (thread_id
 index CREATE INDEX rm_threads_activity ON public.rm_threads USING btree (last_activity_at, thread_id)
 index CREATE INDEX rm_threads_project ON public.rm_threads USING btree (project_id, last_activity_at, thread_id)
 index CREATE INDEX steps_at ON public.steps USING btree (at, id)
+index CREATE INDEX steps_attachment ON public.steps USING btree (body_attachment) WHERE (body_attachment IS NOT NULL)
 index CREATE INDEX steps_bot ON public.steps USING btree (bot, at) WHERE (bot IS NOT NULL)
 index CREATE INDEX steps_kind ON public.steps USING btree (kind, at)
 index CREATE INDEX steps_session ON public.steps USING btree (session, at) WHERE (session IS NOT NULL)
@@ -273,17 +274,18 @@ END
 $function$
 
 function CREATE OR REPLACE FUNCTION public.botd_prune_steps(cutoff timestamp with time zone)
- RETURNS bigint
+ RETURNS TABLE(removed bigint, bodies text[])
  LANGUAGE plpgsql
 AS $function$
-DECLARE
-    removed bigint;
 BEGIN
     PERFORM set_config('botd.pruning', 'on', true);
-    DELETE FROM steps WHERE at < cutoff;
-    GET DIAGNOSTICS removed = ROW_COUNT;
+    WITH gone AS (DELETE FROM steps WHERE at < cutoff RETURNING body_attachment)
+    SELECT count(*),
+           coalesce(array_agg(DISTINCT g.body_attachment) FILTER (WHERE g.body_attachment IS NOT NULL), '{}')
+    INTO removed, bodies
+    FROM gone g;
     PERFORM set_config('botd.pruning', 'off', true);
-    RETURN removed;
+    RETURN NEXT;
 END
 $function$
 

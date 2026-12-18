@@ -6,8 +6,8 @@ mod support;
 use std::time::Duration;
 
 use botd_store::{
-    Answer, Durability, Filter, LogError, LogReader, Order, Query, Store, Target, Viewer,
-    WRITE_LOCK,
+    Answer, Attachments, Durability, Filter, LogError, LogReader, Order, Query, Store, Target,
+    Viewer, WRITE_LOCK,
 };
 use serde_json::{Value, json};
 use support::{Session, TestDatabase, count, open};
@@ -834,6 +834,8 @@ fn show_finds_a_row_or_a_span_by_the_end_of_its_id() {
 #[test]
 fn prune_deletes_old_steps_and_never_events() {
     let mut log = Log::new();
+    let folder = tempfile::tempdir().unwrap();
+    let files = Attachments::open(folder.path()).unwrap();
     log.session.execute(
         "INSERT INTO steps (id, at, session, thread, kind, origin, summary) VALUES
             ('018f0000-0000-7000-8000-0000000000a1', '2020-01-01 00:00:00+00', 's1', 's1', 'old.one', '\"daemon\"', 'old'),
@@ -843,16 +845,16 @@ fn prune_deletes_old_steps_and_never_events() {
     log.event(1, "s1", "turn_queued");
     assert_eq!(count(&log.session, "SELECT count(*) FROM events"), 1);
     assert!(matches!(
-        log.reader.prune("tomorrow"),
+        log.reader.prune("tomorrow", &files),
         Err(LogError::Invalid(_))
     ));
-    assert_eq!(log.reader.prune("2020-06-01").unwrap(), 1);
+    assert_eq!(log.reader.prune("2020-06-01", &files).unwrap().steps, 1);
     assert_eq!(
-        log.reader.prune("2020-06-01").unwrap(),
+        log.reader.prune("2020-06-01", &files).unwrap().steps,
         0,
         "a second prune finds nothing"
     );
-    assert_eq!(log.reader.prune("1h").unwrap(), 1);
+    assert_eq!(log.reader.prune("1h", &files).unwrap().steps, 1);
     assert_eq!(
         log.kinds(&Viewer::Admin, filter()),
         ["event.turn_queued", "new.one"]
@@ -1155,4 +1157,39 @@ fn a_reader_of_a_large_log_is_as_quick_as_an_index_allows() {
         }
     }
     eprintln!("{}", report.join("\n"));
+}
+
+#[test]
+fn prune_deletes_the_body_files_nothing_names_any_more() {
+    let mut log = Log::new();
+    let folder = tempfile::tempdir().unwrap();
+    let files = Attachments::open(folder.path()).unwrap();
+    let put = |text: &str| files.put(text.as_bytes()).unwrap();
+    let (alone, shared, event) = (put("alone"), put("shared"), put("event"));
+    let step = |n: u32, at: &str, hash: &botd_domain::ContentHash| {
+        format!(
+            "('018f0000-0000-7000-8000-{n:012x}', '{at}', 's1', 's1', 'k', '\"daemon\"', 'x', '{hash}')"
+        )
+    };
+    log.session.execute(&format!(
+        "INSERT INTO steps (id, at, session, thread, kind, origin, summary, body_attachment) VALUES {}, {}, {}, {}",
+        step(1, "2020-01-01 00:00:00+00", &alone),
+        step(2, "2020-01-01 00:00:01+00", &shared),
+        step(3, "2020-01-01 00:00:02+00", &event),
+        step(4, "2099-01-01 00:00:00+00", &shared),
+    ));
+    log.session.execute(&format!(
+        "INSERT INTO events (sequence, stream, version, command_id, recorded_at, schema_version, type, payload)
+         VALUES (1, 'thread:s1', 1, 'c1', 1780308061000, 1, 'turn_queued',
+                 '{{\"attachments\":[{{\"hash\":\"{event}\"}}]}}')"
+    ));
+    let gone = log.reader.prune("1d", &files).unwrap();
+    assert_eq!((gone.steps, gone.bodies), (3, 1));
+    let exists = |hash: &botd_domain::ContentHash| folder.path().join(hash.hex()).exists();
+    assert!(!exists(&alone), "no step names it any more");
+    assert!(exists(&shared), "a step that remains names it");
+    assert!(exists(&event), "an event names it");
+    // A file that is already gone is not an error, and not counted.
+    let again = log.reader.prune("1d", &files).unwrap();
+    assert_eq!((again.steps, again.bodies), (0, 0));
 }

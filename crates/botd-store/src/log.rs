@@ -38,14 +38,17 @@
 //! Where botd lacks it, the admin path works and an agent's question fails
 //! with [`LogError::Unavailable`].
 
+use std::collections::HashSet;
 use std::fmt;
 
+use botd_domain::ContentHash;
 use postgres::error::SqlState;
 use postgres::fallible_iterator::FallibleIterator as _;
 use postgres::types::ToSql;
 use postgres::{Client, IsolationLevel, Transaction};
 use serde_json::Value;
 
+use crate::attachments::Attachments;
 use crate::codec::params;
 use crate::connection::{self, begin_write};
 use crate::error::{OpenError, StoreError};
@@ -156,6 +159,15 @@ pub enum Answer {
         rows: Vec<Vec<Value>>,
         truncated: bool,
     },
+}
+
+/// What a prune removed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pruned {
+    /// The steps deleted.
+    pub steps: u64,
+    /// The body files deleted, which no remaining step or event names.
+    pub bodies: u64,
 }
 
 /// Why a question or a prune failed.
@@ -307,20 +319,75 @@ impl LogReader {
     }
 
     /// Deletes the steps recorded before `before`: a duration ago, a date or
-    /// an RFC 3339 instant. Returns how many. Never deletes an event, and a
-    /// span cut by the instant keeps whichever of its two rows is newer.
-    pub fn prune(&mut self, before: &str) -> Result<u64, LogError> {
+    /// an RFC 3339 instant, and then the body files in `files` that no step
+    /// left links. Never deletes an event, and a span cut by the instant
+    /// keeps whichever of its two rows is newer.
+    ///
+    /// A body file is named by its hash, so another step, or a file you
+    /// attached, may be the same file. The file stays while a step or an
+    /// event names it.
+    pub fn prune(&mut self, before: &str, files: &Attachments) -> Result<Pruned, LogError> {
         let bound = parse_bound(before).map_err(LogError::Invalid)?;
         let mut sql = Sql::default();
         let at = bound.sql(&mut sql);
         let admin = self.admin_client()?;
-        let mut tx = admin.transaction()?;
-        let removed: i64 = tx
-            .query_one(&format!("SELECT botd_prune_steps({at})"), &sql.refs())
-            .map_err(|e| classify(e, ""))?
-            .try_get(0)?;
+        let mut tx = begin_write(admin)?;
+        let row = tx
+            .query_one(
+                &format!("SELECT removed, bodies FROM botd_prune_steps({at})"),
+                &sql.refs(),
+            )
+            .map_err(|e| classify(e, ""))?;
+        let (removed, linked): (i64, Vec<String>) = (row.try_get(0)?, row.try_get(1)?);
         tx.commit()?;
-        Ok(u64::try_from(removed).unwrap_or(0))
+        Ok(Pruned {
+            steps: u64::try_from(removed).unwrap_or(0),
+            bodies: self.remove_bodies(&linked, files)?,
+        })
+    }
+
+    /// Removes the files of `linked` that no step and no event names.
+    ///
+    /// The events are read first, outside the write lock, because they are
+    /// the larger table. The steps are read under it, and the files go
+    /// before it is released, so a step that links a file is written either
+    /// before the check, which then keeps the file, or after the removal,
+    /// when it writes the file again.
+    fn remove_bodies(&mut self, linked: &[String], files: &Attachments) -> Result<u64, LogError> {
+        if linked.is_empty() {
+            return Ok(0);
+        }
+        let admin = self.admin_client()?;
+        let named: HashSet<String> = admin
+            .query(
+                "SELECT DISTINCT m[1] FROM events e,
+                    LATERAL regexp_matches(e.payload, '(sha256:[0-9a-f]{64})', 'g') AS m
+                 WHERE e.payload LIKE '%sha256:%'",
+                &[],
+            )?
+            .iter()
+            .map(|row| row.try_get(0))
+            .collect::<Result<_, _>>()?;
+        let mut tx = begin_write(admin)?;
+        let unlinked: Vec<String> = tx
+            .query(
+                "SELECT h FROM unnest($1::text[]) AS h
+                 WHERE NOT EXISTS (SELECT 1 FROM steps WHERE body_attachment = h)",
+                params![linked],
+            )?
+            .iter()
+            .map(|row| row.try_get(0))
+            .collect::<Result<_, _>>()?;
+        let mut removed = 0;
+        for hash in unlinked.iter().filter(|h| !named.contains(*h)) {
+            if let Ok(hash) = hash.parse::<ContentHash>()
+                && files.remove(&hash).unwrap_or(false)
+            {
+                removed += 1;
+            }
+        }
+        tx.rollback()?;
+        Ok(removed)
     }
 
     fn admin_client(&mut self) -> Result<&mut Client, LogError> {

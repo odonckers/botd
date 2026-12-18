@@ -268,7 +268,7 @@ pub fn next_turn_step(
 
 /// Takes a database at the current schema back to what version 2 left, so a
 /// test can migrate it forward again.
-pub const UNDO_READERS: &str = r#"
+pub const UNDO_READERS: &str = r"
     DROP POLICY events_scoped ON events;
     ALTER TABLE events DISABLE ROW LEVEL SECURITY;
     DROP POLICY steps_scoped ON steps;
@@ -282,6 +282,7 @@ pub const UNDO_READERS: &str = r#"
         botd_visible(text), botd_reader_hash(text);
     DROP TABLE botd_reach;
     DROP INDEX steps_session;
+    DROP INDEX steps_attachment;
     -- The index and the views as version 2 made them, in terms of the stream.
     DROP VIEW spans;
     DROP VIEW activity;
@@ -318,4 +319,4 @@ pub const UNDO_READERS: &str = r#"
     FROM steps s
     LEFT JOIN steps e ON e.span = s.span AND e.phase = 'end'
     WHERE s.phase = 'start';
-    UPDATE meta SET value = '2' WHERE key = 'schema_version'"#;
+    UPDATE meta SET value = '2' WHERE key = 'schema_version'";

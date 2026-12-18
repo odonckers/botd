@@ -606,22 +606,26 @@ impl Engine {
     }
 
     /// Deletes the steps recorded before `before`, a duration ago, a date
-    /// or an RFC 3339 instant, and records that it did. Returns how many.
-    /// Never deletes an event. Only an operator may ask.
+    /// or an RFC 3339 instant, and the body files no step left links, and
+    /// records that it did. Returns how many steps. Never deletes an event.
+    /// Only an operator may ask.
     pub async fn prune_activity(&self, before: String) -> Result<u64, ActivityError> {
         let log = Arc::clone(&self.shared.log);
         let asked = before.clone();
-        let removed = tokio::task::spawn_blocking(move || log.prune(&before))
+        let pruned = tokio::task::spawn_blocking(move || log.prune(&before))
             .await
             .map_err(|e| ActivityError::Unavailable(format!("the prune did not finish: {e}")))??;
         self.shared.steps.record(
             NewStep::point(
                 "log.pruned",
-                format!("pruned {removed} steps recorded before {asked}"),
+                format!(
+                    "pruned {} steps and {} body files recorded before {asked}",
+                    pruned.steps, pruned.bodies
+                ),
             )
             .via(Via::User),
         );
-        Ok(removed)
+        Ok(pruned.steps)
     }
 
     /// Sets `store.inline_limit`: the largest step body kept in its row.

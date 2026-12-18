@@ -326,6 +326,9 @@ CREATE POLICY events_scoped ON events FOR SELECT USING (
     botd_stream_thread(stream) = ANY ((SELECT botd_visible('s'))::text[])
 );
 
+-- A step may be deleted when the transaction has set botd.pruning, which
+-- botd_prune_steps does. Whoever owns the table may set it too, and is
+-- trusted: the guard is for a mistake and for a reader, which cannot write.
 CREATE FUNCTION botd_steps_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' AND current_setting('botd.pruning', true) = 'on' THEN
@@ -339,15 +342,21 @@ DROP TRIGGER steps_append_only ON steps;
 CREATE TRIGGER steps_append_only BEFORE UPDATE OR DELETE ON steps
     FOR EACH ROW EXECUTE FUNCTION botd_steps_guard();
 
-CREATE FUNCTION botd_prune_steps(cutoff timestamptz) RETURNS bigint LANGUAGE plpgsql AS $$
-DECLARE
-    removed bigint;
+CREATE INDEX steps_attachment ON steps (body_attachment) WHERE body_attachment IS NOT NULL;
+
+-- Deletes the steps before `cutoff`, and says how many, and which body files
+-- they linked, so the caller can remove the ones nothing else links.
+CREATE FUNCTION botd_prune_steps(cutoff timestamptz) RETURNS TABLE (removed bigint, bodies text[])
+    LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM set_config('botd.pruning', 'on', true);
-    DELETE FROM steps WHERE at < cutoff;
-    GET DIAGNOSTICS removed = ROW_COUNT;
+    WITH gone AS (DELETE FROM steps WHERE at < cutoff RETURNING body_attachment)
+    SELECT count(*),
+           coalesce(array_agg(DISTINCT g.body_attachment) FILTER (WHERE g.body_attachment IS NOT NULL), '{}')
+    INTO removed, bodies
+    FROM gone g;
     PERFORM set_config('botd.pruning', 'off', true);
-    RETURN removed;
+    RETURN NEXT;
 END
 $$;
 REVOKE ALL ON FUNCTION botd_prune_steps(timestamptz) FROM PUBLIC;

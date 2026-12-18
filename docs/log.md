@@ -155,9 +155,11 @@ botd needs a database user that can create roles. The database botd runs itself 
 bot log prune --before 90d
 ```
 
-`prune` deletes the steps recorded before the time. It never deletes an event, and only you can run it. Nothing is pruned unless you run it. botd records the prune as a `log.pruned` step.
+`prune` deletes the steps recorded before the time. It never deletes an event, and only you can run it. Nothing is pruned unless you run it. botd records the prune as a `log.pruned` step, with how many steps and body files it removed.
 
-The `steps` table refuses every other change. Its trigger lets a delete through only inside the prune function, which sets a flag for its own transaction. A span cut by the time keeps its end row. `--spans` no longer lists that span, and `bot log` still lists the end row. `prune` does not delete the files that hold large bodies in `$XDG_DATA_HOME/botd/attachments/`. They are named by their content hash, and another step may use one.
+The `steps` table refuses every other change. Its trigger lets a delete through only in a transaction that has set a flag, which the prune function does. Anyone who can run statements as the owner of the table can set it too, and botd trusts the owner: the guard stops a mistake and an agent, not you. A span cut by the time keeps its end row. `--spans` no longer lists that span, and `bot log` still lists the end row.
+
+A body too large for its row is a file in `$XDG_DATA_HOME/botd/attachments/`, named by its content hash. `prune` removes the file of a body when no remaining step links it and no event names it. A file that another step or an event still uses stays.
 
 ## Not yet available
 
