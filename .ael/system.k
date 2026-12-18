@@ -502,6 +502,7 @@ ael.Component("cli") {
         ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
         ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
         ael.Use(ref.component("botmemd")) { purpose = "The `botmemd` entry point, its user service, and `botd status` asking whether it answers on its socket." }
+        ael.Use(ref.component("os")) { purpose = "Whether a daemon answers on its endpoint, owner-only files, reading a token without echo, and leaving the terminal a background server came from." }
     ]
 }
 
