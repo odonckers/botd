@@ -224,7 +224,7 @@ ael.State(ref.component("engine"), "task") {
 
 ael.State(ref.component("engine"), "artifact") {
     title = "Task artifact"
-    statement = "A typed record on a task of something its work produced or used: a file (its path in the task's project, and a copy stored by content hash in the attachments directory when it was attached or updated, so the record does not change when the project does), a pull or merge request (forge, URL and number), a branch, a commit, or a link. Each has a title and who attached it. A pull request's state is refreshed only from a forge the user configured."
+    statement = "A typed record on a task of something its work produced or used: a file (a link to the file where it lives on disk, never a copy: its last known path, the operating system's file ID, a botd tag in its extended attributes and a fingerprint of its size and content hash, so the link follows the file when it is moved or renamed, and is shown as unsure or lost rather than guessed when no layer finds it), a pull or merge request (forge, URL and number), a branch, a commit, or a link. Each has a title and who attached it. A pull request's state is refreshed only from a forge the user configured."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -235,7 +235,7 @@ ael.State(ref.component("engine"), "artifact") {
 
 ael.State(ref.component("store"), "task_index") {
     title = "Task search index"
-    statement = "A full-text index over every task, active or archived: its title, brief, journal, outcome, artifact titles, the text of the stored copies of its Markdown file artifacts, and the messages of its threads. It is updated in the same transaction as the events that change it, and rebuilt from the log and the attachments directory, never from project files, when it is missing or its version changes."
+    statement = "A full-text index over every task, active or archived: its title, brief, journal, outcome, artifact titles, the text of its Markdown and text file artifacts as the log recorded it when each was linked or seen to change, and the messages of its threads. It is updated in the same transaction as the events that change it, and rebuilt from the log, never from project files, when it is missing or its version changes."
     form = "store"
     persistence = "disk"
     access = "owner_only"
@@ -762,6 +762,20 @@ ael.Decision("tasks_form_a_tree") {
     }
     motivated_by = [ref.requirement("tasks_hold_their_work"), ref.requirement("finished_work_stays_searchable")]
     governs = [ref.component("engine"), ref.component("domain"), ref.component("store")]
+}
+
+ael.Decision("files_stay_where_they_are") {
+    title = "Task files stay where they are, linked by more than a path"
+    statement = "A file a task made, changed or was handed stays a plain file on the user's disk. The task links to it by its last path, the operating system's file ID, a botd tag in its extended attributes and a content fingerprint. While a task is open the daemon watches its files' folders for renames; otherwise it looks the file up by path, file ID, Git's renames and a search of bounded roots, in that order, and accepts only a strong match."
+    rationale = "The user wants bots to work with the file system as it is, not a store of copies that recreates artifacts, and a path alone breaks when the user moves a file. Each layer survives something the others do not."
+    rejected_alternatives = {
+        copies_by_content_hash = "Recreates an artifact store beside the user's files, and the copy goes stale as soon as the user keeps working on the real file."
+        path_only = "Breaks the first time the user tidies a folder."
+        os_file_id_only = "Lost on a move to another disk and on editors' save-by-rename, and Linux cannot reopen a file by its ID without a privilege."
+        whole_disk_search = "Slow, reads far beyond what the user handed to botd, and is hidden background work."
+    }
+    motivated_by = [ref.requirement("tasks_hold_their_work"), ref.requirement("finished_work_stays_searchable")]
+    governs = [ref.component("engine"), ref.component("store")]
 }
 
 ael.Decision("captures_are_filed_by_the_bot") {
