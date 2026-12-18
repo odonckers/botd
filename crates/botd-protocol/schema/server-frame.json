@@ -1393,14 +1393,23 @@
     },
     "GatedTool": {
       "description": "The tools an agent calls whose step botd can hold for the person's yes.\nEach is the tool's name on the agent tool endpoint.",
-      "type": "string",
-      "enum": [
-        "start_worker",
-        "message_bot",
-        "hand_off_task",
-        "escalate",
-        "create_bot",
-        "configure"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "start_worker",
+            "message_bot",
+            "hand_off_task",
+            "escalate",
+            "create_bot",
+            "configure"
+          ]
+        },
+        {
+          "description": "A step a newer botd wrote, which this one does not know. Its approval\ndoes nothing and says so.",
+          "type": "string",
+          "const": "unknown"
+        }
       ]
     },
     "Hops": {
