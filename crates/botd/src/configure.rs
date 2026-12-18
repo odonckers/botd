@@ -16,12 +16,21 @@ use botd_config::{Change, Error, FileKind, Location, XdgPaths, bots, diff};
 
 use crate::exit;
 
+/// The variable botd sets in the environment of an agent it runs for a bot.
+const AGENT_TOKEN: &str = "BOTD_TOOL_TOKEN";
+
 /// How a change ended, as the command reports it.
 pub(crate) fn make(paths: &XdgPaths, change: &ConfigChange) -> ExitCode {
     match via_server(paths, change) {
         Some(Ok(outcome)) => report(&outcome),
         Some(Err(CommandError::Server { message, .. })) => refused(&message),
         Some(Err(error)) => refused(&error.to_string()),
+        // An agent of a bot is held to its bot's access by the server, and
+        // only the server can tell it from the person: with none answering,
+        // the change is not made rather than made on the files unchecked.
+        None if std::env::var_os(AGENT_TOKEN).is_some() => refused(
+            "no botd server answered, and a change from an agent is made through the server",
+        ),
         None => on_files(paths, change),
     }
 }

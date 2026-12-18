@@ -397,3 +397,26 @@ fn a_bot_file_and_a_profile_are_changed_with_a_diff_and_never_made_up() {
             .contains("nope")
     );
 }
+
+#[test]
+fn an_agent_with_no_server_to_answer_changes_nothing_on_the_files() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let run = Command::new(env!("CARGO_BIN_EXE_bot"))
+        .args(["config", "set", "tui.mouse", "false"])
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_RUNTIME_DIR", home.join("run"))
+        .env("BOTD_TOOL_TOKEN", "a-thread-token")
+        .current_dir(home)
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(
+        stderr(&run).contains("through the server"),
+        "{}",
+        stderr(&run)
+    );
+    assert!(!home.join("config/botd/config.toml").exists());
+}

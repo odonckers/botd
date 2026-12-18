@@ -34,7 +34,7 @@ Claude Code, Codex or any other agent with a shell can set up botd from outside 
 claude "Run bot help --agent, then set up a bot named writer that drafts posts and reports to chief."
 ```
 
-An agent outside botd runs `bot` as you, with your rights, so no access check applies to it. Its changes are in `bot log` with their diffs, like everyone's. An agent that botd runs for a bot is told apart by the process it runs in, and its calls are held to that bot's `[access]`.
+An agent outside botd runs `bot` as you, with your rights, so no access check applies to it. Its changes are in `bot log` with their diffs, like everyone's. An agent that botd runs for a bot is told apart by the process it runs in, and its calls are held to that bot's `[access]`. botd gives that agent the `XDG_*` folders it runs with, so its `bot` finds the same server, and a change from an agent is never made on the files when no server answers.
 
 ## Edit the files
 

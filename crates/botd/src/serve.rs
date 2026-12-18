@@ -18,8 +18,15 @@ use crate::exit;
 /// What a provider process gets from the server's own environment without
 /// the instance naming it: the login basics, and the machine's proxy and
 /// certificate settings, without which a provider behind a proxy cannot
-/// reach its API.
-const BASICS: [&str; 15] = [
+/// reach its API. The `XDG_*` directories go too, so that a `bot` command
+/// the agent runs finds the same socket, configuration and data as this
+/// server does.
+const BASICS: [&str; 20] = [
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
     "PATH",
     "HOME",
     "USER",

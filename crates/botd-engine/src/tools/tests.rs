@@ -45,9 +45,10 @@ fn a_worker_is_offered_only_the_tools_it_may_call() {
         AgentTool::ALL.len() - 1,
         "every other tool is offered to a bot"
     );
-    for tool in AgentTool::ALL {
+    for tool in AgentTool::ALL.into_iter().filter(|tool| tool.on_endpoint()) {
         assert_eq!(AgentTool::named(tool.name()), Some(tool));
     }
+    assert_eq!(AgentTool::named("configure"), None);
     assert_eq!(AgentTool::named("rm"), None);
 }
 
