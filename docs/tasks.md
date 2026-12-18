@@ -59,7 +59,7 @@ bot capture --bot writer --project notes "the intro needs a story, not a list"
 echo "rename the old API" | bot capture -
 ```
 
-`bot capture` is for a thought that is not yet work: you have it while doing something else and do not want to decide where it goes. It sends the thought, prints the capture's id and returns as soon as the daemon has stored it. `--bot` and `--project` mean what they do in `bot run`, and a thought is the rest of the command line, or standard input for `-`. A thought names no project unless you give `--project`, since it rarely belongs to the folder you happen to be in.
+`bot capture` is for a thought that is not yet work: you have it while doing something else and do not want to decide where it goes. It sends the thought, prints the capture's id and returns as soon as the daemon has stored it. `--bot` and `--project` mean what they do in `bot run`, and a thought is the rest of the command line, or standard input for `-`. `--command-id <id>` stores the thought under an id you choose, a UUID: sent again under the same id, whether by you or by `bot` after a connection dropped, it stores no second thought. When `bot` cannot tell whether the daemon stored the thought, it prints the id so you can send it again under it. A thought names no project unless you give `--project`, since it rarely belongs to the folder you happen to be in.
 
 The bot reads the capture in its standing thread, in order with everything else it was handed, and files it with `file_capture`:
 
@@ -78,9 +78,9 @@ bot decide                       # the queue: every open decision, and what it i
 bot decide 0193b0a2 "ship it"    # answer one by the start of its id, with an option or your own words
 ```
 
-`bot decide` with no id lists everything that waits on you, oldest first, each with its id, where it came from and the question and options. With an id and an answer it answers that item: an agent's decision takes one of its options or any words of yours, and a provider approval or question takes what it did before. `bot decide` refuses to run inside a provider session, because an agent cannot answer.
+`bot decide` with no id lists everything that waits on you, oldest first, each with its id, where it came from and the question and options. With an id and an answer it answers that item: an agent's decision takes one of its options or any words of yours, and a provider approval or question takes what it did before. `--command-id <id>` works as it does for `bot capture`. `bot decide` refuses to run inside a provider session, because an agent cannot answer. The terminal UI shows the same queue and answers the same decisions; until it does, `bot decide` is where you answer one an agent raised.
 
-Some items have no answer, because they need an action rather than a choice: the memory server cannot be reached, so a bot runs without its memory, or a capture was read and not filed. `bot decide` lists them, marked as needing attention, and they leave the queue by themselves when the cause is gone.
+Some items have no answer, because they need an action rather than a choice: the memory server cannot be reached or refuses the bot's credentials, so a bot runs without its memory, or a capture was read and not filed. A memory server that is only slow raises nothing. `bot decide` lists them, marked as needing attention, and they leave the queue by themselves when the cause is gone: the memory item when the server next answers for the bot, even if the bot is idle, since a turn that was not recorded is tried again every minute.
 
 `bot run --wait` prints each decision its task waits on as it is raised, so a script that waits can say what it is waiting for. A decision belongs to the task it names, or to the task of the worker that raised it, and `bot tasks` marks a task that is waiting on you.
 
