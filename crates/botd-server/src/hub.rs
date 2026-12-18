@@ -290,7 +290,7 @@ impl Hub {
         let shell = (!changes.is_empty()).then_some(ShellEvent { changes });
         let thread = match &event.event {
             Event::Thread { thread, event: e } => Some((*thread, e)),
-            Event::Project { .. } => None,
+            Event::Project { .. } | Event::Bot { .. } => None,
         };
         // Built and measured once, for the first subscriber that wants it.
         let mut shell_body = None;

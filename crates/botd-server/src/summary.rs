@@ -4,9 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use botd_domain::{Event, ProjectId, ReadModel, RequestId, Thread, ThreadId, TurnPhase};
+use botd_domain::{BotId, Event, ProjectId, ReadModel, RequestId, Thread, ThreadId, TurnPhase};
 use botd_protocol::{
-    Decision, ProjectSummary, ShellChange, ShellSnapshot, ThreadStatus, ThreadSummary,
+    BotSummary, Decision, ProjectSummary, ShellChange, ShellSnapshot, ThreadStatus, ThreadSummary,
 };
 
 /// The summaries as of the last folded event.
@@ -14,6 +14,7 @@ use botd_protocol::{
 pub(crate) struct Shell {
     projects: BTreeMap<ProjectId, ProjectSummary>,
     threads: BTreeMap<ThreadId, ThreadSummary>,
+    bots: BTreeMap<BotId, BotSummary>,
     /// Open decisions in the order they opened.
     decisions: Vec<Decision>,
 }
@@ -24,6 +25,7 @@ impl Shell {
             projects: self.projects.values().cloned().collect(),
             threads: self.threads.values().cloned().collect(),
             decisions: self.decisions.clone(),
+            bots: self.bots.values().cloned().collect(),
         }
     }
 
@@ -49,6 +51,26 @@ impl Shell {
                     }
                     None if self.projects.remove(project).is_some() => {
                         changes.push(ShellChange::ProjectRemoved { project: *project });
+                    }
+                    _ => {}
+                }
+            }
+            Event::Bot { bot, .. } => {
+                let now = model
+                    .bot(*bot)
+                    .filter(|b| !b.is_removed())
+                    .map(|b| BotSummary {
+                        id: b.id(),
+                        name: b.name().to_string(),
+                        standing_thread: b.standing().map(|s| s.thread),
+                    });
+                match now {
+                    Some(summary) if self.bots.get(bot) != Some(&summary) => {
+                        self.bots.insert(*bot, summary.clone());
+                        changes.push(ShellChange::BotUpserted { bot: summary });
+                    }
+                    None if self.bots.remove(bot).is_some() => {
+                        changes.push(ShellChange::BotRemoved { bot: *bot });
                     }
                     _ => {}
                 }
@@ -105,6 +127,7 @@ fn summarize(thread: &Thread) -> ThreadSummary {
         permission_mode: thread.permission_mode(),
         tools: thread.tools().clone(),
         origin: thread.origin(),
+        bot: thread.role().bot(),
         status,
         archived: thread.is_archived(),
         turns: count(|p| p != TurnPhase::Cancelled),
