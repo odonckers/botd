@@ -47,6 +47,18 @@ impl ActivityLog {
         })
     }
 
+    /// Closes the connections now. A connection closes by blocking on a
+    /// runtime of its own, which panics on a thread that drives async
+    /// tasks, so this runs on a blocking thread.
+    pub(crate) fn close(&self) {
+        let reader = self
+            .reader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(reader);
+    }
+
     pub(crate) fn prune(&self, before: &str) -> Result<u64, LogError> {
         self.with(|reader| reader.prune(before))
     }
@@ -90,5 +102,24 @@ impl ActivityLog {
             .read_to_string(&mut text)
             .map_err(|e| format!("{hash}: {e}"))?;
         serde_json::from_str(&text).map_err(|e| format!("{hash}: {e}"))
+    }
+}
+
+/// The engine closes the log on a blocking thread when it shuts down. A log
+/// dropped any other way, on whichever thread drops the last handle to the
+/// engine, closes its connections on a thread of its own, because that
+/// thread may be one that drives async tasks.
+impl Drop for ActivityLog {
+    fn drop(&mut self) {
+        let reader = self
+            .reader
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if reader.is_some() {
+            let _ = std::thread::Builder::new()
+                .name("botd-log-close".to_owned())
+                .spawn(move || drop(reader));
+        }
     }
 }

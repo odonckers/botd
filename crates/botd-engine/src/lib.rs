@@ -710,6 +710,9 @@ impl Engine {
         // The steps the actors and runners just recorded, so a caller that
         // stops the database next loses none.
         self.flush_steps(steps::FLUSH_AT_SHUTDOWN).await;
+        // The log's connections, which hold the database's roles in use.
+        let log = Arc::clone(&self.shared.log);
+        let _ = tokio::task::spawn_blocking(move || log.close()).await;
     }
 }
 
