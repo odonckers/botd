@@ -1241,6 +1241,45 @@ ael.Operation(ref.component("cli"), "log") {
     satisfies = [ref.requirement("everything_is_on_the_record"), ref.requirement("agents_use_bot")]
 }
 
+ael.Operation(ref.component("cli"), "backup") {
+    title = "bot backup"
+    statement = "Writes a backup of the database and its attachments into a new folder: `database.dump`, a `pg_dump` in PostgreSQL's custom format made with `--no-owner --no-acl` in one snapshot, then `attachments/`, a copy of every attachment file. The folder is `[<path>]`, or `backups/botd-<UTC time>/` under the data directory, and is written under a temporary name and renamed when complete. It refuses a folder that exists. It runs on the machine that holds the database, with the server running or stopped: with the server stopped and the database managed it starts the cluster for the length of the backup, under the server lock, and stops it again. It uses `pg_dump` from the managed cluster's PostgreSQL, or, for `store.database` as a URL, the newest it finds in `store.postgres_bin` or the usual places. The cluster's password reaches `pg_dump` only in its environment, and no output holds a password."
+    interface = ref.interface("xdg_layout")
+    effects = ["io", "blocking"]
+    pre = ["The database is reachable, or is the managed cluster, which `bot backup` can start because no server holds the lock."]
+    post = [
+        "The folder holds every commit up to one moment and no later one, and every attachment file the dump links that was not pruned during the run."
+        "A failed run leaves no folder at the final name."
+    ]
+    errors = {
+        Exists = "The folder is already there. Nothing is written."
+        NoDatabase = "The managed cluster has not been created yet, or `store.database` cannot be reached. Nothing is written."
+        NoPostgresTools = "`pg_dump` was not found, or is older than the server. The message names the directory searched and `store.postgres_bin`."
+    }
+    satisfies = [ref.requirement("durable_threads"), ref.requirement("xdg_config_and_storage")]
+}
+
+ael.Operation(ref.component("cli"), "restore") {
+    title = "bot restore"
+    statement = "Restores a backup folder into an empty database and copies its attachments into the data directory's `attachments/`. With the managed database it needs no cluster yet, makes one with a new password, loads the dump with `pg_restore --no-owner --no-acl --single-transaction`, and stops it. With `store.database` as a URL it loads the dump into that database, which must hold no tables. It takes the server lock, so it refuses while a server runs, and it never replaces or deletes data. It checks each attachment file against the hash in its name and refuses a backup with a file that does not match."
+    interface = ref.interface("xdg_layout")
+    effects = ["io", "blocking"]
+    post = ["The database holds what the dump held, or nothing, and the attachment folder holds every file of the backup that matched its name."]
+    errors = {
+        NotEmpty = "The managed cluster exists or the database has tables. Nothing is changed."
+        ServerRunning = "A server, a backup or another restore holds the server lock. Nothing is changed."
+        BadBackup = "The folder has no `database.dump`, or an attachment does not match its name. The database is left empty."
+    }
+    satisfies = [ref.requirement("durable_threads")]
+}
+
+ael.Operation(ref.component("cli"), "status") {
+    title = "botd status"
+    statement = "Prints whether botd and botmemd are installed as services and running, where their sockets and data are, and the database: whether it is managed by botd or the user's own, whether it answers, its version, its folder and socket (managed) or its URL (a server of the user's), and its size. It prints no password. A database it cannot reach shows `running  no` and the reason."
+    effects = ["io"]
+    satisfies = [ref.requirement("durable_threads")]
+}
+
 ael.Decision("agents_use_the_same_bot") {
     title = "Agents use the same `bot` as people"
     statement = "Agents reach the whole of botd through the `bot` command on the local socket, identified by their provider process, instead of through a second set of agent tools that mirrors it. The agent tool endpoint keeps the tools that only make sense inside a turn. The built-in skill points to `bot help --agent`, which is generated from the CLI's own definitions."

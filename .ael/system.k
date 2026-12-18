@@ -478,7 +478,7 @@ ael.Component("cli") {
         ael.Use(ref.component("engine")) { purpose = "Constructs the engine with the adapter set." }
         ael.Use(ref.component("provider_claude")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("provider_codex")) { purpose = "The only place adapters are named and registered." }
-        ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands." }
+        ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands: `bot backup` and `bot restore` dump and load it, and `botd status` asks it for its version and size." }
         ael.Use(ref.component("tui")) { purpose = "The default command." }
         ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
         ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
@@ -534,7 +534,7 @@ ael.Component("codex_cli") {
 
 ael.Component("postgres") {
     title = "PostgreSQL"
-    statement = "PostgreSQL 16 or newer, installed by the user or by the Homebrew formula. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory, started before the engine and stopped after it. With `store.database` set to a URL, the user runs the server."
+    statement = "PostgreSQL 16 or newer, installed by the user or by the Homebrew formula. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory, started before the engine and stopped after it. `pg_dump` and `pg_restore` from the same installation back it up and restore it. With `store.database` set to a URL, the user runs the server."
     external = True
     runtime = "subprocess_cli"
 }

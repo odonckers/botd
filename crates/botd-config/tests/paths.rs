@@ -24,6 +24,7 @@ const LAYOUT: &[(Location, &str, &str)] = &[
         "postgres.password",
     ),
     (Location::LegacyDatabase, "XDG_DATA_HOME", "botd.db"),
+    (Location::Backups, "XDG_DATA_HOME", "backups"),
     (Location::ServerLock, "XDG_DATA_HOME", "server.lock"),
     (Location::Attachments, "XDG_DATA_HOME", "attachments"),
     (Location::Worktrees, "XDG_DATA_HOME", "worktrees"),
