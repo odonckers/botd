@@ -10,7 +10,8 @@ use botd_domain::{
     Mind, ThreadCommand, ThreadId, TurnPhase,
 };
 use botd_engine::{
-    ActivityViewer as Viewer, Engine, EngineError, MemoryClient, MemoryDeadlines, MemoryTarget,
+    ActivityError, ActivityViewer as Viewer, Engine, EngineError, MemoryClient, MemoryDeadlines,
+    MemoryTarget,
 };
 use botd_memory::fake::FakeMemoryServer;
 use botd_store::Outcome;
@@ -478,4 +479,69 @@ async fn an_agents_slow_questions_do_not_hold_up_the_user() {
     for question in asking {
         question.abort();
     }
+}
+
+/// Agent connections that all ask slow questions at once do not fill the
+/// runtime's blocking threads: the questions wait for their turn without a
+/// thread, and the ones past the line are refused at once. The user's
+/// question, which needs a thread, is answered at once. The runtime here has
+/// four blocking threads, so twenty questions that each held one would leave
+/// the user's waiting for all of them.
+#[test]
+fn many_slow_agent_questions_leave_a_blocking_thread_for_the_user() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::new(dir.path());
+        let (engine, _) = env.start(SCRIPT).await;
+        let slow = Query::Sql {
+            statement: "select pg_sleep(0.3)".to_owned(),
+            limit: None,
+        };
+        let asking: Vec<_> = (0..20)
+            .map(|_| {
+                let (engine, slow) = (engine.clone(), slow.clone());
+                tokio::spawn(
+                    async move { engine.read_activity(Viewer::Session(THREAD), slow).await },
+                )
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let started = std::time::Instant::now();
+        engine
+            .read_activity(
+                Viewer::Admin,
+                Query::Sql {
+                    statement: "select 1".to_owned(),
+                    limit: None,
+                },
+            )
+            .await
+            .expect("the user's question");
+        let waited = started.elapsed();
+        assert!(
+            waited < Duration::from_millis(250),
+            "the user waited {waited:?} behind the agents"
+        );
+
+        let (mut answered, mut refused) = (0, 0);
+        for question in asking {
+            match question.await.unwrap() {
+                Ok(_) => answered += 1,
+                Err(ActivityError::Unavailable(why)) if why.contains("too many") => refused += 1,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(
+            (answered, refused),
+            (8, 12),
+            "a line of eight, and the rest refused"
+        );
+        engine.shutdown().await;
+    });
 }

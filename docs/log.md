@@ -141,6 +141,7 @@ botd needs a database user that can create roles. The database botd runs itself 
 | Steps in a listing | 100 by default, at most 1000. |
 | Rows in a `sql` answer | 1000 by default and at most. |
 | Size of one answer | 8 MiB. A larger answer fails and asks for fewer rows. |
+| Questions from agents at once | Eight, counting the one that runs. Agents' questions take turns, and one that finds the line full is refused with `log_unavailable` and can be asked again. Yours never wait behind them. |
 | Summary | 120 characters. A body holds the rest. |
 
 ## Prune old steps

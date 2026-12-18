@@ -709,7 +709,7 @@
           "const": "timed_out"
         },
         {
-          "description": "The activity log cannot be read as the connection's role, because\nthe database does not let botd make the role's login.",
+          "description": "The activity log cannot be read as the connection's role now: the\ndatabase does not let botd make the role's login, or eight\nquestions from agents are already waiting.",
           "type": "string",
           "const": "log_unavailable"
         }

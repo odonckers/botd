@@ -594,10 +594,7 @@ impl Engine {
         viewer: ActivityViewer,
         query: ActivityQuery,
     ) -> Result<ActivityAnswer, ActivityError> {
-        let log = Arc::clone(&self.shared.log);
-        tokio::task::spawn_blocking(move || log.read(&viewer, &query))
-            .await
-            .map_err(|e| ActivityError::Unavailable(format!("the read did not finish: {e}")))?
+        Arc::clone(&self.shared.log).ask(viewer, query).await
     }
 
     /// Deletes the steps recorded before `before`, a duration ago, a date

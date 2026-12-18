@@ -343,8 +343,9 @@ pub enum ErrorCode {
     NotReadOnly,
     /// The query ran past its statement timeout and was cancelled.
     TimedOut,
-    /// The activity log cannot be read as the connection's role, because
-    /// the database does not let botd make the role's login.
+    /// The activity log cannot be read as the connection's role now: the
+    /// database does not let botd make the role's login, or eight
+    /// questions from agents are already waiting.
     LogUnavailable,
     /// A code this build does not know, from a newer peer. The message
     /// still says what went wrong.

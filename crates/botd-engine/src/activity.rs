@@ -5,14 +5,73 @@
 //! request that needs it: the user's, and the agents'. They share no
 //! connection and no lock, so an agent's slow question never holds up the
 //! user's, and a question that waits for another waits for at most the
-//! statement timeout. The agents take turns on theirs: the server lets each
-//! of its connections ask one question at a time.
+//! statement timeout. The agents take turns on theirs, and the server lets
+//! each of its connections ask one question at a time.
+//!
+//! The agents' turns are kept in an [`AgentLine`] in front of the blocking
+//! pool. A question that waited for the reader's lock on a blocking thread
+//! would hold the thread while it waited, and enough slow agent connections
+//! would hold every thread the runtime has, and the user's question, which
+//! needs one, would wait behind them. The line makes a question wait without
+//! a thread, and refuses the ones that come when it is full.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use botd_domain::{ActivityAnswer, ActivityBound, ActivityQuery, ContentHash};
 use botd_store::{Attachments, LogError, LogReader, MAX_ANSWER_BYTES, Pruned, Target, Viewer};
 use serde_json::Value;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// How many agent questions may be in the line at once, the one that runs
+/// and the ones waiting for it. A question comes from a connection that has
+/// no other in flight, and takes up to ten seconds, so a line of eight
+/// holds a question for at most about eighty seconds before it runs.
+const AGENT_LINE: usize = 8;
+
+/// The line the agents' questions wait in, and the place at its head.
+struct AgentLine {
+    /// The places in the line, the running one included.
+    places: Arc<Semaphore>,
+    /// The one place that runs.
+    head: Arc<Semaphore>,
+}
+
+/// A question's place in the line, held until its work ends.
+struct Turn {
+    _place: OwnedSemaphorePermit,
+    _head: OwnedSemaphorePermit,
+}
+
+impl AgentLine {
+    fn new() -> Self {
+        Self {
+            places: Arc::new(Semaphore::new(AGENT_LINE)),
+            head: Arc::new(Semaphore::new(1)),
+        }
+    }
+
+    /// Waits for the head of the line, or refuses at once when the line is
+    /// full. The turn ends when the value drops, which the question's own
+    /// thread does, so a caller that gives up waiting for the answer does
+    /// not make room for a question while the old one still runs.
+    async fn enter(&self) -> Result<Turn, LogError> {
+        let place = Arc::clone(&self.places).try_acquire_owned().map_err(|_| {
+            LogError::Unavailable(
+                "too many questions from agents are waiting for the activity log; \
+                 ask again in a moment"
+                    .to_owned(),
+            )
+        })?;
+        let head = Arc::clone(&self.head)
+            .acquire_owned()
+            .await
+            .map_err(|_| LogError::Unavailable("the activity log is closed".to_owned()))?;
+        Ok(Turn {
+            _place: place,
+            _head: head,
+        })
+    }
+}
 
 pub(crate) struct ActivityLog {
     database: Target,
@@ -24,6 +83,7 @@ pub(crate) struct ActivityLog {
     user: Lane,
     /// Every agent's questions.
     agents: Lane,
+    line: AgentLine,
 }
 
 /// A reader behind a lock, opened by its first question.
@@ -69,16 +129,33 @@ impl ActivityLog {
             attachments,
             user: Lane::default(),
             agents: Lane::default(),
+            line: AgentLine::new(),
         }
+    }
+
+    /// Answers `query` as `viewer` on a blocking thread. The user's question
+    /// goes at once. An agent's waits its turn first, without a thread, or is
+    /// refused when too many wait: see [`AgentLine`].
+    pub(crate) async fn ask(
+        self: Arc<Self>,
+        viewer: Viewer,
+        query: ActivityQuery,
+    ) -> Result<ActivityAnswer, LogError> {
+        let turn = match viewer {
+            Viewer::Admin => None,
+            Viewer::Bot { .. } | Viewer::Session(_) => Some(self.line.enter().await?),
+        };
+        tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            self.read(&viewer, &query)
+        })
+        .await
+        .map_err(|e| LogError::Unavailable(format!("the read did not finish: {e}")))?
     }
 
     /// Answers `query` as `viewer`. A row or a span shown in full gets the
     /// body it keeps in an attachment file.
-    pub(crate) fn read(
-        &self,
-        viewer: &Viewer,
-        query: &ActivityQuery,
-    ) -> Result<ActivityAnswer, LogError> {
+    fn read(&self, viewer: &Viewer, query: &ActivityQuery) -> Result<ActivityAnswer, LogError> {
         let lane = match viewer {
             Viewer::Admin => &self.user,
             Viewer::Bot { .. } | Viewer::Session(_) => &self.agents,
