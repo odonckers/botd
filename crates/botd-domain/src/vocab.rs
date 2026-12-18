@@ -131,6 +131,13 @@ pub enum InboxSource {
     WorkerResult { task: TaskId, thread: ThreadId },
     /// Another thread of the same bot sent a message.
     Message { from: ThreadId },
+    /// Another bot sent a message.
+    BotMessage { from: BotId },
+    /// Another bot took a question, a blocker or a result to its manager,
+    /// which is this one.
+    Escalation { from: BotId },
+    /// A task this bot handed to another bot ended.
+    HandedOff { handed: TaskId },
     /// A thought the person handed to the bot, which the bot is to file.
     /// `capture` names it on the bot's stream.
     Capture { capture: InboxId },
@@ -146,9 +153,13 @@ impl InboxSource {
     pub const fn task(&self) -> Option<TaskId> {
         match self {
             Self::Task { task } | Self::WorkerResult { task, .. } => Some(*task),
-            Self::Message { .. } | Self::Restart | Self::Capture { .. } | Self::Answer { .. } => {
-                None
-            }
+            Self::Message { .. }
+            | Self::BotMessage { .. }
+            | Self::Escalation { .. }
+            | Self::HandedOff { .. }
+            | Self::Restart
+            | Self::Capture { .. }
+            | Self::Answer { .. } => None,
         }
     }
 }

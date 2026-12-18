@@ -14,7 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use botd_store::testing::{postgres_bin_dir, require_postgres};
-use botd_store::{Cluster, ClusterError, ClusterSpec, Target};
+use botd_store::{Cluster, ClusterError, ClusterSpec, Find, Target, Tools};
 
 const CHILD_ROOT: &str = "BOTD_TEST_CLUSTER_CHILD";
 
@@ -216,6 +216,58 @@ fn logging_in_takes_the_password_in_the_file_beside_the_cluster() {
     std::fs::remove_file(&password_file).unwrap();
     let error = Cluster::start(&spec).err().expect("no password file");
     assert!(error.to_string().contains("password"), "{error}");
+}
+
+/// What `bot backup` does beside a server: reach the cluster it started, by
+/// its socket and its password file, and dump it with the programs of the
+/// version that made it. The password is not in the dump or in an error.
+#[test]
+fn a_cluster_a_server_runs_is_dumped_by_another_process_without_leaking_its_password() {
+    if !require_postgres() {
+        return;
+    }
+    let root = scratch();
+    let spec = ClusterSpec::in_dir(root.path());
+    let cluster = Cluster::start(&spec).unwrap();
+    assert!(spec.major().unwrap().is_some_and(|major| major >= 16));
+    assert!(spec.socket().exists());
+    let password = std::fs::read_to_string(root.path().join("password")).unwrap();
+    let password = password.trim();
+
+    let attached = spec.attach().unwrap();
+    let info = attached.inspect().unwrap();
+    assert!(
+        info.version.starts_with(char::is_numeric),
+        "{}",
+        info.version
+    );
+    assert!(info.size > 0);
+
+    let tools = Tools::find(Find::ForCluster(&spec)).unwrap();
+    let dump = root.path().join("database.dump");
+    tools.dump(&attached, &dump).unwrap();
+    let bytes = std::fs::read(&dump).unwrap();
+    assert!(
+        !bytes
+            .windows(password.len())
+            .any(|w| w == password.as_bytes())
+    );
+
+    // A login the server refuses says so without the password it was given.
+    let wrong = ClusterSpec::durable(
+        spec.data_dir().to_owned(),
+        root.path().join("wrong-password"),
+        spec.socket().parent().unwrap().to_owned(),
+        spec.log().to_owned(),
+    );
+    std::fs::write(root.path().join("wrong-password"), "hunter2-hunter2\n").unwrap();
+    let error = tools
+        .dump(&wrong.attach().unwrap(), &root.path().join("other.dump"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("password authentication failed"), "{error}");
+    assert!(!error.contains("hunter2"), "{error}");
+    cluster.stop().unwrap();
 }
 
 /// A password file that is not the cluster's is refused by the server at
@@ -502,5 +554,57 @@ fn a_killed_server_takes_its_postgres_down_with_it() {
     wait_for(
         "the orphaned postgres to stop and its directory to go",
         || !root.exists(),
+    );
+}
+
+/// What a restore claims before it makes a cluster, and takes back when it
+/// fails: nothing that was there before is touched.
+#[test]
+fn a_new_cluster_is_claimed_over_nothing_and_removed_with_what_it_made() {
+    let root = scratch();
+    let spec = ClusterSpec::in_dir(root.path());
+    let data = spec.data_dir().to_owned();
+    let staging = root.path().join("data.initdb");
+
+    // Nothing there, or an empty directory, is claimed.
+    spec.claim_new().unwrap();
+    std::fs::create_dir(&data).unwrap();
+    let claim = spec.claim_new().unwrap();
+
+    // What the run made: the cluster, initdb's own directory, the password.
+    std::fs::write(data.join("PG_VERSION"), "16\n").unwrap();
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::write(staging.join("half"), "x").unwrap();
+    std::fs::write(root.path().join("password"), "secret\n").unwrap();
+    claim.remove();
+    assert!(!data.exists() && !staging.exists());
+    assert!(!root.path().join("password").exists());
+    assert!(root.path().exists());
+}
+
+#[test]
+fn a_directory_that_holds_anything_or_a_password_is_in_the_way_and_left_alone() {
+    let root = scratch();
+    let spec = ClusterSpec::in_dir(root.path());
+    let data = spec.data_dir().to_owned();
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(data.join("mine.txt"), "not a cluster").unwrap();
+    let error = spec.claim_new().unwrap_err().to_string();
+    assert!(error.contains("is not empty"), "{error}");
+    assert_eq!(
+        std::fs::read(data.join("mine.txt")).unwrap(),
+        b"not a cluster"
+    );
+
+    std::fs::remove_dir_all(&data).unwrap();
+    std::fs::write(root.path().join("password"), "mine\n").unwrap();
+    let error = spec.claim_new().unwrap_err().to_string();
+    assert!(
+        error.contains("password") && error.contains("exists"),
+        "{error}"
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("password")).unwrap(),
+        b"mine\n"
     );
 }

@@ -4,8 +4,8 @@
 mod support;
 
 use botd_domain::{
-    BotCommand, BotEngineCommand, BotEvent, BotId, BotStream, EngineCommand, FirstTurn, InboxId,
-    InboxSource, InboxState, LINE_LIMIT, MAX_WORKER_DEPTH, MAX_WORKERS, PermissionMode,
+    BotCommand, BotEngineCommand, BotEvent, BotId, BotStream, EngineCommand, FirstTurn, Hops,
+    InboxId, InboxSource, InboxState, LINE_LIMIT, MAX_WORKER_DEPTH, MAX_WORKERS, PermissionMode,
     ProviderInstanceId, Rejection, ReportKind, TEXT_LIMIT, TITLE_LIMIT, TaskId, TaskOutcome,
     TaskPhase, TaskReport, TextField, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream,
     Timestamp, Tools, TurnPhase, title_of,
@@ -340,6 +340,7 @@ fn first(n: u8) -> FirstTurn {
         turn: turn(n),
         item: item(n),
         message: message("go"),
+        hops: Hops::ZERO,
     }
 }
 
@@ -600,6 +601,7 @@ fn queue(stream: &mut ThreadStream, n: u128, text: &str) {
             item: INBOX(n),
             source: InboxSource::Message { from: STANDING },
             text: text.to_owned(),
+            hops: Hops::ZERO,
         },
     )
     .unwrap();
@@ -639,6 +641,7 @@ fn an_inbox_item_waits_until_a_turn_delivers_it() {
                 item: INBOX(1),
                 source: InboxSource::Message { from: STANDING },
                 text: "other".to_owned(),
+                hops: Hops::ZERO,
             }
         ),
         Err(Rejection::AlreadyExists)

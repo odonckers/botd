@@ -18,8 +18,8 @@ use crate::import::{self, Imported};
 use crate::meta::{check_not_newer, meta_version, read_log_id, schema_version, set_meta};
 use crate::read::{self, Reader, fold_stream};
 use crate::schema::{
-    META_EVENT_SCHEMA_VERSION, META_LOG_ID, META_READ_MODEL_VERSION, META_SCHEMA_VERSION,
-    MIGRATIONS, READ_MODEL_TABLES, READ_MODEL_VERSION, SCHEMA_VERSION,
+    HARDENING, META_EVENT_SCHEMA_VERSION, META_LOG_ID, META_READ_MODEL_VERSION,
+    META_SCHEMA_VERSION, MIGRATIONS, READ_MODEL_TABLES, READ_MODEL_VERSION, SCHEMA_VERSION,
 };
 use crate::stream::sealed::StreamState as _;
 use crate::stream::{self, Stream};
@@ -584,7 +584,7 @@ fn add_effects(
 }
 
 /// Applies the pending migrations in one transaction, stamping the log id
-/// with the first. Refuses a database any of whose versions is newer than
+/// with the first, and then [`HARDENING`]. Refuses a database any of whose versions is newer than
 /// this build's before it changes anything.
 fn migrate(client: &mut Client) -> Result<(), OpenError> {
     let mut tx = begin_migration(client)?;
@@ -596,6 +596,8 @@ fn migrate(client: &mut Client) -> Result<(), OpenError> {
     for sql in pending {
         tx.batch_execute(sql).map_err(StoreError::from)?;
     }
+    // Every open, not only the one that migrates: see `HARDENING`.
+    tx.batch_execute(HARDENING).map_err(StoreError::from)?;
     if from == 0 {
         set_meta(&mut tx, META_LOG_ID, &Uuid::new_v4().to_string())?;
         set_meta(&mut tx, META_READ_MODEL_VERSION, "0")?;

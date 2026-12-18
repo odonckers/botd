@@ -1212,7 +1212,12 @@ async fn a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools() {
             "withdraw_decision",
             "create_subtask",
             "report_task",
-            "file_capture"
+            "file_capture",
+            "list_bots",
+            "message_bot",
+            "hand_off_task",
+            "escalate",
+            "create_bot"
         ]
     );
 

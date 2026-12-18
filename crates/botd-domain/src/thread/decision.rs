@@ -14,7 +14,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{DecisionId, InboxId, TaskId, Timestamp};
+use crate::hops::Hops;
+use crate::id::{BotId, DecisionId, InboxId, TaskId, Timestamp};
 use crate::ignored::Ignored;
 use crate::rejection::Rejection;
 use crate::text::TextField;
@@ -40,17 +41,86 @@ pub enum Attention {
     /// The bot read a thought the person handed it and went idle without
     /// filing it.
     CaptureUnfiled { capture: InboxId },
+    /// A chain of steps between bots passed `max_hops`, and `bot`, the bot
+    /// whose thread this is, refused the step that would have gone on. The
+    /// cause is over by itself, so the person only dismisses the item.
+    HopLimit { bot: BotId },
 }
 
-/// What kind of item waits on the person.
+impl Attention {
+    /// What the person may answer, when this is an item they dismiss.
+    pub const fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::HopLimit { .. } => &["ok"],
+            Self::MemoryUnreachable | Self::CaptureUnfiled { .. } => &[],
+        }
+    }
+}
+
+/// The tools an agent calls whose step botd can hold for the person's yes.
+/// Each is the tool's name on the agent tool endpoint.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GatedTool {
+    StartWorker,
+    MessageBot,
+    HandOffTask,
+    Escalate,
+    CreateBot,
+}
+
+impl GatedTool {
+    /// The tool's name on the agent tool endpoint.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::StartWorker => "start_worker",
+            Self::MessageBot => "message_bot",
+            Self::HandOffTask => "hand_off_task",
+            Self::Escalate => "escalate",
+            Self::CreateBot => "create_bot",
+        }
+    }
+}
+
+impl fmt::Display for GatedTool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A step an agent asked for that waits for the person's yes: the tool that
+/// does it and the arguments to call it with once the person says yes. What
+/// the step is, shown whole, is the decision's question.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Gate {
+    pub tool: GatedTool,
+    pub arguments: serde_json::Value,
+    /// How many steps between bots led to the turn that asked, which the
+    /// step carries on when it is done.
+    #[serde(default, skip_serializing_if = "Hops::is_zero")]
+    pub hops: Hops,
+}
+
+/// The option that lets a gated step happen.
+pub const APPROVE: &str = "approve";
+/// The option that refuses it.
+pub const DENY: &str = "deny";
+
+/// What kind of item waits on the person.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DecisionKind {
     /// An agent asked, and the person answers.
     Question,
-    /// botd says something needs an action. It has no answer, and leaves
-    /// the queue when its cause is gone.
+    /// A step an agent asked for that botd holds. The person answers with
+    /// [`APPROVE`] or [`DENY`], and a yes makes botd do the step.
+    Approval { gate: Gate },
+    /// botd says something needs an action. It leaves the queue when its
+    /// cause is gone, and has an answer only when the person must say they
+    /// saw it.
     Attention {
         #[serde(flatten)]
         cause: Attention,
@@ -58,17 +128,43 @@ pub enum DecisionKind {
 }
 
 impl DecisionKind {
-    pub const fn attention(self) -> Option<Attention> {
+    pub const fn attention(&self) -> Option<Attention> {
         match self {
-            Self::Question => None,
-            Self::Attention { cause } => Some(cause),
+            Self::Question | Self::Approval { .. } => None,
+            Self::Attention { cause } => Some(*cause),
+        }
+    }
+
+    pub const fn gate(&self) -> Option<&Gate> {
+        match self {
+            Self::Approval { gate } => Some(gate),
+            Self::Question | Self::Attention { .. } => None,
+        }
+    }
+
+    /// Whether the person can answer it: a question or an approval always,
+    /// and an item botd raised only when it offers an option to choose.
+    pub const fn answerable(&self) -> bool {
+        match self {
+            Self::Question | Self::Approval { .. } => true,
+            Self::Attention { cause } => !cause.options().is_empty(),
+        }
+    }
+
+    /// What the person chooses between, when the kind fixes it.
+    fn implied_options(&self) -> Vec<String> {
+        match self {
+            Self::Question => Vec::new(),
+            Self::Approval { .. } => [APPROVE, DENY].map(str::to_owned).to_vec(),
+            Self::Attention { cause } => cause.options().iter().map(|o| (*o).to_owned()).collect(),
         }
     }
 }
 
 /// What a decision is as it is raised, with what that kind takes: the task
-/// and options of a question, the cause of an attention item. An attention
-/// item has neither, so a command cannot say it has.
+/// and options of a question, the task and step of an approval, the cause of
+/// an attention item. The options of the other two are theirs to fix, so a
+/// command cannot say otherwise.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -79,6 +175,13 @@ pub enum Raise {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         options: Vec<String>,
     },
+    /// A step that waits for the person's yes. Its options are [`APPROVE`]
+    /// and [`DENY`], and the question is the whole step.
+    Approval {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<TaskId>,
+        gate: Gate,
+    },
     Attention {
         #[serde(flatten)]
         cause: Attention,
@@ -87,24 +190,18 @@ pub enum Raise {
 
 impl Raise {
     /// What the decision is, once raised.
-    const fn kind(&self) -> DecisionKind {
+    fn kind(&self) -> DecisionKind {
         match self {
             Self::Question { .. } => DecisionKind::Question,
+            Self::Approval { gate, .. } => DecisionKind::Approval { gate: gate.clone() },
             Self::Attention { cause } => DecisionKind::Attention { cause: *cause },
         }
     }
 
-    fn task(&self) -> Option<TaskId> {
+    pub const fn task(&self) -> Option<TaskId> {
         match self {
-            Self::Question { task, .. } => *task,
+            Self::Question { task, .. } | Self::Approval { task, .. } => *task,
             Self::Attention { .. } => None,
-        }
-    }
-
-    fn options(&self) -> &[String] {
-        match self {
-            Self::Question { options, .. } => options,
-            Self::Attention { .. } => &[],
         }
     }
 }
@@ -163,8 +260,8 @@ pub enum DecisionState {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum Withdraw {
-    /// Every question that names the task: it ended, so nobody needs the
-    /// answer.
+    /// Every question and approval that names the task: it ended, so nobody
+    /// needs the answer.
     Task { task: TaskId },
     /// The attention items of this cause: the cause is gone.
     Attention {
@@ -177,7 +274,7 @@ impl Withdraw {
     fn takes(self, decision: &Decision) -> bool {
         match self {
             Self::Task { task } => {
-                decision.kind == DecisionKind::Question && decision.task == Some(task)
+                decision.kind.attention().is_none() && decision.task == Some(task)
             }
             Self::Attention { cause } => decision.kind.attention() == Some(cause),
         }
@@ -206,8 +303,8 @@ impl Decision {
         self.id
     }
 
-    pub const fn kind(&self) -> DecisionKind {
-        self.kind
+    pub const fn kind(&self) -> &DecisionKind {
+        &self.kind
     }
 
     pub const fn task(&self) -> Option<TaskId> {
@@ -220,6 +317,18 @@ impl Decision {
 
     pub fn options(&self) -> &[String] {
         &self.options
+    }
+
+    /// The step that waits for the person's yes, when this is an approval.
+    pub const fn gate(&self) -> Option<&Gate> {
+        self.kind.gate()
+    }
+
+    /// Whether the person gave this approval: it was answered, and the
+    /// answer was to choose [`APPROVE`].
+    pub fn approved(&self) -> bool {
+        self.kind.gate().is_some()
+            && matches!(&self.state, DecisionState::Answered { answer } if is_approval(answer))
     }
 
     pub const fn raised_at(&self) -> Timestamp {
@@ -236,12 +345,16 @@ impl Decision {
 
     /// What raising the decision again, on another thread, would say.
     pub fn as_raised(&self) -> Raise {
-        match self.kind {
+        match &self.kind {
             DecisionKind::Question => Raise::Question {
                 task: self.task,
                 options: self.options.clone(),
             },
-            DecisionKind::Attention { cause } => Raise::Attention { cause },
+            DecisionKind::Approval { gate } => Raise::Approval {
+                task: self.task,
+                gate: gate.clone(),
+            },
+            DecisionKind::Attention { cause } => Raise::Attention { cause: *cause },
         }
     }
 }
@@ -277,7 +390,7 @@ impl Thread {
 }
 
 /// What a question's options and the thread's open questions must hold.
-fn check_question(thread: &Thread, options: &[String]) -> Result<(), Rejection> {
+fn check_open(thread: &Thread, options: &[String]) -> Result<(), Rejection> {
     if options.len() > MAX_OPTIONS {
         return Err(Rejection::TooManyOptions { limit: MAX_OPTIONS });
     }
@@ -286,7 +399,7 @@ fn check_question(thread: &Thread, options: &[String]) -> Result<(), Rejection> 
     }
     let open = thread
         .open_decisions()
-        .filter(|d| d.kind == DecisionKind::Question)
+        .filter(|d| d.kind.attention().is_none())
         .count();
     if open >= MAX_OPEN_DECISIONS {
         return Err(Rejection::TooManyDecisions {
@@ -304,36 +417,63 @@ pub(super) fn raise(
     question: &str,
     raise: &Raise,
 ) -> Result<Vec<ThreadEvent>, Rejection> {
+    let kind = raise.kind();
+    let options = match raise {
+        Raise::Question { options, .. } => options.clone(),
+        Raise::Approval { .. } | Raise::Attention { .. } => kind.implied_options(),
+    };
     if let Some(existing) = thread.decision(decision) {
-        let same = existing.kind == raise.kind()
+        let same = existing.kind == kind
             && existing.task == raise.task()
             && existing.question == question
-            && existing.options == raise.options();
+            && existing.options == options;
         return if same {
             Ok(vec![])
         } else {
             Err(Rejection::AlreadyExists)
         };
     }
-    TextField::Question.require(question)?;
+    let field = match raise {
+        Raise::Approval { .. } => TextField::Approval,
+        Raise::Question { .. } | Raise::Attention { .. } => TextField::Question,
+    };
+    field.require(question)?;
     match raise {
         Raise::Attention { cause } if thread.open_attention(*cause).is_some() => {
             return Ok(vec![]);
         }
         Raise::Attention { .. } => {}
-        Raise::Question { options, .. } => check_question(thread, options)?,
+        Raise::Question { options, .. } => check_open(thread, options)?,
+        Raise::Approval { .. } => check_open(thread, &[])?,
     }
     Ok(vec![ThreadEvent::DecisionRaised {
         decision,
-        kind: raise.kind(),
+        kind,
         task: raise.task(),
         question: question.to_owned(),
-        options: raise.options().to_vec(),
+        // The options of an approval or an item botd raised are the kind's.
+        options: match raise {
+            Raise::Question { options, .. } => options.clone(),
+            Raise::Approval { .. } | Raise::Attention { .. } => Vec::new(),
+        },
     }])
+}
+
+/// Whether the person said yes: chose [`APPROVE`], and did not only say it.
+fn is_approval(answer: &DecisionAnswer) -> bool {
+    matches!(answer, DecisionAnswer::Choose { option } if option == APPROVE)
 }
 
 /// What the answer says to the thread that asked.
 fn answer_text(decision: &Decision, answer: &DecisionAnswer) -> String {
+    if decision.kind.gate().is_some() {
+        return format!(
+            "The person did not approve your step (decision {}, \"{}\"): {}. Nothing was done.",
+            decision.id,
+            decision.question.lines().next().unwrap_or(""),
+            answer.said()
+        );
+    }
     format!(
         "The person answered your decision {} (\"{}\"): {}",
         decision.id,
@@ -368,7 +508,7 @@ pub(super) fn answer(
         }
         DecisionState::Open => {}
     }
-    if found.kind != DecisionKind::Question {
+    if !found.kind.answerable() {
         return Err(Rejection::DecisionNotAnswerable { decision });
     }
     match answer {
@@ -382,15 +522,28 @@ pub(super) fn answer(
         }
         DecisionAnswer::Text { text } => TextField::Answer.require(text)?,
     }
+    let answered = ThreadEvent::DecisionAnswered {
+        decision,
+        answer: answer.clone(),
+    };
+    // An item botd raised is dismissed, and nobody is told. An approval is
+    // given by a step botd does and then tells the thread of, so its yes
+    // queues nothing here.
+    let told = match found.kind {
+        DecisionKind::Attention { .. } => false,
+        DecisionKind::Approval { .. } => !is_approval(answer),
+        DecisionKind::Question => true,
+    };
+    if !told {
+        return Ok(vec![answered]);
+    }
     Ok(vec![
-        ThreadEvent::DecisionAnswered {
-            decision,
-            answer: answer.clone(),
-        },
+        answered,
         ThreadEvent::InboxQueued {
             item: decision.answer_item(),
             source: InboxSource::Answer { decision },
             text: answer_text(found, answer),
+            hops: Hops::ZERO,
         },
     ])
 }
@@ -405,7 +558,7 @@ pub(super) fn withdraw(
         .decision(decision)
         .ok_or(Rejection::NoSuchDecision { decision })?;
     match found.state {
-        DecisionState::Open if found.kind != DecisionKind::Question => {
+        DecisionState::Open if found.kind.attention().is_some() => {
             Err(Rejection::DecisionNotAnswerable { decision })
         }
         DecisionState::Open => Ok(vec![ThreadEvent::DecisionWithdrawn { decision }]),
@@ -453,10 +606,16 @@ pub(super) fn fold(thread: &mut Thread, event: &ThreadEvent, at: Timestamp) -> R
             }
             thread.decisions.push(Decision {
                 id: *decision,
-                kind: *kind,
+                kind: kind.clone(),
                 task: *task,
                 question: question.clone(),
-                options: options.clone(),
+                // What an approval or an item botd raised offers is its
+                // kind's, which an event of an older server says or leaves out.
+                options: if options.is_empty() {
+                    kind.implied_options()
+                } else {
+                    options.clone()
+                },
                 raised_at: at,
                 state: DecisionState::Open,
             });

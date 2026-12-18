@@ -19,6 +19,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Quick questions | `bot ask`, and resuming any session by id. `tools` in a profile is honored by the Claude Code driver only. | [`bot ask`](./docs/commands.md#bot-ask) |
 | Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Architecture](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
 | Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [`bot run`](./docs/commands.md#bot-run) |
+| Bots working together | `[access]` rules, `max_hops`, `ask_before` approvals answered with `bot decide`, and the agent tools `list_bots`, `message_bot`, `hand_off_task`, `escalate` and `create_bot`. | [Access](./docs/configuration.md#access), [Bots working together](./docs/concepts.md#bots-working-together) |
 | Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
 | Providers | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Providers](./docs/providers.md) |
@@ -30,7 +31,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Docs |
 | --- | --- |
-| Bot access rules (`[access]`), approval gates (`ask_before`) and bots that message one another | [Configuration](./docs/configuration.md#access) |
+| The rest of `[access]`: `sessions`, `configure`, `soul` and `skills`, and `ask_before` in a profile | [Configuration](./docs/configuration.md#access) |
 | Agents that configure botd with `bot`, and `bot help --agent` | [Set up your bots](./docs/setup.md) |
 | `bot soul edit`, `bot soul show` and the `[access] soul` setting | [Give a bot a soul](./docs/souls.md) |
 | `bot backup` and `bot restore` | |

@@ -13,36 +13,37 @@ botd uses the XDG base directories on Linux and macOS alike. When a variable is 
 
 <!-- generated from the schema: layout -->
 
-| Path                                                      | Contents                                                                                  | Safe to delete?                                                               |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `$XDG_CONFIG_HOME/botd/config.toml` (`~/.config`)         | Settings. See [config.toml](#configtoml).                                                 | Yes. Every key has a default.                                                 |
-| `$XDG_CONFIG_HOME/botd/.config.toml.lock`                 | The lock `bot config set` and `unset` hold while they edit `config.toml`.                 | Yes, when no edit is running.                                                 |
-| `$XDG_CONFIG_HOME/botd/bots/*.toml`                       | One file per bot, and its soul as `<name>.soul.md`. See [Bot files](#bot-files).          | Yes. The bot stops existing.                                                  |
-| `$XDG_CONFIG_HOME/botd/profiles/*.toml`                   | One file per profile. See [Profile files](#profile-files).                                | Yes. The profile stops existing.                                              |
-| `$XDG_CONFIG_HOME/botd/workflows/*.toml`                  | One file per workflow.                                                                    | Yes. The workflow stops existing.                                             |
-| `$XDG_DATA_HOME/botd/postgres/` (`~/.local/share`)        | The managed PostgreSQL: every thread, turn, task and decision, as an event log.           | No. This is your history.                                                     |
-| `$XDG_DATA_HOME/botd/postgres.password`                   | The password botd logs in to the managed PostgreSQL with. A secret, readable by you only. | No. botd cannot log in to its database without it.                            |
-| `$XDG_DATA_HOME/botd/botd.db`                             | botd's event log before 0.2, imported once into PostgreSQL and kept.                      | Yes, once botd has started and imported it. Until then it holds your history. |
-| `$XDG_DATA_HOME/botd/server.lock`                         | The lock that keeps a second server from opening the database.                            | Not while the server runs.                                                    |
-| `$XDG_DATA_HOME/botd/attachments/`                        | Files and images you attached, stored by content hash.                                    | No. Threads refer to them.                                                    |
-| `$XDG_DATA_HOME/botd/conversations/<instance>/<id>.jsonl` | Each conversation an `api` provider instance holds, as a JSONL file you can read.         | No. The threads that use them cannot resume.                                  |
-| `$XDG_DATA_HOME/botd/pi-sessions/<instance>/*.jsonl`      | Each session a `pi` provider instance holds, as pi's own JSONL file.                      | No. The threads that use them cannot resume.                                  |
-| `$XDG_DATA_HOME/botd/worktrees/`                          | Git worktrees botd created for threads.                                                   | No. Remove worktrees from botd instead.                                       |
-| `$XDG_DATA_HOME/botd/bots/<name>/`                        | Each bot's home directory, where it keeps its own notes.                                  | Only if you want the bot to lose its notes.                                   |
-| `$XDG_DATA_HOME/botd/asks/<session>/`                     | The folder of each `bot ask` session that runs outside a project.                         | Yes. The sessions stay in the history, but files an ask left there are gone.  |
-| `$XDG_DATA_HOME/botd/server/`                             | The server's TLS certificate and private key.                                             | Every paired device must pair again.                                          |
-| `$XDG_DATA_HOME/botd/client/credentials.toml`             | Device tokens and pinned certificates for the hosts this client paired with.              | You must pair with those hosts again.                                         |
-| `$XDG_DATA_HOME/botd/client/memory-tokens.toml`           | Tokens for a memory server reached over TCP, one per bot.                                 | You must run `bot memory login` again.                                        |
-| `$XDG_DATA_HOME/botd/memory/minds/<mind>/`                | botmemd's memories, one Markdown file each, and `forgotten/` in each mind.                | No. These are the memories.                                                   |
-| `$XDG_STATE_HOME/botd/memory/` (`~/.local/state`)         | botmemd's log of primings, one line each.                                                 | Yes. Citations in later turns no longer match earlier primings.               |
-| `$XDG_STATE_HOME/botd/log/`                               | Logs.                                                                                     | Yes.                                                                          |
-| `$XDG_STATE_HOME/botd/processes.toml`                     | The provider processes the server started, so a later start can stop any left behind.     | Not while the server runs.                                                    |
-| `$XDG_STATE_HOME/botd/tui.toml`                           | Panel sizes.                                                                              | Yes. Panels go back to their default sizes.                                   |
-| `$XDG_CACHE_HOME/botd/` (`~/.cache`)                      | Provider probe results and model catalogs.                                                | Yes. They are rebuilt.                                                        |
-| `$XDG_CACHE_HOME/botd/memory/`                            | botmemd's search index and citation counts.                                               | Yes. They are rebuilt from the files.                                         |
-| `$XDG_RUNTIME_DIR/botd/server.sock`                       | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.           | Not while the server runs.                                                    |
-| `$XDG_RUNTIME_DIR/botd/server.json`                       | The running server's process id, socket path and TCP address.                             | Not while the server runs.                                                    |
-| `$XDG_RUNTIME_DIR/botd/memory.sock`                       | botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.                              | Not while botmemd runs.                                                       |
+| Path                                                      | Contents                                                                                                                             | Safe to delete?                                                                                               |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `$XDG_CONFIG_HOME/botd/config.toml` (`~/.config`)         | Settings. See [config.toml](#configtoml).                                                                                            | Yes. Every key has a default.                                                                                 |
+| `$XDG_CONFIG_HOME/botd/.config.toml.lock`                 | The lock `bot config set` and `unset` hold while they edit `config.toml`.                                                            | Yes, when no edit is running.                                                                                 |
+| `$XDG_CONFIG_HOME/botd/bots/*.toml`                       | One file per bot, and its soul as `<name>.soul.md`. See [Bot files](#bot-files).                                                     | Yes. The bot stops existing.                                                                                  |
+| `$XDG_CONFIG_HOME/botd/profiles/*.toml`                   | One file per profile. See [Profile files](#profile-files).                                                                           | Yes. The profile stops existing.                                                                              |
+| `$XDG_CONFIG_HOME/botd/workflows/*.toml`                  | One file per workflow.                                                                                                               | Yes. The workflow stops existing.                                                                             |
+| `$XDG_DATA_HOME/botd/postgres/` (`~/.local/share`)        | The managed PostgreSQL: every thread, turn, task and decision, as an event log.                                                      | No. This is your history.                                                                                     |
+| `$XDG_DATA_HOME/botd/postgres.password`                   | The password botd logs in to the managed PostgreSQL with. A secret, readable by you only.                                            | No. botd cannot log in to its database without it.                                                            |
+| `$XDG_DATA_HOME/botd/botd.db`                             | botd's event log before 0.2, imported once into PostgreSQL and kept.                                                                 | Yes, once botd has started and imported it. Until then it holds your history.                                 |
+| `$XDG_DATA_HOME/botd/backups/botd-<time>/`                | What `bot backup` writes: a folder for each backup, with `database.dump` and `attachments/`. See [Back up and restore](./backup.md). | Yes. Keep a copy somewhere else first: a backup beside the data it protects does not survive losing the disk. |
+| `$XDG_DATA_HOME/botd/server.lock`                         | The lock that keeps a second server from opening the database.                                                                       | Not while the server runs.                                                                                    |
+| `$XDG_DATA_HOME/botd/attachments/`                        | Files and images you attached, stored by content hash.                                                                               | No. Threads refer to them.                                                                                    |
+| `$XDG_DATA_HOME/botd/conversations/<instance>/<id>.jsonl` | Each conversation an `api` provider instance holds, as a JSONL file you can read.                                                    | No. The threads that use them cannot resume.                                                                  |
+| `$XDG_DATA_HOME/botd/pi-sessions/<instance>/*.jsonl`      | Each session a `pi` provider instance holds, as pi's own JSONL file.                                                                 | No. The threads that use them cannot resume.                                                                  |
+| `$XDG_DATA_HOME/botd/worktrees/`                          | Git worktrees botd created for threads.                                                                                              | No. Remove worktrees from botd instead.                                                                       |
+| `$XDG_DATA_HOME/botd/bots/<name>/`                        | Each bot's home directory, where it keeps its own notes.                                                                             | Only if you want the bot to lose its notes.                                                                   |
+| `$XDG_DATA_HOME/botd/asks/<session>/`                     | The folder of each `bot ask` session that runs outside a project.                                                                    | Yes. The sessions stay in the history, but files an ask left there are gone.                                  |
+| `$XDG_DATA_HOME/botd/server/`                             | The server's TLS certificate and private key.                                                                                        | Every paired device must pair again.                                                                          |
+| `$XDG_DATA_HOME/botd/client/credentials.toml`             | Device tokens and pinned certificates for the hosts this client paired with.                                                         | You must pair with those hosts again.                                                                         |
+| `$XDG_DATA_HOME/botd/client/memory-tokens.toml`           | Tokens for a memory server reached over TCP, one per bot.                                                                            | You must run `bot memory login` again.                                                                        |
+| `$XDG_DATA_HOME/botd/memory/minds/<mind>/`                | botmemd's memories, one Markdown file each, and `forgotten/` in each mind.                                                           | No. These are the memories.                                                                                   |
+| `$XDG_STATE_HOME/botd/memory/` (`~/.local/state`)         | botmemd's log of primings, one line each.                                                                                            | Yes. Citations in later turns no longer match earlier primings.                                               |
+| `$XDG_STATE_HOME/botd/log/`                               | Logs.                                                                                                                                | Yes.                                                                                                          |
+| `$XDG_STATE_HOME/botd/processes.toml`                     | The provider processes the server started, so a later start can stop any left behind.                                                | Not while the server runs.                                                                                    |
+| `$XDG_STATE_HOME/botd/tui.toml`                           | Panel sizes.                                                                                                                         | Yes. Panels go back to their default sizes.                                                                   |
+| `$XDG_CACHE_HOME/botd/` (`~/.cache`)                      | Provider probe results and model catalogs.                                                                                           | Yes. They are rebuilt.                                                                                        |
+| `$XDG_CACHE_HOME/botd/memory/`                            | botmemd's search index and citation counts.                                                                                          | Yes. They are rebuilt from the files.                                                                         |
+| `$XDG_RUNTIME_DIR/botd/server.sock`                       | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.                                                      | Not while the server runs.                                                                                    |
+| `$XDG_RUNTIME_DIR/botd/server.json`                       | The running server's process id, socket path and TCP address.                                                                        | Not while the server runs.                                                                                    |
+| `$XDG_RUNTIME_DIR/botd/memory.sock`                       | botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.                                                                         | Not while botmemd runs.                                                                                       |
 
 <!-- end of generated table -->
 
@@ -116,12 +117,12 @@ Read by the server.
 
 <!-- generated from the schema: config.store -->
 
-| Key            | Type   | Default     | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                |
-| -------------- | ------ | ----------- | ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `database`     | string | `"managed"` | boot    | no             | `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only. A `postgres://user@host/database` URL uses your own server instead. It names the user, and holds no password: that comes from the `PGPASSWORD` environment variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset). Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`. |
-| `postgres_bin` | string | `""`        | boot    | no             | The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`, and uses the first that has all three, the newest version first.                                                                                        |
-| `durability`   | string | `"full"`    | boot    | no             | `full` flushes each commit to disk before it is acknowledged, so an accepted task survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit = off`, which is faster and can lose the last moments of work on a power cut.                                                                                                                                                                       |
-| `inline_limit` | size   | `"64KiB"`   | live    | no             | The largest step body the activity log keeps in its row. A larger body, such as a long tool output, is stored as an attachment file by content hash and the row links it. Bodies are redacted before this applies, so a secret is in neither place. From `0B` to `1GiB`.                                                                                                                                               |
+| Key            | Type   | Default     | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------- | ------ | ----------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `database`     | string | `"managed"` | boot    | no             | `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix socket only. A `postgres://user@host/database` URL uses your own server instead. It names the user, and holds no password: that comes from the `PGPASSWORD` environment variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset). Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`.                                                                                                     |
+| `postgres_bin` | string | `""`        | boot    | no             | The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`, and uses the first that has all three, the newest version first. `bot backup` and `bot restore` also use `pg_dump` and `pg_restore` from that directory, and with a URL for `store.database` they look there for the ones of the server's version or newer. |
+| `durability`   | string | `"full"`    | boot    | no             | `full` flushes each commit to disk before it is acknowledged, so an accepted task survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit = off`, which is faster and can lose the last moments of work on a power cut.                                                                                                                                                                                                                                                                           |
+| `inline_limit` | size   | `"64KiB"`   | live    | no             | The largest step body the activity log keeps in its row. A larger body, such as a long tool output, is stored as an attachment file by content hash and the row links it. Bodies are redacted before this applies, so a secret is in neither place. From `0B` to `1GiB`.                                                                                                                                                                                                                                                   |
 
 <!-- end of generated table -->
 
@@ -150,7 +151,7 @@ A step body larger than `inline_limit` is stored as a file in `$XDG_DATA_HOME/bo
 
 Read the log with `bot log`, described in the [activity log](./commands.md#bot-log).
 
-> **Not yet available.** `bot backup` comes later in milestone 3.
+Back up the database and its attachments with `bot backup`, and restore them with `bot restore`. See [Back up and restore](./backup.md).
 
 ### `[threads]`
 
@@ -158,14 +159,15 @@ Read by the server. Applies to new threads, including worker threads, unless a p
 
 <!-- generated from the schema: config.threads -->
 
-| Key                     | Type   | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                  |
-| ----------------------- | ------ | ------------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `default_model`         | string | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                      |
-| `default_model_options` | table  | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.        |
-| `permission_mode`       | string | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                 |
-| `run_in`                | string | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                   |
-| `follow_up`             | string | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued. |
-| `idle_compaction`       | string | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                      |
+| Key                     | Type             | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                  |
+| ----------------------- | ---------------- | ------------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `default_model`         | string           | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                      |
+| `default_model_options` | table            | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.        |
+| `permission_mode`       | string           | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                 |
+| `ask_before`            | array of strings | `[]`          | live    | no             | Steps that wait for your approval in every thread of every bot, on top of the bot's own `ask_before`: `message_bot`, `hand_off_task`, `start_worker` and `create_bot`.   |
+| `run_in`                | string           | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                   |
+| `follow_up`             | string           | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued. |
+| `idle_compaction`       | string           | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                      |
 
 <!-- end of generated table -->
 
@@ -187,6 +189,8 @@ default_model_options = { effort = "high" }
 permission_mode = "auto"
 run_in = "worktree"
 ```
+
+`ask_before` lists steps that wait for your approval in every thread of every bot, on top of the bot's own `[access] ask_before`. [Access](#access) says which steps there are and how a gated step waits. A plain session has no agent tools, so it has no steps to gate.
 
 ### `[worktrees]`
 
@@ -563,9 +567,10 @@ Read by the server. Each bot is its own file. See [Bot files](#bot-files).
 
 <!-- generated from the schema: config.bots -->
 
-| Key       | Type   | Default   | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                            |
-| --------- | ------ | --------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default` | string | `"chief"` | live    | no             | The bot that plain `bot`, `bot run` and `bot capture` use when none is named. `chief` is the bot botd writes on first start. Empty means each command must name one. The name is checked against `bots/` when it is used, not when the file loads. |
+| Key        | Type    | Default   | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                   |
+| ---------- | ------- | --------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`  | string  | `"chief"` | live    | no             | The bot that plain `bot`, `bot run` and `bot capture` use when none is named. `chief` is the bot botd writes on first start. Empty means each command must name one. The name is checked against `bots/` when it is used, not when the file loads.                        |
+| `max_hops` | integer | `6`       | live    | no             | How many steps from one bot to another one action may cause: a message, a handed-off task or an escalation counts one, and what the bot that receives it does in turn counts the next. A step past the limit is refused and raised to you. `0` lets no bot reach another. |
 
 <!-- end of generated table -->
 
@@ -574,7 +579,7 @@ Read by the server. Each bot is its own file. See [Bot files](#bot-files).
 default = "writer"
 ```
 
-**Not yet available:** `max_hops` (integer, default `6`, live) is the most bot-to-bot steps (messages, hand-offs and escalations) that may follow one action of yours, a routine or a schedule. A step past it is refused and shown to you.
+`max_hops` is the most bot-to-bot steps that may follow one action of yours: a message, a hand-off or an escalation from one bot to another is a step, and so is each one a bot sends after reading one. A step past the limit is refused, and an item in your [decision queue](./commands.md#bot-decide) says so. `0` lets no bot reach another. See [Access](#access).
 
 ### `[ask]`
 
@@ -650,6 +655,8 @@ A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how
 
 A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](https://github.com/odonckers/botd/blob/main/plans/skills.md) and [Marketplace](https://github.com/odonckers/botd/blob/main/plans/marketplace.md). Neither is built yet.
 
+An `[access]` table in the file says whom the bot may reach and what it may do. See [Access](#access).
+
 <!-- generated from the schema: bot -->
 
 | Key               | Type   | Default                         | Meaning                                                                                                                                                                                      |
@@ -691,34 +698,37 @@ script or a change in settings, make it with `bot`, then show me what
 you wrote. Ask when you are not sure what I want. A change to access
 waits for my yes in the decision queue, so tell me when one is there.
 """
+
+[access]
+talk_to = ["all"]
+delegate_to = ["all"]
+oversee = "team"
+create_bots = "ask"
 ```
 
-The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. The file has no `[access]` table yet, because [Access](#access) is not built. When it is, chief gets the table shown in the specification: it will be able to change any setting through `bot`, but never its own access or another bot's without you. See [Set up your bots](./setup.md).
+The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. Its `[access]` lets it message and hand tasks to every bot, read the bots below it, and write new bots, which you see whole in the decision queue first. It has no `configure` or `sessions` yet, because botd does not accept those keys until the commands they govern exist. They will let chief change any setting through `bot` and manage sessions, but never its own access or another bot's without you. See [Set up your bots](./setup.md).
 
 ### Access
 
-> **Not yet available.** The `[access]` table is specified but not built yet. The server rejects it as an unknown key until it is.
+The `[access]` table of a bot file says what the bot may do beyond its own tasks. With no table, a bot reaches no other bot, starts worker threads for its own tasks, and opens no session. Nothing here limits you: you can message any bot.
 
-The `[access]` table says what a bot may do beyond its own tasks. With no table, a bot reaches no other bot, starts worker threads for its own tasks, and opens no session. Nothing here limits you: you can message any bot.
+<!-- generated from the schema: bot.access -->
 
-| Key           | Type             | Default       | Meaning                                                                                                                                                                         |
-| ------------- | ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reports_to`  | string           | `""`          | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, is an error that names the bots involved.                                       |
-| `talk_to`     | array of strings | `[]`          | Bots it may message on its own. A bot may always answer a message it received.                                                                                                  |
-| `delegate_to` | array of strings | `["reports"]` | Bots it may hand tasks to. The outcome comes back to it, and its own task waits for it.                                                                                        |
-| `escalate`    | boolean          | `true`        | Whether it may take a question or blocker to the bot it reports to. A bot that reports to you escalates as a decision in your queue.                                           |
-| `oversee`     | string           | `"none"`      | Whose tasks and threads it may read, message and stop: `none`, `reports` or `team`.                                                                                            |
-| `sessions`    | string           | `"none"`      | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open).                                                     |
-| `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker. |
-| `configure`   | array of strings | `[]`          | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
-| `soul`        | string           | `"ask"`       | What happens when the bot changes its own [soul](./souls.md): `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it). |
-| `skills`      | string           | `"ask"`       | What happens when the bot writes or changes a [skill](https://github.com/odonckers/botd/blob/main/plans/skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
-| `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                           |
+| Key           | Type             | Default  | Meaning                                                                                                                                                                               |
+| ------------- | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reports_to`  | string           | `""`     | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, makes the file unusable and names the bots involved.                                  |
+| `talk_to`     | array of strings | `[]`     | Bots it may message on its own: names, and the groups `manager`, `reports`, `team`, `peers` and `all`. A bot may always answer a message it received.                                 |
+| `delegate_to` | array of strings | `[]`     | Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its own task waits for it. Empty by default: a bot hands a task to no bot until its file says so. |
+| `escalate`    | boolean          | `true`   | Whether it may take a question or blocker to the bot it reports to, and so message that bot about a task they share. A bot that reports to you escalates as a decision in your queue. |
+| `oversee`     | string           | `"none"` | Whose steps in `bot log` it may read: `none`, `reports` or `team`. A bot that oversees a bot may also message it about a task they share.                                             |
+| `create_bots` | string           | `"no"`   | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker.           |
+| `ask_before`  | array of strings | `[]`     | Steps that wait for your approval: `message_bot` (which also holds an escalation to a bot), `hand_off_task`, `start_worker` and `create_bot`.                                         |
 
-`talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager`, `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager) and `all`.
+<!-- end of generated table -->
 
-```text
-# ~/.config/botd/bots/writer.toml
+`talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager` (the bot this one reports to), `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager, and bots that report to you are peers of each other) and `all`. A bot is never in its own list, so `all` leaves it out. A group name is not a bot name, so a file called `team.toml` is not used. The address of a bot on a linked daemon, such as `support@acme`, is not accepted yet.
+
+```toml ~/.config/botd/bots/writer.toml
 description = "Drafts posts and docs."
 instructions = "You write. Ask the researcher for facts, and take anything you cannot settle to chief."
 
@@ -726,10 +736,40 @@ instructions = "You write. Ask the researcher for facts, and take anything you c
 reports_to = "chief"
 talk_to = ["peers"]
 delegate_to = []
-ask_before = ["send"]
+ask_before = ["hand_off_task"]
 ```
 
-`ask_before` is also a key in profile files and in `[threads]`, where it gates the threads those settings start, plain sessions included.
+**Checked when the request arrives.** An agent's request to message, hand off to, escalate to or create a bot is checked against the files as they are at that moment, so an edit applies to the bot's next request. A refusal changes nothing, says which key would allow the request, and is a step in [`bot log`](./commands.md#bot-log). A refusal never says whether a bot you may not reach exists: it answers that no bot you can reach has that name. An agent cannot change any of these keys through botd's tools: a bot never gives itself or another bot more access.
+
+**What the table binds.** Access binds the tools botd gives an agent. It does not bind an agent that can write the folder the bot files are in: an agent that may run commands or edit files where it likes, as the permission modes `auto` and `full_access` allow, can edit a bot file, and botd reads the edit as yours. Keep every bot's project and home out of `$XDG_CONFIG_HOME/botd/`, run a bot that must not widen itself in a mode that holds edits and commands for your approval, and watch `bot log` for edits you did not make.
+
+**The tree.** `reports_to` names the bot above this one. A file whose `reports_to` names a bot with no file, or that is part of a loop, is not used, and the server log names the bots involved. A bot whose file stops loading keeps its place in the tree, its soul and its instructions, and reaches no bot until the file loads again: `talk_to` and `delegate_to` read as empty, `oversee` as `none`, `create_bots` as `no` and `escalate` as off, and its `ask_before` holds as it did. So an edit that was meant to narrow a bot's access and has a typo narrows it all the way, and the log says which file is broken.
+
+**Which keys act.** Every key of the table acts, through the tools on the [agent tool endpoint](./specs/agent-tools.md) and `bot log`. `oversee` and `escalate` also give reach: a bot may message the bot it reports to, if `escalate` is on, and every bot it oversees, about a task they share, whatever its `talk_to` says.
+
+**Not built yet.** The table is specified with four more keys, which the server rejects as unknown keys until the commands they govern exist, so that no file says more than botd does:
+
+| Key | What it will do |
+| --- | --- |
+| `sessions` | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open). |
+| `configure` | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
+| `soul` | What happens when the bot changes its own [soul](./souls.md): `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it). |
+| `skills` | What happens when the bot writes or changes a [skill](https://github.com/odonckers/botd/blob/main/plans/skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
+
+The steps `start_session`, `run_script`, `send` and `configure` of `ask_before`, and `ask_before` in a profile file, wait for the same reason.
+
+**Approvals.** `ask_before` lists the steps that wait for your yes:
+
+| Step | What waits |
+| --- | --- |
+| `message_bot` | A message to another bot, and an escalation to the bot above. |
+| `hand_off_task` | Handing a task to another bot. |
+| `start_worker` | Starting a worker thread. |
+| `create_bot` | Writing a new bot file. |
+
+A gated step is an approval in the [decision queue](./commands.md#bot-decide), showing everything the step would do, whole. The agent that asked is told so and goes on with other work. When you approve, botd does the step, checking access again, and tells the agent what came of it. When you deny, the agent is told that, with your words. A step in `[threads] ask_before` or in the bot's file is gated, and one list cannot lift what the other asks for. `create_bots = "ask"` gates `create_bot` too. An escalation by a bot that reports to you is not gated, because it is already a decision in your queue.
+
+**New bots never outrank their maker.** A bot file written by `create_bot` reports to its maker or to a bot below it. Its `talk_to` and `delegate_to` reach no bot its maker may not reach in the same way. `create_bot` takes bot names for those two lists, and no group, because a group would mean other bots for the new bot than for its maker. Its `escalate`, `oversee` and `create_bots` are no more than its maker's, its `ask_before` holds every step its maker's does, and its permission mode is no higher than its maker's. It never takes the name of a bot that was removed, or of a file that does not load, and never a name that has a soul file, so a new bot cannot inherit the history, memory or soul of another.
 
 ## Profile files
 

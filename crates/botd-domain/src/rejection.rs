@@ -88,6 +88,11 @@ pub enum Rejection {
         task: TaskId,
         open: Vec<TaskId>,
     },
+    /// A task is done only when every task it handed to another bot is.
+    HandedOffOpen {
+        task: TaskId,
+        open: Vec<TaskId>,
+    },
     /// A text is longer than its field allows.
     TooLong {
         field: TextField,
@@ -195,6 +200,10 @@ impl fmt::Display for Rejection {
             Self::OpenSubtasks { task, open } => {
                 write!(f, "task {task} still has open subtasks:")?;
                 open.iter().try_for_each(|sub| write!(f, " {sub}"))
+            }
+            Self::HandedOffOpen { task, open } => {
+                write!(f, "task {task} still waits for tasks it handed off:")?;
+                open.iter().try_for_each(|handed| write!(f, " {handed}"))
             }
             Self::TooLong { field, limit } => {
                 write!(f, "the {} is longer than {limit} characters", field.name())

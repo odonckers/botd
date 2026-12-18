@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hops::Hops;
 use crate::id::{
     InboxId, ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, StreamVersion,
     ThreadId, Timestamp, TurnId,
@@ -95,6 +96,10 @@ pub struct Turn {
     /// The inbox item this turn delivers, if it is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) carries: Option<InboxId>,
+    /// How many steps between bots led to this turn. A person's message is
+    /// none, and an item's is carried on to the turn that delivers it.
+    #[serde(default, skip_serializing_if = "Hops::is_zero")]
+    pub(super) hops: Hops,
     /// The provider dropped the prompt without acting on it.
     pub(super) prompt_dropped: bool,
     pub(super) usage: Option<Usage>,
@@ -175,6 +180,11 @@ impl Turn {
     /// The inbox item this turn delivers, when its message is one.
     pub const fn carries(&self) -> Option<InboxId> {
         self.carries
+    }
+
+    /// How many steps between bots led to this turn.
+    pub const fn hops(&self) -> Hops {
+        self.hops
     }
 
     /// Whether the provider said it dropped the prompt without acting on it.

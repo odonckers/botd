@@ -172,7 +172,9 @@ bot decide 0193b0a2 "ship it"    # answer one, with an option or your own words
 bot decide 0193b0a2 -a scope=small -a deadline=friday
 ```
 
-Lists the decisions waiting on you, oldest first, or answers one. The queue holds a bot's or worker's questions (`raise_decision`), a provider's approvals and questions in any thread, and items that need an action rather than an answer: a memory server that cannot be reached or refuses a bot's credentials, or a capture read and not filed. Those leave by themselves when the cause is gone.
+Lists the decisions waiting on you, oldest first, or answers one. The queue holds a bot's or worker's questions (`raise_decision`), a provider's approvals and questions in any thread, the approvals of steps a bot's `ask_before` list holds, and items that need an action rather than an answer: a memory server that cannot be reached or refuses a bot's credentials, or a capture read and not filed. Those leave by themselves when the cause is gone. One stays until you dismiss it, because its cause is over by itself: it says a chain of bots passed `max_hops`, and `bot decide <id> ok` clears it.
+
+A bot's `ask_before` list can hold a step, such as messaging a bot, handing off a task or writing a new bot, until you say yes. The queue shows it as an approval of that step: what the step would do, whole, and the options `approve` and `deny`. A question an agent raised itself, even with those two options, shows as a question from the bot, since answering it does nothing but tell the agent. `bot decide <id> approve` lets it happen, with access checked again, and `deny` or any words of yours refuse it. The bot is told what came of it either way. Nothing happens before you answer, and an approval for a task that ends is withdrawn. See [Bots working together](./concepts.md#bots-working-together).
 
 The agent that asked is not held up. Your answer reaches it later as a message in its thread, even after its turn ended or the daemon restarted. `bot decide` refuses to run inside a provider session, so an agent cannot answer for you.
 
@@ -256,11 +258,12 @@ The kinds:
 | `session.started`, `session.stopped` | botd opened or closed a provider session. |
 | `memory.prime`, `memory.remember`, `memory.curate` | A call to the memory server. |
 | `bot.soul_refused`, `bot.remember_dropped` | A turn ran with no soul, or was never recorded in memory. The summary says why. |
+| `bot.access_refused` | An agent of a bot asked to reach another bot, or to write one, and its `[access]` table did not allow it, or a chain of bots passed `max_hops`. The summary says which key would allow it. |
 | `command.refused` | A command the server did not accept, and why. |
 | `log.pruned`, `log.dropped` | A prune, or steps dropped while the database was away. |
 | `event.<type>` | A domain event, such as `event.turn_settled`. |
 
-**Who reads what.** You read everything. An agent that runs `bot log` from its shell reads only its own session's steps and events; botd tells which session by the provider process the connection comes from, and refuses with `forbidden` when it cannot tell. PostgreSQL enforces this with a role per session that sees only its rows, in a read-only transaction stopped after 10 seconds. An agent cannot prune. botd needs a database user that can create roles; for your own server, grant `CREATEROLE` to the user in [`store.database`](./configuration.md#store).
+**Who reads what.** You read everything. An agent that runs `bot log` from its shell reads only its own session's steps and events; botd tells which session by the provider process the connection comes from, and refuses with `forbidden` when it cannot tell. The agent of a bot's standing thread reads that thread's steps and events, as any session's agent does. If the bot's `oversee` key names bots, the agent reads as the bot instead: the steps of the bot, all its threads included, and of every bot it oversees, and no events, which name a thread and no bot. A bot that oversees a bot that oversees a third does not read the third, and a worker thread's agent reads its own thread only. The access is read at the time of the request, so an edit to `oversee` applies to the next `bot log`. PostgreSQL enforces this with a role per session, and one for each bot, that sees only its rows, in a read-only transaction stopped after 10 seconds. An agent cannot prune. botd needs a database user that can create roles; for your own server, grant `CREATEROLE` to the user in [`store.database`](./configuration.md#store).
 
 **Limits.** A statement runs at most 10 seconds. An answer holds at most 8 MiB. Agents' questions take turns, eight at once, and never hold up yours.
 
@@ -297,6 +300,22 @@ bot log prune --before 90d
 ```
 
 Deletes the steps recorded before a time, and the body files no remaining step or event uses. It never deletes an event, only you can run it, and nothing is pruned unless you do. botd records it as a `log.pruned` step. A file that could not be removed stays queued, and the next prune removes it.
+
+## `bot backup`
+
+```sh
+bot backup [<folder>]
+```
+
+Copies the database and its attachments into a new folder, `$XDG_DATA_HOME/botd/backups/botd-<time>/` or the folder you name, which must not exist yet. See [Back up and restore](./backup.md).
+
+## `bot restore`
+
+```sh
+bot restore <folder>
+```
+
+Loads a backup into an empty database, with the server stopped. See [Back up and restore](./backup.md).
 
 ## `bot project`
 

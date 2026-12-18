@@ -1034,12 +1034,13 @@ fn an_agent_holding_locks_does_not_hold_up_a_commit() {
     use std::time::Instant;
 
     let log = populated();
+    let mut store = Store::open(log.db.target(), Durability::Full).unwrap();
+    let mut reader = LogReader::open(log.db.target()).unwrap();
+    // Every open takes the right away again, so it is given back after.
     for function in ADVISORY_LOCKS {
         log.session
             .execute(&format!("GRANT EXECUTE ON FUNCTION {function} TO PUBLIC"));
     }
-    let mut store = Store::open(log.db.target(), Durability::Full).unwrap();
-    let mut reader = LogReader::open(log.db.target()).unwrap();
     // The write lock as it was before writers locked a table, the key that
     // makes the table, and a few more, each taken in every way.
     let keys = "array[422776693761::bigint, 422776693762, 0, 1, 7]";

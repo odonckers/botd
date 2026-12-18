@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::decision::{DecisionAnswer, DecisionKind};
+use crate::hops::Hops;
 use crate::id::{
     DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TaskId, TurnId,
 };
@@ -50,6 +51,10 @@ pub enum ThreadEvent {
         item: InboxId,
         source: InboxSource,
         text: String,
+        /// How many steps between bots led to the item, which the turn that
+        /// delivers it carries on.
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
     },
     /// The thread gave up on an item before any turn delivered it: its
     /// turn was cancelled, or what it is about ended. It is never read.
@@ -89,6 +94,10 @@ pub enum ThreadEvent {
         message: UserMessage,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         carries: Option<InboxId>,
+        /// How many steps between bots led to the turn: a person's message
+        /// is none, and a turn that delivers an item has the item's.
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
     },
     /// A client cancelled a queued turn. It never starts, and the turns
     /// queued after it move up.
