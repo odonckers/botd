@@ -1349,7 +1349,7 @@ impl.Bind(ref.component("engine").operation("deliver_to_thread")) {
 
 impl.Bind(ref.component("engine").operation("start_worker")) {
     code = [
-        impl.symbol("Engine::start_worker", file = "crates/botd-engine/src/tools.rs", purpose = "Starts a worker thread for an open task of the caller's bot on the caller's provider instance, model and tools, with a permission mode no wider than the caller's and its prompt as its first message, under the thread that started it.")
+        impl.symbol("Engine::start_worker", file = "crates/botd-engine/src/tools/worker.rs", purpose = "Starts a worker thread for an open task of the caller's bot on the caller's provider instance, model and tools, with a permission mode no wider than the caller's and its prompt as its first message, under the thread that started it.")
         impl.symbol("Tokens", file = "crates/botd-engine/src/tools.rs", purpose = "Makes the token of a bot thread's session when it opens and voids it when the session closes.")
     ]
     verified_by = [
@@ -1366,7 +1366,7 @@ impl.Bind(ref.component("engine").operation("start_worker")) {
 }
 
 impl.Bind(ref.component("engine").operation("create_subtask")) {
-    code = [impl.symbol("Engine::create_subtask", file = "crates/botd-engine/src/tools.rs", purpose = "Files a subtask, working at once, under an open task of the caller's bot, in the parent's project. Only the bot's standing thread may.")]
+    code = [impl.symbol("Engine::create_subtask", file = "crates/botd-engine/src/tools/worker.rs", purpose = "Files a subtask, working at once, under an open task of the caller's bot, in the parent's project. Only the bot's standing thread may.")]
     verified_by = [
         impl.symbol("a_bot_reports_splits_and_ends_a_task_through_its_tools", file = "crates/botd-engine/tests/tasks.rs", purpose = "A standing thread splits a task, the subtask is working at once, and a parent that is finished or not the bot's is refused.")
         impl.symbol("a_subtask_holds_its_parent_open_and_failing_the_parent_ends_both", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, a subtask holds its parent open and shows under it in the shell.")
@@ -1374,7 +1374,7 @@ impl.Bind(ref.component("engine").operation("create_subtask")) {
 }
 
 impl.Bind(ref.component("engine").operation("report_task")) {
-    code = [impl.symbol("Engine::report_task", file = "crates/botd-engine/src/tools.rs", purpose = "Keeps a status line in a task's journal, or ends the task done or failed. Done is refused while a subtask is open, and failing cancels the subtasks. Only the bot's standing thread may.")]
+    code = [impl.symbol("Engine::report_task", file = "crates/botd-engine/src/tools/worker.rs", purpose = "Keeps a status line in a task's journal, or ends the task done or failed. Done is refused while a subtask is open, and failing cancels the subtasks. Only the bot's standing thread may.")]
     verified_by = [
         impl.symbol("a_bot_reports_splits_and_ends_a_task_through_its_tools", file = "crates/botd-engine/tests/tasks.rs", purpose = "A status line becomes what the task is doing, done is refused with the open subtasks named, and a finished task takes no more reports.")
         impl.symbol("a_subtask_holds_its_parent_open_and_failing_the_parent_ends_both", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, failing a task cancels its subtask and ends its workers.")
@@ -1384,7 +1384,7 @@ impl.Bind(ref.component("engine").operation("report_task")) {
 }
 
 impl.Bind(ref.component("engine").operation("list_bots")) {
-    code = [impl.symbol("Engine::list_bots", file = "crates/botd-engine/src/tools/reach.rs", purpose = "Answers the caller's name and who it reports to, and each bot it may reach with what it may do with it: message, hand off, escalate or oversee. A bot it may not reach is left out. Only the standing thread of a bot may.")]
+    code = [impl.symbol("Engine::list_bots", file = "crates/botd-engine/src/tools/reach.rs", purpose = "Answers the caller's name and who it reports to, and each bot it may reach with what it may do with it: message, message about a task they share, hand off, escalate or oversee. A bot it may not reach is left out. Only the standing thread of a bot may.")]
     verified_by = [
         impl.symbol("the_bots_listed_show_what_the_caller_may_do_with_each", file = "crates/botd-engine/tests/access.rs", purpose = "A manager lists its reports with message, hand_off and oversee, a report lists its manager with escalate, and a bot it may not reach is not listed.")
         impl.symbol("a_bot_with_no_access_table_reaches_no_one", file = "crates/botd-engine/tests/access.rs", purpose = "A bot with no table lists no bot.")
@@ -1401,10 +1401,12 @@ impl.Bind(ref.component("engine").operation("message_bot")) {
         impl.symbol("a_bot_messages_the_bots_its_file_names_and_no_others", file = "crates/botd-engine/tests/access.rs", purpose = "A bot messages a bot in its talk_to once however often it asks, is refused for any other, itself and a name that is no bot, and the refusal is a step of the log.")
         impl.symbol("a_bot_may_answer_a_message_it_was_sent_and_only_that_bot", file = "crates/botd-engine/tests/access.rs", purpose = "A bot answers the bot that messaged it with reply_to, and no other bot may use that message to answer.")
         impl.symbol("a_worker_may_not_reach_another_bot", file = "crates/botd-engine/tests/access.rs", purpose = "A worker thread is refused every tool that reaches a bot.")
-        impl.symbol("a_chain_of_steps_stops_at_max_hops_and_tells_the_person_once", file = "crates/botd-engine/tests/access.rs", purpose = "The step that would pass max_hops is refused, raises one attention item while it is open and another once it is dismissed, and delivers nothing.")
+        impl.symbol("a_chain_of_steps_stops_at_max_hops_and_tells_the_person_once", file = "crates/botd-engine/tests/access_chain.rs", purpose = "The step that would pass max_hops is refused, raises one attention item while it is open and another once it is dismissed, and delivers nothing.")
         impl.symbol("a_step_ask_before_holds_waits_for_the_person_and_is_done_on_approval", file = "crates/botd-engine/tests/access.rs", purpose = "A message held by ask_before is an approval showing the whole message, is delivered once when approved however often it is tried, and the sender reads what came of it.")
         impl.symbol("a_denied_step_is_never_done_and_the_thread_is_told", file = "crates/botd-engine/tests/access.rs", purpose = "A denied message is never delivered, and the sender is told nothing was done.")
         impl.symbol("an_approved_step_is_checked_against_the_files_as_they_are_then", file = "crates/botd-engine/tests/access.rs", purpose = "A step approved after its sender's file was narrowed is not done, and the sender is told why.")
+        impl.symbol("a_message_that_goes_out_ungated_is_never_too_long_to_approve", file = "crates/botd-engine/tests/access_gates.rs", purpose = "A message of the longest length is delivered with or without approval, and one character more is refused before it is held.")
+        impl.symbol("a_call_from_a_thread_with_no_turn_follows_from_nothing_and_is_refused", file = "crates/botd-engine/tests/access_gates.rs", purpose = "A call from a thread with no turn in progress is refused and nothing is sent.")
     ]
     unverified = [impl.Gap { reason = "The receiver of a message that ask_before holds is looked up when the person approves, so a bot removed in between is a refusal the sender reads. No test removes the receiver in that gap." }]
 }
@@ -1412,33 +1414,42 @@ impl.Bind(ref.component("engine").operation("message_bot")) {
 impl.Bind(ref.component("engine").operation("hand_off_task")) {
     code = [
         impl.symbol("Engine::hand_off_task", file = "crates/botd-engine/src/tools/reach.rs", purpose = "Checks delegate_to and the loop rule, counts the hop, holds the step for the person when ask_before says so, and records on the caller's stream that the task was handed off. The step is derived from the call, so it is recorded once.")
-        impl.symbol("Bot::decide_handoff", file = "crates/botd-domain/src/bot/handoff.rs", purpose = "Decides the three facts of a hand-off: the delegator records it, the receiver records the task with where it came from, and the delegator records the outcome.")
-        impl.symbol("Actor::handing_off", file = "crates/botd-engine/src/actor/handoff.rs", purpose = "The effect that carries a recorded hand-off to the receiving bot's stream, or ends it failed when the receiver is gone.")
+        impl.symbol("Bot::hand_off", file = "crates/botd-domain/src/bot/handoff.rs", purpose = "Decides that the delegator records a hand-off, once, and refuses one from a removed bot or one with no standing thread.")
+        impl.symbol("Bot::receive", file = "crates/botd-domain/src/bot/handoff.rs", purpose = "Decides that the receiver records the task with where it came from, once, and refuses a removed bot or one with no standing thread.")
+        impl.symbol("Actor::handing_off", file = "crates/botd-engine/src/actor/handoff.rs", purpose = "The effect that carries a recorded hand-off to the receiving bot's stream, or ends it failed, and tells the delegator, when the receiver is gone or refuses it.")
         impl.symbol("Actor::handing_back", file = "crates/botd-engine/src/actor/handoff.rs", purpose = "The effect that carries the outcome of a received task back to the bot that handed it over.")
     ]
     verified_by = [
-        impl.symbol("a_task_handed_to_a_bot_comes_back_with_its_outcome", file = "crates/botd-engine/tests/access.rs", purpose = "The receiver has the task as its own with where it came from and reads it framed, the delegator's task cannot be done while it is open, a hand-back is refused as a loop, and the outcome reaches the delegator.")
-        impl.symbol("a_task_is_handed_only_to_a_bot_its_file_names", file = "crates/botd-engine/tests/access.rs", purpose = "A task is not handed to a bot outside delegate_to, and nothing is recorded.")
-        impl.file("crates/botd-domain/tests/handoff.rs", purpose = "A hand-off, a receipt and an outcome are each recorded once, a task waits for what it handed off, and a bot is never handed a task by a bot an open task of it came through.")
+        impl.symbol("a_task_handed_to_a_bot_comes_back_with_its_outcome", file = "crates/botd-engine/tests/access_chain.rs", purpose = "The receiver has the task as its own with where it came from and reads it framed, the delegator's task cannot be done while it is open, a hand-back is refused as a loop, and the outcome reaches the delegator.")
+        impl.symbol("a_task_is_handed_only_to_a_bot_its_file_names", file = "crates/botd-engine/tests/access_chain.rs", purpose = "A task is not handed to a bot outside delegate_to, and nothing is recorded.")
+        impl.symbol("a_task_handed_over_keeps_who_handed_it_when_the_thread_is_replaced", file = "crates/botd-engine/tests/access_gates.rs", purpose = "A handed-over task that a replaced standing thread reads again still says which bot handed it over and at which step.")
+        impl.file("crates/botd-domain/tests/handoff.rs", purpose = "A hand-off, a receipt and an outcome are each recorded once, a removed bot takes and hands none, a task waits for what it handed off, and a bot is never handed a task by a bot an open task of it came through.")
     ]
-    unverified = [impl.Gap { reason = "The hand-off is two facts on two streams carried by effects, not one commit, because a command writes one stream. A receiver removed between the two facts is handled by the effect and tested by no engine test. Failing or cancelling the delegator's task does not cancel what it handed off." }]
+    unverified = [impl.Gap { reason = "The hand-off is two facts on two streams carried by effects, not one commit, because a command writes one stream. The domain tests prove that a removed receiver refuses the task. No engine test removes the receiver between the two facts to watch the effect close the hand-off and tell the delegator. Failing or cancelling the delegator's task does not cancel what it handed off." }]
 }
 
 impl.Bind(ref.component("engine").operation("escalate")) {
-    code = [impl.symbol("Engine::escalate", file = "crates/botd-engine/src/tools/reach.rs", purpose = "Queues the escalation for the standing thread of the bot the caller reports to, with its hop count, or raises a decision for the person when the caller reports to the person.")]
-    verified_by = [impl.symbol("a_question_goes_to_the_manager_or_to_the_person", file = "crates/botd-engine/tests/access.rs", purpose = "A report's escalation reaches its manager framed, a bot with escalate off is refused, a task that is not the bot's is refused, and a bot with no manager asks the person.")]
+    code = [impl.symbol("Engine::escalate", file = "crates/botd-engine/src/tools/reach.rs", purpose = "Queues the escalation for the standing thread of the bot the caller reports to, with its hop count, holds it for the person when ask_before holds message_bot, or raises a decision for the person when the caller reports to the person.")]
+    verified_by = [
+        impl.symbol("a_question_goes_to_the_manager_or_to_the_person", file = "crates/botd-engine/tests/access.rs", purpose = "A report's escalation reaches its manager framed, a bot with escalate off is refused, a task that is not the bot's is refused, and a bot with no manager asks the person.")
+        impl.symbol("an_escalation_to_a_bot_waits_for_the_person_when_messages_to_bots_do", file = "crates/botd-engine/tests/access_gates.rs", purpose = "An escalation to a manager waits as an approval of the tool escalate when message_bot is held and reaches the manager once when approved, and a bot that reports to the person raises a question.")
+    ]
 }
 
 impl.Bind(ref.component("engine").operation("create_bot")) {
     code = [
-        impl.symbol("Engine::create_bot", file = "crates/botd-engine/src/tools/create.rs", purpose = "Renders the bot file from the arguments, checks it as the loader reads it and against what the maker may hand on, holds it for the person when the maker's create_bots is ask or ask_before says so, and writes it with create_new, never over a file.")
-        impl.symbol("within", file = "crates/botd-engine/src/access.rs", purpose = "Says why a new bot's access would be wider than its maker's: reports_to, names in talk_to and delegate_to, escalate, oversee, sessions, create_bots and ask_before.")
+        impl.symbol("Engine::create_bot", file = "crates/botd-engine/src/tools/create.rs", purpose = "Renders the bot file from the arguments, checks it as the loader reads it and against what the maker may hand on, refuses a name or an identity that was a bot's, holds it for the person when the maker's create_bots is ask or ask_before says so, and writes exactly the approved text through a temporary file and a hard link, never over a file.")
+        impl.symbol("Directory::within", file = "crates/botd-engine/src/access.rs", purpose = "Says why a new bot's access would be wider than its maker's: reports_to, names in talk_to and delegate_to, escalate, oversee, sessions, create_bots and ask_before.")
     ]
     verified_by = [
-        impl.symbol("a_bot_writes_another_bots_file_and_never_over_one", file = "crates/botd-engine/tests/access.rs", purpose = "The file is written, reads back as a bot file that reports to its maker and reaches no bot, text with quotes and newlines survives, the same call is the same file, and another is refused.")
-        impl.symbol("a_bot_cannot_write_a_bot_that_outranks_it", file = "crates/botd-engine/tests/access.rs", purpose = "Wider oversight, bot lists its maker may not reach, groups, a manager that is not below the maker and a wider permission mode are each refused and write no file, and narrower create_bots is allowed.")
-        impl.symbol("a_bot_whose_create_bots_asks_shows_the_whole_file_and_writes_it_on_approval", file = "crates/botd-engine/tests/access.rs", purpose = "Nothing is written until the person approves, and the approval shows the whole file.")
-        impl.symbol("a_text_is_quoted_so_that_it_reads_back_the_same", file = "crates/botd-engine/src/tools/create.rs", purpose = "Text an agent wrote is quoted as a TOML string and reads back as it was.")
+        impl.symbol("a_bot_writes_another_bots_file_and_never_over_one", file = "crates/botd-engine/tests/access_make.rs", purpose = "The file is written, reads back as a bot file that reports to its maker and reaches no bot, text with quotes and newlines survives, the same call is the same file, and another is refused.")
+        impl.symbol("a_bot_cannot_write_a_bot_that_outranks_it", file = "crates/botd-engine/tests/access_make.rs", purpose = "Wider oversight, bot lists its maker may not reach, groups, a manager that is not below the maker and a wider permission mode are each refused and write no file, and narrower create_bots is allowed.")
+        impl.symbol("a_bot_whose_create_bots_asks_shows_the_whole_file_and_writes_it_on_approval", file = "crates/botd-engine/tests/access_make.rs", purpose = "Nothing is written until the person approves, and the approval shows the whole file.")
+        impl.symbol("a_bot_never_takes_a_name_or_an_identity_that_was_a_bots_before", file = "crates/botd-engine/tests/access_make.rs", purpose = "A name of a removed bot, an id a name gives to another bot, a name with a soul file and a name with a file that does not load are each refused and write nothing.")
+        impl.symbol("a_bot_file_the_person_approved_is_written_as_shown_or_not_at_all", file = "crates/botd-engine/tests/access_make.rs", purpose = "A file whose text changed because its maker's file changed after the person approved it is not written.")
+        impl.symbol("the_values_of_a_new_bots_file_are_read_by_the_rule_of_their_config_key", file = "crates/botd-engine/src/tools/tests.rs", purpose = "The values an agent gives for a new bot are read by the rule of the config key they go to.")
+        impl.symbol("a_file_appears_whole_and_leaves_nothing_else_behind", file = "crates/botd-engine/src/tools/create.rs", purpose = "A written file is whole and no temporary file stays.")
+        impl.symbol("a_name_that_is_taken_is_never_replaced_even_by_a_file_that_is_not_a_bot", file = "crates/botd-engine/src/tools/create.rs", purpose = "A file that exists is never replaced, even by the same call racing it.")
     ]
 }
 
@@ -1446,10 +1457,11 @@ impl.Bind(ref.invariant("bot_reach_is_checked")) {
     verified_by = [
         impl.symbol("a_bot_messages_the_bots_its_file_names_and_no_others", file = "crates/botd-engine/tests/access.rs", purpose = "A message outside talk_to is refused, changes nothing and is a step of the log naming the key.")
         impl.symbol("a_bot_with_no_access_table_reaches_no_one", file = "crates/botd-engine/tests/access.rs", purpose = "With no table a bot may not message, hand a task to or write a bot.")
-        impl.symbol("a_task_is_handed_only_to_a_bot_its_file_names", file = "crates/botd-engine/tests/access.rs", purpose = "A hand-off outside delegate_to is refused.")
+        impl.symbol("a_task_is_handed_only_to_a_bot_its_file_names", file = "crates/botd-engine/tests/access_chain.rs", purpose = "A hand-off outside delegate_to is refused.")
         impl.symbol("a_worker_may_not_reach_another_bot", file = "crates/botd-engine/tests/access.rs", purpose = "A worker acts with none of its bot's reach.")
         impl.symbol("an_approved_step_is_checked_against_the_files_as_they_are_then", file = "crates/botd-engine/tests/access.rs", purpose = "A step is checked when it is done, against the file as it is then.")
-        impl.symbol("the_steps_threads_holds_are_added_to_the_ones_a_bot_file_holds", file = "crates/botd-server/src/bots.rs", purpose = "The steps [threads] holds are added to a bot's own, and a bot file cannot lift one.")
+        impl.symbol("a_step_the_server_holds_for_every_bot_waits_for_the_person_whatever_a_file_says", file = "crates/botd-engine/tests/access_gates.rs", purpose = "The steps [threads] holds are added to a bot's own, and a bot file cannot lift one.")
+        impl.symbol("a_bot_whose_file_cannot_be_read_keeps_its_place_and_loses_its_reach", file = "crates/botd-engine/tests/access.rs", purpose = "A bot whose file stops loading reaches no bot and writes none, whatever its last file said.")
         impl.symbol("an_access_table_is_read_and_checked", file = "crates/botd-config/tests/bots.rs", purpose = "Each key of the access table is read and an unknown name, group or value is refused.")
         impl.symbol("a_bot_with_no_access_table_reaches_no_other_bot", file = "crates/botd-config/tests/bots.rs", purpose = "A bot file with no table reads as reaching no bot.")
     ]
@@ -1458,18 +1470,20 @@ impl.Bind(ref.invariant("bot_reach_is_checked")) {
 
 impl.Bind(ref.invariant("bot_chains_are_bounded")) {
     verified_by = [
-        impl.symbol("a_chain_of_steps_stops_at_max_hops_and_tells_the_person_once", file = "crates/botd-engine/tests/access.rs", purpose = "Each step counts one more than the item the turn read, and the step past max_hops is refused with an attention item.")
-        impl.symbol("a_task_handed_to_a_bot_comes_back_with_its_outcome", file = "crates/botd-engine/tests/access.rs", purpose = "A task is not handed back to a bot it came through.")
+        impl.symbol("a_chain_of_steps_stops_at_max_hops_and_tells_the_person_once", file = "crates/botd-engine/tests/access_chain.rs", purpose = "Each step counts one more than the item the turn read, and the step past max_hops is refused with an attention item.")
+        impl.symbol("a_task_handed_to_a_bot_comes_back_with_its_outcome", file = "crates/botd-engine/tests/access_chain.rs", purpose = "A task is not handed back to a bot it came through.")
         impl.symbol("a_bot_never_hands_back_to_a_bot_its_open_task_came_through", file = "crates/botd-domain/tests/handoff.rs", purpose = "The bots an open task came through are found, and are none once it ends.")
+        impl.symbol("a_chain_that_goes_through_a_worker_still_ends_at_max_hops", file = "crates/botd-engine/tests/access_chain.rs", purpose = "A task handed to a bot, a worker it starts and the answer that reads the worker's result all carry the same count, so the step past max_hops is refused, and one more step is allowed when the limit is one higher.")
+        impl.symbol("a_restarted_thread_reads_the_work_under_way_at_the_hops_that_led_to_it", file = "crates/botd-engine/src/bots/tests.rs", purpose = "A thread that replaced the standing thread reads its open work at the counts of that work.")
+        impl.symbol("a_call_from_a_thread_with_no_turn_follows_from_nothing_and_is_refused", file = "crates/botd-engine/tests/access_gates.rs", purpose = "A call with no turn in progress has no count to follow from and is refused.")
     ]
-    unverified = [impl.Gap { reason = "The count a worker's result and a handed-off task's outcome carry is stored and read back by the domain tests of the stored format, and no engine test starts a chain through a worker." }]
 }
 
 impl.Bind(ref.invariant("created_bots_never_exceed_their_maker")) {
     verified_by = [
-        impl.symbol("a_bot_cannot_write_a_bot_that_outranks_it", file = "crates/botd-engine/tests/access.rs", purpose = "A new bot that would outrank its maker is refused and writes no file.")
-        impl.symbol("a_bot_writes_another_bots_file_and_never_over_one", file = "crates/botd-engine/tests/access.rs", purpose = "A new bot reports to its maker and reaches no bot unless named.")
-        impl.symbol("a_new_bot_holds_every_step_for_approval_that_its_maker_holds", file = "crates/botd-engine/tests/access.rs", purpose = "A new bot keeps every step its maker holds for approval, whether or not it asks for a list.")
+        impl.symbol("a_bot_cannot_write_a_bot_that_outranks_it", file = "crates/botd-engine/tests/access_make.rs", purpose = "A new bot that would outrank its maker is refused and writes no file.")
+        impl.symbol("a_bot_writes_another_bots_file_and_never_over_one", file = "crates/botd-engine/tests/access_make.rs", purpose = "A new bot reports to its maker and reaches no bot unless named.")
+        impl.symbol("a_new_bot_holds_every_step_for_approval_that_its_maker_holds", file = "crates/botd-engine/tests/access_make.rs", purpose = "A new bot keeps every step its maker holds for approval, whether or not it asks for a list.")
     ]
     unverified = [impl.Gap { reason = "A new bot's talk_to and delegate_to take names only, which is narrower than the claim, and its sessions is always none." }]
 }
@@ -1477,9 +1491,9 @@ impl.Bind(ref.invariant("created_bots_never_exceed_their_maker")) {
 impl.Bind(ref.invariant("handed_off_work_returns")) {
     verified_by = [
         impl.file("crates/botd-domain/tests/handoff.rs", purpose = "A task waits for what it handed off, and the outcome is recorded once.")
-        impl.symbol("a_task_handed_to_a_bot_comes_back_with_its_outcome", file = "crates/botd-engine/tests/access.rs", purpose = "The outcome of a handed-off task is an inbox item for the bot that handed it over, and its task can then be done.")
+        impl.symbol("a_task_handed_to_a_bot_comes_back_with_its_outcome", file = "crates/botd-engine/tests/access_chain.rs", purpose = "The outcome of a handed-off task is an inbox item for the bot that handed it over, and its task can then be done.")
     ]
-    unverified = [impl.Gap { reason = "Failing or cancelling a task does not cancel the tasks it handed off, though the claim says it does. The delegator's list of handed-off tasks is on its stream and is not shown in a task's summary." }]
+    unverified = [impl.Gap { reason = "The delegator's list of handed-off tasks is on its stream and is not shown in a task's summary. A hand-off that its receiver cannot take is closed as failed by an effect that no engine test reaches." }]
 }
 
 impl.Bind(ref.invariant("bot_tree_has_no_loops")) {
@@ -1487,6 +1501,7 @@ impl.Bind(ref.invariant("bot_tree_has_no_loops")) {
         impl.symbol("a_reporting_line_that_names_no_bot_or_closes_a_loop_makes_the_file_unusable", file = "crates/botd-config/tests/bots.rs", purpose = "A reports_to that names no bot or closes a loop makes the file unusable and names the bots.")
         impl.symbol("a_manager_whose_file_does_not_load_is_still_a_manager", file = "crates/botd-config/tests/bots.rs", purpose = "A manager with a broken file still counts as a bot that exists.")
         impl.symbol("a_group_name_is_not_a_bot_name", file = "crates/botd-config/tests/bots.rs", purpose = "A file named for a group is not used, so a group never names one bot.")
+        impl.symbol("a_reporting_loop_through_a_file_that_cannot_be_read_is_cut_at_that_file", file = "crates/botd-engine/tests/access.rs", purpose = "A loop that a file that cannot be read closes is cut at that file's line, so the readable file keeps its manager and gains no team.")
     ]
 }
 
