@@ -9,9 +9,9 @@ use botd_domain::{CommandId, ItemId, Origin, ProjectCommand, ProjectId, ThreadId
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
-    CallId, ClientFrame, CommandOutcome, ErrorCode, ErrorFrame, PROTOCOL_VERSION, RequestBody,
-    RequestFrame, ResponseBody, ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame,
-    ServerHello,
+    CallId, ClientFrame, CommandOutcome, ErrorCode, ErrorFrame, PROTOCOL_VERSION, ProfileSessions,
+    RequestBody, RequestFrame, ResponseBody, ResponseFrame, ResyncFrame, ResyncReason, Role,
+    ServerFrame, ServerHello, ServerInfo,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Semaphore, mpsc, oneshot};
@@ -290,6 +290,19 @@ async fn read(
     }
 }
 
+/// The server, with each profile's sessions as they stand now.
+fn describe(context: &Context) -> ServerInfo {
+    let mut info = context.info.get();
+    for profile in &mut info.profiles {
+        let count = context.engine.sessions(&profile.profile);
+        profile.sessions = count.max.map(|max| ProfileSessions {
+            running: u32::try_from(count.running).unwrap_or(u32::MAX),
+            max: u32::try_from(max.get()).unwrap_or(u32::MAX),
+        });
+    }
+    info
+}
+
 /// Answers one request. Each runs on its own, so a slow one does not hold
 /// up the next.
 async fn request(
@@ -341,7 +354,7 @@ async fn request(
             };
             ask(msg, rx).await
         }
-        RequestBody::DescribeServer => respond(ResponseBody::Server(context.info.get())),
+        RequestBody::DescribeServer => respond(ResponseBody::Server(describe(context))),
         RequestBody::ItemOutput { thread, item } => item_output(context, id, thread, item).await,
         RequestBody::CurateMemory { bot, mind, call } => {
             curate(context, id, by, bot, mind, call).await

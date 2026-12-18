@@ -47,3 +47,24 @@ impl ConfigValue for Percent {
         u16::try_from(n).map(Self).map_err(|e| e.to_string())
     }
 }
+
+/// How many sessions a profile runs at once, from 1 to 64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxSessions(std::num::NonZeroU8);
+
+impl MaxSessions {
+    pub fn get(self) -> std::num::NonZeroUsize {
+        self.0.into()
+    }
+}
+
+impl ConfigValue for MaxSessions {
+    const KIND: Kind = Kind::Integer { min: 1, max: 64 };
+    fn parse(value: &Value) -> Result<Self, String> {
+        Self::KIND.check(value)?;
+        let n = value.as_integer().ok_or_else(|| expected("an integer"))?;
+        std::num::NonZeroU8::try_from(u8::try_from(n).map_err(|e| e.to_string())?)
+            .map(Self)
+            .map_err(|e| e.to_string())
+    }
+}

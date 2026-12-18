@@ -434,6 +434,44 @@ async fn bots_lists_chief_and_attach_finds_its_standing_thread() {
     served.await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn botd_status_shows_each_profiles_sessions_and_its_cap() {
+    let home = Home::new();
+    home.write_config("[profiles.fake]\nharness = \"claude\"\nmax_sessions = 2\n");
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let (stop, served) = serve(&home).await;
+    let status = || text(&home.botd(&["status"])).0;
+    assert!(
+        status().contains("\n  sessions fake 0 of 2\n"),
+        "{}",
+        status()
+    );
+
+    let new = home.bot(&["new", "--project", project.to_str().unwrap(), "hello"]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    let mut shell = client(&home).await.subscribe_shell();
+    tokio::time::timeout(
+        PATIENCE,
+        shell.wait_for(|v| {
+            v.mirror
+                .as_ref()
+                .is_some_and(|m| !m.shell.decisions.is_empty())
+        }),
+    )
+    .await
+    .expect("a decision opens")
+    .unwrap();
+    assert!(
+        status().contains("\n  sessions fake 1 of 2\n"),
+        "{}",
+        status()
+    );
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
 #[test]
 fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
     let home = Home::new();

@@ -104,6 +104,6 @@ Before botd runs an agent with a project's own settings, hooks and MCP servers, 
 botd service install
 ```
 
-This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big.
+This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big. While botd runs, it also shows how many sessions each profile runs out of its `max_sessions`.
 
 With Claude Code installed and signed in, no config file is needed. To change a default, see [Configuration](./configuration.md).

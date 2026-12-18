@@ -137,6 +137,8 @@ pub struct Setup {
     pub interrupt_timeout: Duration,
     pub call_timeout: Duration,
     pub session_idle_timeout: Duration,
+    /// The fake profile's cap on sessions. None leaves it uncapped.
+    pub max_sessions: Option<std::num::NonZeroUsize>,
     /// The memory server, if the test has one.
     pub memory: Option<botd_engine::MemoryClient>,
     /// The bots the engine starts with.
@@ -158,6 +160,7 @@ impl Setup {
             interrupt_timeout: Duration::from_secs(1),
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
+            max_sessions: None,
             memory: None,
             bots: botd_engine::BotsConfig::default(),
             secrets: Vec::new(),
@@ -266,6 +269,11 @@ impl Env {
             interrupt_timeout: setup.interrupt_timeout,
             call_timeout: setup.call_timeout,
             session_idle_timeout: setup.session_idle_timeout,
+            max_sessions: setup
+                .max_sessions
+                .map(|max| (ProfileId(HARNESS.to_owned()), max))
+                .into_iter()
+                .collect(),
             bots: Some(setup.bots),
             memory: setup
                 .memory

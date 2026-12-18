@@ -24,7 +24,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Backup | `bot backup` and `bot restore`. | [`bot backup`](./docs/commands.md#bot-backup) |
 | The botd skill in each harness | Claude Code, the botd harness, ACP agents and pi get the botd skill, each the way it takes it and never written into your project. | [Harnesses](./docs/harnesses.md#the-botd-skill) |
 | Agents using `bot` | `bot config set` and `unset` on settings, bot files and presets, and `bot soul show` and `edit`, from a bot's agent, checked against its `[access]` (`configure`, `soul`) with approvals for access changes; the built-in botd skill; and `bot help --agent`. The skill is handed to Claude Code only so far. | [Set up your bots](./docs/setup.md), [Access](./docs/configuration.md#access) |
-| Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [`bot memory`](./docs/commands.md#bot-memory) |
+| Memory | botmemd, the memory protocol, Priming, `bot memory` to see and fix what a bot remembers, and `bot memory check` to test a memory server. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
 | Harnesses | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Harnesses](./docs/harnesses.md) |
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |

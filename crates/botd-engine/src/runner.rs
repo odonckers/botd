@@ -43,6 +43,7 @@ use tokio::time::Instant;
 use crate::Shared;
 use crate::bots::{self, MemoryFault};
 use crate::effects::Effect;
+use crate::sessions::Slot;
 use crate::steps::{self, ModelWait, WaitEnd, Whose};
 use crate::tools::ToolGrant;
 
@@ -204,6 +205,8 @@ struct SessionState {
     idle_since: Instant,
     /// When the harness is working out its next move, for the record.
     wait: ModelWait,
+    /// Its place under its profile's cap, given back when it is dropped.
+    slot: Slot,
 }
 
 impl Live {
@@ -275,6 +278,7 @@ impl Runner {
                 .as_ref()
                 .filter(|s| s.state.turn.is_none())
                 .map(|s| s.state.idle_since + self.shared.timeouts.idle);
+            let asked = self.session.as_ref().map(|s| s.state.slot.asked_to_close());
             tokio::select! {
                 biased;
                 next = interrupts.recv() => match next {
@@ -299,6 +303,7 @@ impl Runner {
                     None => break,
                 },
                 () = sleep_until(idle_at), if idle_at.is_some() => self.close().await,
+                () = or_pending(asked) => self.close().await,
             }
         }
         self.close().await;
@@ -411,8 +416,13 @@ impl Runner {
             Some(_) => self.place().await.ok().map(|place| place.trusted),
             None => None,
         };
+        // A session asked to close for another thread's turn takes no
+        // further turn. The claim comes last: it marks the session busy.
         let reusable = self.session.as_ref().is_some_and(|live| {
-            &live.profile == profile && live.takes_turns() && Some(live.trusted) == trusted
+            &live.profile == profile
+                && live.takes_turns()
+                && Some(live.trusted) == trusted
+                && live.state.slot.claim()
         });
         if !reusable {
             self.close().await;
@@ -578,12 +588,15 @@ impl Runner {
             .drivers
             .get(profile)
             .ok_or_else(|| format!("no profile `{}`", profile.0))?;
+        // The place first: a turn that cannot open closes no other
+        // thread's idle session for nothing.
         let Place {
             cwd,
             tools,
             trusted,
             bot,
         } = self.place().await?;
+        let slot = self.shared.sessions.acquire(profile).await;
         // A bot's thread may call the agent tool endpoint, with a token of
         // its own that works for as long as this session is open.
         let grant = (bot && self.shared.tool_endpoint.is_some())
@@ -622,6 +635,7 @@ impl Runner {
                 ended: false,
                 idle_since: Instant::now(),
                 wait: ModelWait::new(self.shared.steps.clone(), whose.clone()),
+                slot,
             },
         });
         Ok(())
@@ -854,6 +868,7 @@ async fn forward(actor: &mpsc::Sender<Report>, state: &mut SessionState, event: 
         if state.turn == Some(*turn) {
             state.turn = None;
             state.idle_since = Instant::now();
+            state.slot.idle(state.idle_since);
         }
         state.broken |= *disposition == ThreadDisposition::Broken;
     }
@@ -864,6 +879,13 @@ async fn next_event(live: Option<&mut Live>) -> Option<HarnessEvent> {
     match live {
         Some(live) if !live.state.ended => live.events.recv().await,
         _ => std::future::pending().await,
+    }
+}
+
+async fn or_pending(future: Option<impl Future<Output = ()>>) {
+    match future {
+        Some(future) => future.await,
+        None => std::future::pending().await,
     }
 }
 

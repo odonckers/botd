@@ -677,6 +677,15 @@ ael.Operation(ref.component("cli"), "memory") {
     satisfies = [ref.requirement("see_and_fix_memory")]
 }
 
+ael.Operation(ref.component("cli"), "memory_check") {
+    title = "bot memory check"
+    statement = "Checks a memory server, the one `memory.server` names or a socket or loopback URL given, against the memory protocol and the promises of Priming a client can see from outside. It sends every call the server lists with good and bad input, and reports each rule as passed, failed or skipped, exiting nonzero when one fails. It acts only as the agent `botd-check`, and forgets what it wrote when the server offers `forget`."
+    interface = ref.interface("memory_protocol")
+    effects = ["io"]
+    preserves = [ref.invariant("botd_knows_memory_only_by_protocol")]
+    satisfies = [ref.requirement("see_and_fix_memory")]
+}
+
 ael.Config(ref.component("engine"), "default_bot") {
     title = "bots.default"
     statement = "The bot that receives a task when none is named."
@@ -900,6 +909,7 @@ ael.Operation(ref.component("engine"), "fire_routine") {
     post = [
         "A routine whose last run is still in flight records the new trigger as skipped instead of starting a second run."
         "A firing caused by an event on another stream is a pending effect, completed by committing the firing. Prompting the bot after the script is its own pending effect."
+        "A routine prompts a bot only when its file sets `uses_model = true`, which the user writes or approves. Without it the script still runs, and a firing that would have prompted the bot is recorded as skipped for that reason. A routine with only a script needs no opt-in."
     ]
     preserves = [ref.invariant("commands_are_idempotent"), ref.invariant("every_run_is_recorded"), ref.invariant("webhooks_are_authenticated")]
     satisfies = [ref.requirement("routines_and_webhooks"), ref.requirement("scripts_save_tokens")]

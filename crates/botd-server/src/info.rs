@@ -75,6 +75,7 @@ pub(crate) fn server_info(
         .map(|d| ProfileInfo {
             profile: d.profile().clone(),
             capabilities: d.capabilities().clone(),
+            sessions: None,
         })
         .collect();
     ServerInfo {

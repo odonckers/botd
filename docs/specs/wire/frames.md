@@ -223,6 +223,8 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 | `command_result` | `agent_command` | `result`, what the tool answered. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 
+In a `server` response, each profile carries `sessions`, optional: `running`, how many sessions the profile runs now, and `max`, how many it may run at once (`profiles.<profile>.max_sessions`). A server that does not report them leaves it out.
+
 A `memory` response's `answer.answer` names the answer:
 
 | `answer` | Fields |

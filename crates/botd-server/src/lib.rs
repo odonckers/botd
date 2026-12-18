@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use botd_config::value::MaybePath;
 use botd_config::{Config, Dir, Location, XdgPaths};
-use botd_domain::ThreadId;
+use botd_domain::{ProfileId, ThreadId};
 use botd_engine::{
     Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
     HarnessDriver, MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger,
@@ -119,8 +119,17 @@ const MEMORY_DEADLINES: MemoryDeadlines = MemoryDeadlines {
 
 /// The memory server `memory.server` names, or why there is none.
 fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
+    let client = memory_target(paths, config).and_then(|t| MemoryClient::new(t, MEMORY_DEADLINES));
+    if let Err(why) = &client {
+        tracing::warn!(%why, "bots have no memory");
+    }
+    client
+}
+
+/// Where the memory server `memory.server` names is, or why there is none.
+pub fn memory_target(paths: &XdgPaths, config: &Config) -> Result<MemoryTarget, String> {
     use botd_config::value::MemoryServer;
-    let target = match &config.memory.server {
+    Ok(match &config.memory.server {
         MemoryServer::Off => return Err("memory.server is `off`".to_owned()),
         MemoryServer::Botmemd => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
         MemoryServer::Socket(path) => {
@@ -133,12 +142,7 @@ fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
             url: url.clone(),
             tokens: paths.path(Location::MemoryTokens),
         },
-    };
-    let client = MemoryClient::new(target, MEMORY_DEADLINES);
-    if let Err(why) = &client {
-        tracing::warn!(%why, "bots have no memory");
-    }
-    client
+    })
 }
 
 fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
@@ -504,6 +508,13 @@ impl Server {
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
+            max_sessions: config
+                .profiles
+                .iter()
+                .map(|(name, profile)| {
+                    (ProfileId(name.clone()), profile.settings.max_sessions.get())
+                })
+                .collect(),
             memory: memory(paths, config),
             activity: live::activity(paths, config),
             bots: bots::read(paths, &info, &settings, &identity),

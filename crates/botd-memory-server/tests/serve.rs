@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use botd_memory_server::body::RememberBody;
 use botd_memory_server::curation::{ListQuery, Page};
 use botd_memory_server::memory::{Kind, Mind, SourceType, WrittenBy};
-use botd_memory_server::priming::{Item, Layers, PrimeRequest};
+use botd_memory_server::priming::{Item, Layers, PrimeRequest, refs};
 use botd_memory_server::{ApiError, BindError, Call, Server, ServerInfo, Socket, serve};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -25,15 +25,16 @@ struct Notes {
 
 impl Server for Notes {
     fn prime(&self, agent: &Mind, request: &PrimeRequest) -> Result<Layers, ApiError> {
-        let cued = self
-            .facts
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(mind, ..)| mind == agent)
+        let facts = self.facts.lock().unwrap();
+        let mine: Vec<_> = facts.iter().filter(|(mind, ..)| mind == agent).collect();
+        // Two ids made in one millisecond share their first eight digits,
+        // so refs come from `refs`, which keeps each one unique.
+        let refs = refs(&mine.iter().map(|(_, id, _)| *id).collect::<Vec<_>>());
+        let cued = mine
+            .into_iter()
             .map(|(mind, id, content)| Item {
                 id: *id,
-                reference: id.simple().to_string()[..8].to_owned(),
+                reference: refs[id].clone(),
                 kind: Kind::Fact,
                 content: content.clone(),
                 why: "matches_event",
