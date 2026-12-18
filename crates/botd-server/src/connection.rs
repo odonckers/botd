@@ -591,8 +591,8 @@ mod tests {
         }
     }
 
-    /// Tasks are read by whoever may read the log, and filed, cancelled,
-    /// captured and answered by the operator alone: an agent hands work to its own bot through its
+    /// Tasks are read by whoever may read the log, and filed and cancelled
+    /// by the operator alone: an agent hands work to its own bot through its
     /// tools, never over the wire.
     #[test]
     fn tasks_are_read_by_readers_and_filed_and_cancelled_by_operators() {
@@ -611,20 +611,6 @@ mod tests {
             command_id: CommandId::from_u128(4),
             command: BotCommand::CancelTask { task },
         };
-        let capture = RequestBody::Capture {
-            command_id: CommandId::from_u128(5),
-            text: "x".to_owned(),
-            bot: None,
-            project: None,
-        };
-        let answer = RequestBody::AnswerDecision {
-            thread: botd_domain::ThreadId::from_u128(6),
-            decision: botd_domain::DecisionId::from_u128(7),
-            command_id: CommandId::from_u128(8),
-            answer: botd_domain::DecisionAnswer::Text {
-                text: "x".to_owned(),
-            },
-        };
         for (role, reads, changes) in [
             (Role::Operator, true, true),
             (Role::Observer, true, false),
@@ -634,8 +620,37 @@ mod tests {
             assert_eq!(allowed(role, &read), reads, "{role:?} reading");
             assert_eq!(allowed(role, &submit), changes, "{role:?} submitting");
             assert_eq!(allowed(role, &cancel), changes, "{role:?} cancelling");
-            assert_eq!(allowed(role, &capture), changes, "{role:?} capturing");
-            assert_eq!(allowed(role, &answer), changes, "{role:?} answering");
+        }
+    }
+
+    /// A thought and an answer to a decision are the operator's alone, as a
+    /// task is: an agent files a thought through its tools, and an agent
+    /// never answers.
+    #[test]
+    fn thoughts_and_answers_are_sent_by_operators_alone() {
+        use botd_domain::{CommandId, DecisionAnswer, DecisionId, ThreadId};
+        let capture = RequestBody::Capture {
+            command_id: CommandId::from_u128(1),
+            text: "x".to_owned(),
+            bot: None,
+            project: None,
+        };
+        let answer = RequestBody::AnswerDecision {
+            thread: ThreadId::from_u128(2),
+            decision: DecisionId::from_u128(3),
+            command_id: CommandId::from_u128(4),
+            answer: DecisionAnswer::Text {
+                text: "x".to_owned(),
+            },
+        };
+        for (role, sends) in [
+            (Role::Operator, true),
+            (Role::Observer, false),
+            (Role::Agent, false),
+            (Role::Unknown, false),
+        ] {
+            assert_eq!(allowed(role, &capture), sends, "{role:?} capturing");
+            assert_eq!(allowed(role, &answer), sends, "{role:?} answering");
         }
     }
 

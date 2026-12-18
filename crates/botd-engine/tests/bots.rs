@@ -350,7 +350,23 @@ async fn a_turn_does_not_wait_for_memory_that_is_not_there() {
         pending.iter().any(|p| p.kind.0 == "memory.remember"),
         "{pending:?}"
     );
-    // And the person is told, as an item of the queue with no answer.
+    engine.shutdown().await;
+}
+
+/// A turn that ran without its memory tells the person, in the decision
+/// queue, with an item that has no answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ran_without_its_memory_puts_an_item_in_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let gone = dir.path().join("nobody.sock");
+    let (engine, _) = env.start_setup(memory_setup(&gone, Bots::default())).await;
+    let bot = chief(dir.path());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+
+    send_on(&engine, thread, command(1), 0, "hello").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
     let open = open_decisions(&engine, thread).await;
     assert_eq!(open.len(), 1, "{open:?}");
     assert_eq!(
