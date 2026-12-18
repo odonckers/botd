@@ -431,6 +431,27 @@ impl Directory {
         Ok(())
     }
 
+    /// Why `target` has more reach than `maker`, or `None` when its access
+    /// and its permission mode are both within the maker's. What `maker`
+    /// writes into the file of such a bot, its instructions or its model,
+    /// steers more than `maker` may do itself, so it waits for the person.
+    pub(crate) fn outranks(&self, maker: &BotDecl, target: &BotDecl) -> Option<String> {
+        if let Err(why) = self.check_access(maker, Some(target), None, &target.access) {
+            return Some(format!(
+                "`{}` has more access than you do: {why}",
+                target.name.as_str()
+            ));
+        }
+        (target.permission_mode > maker.permission_mode).then(|| {
+            format!(
+                "`{}` runs in {} mode, which is wider than your {}",
+                target.name.as_str(),
+                target.permission_mode,
+                maker.permission_mode
+            )
+        })
+    }
+
     /// Why a `reports_to` of `manager` would put the bot somewhere `maker`
     /// may not: at the top, outside the maker's own tree, or in a loop.
     fn moved_up(

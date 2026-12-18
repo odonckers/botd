@@ -8,7 +8,7 @@ mod support;
 use serde_json::json;
 use support::configure::{bot, bot_file, config_dir, configure, set, settings, team};
 use support::standing::{id_in, open_decisions, refused};
-use support::team::{answer, steps};
+use support::team::{answer, steps, team_with};
 
 #[test]
 fn fake_provider() {
@@ -243,5 +243,99 @@ async fn a_bot_may_pass_on_only_the_configure_it_has() {
         let result = configure(&engine, alice, set(&bot("bob"), "access.configure", value)).await;
         assert!(refused(&result, "configure"), "{value}: {result:?}");
     }
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_holds_what_bot_ask_runs_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let (engine, [alice, ..]) = team(&env, dir.path(), [SETTINGS, "", ""]).await;
+    profile(dir.path(), "review", "instructions = \"Review.\"\n");
+    let file = json!({"file": "profile", "name": "review"});
+    for (key, value) in [
+        ("model", "fake/model"),
+        ("model_options", "{}"),
+        ("plan", "true"),
+    ] {
+        let waiting = configure(&engine, alice, set(&file, key, value))
+            .await
+            .unwrap();
+        assert_eq!(waiting["result"], "waiting", "{key}");
+    }
+    for (key, value) in [
+        ("tui.confirm_destructive", "false"),
+        ("keys.main.quit", "[]"),
+    ] {
+        let waiting = configure(&engine, alice, set(&settings(), key, value))
+            .await
+            .unwrap();
+        assert_eq!(waiting["result"], "waiting", "{key}");
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_bots_text_waits_unless_the_bot_is_within_the_askers_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let table = "[access]\nconfigure = [\"self\", \"bob\", \"carol\"]\n";
+    let (engine, [alice, ..]) = team_with(
+        &env,
+        dir.path(),
+        [table, "[access]\nreports_to = \"alice\"\n", ""],
+        |config| {
+            // `carol` runs in a mode wider than `alice`'s own.
+            config.declared[2].permission_mode = botd_domain::PermissionMode::FullAccess;
+            config.config_dir = Some(config_dir(dir.path()));
+        },
+    )
+    .await;
+    // Below the asker and no wider: written at once.
+    let below = configure(
+        &engine,
+        alice,
+        set(&bot("bob"), "instructions", "Be brief."),
+    )
+    .await
+    .unwrap();
+    assert_eq!(below["result"], "changed");
+    // Wider than the asker, or at the top beside it: the person says yes first.
+    for key in ["instructions", "model", "model_options"] {
+        let value = if key == "model_options" {
+            "{}"
+        } else {
+            "fake/x"
+        };
+        let waiting = configure(&engine, alice, set(&bot("carol"), key, value))
+            .await
+            .unwrap();
+        assert_eq!(waiting["result"], "waiting", "{key}");
+    }
+    // The asker's own file is its own.
+    let own = configure(&engine, alice, set(&bot("alice"), "instructions", "Mine."))
+        .await
+        .unwrap();
+    assert_eq!(own["result"], "changed");
+    assert!(!bot_file(dir.path(), "carol").contains("fake/x"));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_soul_the_person_pointed_elsewhere_does_not_stop_other_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = support::Env::new(dir.path());
+    let table = "[access]\nconfigure = [\"self\"]\n";
+    let (engine, [alice, ..]) = team(&env, dir.path(), [table, "", ""]).await;
+    let config = config_dir(dir.path());
+    std::fs::write(config.join("shared.md"), "Shared.\n").unwrap();
+    let file = config.join("bots/alice.toml");
+    std::fs::write(&file, "instructions = \"x\"\nsoul = \"shared.md\"\n").unwrap();
+    let edit = configure(&engine, alice, set(&bot("alice"), "description", "Hello"))
+        .await
+        .unwrap();
+    assert_eq!(edit["result"], "changed");
+    let moved = configure(&engine, alice, set(&bot("alice"), "soul", "config.toml")).await;
+    assert!(moved.is_err(), "{moved:?}");
     engine.shutdown().await;
 }

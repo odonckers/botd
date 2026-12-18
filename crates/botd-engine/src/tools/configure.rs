@@ -156,16 +156,20 @@ fn judge(
             let Ok(new) = BotDocument::parse(planned.file(), planned.after()) else {
                 return denied("The file would not load.".to_owned());
             };
-            if let Some(soul) = new.file.soul.as_deref()
-                && !soul.is_empty()
-                && !names_own_soul(name, soul)
+            let old = BotDocument::parse(planned.file(), planned.before()).ok();
+            let soul_of = |document: &BotDocument| document.file.soul.clone().unwrap_or_default();
+            let (was, now) = (old.as_ref().map(soul_of), soul_of(&new));
+            // Only a change of the soul is judged by where it points: a bot
+            // whose soul the person pointed elsewhere is edited as any other.
+            if was.as_deref() != Some(now.as_str())
+                && !now.is_empty()
+                && !names_own_soul(name, &now)
             {
                 return denied(format!(
                     "A soul an agent points a bot at is the bot's own file, `bots/{name}.soul.md`: \
                      any other file is the person's to name."
                 ));
             }
-            let old = BotDocument::parse(planned.file(), planned.before()).ok();
             let target = directory.named(name);
             let before = old.as_ref().map(|document| &document.access);
             if let Err(why) = directory.check_access(me, target, before, &new.access) {
@@ -178,6 +182,15 @@ fn judge(
                      joins the bots your `reports`, `team` and `oversee` name",
                     waits.unwrap_or_default()
                 ));
+            }
+            if waits.is_none()
+                && name != me.name.as_str()
+                && let Some(why) = target.map_or_else(
+                    || Some(format!("`{name}` is not a bot botd runs")),
+                    |target| directory.outranks(me, target),
+                )
+            {
+                waits = Some(why);
             }
             let (old_mode, new_mode) = (
                 old.as_ref()
