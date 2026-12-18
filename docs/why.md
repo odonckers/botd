@@ -46,6 +46,7 @@ Treating agents as part of the system shapes how botd is built:
 - **Nothing phones home.** No telemetry. Data leaves your machine only where you send it.
 - **Standard places.** Config, data and state live in the XDG directories under `botd`, where other tools expect to find them.
 - **Your accounts.** botd drives the agents you are already signed in to. It does not resell a model.
+- **Terminal first.** A focused TUI with vim motions, and mouse and tap everywhere. No browser, no Electron, no Node.
 - **Not only for code.** A bot can take on any project in any folder. Git features turn on only where Git is.
 
 ## Where it stands

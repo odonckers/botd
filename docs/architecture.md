@@ -44,27 +44,7 @@ flowchart TB
 
 ## Bots, tasks, threads and sessions
 
-```mermaid
-flowchart LR
-  botd(["botd"])
-  botd --> chief["bot: chief"]
-  botd --> writer["bot: writer"]
-  botd --> session["plain session"]
-  chief --> standing["standing thread: where you talk to it"]
-  chief --> task["task: a brief and an outcome"]
-  task --> subtask["subtask"]
-  task --> t1["thread"]
-  subtask --> t2["thread"]
-  t1 --> t3["thread it started"]
-  writer --> wtask["task"]
-  wtask --> t4["thread"]
-```
-
-- A **bot** is a named agent with a soul and a memory. You talk to it in its standing thread.
-- A **task** is a described chunk of work handed to one bot. The bot splits it into subtasks and starts as many **threads** as it needs. A thread can start threads of its own.
-- A **session** is one agent on one project, with no bot, task or memory. `bot new` and `bot ask` start one.
-
-Every thread, whoever started it, runs one agent turn at a time and records each step in the event log.
+The engine runs bots, the tasks handed to them, the threads that do the work, and plain sessions. [Concepts](./concepts.md) draws how they relate and defines each one.
 
 ## The protocols
 

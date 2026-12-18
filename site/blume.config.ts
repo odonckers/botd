@@ -38,7 +38,7 @@ export default defineConfig({
   // start, workflows, guides, reference, then the project.
   navigation: {
     sidebar: [
-      { label: "Get started", items: ["/about", "/why", "/architecture", "/install", "/setup", "/claude-plan"] },
+      { label: "Get started", items: ["/concepts", "/why", "/architecture", "/install", "/setup", "/claude-plan"] },
       {
         label: "Workflows",
         items: ["/workflows", "/workflows/rex", "/workflows/terminal", "/workflows/machines"],
@@ -69,4 +69,6 @@ export default defineConfig({
   // One share card for every page, so the build fetches no card fonts.
   seo: { og: { image: "/social-card.png" } },
   deployment: { site: "https://botd.sh" },
+  // Pages that moved keep their old addresses working.
+  redirects: [{ from: "/about", to: "/concepts", status: 301 }],
 });

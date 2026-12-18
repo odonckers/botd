@@ -18,6 +18,8 @@ We think AI agents should be as basic to a computer as files and networks: share
 
 botd runs in the background on your machine and drives the coding agents you already have, starting with Claude Code. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work.
 
-`bot` attaches from any terminal, on that machine or another. Or write your own front end: the protocols between the daemon, its front ends and its agents are published here as specifications. [About botd](./about.md) covers its goals and its parts, [A day with botd](./workflows/index.md) shows how you work with it, and [How botd fits together](./architecture.md) draws the layers and protocols.
+`bot` attaches from any terminal, on that machine or another. Or write your own front end: the protocols between the daemon, its front ends and its agents are published here as specifications. [Concepts](./concepts.md) names its parts, [A day with botd](./workflows/index.md) shows how you work with it, and [How botd fits together](./architecture.md) draws the layers and protocols.
 
 > **Status: early.** Sessions, bots, tasks and memory work today. [Status](./status.md) says what works and what comes next.
+
+botd is under the MIT license. See [LICENSE](https://github.com/odonckers/botd/blob/main/LICENSE). The [brand page](./brand.md) has the botd mark and how to use it.
