@@ -537,7 +537,7 @@ pub struct Sessions {
     /// Only sessions in this project folder.
     #[arg(long, value_name = "DIR")]
     project: Option<PathBuf>,
-    /// Only sessions where this text was said, or shown in a step,
+    /// Only sessions where this text was said, in a prompt or a reply,
     /// ignoring case. Searches the activity log.
     #[arg(long, value_name = "TEXT")]
     grep: Option<String>,
@@ -610,14 +610,15 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
     })
 }
 
-/// The sessions with a step in the activity log whose summary or body
-/// holds `text`, read a page at a time to the end.
+/// The sessions with a prompt or a reply in the activity log whose summary
+/// or body holds `text`, read a page at a time to the end.
 async fn sessions_saying(client: &Client, text: &str) -> Result<BTreeSet<String>, Failed> {
     let mut found = BTreeSet::new();
     let mut after = None;
     loop {
         let filter = ActivityFilter {
             grep: Some(text.to_owned()),
+            kind: vec!["prompt.*".to_owned(), "reply.*".to_owned()],
             limit: Some(1000),
             after,
             ..ActivityFilter::default()
