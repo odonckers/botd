@@ -1,13 +1,36 @@
 ---
 title: Install
-description: Install botd with Homebrew or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
+description: Install botd with one command, Homebrew or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
 ---
 
-Install botd with Homebrew or Cargo, or build it from source.
+Install botd with one command, Homebrew or Cargo, or build it from source.
+
+## Install with the script
+
+On macOS or Linux, on Intel or Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
+
+```sh
+curl -fsSL https://botd.sh/install.sh | sh
+```
+
+The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd`, `bot` and `botmemd` into `$XDG_BIN_HOME`, or `~/.local/bin` when that is unset. It never uses `sudo`. When that folder is not on your `PATH`, it prints the line to add.
+
+Two environment variables change what it does. Pass them to `sh`, not `curl`:
+
+| Variable | Effect |
+| --- | --- |
+| `BOTD_VERSION` | Installs that release, such as `0.1.0`, instead of the latest. |
+| `BOTD_INSTALL_DIR` | Installs into that folder. Wins over `XDG_BIN_HOME`. |
+
+```sh
+curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
+```
+
+Run it again to upgrade. To uninstall, delete the three commands. Read the script before you run it: it is [`site/public/install.sh`](https://github.com/odonckers/botd/blob/main/site/public/install.sh). The Linux builds need glibc; on Alpine and other musl systems, build from source.
 
 ## Install with Homebrew
 
-From the first release on, botd is in the `odonckers/tap` tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
+botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Using your Claude plan](./claude-plan.md) says how botd uses your sign-in.
 
 ```sh
 brew install odonckers/tap/botd
@@ -17,7 +40,7 @@ The formula installs `botd`, `bot` and `botmemd`. `brew upgrade botd` moves to a
 
 ## Install with Cargo
 
-From the first release on, botd is on [crates.io](https://crates.io/crates/botd). With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), Cargo downloads the release's binaries:
+botd is on [crates.io](https://crates.io/crates/botd). With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), Cargo downloads the release's binaries:
 
 ```sh
 cargo binstall botd
@@ -30,8 +53,6 @@ cargo install --locked botd
 ```
 
 Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`.
-
-Until the first release, build botd from source.
 
 ## Build from source
 
@@ -76,6 +97,29 @@ To start a session from a script:
 ```sh
 bot new "explain this repository"
 ```
+
+## Trust a project
+
+A session runs Claude Code with only your own Claude Code settings until you trust the project, so a cloned repository cannot run code as you before you have read it. Until then botd passes `--setting-sources user`, and Claude Code skips everything the project supplies:
+
+- `.claude/settings.json` and `.claude/settings.local.json`, with their hooks, `env` and helpers;
+- the MCP servers in `.mcp.json`;
+- `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`;
+- the project's skills, commands and subagents.
+
+Your own settings in `~/.claude` still load. Every project starts untrusted, including projects you used before this release, so trust the ones you rely on.
+
+After you read the project's settings, trust it from its folder:
+
+```sh
+bot project trust
+```
+
+`bot project trust PATH` trusts the project at `PATH` instead. The project must already exist on the server, so start a session in it first. A change applies from each session's next turn: a session that loaded the project's settings does not take another turn once you take trust back. To take trust back, run `bot project untrust`.
+
+botd does not yet ask you in the decision queue when an untrusted project has its own settings. Trust a project with `bot project trust`.
+
+## Run the daemon
 
 `bot` starts `botd` in the background when none is running. To run the daemon as a user service instead:
 

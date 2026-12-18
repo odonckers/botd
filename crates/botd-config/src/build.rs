@@ -11,7 +11,7 @@ use crate::load::{Entries, FileKind, KeyPath, dotted, read_document};
 use crate::read::{Links, read_text};
 #[allow(clippy::wildcard_imports)]
 use crate::schema::*;
-use crate::value::{CommitStyle, ConfigValue, Driver, KeyBinding, Name, Route, Routes};
+use crate::value::{CommitStyle, ConfigValue, Driver, EnvName, KeyBinding, Name, Route, Routes};
 
 /// A provider instance with its driver and binary resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -129,6 +129,21 @@ impl Conflicts<'_> {
     }
 }
 
+/// The variables Claude Code reads a plan's token from. botd never handles
+/// a plan's token, so no table may pass one: a plan signs in through
+/// `claude` itself.
+const PLAN_TOKENS: [&str; 3] = [
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+];
+
+fn plan_token_refused(name: &str) -> String {
+    format!(
+        "may not pass `{name}`: botd never handles a Claude plan's token. Sign in with `claude` itself, or use an API key (see \"Using your Claude plan\" in the docs)"
+    )
+}
+
 fn build_providers(
     c: &mut Conflicts<'_>,
 ) -> Result<BTreeMap<String, ProviderInstance>, Vec<Diagnostic>> {
@@ -137,6 +152,9 @@ fn build_providers(
         .into_iter()
         .chain(["claude", "codex"])
     {
+        if providers.contains_key(name) {
+            continue;
+        }
         let prefix = ["providers", name];
         let settings = Provider::build(&under(c.entries, &prefix))
             .map_err(|e| vec![build_error(c.entries, &prefix, e)])?;
@@ -150,6 +168,25 @@ fn build_providers(
             c.report(&prefix, "driver", message.into());
             continue;
         };
+        let named = [
+            (
+                "env",
+                settings.env.keys().map(String::as_str).collect::<Vec<_>>(),
+            ),
+            (
+                "inherit_env",
+                settings.inherit_env.iter().map(EnvName::as_str).collect(),
+            ),
+            (
+                "env_files",
+                settings.env_files.keys().map(String::as_str).collect(),
+            ),
+        ];
+        for (key, names) in named {
+            if let Some(token) = names.into_iter().find(|n| PLAN_TOKENS.contains(n)) {
+                c.report(&prefix, key, plan_token_refused(token));
+            }
+        }
         let binary = settings
             .binary
             .clone()

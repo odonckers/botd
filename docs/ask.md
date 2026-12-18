@@ -5,7 +5,7 @@ description: Ask a quick question from the terminal or a launcher with bot ask, 
 
 Not every question needs a bot. When you want to know how a flag works, what an error means or what a folder holds, `bot ask` answers in the terminal and gets out of the way. It sends nothing to a bot, so nothing is filed as a task and nothing goes into a bot's memory.
 
-> **Not yet available:** `bot sessions --grep` and `bot attach --session` come later in milestone 3. Use `bot log --grep <text>` to search what was said, from the [activity log](./log.md). Use `bot ask -r <id> -i` to open a session in the TUI meanwhile. `tools` is honored by the Claude adapter; the Codex adapter is not built yet.
+> **Not yet available:** `bot sessions --grep` comes later in milestone 3. Use `bot log --grep <text>` to search what was said, from the [activity log](./log.md). `tools` is honored by the Claude adapter; the Codex adapter is not built yet.
 
 ## Ask once
 

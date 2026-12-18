@@ -45,6 +45,9 @@ pub struct Launch {
     pub cwd: PathBuf,
     /// Whether the CLI may bypass permissions, which it refuses as root.
     pub bypass: bool,
+    /// Whether the user trusts the project, so the CLI may load its
+    /// settings files, their hooks and its `.mcp.json` servers.
+    pub trusted: bool,
 }
 
 /// The thread the process hosts and the settings it runs with now.
@@ -283,6 +286,7 @@ impl ClaudeSession {
                     request.permission_mode,
                     &request.tools,
                     inner.launch.bypass,
+                    inner.launch.trusted,
                 ),
                 cwd: inner.launch.cwd.clone(),
                 env: inner.launch.env.clone(),

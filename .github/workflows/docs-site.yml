@@ -35,6 +35,24 @@ jobs:
         with:
           path: site/dist
 
+  # botd.sh/install.sh is site/public/install.sh. Lint it, then install the
+  # latest release with it on each OS the release builds for.
+  installer:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: shellcheck -s sh site/public/install.sh
+      - name: install the latest release
+        env:
+          XDG_BIN_HOME: ${{ runner.temp }}/bin
+        run: |
+          sh site/public/install.sh
+          for cmd in bot botd botmemd; do "$XDG_BIN_HOME/$cmd" --version; done
+
   # Publishes to botd.sh. GitHub Pages for this repository, with GitHub
   # Actions as its source and botd.sh as its domain, is set in odonckers/infra.
   deploy:

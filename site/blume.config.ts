@@ -22,7 +22,7 @@ const jetbrainsMono = {
 
 export default defineConfig({
   title: "botd",
-  description: "A backing daemon for bots that anyone can attach to, defined by open protocols.",
+  description: "Agents as a service of your operating system: a daemon anyone can attach to, defined by open protocols, with memory you own.",
   logo: { image: "/logo.svg", text: "" },
   content: { root: "../docs" },
   github: { owner: "odonckers", repo: "botd", branch: "main", dir: "docs" },
@@ -38,12 +38,12 @@ export default defineConfig({
   // start, workflows, guides, reference, then the project.
   navigation: {
     sidebar: [
-      { label: "Get started", items: ["/about", "/architecture", "/install", "/setup"] },
+      { label: "Get started", items: ["/about", "/why", "/architecture", "/install", "/setup", "/claude-plan"] },
       {
         label: "Workflows",
         items: ["/workflows", "/workflows/rex", "/workflows/terminal", "/workflows/machines"],
       },
-      { label: "Guides", items: ["/souls", "/ask", "/tools", "/log"] },
+      { label: "Guides", items: ["/souls", "/skills", "/marketplace", "/ask", "/tools", "/log"] },
       {
         label: "Reference",
         items: [

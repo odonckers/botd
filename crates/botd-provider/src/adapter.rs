@@ -55,6 +55,10 @@ pub struct OpenSession {
     /// The thread this session serves. The adapter records it with the
     /// provider process, so the server can tell the thread's own agent.
     pub thread: ThreadId,
+    /// Whether the user trusts the session's project. An adapter loads the
+    /// project's own agent configuration, such as its hooks and MCP servers,
+    /// only when this is true.
+    pub trusted: bool,
 }
 
 /// How many events a session buffers before its sender waits. Adapters

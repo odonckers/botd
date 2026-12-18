@@ -248,6 +248,69 @@ pub(crate) async fn ensure_project(
     Ok(id)
 }
 
+#[derive(Args)]
+pub struct Attach {
+    /// The session to open: its id, or a unique prefix of it.
+    #[arg(long, value_name = "ID", conflicts_with = "thread")]
+    session: Option<String>,
+    /// The thread to open: its id, or a unique prefix of it.
+    #[arg(long, value_name = "ID")]
+    thread: Option<String>,
+}
+
+/// `bot attach`: the TUI on the session or thread the command names, or
+/// with the picker open when it names none. A session opens with its own
+/// project as home, so what the instance shows never depends on the
+/// directory it ran in.
+pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
+    let Some(wanted) = args.session.or(args.thread) else {
+        return tui(flags);
+    };
+    run_configured(flags, async move |client, _, config| {
+        let shell = shell(&client).await?;
+        let thread = find(&shell, &wanted)?;
+        let home = shell
+            .threads
+            .iter()
+            .find(|t| t.id == thread)
+            .and_then(|t| shell.project(t.project))
+            .map(|p| p.root.clone())
+            .ok_or_else(|| fail(format!("{thread} has no project")))?;
+        // Checked after the lookup on purpose, so a script learns whether
+        // the id names a session before it learns it needs a terminal.
+        if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+            return Err(fail(format!(
+                "the TUI needs a terminal; use `bot ask -r {thread}` in scripts"
+            )));
+        }
+        botd_tui::run_on(
+            client,
+            home,
+            Some(thread),
+            botd_tui::Look::from_env(config.tui.border, config.tui.panes),
+        )
+        .await
+        .map_err(|e| fail(format!("the terminal failed: {e}")))
+    })
+}
+
+/// The thread whose id is `wanted` or starts with it.
+pub(crate) fn find(shell: &ShellSnapshot, wanted: &str) -> Result<ThreadId, Failed> {
+    let matching: Vec<ThreadId> = shell
+        .threads
+        .iter()
+        .map(|t| t.id)
+        .filter(|id| id.to_string().starts_with(wanted))
+        .collect();
+    match matching.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(fail(format!("no session has the id {wanted}"))),
+        _ => Err(fail(format!(
+            "{wanted} names more than one session; give more of the id"
+        ))),
+    }
+}
+
 /// Opens the TUI on the local server, starting one if none answers.
 pub fn tui(flags: &[String]) -> ExitCode {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {

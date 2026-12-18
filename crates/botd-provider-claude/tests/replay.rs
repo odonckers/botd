@@ -179,6 +179,7 @@ impl Rig {
             .open_session(OpenSession {
                 cwd: self.dir.path().to_owned(),
                 thread: THREAD,
+                trusted: false,
             })
             .await
             .expect("opens")
@@ -349,6 +350,8 @@ async fn a_turn_runs_through_a_real_process_and_the_child_gets_no_parent_session
     assert_eq!(after("--permission-mode").as_deref(), Some("default"));
     assert_eq!(after("--model").as_deref(), Some("sonnet"));
     assert_eq!(after("--session-id"), Some(native.0.clone()));
+    // The rig's project is not trusted: the CLI loads only user settings.
+    assert_eq!(after("--setting-sources").as_deref(), Some("user"));
     // The CLI starts no model turns of its own: no background tasks, no
     // tools that wake it later.
     assert!(
@@ -609,6 +612,7 @@ async fn the_real_cli_reports_it_is_signed_out() {
         .open_session(OpenSession {
             cwd: dir.path().to_owned(),
             thread: THREAD,
+            trusted: false,
         })
         .await
         .unwrap();

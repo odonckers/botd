@@ -11,6 +11,8 @@ The architecture is a typed spec in [`.ael/`](.ael). This page says what gets bu
 - **Tasks.** A task is a described chunk of work. The bot it is handed to is its coordinator, and starts as many threads as the task needs. Every thread a bot works in belongs to a task.
 - **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](docs/memory/priming.md), which is specified here. After each turn, it records what happened.
 - **Souls.** A bot can have a soul: a Markdown file beside its bot file that says who it is, how it sounds and what it will not do. botd puts it ahead of everything else in each turn. It is part of the bot's declaration, not its memory, so it stays the same whichever memory server you use. See [Souls](docs/souls.md).
+- **Skills.** A bot can have skills: [Agent Skills](https://agentskills.io) folders, the open format Claude Code and Codex both read, that it loads only when a job calls for them. A bot file names its skills, and a bot has no others. See [Skills](docs/skills.md).
+- **A marketplace.** Bots, whole teams of bots and skills come as packages from a marketplace, a Git repository where every package is vetted in a pull request. The official one is `odonckers/botd-marketplace`. See [Marketplace](docs/marketplace.md).
 - **Sessions.** A plain session is one agent on one project, with no bot or task. It is for ordinary work.
 - **The TUI.** It shows one bot or session at a time, with its conversation in the middle and its tasks on the right. A picker floats over the middle to switch. There is no sidebar.
 - **The command line.** `bot new` starts a session. `bot run --bot <name> <prompt>` hands a bot a task. `bot capture <thought>` hands a bot a loose thought to file. All three return as soon as the daemon has the work.
@@ -128,6 +130,20 @@ Some steps should wait for you. botd lets you say which, and then gets the quest
 - **Any front end can take over.** A front end can register as a notifier over the wire protocol, for example a phone app or a menu bar app, and botd sends it the same asks the TUI gets, with a way to answer. Notification is part of the open protocol, so another daemon or front end can do the same.
 - **Answering is never automatic.** A notification can offer the answers, but only a person on a paired device or the local socket can give one. A notifier script sees the question, never a token that can answer it.
 
+## Skills and the marketplace
+
+A bot is files: a bot file, a soul, the skills it uses and the scripts it calls. Files can be shared, so you should be able to install a bot someone else wrote, or a team of forty, as easily as you write one.
+
+- **Skills on bots.** A skill is an Agent Skills folder in `$XDG_CONFIG_HOME/botd/skills/`. `skills = [...]` in a bot file or a profile names the ones it has. botd hands each thread its skills the way its provider supports, as it does the botd skill, and never writes them into your project or the provider's own folders, so one bot's skills never reach another.
+- **Skills cost little until used.** The agent sees each skill's name and description every turn and reads the rest only when the skill fits the job.
+- **Bots write skills.** A bot that keeps explaining the same procedure proposes a skill with `propose_skill`. `skills` in its `[access]` table says whether that waits for your yes (the default), is written at once with a notice, or is not allowed. A skill that carries scripts always waits, because the scripts run as you.
+- **Packages.** A package is a bot, a team (several bots and their reporting tree, under one top bot) or a set of skills, with its souls, scripts, routines and profiles. Each file is in the same format as your own, so an installed bot is an ordinary file you can read and edit.
+- **A marketplace is a Git repository.** `odonckers/botd-marketplace` is the official one, and `[marketplaces]` adds others, such as a team's private one. A fetch with Git is the only network use, and only when you search, install or update. No accounts, no counts, no telemetry.
+- **Vetted in a pull request.** Every package and every change lands by pull request. CI runs `bot packages check`, which enforces the rules: valid files, text only, no models or accounts, nothing looser than your defaults, bots that reach only their own package, no memory and no secrets. It posts the access summary a user will be shown, and a maintainer and the package's owners review it.
+- **Nothing installs without your yes.** `bot install` checks the package again on your machine, then puts one decision in your queue with every bot, the tree, the access each asks for, and every script in full. On yes it writes the files and records the marketplace, commit and file hashes in `installed.toml`. `--under <bot>` hangs a team under one of your bots, and `--as <prefix>` renames everything when names clash.
+- **Updates show their diff.** `bot packages update` shows what changed since the installed commit and keeps any file you edited. `bot uninstall` removes only files you did not change, and never a bot's memory or log.
+- **Sharing your own.** `bot packages export` turns bots you already have into a package, without their models or memories, ready for a pull request.
+
 ## Many daemons, shared bots
 
 botd is not only one daemon on one laptop. You run one on your own machine for your own bots, perhaps another on a home server that is always on, and a team runs one for bots everybody shares. Bots and people on different daemons talk to each other where both sides allow it, and everyone follows a shared bot's thread from the front end they like.
@@ -142,6 +158,21 @@ botd is not only one daemon on one laptop. You run one on your own machine for y
 - **Provider accounts keep their terms.** A Claude or ChatGPT plan login serves only the person who signed in, so a daemon with one member can use one. A daemon that more than one person messages runs its bots on an API key or a cloud account the team holds, and botd refuses to start a shared bot on a plan login.
 - **Memory follows the reader.** botmemd serves one person, so a shared daemon points its bots at a memory server built for many readers. The memory protocol already names who is reading, so a shared bot recalls only what each reader may see.
 - **Open like the rest.** Addresses, message origins, daemon links and membership are part of the published protocols, so another daemon can join a botd team, and any front end can follow any daemon it is allowed into.
+
+## A desktop for bots
+
+Some work has no command line: a web app with no API, a form, a desktop program. A bot can do that work on a Linux desktop of its own, which runs in a container in the background and never touches your screen, mouse or keyboard. You can watch it and take over at any time.
+
+- **A container, on every system.** botd starts the desktop with the container runtime you already have: Podman or Docker on Linux, Apple's `container`, Podman, Docker or OrbStack on macOS, and Docker or Podman under WSL 2 on Windows. `[desktop] runtime` names one, or `auto` takes the first it finds. botd ships no virtual machine of its own. On a Mac each desktop is then a small Linux VM, and on Linux it is an ordinary container.
+- **One image, built in the open.** The image, `ghcr.io/odonckers/botd-desktop`, is built in CI from a Containerfile in this repository: Debian, a virtual X display (Xvfb), a light window manager, Firefox and a few common apps. `[desktop] image` can name your own image built on it, with the apps your work needs.
+- **X11 inside, for now.** Screenshots and input through X11 work for every app and need nothing from the app. A small Rust program in the image, `botd-desktopd`, takes screenshots and sends clicks and keys through the X server, and answers botd over a socket. Wayland can come later behind the same program.
+- **One desktop per bot.** A bot's desktop keeps its home folder in a volume, so its browser sign-ins and settings outlast a restart, the way its memory does. A task can ask for a throwaway desktop instead, removed when the task ends. A desktop starts when a bot first uses it and stops after `[desktop] idle_stop` with no use.
+- **A tool kind like the others.** `desktop` joins `web`, `read`, `edit` and `shell` in the `tools` of a profile or bot file, and is off unless listed. Agents get the desktop as tools on the agent tool endpoint: screenshot, zoom, click, drag, scroll, type, key and wait, the same actions as Claude's computer use tool, so Claude models use them as they were trained to. Codex and any other provider get the same tools. Screenshots are scaled to 1280 by 800 by default, which keeps each one cheap.
+- **Scripts before screenshots.** `bot desktop exec <bot> <command>` runs a command inside a bot's desktop, and a script can do the same, so a flow that is the same every time runs as a script with no model. A bot that clicks through the same steps twice proposes a script for them, as it does for any repeated work.
+- **Watch it, take it over.** Each desktop serves VNC on the loopback address only, with a password botd makes for it. `bot desktop view <bot>` opens it in the viewer named in `[tools] vnc`, by default your system's own: Screen Sharing on macOS, or Remmina or TigerVNC on Linux. When you move the mouse or type in it, the bot's desktop tools wait until you hand the desktop back. A bot that needs you, to sign in or to solve a captcha, asks with a decision and waits.
+- **Walled off from your machine.** A desktop sees none of your files. It shares one folder with botd, `exchange/` in the desktop's directory under `$XDG_DATA_HOME/botd/desktops/`, and a file a bot leaves there can be attached to its task. Its network is open by default, since most of the work is on the web, and `[desktop] network = "none"` closes it. botd never types a secret into a desktop; you sign in yourself.
+- **Out in the open.** `botd status` lists each running desktop with its container, and `bot desktop list`, `stop` and `reset` manage them. Every desktop action is a step in the activity log, and `[desktop] record` keeps the screenshot of each step as an attachment, so you can see what a bot saw and did. `desktop` can go in `ask_before` like any other gated step.
+- **Your own screen, later.** Driving your real apps on your own screen is a separate, opt-in mode for later. It needs a different permission model, since a bot there acts as you on everything you have open.
 
 ## Milestones
 
@@ -253,3 +284,25 @@ Your bots reach bots on your other daemons and on a team's, and everyone follows
 - Shared threads: many members' front ends subscribed to one bot's thread, and a picker that spans daemons.
 - A refusal to run a shared bot on a plan login, and the docs for running a team daemon on an API key.
 - The daemon link and membership specifications, with validation cases.
+
+### 11. A desktop for bots
+
+A bot can do work that needs a screen, on a Linux desktop in a container, while you keep working.
+
+- The `botd-desktop` image and its Containerfile, with `botd-desktopd` for screenshots and input, built and published by CI.
+- Runtime discovery and `[desktop]` settings: runtime, image, size, network, idle stop and record.
+- Desktops per bot with a home volume, throwaway desktops per task, and `botd status` showing both.
+- The `desktop` tool kind and its tools on the agent tool endpoint, mapped by each provider adapter.
+- `bot desktop list`, `view`, `exec`, `stop` and `reset`, with VNC on loopback and take-over that pauses the bot.
+- The `exchange/` folder, desktop steps in the activity log, and `desktop` in `ask_before`.
+
+### 12. Skills and the marketplace
+
+You attach skills to bots, and install a bot, a team or a skill from a marketplace in one step.
+
+- The `skills/` folder, `skills` in bot files, profiles, `[threads]` and `[ask]`, and `bot skills`.
+- Handing skills to each thread through the Claude and Codex adapters, with a per-thread skills folder.
+- `propose_skill`, `[access] skills`, and approval and hashes for skills that carry scripts.
+- The package and marketplace format in the published specifications, and `bot packages new`, `export` and `check`.
+- `[marketplaces]`, `bot packages fetch`, `bot packages search`, `bot install` with `--show`, `--under` and `--as`, `installed.toml`, `bot packages update`, `bot uninstall` and `bot packages list`.
+- The `odonckers/botd-marketplace` repository, made through `odonckers/infra`, with CI that runs `bot packages check` and posts the access summary, required reviews, and a first example package.
