@@ -684,13 +684,15 @@ fn a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it() {
 
     // Rejected: the refusal and its step are kept.
     let refused = state.decide(&botd_domain::ThreadCommand::Create {
-        project: support::PROJECT,
-        title: "again".to_owned(),
-        provider: botd_domain::ProviderInstanceId("claude".to_owned()),
-        model: support::model("opus"),
-        permission_mode: botd_domain::PermissionMode::ApprovalRequired,
-        tools: botd_domain::Tools::all(),
-        origin: botd_domain::ThreadOrigin::Session,
+        spec: botd_domain::ThreadSpec {
+            project: support::PROJECT,
+            title: "again".to_owned(),
+            provider: botd_domain::ProviderInstanceId("claude".to_owned()),
+            model: support::model("opus"),
+            permission_mode: botd_domain::PermissionMode::ApprovalRequired,
+            tools: botd_domain::Tools::all(),
+            origin: botd_domain::ThreadOrigin::Session,
+        },
     });
     assert!(refused.is_err());
     let mut rejected = batch(CommandId::from_u128(2), 3, refused);

@@ -83,6 +83,11 @@ step_kinds! {
     MemoryRemember => "memory.remember",
     /// A span: a call to curate the memories.
     MemoryCurate => "memory.curate",
+    /// A bot's turn ran with no soul, because its soul file could not be used.
+    BotSoulRefused => "bot.soul_refused",
+    /// A turn of a bot was given up on: the memory server refused it, and
+    /// asking again would not change that.
+    BotRememberDropped => "bot.remember_dropped",
     /// A command the server did not accept.
     CommandRefused => "command.refused",
     /// A prune of the steps.

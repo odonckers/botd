@@ -81,15 +81,20 @@ uuid_id!(
     /// One memory in a memory server's mind, as the memory server named it.
     MemoryId
 );
+uuid_id!(
+    /// A bot: a named agent with a stream, a standing thread and a memory.
+    /// It comes from the bot's file, so renaming the file keeps it.
+    BotId
+);
 
 /// The single-writer event stream an event belongs to.
 ///
-/// Serialized as `<kind>:<uuid>`, for example `thread:0190…`. Bot
-/// streams arrive as a new variant in phase 8.
+/// Serialized as `<kind>:<uuid>`, for example `thread:0190…`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum StreamId {
     Project(ProjectId),
     Thread(ThreadId),
+    Bot(BotId),
 }
 
 impl fmt::Display for StreamId {
@@ -97,6 +102,7 @@ impl fmt::Display for StreamId {
         match self {
             Self::Project(id) => write!(f, "project:{id}"),
             Self::Thread(id) => write!(f, "thread:{id}"),
+            Self::Bot(id) => write!(f, "bot:{id}"),
         }
     }
 }
@@ -122,6 +128,7 @@ impl FromStr for StreamId {
         match kind {
             "project" => id.parse().map(Self::Project).map_err(|_| err()),
             "thread" => id.parse().map(Self::Thread).map_err(|_| err()),
+            "bot" => id.parse().map(Self::Bot).map_err(|_| err()),
             _ => Err(err()),
         }
     }

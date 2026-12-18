@@ -448,6 +448,9 @@ table! {
 table! {
     /// A bot file, `bots/<name>.toml`.
     BotFile {
+        /// The bot's stable id, which keeps its standing thread and its history when the file is
+        /// renamed. Without it the id comes from the file name. No two files may have one id.
+        id: Uuid = (? "derived from the name"), Live, Machine;
         /// Shown beside the bot in the TUI and in `bot run --help`.
         description: String = r#""""#, Live, Machine;
         /// Standing instructions, given to the agent ahead of everything else in its thread.
@@ -459,6 +462,10 @@ table! {
         /// The bot's own permission mode. Worker threads it starts take theirs from
         /// their profile or `[threads]`.
         permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine;
+        /// The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`, and under it: no absolute
+        /// path and no `..`. Empty means no soul. A file named here that does not exist is an
+        /// error that names it.
+        soul: String = (? "`bots/<name>.soul.md`"), Live, Machine;
     }
 }
 

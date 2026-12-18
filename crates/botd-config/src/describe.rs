@@ -115,6 +115,7 @@ fn string_schema(rule: StrRule) -> Json {
         StrRule::MemoryServer => Some("^(botmemd|off|/.*|~/.*|https?://.+)$"),
         StrRule::DatabaseUrl => Some("^(managed|postgres(ql)?://.+)$"),
         StrRule::NameOrEmpty => Some("^[a-z0-9-]*$"),
+        StrRule::Uuid => Some("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
     };
     let mut fields = vec![("type", s("string"))];
     fields.extend(pattern.map(|p| ("pattern", s(p))));

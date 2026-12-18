@@ -80,7 +80,45 @@
         "crates::botd::tests::claude::an_agent_reads_only_the_log_of_its_own_session": {
           "file": "crates/botd/tests/claude.rs",
           "signature_hash": "bd4765ebde44f8a490dc8e7dbe5e97f07435d69c10320942c73dabcf349dcbb2",
-          "body_hash": "dc3da54cc938f1fef9e0a7732f4d8bb23d29a059c616fa9676b2e0d6ee3d085d"
+          "body_hash": "4164be57cd920f2c4e7fa6bc861f3da06456c78c2f482092e3b6723777c63080"
+        }
+      }
+    },
+    "invariant.bot_has_one_standing_thread": {
+      "verifier_files": {
+        "crates/botd-domain/tests/bots.rs": {
+          "content_hash": "00cd8aa3c53ca79c2ec62e83f496bee90b2a6562f58d7992ea49011d127325a5"
+        }
+      },
+      "verifier_symbols": {
+        "crates::botd-engine::tests::bots::a_bot_gets_one_standing_thread_that_a_second_set_and_a_restart_keep": {
+          "file": "crates/botd-engine/tests/bots.rs",
+          "signature_hash": "ffc1dfee9f35d42e5d05034dd63829e87baf0f81263ab617a50b12cec8300f77",
+          "body_hash": "d1edffc502ceac49d0378de91d74046a32b951c17b149542ff8307bea7117f98"
+        },
+        "crates::botd-engine::tests::bots::renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it": {
+          "file": "crates/botd-engine/tests/bots.rs",
+          "signature_hash": "242ddeac47f21d77414832ee9fe402c91fd2a694fe91bdf4fdcf71acc65a2a46",
+          "body_hash": "e728020acb81e2a3b9fa8418fe1d7486d013af1f4c2877d4e11556fc97d99dfb"
+        },
+        "crates::botd-server::tests::wire::the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread": {
+          "file": "crates/botd-server/tests/wire.rs",
+          "signature_hash": "a2cf027870f2d6ce3e6c1e8440e56ae9f9dee1308dbc7a86108de9a3fd77c41f",
+          "body_hash": "52667e4c745a15f241f31262b4b51b4344c8b28d3ed0358cc8ee237a41a61a96"
+        }
+      }
+    },
+    "invariant.chief_is_written_once": {
+      "verifier_symbols": {
+        "crates::botd-config::tests::bots::chief_is_never_written_again_whatever_the_user_did": {
+          "file": "crates/botd-config/tests/bots.rs",
+          "signature_hash": "de4610bb2a5d6bcef4851fac734a4fc3d38fe9393543cd1ae1047f1c86ffa117",
+          "body_hash": "5ac4f1ad00003d5eed28058e268f4f6cf746e92f72ebc9f7516c7e318d6964a9"
+        },
+        "crates::botd-server::tests::wire::the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread": {
+          "file": "crates/botd-server/tests/wire.rs",
+          "signature_hash": "a2cf027870f2d6ce3e6c1e8440e56ae9f9dee1308dbc7a86108de9a3fd77c41f",
+          "body_hash": "52667e4c745a15f241f31262b4b51b4344c8b28d3ed0358cc8ee237a41a61a96"
         }
       }
     },
@@ -156,6 +194,25 @@
           "file": "crates/botmemd/tests/daemon.rs",
           "signature_hash": "ee2c53248f13ac5a21f2317226d22fc7000a850dc5b3f7f07bc296ad092425b7",
           "body_hash": "03a0e8754ed5b5637a8ed43ba63d7a115972f765e09ec1da1b1f6aa1f116e333"
+        }
+      }
+    },
+    "invariant.memory_never_blocks_a_turn": {
+      "verifier_symbols": {
+        "crates::botd-engine::tests::bots::a_turn_does_not_wait_for_memory_that_is_not_there": {
+          "file": "crates/botd-engine/tests/bots.rs",
+          "signature_hash": "c57e01fd378890155371cee51defda2827cc5c01879ded0db3d3055d5b9e3655",
+          "body_hash": "2408e38e6d462e47ae2effa43039bab77153c241288faa74f3262dcb78a7c331"
+        },
+        "crates::botd-engine::tests::bots::a_turn_owed_to_memory_is_recorded_when_the_server_starts_again": {
+          "file": "crates/botd-engine/tests/bots.rs",
+          "signature_hash": "88fd2cfb28af4bf284a74f796c81fc597f2bbebd1ef08ecb66da8ad634639b57",
+          "body_hash": "a11a93603fc742cf5938e9a85e798aef4ae72b44fb510c5442c873105e6ba4d5"
+        },
+        "crates::botd-engine::tests::bots::an_interrupt_during_the_wait_for_priming_ends_the_turn_without_the_wait": {
+          "file": "crates/botd-engine/tests/bots.rs",
+          "signature_hash": "9e78dc05f77fd59bad528c136e35e34cd1d78855f87ded99f65573a6a9130e45",
+          "body_hash": "a4db0a1d54a5db32eeddc2f2a5769a632f31a3b6ee4f763e5a74874d936b2dac"
         }
       }
     },
@@ -435,7 +492,7 @@
     "interface.event_log_format": {
       "verifier_files": {
         "crates/botd-domain/tests/stored_format.rs": {
-          "content_hash": "6c448d966e6634c92d2b01e15892ebddd88f7c491997a2f18ee6c2da2e930864"
+          "content_hash": "34c6cf273a9ebb99911a1ac07e3839a5bc3c11261785f676f17cde04d1625e29"
         }
       },
       "verifier_symbols": {
@@ -500,7 +557,7 @@
     "state.engine::thread_run": {
       "verifier_files": {
         "crates/botd-domain/tests/properties.rs": {
-          "content_hash": "911d3ddf6aefc1267a7277f60437c9cb50459b71aebc75960bac51c454955fb8"
+          "content_hash": "e5c49386c87a2babcaa691e9c740142af9ccaaf3277b85d824e2c7e2ff0b964e"
         }
       }
     },
@@ -538,7 +595,7 @@
         "crates::botd-store::tests::activity::a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it": {
           "file": "crates/botd-store/tests/activity.rs",
           "signature_hash": "3af84e2aeacb0f90389cecbbe970da1ea1522b54d65383f5e1a8634f2e52a3d4",
-          "body_hash": "09a9c61c9a04c44c1b5f89de84768edd551d7a7d90acd60a6e04d8f9891a1f2d"
+          "body_hash": "48c2d8b6b2bf1acb8cc582d98b5a585e3c2209bb2c91924222b97317617fc07e"
         },
         "crates::botd-store::tests::activity::the_activity_view_lists_steps_and_events_as_one_log": {
           "file": "crates/botd-store/tests/activity.rs",
@@ -644,12 +701,12 @@
         "crates::botd::src::log::tests::control_characters_never_reach_the_terminal": {
           "file": "crates/botd/src/log.rs",
           "signature_hash": "be98d822581d29a989d12d77acf1a8c52ea1c4960b02d8b281df95d138274774",
-          "body_hash": "23757cd6baee90e46b2de423d50f33e9e64f9b40e582fae373c6e1c33f8b55d9"
+          "body_hash": "ccb23d228aeda82e14633c29d078d518634e85b0b6b8d30cea6f4db88bd66ce4"
         },
         "crates::botd::tests::claude::an_agent_reads_only_the_log_of_its_own_session": {
           "file": "crates/botd/tests/claude.rs",
           "signature_hash": "bd4765ebde44f8a490dc8e7dbe5e97f07435d69c10320942c73dabcf349dcbb2",
-          "body_hash": "dc3da54cc938f1fef9e0a7732f4d8bb23d29a059c616fa9676b2e0d6ee3d085d"
+          "body_hash": "4164be57cd920f2c4e7fa6bc861f3da06456c78c2f482092e3b6723777c63080"
         },
         "crates::botd::tests::log::a_listing_pages_in_both_orders_and_takes_times": {
           "file": "crates/botd/tests/log.rs",
@@ -730,6 +787,30 @@
         }
       }
     },
+    "operation.config::write_chief": {
+      "signatures": {
+        "crates::botd-config::src::bots::write_chief": {
+          "file": "crates/botd-config/src/bots.rs",
+          "signature_hash": "079a807d532f6f23893f6fdca693d68764c365a35a6a4a1af196aaa7bdd14561"
+        },
+        "crates::botd-server::src::bots::write_chief": {
+          "file": "crates/botd-server/src/bots.rs",
+          "signature_hash": "8e72497b76472c36019d63a9dda7817bf8f2f818c3fb4867ee974d19ac84afa5"
+        }
+      },
+      "verifier_symbols": {
+        "crates::botd-config::tests::bots::a_start_with_no_bots_directory_writes_chief_and_its_soul": {
+          "file": "crates/botd-config/tests/bots.rs",
+          "signature_hash": "8d4d5b6d94112805603902e44cd4cfc1964689e2a3872cdb2ba291265e75af52",
+          "body_hash": "015e8efde8ccd4892a0879cdebb8999323aa937a500cb772ab9c14ad4720c7ca"
+        },
+        "crates::botd-config::tests::bots::the_docs_show_the_files_chief_is_written_with": {
+          "file": "crates/botd-config/tests/bots.rs",
+          "signature_hash": "a6be126e8228cbb6fad1facea48d762485acc05808925549827b70e6053a344a",
+          "body_hash": "15927a8d01918c7d2b2e148d3c1ea156e4815b089c1914193bfd1fcc226eabad"
+        }
+      }
+    },
     "operation.engine::dispatch": {
       "signatures": {
         "crates::botd-engine::src::lib::Engine::dispatch": {
@@ -761,7 +842,7 @@
         "crates::botd-engine::src::actor::tests::an_interrupt_does_not_drop_an_end_the_provider_already_reported": {
           "file": "crates/botd-engine/src/actor/tests.rs",
           "signature_hash": "fb91bf370ea862f8e2207f69b51caf28fadba079c38720d2e90555dfa643ed42",
-          "body_hash": "9410e58a9f0fc4afeb4ca6bf9eb4ab114f29241966870ae03287633750960f83"
+          "body_hash": "93f88c3424c875edceb8435bccdbc1fb717caa1ad786005dfb6f0ebe708be1ad"
         },
         "crates::botd-engine::tests::lifecycle::a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on": {
           "file": "crates/botd-engine/tests/lifecycle.rs",
@@ -940,7 +1021,7 @@
         "crates::botd::tests::claude::an_agent_reads_only_the_log_of_its_own_session": {
           "file": "crates/botd/tests/claude.rs",
           "signature_hash": "bd4765ebde44f8a490dc8e7dbe5e97f07435d69c10320942c73dabcf349dcbb2",
-          "body_hash": "dc3da54cc938f1fef9e0a7732f4d8bb23d29a059c616fa9676b2e0d6ee3d085d"
+          "body_hash": "4164be57cd920f2c4e7fa6bc861f3da06456c78c2f482092e3b6723777c63080"
         }
       }
     },
@@ -998,6 +1079,54 @@
         }
       }
     },
+    "operation.engine::start_bot_turn_with_soul": {
+      "signatures": {
+        "crates::botd-engine::src::bots::Engine::set_bots": {
+          "file": "crates/botd-engine/src/bots.rs",
+          "signature_hash": "7548a31a8cdea9e12187ab0cfd87c88113a297f4b7803000f44a017578d02640"
+        },
+        "crates::botd-engine::src::bots::remember_job": {
+          "file": "crates/botd-engine/src/bots.rs",
+          "signature_hash": "6a6261de8cc1864fcf396527acc57974252e397114be42c31e1ebc08960f1a71"
+        },
+        "crates::botd-engine::src::bots::shape": {
+          "file": "crates/botd-engine/src/bots.rs",
+          "signature_hash": "34168c2de5d6078ba4d156992089c36383b59967c362b053ad2417860cfd6638"
+        }
+      },
+      "verifier_symbols": {
+        "crates::botd-config::tests::bots::a_missing_default_soul_is_no_soul_and_a_missing_named_soul_is_an_error": {
+          "file": "crates/botd-config/tests/bots.rs",
+          "signature_hash": "110c1a71b4504af30fd2efb056bc123588e40ba458901d869f8acb2cc2b780f1",
+          "body_hash": "befc5e85072515fd64b756c2b3c43427d0455ed4d12370359304bcd8cc30816a"
+        },
+        "crates::botd-config::tests::bots::a_soul_over_the_limit_is_refused_by_name_and_never_cut": {
+          "file": "crates/botd-config/tests/bots.rs",
+          "signature_hash": "1a1a88efa453ff3153b08065c52e95bd9eb43c618645e0108749c3d05e0d5959",
+          "body_hash": "12801b456466a66e9dfaa9cd369427793d2a125b55f82b78c311fe436d24d022"
+        },
+        "crates::botd-engine::tests::bots::a_long_turn_is_remembered_within_what_the_memory_protocol_takes": {
+          "file": "crates/botd-engine/tests/bots.rs",
+          "signature_hash": "9dd6f73ce26a22a629ae0b5089b4ecbbf7da61adacda39047d711bf452579da2",
+          "body_hash": "9453494cc24289762bf15fe79d7fc7550909d48c33d03c83143a6c59ddf1ea5e"
+        },
+        "crates::botd-engine::tests::bots::a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_event": {
+          "file": "crates/botd-engine/tests/bots.rs",
+          "signature_hash": "185d9e7b1da6f3dce4f40a668d3c9528f2e0ef0ed31d9cf4c6951f306e39b3f5",
+          "body_hash": "d0c27aac2d6759ca900d481ed897cc29dc30617a84ebd3f7ab5582f95b987746"
+        },
+        "crates::botd-engine::tests::bots::what_a_turn_was_primed_with_survives_a_restart_before_it_is_remembered": {
+          "file": "crates/botd-engine/tests/bots.rs",
+          "signature_hash": "940e5497a0e5a6e1357ea0fd6780bd947f472cea5026f15fac0ed09d54a38d1a",
+          "body_hash": "9cae902d721ca83eddb86c403ac4e3e693b8b6293cb8b1dcb6dc1d4c2725b56f"
+        },
+        "crates::botd-server::tests::wire::a_bots_directory_that_cannot_be_listed_removes_no_bot": {
+          "file": "crates/botd-server/tests/wire.rs",
+          "signature_hash": "b19bf38d7b8b83932db515a3bf40bbb8612a55c3cdad77094424d737d6b9268a",
+          "body_hash": "bfcec8e1a4a9e58163bbc0ad3636ee6701932a74580e0d5a62652c7be627c7e6"
+        }
+      }
+    },
     "operation.provider_api::drive_session": {
       "signatures": {
         "crates::botd-provider::src::adapter::ProviderSession": {
@@ -1017,7 +1146,7 @@
         "crates::botd-engine::src::actor::tests::a_turn_on_another_instance_gets_a_session_of_its_own": {
           "file": "crates/botd-engine/src/actor/tests.rs",
           "signature_hash": "06e996d5866e6a86e03db6a2b3ff0282fda2da3b3a23c93a396543b01a80c54f",
-          "body_hash": "880655269ea28604e0945ebf9de868a6b2dfc425341bf9c067c8c3fff1190d0a"
+          "body_hash": "12aac731d7f4f1ab8b2b74e9a24469c807808d9d1eb92df4a04038571b255735"
         },
         "crates::botd-engine::tests::crash::a_crash_while_a_turn_is_running_recovers": {
           "file": "crates/botd-engine/tests/crash.rs",
@@ -1047,12 +1176,12 @@
         "crates::botd-engine::tests::session::an_idle_session_is_closed_and_the_next_turn_resumes": {
           "file": "crates/botd-engine/tests/session.rs",
           "signature_hash": "27c3aa1b089c557e265c3284cc02831b7c2323049924b9711993f6ec70dfa875",
-          "body_hash": "1646aa4e4dbeffc56658328da1a24c54d11f37eb7c82171542cac15b77ae0e9e"
+          "body_hash": "86fc99aaa9be6f3463a3bd6634755d572dbe70b49d1a7291c250523f2fca98f4"
         },
         "crates::botd-engine::tests::session::an_interrupt_before_a_queued_start_keeps_the_turn_from_the_provider": {
           "file": "crates/botd-engine/tests/session.rs",
           "signature_hash": "8f2a422ba2b9acf87aefa34c4b31a1e37e7d008836db54dec035b4a5b604a030",
-          "body_hash": "1aa4da6ccbdebc805eec32d0d00af92f6022b802b6b16f08478acf32f6fc18e1"
+          "body_hash": "de3ad1e0ae7f068e77c8a82e4a33818d7bef80e36108e1b40b9e0f9d6e038ce2"
         },
         "crates::botd-engine::tests::session::an_interrupt_cuts_through_a_call_that_never_returns": {
           "file": "crates/botd-engine/tests/session.rs",
@@ -1331,7 +1460,7 @@
         "crates::botd-engine::tests::activity::a_memory_call_is_a_span_for_the_bot": {
           "file": "crates/botd-engine/tests/activity.rs",
           "signature_hash": "58063156318c6fc0f43258624f7613fce7ad9c0d2792cbe54b38cbf867d42f5d",
-          "body_hash": "51e92d3c17e6af51cc434a75c9233a3ee719385333435e00c820d02e2c531cf6"
+          "body_hash": "e71f9a13c7e98322f7bd7e37ef8799744800870af1a4f3a0c1eca8351a0c077b"
         },
         "crates::botd-store::tests::activity::a_step_written_twice_leaves_one_row": {
           "file": "crates/botd-store/tests/activity.rs",
@@ -1414,7 +1543,11 @@
       "signatures": {
         "crates::botd-server::src::live::LiveKeys::apply": {
           "file": "crates/botd-server/src/live.rs",
-          "signature_hash": "655fb026839899995e721b6a324d276d2e51e93216968f4c346aaec600d28835"
+          "signature_hash": "860822f6cddc7882dfe804e3e9988a35d59f6a9b93924208b7d66c6602928fe2"
+        },
+        "crates::botd-server::src::watch::follow": {
+          "file": "crates/botd-server/src/watch.rs",
+          "signature_hash": "498ccfafe9305d2b689693b7223987cf000dc8babf789fc3b4631fa05e800516"
         },
         "crates::botd-store::src::activity::StepSink::set_inline_limit": {
           "file": "crates/botd-store/src/activity.rs",
@@ -1422,7 +1555,7 @@
         },
         "crates::botd::src::reload::follow": {
           "file": "crates/botd/src/reload.rs",
-          "signature_hash": "55046f195789a34288969317140d079892cef1825487eb7c3b2752398f4ae53b"
+          "signature_hash": "505558e24fa12ecddb5af3b8e9b3ef7b0a8621795e71772a2fc812d8580677bf"
         }
       },
       "verifier_symbols": {
@@ -1436,30 +1569,35 @@
           "signature_hash": "12a150a6e29111c66ec474d9e48fd1792d524ae55b8baefff54a7677895a2b51",
           "body_hash": "380a303a941a813ce5ea530598f59f713217dbcf370179bcc87a4afc9fdfeaed"
         },
+        "crates::botd-server::src::watch::tests::a_change_made_after_the_stamp_was_taken_is_seen": {
+          "file": "crates/botd-server/src/watch.rs",
+          "signature_hash": "7b9ae6e187e0e7e35770a213b8a6a20233cfdbfa6c12dd060483de52674bf884",
+          "body_hash": "f8b033fd65f9696e2b7262cd33b0aaba78587148f1915464976870f6e493bd4a"
+        },
+        "crates::botd-server::src::watch::tests::a_rewrite_with_the_same_size_and_time_is_a_change": {
+          "file": "crates/botd-server/src/watch.rs",
+          "signature_hash": "8be5cdb805658f7b1793c649939c2b78afbf51ed9a6c0d394f3bdd00d1fbb23d",
+          "body_hash": "a64f9295aab2c3b473f0c6c735c6b8d08b3d63028ccb363155cfb0c6c9a53b4a"
+        },
+        "crates::botd-server::tests::wire::a_reloaded_default_model_reaches_the_bots_that_take_it": {
+          "file": "crates/botd-server/tests/wire.rs",
+          "signature_hash": "b7829a64ce057a0c50bcefc5aa61abbde922a7b2f49872be444cb7cac41641b3",
+          "body_hash": "f6447f515d14267641ab4d6afddacd86180f47a52714a22b53f47850b9fa12cb"
+        },
         "crates::botd-server::tests::wire::a_reloaded_inline_limit_applies_to_the_next_step": {
           "file": "crates/botd-server/tests/wire.rs",
           "signature_hash": "d38eb247650dca70fbdc4711ccdc91a7bd0ee44f188f97078b8d416e829fd085",
-          "body_hash": "230172b5e0911ffc0987f6d96d0d99d6cbf8720090a1c55ef32fbc7decfb88a5"
+          "body_hash": "63e4331e3fbfc8f95242cc903314746b264b2b3ed2847c70f9b9d0da78ab1651"
         },
         "crates::botd-store::tests::activity::a_body_over_the_inline_limit_goes_to_an_attachment": {
           "file": "crates/botd-store/tests/activity.rs",
           "signature_hash": "1ae831ae5a2330866c33aa3e78e6f8b198a19f685830b42199b5c3abbb4f4386",
           "body_hash": "380b2de7f7102d248c96d92181b5b40ccf3c550115c3696548cfe117ebe42007"
         },
-        "crates::botd::src::reload::tests::a_change_made_while_the_server_started_is_applied": {
-          "file": "crates/botd/src/reload.rs",
-          "signature_hash": "1abdbaa7403473239de42d574d7cffe601d1b8a02fdd61b09c251aa3b81c150f",
-          "body_hash": "dab84a309bed9b224320cdaeaef8f23f89ebe939c809aa9e7f0f99bfd4e08692"
-        },
         "crates::botd::src::reload::tests::a_changed_file_is_applied_and_a_bad_one_is_not": {
           "file": "crates/botd/src/reload.rs",
           "signature_hash": "50ea8ba1d082ce7ced92cc92ab337dc0735e0da62a530c8a3bdbf5480fc8752e",
-          "body_hash": "7f9b04c03fcb9d8d3c447fbf26bcbb7a78f2a0d37dc145eaec6f754491c8069a"
-        },
-        "crates::botd::src::reload::tests::a_rewrite_with_the_same_size_and_time_is_applied": {
-          "file": "crates/botd/src/reload.rs",
-          "signature_hash": "895efdca967b53520ddb92b777a1e95792a7503be0880c71155d22addba07e3c",
-          "body_hash": "4e27e3b008c9bf0df11465847361b952653f1112b233275e7dce8e1c1c4c131e"
+          "body_hash": "ba218c201315de6516c92fcd910826539f0fb9e73c8065bdc28df4516ef9c7df"
         }
       }
     }

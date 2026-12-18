@@ -1092,6 +1092,7 @@
       "description": "What a client asks of a thread.",
       "oneOf": [
         {
+          "description": "Creates a session: a thread of no bot.",
           "type": "object",
           "properties": {
             "model": {
@@ -1114,7 +1115,7 @@
               "type": "string"
             },
             "tools": {
-              "description": "The kinds of tool the agent may use. Fixed for the thread's life.",
+              "description": "The kinds of tool the agent may use. Fixed for the thread's life.\nAbsent in events recorded before tool kinds existed, which allowed\nevery kind.",
               "$ref": "#/$defs/Tools",
               "default": [
                 "web",

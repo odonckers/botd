@@ -265,7 +265,7 @@ pub fn serve(flags: &[String]) -> ExitCode {
     // The file as it is when the server loads it, for the watch to compare
     // with. Taken first, so a change that comes after is never missed, and
     // at worst one that came between is applied again.
-    let loaded = crate::reload::Seen::of(&paths.path(Location::ConfigFile));
+    let loaded = botd_server::watch::Stamp::of_file(&paths.path(Location::ConfigFile));
     let effective = match load_in("botd", &paths, flags) {
         Ok(effective) => effective,
         Err(code) => return code,
@@ -305,7 +305,10 @@ pub fn serve(flags: &[String]) -> ExitCode {
             flags.to_vec(),
             crate::reload::EVERY,
             loaded,
-            move |config| live.apply(config),
+            move |config| {
+                let live = live.clone();
+                async move { live.apply(&config).await }
+            },
         ));
         server.run(shutdown()).await;
         watch.abort();

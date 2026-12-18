@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{ItemId, ProjectId, ProviderInstanceId, StreamVersion, ThreadId, Timestamp};
 use crate::vocab::{
-    ItemResult, ModelSelection, PermissionMode, ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome,
+    ItemResult, ModelSelection, PermissionMode, ThreadOrigin, ThreadRole, Tools, TurnCheckpoint,
+    TurnOutcome,
 };
 
 use super::state::{Indexed, Item, NativeBinding, Request, Thread, ThreadStream, Turn, TurnState};
@@ -82,6 +83,8 @@ pub(super) struct ThreadForm {
     tools: Tools,
     #[serde(default)]
     origin: ThreadOrigin,
+    #[serde(default, skip_serializing_if = "ThreadRole::is_session")]
+    role: ThreadRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     native: Option<NativeBinding>,
     archived: bool,
@@ -107,6 +110,7 @@ impl From<Thread> for ThreadForm {
             permission_mode: thread.permission_mode,
             tools: thread.tools,
             origin: thread.origin,
+            role: thread.role,
             native: thread.native,
             archived: thread.archived,
             created_at: thread.created_at,
@@ -153,6 +157,7 @@ impl ThreadForm {
             permission_mode: self.permission_mode,
             tools: self.tools,
             origin: self.origin,
+            role: self.role,
             native: self.native,
             archived: self.archived,
             created_at: self.created_at,
@@ -281,6 +286,7 @@ impl Thread {
             permission_mode: self.permission_mode,
             tools: self.tools.clone(),
             origin: self.origin,
+            role: self.role,
             native: self.native.clone(),
             archived: self.archived,
             created_at: self.created_at,

@@ -69,6 +69,8 @@ pub enum StrRule {
     DatabaseUrl,
     /// A preset name (lowercase letters, digits and `-`), or `""` for none.
     NameOrEmpty,
+    /// A UUID in lowercase hexadecimal, `8-4-4-4-12`.
+    Uuid,
     /// Any string, and a secret: shown only as [`REDACTED`]. See [`SecretString`].
     Secret,
 }
@@ -257,6 +259,7 @@ impl StrRule {
                 };
             }
             Self::NameOrEmpty => s.is_empty() || Name::new(s).is_ok(),
+            Self::Uuid => is_uuid(s),
         };
         if ok {
             Ok(())
@@ -286,8 +289,20 @@ impl StrRule {
                 "`managed`, or a `postgres://user@host/database` URL with no password"
             }
             Self::NameOrEmpty => "a name of lowercase letters, digits and `-`, or empty",
+            Self::Uuid => {
+                "a UUID in lowercase hexadecimal, such as `0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7`"
+            }
         }
     }
+}
+
+/// Whether `s` is `8-4-4-4-12` lowercase hexadecimal digits.
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
 }
 
 fn expected(what: &str) -> String {
@@ -663,6 +678,8 @@ string_newtype! {
     CredentialPath => StrRule::CredentialPath;
     /// The name of a bot, or empty.
     NameRef => StrRule::NameOrEmpty;
+    /// A UUID, such as a bot's id.
+    Uuid => StrRule::Uuid;
 }
 
 /// How a secret prints.

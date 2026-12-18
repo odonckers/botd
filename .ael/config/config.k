@@ -186,3 +186,21 @@ impl.Bind(ref.component("config").operation("describe")) {
     ]
     verified_by = [impl.symbol("configuration_page_matches_the_schema", file = "crates/botd-config/tests/docs.rs")]
 }
+
+impl.Bind(ref.component("config").operation("write_chief")) {
+    code = [
+        impl.symbol("write_chief", file = "crates/botd-config/src/bots.rs", purpose = "Writes chief's file and soul into a directory of its own and renames it to bots/, only when bots/ does not exist.")
+        impl.symbol("write_chief", file = "crates/botd-server/src/bots.rs", purpose = "Calls write_chief at server start, before the bot files are loaded, and reports a failure without stopping the server.")
+    ]
+    verified_by = [
+        impl.symbol("a_start_with_no_bots_directory_writes_chief_and_its_soul", file = "crates/botd-config/tests/bots.rs", purpose = "With no bots directory, chief's file and soul are written; with one present, nothing is.")
+        impl.symbol("the_docs_show_the_files_chief_is_written_with", file = "crates/botd-config/tests/bots.rs", purpose = "The configuration and souls docs show the exact file and soul botd writes. The file has no [access] table: the schema does not know it yet.")
+    ]
+}
+
+impl.Bind(ref.invariant("chief_is_written_once")) {
+    verified_by = [
+        impl.symbol("chief_is_never_written_again_whatever_the_user_did", file = "crates/botd-config/tests/bots.rs", purpose = "After an edit, a rename and a deletion of chief's files, a later start writes nothing while bots/ exists.")
+        impl.symbol("the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread", file = "crates/botd-server/tests/wire.rs", purpose = "A server writes chief at its first start, and a restart leaves the user's edit to the soul alone.")
+    ]
+}

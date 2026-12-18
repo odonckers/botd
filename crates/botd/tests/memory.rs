@@ -6,9 +6,13 @@ use std::io::Write as _;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
 
+use botd_client::domain::ProviderInstanceId;
 use botd_config::{Location, Sources};
-use botd_engine::fake_memory::FakeMemoryServer;
+use botd_engine::ProviderDriver;
+use botd_engine::fake::{FakeDriver, FakeProgram};
+use botd_engine::fake_memory::{ALL_CALLS, FakeMemoryServer};
 use botd_server::Server;
 use support::Home;
 use tokio::sync::oneshot;
@@ -56,14 +60,47 @@ async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>
     })
     .unwrap()
     .config;
-    let server = Server::start(&paths, &config, |_| Vec::new())
-        .await
-        .unwrap();
+    // One instance no turn runs on, which a bot needs to be declared.
+    let server = Server::start(&paths, &config, |ledger| {
+        let driver: Arc<dyn ProviderDriver> = Arc::new(FakeDriver::new(
+            ProviderInstanceId("fake".to_owned()),
+            FakeProgram {
+                program: std::env::current_exe().unwrap(),
+                args: Vec::new(),
+            },
+            "",
+            None,
+            Arc::clone(ledger),
+        ));
+        vec![driver]
+    })
+    .await
+    .unwrap();
     let (stop, stopped) = oneshot::channel();
     let task = tokio::spawn(server.run(async {
         let _ = stopped.await;
     }));
     (stop, task)
+}
+
+/// What `bot log` prints for `args`, on a blocking thread, as rows of JSON.
+async fn log(home: &Home, args: &[&str]) -> Vec<serde_json::Value> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bot"));
+    command
+        .args(["log", "--json"])
+        .args(args)
+        .env_clear()
+        .envs(home.vars())
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .current_dir(home.path());
+    let output = tokio::task::spawn_blocking(move || command.output().unwrap())
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{}", err(&output));
+    out(&output)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
 }
 
 fn out(output: &Output) -> String {
@@ -253,4 +290,54 @@ fn login_stores_the_token_for_the_bot_in_an_owner_only_file() {
         assert!(!open.status.success());
         assert!(err(&open).contains("chmod 600"), "{}", err(&open));
     }
+}
+
+/// A step of a bot holds the bot's id, which a rename leaves as it is. `bot
+/// log` takes the bot by its name or its id, and lists it by its name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_curated_memory_is_a_step_of_the_bots_id_which_bot_log_takes_by_name() {
+    let home = Home::new();
+    let (stop, task) = serve(&home).await;
+    let fake = home.memory(ALL_CALLS);
+    fake.insert(
+        "chief",
+        "fact",
+        "Owen keeps the seed list in the shared drive.",
+    );
+    let list = home.bot(&["list", "chief"]).await;
+    assert!(list.status.success(), "{}", err(&list));
+
+    // The steps reach the database a moment after the call.
+    let mut by_name = Vec::new();
+    for _ in 0..100 {
+        by_name = log(&home, &["--bot", "chief", "--kind", "memory.*"]).await;
+        if !by_name.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(!by_name.is_empty(), "no step of chief");
+    let id = by_name[0]["bot"].as_str().expect("the bot of the step");
+    assert!(id.parse::<uuid::Uuid>().is_ok(), "an id, not a name: {id}");
+    assert_eq!(
+        log(&home, &["--bot", id, "--kind", "memory.*"]).await,
+        by_name
+    );
+
+    // Listed for people, it reads as the name.
+    let mut human = Command::new(env!("CARGO_BIN_EXE_bot"));
+    human
+        .args(["log", "--bot", "chief", "--kind", "memory.*"])
+        .env_clear()
+        .envs(home.vars())
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .current_dir(home.path());
+    let human = tokio::task::spawn_blocking(move || human.output().unwrap())
+        .await
+        .unwrap();
+    assert!(out(&human).contains("chief"), "{}", out(&human));
+    assert!(!out(&human).contains(id), "{}", out(&human));
+
+    stop.send(()).unwrap();
+    task.await.unwrap();
 }

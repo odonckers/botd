@@ -118,7 +118,7 @@ impl Log {
 
 fn bot(name: &str, oversees: &[&str]) -> Viewer {
     Viewer::Bot {
-        name: name.to_owned(),
+        bot: name.to_owned(),
         oversees: oversees.iter().map(|s| (*s).to_owned()).collect(),
     }
 }

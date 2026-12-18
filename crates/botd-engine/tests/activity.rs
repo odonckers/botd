@@ -6,12 +6,12 @@ mod support;
 use std::time::Duration;
 
 use botd_domain::{
-    ActivityAnswer as Answer, ActivityQuery as Query, BotName, CommandId, MemoryCall, MemoryQuery,
-    Mind, ThreadCommand, ThreadId, TurnPhase,
+    ActivityAnswer as Answer, ActivityQuery as Query, BotId, BotName, CommandId, MemoryCall,
+    MemoryQuery, Mind, ThreadCommand, ThreadId, TurnPhase,
 };
 use botd_engine::{
-    ActivityError, ActivityViewer as Viewer, Engine, EngineError, MemoryClient, MemoryDeadlines,
-    MemoryTarget,
+    ActivityError, ActivityViewer as Viewer, Bots, Engine, EngineError, MemoryClient,
+    MemoryDeadlines, MemoryTarget,
 };
 use botd_memory::fake::FakeMemoryServer;
 use botd_store::Outcome;
@@ -120,7 +120,7 @@ async fn a_turn_leaves_its_steps_in_the_order_it_took_them() {
         scalar("SELECT summary FROM steps WHERE kind = 'tool.call' AND phase = 'end'"),
         "completed, exit 0"
     );
-    // Until bots exist a thread is a session with no bot and no task.
+    // A session's thread is its session, and has no bot and no task.
     assert_eq!(
         scalar(
             "SELECT count(*) FROM steps WHERE thread IS DISTINCT FROM 'THREAD' OR session IS DISTINCT FROM 'THREAD' OR bot IS NOT NULL OR task IS NOT NULL"
@@ -366,16 +366,18 @@ async fn a_refused_command_is_a_step_once_however_often_it_is_sent() {
             other,
             command(0),
             ThreadCommand::Create {
-                project: support::PROJECT,
-                title: "other".to_owned(),
-                provider: botd_domain::ProviderInstanceId(support::PROVIDER.to_owned()),
-                model: botd_domain::ModelSelection {
-                    model: botd_domain::ModelId("fake-model".to_owned()),
-                    options: std::collections::BTreeMap::default(),
+                spec: botd_domain::ThreadSpec {
+                    project: support::PROJECT,
+                    title: "other".to_owned(),
+                    provider: botd_domain::ProviderInstanceId(support::PROVIDER.to_owned()),
+                    model: botd_domain::ModelSelection {
+                        model: botd_domain::ModelId("fake-model".to_owned()),
+                        options: std::collections::BTreeMap::default(),
+                    },
+                    permission_mode: botd_domain::PermissionMode::ApprovalRequired,
+                    tools: botd_domain::Tools::all(),
+                    origin: botd_domain::ThreadOrigin::Session,
                 },
-                permission_mode: botd_domain::PermissionMode::ApprovalRequired,
-                tools: botd_domain::Tools::all(),
-                origin: botd_domain::ThreadOrigin::Session,
             },
         )
         .await;
@@ -422,7 +424,18 @@ async fn a_memory_call_is_a_span_for_the_bot() {
             ..Setup::new(SCRIPT)
         })
         .await;
+    // The step names the bot by its id, once the bot is declared.
     let scout = BotName::new("scout").unwrap();
+    let bot = support::bot(dir.path(), "scout", BotId::from_u128(0x5c), None);
+    assert!(
+        engine
+            .set_bots(Bots {
+                declared: vec![bot],
+                broken: Vec::new(),
+            })
+            .await
+            .is_empty()
+    );
     engine
         .curate_memory(&scout, Mind::Bot, MemoryCall::List(MemoryQuery::default()))
         .await
@@ -435,7 +448,7 @@ async fn a_memory_call_is_a_span_for_the_bot() {
     let db = env.session();
     assert_eq!(
         db.column("SELECT bot || ' ' || open::text || ' ' || (start_body->'input'->>'call') FROM spans WHERE kind = 'memory.curate'"),
-        ["scout false list"]
+        [format!("{} false list", BotId::from_u128(0x5c))]
     );
     engine.shutdown().await;
 }

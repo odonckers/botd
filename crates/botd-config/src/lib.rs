@@ -5,6 +5,7 @@
 //! configuration; [`set`] and [`unset`] edit `config.toml` in place; and
 //! [`describe`] renders the schema as JSON Schema and as the docs page's tables.
 
+pub mod bots;
 mod build;
 mod database_url;
 pub mod describe;

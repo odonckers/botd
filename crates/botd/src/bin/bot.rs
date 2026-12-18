@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, config, log, memory, project, session};
+use botd::{ask, bots, config, log, memory, project, session};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -16,7 +16,7 @@ struct Cli {
     #[arg(short = 'c', value_name = "KEY=VALUE", global = true)]
     config: Vec<String>,
 
-    /// With no command, open the TUI.
+    /// With no command, open the TUI on the default bot.
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -28,12 +28,14 @@ enum Command {
     Config(config::Command),
     /// Start a session on a project and print its id.
     New(session::New),
-    /// Open the TUI on a session or thread.
+    /// Open the TUI on a bot, a session or a thread.
     Attach(session::Attach),
     /// Ask a quick question, as a session of its own.
     Ask(ask::Ask),
     /// List sessions, newest first.
     Sessions(ask::Sessions),
+    /// List the bots and what each is doing.
+    Bots(bots::Bots),
     /// List the decisions waiting on you, or answer one.
     Decide(session::Decide),
     /// See and fix what a bot remembers.
@@ -55,6 +57,7 @@ fn main() -> ExitCode {
         Some(Command::Attach(args)) => session::attach(args, &cli.config),
         Some(Command::Ask(args)) => ask::ask(args, &cli.config),
         Some(Command::Sessions(args)) => ask::sessions(&args, &cli.config),
+        Some(Command::Bots(args)) => bots::list(&args, &cli.config),
         Some(Command::Decide(args)) => session::decide(args, &cli.config),
         Some(Command::Memory(args)) => memory::memory(args, &cli.config),
         Some(Command::Log(args)) => log::log(args, &cli.config),

@@ -391,6 +391,44 @@
         "media_type"
       ]
     },
+    "BotId": {
+      "description": "A bot: a named agent with a stream, a standing thread and a memory.\nIt comes from the bot's file, so renaming the file keeps it.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "BotSummary": {
+      "description": "A bot as the shell shows it.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What its file says the bot is for. Empty when it says nothing.",
+          "type": "string",
+          "default": ""
+        },
+        "id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "name": {
+          "description": "The name its file has, such as `chief`.",
+          "type": "string"
+        },
+        "standing_thread": {
+          "description": "The bot's one current standing thread. Absent until the server has\nmade it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
     "CallId": {
       "description": "The id a request and its response or error share. The client picks it\nand must not reuse one on a connection while its request is open.",
       "type": "integer",
@@ -1441,6 +1479,26 @@
         }
       ]
     },
+    "Priming": {
+      "description": "What the memory server offered a bot for one turn, which the turn's\n`Remember` call reports back so the server can tell which items the reply\nused.",
+      "type": "object",
+      "properties": {
+        "decision_id": {
+          "description": "The memory server's id for the decision to prime.",
+          "type": "string"
+        },
+        "refs": {
+          "description": "The refs of the items the priming offered, in the order offered.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "decision_id"
+      ]
+    },
     "ProjectId": {
       "description": "A project: a folder on the server's machine that threads run in.",
       "type": "string",
@@ -2450,6 +2508,13 @@
           "description": "The root of the `asks` project on the server's machine. A thread in\na project with this root runs in a folder of its own under it.",
           "type": "string"
         },
+        "default_bot": {
+          "description": "The name of the bot a client attaches to when the person names none,\nwhich is the server's `[bots] default`. The server may have no bot of\nthat name. Absent when the server names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "defaults": {
           "$ref": "#/$defs/ThreadDefaults"
         },
@@ -2524,6 +2589,40 @@
           ]
         },
         {
+          "description": "A bot was configured or changed. Replaces any entry with its id.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotSummary"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bot_upserted"
+            }
+          },
+          "required": [
+            "kind",
+            "bot"
+          ]
+        },
+        {
+          "description": "A bot's file is gone. Its threads stay.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bot_removed"
+            }
+          },
+          "required": [
+            "kind",
+            "bot"
+          ]
+        },
+        {
           "description": "A decision entered the queue. It joins the end.",
           "type": "object",
           "properties": {
@@ -2578,6 +2677,14 @@
       "description": "Everything the shell subscription shows, at a sequence.",
       "type": "object",
       "properties": {
+        "bots": {
+          "description": "Every configured bot, by id.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BotSummary"
+          }
+        },
         "decisions": {
           "description": "Every open decision, oldest first.",
           "type": "array",
@@ -2877,6 +2984,9 @@
             "$ref": "#/$defs/Request"
           }
         },
+        "role": {
+          "$ref": "#/$defs/ThreadRole"
+        },
         "title": {
           "type": "string"
         },
@@ -2943,6 +3053,7 @@
       "description": "What happened to a thread. Stored forever.",
       "oneOf": [
         {
+          "description": "What a thread is made of: where it runs, which agent runs it, and how.\nFixed at creation, apart from the model and the permission mode, which\nlater commands change.",
           "type": "object",
           "properties": {
             "model": {
@@ -2961,11 +3072,15 @@
             "provider": {
               "$ref": "#/$defs/ProviderInstanceId"
             },
+            "role": {
+              "description": "Absent in events recorded before bots existed, whose threads\nwere all sessions.",
+              "$ref": "#/$defs/ThreadRole"
+            },
             "title": {
               "type": "string"
             },
             "tools": {
-              "description": "Absent in events recorded before tool kinds existed, which\nallowed every kind.",
+              "description": "The kinds of tool the agent may use. Fixed for the thread's life.\nAbsent in events recorded before tool kinds existed, which allowed\nevery kind.",
               "$ref": "#/$defs/Tools",
               "default": [
                 "web",
@@ -3150,6 +3265,27 @@
             "provider",
             "model",
             "permission_mode"
+          ]
+        },
+        {
+          "description": "The memory server primed the turn, so the turn's reply can be\nreported back against what it was offered. Recorded while the turn\nstarts, before the agent sees the message.",
+          "type": "object",
+          "properties": {
+            "priming": {
+              "$ref": "#/$defs/Priming"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            },
+            "type": {
+              "type": "string",
+              "const": "turn_primed"
+            }
+          },
+          "required": [
+            "type",
+            "turn",
+            "priming"
           ]
         },
         {
@@ -3424,6 +3560,41 @@
         "recorded_at"
       ]
     },
+    "ThreadRole": {
+      "description": "What a thread is for: a session of its own, or part of a bot.\n\nFixed when the thread is created. A thread of a bot is not a session:\nlistings of sessions leave it out, and its turns carry what the bot's\ndeclaration adds to them.",
+      "oneOf": [
+        {
+          "description": "One agent on one project, with no bot or task.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "session"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The bot's one standing thread, where the person talks to it.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "type": {
+              "type": "string",
+              "const": "standing"
+            }
+          },
+          "required": [
+            "type",
+            "bot"
+          ]
+        }
+      ]
+    },
     "ThreadSnapshot": {
       "description": "One thread's transcript window at the snapshot's sequence: the thread\nwith its latest turns, their items and requests, folded the way the\nserver folds them. Every turn that is not over is in it. The first\nturn's `ordinal` says how many earlier turns it leaves out.\n\nIt carries no output bodies: every command result's `output` is empty\nand every tool result's is null. Fetch one with `item_output`. The\nevents that follow fold into `stream` with the same reducer the server\nuses, and carry their bodies unless `output_elided` says otherwise.",
       "type": "object",
@@ -3491,6 +3662,17 @@
       "properties": {
         "archived": {
           "type": "boolean"
+        },
+        "bot": {
+          "description": "The bot the thread belongs to. Absent for a plain session.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "created_at": {
           "$ref": "#/$defs/Timestamp"
@@ -3631,6 +3813,17 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "priming": {
+          "description": "What the memory server offered the turn, when the turn's bot has memory.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Priming"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "prompt": {
           "$ref": "#/$defs/ItemId"
