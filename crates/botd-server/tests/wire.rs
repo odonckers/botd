@@ -19,10 +19,12 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Running {
     _dir: tempfile::TempDir,
-    _db: Option<TestDatabase>,
+    db: Option<TestDatabase>,
     paths: XdgPaths,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
+    /// Applies a configuration loaded again.
+    live: botd_server::LiveKeys,
 }
 
 impl Running {
@@ -59,16 +61,18 @@ impl Running {
         })
         .await
         .unwrap();
+        let live = server.live_keys();
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(server.run(async {
             let _ = stopped.await;
         }));
         Self {
             _dir: dir,
-            _db: db,
+            db,
             paths,
             stop: Some(stop),
             task: Some(task),
+            live,
         }
     }
 
@@ -78,10 +82,13 @@ impl Running {
         self.task.take().unwrap().await.unwrap();
         let Self {
             _dir: dir,
-            _db: db,
+            db,
             paths,
+            live,
             ..
         } = self;
+        // It holds the engine, and the ledger is free only without one.
+        drop(live);
         let config = botd_config::load(&Sources {
             paths: &paths,
             project_root: None,
@@ -95,6 +102,11 @@ impl Running {
         .unwrap()
         .config;
         Self::boot(dir, db, paths, &config, true).await
+    }
+
+    /// The database the server runs on, if the test made one.
+    fn database(&self) -> Option<&TestDatabase> {
+        self.db.as_ref()
     }
 
     async fn stop(mut self) {
@@ -789,10 +801,11 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
     }));
     let running = Running {
         _dir: tempfile::tempdir().unwrap(),
-        _db: None,
+        db: None,
         paths,
         stop: Some(stop),
         task: Some(task),
+        live: live.clone(),
     };
     let mut client = running.connect().await;
     // The thread does not exist, so the domain refuses, and the refusal's
@@ -827,7 +840,7 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
 
     refuse(&mut client, 1).await;
     assert_eq!(attached(), "0", "under the default limit the body stays");
-    live.apply(&smaller);
+    live.apply(&smaller).await;
     refuse(&mut client, 2).await;
     assert_eq!(attached(), "1", "the new limit applies to the next step");
     running.stop().await;
@@ -953,6 +966,115 @@ async fn a_bot_file_changed_while_the_server_runs_changes_the_shell() {
         .map(|b| b.name)
         .collect();
     assert_eq!(names, ["scout"], "scout stayed with its typo");
+    running.stop().await;
+}
+
+/// The shell as the server has it once `check` holds of it, read again
+/// until it does.
+async fn shell_where(
+    running: &Running,
+    check: impl Fn(&botd_protocol::ShellSnapshot) -> bool,
+) -> botd_protocol::ShellSnapshot {
+    let mut last = None;
+    for _ in 0..300 {
+        let mut client = running.connect().await;
+        let shell = shell_snapshot(&mut client, 1).await;
+        if check(&shell) {
+            return shell;
+        }
+        last = Some(shell);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the shell never became what was waited for: {last:?}");
+}
+
+/// What `describe_server` answers.
+async fn describe(running: &Running) -> botd_protocol::ServerInfo {
+    let mut client = running.connect().await;
+    send(&mut client, &request(1, RequestBody::DescribeServer)).await;
+    match recv(&mut client).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Server(info) => info,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A bot whose file says no model takes the configuration's, and a
+/// configuration loaded again changes it for the bot and for the answer of
+/// `describe_server`, with no change to a file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reloaded_default_model_reaches_the_bots_that_take_it() {
+    let running = Running::start_with_provider().await;
+    let (_other, _, reloaded) = setup(
+        running.database(),
+        &[
+            "threads.default_model=fake/another".to_owned(),
+            "threads.permission_mode=full_access".to_owned(),
+            "bots.default=scout".to_owned(),
+        ],
+    );
+    let shell = shell_where(&running, |s| {
+        s.bots
+            .first()
+            .and_then(|b| b.standing_thread)
+            .is_some_and(|t| s.thread(t).is_some())
+    })
+    .await;
+    let thread = shell.bots[0].standing_thread.unwrap();
+    assert_eq!(shell.thread(thread).unwrap().model.model.0, "default");
+    let before = describe(&running).await;
+    assert_eq!(before.defaults.model.model.0, "default");
+    assert_eq!(before.default_bot.as_deref(), Some("chief"));
+
+    running.live.apply(&reloaded).await;
+
+    let after = shell_where(&running, |s| {
+        s.thread(thread)
+            .is_some_and(|t| t.model.model.0 == "another")
+    })
+    .await;
+    assert_eq!(
+        after.thread(thread).unwrap().permission_mode,
+        botd_domain::PermissionMode::FullAccess
+    );
+    let info = describe(&running).await;
+    assert_eq!(info.defaults.model.model.0, "another");
+    assert_eq!(info.default_bot.as_deref(), Some("scout"));
+    running.stop().await;
+}
+
+/// A `bots/` directory that cannot be listed says nothing of the bots, so no
+/// bot is removed for it, and the bots come back to what the files say once
+/// it can.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bots_directory_that_cannot_be_listed_removes_no_bot() {
+    let running = Running::start_with_provider().await;
+    let bots = running.paths.path(Location::Bots);
+    let chief = std::fs::read_to_string(bots.join("chief.toml")).unwrap();
+    let soul = std::fs::read_to_string(bots.join("chief.soul.md")).unwrap();
+    let shell = shell_where(&running, |s| s.bots.len() == 1).await;
+
+    // A file where the directory was lists as nothing and as nothing else:
+    // the failure holds when the tests run as a user that reads anything.
+    std::fs::remove_dir_all(&bots).unwrap();
+    std::fs::write(&bots, "not a directory").unwrap();
+    // The watch looks every couple of seconds; give it two looks.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(shell_where(&running, |_| true).await.bots, shell.bots);
+
+    // Back, with another bot too: the files are the truth again.
+    std::fs::remove_file(&bots).unwrap();
+    std::fs::create_dir(&bots).unwrap();
+    std::fs::write(bots.join("chief.toml"), chief).unwrap();
+    std::fs::write(bots.join("chief.soul.md"), soul).unwrap();
+    std::fs::write(bots.join("scout.toml"), "instructions = \"Look.\"\n").unwrap();
+    let after = shell_where(&running, |s| s.bots.len() == 2).await;
+    assert!(
+        after.bots.iter().any(|b| b.id == shell.bots[0].id),
+        "chief is the bot it was"
+    );
     running.stop().await;
 }
 
