@@ -126,6 +126,7 @@ dependencies = [
  "botd-client",
  "botd-config",
  "botd-engine",
+ "botd-provider-acp",
  "botd-provider-claude",
  "botd-provider-codex",
  "botd-server",
@@ -232,6 +233,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "botd-provider-acp"
+version = "0.1.0"
+dependencies = [
+ "botd-provider",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml_edit",
  "uuid",
 ]
 

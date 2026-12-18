@@ -6,6 +6,7 @@ members = [
     "crates/botd-store",
     "crates/botd-provider",
     "crates/botd-provider-claude",
+    "crates/botd-provider-acp",
     "crates/botd-provider-codex",
     "crates/botd-vcs",
     "crates/botd-memory",
@@ -34,6 +35,7 @@ botd-config = { path = "crates/botd-config", version = "0.1.0" }
 botd-store = { path = "crates/botd-store", version = "0.1.0" }
 botd-provider = { path = "crates/botd-provider", version = "0.1.0" }
 botd-provider-claude = { path = "crates/botd-provider-claude", version = "0.1.0" }
+botd-provider-acp = { path = "crates/botd-provider-acp", version = "0.1.0" }
 botd-provider-codex = { path = "crates/botd-provider-codex", version = "0.1.0" }
 botd-vcs = { path = "crates/botd-vcs", version = "0.1.0" }
 botd-memory = { path = "crates/botd-memory", version = "0.1.0" }

@@ -3,7 +3,7 @@ title: Skills
 description: Give a bot know-how it loads only when a job calls for it, as Agent Skills folders that you attach to the bot by name in its bot file.
 ---
 
-> **Not yet available.** Skills arrive in milestone 12, with the marketplace. This page is the specification.
+> **Planned for milestone 12.** This page describes skills as they will work. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
 
 A skill is know-how a bot loads when a job calls for it: how to write a release note, how to file an expense, how your team reviews a pull request. A bot's soul says who it is and its instructions say what its job is. Its skills say how to do the parts of the job that need more than a line.
 
@@ -14,7 +14,7 @@ botd does not invent a format for skills. A skill is an [Agent Skills](https://a
 | Soul | Who the bot is. | `bots/<name>.soul.md` | Every turn. |
 | Instructions | What the bot does. | `instructions` in `bots/<name>.toml` | Every turn. |
 | Skills | How to do one kind of job. | `skills/<skill>/SKILL.md` | The name and description every turn. The rest only when the agent opens it. |
-| Memory | What the bot has learned. | The [memory server](./memory/index.md) | Primed each turn. |
+| Memory | What the bot has learned. | The [memory server](../docs/memory.md) | Primed each turn. |
 
 ## The skills folder
 
@@ -79,7 +79,7 @@ A skill can carry scripts of its own in its folder, which the agent runs from it
 
 ## Bots that write skills
 
-A bot that keeps explaining the same procedure to its workers can write it down. With `propose_skill` it proposes a new skill, or a change to one it has, and the whole folder waits in your decision queue. `skills` in the bot's [`[access]`](./configuration.md#access) table sets what happens next.
+A bot that keeps explaining the same procedure to its workers can write it down. With `propose_skill` it proposes a new skill, or a change to one it has, and the whole folder waits in your decision queue. `skills` in the bot's [`[access]`](../docs/configuration.md#access) table sets what happens next.
 
 | `[access] skills` | What happens when the bot writes a skill |
 | --- | --- |

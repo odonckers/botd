@@ -1,9 +1,7 @@
 ---
-title: Bots
+title: Talk to and change a bot
 description: A bot is a file you own, a standing thread you talk to, a soul, and a memory. This page says how botd runs one, and which parts exist today.
 ---
-
-> **What works today.** Bots, their standing threads, souls and memory, [tasks](./tasks.md) with `bot run`, and `bot`, `bot attach <bot>` and `bot bots`. Captures and decisions are in [tasks](./tasks.md), and access rules arrive later in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
 
 A bot is a named agent that remembers. You declare it in a file and talk to it in a thread that never ends. botd keeps the rest.
 
@@ -12,8 +10,8 @@ A bot is a named agent that remembers. You declare it in a file and talk to it i
 | Part | Where it lives | Who owns it |
 | --- | --- | --- |
 | Declaration | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`: its instructions, model and permission mode. [Configuration](./configuration.md#bot-files) lists every key. | You. |
-| Soul | `bots/<name>.soul.md`. See [Souls](./souls.md). | You. |
-| Memory | The [memory server](./memory/index.md). | The bot. |
+| Soul | `bots/<name>.soul.md`. See [Give a bot a soul](./souls.md). | You. |
+| Memory | The [memory server](./memory.md). | The bot. |
 | Home | `$XDG_DATA_HOME/botd/bots/<name>/`, a folder only you can open, where its threads run. | botd. |
 | Standing thread | One thread, made by the server, in which you talk to the bot. | botd. |
 
@@ -33,7 +31,7 @@ Hand a bot work with `bot run`. The bot files it as a [task](./tasks.md) and sta
 
 ## What a turn is given
 
-Before each turn in a bot's standing thread, botd builds the start of the prompt in this order: the soul, the instructions, the memory server's [priming](./memory/priming.md), and then your message. After the turn, botd records it in the bot's memory as an episode that cites what the bot said it used.
+Before each turn in a bot's standing thread, botd builds the start of the prompt in this order: the soul, the instructions, the memory server's [priming](./specs/priming.md), and then your message. After the turn, botd records it in the bot's memory as an episode that cites what the bot said it used.
 
 Memory never holds a turn up. If the memory server does not answer in three seconds, the turn starts without it and the bot is told its memory could not be reached. What the memory server offered stays with the turn, so the turn is recorded with it later, when the server is back, and a restart does not lose it. A message with no text, such as one that only attaches a file, is not primed.
 

@@ -253,7 +253,8 @@ table! {
 table! {
     /// `[providers.<instance>]`. Read by the server. One account on one provider CLI.
     Provider {
-        /// `claude` or `codex`. Required for any instance not named `claude` or `codex`.
+        /// `claude`, `codex` or `acp`. Required for any instance not named `claude`, `codex` or
+        /// `mistral`.
         driver: Driver = (? "the instance name"), Boot, Machine;
         /// Turn the instance off without deleting its table. Threads on a disabled instance stay
         /// readable.
@@ -261,13 +262,14 @@ table! {
         /// Label in the model picker. Empty means the instance name.
         display_name: String = r#""""#, Live, Machine;
         /// The executable, as a path or a name looked up on `PATH`.
-        binary: String = (? r#"`"claude"` or `"codex"`"#), Live, Machine;
-        /// The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: an
-        /// absolute path or one under `~/`. Empty means the CLI's default. Set it to give an
-        /// instance its own sign-in.
+        binary: String = (? r#"`"claude"`, `"codex"` or `"vibe-acp"`"#), Live, Machine;
+        /// The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
+        /// `VIBE_HOME`: an absolute path or one under `~/`. Empty means the CLI's default. Set it
+        /// to give an instance its own sign-in. An `acp` agent botd does not know has no such
+        /// variable, so `home` is refused for it.
         home: MaybePath = r#""""#, Live, Machine;
-        /// Extra arguments for the CLI, one array item per argument. The Claude Code driver does
-        /// not pass them yet.
+        /// Extra arguments for the CLI, one array item per argument. Only the `acp` driver passes
+        /// them, to start the agent in its ACP mode, as in `args = ["acp"]`.
         args: Vec<String> = "[]", Live, Machine;
         /// Environment variables to set.
         env: std::collections::BTreeMap<String, SecretString> = "{}", Live, Machine;

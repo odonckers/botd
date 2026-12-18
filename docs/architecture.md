@@ -1,5 +1,5 @@
 ---
-title: How botd fits together
+title: Layers and protocols
 description: "The layers of botd, from the front ends you attach with down to the agents, memory and storage it drives, and the open protocols that join them."
 ---
 
@@ -44,36 +44,16 @@ flowchart TB
 
 ## Bots, tasks, threads and sessions
 
-```mermaid
-flowchart LR
-  botd(["botd"])
-  botd --> chief["bot: chief"]
-  botd --> writer["bot: writer"]
-  botd --> session["plain session"]
-  chief --> standing["standing thread: where you talk to it"]
-  chief --> task["task: a brief and an outcome"]
-  task --> subtask["subtask"]
-  task --> t1["thread"]
-  subtask --> t2["thread"]
-  t1 --> t3["thread it started"]
-  writer --> wtask["task"]
-  wtask --> t4["thread"]
-```
-
-- A **bot** is a named agent with a soul and a memory. You talk to it in its standing thread.
-- A **task** is a described chunk of work handed to one bot. The bot splits it into subtasks and starts as many **threads** as it needs. A thread can start threads of its own.
-- A **session** is one agent on one project, with no bot, task or memory. `bot new` and `bot ask` start one.
-
-Every thread, whoever started it, runs one agent turn at a time and records each step in the event log.
+The engine runs bots, the tasks handed to them, the threads that do the work, and plain sessions. [Concepts](./concepts.md) draws how they relate and defines each one.
 
 ## The protocols
 
 | Between | Protocol | What it carries | Specification |
 | --- | --- | --- | --- |
-| Front end and daemon | Wire protocol | Requests, snapshots, events and streamed output, as length-prefixed JSON over a socket, TLS or any byte stream | [Wire protocol](./protocol/index.md) |
-| Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, message a thread, create a subtask, report a task, and later raise a decision and file a capture. MCP over HTTP on loopback, one token per thread | [Agent tool endpoint](./protocol/agent-tools.md) |
-| Daemon and memory server | Priming | What a bot reads before each turn, and the record of the turn after it | [Priming](./memory/priming.md) |
-| Anyone and memory server | Memory protocol | Priming over HTTP, plus the calls to list, read, edit, pin and forget memories | [Memory protocol](./memory/protocol.md) |
+| Front end and daemon | Wire protocol | Requests, snapshots, events and streamed output, as length-prefixed JSON over a socket, TLS or any byte stream | [Wire protocol](./specs/wire/index.md) |
+| Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, message a thread, raise a decision, file a capture, create a subtask and report a task. MCP over HTTP on loopback, one token per thread | [Agent tool endpoint](./specs/agent-tools.md) |
+| Daemon and memory server | Priming | What a bot reads before each turn, and the record of the turn after it | [Priming](./specs/priming.md) |
+| Anyone and memory server | Memory protocol | Priming over HTTP, plus the calls to list, read, edit, pin and forget memories | [Memory protocol](./specs/memory.md) |
 | Daemon and agent | Provider adapters | Each agent's own stdio protocol: `claude` stream-json, `codex app-server` JSON-RPC | In the code, behind one Rust interface |
 | Daemon and daemon | Daemon links | Messages and hand-offs between bots on linked daemons | Planned for milestone 10 |
 
@@ -113,6 +93,7 @@ flowchart LR
     cmp_engine["engine"]
     cmp_memory["memory"]
     cmp_protocol["protocol"]
+    cmp_provider_5f_acp["provider_acp"]
     cmp_provider_5f_api["provider_api"]
     cmp_provider_5f_claude["provider_claude"]
     cmp_provider_5f_codex["provider_codex"]
@@ -122,6 +103,7 @@ flowchart LR
     cmp_vcs["vcs"]
   end
   subgraph outside["outside botd"]
+    cmp_acp_5f_agent["acp_agent"]
     cmp_claude_5f_cli["claude_cli"]
     cmp_codex_5f_cli["codex_cli"]
     cmp_git_5f_cli["git_cli"]
@@ -132,6 +114,7 @@ flowchart LR
   cmp_cli --> cmp_botmemd
   cmp_cli --> cmp_client
   cmp_cli --> cmp_engine
+  cmp_cli --> cmp_provider_5f_acp
   cmp_cli --> cmp_provider_5f_claude
   cmp_cli --> cmp_provider_5f_codex
   cmp_cli --> cmp_server
@@ -143,6 +126,8 @@ flowchart LR
   cmp_engine --> cmp_store
   cmp_engine --> cmp_vcs
   cmp_memory --> cmp_memory_5f_server
+  cmp_provider_5f_acp --> cmp_acp_5f_agent
+  cmp_provider_5f_acp -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_provider_5f_claude --> cmp_claude_5f_cli
   cmp_provider_5f_claude -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_provider_5f_codex --> cmp_codex_5f_cli

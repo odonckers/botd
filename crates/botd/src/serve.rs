@@ -10,7 +10,7 @@ use std::sync::Arc;
 use botd_client::domain::ProviderInstanceId;
 use botd_config::value::{CredentialPath, Driver};
 use botd_config::{Config, Effective, Location, ProviderInstance, XdgPaths};
-use botd_engine::{ProcessLedger, ProviderDriver};
+use botd_engine::{Environment, ProcessLedger, ProviderDriver};
 use botd_server::{ServeError, Server};
 
 use crate::exit;
@@ -41,6 +41,8 @@ const BASICS: [&str; 15] = [
 /// adapter for. This is the only place adapters are named.
 ///
 /// The built-in `claude` and `codex` instances exist with no configuration.
+/// `mistral` is known by name but exists only when its table is written, so
+/// no ACP agent is started for a user who never configured one.
 /// One that `configured` does not name registers only when it can, and is
 /// skipped quietly otherwise, so a first run with `claude` on `PATH` and no
 /// config file has a provider. A configured instance that cannot register
@@ -58,6 +60,7 @@ pub fn register(
             let driver = match instance.driver {
                 Driver::Claude => claude(name, instance, ledger),
                 Driver::Codex => Err("this build has no codex adapter".to_owned()),
+                Driver::Acp => acp(name, instance, ledger),
             };
             driver
                 .inspect_err(|why| {
@@ -94,7 +97,13 @@ fn claude(
     ledger: &Arc<ProcessLedger>,
 ) -> Result<Arc<dyn ProviderDriver>, String> {
     let program = executable(&instance.binary)?;
-    let env = environment(instance)?;
+    let mut env = environment(instance)?;
+    if let Some(dir) = home(instance)? {
+        env.configured
+            .retain(|(name, _)| name != "CLAUDE_CONFIG_DIR");
+        env.configured
+            .push(("CLAUDE_CONFIG_DIR".into(), dir.into_os_string()));
+    }
     if !instance.settings.args.is_empty() {
         eprintln!(
             "botd: provider instance `{name}`: `args` is ignored: the Claude Code adapter \
@@ -107,6 +116,29 @@ fn claude(
         &env,
         Arc::clone(ledger),
     ))
+}
+
+/// The driver of an ACP agent. It asks the agent what it can do once, so
+/// the server waits for the agent here, for at most the adapter's deadline.
+/// The server runs on a multi-threaded runtime, so blocking this thread
+/// leaves the others running.
+fn acp(
+    name: &str,
+    instance: &ProviderInstance,
+    ledger: &Arc<ProcessLedger>,
+) -> Result<Arc<dyn ProviderDriver>, String> {
+    let settings = botd_provider_acp::Settings {
+        program: executable(&instance.binary)?,
+        args: instance.settings.args.iter().map(OsString::from).collect(),
+        env: environment(instance)?,
+        home: home(instance)?,
+    };
+    let driver = botd_provider_acp::driver(
+        ProviderInstanceId(name.to_owned()),
+        settings,
+        Arc::clone(ledger),
+    );
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(driver))
 }
 
 /// `binary` as an absolute path to an executable file: a path as given,
@@ -133,11 +165,23 @@ fn executable(binary: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("`{binary}` is not on PATH"))
 }
 
+/// The instance's `home`, resolved: the folder its CLI keeps its config and
+/// sign-in in.
+fn home(instance: &ProviderInstance) -> Result<Option<PathBuf>, String> {
+    let Some(dir) = instance.settings.home.get() else {
+        return Ok(None);
+    };
+    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    dir.resolve(user_home.as_deref())
+        .map(Some)
+        .ok_or_else(|| format!("{}: HOME is not set", dir.as_str()))
+}
+
 /// The instance's environment: the basics from the server's own, then what
 /// its configuration sets, in rising precedence: `inherit_env`, `env`,
-/// `env_files`, and `home` as `CLAUDE_CONFIG_DIR`. Each file in `env_files`
-/// is read now and refused when other users can read it.
-fn environment(instance: &ProviderInstance) -> Result<botd_provider_claude::Environment, String> {
+/// and `env_files`. Each file in `env_files` is read now and refused when
+/// other users can read it.
+fn environment(instance: &ProviderInstance) -> Result<Environment, String> {
     let settings = &instance.settings;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let resolve = |path: &CredentialPath| {
@@ -156,10 +200,7 @@ fn environment(instance: &ProviderInstance) -> Result<botd_provider_claude::Envi
     for (name, path) in &settings.env_files {
         configured.insert(name.into(), secret_file(&resolve(path)?)?.into());
     }
-    if let Some(dir) = settings.home.get() {
-        configured.insert("CLAUDE_CONFIG_DIR".into(), resolve(dir)?.into_os_string());
-    }
-    Ok(botd_provider_claude::Environment {
+    Ok(Environment {
         inherited: BASICS
             .iter()
             .filter_map(|name| std::env::var_os(name).map(|v| ((*name).into(), v)))

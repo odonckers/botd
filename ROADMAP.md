@@ -4,12 +4,70 @@ botd is a backing daemon for bots: a process that is always running on your mach
 
 The architecture is a typed spec in [`.ael/`](.ael). This page says what gets built, and in what order. The spec says how.
 
+## Status
+
+botd is early and moving fast. This is the one place the docs say what works. Docs pages show a short note at the top when they describe something that is not built yet, and link here.
+
+[Milestones](#milestones) says what each one holds and in what order they come.
+
+### What works today
+
+| Feature | Notes | Docs |
+| --- | --- | --- |
+| The daemon and its user services | `botd service install` for `botd` and `botmemd`, `botd status`, and `bot` starting the daemon when none runs. | [Install](./docs/install.md) |
+| Sessions | `bot`, `bot new`, `bot attach --session` and `--thread`, and `bot sessions` with `--grep`. | [Install](./docs/install.md#start) |
+| Quick questions | `bot ask`, and resuming any session by id. `tools` in a profile is honored by the Claude Code driver only. | [Ask a quick question](./docs/ask.md) |
+| Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Talk to and change a bot](./docs/bots.md), [Give a bot a soul](./docs/souls.md) |
+| Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [Hand work to a bot](./docs/tasks.md) |
+| Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [Manage a bot's memory](./docs/memory.md) |
+| Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [Read the activity log](./docs/log.md) |
+| Providers | Claude Code, and Agent Client Protocol agents such as Mistral Vibe. | [Providers](./docs/providers.md) |
+| The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
+| Project trust | `bot project trust` and `untrust`. | [Trust a project](./docs/trust.md) |
+| Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
+
+### Being built in milestone 3
+
+| Feature | Docs |
+| --- | --- |
+| Bot access rules (`[access]`), approval gates (`ask_before`) and bots that message one another | [Configuration](./docs/configuration.md#access) |
+| Agents that configure botd with `bot`, and `bot help --agent` | [Set up botd](./docs/setup.md) |
+| `bot soul edit`, `bot soul show` and the `[access] soul` setting | [Give a bot a soul](./docs/souls.md) |
+| `bot backup` and `bot restore` | |
+
+### Planned
+
+| Feature | Milestone | Docs |
+| --- | --- | --- |
+| A tab per bot in Rex, tool splits and a capture key | 4 | [A tab per bot in Rex](./docs/workflows/rex.md) |
+| The `[tools]` settings for diff, Git, Markdown and files | 4 | [Tools that work well with botd](./docs/tools.md) |
+| Notifications from the daemon | 4 | [Configuration](./docs/configuration.md#notify) |
+| File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
+| Routines, webhooks and scripts | 6 | |
+| Remote attach with `bot bridge` | 7 | [Working across machines](./plans/machines.md) |
+| The Codex driver, Git checkpoints and worktrees, profiles and workflows | 8 | [Providers](./docs/providers.md) |
+| Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
+| A Linux desktop for bots | 11 | |
+| Skills and the marketplace | 12 | [Skills](./plans/skills.md), [Marketplace](./plans/marketplace.md) |
+| The `api` and `pi` drivers, and the Mistral API | 13 | [Providers](./docs/providers.md) |
+
+### Specifications
+
+Each specification is a draft and can change before botd's first release.
+
+| Specification | Version |
+| --- | --- |
+| [Wire protocol](./docs/specs/wire/index.md) | 1, draft |
+| [Agent tool endpoint](./docs/specs/agent-tools.md) | draft |
+| [Priming](./docs/specs/priming.md) | 0.6-draft |
+| [Memory protocol](./docs/specs/memory.md) | 0.1, draft |
+
 ## The shape
 
 - **The daemon.** `botd` runs in the background as a user service (launchd or systemd). It owns every bot, task, thread and session, and keeps working when no front end is attached.
 - **Bots.** A bot is a named, long-lived agent with a memory of its own. You chat with it in its standing thread. You hand it tasks. Everyone starts with one, `chief`.
 - **Tasks.** A task is a described chunk of work. The bot it is handed to is its coordinator, and starts as many threads as the task needs. Every thread a bot works in belongs to a task.
-- **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](docs/memory/priming.md), which is specified here. After each turn, it records what happened.
+- **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](docs/specs/priming.md), which is specified here. After each turn, it records what happened.
 - **Souls.** A bot can have a soul: a Markdown file beside its bot file that says who it is, how it sounds and what it will not do. botd puts it ahead of everything else in each turn. It is part of the bot's declaration, not its memory, so it stays the same whichever memory server you use. See [Souls](docs/souls.md).
 - **Skills.** A bot can have skills: [Agent Skills](https://agentskills.io) folders, the open format Claude Code and Codex both read, that it loads only when a job calls for them. A bot file names its skills, and a bot has no others. See [Skills](docs/skills.md).
 - **A marketplace.** Bots, whole teams of bots and skills come as packages from a marketplace, a Git repository where every package is vetted in a pull request. The official one is `odonckers/botd-marketplace`. See [Marketplace](docs/marketplace.md).
@@ -59,7 +117,7 @@ Tasks are the backbone of the protocol. Everything a bot does is recorded agains
 
 - **A task describes itself.** It has a title, a brief (what to do and how to tell it is done), the bot that coordinates it, an optional project, a phase, a journal of status reports, and an outcome. The brief is enough for any agent to pick the task up cold.
 - **Tasks nest.** A task can have subtasks, to any depth, each with its own brief and outcome. A bot splits a task by creating subtasks. A worker thread belongs to the task it serves, and a parent finishes only once its subtasks have finished or been cancelled.
-- **Work is attached to tasks.** An artifact is a typed record on a task: a file (a Markdown plan, report or note, linked where it lives on disk and followed when it moves; see [Files a task touched](docs/files.md)), a pull request or merge request on GitHub or GitLab, a branch, a commit, or a link. Bots attach them with an agent tool, and you can with `bot task attach`. A pull request's state is refreshed only when you configure a forge. Nothing is fetched otherwise.
+- **Work is attached to tasks.** An artifact is a typed record on a task: a file (a Markdown plan, report or note, linked where it lives on disk and followed when it moves; see [Files a task touched](plans/files.md)), a pull request or merge request on GitHub or GitLab, a branch, a commit, or a link. Bots attach them with an agent tool, and you can with `bot task attach`. A pull request's state is refreshed only when you configure a forge. Nothing is fetched otherwise.
 - **Captures become tasks or notes.** A capture waits in the bot's inbox until the bot files it, as a note on an existing task, a subtask, or a new task. Each capture records where it went.
 - **Finished tasks are archived, not lost.** A task that is done, failed or cancelled leaves the task pane after a delay you set, and moves to the archive. It stays read-only in the event log with its subtasks, journal, artifacts and threads. Nothing is deleted.
 - **Bots research the archive.** The daemon keeps a full-text index of every task: brief, journal, outcome, artifacts and thread messages. A bot searches it with the `search_tasks` and `read_task` tools, so you can ask the coordinator what was decided about something months ago. You can search it with `bot tasks search <query>`, and front ends with a wire request.
@@ -70,7 +128,7 @@ Memory comes first, because a bot is only worth handing work to if it remembers.
 
 - **botmemd, built in.** `botmemd` is a memory daemon that installs with botd and runs as its own user service, beside `botd`. `botd status` shows it. botd is configured to use it out of the box, so memory works with no setup.
 - **Swap it with one setting.** `[memory] server` names the memory server. Set it to the address of any server that speaks the protocols below, and botmemd can be turned off. Nothing in botd depends on botmemd itself.
-- **Open protocols, specified here.** botd speaks [Priming](docs/memory/priming.md) to ask for a priming before each turn of a bot's thread. Priming's specification lives in this repository, beside the bot files and the memory server, so everything behind a bot is in one place. Priming leaves some things open, so we publish the rest here as the [memory protocol](docs/memory/protocol.md): the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin and forget memories and to export and import them. `bot memory` and the TUI use those calls, so you can see and fix what a bot remembers, whichever server holds it.
+- **Open protocols, specified here.** botd speaks [Priming](docs/specs/priming.md) to ask for a priming before each turn of a bot's thread. Priming's specification lives in this repository, beside the bot files and the memory server, so everything behind a bot is in one place. Priming leaves some things open, so we publish the rest here as the [memory protocol](docs/specs/memory.md): the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin and forget memories and to export and import them. `bot memory` and the TUI use those calls, so you can see and fix what a bot remembers, whichever server holds it.
 - **Plain files.** botmemd keeps each memory as a Markdown file with front matter, in one folder per bot under `$XDG_DATA_HOME/botd/memory/`. You can read, edit, grep and back them up. Its search index lives in `$XDG_CACHE_HOME/botd/memory/` and is rebuilt from the files when it is missing.
 - **Simple, stated retrieval.** botmemd fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting.
 - **One person.** botmemd serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it.
@@ -174,6 +232,15 @@ Some work has no command line: a web app with no API, a form, a desktop program.
 - **Out in the open.** `botd status` lists each running desktop with its container, and `bot desktop list`, `stop` and `reset` manage them. Every desktop action is a step in the activity log, and `[desktop] record` keeps the screenshot of each step as an attachment, so you can see what a bot saw and did. `desktop` can go in `ask_before` like any other gated step.
 - **Your own screen, later.** Driving your real apps on your own screen is a separate, opt-in mode for later. It needs a different permission model, since a bot there acts as you on everything you have open.
 
+## Providers
+
+A thread's model comes from a provider, reached in one of two ways. See [Providers](docs/providers.md).
+
+- **An agent CLI, driven as its vendor ships it.** Claude Code and Codex through their own protocols, and any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com) through one `acp` driver. Mistral Vibe is the first ACP agent. Plan logins stay in their CLI.
+- **pi, wrapped like the others.** `driver = "pi"` drives [pi](https://github.com/badlogic/pi-mono) through its RPC mode, for its many providers.
+- **A model API, with botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. With `driver = "api"`, botd keeps the conversation in its store, calls the model with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Ollama and other local models.
+- **Mistral both ways.** `[providers.mistral]` drives `vibe-acp`. `[providers.mistral-api]` calls the Mistral API with a key file. Neither needs more than that one table.
+
 ## Milestones
 
 Each milestone has a tracking issue. Each one ends with something you can run.
@@ -240,7 +307,7 @@ You keep a tab per bot, and your own tools open beside it.
 Work stays attached to its task, and finished tasks stay searchable.
 
 - Artifacts: files, pull and merge requests, branches, commits and links, attached by bots and by `bot task attach`.
-- File links that follow a file when it moves: path, the operating system's file ID, a botd tag in extended attributes and a content fingerprint, folder watching for open tasks, and `bot files`. botd keeps no copies. See [Files a task touched](docs/files.md).
+- File links that follow a file when it moves: path, the operating system's file ID, a botd tag in extended attributes and a content fingerprint, folder watching for open tasks, and `bot files`. botd keeps no copies. See [Files a task touched](plans/files.md).
 - Optional forge settings that refresh the state of GitHub and GitLab pull requests.
 - Archiving finished tasks after a delay, and `bot tasks archive`.
 - The task search index, the `search_tasks` and `read_task` tools, `bot tasks search`, and the wire request.
@@ -307,3 +374,15 @@ You attach skills to bots, and install a bot, a team or a skill from a marketpla
 - The package and marketplace format in the published specifications, and `bot packages new`, `export` and `check`.
 - `[marketplaces]`, `bot packages fetch`, `bot packages search`, `bot install` with `--show`, `--under` and `--as`, `installed.toml`, `bot packages update`, `bot uninstall` and `bot packages list`.
 - The `odonckers/botd-marketplace` repository, made through `odonckers/infra`, with CI that runs `bot packages check` and posts the access summary, required reviews, and a first example package.
+
+### 13. Mistral, ACP agents, pi and model APIs
+
+You can run any bot or session on Mistral, through Mistral Vibe or straight against the Mistral API, and on a local model through Ollama.
+
+- The `acp` driver: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
+- Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and `[providers.mistral]` known by name.
+- The `pi` driver through `pi --mode rpc`, with sessions in a folder botd gives each instance and `full_access` only.
+- The `api` driver, modeled on pi: the agent loop, the conversation in the store, steer, rollback, fork and compact, and approvals through the decision queue.
+- botd's own tools for the `api` driver, by kind, with commands in the process ledger, and `search` scripts for `web`.
+- The `mistral` and `openai` APIs, model lists from each API, token counts in the activity log, and `[providers.mistral-api]` known by name.
+- The spec changes: the `provider_acp`, `provider_pi` and `provider_api_loop` components, `no_unsolicited_egress` widened to the model APIs of configured instances, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.
