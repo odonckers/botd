@@ -132,9 +132,14 @@ fn an_empty_or_missing_file_gives_the_documented_defaults() {
     assert_eq!(config.server.listen, []);
     assert_eq!(
         config.providers.keys().collect::<Vec<_>>(),
-        ["claude", "codex"]
+        ["claude", "codex", "mistral"]
     );
     assert_eq!(config.providers["codex"].binary, "codex");
+    assert_eq!(
+        config.providers["mistral"].driver,
+        botd_config::value::Driver::Acp
+    );
+    assert_eq!(config.providers["mistral"].binary, "vibe-acp");
     assert_eq!(
         config.hosts["local"].routes,
         [botd_config::value::Route::Socket { path: None }]
@@ -900,6 +905,27 @@ fn a_boot_key_written_at_its_effective_value_is_not_pending() {
         live.reload(load(&paths)).unwrap(),
         ["providers.claude.driver"]
     );
+}
+
+/// An `acp` instance runs any agent, so botd needs to be told which one,
+/// except for the one it knows by name.
+#[test]
+fn an_acp_instance_names_its_agent_unless_it_is_mistral() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(
+        &paths,
+        "[providers.goose]\ndriver = \"acp\"\nbinary = \"goose\"\nargs = [\"acp\"]\n\
+         [providers.mistral]\nbinary = \"/opt/vibe/vibe-acp\"\n",
+    );
+    let config = load(&paths).unwrap().config;
+    assert_eq!(config.providers["goose"].binary, "goose");
+    assert_eq!(config.providers["goose"].settings.args, ["acp"]);
+    assert_eq!(config.providers["mistral"].binary, "/opt/vibe/vibe-acp");
+
+    write_config(&paths, "[providers.goose]\ndriver = \"acp\"\n");
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("providers.goose.binary"), "{error}");
 }
 
 /// A boot key is read from the configuration the process started with; the
