@@ -143,6 +143,21 @@ A subscription's state at `sequence`, which is absent for an empty log. Every ev
 
 A thread snapshot holds the thread's latest turns, their items and requests. Every turn that is not over is in it. The first turn's `ordinal` says how many earlier turns it leaves out. It carries no output: every command result's `output` is empty and every tool result's is null. Fetch output with `item_output`.
 
+### The shell
+
+A `shell` snapshot's body holds what a front end needs to draw its pickers and queues. Every field is a list, in the order given, and every item has an `id` or another key that a change replaces it by.
+
+| Field | Holds |
+| --- | --- |
+| `projects` | Each project that is not removed: `id`, `title`, `root`, `created_at`. |
+| `threads` | Each thread, archived ones included: `id`, `project`, `title`, `provider`, `model`, `permission_mode`, `tools`, `origin`, `status`, `archived`, `turns`, `queued_turns`, `open_decisions`, `created_at`, `last_activity_at`, and `bot`. |
+| `decisions` | Each open provider approval or question, oldest first. |
+| `bots` | Each configured bot: `id`, `name`, and `standing_thread`, the id of its one current standing thread, absent until the server has made it. |
+
+`bot` on a thread summary is the id of the bot the thread belongs to, and is absent for a plain session. A bot's standing thread is the thread whose id is its `standing_thread`. A front end that lists sessions skips every thread with a `bot`. The `thread_created` event, and so a thread snapshot, says it with a `role` of `{"type": "standing", "bot": id}`, and leaves `role` out for a session. A front end shows a bot by the `name` of the entry in `bots` that has its id, so a rename changes one entry and no thread summary.
+
+The shell's changes are `project_upserted`, `project_removed`, `thread_upserted`, `decision_opened`, `decision_closed`, `bot_upserted` (`bot`, the whole entry, which replaces any with its id) and `bot_removed` (`bot`, an id). A bot is removed from the shell when its file is gone and its threads stay in `threads`. A change of a kind a client does not know folds as nothing.
+
 ### event
 
 ```json
