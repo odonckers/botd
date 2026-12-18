@@ -19,13 +19,15 @@ fn thread(store: &mut Store, n: u8, project: ProjectId, at: i64, start: bool) {
     let t = thread_id(n);
     let id = |k: u128| CommandId::from_u128(u128::from(n) << 8 | k);
     let create = ThreadStream::new(t).decide(&ThreadCommand::Create {
-        project,
-        title: format!("thread {n}"),
-        provider: ProviderInstanceId("claude".to_owned()),
-        model: model("opus"),
-        permission_mode: PermissionMode::Auto,
-        tools: botd_domain::Tools::all(),
-        origin: botd_domain::ThreadOrigin::Session,
+        spec: botd_domain::ThreadSpec {
+            project,
+            title: format!("thread {n}"),
+            provider: ProviderInstanceId("claude".to_owned()),
+            model: model("opus"),
+            permission_mode: PermissionMode::Auto,
+            tools: botd_domain::Tools::all(),
+            origin: botd_domain::ThreadOrigin::Session,
+        },
     });
     let (state, _) = commit(store, ThreadStream::new(t), batch(id(1), at, create));
     if start {
@@ -162,24 +164,31 @@ fn the_thread_reads_use_their_indexes() {
 
 #[test]
 fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
-    use botd_domain::{BotEngineCommand, BotId, BotStream, ThreadRole};
+    use botd_domain::{BotEngineCommand, BotId, BotStream, ThreadRole, ThreadSpec};
     let db = TestDatabase::new();
     let mut store = open(&db);
     let bot = BotId::from_u128(0xb0);
     let standing = thread_id(9);
     let at = |n: u128| CommandId::from_u128(0xb000 + n);
 
-    let register = BotStream::new(bot).decide(&BotEngineCommand::Register {
-        name: "chief".parse().unwrap(),
-    });
-    let (state, _) = commit(&mut store, BotStream::new(bot), batch(at(1), 5, register));
-    let created = ThreadStream::new(standing).decide_engine(&EngineCommand::CreateWithRole {
+    let spec = ThreadSpec {
         project: P1,
         title: "chief".to_owned(),
         provider: ProviderInstanceId("claude".to_owned()),
         model: model("opus"),
         permission_mode: PermissionMode::Auto,
         tools: botd_domain::Tools::all(),
+        origin: botd_domain::ThreadOrigin::Session,
+    };
+    let declare = BotStream::new(bot).decide(&BotEngineCommand::Declare {
+        name: "chief".parse().unwrap(),
+        description: "The first bot.".to_owned(),
+        standing,
+        spec: spec.clone(),
+    });
+    let (_, _) = commit(&mut store, BotStream::new(bot), batch(at(1), 5, declare));
+    let created = ThreadStream::new(standing).decide_engine(&EngineCommand::CreateForBot {
+        spec,
         role: ThreadRole::Standing { bot },
     });
     commit(
@@ -187,11 +196,6 @@ fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
         ThreadStream::new(standing),
         batch(at(2), 6, created),
     );
-    let opened = state.decide(&BotEngineCommand::OpenStanding {
-        thread: standing,
-        provider: ProviderInstanceId("claude".to_owned()),
-    });
-    commit(&mut store, state, batch(at(3), 7, opened));
     thread(&mut store, 1, P1, 8, false);
 
     let (bots, threads) = store
@@ -200,7 +204,7 @@ fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
     assert_eq!(bots.len(), 1);
     assert_eq!(bots[0].name, "chief");
     assert_eq!(bots[0].standing.as_ref().map(|(t, _)| *t), Some(standing));
-    assert_eq!(bots[0].generation, 1);
+    assert_eq!(bots[0].description, "The first bot.");
     let owned: Vec<_> = threads
         .iter()
         .filter_map(|t| t.bot.map(|b| (t.id, b)))

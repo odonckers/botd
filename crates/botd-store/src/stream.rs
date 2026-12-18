@@ -30,7 +30,7 @@ pub(crate) mod sealed {
 
     pub trait StreamState: Sized {
         type Id: Copy;
-        type Event;
+        type Event: Clone;
 
         fn empty(id: Self::Id) -> Self;
         fn stream_id(&self) -> StreamId;
@@ -69,11 +69,9 @@ pub(crate) fn column_text(event: &Event) -> Vec<(&'static str, &str)> {
             ..
         } => vec![("title", title)],
         Event::Thread {
-            event: ThreadEvent::ThreadCreated {
-                title, provider, ..
-            },
+            event: ThreadEvent::ThreadCreated { spec, .. },
             ..
-        } => vec![("title", title), ("provider", &provider.0)],
+        } => vec![("title", &spec.title), ("provider", &spec.provider.0)],
         _ => Vec::new(),
     }
 }
@@ -255,20 +253,20 @@ impl sealed::StreamState for BotStream {
         };
         let standing = bot.standing();
         db.execute(
-            "INSERT INTO rm_bots (bot_id, name, standing_thread, standing_provider,
-                 generation, removed, created_at)
+            "INSERT INTO rm_bots (bot_id, name, description, standing_thread,
+                 standing_provider, removed, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (bot_id) DO UPDATE SET name = EXCLUDED.name,
+                 description = EXCLUDED.description,
                  standing_thread = EXCLUDED.standing_thread,
                  standing_provider = EXCLUDED.standing_provider,
-                 generation = EXCLUDED.generation, removed = EXCLUDED.removed,
-                 created_at = EXCLUDED.created_at",
+                 removed = EXCLUDED.removed, created_at = EXCLUDED.created_at",
             params![
                 bot.id().to_string(),
                 bot.name().as_str(),
+                nul_free(bot.description()),
                 standing.map(|s| s.thread.to_string()),
-                standing.map(|s| nul_free(&s.provider.0)),
-                int4(usize::try_from(bot.generation()).unwrap_or(usize::MAX))?,
+                standing.map(|s| nul_free(&s.provider().0)),
                 bot.is_removed(),
                 bot.created_at().0
             ],

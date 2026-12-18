@@ -164,8 +164,9 @@ impl NewStep {
         Self::new(kind, Phase::End, Some(span), summary)
     }
 
-    /// The thread the step belongs to. A step on a thread of no bot is on a
-    /// session, so its session is the thread too.
+    /// The thread the step belongs to. Every thread is a session of its own
+    /// as far as who may read its steps goes, so the step's session is the
+    /// thread too, whether or not a bot owns the thread.
     #[must_use]
     pub const fn on_thread(mut self, thread: ThreadId) -> Self {
         self.thread = Some(thread);
@@ -207,16 +208,6 @@ impl NewStep {
         self.id
     }
 
-    /// The thread the step was put on.
-    pub const fn thread(&self) -> Option<ThreadId> {
-        self.thread
-    }
-
-    /// Whether the step already names a bot.
-    pub const fn has_bot(&self) -> bool {
-        self.bot.is_some()
-    }
-
     /// Redacts and encodes the step. Called by [`Recorder::prepare`](crate::Recorder::prepare).
     pub(crate) fn prepare(self, redactor: &Redactor) -> PreparedStep {
         let text = |s: &str| redactor.redact(&nul_free(s)).into_owned();
@@ -224,16 +215,11 @@ impl NewStep {
             redactor.scrub_value(&mut body);
             body.to_string()
         });
-        // A thread of a bot is no plain session.
-        let session = self
-            .thread
-            .filter(|_| self.bot.is_none())
-            .map(|t| t.to_string());
         PreparedStep {
             id: self.id,
             at: self.at,
             bot: self.bot.map(|b| text(&b)),
-            session,
+            session: self.thread.map(|t| t.to_string()),
             thread: self.thread.map(|t| t.to_string()),
             task: self.task.map(|t| text(&t)),
             turn: self.turn.map(|t| t.to_string()),
