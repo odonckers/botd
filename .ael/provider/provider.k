@@ -20,7 +20,7 @@ ael.Invariant("capabilities_are_honest") {
     statement = "An adapter declares a capability only when the provider really has it. It never emulates a missing permission mode, plan mode, rollback or steering by other means, and it passes the provider's own approval options through unchanged."
     rationale = "The engine and the client decide what to offer from capabilities alone. An emulated capability behaves differently from the real one in ways the user cannot see."
     category = "consistency"
-    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex")]
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
 }
 
 ael.Invariant("instances_are_isolated") {
@@ -28,7 +28,7 @@ ael.Invariant("instances_are_isolated") {
     statement = "Two configured instances of one provider share no session, credential, model catalog or environment. An adapter passes its child process only the environment the instance configured, with inherited variables that would leak a parent agent session removed. No adapter puts a credential or a botd token on a command line, where other local users can read it."
     rationale = "A user with a work account and a personal account must never have a turn run under the wrong one. botd itself often runs inside an agent's shell, whose variables would make a child CLI think it is nested."
     category = "security"
-    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex")]
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
 }
 
 ael.Invariant("child_processes_are_owned") {
@@ -42,10 +42,10 @@ ael.Invariant("child_processes_are_owned") {
 ael.Constraint("provider_account_terms") {
     title = "Provider accounts keep their terms"
     statement = "botd drives a provider account only through that provider's unmodified CLI, signed in by the one person who runs the server."
-    description = "A plan login (Claude Free, Pro, Max or Ultra, or a ChatGPT plan for Codex) serves only the person who signed in. A paired device is that person's own device, never another person's. Other people attach to their own server or to an instance configured with their own API key. A daemon with more than one member runs on an API key or a cloud account its owners hold, never on a plan login. Sign-in happens only through the CLI's own flow, which the user runs; botd never offers a sign-in, and never asks for, reads, copies, stores, logs or forwards an account's session or OAuth token. The configuration reference describes API keys and cloud credentials for an instance, not plan tokens. The adapter runs the CLI as its vendor ships it and keeps the CLI's own system prompt and client identity."
+    description = "A plan login (Claude Free, Pro, Max or Ultra, a ChatGPT plan for Codex, or a Mistral plan signed in through Vibe) serves only the person who signed in. A paired device is that person's own device, never another person's. Other people attach to their own server or to an instance configured with their own API key. A daemon with more than one member runs on an API key or a cloud account its owners hold, never on a plan login. Sign-in happens only through the CLI's own flow, which the user runs; botd never offers a sign-in, and never asks for, reads, copies, stores, logs or forwards an account's session or OAuth token. The configuration reference describes API keys and cloud credentials for an instance, not plan tokens. The adapter runs the CLI as its vendor ships it and keeps the CLI's own system prompt and client identity."
     rationale = "Anthropic's terms let a person drive their own signed-in, unmodified Claude Code from scripts, but bar routing plan credentials on behalf of other users, handling plan tokens, and sharing a login. Advertised plan limits assume ordinary, individual use. Breaking these terms can get the user's account suspended without notice."
     category = "policy"
-    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("server"), ref.component("config")]
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("server"), ref.component("config")]
 }
 
 ael.State(ref.component("provider_api"), "session") {
@@ -200,14 +200,14 @@ ael.Decision("normalized_events_not_native_frames") {
 
 ael.Decision("speak_the_cli_protocols_directly") {
     title = "Speak each CLI's stdio protocol directly"
-    statement = "The Claude adapter spawns `claude` with stream-json input and output and implements its control protocol. The Codex adapter spawns `codex app-server` and implements its line-delimited JSON-RPC. Neither uses a vendor SDK."
+    statement = "The Claude adapter spawns `claude` with stream-json input and output and implements its control protocol. The Codex adapter spawns `codex app-server` and implements its line-delimited JSON-RPC. The ACP adapter spawns an Agent Client Protocol agent, such as Mistral Vibe's `vibe-acp`, and implements ACP's JSON-RPC on its stdio. None uses a vendor SDK."
     rationale = "The vendor SDKs are JavaScript wrappers around these same child-process protocols. Speaking them directly keeps the binary free of a JavaScript runtime."
     rejected_alternatives = {
         node_sidecar_running_the_sdks = "Brings Node back as a runtime dependency of every turn."
         drive_the_interactive_tui_in_a_pty = "Scraping a terminal UI is fragile and loses structured approvals, usage and tool data."
     }
     motivated_by = [ref.constraint("rust_only"), ref.constraint("provider_cli_protocols")]
-    governs = [ref.component("provider_claude"), ref.component("provider_codex")]
+    governs = [ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
     assumes = [ref.assumption("claude_stream_json_is_stable_enough"), ref.assumption("claude_transcript_files_are_readable")]
 }
 
@@ -246,6 +246,21 @@ ael.Operation(ref.component("provider_codex"), "run_app_server") {
         "A request that times out retires the whole app-server, because its outcome is unknown. Every turn of that instance then ends as failed and retryable, including a bot's, and the next turn starts a new app-server."
         "The botd permission mode maps to Codex's approval policy and sandbox policy. No approval is answered automatically unless the mode the user chose makes Codex not ask."
         "A subagent is a child native thread in the same process, and interrupt and rollback reach it through its parent."
+    ]
+    preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated")]
+}
+
+ael.Operation(ref.component("provider_acp"), "run_acp_agent") {
+    title = "Run an ACP agent"
+    statement = "Runs one agent process per thread and exchanges JSON-RPC requests, responses and notifications with it, one JSON object per line. The agent's `initialize` answer and the session it opens say what it can do, and botd advertises no client capability, so the agent keeps its own file and terminal access."
+    interface = ref.interface("provider_adapter")
+    effects = ["io"]
+    post = [
+        "The instance's capabilities are read from the agent once, when the instance is built, by starting it and opening one session in an empty scratch folder with no MCP server. A permission mode is declared only when the agent's profile names it and the session lists it."
+        "A permission request becomes a botd request with the agent's own option ids, and is answered only with one of them. A request still open when its turn is interrupted is answered as cancelled."
+        "Stop sends `session/cancel` and waits for the prompt to end, sending it again while the turn runs on, and the turn is interrupted only when the agent says it was cancelled."
+        "A thread limited to some kinds of tool runs only on an agent whose profile can limit its tools, by the agent's own allowlist in the environment of its process. For any other agent the thread fails to start, and no limit is emulated."
+        "A profile's fixed environment, such as the variable that turns an agent's telemetry off, replaces what the instance configures."
     ]
     preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated")]
 }
