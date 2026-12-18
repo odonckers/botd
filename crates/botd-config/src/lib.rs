@@ -22,5 +22,5 @@ pub use edit::{set, unset};
 pub use effective::{Effective, LiveConfig, Setting, Shown};
 pub use error::{Diagnostic, Error, Origin, Pos, Problem};
 pub use load::{FileKind, KeyNames, Sources, load, project_root};
-pub use paths::{Dir, Location, XdgPaths};
+pub use paths::{Dir, Location, XdgPaths, home_dir};
 pub use read::MAX_FILE_BYTES;

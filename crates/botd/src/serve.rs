@@ -139,7 +139,7 @@ fn executable(binary: &str) -> Result<PathBuf, String> {
 /// is read now and refused when other users can read it.
 fn environment(instance: &ProviderInstance) -> Result<botd_provider_claude::Environment, String> {
     let settings = &instance.settings;
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = botd_config::home_dir();
     let resolve = |path: &CredentialPath| {
         path.resolve(home.as_deref())
             .ok_or_else(|| format!("{}: HOME is not set", path.as_str()))

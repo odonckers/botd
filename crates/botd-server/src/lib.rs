@@ -108,7 +108,7 @@ fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
         MemoryServer::Off => return Err("memory.server is `off`".to_owned()),
         MemoryServer::Botmemd => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
         MemoryServer::Socket(path) => {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let home = botd_config::home_dir();
             MemoryTarget::Socket(path.resolve(home.as_deref()).ok_or_else(|| {
                 format!("memory.server is {}, and HOME is not set", path.as_str())
             })?)
@@ -152,7 +152,7 @@ impl Database {
                 )
             }),
             StoreDatabase::Managed => {
-                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let home = botd_config::home_dir();
                 let bin_dir = match config.store.postgres_bin.get() {
                     None => None,
                     Some(dir) => Some(dir.resolve(home.as_deref()).ok_or_else(|| {
@@ -364,7 +364,7 @@ impl Server {
         let drivers = register(ledger);
         let info = server_info(config, &drivers, &paths.path(Location::Asks));
         let data = paths.dir(Dir::Data);
-        let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
+        let workdir = botd_config::home_dir().unwrap_or_else(|| data.to_owned());
         let (engine, boot) = Engine::start(EngineConfig {
             database: database.target().clone(),
             legacy_database: Some(paths.path(Location::LegacyDatabase)),

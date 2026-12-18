@@ -352,7 +352,7 @@ async fn start(
 fn resolve(root: &str) -> Result<PathBuf, String> {
     let path = match root.strip_prefix('~') {
         Some(rest) => {
-            let home = std::env::var_os("HOME").ok_or("HOME is not set, so ~ means nothing")?;
+            let home = botd_config::home_dir().ok_or("HOME is not set, so ~ means nothing")?;
             PathBuf::from(home).join(rest.trim_start_matches('/'))
         }
         None => PathBuf::from(root),

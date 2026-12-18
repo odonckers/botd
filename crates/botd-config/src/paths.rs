@@ -6,6 +6,16 @@ use std::path::{Path, PathBuf};
 use crate::error::Error;
 use crate::value::Name;
 
+/// The user's home directory, which `~` means: `HOME`, or on Windows,
+/// where `HOME` is usually unset, `USERPROFILE`. `None` when neither is set.
+pub fn home_dir() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    let home = var("HOME");
+    #[cfg(windows)]
+    let home = home.or_else(|| var("USERPROFILE"));
+    home.map(PathBuf::from)
+}
+
 /// The five XDG base directories botd uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
@@ -215,8 +225,8 @@ impl XdgPaths {
 
     /// Resolves the layout from this process's environment.
     pub fn from_env() -> Result<Self, Error> {
-        let home = std::env::var_os("HOME").ok_or(Error::NoHome)?;
-        Self::resolve(Path::new(&home), |name| std::env::var_os(name))
+        let home = home_dir().ok_or(Error::NoHome)?;
+        Self::resolve(&home, |name| std::env::var_os(name))
     }
 
     /// botd's own directory inside an XDG base directory.

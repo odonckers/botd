@@ -435,7 +435,7 @@ ael.Flow("boot_recovery") {
     steps = [
         "Take the exclusive server lock beside the database, or exit with a distinct code if another server holds it."
         ael.Step(ref.component("store").operation("migrate_and_rebuild")) { action = "Migrate the schema and rebuild read models if they are behind." }
-        "Terminate provider process groups left by the previous server, taken from its process ledger and checked by process id and start time, so no orphan still edits files or holds a native thread."
+        "Terminate provider process trees left by the previous server, taken from its process ledger and checked by process id and start time, so no orphan still edits files or holds a native thread."
         ael.Step(ref.component("engine").operation("recover")) { action = "Settle every turn left unsettled and carry out pending effects." }
         ael.Step(ref.component("engine").operation("run_schedule")) { action = "Resume the schedule." }
         "Open the listeners."
@@ -649,7 +649,7 @@ ael.Operation(ref.component("store"), "query_activity") {
 
 ael.Config(ref.component("store"), "database") {
     title = "store.database"
-    statement = "`managed`, where botd runs its own PostgreSQL cluster in `$XDG_DATA_HOME/botd/postgres/` on a Unix socket only, or a `postgres://` URL of the user's own server, whose password comes from a file or an environment variable, never from the config. With a URL, botd needs a role that can create roles, or the user runs the SQL `botd store setup --print` writes."
+    statement = "`managed`, where botd runs its own PostgreSQL cluster in `$XDG_DATA_HOME/botd/postgres/` on a Unix socket only (on Windows, a loopback TCP port with password login), or a `postgres://` URL of the user's own server, whose password comes from a file or an environment variable, never from the config. With a URL, botd needs a role that can create roles, or the user runs the SQL `botd store setup --print` writes."
     set_at = "boot"
     default = "managed"
 }

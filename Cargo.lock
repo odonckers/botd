@@ -208,6 +208,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "botd-os"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "tempfile",
+ "tokio",
+ "windows-sys",
+]
+
+[[package]]
 name = "botd-protocol"
 version = "0.1.0"
 dependencies = [
@@ -223,6 +233,7 @@ name = "botd-provider"
 version = "0.1.0"
 dependencies = [
  "botd-domain",
+ "botd-os",
  "rustix",
  "serde",
  "serde_json",

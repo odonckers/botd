@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/botd-os",
     "crates/botd-domain",
     "crates/botd-config",
     "crates/botd-store",
@@ -29,6 +30,7 @@ homepage = "https://botd.sh"
 # Path dependencies between members. Which crate may depend on which is set by
 # `uses` and `forbids` in .ael/system.k and enforced by `ael check`.
 [workspace.dependencies]
+botd-os = { path = "crates/botd-os", version = "0.1.0" }
 botd-domain = { path = "crates/botd-domain", version = "0.1.0" }
 botd-config = { path = "crates/botd-config", version = "0.1.0" }
 botd-store = { path = "crates/botd-store", version = "0.1.0" }

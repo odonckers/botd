@@ -16,7 +16,7 @@ pub fn status(flags: &[String]) -> ExitCode {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = botd_config::home_dir();
     let botd_socket = paths.path(Location::Socket);
     let memory_socket = paths.path(Location::MemorySocket);
     let mut out = String::new();

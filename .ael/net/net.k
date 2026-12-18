@@ -52,7 +52,7 @@ ael.Invariant("remote_connections_are_authenticated_and_encrypted") {
 
 ael.Invariant("local_socket_is_owner_only") {
     title = "The local socket is owner-only"
-    statement = "The Unix socket and its directory are accessible only to the user who runs the server. A connection on it needs no token. The server reads the peer's process id from the socket: a peer that belongs to a provider process group the server started is treated as that thread's agent, with no operator rights: each of its wire requests is checked against the access of its bot, or of its session for a plain session, it reads only its own record, and it can never answer a decision. Any other peer is an operator."
+    statement = "The Unix socket and its directory are accessible only to the user who runs the server; on Windows the named pipe's access list grants only that user, and it refuses remote clients. A connection on it needs no token. The server reads the peer's process id from the socket or pipe: a peer that belongs to a provider process tree the server started (its process group or a descendant, or a member of its job object on Windows) is treated as that thread's agent, with no operator rights: each of its wire requests is checked against the access of its bot, or of its session for a plain session, it reads only its own record, and it can never answer a decision. Any other peer is an operator."
     rationale = "Other local users must not reach the socket. Agents run as the same user and can run `bot`, so without the peer check an agent could answer its own approvals and empty the decision queue. An agent in full-access mode can still act as the user in other ways, and the docs must say so."
     category = "security"
     scope = [ref.component("server")]
@@ -297,7 +297,7 @@ ael.Config(ref.component("client"), "autostart") {
 
 ael.Decision("home_server_is_a_user_service") {
     title = "A home server runs as a user service"
-    statement = "`botd service install` registers the server with launchd or as a systemd user unit, so it starts at login or boot and is restarted if it exits. Auto-start by a client is the fallback for a machine where no service is installed."
+    statement = "`botd service install` registers the server with launchd, as a systemd user unit, or as a Task Scheduler task for the user on Windows, so it starts at login or boot and is restarted if it exits. Auto-start by a client is the fallback for a machine where no service is installed."
     rationale = "Bots and scheduled tasks must keep running after a reboot with nobody logged in at a terminal. A server started as a side effect of some command also inherits that command's environment, which may be an agent's sandbox or an SSH session whose agent socket soon disappears."
     rejected_alternatives = {
         auto_start_only = "Nothing restarts the server after a reboot or a crash, and its environment depends on whoever happened to start it."
@@ -309,7 +309,7 @@ ael.Decision("home_server_is_a_user_service") {
 
 ael.Decision("one_protocol_over_any_byte_stream") {
     title = "One protocol over any byte stream"
-    statement = "The protocol needs only an ordered, reliable byte stream. The server offers three: a Unix socket, the standard input and output of `bot bridge`, and TLS over TCP."
+    statement = "The protocol needs only an ordered, reliable byte stream. The server offers three: a Unix socket (a named pipe on Windows), the standard input and output of `bot bridge`, and TLS over TCP."
     rationale = "Every way of reaching another machine the user already has (SSH, Rex host commands, a tailnet, a LAN) can carry a byte stream. Making that the only requirement means botd adds no network machinery of its own for most of them."
     rejected_alternatives = {
         websocket_and_http = "Made for browsers. It adds an HTTP stack, ticket exchange for sockets that cannot set headers, and frame splitting, none of which a terminal client needs. A browser front end can later be served by a WebSocket listener that carries the same frames."

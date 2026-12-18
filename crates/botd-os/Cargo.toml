@@ -1,0 +1,48 @@
+[package]
+name = "botd-os"
+description = "The operating system layer of botd: the local endpoint, owner-only files and owned process trees on Unix and Windows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+# The local endpoint: a Unix socket or a Windows named pipe, as an async stream.
+tokio = { version = "1.54.1", features = ["io-util", "net", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+# The effective user, to check a file's owner, without `unsafe`.
+rustix = { version = "1.1.6", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+# Named pipe access lists, the client's process id, job objects, suspended
+# starts and process start times. Every call is in this crate, the one the
+# workspace lets use `unsafe`.
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "time"] }
+
+# The workspace forbids `unsafe`. This crate denies it instead, and allows it
+# only in the Windows modules, where each block says why it holds.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
