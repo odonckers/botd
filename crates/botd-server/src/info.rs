@@ -160,7 +160,7 @@ fn model_options(options: &ModelOptions) -> BTreeMap<String, String> {
 }
 
 /// The permission mode a configuration value names.
-fn permission_mode(value: ModeValue) -> PermissionMode {
+pub(crate) fn permission_mode(value: ModeValue) -> PermissionMode {
     serde_json::from_value::<PermissionMode>(serde_json::Value::from(value.as_str()))
         .unwrap_or(PermissionMode::ApprovalRequired)
 }

@@ -13,7 +13,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
 use botd_client::domain::{HarnessContent, ItemContent, ThreadId, TurnPhase};
-use botd_client::{Client, ConnectOptions, ThreadMirror, View};
+use botd_client::{Client, ConnectOptions, Route, ThreadMirror, View};
 use botd_config::Location;
 use serde_json::Value;
 use support::Home;
@@ -163,7 +163,7 @@ pwd > '{cwd}'
         let deadline = tokio::time::Instant::now() + PATIENCE;
         let client = loop {
             let options = ConnectOptions {
-                socket: socket.clone(),
+                routes: vec![Route::Socket(socket.clone())],
                 autostart: None,
                 name: "test".to_owned(),
             };

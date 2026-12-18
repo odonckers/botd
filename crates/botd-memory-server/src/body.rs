@@ -9,7 +9,6 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::file::toml_holds;
 use crate::memory::{Kind, SourceType};
 use crate::times;
 
@@ -92,7 +91,7 @@ field!(
 field!(
     SourceWord(SourceType),
     SourceType,
-    "`source_type` is not a source botmemd knows.",
+    "`source_type` is not a source this server knows.",
     Some
 );
 field!(
@@ -127,12 +126,22 @@ field!(
     Some
 );
 
+/// Whether TOML can hold this JSON exactly, as a memory's `payload` must:
+/// no `null` anywhere, and no integer outside the signed 64-bit range.
+pub fn toml_holds(json: &Value) -> bool {
+    match json {
+        Value::Null => false,
+        Value::Bool(_) | Value::String(_) => true,
+        Value::Number(n) => n.is_i64() || n.is_f64(),
+        Value::Array(items) => items.iter().all(toml_holds),
+        Value::Object(map) => map.values().all(toml_holds),
+    }
+}
+
 /// `POST /v1/prime`: Priming's request.
 #[derive(Debug, Deserialize)]
 pub struct PrimeBody {
-    /// Checked, and otherwise unused: botmemd keeps no channels.
-    #[serde(rename = "channel_id")]
-    pub _channel_id: Option<Channel>,
+    pub channel_id: Option<Channel>,
     pub event: Event,
     pub budget: Option<Budget>,
     pub standing_hash: Option<StandingHash>,
@@ -143,7 +152,7 @@ pub struct Event {
     pub text: EventText,
     /// Checked, and otherwise unused.
     #[serde(rename = "kind")]
-    pub _kind: Option<EventKind>,
+    _kind: Option<EventKind>,
     pub subject_ids: Option<Subjects>,
 }
 
@@ -178,11 +187,8 @@ pub struct EditBody {
     pub kind: Option<KindWord>,
     #[serde(default, deserialize_with = "some")]
     pub subject_ids: Option<Subjects>,
+    /// `Some(None)` when the body sets it to `null`, to clear it.
     #[serde(default, deserialize_with = "present")]
-    #[expect(
-        clippy::option_option,
-        reason = "PATCH tells a field left out from one set to null"
-    )]
     pub valid_to: Option<Option<ValidTo>>,
 }
 

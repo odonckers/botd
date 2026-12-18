@@ -473,7 +473,7 @@ impl ConfigValue for u16 {
 
 mod access;
 mod bounded;
-pub use access::{Group, ReportsTo, Target};
+pub use access::{ConfigureTarget, Group, ReportsTo, Target};
 pub use bounded::{MaxHops, MaxSessions, Percent};
 
 /// Where the memory server is. See `memory.server`.
@@ -844,7 +844,11 @@ choice! {
         HandOffTask = "hand_off_task",
         StartWorker = "start_worker",
         CreateBot = "create_bot",
+        Configure = "configure",
     }
+    // From the narrowest to the widest, like the two above: a soul that is
+    // `ask` waits for you, so `tell`, which writes at once, gives a bot more.
+    SoulPolicy { Locked = "locked", Ask = "ask", Tell = "tell" }
 }
 
 /// One model option's value.
@@ -932,7 +936,7 @@ pub const ROUTE_KEYS: &[(&str, Kind, &str, &str)] = &[
         "address",
         Kind::Str(StrRule::HostPort),
         "`tcp`",
-        "`host:port` of a server's TCP listener. Needs pairing first.",
+        "`host:port` of a server's TCP listener. Needs pairing first, which milestone 7 brings; until then `bot` passes over a `tcp` route.",
     ),
 ];
 

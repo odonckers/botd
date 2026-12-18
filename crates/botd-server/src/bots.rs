@@ -12,7 +12,7 @@ use std::time::Duration;
 use botd_config::bots::{self, BotDeclaration};
 use botd_config::value::{AskStep, Name};
 use botd_config::{Config, Location, XdgPaths};
-use botd_domain::{BotId, Hops, Identity};
+use botd_domain::{BotId, Hops, Identity, PermissionMode};
 use botd_engine::{BotDecl, BotsConfig, Engine};
 use uuid::Uuid;
 
@@ -53,6 +53,8 @@ pub(crate) struct Settings {
     max_hops: Hops,
     /// `[threads] ask_before`.
     held: Vec<AskStep>,
+    /// `[threads] permission_mode`.
+    permission_mode: PermissionMode,
 }
 
 impl Settings {
@@ -60,6 +62,7 @@ impl Settings {
         Self {
             max_hops: Hops::new(config.bots.max_hops.get()),
             held: config.threads.ask_before.clone(),
+            permission_mode: crate::info::permission_mode(config.threads.permission_mode),
         }
     }
 }
@@ -109,7 +112,8 @@ pub(crate) fn read(
         broken,
         max_hops: settings.max_hops,
         held: settings.held.clone(),
-        dir: Some(paths.path(Location::Bots)),
+        permission_mode: Some(settings.permission_mode),
+        config_dir: Some(paths.dir(botd_config::Dir::Config).to_owned()),
     })
 }
 

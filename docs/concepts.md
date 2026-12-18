@@ -73,6 +73,10 @@ An agent in a bot's standing thread has four tools for this, besides `list_bots`
 
 A refusal says which key would allow the request. It never says whether a bot exists that the caller may not reach in any way: the answer is that no bot the caller can reach has that name, the same as for a name no bot has.
 
+## Agents using `bot`
+
+An agent botd runs for a bot can run `bot` from its shell, and botd knows which bot is asking from the process the command runs in. It holds the request to that bot's `[access]` table, as it does a tool call. `configure` says what the bot may change, `soul` how its soul changes, and anything that widens access waits for your yes. Each agent is handed the built-in `botd` skill, built for its session when the session opens, which says what botd is, which bot it is and what it may change, and points it to `bot help --agent`, the command reference made from the CLI itself. See [Set up your bots](./setup.md) and [Changing settings](./configuration.md#access).
+
 These rules bind botd's tools. They do not bind an agent that can write the folder the bot files are in, because botd reads such an edit as yours. Keep bots' projects and homes out of the configuration folder, and see [what the table binds](./configuration.md#access).
 
 Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. The count goes through the threads a bot starts as well: a worker's result, and what a restarted thread reads of work under way, carry the count of the work, so a chain that goes through workers ends at the limit like any other. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./commands.md#bot-decide), and you clear it with `bot decide <id> ok`.

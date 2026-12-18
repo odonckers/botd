@@ -68,6 +68,11 @@ pub enum GatedTool {
     HandOffTask,
     Escalate,
     CreateBot,
+    Configure,
+    /// A step a newer botd wrote, which this one does not know. Its approval
+    /// does nothing and says so.
+    #[serde(other)]
+    Unknown,
 }
 
 impl GatedTool {
@@ -79,6 +84,8 @@ impl GatedTool {
             Self::HandOffTask => "hand_off_task",
             Self::Escalate => "escalate",
             Self::CreateBot => "create_bot",
+            Self::Configure => "configure",
+            Self::Unknown => "unknown",
         }
     }
 }

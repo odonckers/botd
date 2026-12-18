@@ -173,8 +173,8 @@ impl.Bind(ref.component("config").operation("load")) {
 
 impl.Bind(ref.component("config").operation("edit")) {
     code = [
-        impl.symbol("set", file = "crates/botd-config/src/edit.rs")
-        impl.symbol("unset", file = "crates/botd-config/src/edit.rs")
+        impl.symbol("apply", file = "crates/botd-config/src/edit.rs")
+        impl.symbol("replace_text", file = "crates/botd-config/src/edit.rs")
         impl.symbol("write_atomic", file = "crates/botd-config/src/edit.rs")
     ]
 }

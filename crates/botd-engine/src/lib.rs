@@ -33,10 +33,12 @@ mod activity;
 mod actor;
 mod bots;
 mod captures;
+mod configure;
 mod effects;
 mod projects;
 mod runner;
 mod sessions;
+mod skill;
 mod steps;
 mod store;
 mod stream;
@@ -64,7 +66,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 pub use botd_domain::Identity;
 #[cfg(feature = "fake")]
 pub use botd_harness::fake;
-pub use botd_harness::{Environment, HarnessDriver, ProcessLedger, ServerInstanceId};
+pub use botd_harness::{
+    AGENT_MARKER, Environment, HarnessDriver, ProcessLedger, ServerInstanceId, parent_of,
+    runs_under_agent,
+};
 #[cfg(feature = "fake")]
 pub use botd_memory::fake as fake_memory;
 pub use botd_memory::{
@@ -81,6 +86,7 @@ pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
 pub use crate::bots::{BotDecl, BotFailure, BotsConfig};
 pub use crate::captures::{CaptureRequest, Captured};
+pub use crate::configure::{ConfigError, Folder, Made, Planned};
 pub use crate::sessions::SessionCount;
 pub use crate::steps::ActivityConfig;
 pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};

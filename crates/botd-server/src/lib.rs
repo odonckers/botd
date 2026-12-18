@@ -15,6 +15,7 @@ mod activity;
 mod agent_tools;
 mod bots;
 mod captures;
+mod configure;
 mod connection;
 mod hub;
 mod info;
@@ -38,7 +39,7 @@ use botd_domain::{ProfileId, ThreadId};
 use botd_engine::{
     Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
     HarnessDriver, MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger,
-    ServerInstanceId, Target,
+    ServerInstanceId, Target, parent_of, runs_under_agent,
 };
 
 pub(crate) use connection::Caller;
@@ -117,8 +118,17 @@ const MEMORY_DEADLINES: MemoryDeadlines = MemoryDeadlines {
 
 /// The memory server `memory.server` names, or why there is none.
 fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
+    let client = memory_target(paths, config).and_then(|t| MemoryClient::new(t, MEMORY_DEADLINES));
+    if let Err(why) = &client {
+        tracing::warn!(%why, "bots have no memory");
+    }
+    client
+}
+
+/// Where the memory server `memory.server` names is, or why there is none.
+pub fn memory_target(paths: &XdgPaths, config: &Config) -> Result<MemoryTarget, String> {
     use botd_config::value::MemoryServer;
-    let target = match &config.memory.server {
+    Ok(match &config.memory.server {
         MemoryServer::Off => return Err("memory.server is `off`".to_owned()),
         MemoryServer::Botmemd => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
         MemoryServer::Socket(path) => {
@@ -131,12 +141,7 @@ fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
             url: url.clone(),
             tokens: paths.path(Location::MemoryTokens),
         },
-    };
-    let client = MemoryClient::new(target, MEMORY_DEADLINES);
-    if let Err(why) = &client {
-        tracing::warn!(%why, "bots have no memory");
-    }
-    client
+    })
 }
 
 fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
@@ -166,6 +171,19 @@ pub fn try_server_lock(paths: &XdgPaths) -> Result<Option<File>, ServeError> {
             Err(io_error(format!("locking {}", path.display()))(e))
         }
     }
+}
+
+/// Whether a process holds the instance lock of `paths`, as a server does
+/// while it runs. Nothing is created: a data directory with no lock file has
+/// no server.
+pub fn server_runs(paths: &XdgPaths) -> bool {
+    let Ok(file) = File::open(paths.path(Location::ServerLock)) else {
+        return false;
+    };
+    matches!(
+        file.try_lock_shared(),
+        Err(std::fs::TryLockError::WouldBlock)
+    )
 }
 
 /// Where the database is and how to reach it, from `store.database`. Nothing
@@ -659,6 +677,9 @@ struct Peer {
     /// Its parent, its parent's parent and so on, as far as they can be
     /// read. Empty where the system does not say.
     ancestors: Vec<i32>,
+    /// Whether it, or a process above it, carries the marker botd puts in
+    /// the environment of every agent it runs.
+    marked: bool,
 }
 
 impl Peer {
@@ -672,7 +693,7 @@ impl Peer {
         let mut at = pid;
         // A bound, in case a chain read while processes exit loops.
         while ancestors.len() < 64 {
-            match parent(at) {
+            match parent_of(at) {
                 Some(up) if up > 1 => {
                     ancestors.push(up);
                     at = up;
@@ -680,21 +701,12 @@ impl Peer {
                 _ => break,
             }
         }
-        Some(Self { group, ancestors })
+        Some(Self {
+            group,
+            ancestors,
+            marked: runs_under_agent(pid),
+        })
     }
-}
-
-/// A process's parent, where `/proc` says.
-fn parent(pid: i32) -> Option<i32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // The command name is in parentheses and may hold anything; the fields
-    // after its last `)` are the state and then the parent.
-    stat.rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()
 }
 
 /// A peer is an agent when it runs in a harness's process group or
@@ -702,10 +714,13 @@ fn parent(pid: i32) -> Option<i32> {
 /// cannot identify, or a ledger it cannot read, makes an observer, never an
 /// operator.
 ///
-/// A process that leaves its harness's group with `setsid` and is
-/// reparented by a double fork is not recognized; nor, where there is no
-/// `/proc`, is one that only leaves the group. An agent in full-access mode
-/// can act as the user in other ways anyway.
+/// A process that leaves its harness's group with `setsid` is still known
+/// by its ancestors, or by the marker in the environment of one of them
+/// (`/proc/<pid>/environ`), which `env -u` on one command does not reach.
+/// One that is reparented by a double fork and has no marker of its own is
+/// not recognized; nor, where there is no `/proc`, is one that only leaves
+/// the group. An agent in full-access mode can act as the user in other ways
+/// anyway.
 ///
 /// An agent's thread is the one of the harness process it runs in, or else
 /// of the nearest of its ancestors that is one. An entry that names no
@@ -722,6 +737,9 @@ fn classify(peer: Option<&Peer>, leaders: Option<&[Leader]>) -> Caller {
         Some(leader) => Caller::Agent {
             thread: leader.thread,
         },
+        // The marker names no thread, so the agent can read and change
+        // nothing; it is not taken for the person.
+        None if peer.marked => Caller::Agent { thread: None },
         None => Caller::Operator,
     }
 }
@@ -824,6 +842,7 @@ mod tests {
         Peer {
             group,
             ancestors: ancestors.to_vec(),
+            marked: false,
         }
     }
 
@@ -839,6 +858,19 @@ mod tests {
         let leaders = [leader(40, Some(1))];
         assert_eq!(classify(None, Some(&leaders)), Caller::Observer);
         assert_eq!(classify(Some(&peer(7, &[])), None), Caller::Observer);
+    }
+
+    #[test]
+    fn a_peer_marked_as_an_agent_is_never_the_operator() {
+        let leaders = [leader(40, Some(1))];
+        let marked = Peer {
+            marked: true,
+            ..peer(77, &[60, 9])
+        };
+        assert_eq!(
+            classify(Some(&marked), Some(&leaders)),
+            Caller::Agent { thread: None }
+        );
     }
 
     #[test]

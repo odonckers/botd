@@ -7,8 +7,22 @@
 
 use toml_edit::Value;
 
+use crate::policy::AgentPolicy::{self, Free, Held, Never};
 #[allow(clippy::wildcard_imports)]
 use crate::value::*;
+
+/// The keys that can run commands, open the network, name a credential or
+/// reach another server.
+const OUTSIDE: AgentPolicy =
+    Held("it can run commands, open the network, name a credential or reach another server");
+/// The keys that set a permission mode.
+const MODE: AgentPolicy = Held("it changes a permission mode");
+/// The keys that say which tools an agent may use.
+const TOOLS: AgentPolicy = Held("it changes which tools an agent may use");
+/// The keys of a bot's `[access]` table.
+const ACCESS: AgentPolicy = Held("it changes a bot's `[access]` table");
+/// The keys that hold for every bot at once.
+const EVERY_BOT: &str = "it holds for every bot at once";
 
 /// When a changed value takes effect in a running process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +66,9 @@ pub struct KeyDef {
     /// values must be redacted says so in its kind instead: see
     /// [`Kind::holds_secrets`].
     pub names_credential: bool,
+    /// What an agent may do with the key. Every key says, so a key added
+    /// later cannot be changed by an agent until someone has decided how.
+    pub agent: AgentPolicy,
     pub doc: &'static str,
 }
 
@@ -76,8 +93,11 @@ fn parse_default<T: ConfigValue>(toml: &str) -> Result<T, String> {
 
 /// Declares a table: a struct whose fields are its keys, plus `KEYS`.
 ///
-/// Each key is `name: Type = default, Boot|Live, Machine|Project[, credential];`
-/// with its doc comment as the key's description. The default is a TOML
+/// Each key is
+/// `name: Type = default, Boot|Live, Machine|Project, agent[, credential];`
+/// with its doc comment as the key's description. `agent` is what an agent
+/// may do with the key: `Free`, `Held(why)` or `Never(why)`, as in
+/// [`AgentPolicy`]. The default is a TOML
 /// literal, `(? "text")` for a described default (the field is an `Option`),
 /// or `(!)` for a required key.
 macro_rules! table {
@@ -109,7 +129,7 @@ macro_rules! table {
         $name:ident {
             $(
                 $(#[doc = $doc:literal])+
-                $field:ident: $ty:ty = $default:tt, $applies:ident, $scope:ident $(, $credential:ident)?;
+                $field:ident: $ty:ty = $default:tt, $applies:ident, $scope:ident, $agent:expr $(, $credential:ident)?;
             )*
         }
     ) => {
@@ -127,6 +147,7 @@ macro_rules! table {
                 applies: Applies::$applies,
                 scope: Scope::$scope,
                 names_credential: table!(@credential $($credential)?),
+                agent: $agent,
                 doc: concat!($($doc),+),
             }),*];
 
@@ -142,7 +163,7 @@ table! {
     Server {
         /// TCP addresses to listen on with TLS, in addition to the local socket, such as
         /// `"0.0.0.0:7443"`. Empty means no TCP listener.
-        listen: Vec<HostPort> = "[]", Boot, Machine;
+        listen: Vec<HostPort> = "[]", Boot, Machine, OUTSIDE;
         /// The daemon's name, the part after the `@` in every address on this daemon, such as
         /// `home-mac` in `chief@home-mac`, and the name clients show for this server. Empty
         /// means the machine's host name, cut at its first `.`. Either way the name is tidied the
@@ -150,18 +171,18 @@ table! {
         /// trimmed from both ends and at most 64 characters kept, so a name that is not tidy
         /// still starts the server.
         /// Changing it changes the address of every person and bot on the daemon.
-        name: String = r#""""#, Boot, Machine;
+        name: String = r#""""#, Boot, Machine, OUTSIDE;
         /// The role a newly paired device gets: `operator` (can do everything) or `observer`
         /// (can read, cannot change anything). `bot pair --role` overrides it.
-        default_device_role: DeviceRole = r#""operator""#, Live, Machine;
+        default_device_role: DeviceRole = r#""operator""#, Live, Machine, OUTSIDE;
         /// Keep the machine from sleeping while any turn is running.
-        keep_awake: bool = "true", Live, Machine;
+        keep_awake: bool = "true", Live, Machine, OUTSIDE;
         /// How often the server checks each harness's install and sign-in state.
-        profile_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine;
+        profile_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine, OUTSIDE;
         /// `error`, `warn`, `info`, `debug` or `trace`.
-        log_level: LogLevel = r#""info""#, Live, Machine;
+        log_level: LogLevel = r#""info""#, Live, Machine, OUTSIDE;
         /// Log files older than this are deleted.
-        log_retention: Duration<HOUR, { 3650 * DAY }> = r#""14d""#, Live, Machine;
+        log_retention: Duration<HOUR, { 3650 * DAY }> = r#""14d""#, Live, Machine, OUTSIDE;
     }
 }
 
@@ -173,22 +194,22 @@ table! {
         /// names the user, and holds no password: that comes from the `PGPASSWORD` environment
         /// variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset).
         /// Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`.
-        database: StoreDatabase = r#""managed""#, Boot, Machine;
+        database: StoreDatabase = r#""managed""#, Boot, Machine, OUTSIDE;
         /// The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which
         /// must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config
         /// --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`,
         /// and uses the first that has all three, the newest version first. `bot backup` and
         /// `bot restore` also use `pg_dump` and `pg_restore` from that directory, and with a URL
         /// for `store.database` they look there for the ones of the server's version or newer.
-        postgres_bin: MaybePath = r#""""#, Boot, Machine;
+        postgres_bin: MaybePath = r#""""#, Boot, Machine, OUTSIDE;
         /// `full` flushes each commit to disk before it is acknowledged, so an accepted task
         /// survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit =
         /// off`, which is faster and can lose the last moments of work on a power cut.
-        durability: Durability = r#""full""#, Boot, Machine;
+        durability: Durability = r#""full""#, Boot, Machine, OUTSIDE;
         /// The largest step body the activity log keeps in its row. A larger body, such as a long
         /// tool output, is stored as an attachment file by content hash and the row links it.
         /// Bodies are redacted before this applies, so a secret is in neither place.
-        inline_limit: Size<0, GIB> = r#""64KiB""#, Live, Machine;
+        inline_limit: Size<0, GIB> = r#""64KiB""#, Live, Machine, OUTSIDE;
     }
 }
 
@@ -197,25 +218,25 @@ table! {
     Threads {
         /// `profile/model`, such as `claude/opus`. Empty means the first enabled profile
         /// and its own default model.
-        default_model: ModelRef = r#""""#, Live, Project;
+        default_model: ModelRef = r#""""#, Live, Project, Held("it changes the model every new thread runs on");
         /// Model options by id, such as `effort = "high"`. Each harness lists its options in the
         /// model picker. An option the model lacks is ignored.
-        default_model_options: ModelOptions = "{}", Live, Project;
+        default_model_options: ModelOptions = "{}", Live, Project, Held("it changes the options of the model every new thread runs on");
         /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the harness
         /// lacks is shown as unavailable and never emulated.
-        permission_mode: PermissionMode = r#""auto""#, Live, Machine;
+        permission_mode: PermissionMode = r#""auto""#, Live, Machine, Never(EVERY_BOT);
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
-        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker` and `create_bot`.
-        ask_before: Vec<AskStep> = "[]", Live, Machine;
+        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `create_bot` and `configure`.
+        ask_before: Vec<AskStep> = "[]", Live, Machine, Never(EVERY_BOT);
         /// Where a new thread runs: `project` (the project folder) or `worktree` (a new git
         /// worktree and branch).
-        run_in: RunIn = r#""project""#, Live, Project;
+        run_in: RunIn = r#""project""#, Live, Project, Held("it changes where new threads run");
         /// A message sent while a turn runs: `steer` sends it into the running turn, `queue`
         /// holds it for the next turn. When the harness declines a steer, the message is queued.
-        follow_up: FollowUp = r#""steer""#, Live, Project;
+        follow_up: FollowUp = r#""steer""#, Live, Project, Free;
         /// When to compact a long idle thread: `on_return` (when you send the next message),
         /// `before_cache_expires`, or `off`.
-        idle_compaction: IdleCompaction = r#""on_return""#, Live, Machine;
+        idle_compaction: IdleCompaction = r#""on_return""#, Live, Machine, Free;
     }
 }
 
@@ -223,14 +244,14 @@ table! {
     /// `[worktrees]`. Read by the server.
     Worktrees {
         /// Branch a new worktree from the remote's copy of the base branch instead of the local one.
-        start_from_origin: bool = "true", Live, Project;
+        start_from_origin: bool = "true", Live, Project, Free;
         /// Submodules to check out in a new worktree: `recursive`, `top_level` or `none`.
-        submodules: Submodules = r#""recursive""#, Live, Project;
+        submodules: Submodules = r#""recursive""#, Live, Project, Free;
         /// Remove a thread's worktree and branch when you delete the thread.
-        remove_on_thread_delete: bool = "false", Live, Project;
+        remove_on_thread_delete: bool = "false", Live, Project, Held("it removes worktrees and branches");
         /// Remove a worktree this long after its thread was last active. Empty means never. A
         /// worktree with uncommitted changes is never removed automatically.
-        remove_after: MaybeDuration<HOUR, { 3650 * DAY }> = r#""""#, Live, Project;
+        remove_after: MaybeDuration<HOUR, { 3650 * DAY }> = r#""""#, Live, Project, Held("it removes worktrees and branches");
     }
 }
 
@@ -239,23 +260,23 @@ table! {
     Git {
         /// How often to fetch each open project's remote in the background. Empty turns
         /// background fetch off.
-        fetch_interval: MaybeDuration<30, { 7 * DAY }> = r#""5m""#, Live, Machine;
+        fetch_interval: MaybeDuration<30, { 7 * DAY }> = r#""5m""#, Live, Machine, Free;
         /// How worktree branches are named: `static` (prefix and a short id) or `generated` (a
         /// model names it from the first message).
-        branch_naming: BranchNaming = r#""static""#, Live, Project;
+        branch_naming: BranchNaming = r#""static""#, Live, Project, Free;
         /// Prefix for new branches, followed by `/`.
-        branch_prefix: String = r#""botd""#, Live, Project;
+        branch_prefix: String = r#""botd""#, Live, Project, Free;
         /// Extra instructions for `generated` branch names.
-        branch_instructions: String = r#""""#, Live, Project;
+        branch_instructions: String = r#""""#, Live, Project, Held("it is what a model is told when it writes text for your repository");
         /// `profile/model` used to write commit messages, pull request text and generated branch
         /// names. Empty means the thread's own model.
-        writer_model: ModelRef = r#""""#, Live, Project;
+        writer_model: ModelRef = r#""""#, Live, Project, Held("it changes which model writes text for your repository");
         /// `repo_conventions` (follow the repository's history), `conventional_commits`, or `custom`.
-        commit_style: CommitStyle = r#""repo_conventions""#, Live, Project;
+        commit_style: CommitStyle = r#""repo_conventions""#, Live, Project, Free;
         /// Instructions for commit and pull request text. Required when `commit_style` is `custom`.
-        commit_instructions: String = r#""""#, Live, Project;
+        commit_instructions: String = r#""""#, Live, Project, Held("it is what a model is told when it writes text for your repository");
         /// Fill in the repository's pull request template when it has one.
-        follow_pr_template: bool = "true", Live, Project;
+        follow_pr_template: bool = "true", Live, Project, Free;
     }
 }
 
@@ -266,44 +287,44 @@ table! {
         /// The harness the profile runs: `claude` (Claude Code), `codex`, `pi`, `acp` (any Agent
         /// Client Protocol agent) or `botd` (botd's own harness, which needs a `provider`). Required for
         /// any profile not named `claude`, `codex`, `pi` or `mistral`.
-        harness: HarnessKind = (? "the profile name"), Boot, Machine;
+        harness: HarnessKind = (? "the profile name"), Boot, Machine, OUTSIDE;
         /// Turn the profile off without deleting its table. Threads on a disabled profile stay
         /// readable.
-        enabled: bool = "true", Live, Machine;
+        enabled: bool = "true", Live, Machine, OUTSIDE;
         /// Label in the model picker. Empty means the profile name.
-        display_name: String = r#""""#, Live, Machine;
+        display_name: String = r#""""#, Live, Machine, OUTSIDE;
         /// The harness's executable, as a path or a name looked up on `PATH`. The `botd` harness
         /// runs none.
-        binary: String = (? r#"`"claude"`, `"codex"`, `"pi"` or `"vibe-acp"`"#), Live, Machine;
+        binary: String = (? r#"`"claude"`, `"codex"`, `"pi"` or `"vibe-acp"`"#), Live, Machine, OUTSIDE;
         /// The harness's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
         /// `PI_CODING_AGENT_DIR` or `VIBE_HOME`: an absolute path or one under `~/`. Empty means the harness's default. Set
         /// it to give a profile its own sign-in. An `acp` agent botd does not know has no such
         /// variable, so `home` is refused for it.
-        home: MaybePath = r#""""#, Live, Machine;
+        home: MaybePath = r#""""#, Live, Machine, OUTSIDE;
         /// Extra arguments for the harness, one array item per argument. Only the `acp` harness
         /// passes them, to start the agent in its ACP mode, as in `args = ["acp"]`.
-        args: Vec<String> = "[]", Live, Machine;
+        args: Vec<String> = "[]", Live, Machine, OUTSIDE;
         /// Environment variables to set.
-        env: std::collections::BTreeMap<String, SecretString> = "{}", Live, Machine;
+        env: std::collections::BTreeMap<String, SecretString> = "{}", Live, Machine, OUTSIDE;
         /// Names of variables to pass through from the server's own environment. Nothing else is
         /// passed except the basics (`PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `TERM`, `TMPDIR`) and
         /// the proxy and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, in either
         /// case, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`).
-        inherit_env: Vec<EnvName> = "[]", Live, Machine, credential;
+        inherit_env: Vec<EnvName> = "[]", Live, Machine, OUTSIDE, credential;
         /// Variables whose value is read from a file, such as an API key. Never a Claude plan's
         /// token: a plan signs in through `claude` itself, and `CLAUDE_CODE_OAUTH_TOKEN` and the
         /// CLI's other plan-token variables are refused here, in `env` and in `inherit_env`.
         /// The file must be yours, and no other user may read or write it: the profile is not
         /// started otherwise.
-        env_files: std::collections::BTreeMap<String, CredentialPath> = "{}", Live, Machine, credential;
+        env_files: std::collections::BTreeMap<String, CredentialPath> = "{}", Live, Machine, OUTSIDE, credential;
         /// The provider a `botd` profile sends its model calls to: the name of a
         /// `[providers.<provider>]` table. Required for the `botd` harness, and refused for any
         /// other, whose harness reaches its own models.
-        provider: NameRef = r#""""#, Boot, Machine;
+        provider: NameRef = r#""""#, Boot, Machine, OUTSIDE;
         /// A script that gives a `botd` profile's `web` tools a search: it gets the query as its
         /// one argument and prints the results. Empty means the profile has `fetch` and no
         /// `search`. An absolute path or one under `~/`.
-        search: MaybePath = r#""""#, Boot, Machine;
+        search: MaybePath = r#""""#, Boot, Machine, OUTSIDE;
         /// Hosts a `botd` profile's `fetch` may reach although they are on this machine or its
         /// network: names or addresses, with no scheme or port, as in
         /// `["docs.internal", "10.0.0.7"]`. `fetch` refuses loopback, private, shared
@@ -311,17 +332,17 @@ table! {
         /// reads cannot send it to a service on this machine. The host of the provider's
         /// `base_url` is always allowed. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names,
         /// and botd can check only addresses written in the URL.
-        fetch_allow: Vec<String> = "[]", Boot, Machine;
+        fetch_allow: Vec<String> = "[]", Boot, Machine, OUTSIDE;
         /// Model ids to leave out of the model picker.
-        hidden_models: Vec<String> = "[]", Live, Machine;
+        hidden_models: Vec<String> = "[]", Live, Machine, OUTSIDE;
         /// Close a session's process after this long with no turn running. The thread resumes in
         /// a new process on the next message.
-        idle_timeout: Duration<10, { 7 * DAY }> = r#""5m""#, Live, Machine;
+        idle_timeout: Duration<10, { 7 * DAY }> = r#""5m""#, Live, Machine, OUTSIDE;
         /// How many sessions the profile runs at once, from 1 to 64. A turn that needs a new
         /// session while the profile is at the cap closes its longest-idle session first; when
         /// every session is running a turn, it waits until one closes. A plan's limits assume
         /// ordinary, individual use, and the cap keeps an always-on server within it.
-        max_sessions: MaxSessions = "5", Live, Machine;
+        max_sessions: MaxSessions = "5", Live, Machine, OUTSIDE;
     }
 }
 
@@ -332,14 +353,14 @@ table! {
         /// The provider's wire format: `mistral` (Mistral's chat completions) or `openai` (any
         /// OpenAI-compatible server, such as Ollama, LM Studio or vLLM). Required for any
         /// provider not named `mistral` or `openai`.
-        api: Api = (? "the provider name"), Boot, Machine;
+        api: Api = (? "the provider name"), Boot, Machine, OUTSIDE;
         /// Where requests go, such as `http://127.0.0.1:11434/v1`. The key goes only there.
-        base_url: HttpUrl = (? r#"`"https://api.mistral.ai/v1"` for `mistral` and `"https://api.openai.com/v1"` for `openai`"#), Boot, Machine;
+        base_url: HttpUrl = (? r#"`"https://api.mistral.ai/v1"` for `mistral` and `"https://api.openai.com/v1"` for `openai`"#), Boot, Machine, OUTSIDE;
         /// A file that holds the API key: an absolute path or one under `~/`. Leave it out for a
         /// server that needs no key, such as one on this machine. The file must be yours, and no
         /// other user may read or write it: the profiles that use the provider are not started
         /// otherwise.
-        key_file: CredentialPath = (? "no key"), Boot, Machine, credential;
+        key_file: CredentialPath = (? "no key"), Boot, Machine, OUTSIDE, credential;
     }
 }
 
@@ -347,12 +368,12 @@ table! {
     /// `[hosts.<name>]`. Read by the client. A server this client can reach.
     Host {
         /// Routes to try in order. The first that connects is used. See the route keys below.
-        routes: Routes = (? r#"`[{ kind = "socket" }]` for `local`, else required"#), Boot, Machine;
+        routes: Routes = (? r#"`[{ kind = "socket" }]` for `local`, else required"#), Boot, Machine, OUTSIDE;
         /// Connect to this host when none is named. At most one host may set it.
-        default: bool = "false", Boot, Machine;
+        default: bool = "false", Boot, Machine, OUTSIDE;
         /// When a `socket` route finds no server running, start one in the background and wait
         /// for it. Has no effect on other routes.
-        autostart: bool = "true", Boot, Machine;
+        autostart: bool = "true", Boot, Machine, OUTSIDE;
     }
 }
 
@@ -361,34 +382,34 @@ table! {
     Tui {
         /// Rex integration: `auto` detects Rex from its environment variables and a status query.
         /// `off` never uses it.
-        rex: Rex = r#""auto""#, Boot, Machine;
+        rex: Rex = r#""auto""#, Boot, Machine, Free;
         /// Capture mouse clicks and scrolling. Turn it off to let the terminal select text.
-        mouse: bool = "true", Live, Machine;
+        mouse: bool = "true", Live, Machine, Free;
         /// The lines drawn around the conversation, the composer and the task pane: `rounded`,
         /// `plain`, `thick`, `double`, or `none` for no lines at all.
-        border: Border = r#""rounded""#, Live, Machine;
+        border: Border = r#""rounded""#, Live, Machine, Free;
         /// How the panes sit together: `boxed` draws a box around each pane, `relaxed` adds a
         /// space around each box, and `compact` draws only one line between panes.
-        panes: Panes = r#""boxed""#, Live, Machine;
+        panes: Panes = r#""boxed""#, Live, Machine, Free;
         /// `wide` (panels side by side), `narrow` (one panel at a time with a tab bar), or `auto`.
-        layout: Layout = r#""auto""#, Live, Machine;
+        layout: Layout = r#""auto""#, Live, Machine, Free;
         /// With `layout = "auto"`, use the narrow layout when the terminal is narrower than this
         /// many columns.
-        narrow_below: u16 = "100", Live, Machine;
+        narrow_below: u16 = "100", Live, Machine, Free;
         /// Tool calls in the transcript: `show_all`, `hide_successful` or `hide_all`.
-        tool_calls: ToolCalls = r#""show_all""#, Live, Machine;
+        tool_calls: ToolCalls = r#""show_all""#, Live, Machine, Free;
         /// `unified` or `split` (old and new side by side, in the wide layout only).
-        diff_layout: DiffLayout = r#""unified""#, Live, Machine;
+        diff_layout: DiffLayout = r#""unified""#, Live, Machine, Free;
         /// Hide changes that only touch whitespace.
-        diff_ignore_whitespace: bool = "false", Live, Machine;
+        diff_ignore_whitespace: bool = "false", Live, Machine, Free;
         /// Wrap long lines in the transcript. Off, long lines scroll sideways.
-        word_wrap: bool = "true", Live, Machine;
+        word_wrap: bool = "true", Live, Machine, Free;
         /// `24h` or `12h`.
-        time_format: TimeFormat = r#""24h""#, Live, Machine;
+        time_format: TimeFormat = r#""24h""#, Live, Machine, Free;
         /// Order threads within a project by `updated` or `created`.
-        thread_sort: ThreadSort = r#""updated""#, Live, Machine;
+        thread_sort: ThreadSort = r#""updated""#, Live, Machine, Free;
         /// Ask before deleting a thread, reverting a checkpoint or cancelling a task.
-        confirm_destructive: bool = "true", Live, Machine;
+        confirm_destructive: bool = "true", Live, Machine, Held("it turns off the question before something is deleted, reverted or cancelled");
     }
 }
 
@@ -401,6 +422,7 @@ pub const BINDING: KeyDef = KeyDef {
     applies: Applies::Live,
     scope: Scope::Machine,
     names_credential: false,
+    agent: Held("a binding can hide or remap the keys you rely on"),
     doc: "The keys bound to an action in a context. An empty array unbinds the action.",
 };
 
@@ -409,14 +431,14 @@ table! {
     Notifications {
         /// What to notify about: `decision` (something waits on you), `task_finished`,
         /// `task_failed`, `turn_finished`, `turn_failed`.
-        events: Vec<NotificationEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine;
+        events: Vec<NotificationEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine, OUTSIDE;
         /// Ring the terminal bell.
-        bell: bool = "true", Live, Machine;
+        bell: bool = "true", Live, Machine, OUTSIDE;
         /// Show an operating system notification, through `osascript` on macOS or `notify-send`
         /// on Linux.
-        desktop: bool = "false", Live, Machine;
+        desktop: bool = "false", Live, Machine, OUTSIDE;
         /// Do not notify about the thread that is on screen.
-        skip_when_visible: bool = "true", Live, Machine;
+        skip_when_visible: bool = "true", Live, Machine, OUTSIDE;
     }
 }
 
@@ -424,13 +446,13 @@ table! {
     /// `[schedule]`. Read by the server.
     Schedule {
         /// Off, no scheduled task fires. Tasks are kept.
-        enabled: bool = "true", Live, Machine;
+        enabled: bool = "true", Live, Machine, Held("it turns every scheduled task on or off");
         /// A fire time missed while the server was down: `run_once` runs it once after start,
         /// `skip` waits for the next.
-        missed: MissedFire = r#""run_once""#, Live, Machine;
+        missed: MissedFire = r#""run_once""#, Live, Machine, Free;
         /// IANA time zone for daily times, such as `Europe/Amsterdam`. Empty means the server
         /// machine's time zone.
-        timezone: String = r#""""#, Live, Machine;
+        timezone: String = r#""""#, Live, Machine, Free;
     }
 }
 
@@ -441,12 +463,12 @@ table! {
         /// `chief` is the bot botd writes on first start. Empty means each command must
         /// name one. The name is checked against `bots/` when it is used, not when the
         /// file loads.
-        default: NameRef = r#""chief""#, Live, Machine;
+        default: NameRef = r#""chief""#, Live, Machine, Held("it changes which bot answers when you name none");
         /// How many steps from one bot to another one action may cause: a message, a handed-off
         /// task or an escalation counts one, and what the bot that receives it does in turn counts
         /// the next. A step past the limit is refused and raised to you. `0` lets no bot reach
         /// another.
-        max_hops: MaxHops = "6", Live, Machine;
+        max_hops: MaxHops = "6", Live, Machine, Never(EVERY_BOT);
     }
 }
 
@@ -455,21 +477,21 @@ table! {
     Ask {
         /// After the first reply: `once` prints it and exits, `continue` waits in the terminal for
         /// another question, `tui` opens the session in the TUI.
-        mode: AskMode = r#""once""#, Live, Machine;
+        mode: AskMode = r#""once""#, Live, Machine, Free;
         /// Where an ask runs: `scratch` (a folder of its own under botd's data directory) or
         /// `here` (the project around the current directory, as `bot new` finds it).
-        run_in: AskIn = r#""scratch""#, Live, Machine;
+        run_in: AskIn = r#""scratch""#, Live, Machine, Held("it changes where your next `bot ask` runs");
         /// A preset whose model, options, instructions, permission mode and tools an ask uses
         /// instead of the keys below. Empty means the keys below.
-        preset: NameRef = r#""""#, Live, Machine;
+        preset: NameRef = r#""""#, Live, Machine, Held("it changes which preset your next `bot ask` runs with");
         /// `profile/model`.
-        model: ModelRef = (? "`threads.default_model`"), Live, Machine;
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model your next `bot ask` runs on");
         /// Model options by id.
-        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Held("it changes the model your next `bot ask` runs on");
         /// The kinds of tool an ask may use, as in a preset. `bot ask --here` adds `read`.
-        tools: Vec<ToolClass> = r#"["web"]"#, Live, Machine;
+        tools: Vec<ToolClass> = r#"["web"]"#, Live, Machine, TOOLS;
         /// Given to the agent ahead of the first question.
-        instructions: String = r#""Answer briefly, in plain text that reads well in a terminal.""#, Live, Machine;
+        instructions: String = r#""Answer briefly, in plain text that reads well in a terminal.""#, Live, Machine, Held("it is what an agent is told when you ask");
     }
 }
 
@@ -481,7 +503,7 @@ table! {
         /// turns memory off. Over TCP the address must be HTTPS unless it is loopback. Tokens
         /// for a server over TCP are not config: `bot memory login <bot>` stores them in
         /// `client/memory-tokens.toml`.
-        server: MemoryServer = r#""botmemd""#, Boot, Machine;
+        server: MemoryServer = r#""botmemd""#, Boot, Machine, OUTSIDE;
     }
 }
 
@@ -490,15 +512,15 @@ table! {
     Botmemd {
         /// Percent of weight each fresh citation adds to a match in the cued layer. `0` ranks
         /// by text alone.
-        citation_weight: Percent = "50", Boot, Machine;
+        citation_weight: Percent = "50", Boot, Machine, Held("it changes what every bot remembers and reads");
         /// How long until a citation counts half.
-        citation_half_life: Duration<DAY, { 3650 * DAY }> = r#""30d""#, Boot, Machine;
+        citation_half_life: Duration<DAY, { 3650 * DAY }> = r#""30d""#, Boot, Machine, Held("it changes what every bot remembers and reads");
         /// How far back the recent layer reaches for the bot's episodes.
-        recent_window: Duration<HOUR, { 3650 * DAY }> = r#""14d""#, Boot, Machine;
+        recent_window: Duration<HOUR, { 3650 * DAY }> = r#""14d""#, Boot, Machine, Held("it changes what every bot remembers and reads");
         /// How soon an intent must fall due to stand in the recent layer.
-        due_window: Duration<HOUR, { 3650 * DAY }> = r#""7d""#, Boot, Machine;
+        due_window: Duration<HOUR, { 3650 * DAY }> = r#""7d""#, Boot, Machine, Held("it changes what every bot remembers and reads");
         /// How many characters of the event the cued layer searches with.
-        search_chars: u16 = "1000", Boot, Machine;
+        search_chars: u16 = "1000", Boot, Machine, Held("it changes what every bot remembers and reads");
     }
 }
 
@@ -507,22 +529,22 @@ table! {
     BotFile {
         /// The bot's stable id, which keeps its standing thread and its history when the file is
         /// renamed. Without it the id comes from the file name. No two files may have one id.
-        id: Uuid = (? "derived from the name"), Live, Machine;
+        id: Uuid = (? "derived from the name"), Live, Machine, Never("the id makes a bot the bot it is, with its history and memory");
         /// Shown beside the bot in the TUI and in `bot run --help`.
-        description: String = r#""""#, Live, Machine;
+        description: String = r#""""#, Live, Machine, Free;
         /// Standing instructions, given to the agent ahead of everything else in its thread.
-        instructions: String = (!), Live, Machine;
+        instructions: String = (!), Live, Machine, Free;
         /// `profile/model`.
-        model: ModelRef = (? "`threads.default_model`"), Live, Machine;
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Free;
         /// Model options by id.
-        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Free;
         /// The bot's own permission mode. Worker threads it starts take theirs from
         /// their preset or `[threads]`.
-        permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine;
+        permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine, MODE;
         /// The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`, and under it: no absolute
         /// path and no `..`. Empty means no soul. A file named here that does not exist is an
         /// error that names it.
-        soul: String = (? "`bots/<name>.soul.md`"), Live, Machine;
+        soul: String = (? "`bots/<name>.soul.md`"), Live, Machine, Held("it names the file the bot's soul is read from");
     }
 }
 
@@ -531,27 +553,36 @@ table! {
     Access {
         /// The bot this one reports to. Empty means it reports to you. A loop, or a name with no
         /// bot file, makes the file unusable and names the bots involved.
-        reports_to: ReportsTo = r#""""#, Live, Machine;
+        reports_to: ReportsTo = r#""""#, Live, Machine, ACCESS;
         /// Bots it may message on its own: names, and the groups `manager`, `reports`, `team`,
         /// `peers` and `all`. A bot may always answer a message it received.
-        talk_to: Vec<Target> = "[]", Live, Machine;
+        talk_to: Vec<Target> = "[]", Live, Machine, ACCESS;
         /// Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its
         /// own task waits for it. Empty by default: a bot hands a task to no bot until its file
         /// says so.
-        delegate_to: Vec<Target> = "[]", Live, Machine;
+        delegate_to: Vec<Target> = "[]", Live, Machine, ACCESS;
         /// Whether it may take a question or blocker to the bot it reports to, and so message
         /// that bot about a task they share. A bot that reports to you escalates as a decision in
         /// your queue.
-        escalate: bool = "true", Live, Machine;
+        escalate: bool = "true", Live, Machine, ACCESS;
         /// Whose steps in `bot log` it may read: `none`, `reports` or `team`. A bot that oversees
         /// a bot may also message it about a task they share.
-        oversee: Oversee = r#""none""#, Live, Machine;
+        oversee: Oversee = r#""none""#, Live, Machine, ACCESS;
         /// `no`, `ask` (you see the whole file in the decision queue before it is written) or
         /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
-        create_bots: CreateBots = r#""no""#, Live, Machine;
+        create_bots: CreateBots = r#""no""#, Live, Machine, ACCESS;
+        /// What it may change through `bot`: `self` (its own file and soul), `settings` (`config.toml`
+        /// and the presets), bot names, and the groups `manager`, `reports`, `team`, `peers` and
+        /// `all`. A change to any `[access]` table, `ask_before` list or permission mode always waits
+        /// for your yes, and a bot never gives any bot more access than it has.
+        configure: Vec<ConfigureTarget> = "[]", Live, Machine, ACCESS;
+        /// What happens when it changes a soul it may configure: `ask` (the diff waits for your
+        /// yes), `tell` (written at once, and the diff is in `bot log`) or `locked` (only you can
+        /// change it). The setting of the bot whose soul changes decides.
+        soul: SoulPolicy = r#""ask""#, Live, Machine, ACCESS;
         /// Steps that wait for your approval: `message_bot` (which also holds an escalation to a
-        /// bot), `hand_off_task`, `start_worker` and `create_bot`.
-        ask_before: Vec<AskStep> = "[]", Live, Machine;
+        /// bot), `hand_off_task`, `start_worker`, `create_bot` and `configure`.
+        ask_before: Vec<AskStep> = "[]", Live, Machine, ACCESS;
     }
 }
 
@@ -570,24 +601,24 @@ table! {
     /// A preset file, `presets/<name>.toml`.
     PresetFile {
         /// Shown in the preset picker and to bots choosing a preset.
-        description: String = r#""""#, Live, Machine;
+        description: String = r#""""#, Live, Machine, Free;
         /// Given to the agent ahead of the prompt.
-        instructions: String = (!), Live, Machine;
+        instructions: String = (!), Live, Machine, Held("it is what an agent is told when a session starts from the preset");
         /// `profile/model`.
-        model: ModelRef = (? "`threads.default_model`"), Live, Machine;
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model a session from the preset runs on, and `bot ask` uses the preset you name in `ask.preset`");
         /// Model options by id.
-        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Held("it changes the options of the model a session from the preset runs on");
         /// As in `[threads]`.
-        permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine;
+        permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine, MODE;
         /// Start in plan mode, where the agent proposes a plan before it edits. Needs a harness
         /// with plan mode.
-        plan: bool = "false", Live, Machine;
+        plan: bool = "false", Live, Machine, Held("it changes whether a session from the preset plans before it edits");
         /// `project` or `worktree`.
-        run_in: RunIn = (? "`threads.run_in`"), Live, Machine;
+        run_in: RunIn = (? "`threads.run_in`"), Live, Machine, Held("it changes where a session from the preset runs");
         /// The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read
         /// files), `edit` (change files) and `shell` (run commands). botd never emulates a
         /// limit: a thread whose harness cannot hold the agent to this list does not start.
-        tools: Vec<ToolClass> = r#"["read", "edit", "shell", "web"]"#, Live, Machine;
+        tools: Vec<ToolClass> = r#"["read", "edit", "shell", "web"]"#, Live, Machine, TOOLS;
     }
 }
 
@@ -596,9 +627,9 @@ table! {
     Script {
         /// A shell command, run with `sh -c` in the thread's folder (the project or its
         /// worktree). `<name>` is lowercase letters, digits and `-`.
-        command: String = (!), Live, Project;
+        command: String = (!), Live, Project, OUTSIDE;
         /// Shown in the command palette.
-        description: String = r#""""#, Live, Project;
+        description: String = r#""""#, Live, Project, Free;
     }
 }
 
@@ -606,11 +637,11 @@ table! {
     /// `[worktree]` in `.botd.toml`.
     WorktreeSetup {
         /// Commands run in order in each new worktree, before the agent starts.
-        setup: Vec<String> = "[]", Live, Project;
+        setup: Vec<String> = "[]", Live, Project, OUTSIDE;
         /// Hold the thread's first turn until setup finishes. Off, the agent starts while setup runs.
-        wait_for_setup: bool = "true", Live, Project;
+        wait_for_setup: bool = "true", Live, Project, Free;
         /// Commands run in a worktree just before botd removes it.
-        teardown: Vec<String> = "[]", Live, Project;
+        teardown: Vec<String> = "[]", Live, Project, OUTSIDE;
     }
 }
 

@@ -8,6 +8,7 @@ botd installs three programs. `bot` is the one you use: it opens the terminal UI
 A few rules hold for every command:
 
 - `-c table.key=value` sets a [configuration](./configuration.md) key for one run. Repeat it for more keys.
+- `--host <name>` runs the command against a daemon from [`[hosts]`](./configuration.md#hostsname), such as one on another machine, instead of the default host. `bot config`, `bot soul`, `bot backup`, `bot restore` and `bot bridge` work on this machine only and refuse it.
 - An id, of a task, session, thread, decision, memory or step, can be given as a prefix of it when the prefix names one thing. Lists print the fewest digits that do, eight at least.
 - A command that takes words (a prompt, a question, a thought) reads them from standard input when you give `-`, or give none and the input is not a terminal.
 - `--json` prints JSON for scripts, where a command has it.
@@ -207,8 +208,37 @@ Sees and fixes what a bot remembers, through the memory server that [`memory.ser
 | `forget <bot> <id>` | Forget a memory. |
 | `export <bot> <dir>`, `import <bot> <dir>` | Write the mind to a folder as Markdown files, or add one. An imported file whose id the mind holds replaces that memory. |
 | `login <bot>` | Store the bot's token for a server reached over TCP, read from standard input, in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`. Tokens never go in `config.toml`. |
+| `check [<server>]` | Check a memory server against the memory protocol and Priming. See below. |
 
 An export or import travels in one message of the [wire protocol](./specs/wire/framing.md), at most 16 MiB; with botmemd, copy the mind's folder for anything larger. The server gets two minutes for an export or import, and ten seconds for any other call. This build reaches a server over TCP only with `http://` on a loopback address.
+
+### `bot memory check`
+
+```sh
+bot memory check                          # the server memory.server names
+bot memory check /run/user/1000/mymemory.sock
+bot memory check http://127.0.0.1:4673 --json
+```
+
+Checks a memory server against the [memory protocol](./specs/memory.md) and the promises of [Priming](./specs/priming.md) a client can see from outside. It talks to the server itself, not through botd. It sends every call the server lists, with good input and bad, and prints each rule on one line: `pass`, `FAIL` or `skip`, and why. It exits 0 when no rule fails and 1 when one does. `--json` prints the report as one line of JSON for scripts.
+
+| Rule | What it holds the server to |
+| --- | --- |
+| `capabilities` | `GET /v1/capabilities` names protocol `0.1`, Priming `0.6-draft`, the server, and only known calls, each once. |
+| `prime-and-remember` | Capabilities list `prime` and `remember`. `remember` answers `201` with an id, and `prime` answers `200`. |
+| `answer-schema` | A priming has every field [`answer.schema.json`](./specs/priming/answer.schema.json) requires, and each `ref` is the start of its id and names one memory. |
+| `memory-block` | Each layer's text is its items rendered by [the memory block](./specs/priming.md#the-memory-block) rules, byte for byte, and each item's `tokens` is right. |
+| `budget` | Each layer's items fit the budget sent. With every budget 0, each layer is empty and `left_out` counts the memory that filled it. |
+| `hashes` | `standing.hash` and `context_hash` are the SHA-256 Priming names. The current standing hash, sent with another event, gives `{hash, unchanged: true}` alone, and a stale one gives the text again. |
+| `decision-id` | Every priming has a decision id of its own. |
+| `remembered-is-found` | A remembered episode comes back in a priming whose event repeats its words, or in `list` where the server offers it. |
+| `agent-required` | On a socket, a call with no `Memory-Agent`, or a name that breaks the rule, gets `400`. Over TCP, no token or an unknown one gets `401`. |
+| `person-refused` | `prime` and `remember` as the person get `403`. Skipped over TCP, where the person signs in with a token of their own. |
+| `bad-body` | A body that is not JSON, an empty event, a budget over 20,000, an unknown kind or source type, and a `null` in a payload each get `400` with the protocol's error body. |
+| `listed-calls` | Each curation call the server lists answers good input, and refuses bad input: `404` for an unknown id, `400` for a bad query or body. Skipped when it lists none. |
+| `unlisted-calls` | Each curation call the server leaves out answers `501` with `unsupported`. Skipped when it lists them all. |
+
+The check acts as its own agent, `botd-check`, and never as one of your bots or as you. It writes a few memories in that agent's mind and forgets them at the end when the server offers `forget`. When it cannot, it says so and lists the ids it left. A server reached over TCP needs a token for `botd-check`, stored with `bot memory login botd-check`. It does not check the promises that need a second channel, such as a memory never reaching a channel whose readers may not see it.
 
 ## `bot log`
 
@@ -259,7 +289,8 @@ The kinds:
 | `session.started`, `session.stopped` | botd opened or closed a harness session. |
 | `memory.prime`, `memory.remember`, `memory.curate` | A call to the memory server. |
 | `bot.soul_refused`, `bot.remember_dropped` | A turn ran with no soul, or was never recorded in memory. The summary says why. |
-| `bot.access_refused` | An agent of a bot asked to reach another bot, or to write one, and its `[access]` table did not allow it, or a chain of bots passed `max_hops`. The summary says which key would allow it. |
+| `bot.access_refused` | An agent of a bot asked to reach another bot, to write one, or to change a setting, a bot file or a soul with `bot`, and its `[access]` table did not allow it, or a chain of bots passed `max_hops`. The summary says which key would allow it. |
+| `config.changed` | A setting, a bot file, a preset or a soul was changed, by you or by an agent of a bot with `bot config set`, `bot config unset` or `bot soul edit`. The body holds the file, the key and the diff, and the step is by whoever made the change. A secret's value is never in the diff. |
 | `command.refused` | A command the server did not accept, and why. |
 | `log.pruned`, `log.dropped` | A prune, or steps dropped while the database was away. |
 | `event.<type>` | A domain event, such as `event.turn_settled`. |
@@ -360,14 +391,53 @@ bot config path                        # all five botd directories
 
 Reads, changes and checks configuration. [Configuration](./configuration.md#the-bot-config-command) lists every key.
 
+`set` and `unset` print the change as a diff, or say that the file already said so. When a server runs, they go to it: it checks a change from a bot's agent against that bot's [`[access]`](./configuration.md#access), and a change from you against nothing, and it records each as a `config.changed` step in [`bot log`](#bot-log). With no server running, only you can be asking, and the files are changed directly. A change that waits for your yes prints `waiting` and the decision's id, and is answered with [`bot decide`](#bot-decide). An agent that botd runs for a bot is told apart from you by the process its command runs in, and its steps are authored by the bot, with `tool` as the way they came.
+
 | Command | What it does |
 | --- | --- |
 | `path [kind]` | Print a botd directory (`config`, `data`, `state`, `cache`, `runtime`), or all five. |
 | `get <key>` | Print a key's effective value and the layer it came from. |
-| `set <key> <value>` | Validate a value, then write it to `config.toml` in place. |
-| `unset <key>` | Remove a key from `config.toml`, so its default applies. |
+| `set [--bot <name> \| --preset <name>] <key> <value>` | Validate a value, then write it in place: to `config.toml`, or to a bot's file or a preset. |
+| `unset [--bot <name> \| --preset <name>] <key>` | Remove a key, so its default applies. |
 | `check [file]` | Validate the configuration, or one config, bot, preset or `.botd.toml` file. |
 | `schema` | Print the schema: `--format json` (for editor completion) or `markdown`, and `--file config`, `project`, `bot` or `preset`. |
+
+## `bot soul`
+
+```sh
+bot soul show writer
+echo "# writer\nPlain and dry." | bot soul edit writer
+bot soul edit writer          # opens $EDITOR on a terminal
+```
+
+Reads and writes a bot's [soul](./souls.md). `show <bot>` prints it. `edit <bot>` reads the new text from standard input when it is not a terminal and opens `$EDITOR` when it is. The change is checked and recorded like any [`bot config`](#bot-config) change, and what happens to it follows the `soul` key of the bot whose soul it is: `ask` waits for your yes in the decision queue, `tell` writes it at once, and `locked` refuses an agent. You are never held to those.
+
+## `bot bridge`
+
+```sh
+ssh nas bot bridge
+```
+
+Copies its standard input and output to the daemon on its own machine, starting it first when none runs and the `local` host's `autostart` allows. You rarely run it yourself: a host's bridge route runs it on the other machine, over SSH or Tailscale SSH, and `bot` on this machine talks to that daemon through it.
+
+```toml
+[hosts.nas]
+routes = [{ kind = "bridge", command = ["ssh", "nas", "bot", "bridge"] }]
+```
+
+Then `bot --host nas` opens the TUI on the daemon on `nas`, and the commands that talk to a daemon take `--host nas` too. A folder on this machine means nothing to `nas`, so name a project by its full path there: `bot --host nas new --project /srv/site`.
+
+- **No prompts.** The bridge runs outside the terminal's foreground, so it cannot ask for a password or a passphrase. Use a key in your SSH agent, or Tailscale SSH. A bridge that fails shows what its command printed.
+- **Who you are there.** The bridge reads no frames. The daemon on `nas` sees an operator on its own socket, since SSH already checked who you are. That holds for anything that can run `ssh nas`, an agent on this machine included, so give agents no SSH key you would not let them use.
+
+## `bot help`
+
+```sh
+bot help --agent
+bot help config set
+```
+
+`bot help <command>` prints that command's help. `bot help --agent` prints the whole command reference an agent reads: a preface on how access works, then a section for every command and subcommand, made from the commands themselves, so it names every command `bot` has and cannot go stale. The built-in botd skill points each agent botd runs at it.
 
 ## `botd`
 

@@ -207,6 +207,21 @@
     "type": "too_long"
   },
   {
+    "field": "setting_key",
+    "limit": 200,
+    "type": "too_long"
+  },
+  {
+    "field": "setting",
+    "limit": 8000,
+    "type": "too_long"
+  },
+  {
+    "field": "soul",
+    "limit": 16000,
+    "type": "too_long"
+  },
+  {
     "task": "00000000-0000-0000-0000-00000000007a",
     "type": "no_such_task"
   },

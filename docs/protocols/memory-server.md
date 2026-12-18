@@ -37,7 +37,15 @@ For a TCP server, give botd each bot's token with `bot memory login <bot>`. [`bo
 
 ## 6. Check it
 
-Send a message to a bot, then read the steps botd took:
+Run the protocol's checks against your server:
+
+```sh
+bot memory check /run/user/1000/mymemory.sock
+```
+
+It sends every call you list, with good input and bad, and prints each rule as `pass`, `FAIL` or `skip` with one line of why. It exits 1 when a rule fails, so it can run in your server's tests. It writes only as the agent `botd-check`, and forgets what it wrote when you offer `forget`. [`bot memory check`](../commands.md#bot-memory-check) lists every rule.
+
+Then send a message to a bot, and read the steps botd took:
 
 ```sh
 bot log
@@ -45,8 +53,39 @@ bot log
 
 A turn your server primed and recorded shows no memory steps marked as failed or dropped. `bot memory list <bot>` reads the bot's mind back through your server, for the calls you offer.
 
+## Build it in Rust
+
+The `botd-memory-server` crate in this repository does steps 1 and 2 for you, and botmemd is built on it. Implement its `Server` trait: `prime` returns the memories for each layer, and `remember` stores one. The crate reads `Memory-Agent`, checks every body, keeps an agent to its own mind and the person's, renders and hashes the layers, picks the decision id, and answers `GET /v1/capabilities`. A curation call you leave out of `Server::CALLS` answers `501`.
+
+```rust
+use botd_memory_server::body::RememberBody;
+use botd_memory_server::memory::Mind;
+use botd_memory_server::priming::{Layers, PrimeRequest};
+use botd_memory_server::{ApiError, Server, ServerInfo, Socket, serve};
+use uuid::Uuid;
+
+struct Forgetful;
+
+impl Server for Forgetful {
+    fn prime(&self, _agent: &Mind, request: &PrimeRequest) -> Result<Layers, ApiError> {
+        Ok(Layers::fit(request.budget, vec![], vec![], vec![]))
+    }
+
+    fn remember(&self, _agent: &Mind, _body: RememberBody) -> Result<Uuid, ApiError> {
+        Ok(Uuid::now_v7())
+    }
+}
+
+let info = ServerInfo { name: "forgetful", version: "0.1.0", policy_version: "forgetful.v1" };
+let socket = Socket::bind("/run/user/1000/forgetful.sock".as_ref())?;
+serve(Forgetful, info, socket, std::future::pending()).await;
+```
+
+`Layers::fit` fits each layer's items, best first, to the request's budget, and counts what it left out. The crate serves the Unix socket only for now; serving over TCP with bearer tokens is not in it yet.
+
 ## Next
 
 - [Priming](../specs/priming.md): every rule a memory server keeps.
 - [Memory protocol](../specs/memory.md): the curation calls, the file format and the errors.
 - [botmemd](../botmemd.md): how the reference server fills each layer.
+- [Client packages](https://github.com/odonckers/botd/blob/main/plans/sdks.md): the plan for packages in TypeScript, Python and Go that serve the memory protocol for you, as `botd-memory-server` does in Rust.

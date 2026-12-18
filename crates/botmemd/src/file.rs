@@ -50,7 +50,7 @@ impl MemoryFile {
     }
 
     /// A new file for a memory, its keys in the order the docs show.
-    pub fn new(memory: &Memory) -> Self {
+    pub fn new(memory: &Memory, cited_ids: &[Uuid]) -> Self {
         let mut file = Self {
             front: DocumentMut::new(),
             content: memory.content.clone(),
@@ -66,8 +66,8 @@ impl MemoryFile {
             file.set_str("channel_id", &channel.to_string());
         }
         file.set_time("valid_to", memory.valid_to);
-        if !memory.cited_ids.is_empty() {
-            file.set_ids("cited_ids", &memory.cited_ids);
+        if !cited_ids.is_empty() {
+            file.set_ids("cited_ids", cited_ids);
         }
         if !memory.payload.is_empty() {
             let mut table = Table::new();
@@ -190,8 +190,13 @@ impl MemoryFile {
             recorded_at: time(front, "recorded_at")?.unwrap_or(changed),
             updated_at: changed,
             payload,
-            cited_ids: ids(front, "cited_ids")?,
         })
+        .and_then(|memory| self.cited_ids().map(|_| memory))
+    }
+
+    /// The ids an episode's turn cited.
+    pub fn cited_ids(&self) -> Result<Vec<Uuid>, Unreadable> {
+        ids(&self.front, "cited_ids")
     }
 }
 
@@ -241,18 +246,6 @@ fn time(front: &DocumentMut, key: &str) -> Result<Option<OffsetDateTime>, Unread
     times::parse(&text)
         .map(Some)
         .ok_or_else(|| unreadable(format!("`{key}` is not a date and time with an offset.")))
-}
-
-/// Whether TOML holds `json` exactly: it has no `null`, and its integers
-/// fit in 64 signed bits.
-pub fn toml_holds(json: &Json) -> bool {
-    match json {
-        Json::Null => false,
-        Json::Bool(_) | Json::String(_) => true,
-        Json::Number(n) => n.is_i64() || n.is_f64(),
-        Json::Array(items) => items.iter().all(toml_holds),
-        Json::Object(map) => map.values().all(toml_holds),
-    }
 }
 
 /// JSON as a TOML value, or `None` when TOML cannot hold it exactly.

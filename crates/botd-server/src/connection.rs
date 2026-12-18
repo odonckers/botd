@@ -19,6 +19,7 @@ use tokio::time::timeout;
 
 use crate::activity;
 use crate::captures;
+use crate::configure;
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
 use crate::tasks;
 
@@ -96,7 +97,9 @@ fn no_origin(id: CallId) -> ServerFrame {
 ///
 /// An agent may describe the server and read the activity of its own
 /// thread, which the request handler scopes to the thread the ledger names
-/// for its process. It reads nothing else, and changes nothing.
+/// for its process. It may also ask to `configure`, which the engine checks
+/// against the access of its bot. It reads nothing else, and changes nothing
+/// but that.
 ///
 /// An observer is a peer the server could not identify. It may read the
 /// event log, as before, but not the activity log, which holds more than
@@ -111,7 +114,9 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::ItemOutput { .. }
         | RequestBody::ReadTask { .. } => reader,
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
-        RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
+        RequestBody::QueryActivity { .. } | RequestBody::Configure { .. } => {
+            matches!(role, Role::Operator | Role::Agent)
+        }
         RequestBody::ThreadCommand { .. }
         | RequestBody::ProjectCommand { .. }
         | RequestBody::BotCommand { .. }
@@ -353,6 +358,10 @@ async fn request(
         RequestBody::CurateMemory { bot, mind, call } => {
             curate(context, id, by, bot, mind, call).await
         }
+        RequestBody::Configure { change } => reply(
+            id,
+            configure::answer(&context.engine, caller, by, change).await,
+        ),
         RequestBody::QueryActivity { query } => reply(
             id,
             activity::query(&context.engine, caller, log_turn, query).await,
@@ -698,6 +707,27 @@ mod tests {
             assert_eq!(allowed(role, &read), reads, "{role:?} reading");
             assert_eq!(allowed(role, &submit), changes, "{role:?} submitting");
             assert_eq!(allowed(role, &cancel), changes, "{role:?} cancelling");
+        }
+    }
+
+    /// A change of settings is made by a person, or by an agent held to its
+    /// bot's access; an observer only reads, and a stranger does nothing.
+    #[test]
+    fn a_configure_request_is_for_operators_and_agents_alone() {
+        use botd_domain::{ConfigChange, ConfigFile};
+        let change = RequestBody::Configure {
+            change: ConfigChange::Unset {
+                file: ConfigFile::Settings,
+                key: "tui.mouse".to_owned(),
+            },
+        };
+        for (role, may) in [
+            (Role::Operator, true),
+            (Role::Agent, true),
+            (Role::Observer, false),
+            (Role::Unknown, false),
+        ] {
+            assert_eq!(allowed(role, &change), may, "{role:?}");
         }
     }
 

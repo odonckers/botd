@@ -1,7 +1,7 @@
-//! The memory protocol's routes over HTTP/1.1.
+//! The memory protocol's routes over HTTP/1.1, answered by a [`Server`].
 
 use std::convert::Infallible;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full, Limited};
@@ -10,42 +10,57 @@ use hyper::{Method, Request, Response, StatusCode};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::body;
+use crate::body::{self, PrimeBody};
+use crate::curation::{Call, ListQuery};
 use crate::error::{ApiError, Code};
 use crate::memory::{Kind, Mind, from_word};
-use crate::store::{ListQuery, Store};
+use crate::priming::{Budget, PrimeAnswer, PrimeRequest};
+use crate::{Server, ServerInfo};
 
-/// The largest body botmemd reads, for an import.
+/// The largest body a server reads, for an import.
 const MAX_BODY: usize = 64 * 1024 * 1024;
-
-pub const CALLS: [&str; 9] = [
-    "prime", "remember", "list", "read", "edit", "pin", "forget", "export", "import",
-];
 
 /// What `GET /v1/capabilities` answers.
 #[derive(Serialize)]
 struct Capabilities {
     protocol: &'static str,
     priming: &'static str,
-    server: Server,
-    calls: [&'static str; 9],
+    server: Named,
+    calls: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
-struct Server {
+struct Named {
     name: &'static str,
     version: &'static str,
 }
 
-const CAPABILITIES: Capabilities = Capabilities {
-    protocol: "0.1",
-    priming: "0.6-draft",
-    server: Server {
-        name: "botmemd",
-        version: env!("CARGO_PKG_VERSION"),
-    },
-    calls: CALLS,
-};
+/// The capabilities of a server, as JSON: `prime` and `remember`, then the
+/// curation calls it offers.
+pub fn capabilities<S: Server>(info: &ServerInfo) -> Vec<u8> {
+    let calls = ["prime", "remember"]
+        .into_iter()
+        .chain(
+            Call::ALL
+                .into_iter()
+                .filter(|c| offers::<S>(*c))
+                .map(Call::name),
+        )
+        .collect();
+    json(&Capabilities {
+        protocol: crate::PROTOCOL_VERSION,
+        priming: crate::PRIMING_VERSION,
+        server: Named {
+            name: info.name,
+            version: info.version,
+        },
+        calls,
+    })
+}
+
+fn offers<S: Server>(call: Call) -> bool {
+    S::CALLS.contains(&call)
+}
 
 /// What `POST /v1/memories` answers.
 #[derive(Serialize)]
@@ -56,17 +71,27 @@ struct Created {
 /// What a route answers: a status and a JSON body, or none for `204`.
 type Answer = Result<(StatusCode, Option<Vec<u8>>), ApiError>;
 
-pub async fn handle(
-    store: Arc<Mutex<Store>>,
+/// What every connection shares.
+pub struct Shared<S> {
+    pub server: S,
+    pub info: ServerInfo,
+    pub capabilities: Vec<u8>,
+}
+
+pub async fn handle<S: Server>(
+    shared: Arc<Shared<S>>,
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let (parts, body) = request.into_parts();
     let body = match Limited::new(body, MAX_BODY).collect().await {
         Ok(collected) => collected.to_bytes(),
         Err(_) => {
-            return Ok(respond(Err(ApiError::bad_request(
-                "The body could not be read, or is larger than 64 MiB.",
-            ))));
+            return Ok(respond(
+                shared.info.name,
+                Err(ApiError::bad_request(
+                    "The body could not be read, or is larger than 64 MiB.",
+                )),
+            ));
         }
     };
     let agent = parts
@@ -74,12 +99,10 @@ pub async fn handle(
         .get("memory-agent")
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let name = shared.info.name;
     let answer = tokio::task::spawn_blocking(move || {
-        let mut store = store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         route(
-            &mut store,
+            &shared,
             &parts.method,
             parts.uri.path(),
             parts.uri.query().unwrap_or(""),
@@ -91,20 +114,25 @@ pub async fn handle(
     .unwrap_or_else(|_| {
         Err(ApiError::new(
             Code::Internal,
-            "botmemd failed while answering.",
+            format!("{name} failed while answering."),
         ))
     });
-    Ok(respond(answer))
+    Ok(respond(name, answer))
 }
 
-fn respond(answer: Answer) -> Response<Full<Bytes>> {
+fn respond(name: &str, answer: Answer) -> Response<Full<Bytes>> {
     #[derive(Serialize)]
     struct ErrorBody {
         error: ApiError,
     }
     let (status, body) = match answer {
         Ok(ok) => ok,
-        Err(error) => (error.code.status(), Some(json(&ErrorBody { error }))),
+        Err(error) => {
+            if error.code == Code::Internal {
+                eprintln!("{name}: {}", error.message);
+            }
+            (error.code.status(), Some(json(&ErrorBody { error })))
+        }
     };
     let mut response = Response::builder().status(status);
     let body = match body {
@@ -119,17 +147,18 @@ fn respond(answer: Answer) -> Response<Full<Bytes>> {
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())))
 }
 
-fn route(
-    store: &mut Store,
+fn route<S: Server>(
+    shared: &Shared<S>,
     method: &Method,
     path: &str,
     query: &str,
     agent: Option<&str>,
     body: &[u8],
 ) -> Answer {
+    let server = &shared.server;
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     if let (&Method::GET, ["v1", "capabilities"]) = (method, segments.as_slice()) {
-        return ok(&CAPABILITIES);
+        return Ok((StatusCode::OK, Some(shared.capabilities.clone())));
     }
     let agent = agent.and_then(Mind::parse).ok_or_else(|| {
         ApiError::bad_request(
@@ -137,35 +166,86 @@ fn route(
         )
     })?;
     let query = parse_query(query);
+    let call = |call: Call| {
+        if offers::<S>(call) {
+            mind(&agent, &query)
+        } else {
+            Err(ApiError::unsupported(call))
+        }
+    };
     match (method, segments.as_slice()) {
-        (&Method::POST, ["v1", "prime"]) => ok(&store.prime(&agent, body::parse(body)?)?),
+        (&Method::POST, ["v1", "prime"]) => {
+            let request = prime_request(body::parse(body)?);
+            if agent.is_person() {
+                return Err(ApiError::new(
+                    Code::Forbidden,
+                    "A priming is only for an agent, not for the person.",
+                ));
+            }
+            let layers = server.prime(&agent, &request)?;
+            ok(&PrimeAnswer::new(
+                &request,
+                layers,
+                shared.info.policy_version,
+            ))
+        }
         (&Method::POST, ["v1", "memories"]) => {
-            let id = store.remember(&agent, body::parse(body)?)?;
+            let body = body::parse(body)?;
+            if agent.is_person() {
+                return Err(ApiError::new(
+                    Code::Forbidden,
+                    "The person's memory is written by editing or importing, not by remember.",
+                ));
+            }
+            let id = server.remember(&agent, body)?;
             Ok((StatusCode::CREATED, Some(json(&Created { id }))))
         }
         (&Method::GET, ["v1", "memories"]) => {
-            ok(&store.list(&mind(&agent, &query)?, &list_query(&query)?)?)
+            let mind = call(Call::List)?;
+            ok(&server.list(&mind, &list_query(&query)?)?)
         }
         (&Method::GET, ["v1", "memories", id]) => {
-            ok(&store.read(&mind(&agent, &query)?, memory_id(id)?)?)
+            let mind = call(Call::Read)?;
+            ok(&server.read(&mind, memory_id(id)?)?)
         }
         (&Method::PATCH, ["v1", "memories", id]) => {
-            ok(&store.edit(&mind(&agent, &query)?, memory_id(id)?, body::parse(body)?)?)
+            let mind = call(Call::Edit)?;
+            ok(&server.edit(&mind, memory_id(id)?, body::parse(body)?)?)
         }
         (&Method::DELETE, ["v1", "memories", id]) => {
-            store.forget(&mind(&agent, &query)?, memory_id(id)?)?;
+            let mind = call(Call::Forget)?;
+            server.forget(&mind, memory_id(id)?)?;
             Ok((StatusCode::NO_CONTENT, None))
         }
-        (&Method::PUT | &Method::DELETE, ["v1", "memories", id, "pin"]) => ok(&store.pin(
-            &mind(&agent, &query)?,
-            memory_id(id)?,
-            method == Method::PUT,
-        )?),
-        (&Method::GET, ["v1", "export"]) => ok(&store.export(&mind(&agent, &query)?)?),
+        (&Method::PUT | &Method::DELETE, ["v1", "memories", id, "pin"]) => {
+            let mind = call(Call::Pin)?;
+            ok(&server.pin(&mind, memory_id(id)?, method == Method::PUT)?)
+        }
+        (&Method::GET, ["v1", "export"]) => ok(&server.export(&call(Call::Export)?)?),
         (&Method::POST, ["v1", "import"]) => {
-            ok(&store.import(&mind(&agent, &query)?, body::parse(body)?)?)
+            let mind = call(Call::Import)?;
+            ok(&server.import(&mind, body::parse(body)?)?)
         }
         _ => Err(ApiError::new(Code::NotFound, "No such route.")),
+    }
+}
+
+/// A checked priming body, with Priming's default budgets and a new
+/// decision id.
+fn prime_request(body: PrimeBody) -> PrimeRequest {
+    let given = body.budget.unwrap_or_default();
+    let layer = |b: Option<body::LayerBudget>, default| b.map_or(default, |b| b.0);
+    PrimeRequest {
+        decision_id: Uuid::now_v7(),
+        channel_id: body.channel_id.map(|c| c.0),
+        text: body.event.text.0,
+        subject_ids: body.event.subject_ids.map(|s| s.0).unwrap_or_default(),
+        budget: Budget {
+            standing: layer(given.standing, Budget::DEFAULT.standing),
+            cued: layer(given.cued, Budget::DEFAULT.cued),
+            recent: layer(given.recent, Budget::DEFAULT.recent),
+        },
+        standing_hash: body.standing_hash.map(|h| h.0),
     }
 }
 
@@ -221,11 +301,7 @@ fn list_query(query: &[(String, String)]) -> Result<ListQuery, ApiError> {
                     .filter(|n| (1..=500).contains(n))
                     .ok_or_else(|| ApiError::bad_request("`limit` must be from 1 to 500."))?;
             }
-            "cursor" => {
-                list.offset = value
-                    .parse()
-                    .map_err(|_| ApiError::bad_request("`cursor` is not one this server gave."))?;
-            }
+            "cursor" => list.cursor = Some(value.clone()),
             _ => {}
         }
     }

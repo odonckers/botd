@@ -5,14 +5,17 @@ use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use botd_client::domain::{
     CommandId, ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
 use botd_client::protocol::{CommandOutcome, ShellSnapshot, ThreadSummary};
-use botd_client::{AutoStart, Client, CommandError, ConnectOptions, SyncState, command_id};
-use botd_config::{Config, Dir, Location, XdgPaths};
+use botd_client::{
+    AutoStart, Client, CommandError, ConnectOptions, Host, HostError, LOCAL, SyncState, command_id,
+};
+use botd_config::{Config, Dir, XdgPaths};
 use clap::Args;
 
 use crate::exit;
@@ -66,7 +69,11 @@ pub(crate) fn run_configured(
         Err(e) => return fail(format!("starting the async runtime: {e}")).0,
     };
     runtime.block_on(async {
-        let client = match Client::connect(options(&paths, &config)).await {
+        let options = match options(&paths, &config) {
+            Ok(options) => options,
+            Err(e) => return fail(e).0,
+        };
+        let client = match Client::connect(options).await {
             Ok(client) => client,
             Err(e) => return fail(e).0,
         };
@@ -77,37 +84,80 @@ pub(crate) fn run_configured(
     })
 }
 
-/// The local host's socket, and how to start a server there.
-fn options(paths: &XdgPaths, config: &Config) -> ConnectOptions {
-    let autostart = config
-        .hosts
-        .get("local")
-        .is_none_or(|host| host.settings.autostart)
-        .then(|| {
-            daemon().map(|program| AutoStart {
-                program,
-                args: Vec::new(),
-                // The directories that place the socket, and nothing else of
-                // this process's environment.
-                env: [
-                    "XDG_CONFIG_HOME",
-                    "XDG_DATA_HOME",
-                    "XDG_STATE_HOME",
-                    "XDG_CACHE_HOME",
-                    "XDG_RUNTIME_DIR",
-                ]
-                .iter()
-                .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
-                .collect(),
-                log: Some(paths.dir(Dir::State).join("log/server.log")),
-            })
-        })
-        .flatten();
-    ConnectOptions {
-        socket: paths.path(Location::Socket),
-        autostart,
-        name: format!("bot {}", env!("CARGO_PKG_VERSION")),
+/// The host `--host` named for this run, set once by `main`.
+static HOST: OnceLock<String> = OnceLock::new();
+/// The `-c` flags of this run, for [`remote_host`].
+static FLAGS: OnceLock<Vec<String>> = OnceLock::new();
+/// The host this run reaches when it is not this machine's daemon.
+static REMOTE: OnceLock<Option<String>> = OnceLock::new();
+
+/// Sets the host every command of this run connects to, in place of the
+/// default host.
+pub fn choose_host(name: Option<String>, flags: &[String]) {
+    if let Some(name) = name {
+        let _ = HOST.set(name);
     }
+    let _ = FLAGS.set(flags.to_vec());
+}
+
+/// The name of the host this run connects to, when that is not `local`:
+/// one named with `--host`, or one with `default = true`. A configuration
+/// that does not load counts as local here; the command reports it.
+pub(crate) fn remote_host() -> Option<String> {
+    REMOTE
+        .get_or_init(|| {
+            let paths = XdgPaths::from_env().ok()?;
+            let flags = FLAGS.get().map_or(&[][..], Vec::as_slice);
+            let config = crate::config::load(&paths, flags).ok()?.config;
+            let host = Host::pick(&config, &paths, HOST.get().map(String::as_str)).ok()?;
+            (host.name != LOCAL).then_some(host.name)
+        })
+        .clone()
+}
+
+/// Refuses a command that works on this machine only, when `--host` named
+/// another. A default host elsewhere does not move it: it acts here.
+pub fn this_machine_only(command: &str) -> Result<(), ExitCode> {
+    match HOST.get().filter(|name| *name != LOCAL) {
+        Some(host) => Err(fail(format!(
+            "`bot {command}` works on this machine only; run it on `{host}` itself, as `ssh <machine> bot {command}`"
+        ))
+        .0),
+        None => Ok(()),
+    }
+}
+
+/// The routes of the chosen host, and how to start a server on a socket
+/// route when none runs.
+fn options(paths: &XdgPaths, config: &Config) -> Result<ConnectOptions, HostError> {
+    let host = Host::pick(config, paths, HOST.get().map(String::as_str))?;
+    Ok(ConnectOptions {
+        autostart: host.autostart.then(|| autostart(paths)).flatten(),
+        routes: host.routes,
+        name: format!("bot {}", env!("CARGO_PKG_VERSION")),
+    })
+}
+
+/// How to start the `botd` installed beside this executable in the
+/// background, when one is.
+pub(crate) fn autostart(paths: &XdgPaths) -> Option<AutoStart> {
+    daemon().map(|program| AutoStart {
+        program,
+        args: Vec::new(),
+        // The directories that place the socket, and nothing else of
+        // this process's environment.
+        env: [
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_RUNTIME_DIR",
+        ]
+        .iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
+        .collect(),
+        log: Some(paths.dir(Dir::State).join("log/server.log")),
+    })
 }
 
 /// The `botd` installed beside this executable, as both are installed
@@ -399,9 +449,14 @@ pub fn tui(flags: &[String]) -> ExitCode {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         return fail("the TUI needs a terminal; use `bot new` or `bot decide` in scripts").0;
     }
-    let home = match project_folder(None) {
-        Ok(home) => home.to_string_lossy().into_owned(),
-        Err(e) => return fail(e).0,
+    // On another machine, this folder means nothing: the picker offers the
+    // projects that daemon knows instead.
+    let home = match remote_host() {
+        Some(_) => String::new(),
+        None => match project_folder(None) {
+            Ok(home) => home.to_string_lossy().into_owned(),
+            Err(e) => return fail(e).0,
+        },
     };
     run_configured(flags, async move |client, _, config| {
         let look = botd_tui::Look::from_env(config.tui.border, config.tui.panes);
@@ -435,6 +490,16 @@ pub(crate) fn prompt(words: &[String]) -> std::io::Result<Option<String>> {
 }
 
 pub(crate) fn project_folder(given: Option<&Path>) -> Result<PathBuf, String> {
+    // This machine's folders mean nothing to a daemon on another one, so
+    // the path is that machine's, passed as given.
+    if let Some(host) = remote_host() {
+        return match given {
+            Some(path) if path.is_absolute() => Ok(path.to_owned()),
+            _ => Err(format!(
+                "on host `{host}`, name the project by its full path there, as `--project /path/on/{host}`"
+            )),
+        };
+    }
     let start = match given {
         Some(path) => path.to_owned(),
         None => {

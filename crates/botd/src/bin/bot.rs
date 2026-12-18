@@ -2,19 +2,28 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, backup, bots, capture, config, decisions, log, memory, project, session, tasks};
-use clap::{Parser, Subcommand};
+use botd::{
+    ask, backup, bots, bridge, capture, config, decisions, help, log, memory, project, session,
+    soul, tasks,
+};
+use clap::{CommandFactory, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
     name = "bot",
     version,
-    about = "Attach to a botd daemon and work with its bots and sessions."
+    about = "Attach to a botd daemon and work with its bots and sessions.",
+    disable_help_subcommand = true
 )]
 struct Cli {
     /// Set a configuration key for this run, as `table.key=value`. Repeatable.
     #[arg(short = 'c', value_name = "KEY=VALUE", global = true)]
     config: Vec<String>,
+
+    /// Connect to this host from `[hosts]` in config.toml instead of the
+    /// default one.
+    #[arg(long, value_name = "NAME", global = true)]
+    host: Option<String>,
 
     /// With no command, open the TUI on the default bot.
     #[command(subcommand)]
@@ -59,12 +68,35 @@ enum Command {
     /// Trust a project, or take trust back.
     #[command(subcommand)]
     Project(project::Command),
+    /// Read or change a bot's soul.
+    #[command(subcommand)]
+    Soul(soul::Command),
+    /// Copy standard input and output to this machine's daemon. A client on
+    /// another machine runs it over SSH, as a host's bridge route.
+    Bridge(bridge::Bridge),
+    /// Explain a command. `--agent` prints the reference an agent reads.
+    Help(help::Help),
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    session::choose_host(cli.host, &cli.config);
+    let local_only = match &cli.command {
+        Some(Command::Config(_)) => Some("config"),
+        Some(Command::Soul(_)) => Some("soul"),
+        Some(Command::Backup(_)) => Some("backup"),
+        Some(Command::Restore(_)) => Some("restore"),
+        Some(Command::Bridge(_)) => Some("bridge"),
+        _ => None,
+    };
+    if let Some(command) = local_only
+        && let Err(code) = session::this_machine_only(command)
+    {
+        return code;
+    }
     match cli.command {
         None => session::tui(&cli.config),
+        Some(Command::Bridge(args)) => bridge::bridge(&args, &cli.config),
         Some(Command::Config(command)) => config::run(command, &cli.config),
         Some(Command::New(args)) => session::new(args, &cli.config),
         Some(Command::Attach(args)) => session::attach(args, &cli.config),
@@ -81,5 +113,7 @@ fn main() -> ExitCode {
         Some(Command::Backup(args)) => backup::backup(&args, &cli.config),
         Some(Command::Restore(args)) => backup::restore(&args, &cli.config),
         Some(Command::Project(command)) => project::run_command(command, &cli.config),
+        Some(Command::Soul(command)) => soul::run(command),
+        Some(Command::Help(args)) => help::run(&args, Cli::command()),
     }
 }

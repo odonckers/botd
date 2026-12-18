@@ -9,6 +9,7 @@
 mod cli;
 mod driver;
 mod session;
+mod skills;
 mod turn;
 mod wire;
 

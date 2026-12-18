@@ -1,11 +1,11 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId, Delta,
-    HarnessCapabilities, InboxId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind,
-    ModelSelection, Origin, PermissionMode, ProfileId, ProjectCommand, ProjectId, ProjectSelector,
-    Rejection, Sequence, StreamVersion, TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream,
-    Timestamp,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId,
+    ConfigChange, ConfigOutcome, Delta, HarnessCapabilities, InboxId, ItemId, ItemResult, LogId,
+    MemoryAnswer, MemoryCall, Mind, ModelSelection, Origin, PermissionMode, ProfileId,
+    ProjectCommand, ProjectId, ProjectSelector, Rejection, Sequence, StreamVersion, TaskId,
+    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -155,6 +155,12 @@ pub enum RequestBody {
     /// ago, a date or an RFC 3339 instant. Never deletes an event. An
     /// operator only.
     PruneActivity { before: ActivityBound },
+    /// Changes a setting, a key of a bot's or preset's file, or a bot's
+    /// soul, and answers what changed. An operator's change is made as it
+    /// asks. An agent's is checked against its bot's `configure`, and one
+    /// that touches access waits in the decision queue for the person.
+    /// Setting the same value again changes nothing.
+    Configure { change: ConfigChange },
 }
 
 /// What a subscription follows.
@@ -270,6 +276,10 @@ pub enum ResponseBody {
     /// What the activity log holds for a `query_activity` request.
     Activity {
         answer: ActivityAnswer,
+    },
+    /// What a `configure` request did.
+    Configured {
+        outcome: ConfigOutcome,
     },
     /// How many steps a `prune_activity` request deleted.
     Pruned {
@@ -429,6 +439,10 @@ pub enum ErrorCode {
     /// database does not let botd make the role's login, or eight
     /// questions from agents are already waiting.
     LogUnavailable,
+    /// A `configure` change that does not fit the schema, names a file that
+    /// is not there, or would break a rule of the bot files. Nothing was
+    /// written. The message says which key and why.
+    InvalidConfig,
     /// A code this build does not know, from a newer peer. The message
     /// still says what went wrong.
     #[serde(other)]

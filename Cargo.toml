@@ -12,6 +12,7 @@ members = [
     "crates/botd-harness-codex",
     "crates/botd-vcs",
     "crates/botd-memory",
+    "crates/botd-memory-server",
     "crates/botd-engine",
     "crates/botd-protocol",
     "crates/botd-server",
@@ -43,6 +44,7 @@ botd-harness-botd = { path = "crates/botd-harness-botd", version = "0.1.0" }
 botd-harness-codex = { path = "crates/botd-harness-codex", version = "0.1.0" }
 botd-vcs = { path = "crates/botd-vcs", version = "0.1.0" }
 botd-memory = { path = "crates/botd-memory", version = "0.1.0" }
+botd-memory-server = { path = "crates/botd-memory-server", version = "0.1.0" }
 botd-engine = { path = "crates/botd-engine", version = "0.1.0" }
 botd-protocol = { path = "crates/botd-protocol", version = "0.1.0" }
 botd-server = { path = "crates/botd-server", version = "0.1.0" }

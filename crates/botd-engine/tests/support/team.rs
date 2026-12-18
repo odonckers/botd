@@ -211,9 +211,12 @@ pub async fn team_making(
     root: &Path,
     tables: [&str; 3],
 ) -> (Engine, [ThreadId; 3], std::path::PathBuf) {
-    let made = root.join("made");
+    let config_dir = root.join("made");
+    let made = config_dir.join("bots");
     std::fs::create_dir_all(&made).unwrap();
-    let folder = made.clone();
-    let (engine, threads) = team_with(env, root, tables, |config| config.dir = Some(folder)).await;
+    let (engine, threads) = team_with(env, root, tables, |config| {
+        config.config_dir = Some(config_dir);
+    })
+    .await;
     (engine, threads, made)
 }
