@@ -74,6 +74,8 @@ botd never guesses quietly. A file it is not sure of is shown as unsure or lost,
 
 botd does not copy your files. A link points at the real file, and a task that is archived keeps its links. For search, the task index keeps the text botd read from linked Markdown and text files when it linked them or saw them change, so `search_tasks` and `bot tasks search` still find an archived task after its file is gone. Opening the file needs the file.
 
+The owner chose this over keeping a copy of each file by content hash, which recreates an artifact store and goes stale as soon as you keep working on the real file.
+
 ## Files on other machines
 
 A link belongs to the daemon whose disk holds the file, and names it by address, such as `chief@owen-mac`. Another daemon or a front end on another machine sees the file's name, path, state and fingerprint, and asks that daemon to open or read it.
@@ -109,7 +111,6 @@ Watching is listed in `botd status` with the folders it covers. Archived tasks a
 
 Each line is a choice this draft made, with the alternative.
 
-- botd keeps no copy of a linked file, only its fingerprint and, for text, what the search index needs. The alternative, which the spec said before, is a copy stored by content hash for every attached file.
 - Tags are on by default. The alternative is off by default, which loses files moved to another disk or saved over and then moved.
 - Reads are not linked by default. The alternative links every file an agent reads.
 - The search never covers the whole disk, only the search roots. The alternative is a system index such as Spotlight, Windows Search or `locate`, which could be added as an extra step.
