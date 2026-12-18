@@ -1882,3 +1882,36 @@ impl.Bind(ref.component("botmemd").operation("service")) {
         impl.symbol("botd_status_shows_botmemd_running_on_its_socket", file = "crates/botd/tests/session.rs", purpose = "botd status shows botmemd's unit, socket and data folder, and running only when its socket answers; a second botmemd exits 4.")
     ]
 }
+
+impl.Bind(ref.component("engine").operation("configure")) {
+    code = [
+        impl.symbol("Engine::configure_for_agent", file = "crates/botd-engine/src/tools/configure.rs", purpose = "Takes an agent's change through the same pipeline as a tool call: the caller's bot, a turn in flight, the bot's configure reach, the widening and never-for-an-agent refusals, and a hold for the person when the change touches access or anything that can run commands."),
+        impl.symbol("Engine::configure_as_person", file = "crates/botd-engine/src/configure.rs", purpose = "Makes the person's change as asked, checked against the schema, written to the TOML file the person edits, and recorded as a config.changed step with its diff."),
+        impl.symbol("Directory", file = "crates/botd-engine/src/access.rs", purpose = "configure_reach, widening and configure_covers: what a bot may change and what would give any bot more than the caller has."),
+    ]
+    verified_by = [
+        impl.symbol("a_bot_with_configure_changes_a_setting_and_the_log_keeps_the_diff", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A bot with configure changes a setting, the diff and the author are in the log, and the same call again changes nothing and logs nothing."),
+        impl.symbol("a_bot_without_configure_is_refused_and_the_refusal_is_logged", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A bot with no configure, and a bot whose configure does not reach the file, are refused, nothing is written, and each refusal is a step."),
+        impl.symbol("a_change_to_access_waits_for_the_person_and_is_made_once_said_yes_to", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change to an access key is an approval holding the diff, writes nothing until the person approves, and is then written once."),
+        impl.symbol("a_bot_never_widens_access_beyond_its_own", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change that gives any bot, itself included, more access than the caller has is refused and raises no decision."),
+        impl.symbol("a_soul_follows_the_policy_of_the_bot_whose_soul_it_is", file = "crates/botd-engine/tests/access_configure.rs", purpose = "tell writes a soul at once, ask waits for the person, locked refuses."),
+        impl.symbol("a_change_that_is_no_valid_setting_is_refused_whole", file = "crates/botd-engine/tests/access_configure.rs", purpose = "An unknown key and a value of the wrong type are refused and nothing is written."),
+        impl.symbol("a_person_changes_what_an_agent_may_not", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A person's change to an access key is made at once and recorded."),
+        impl.symbol("a_configure_request_is_for_operators_and_agents_alone", file = "crates/botd-server/src/connection.rs", purpose = "An observer and an unknown caller cannot send the configure request."),
+    ]
+    unverified = [impl.Gap { reason = "That `bot config set` run from a real agent's shell is recognised as the agent's bot by its process was not run against a live Claude Code: the engine tests call the same path with a thread, and the manual run uses a process the daemon started." }]
+}
+
+impl.Bind(ref.invariant("access_changes_need_the_user")) {
+    verified_by = [
+        impl.symbol("a_change_to_access_waits_for_the_person_and_is_made_once_said_yes_to", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change to an access key waits for the person and is written only after the person approves."),
+        impl.symbol("a_bot_never_widens_access_beyond_its_own", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change that would give any bot more access than the asker has is refused."),
+    ]
+}
+
+impl.Bind(ref.requirement("agents_use_bot")) {
+    verified_by = [
+        impl.symbol("help_agent_names_every_command_the_program_has", file = "crates/botd/tests/cli.rs", purpose = "bot help --agent has a section for every command the program lists."),
+        impl.symbol("a_skill_is_written_as_a_plugin_and_nothing_else", file = "crates/botd-provider-claude/src/skills.rs", purpose = "A skill is written as a plugin folder with its manifest and SKILL.md."),
+    ]
+}
