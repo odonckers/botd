@@ -744,11 +744,11 @@ impl.Bind(ref.component("os")) {
     code = [
         impl.symbol("endpoint::Listener", purpose = "Listens owner-only at a socket path: a Unix socket with mode 0600, or on Windows the named pipe for that path, owned by the user, granting only the user and refusing remote clients. Gives each client's process id.")
         impl.symbol("endpoint::connect", purpose = "Connects to the endpoint for a path, and on Windows refuses a pipe another user owns.")
-        impl.symbol("job::Job", purpose = "A Windows job object that ends its processes when its last handle closes.")
+        impl.symbol("process::Job", purpose = "A Windows job object that ends its processes when its last handle closes.")
     ]
     verified_by = [
         impl.symbol("a_client_reaches_the_listener_and_the_peer_is_this_process", file = "crates/botd-os/tests/endpoint.rs", purpose = "A client connects, both ends talk, the listener reads the client's process id, and a second client gets the next instance.")
-        impl.symbol("a_suspended_process_runs_once_assigned_and_resumed_and_ends_with_its_job", file = "crates/botd-os/tests/job.rs", purpose = "On Windows, a process started suspended runs once assigned and resumed, is a member of its job, and is gone once the job is dropped.")
+        impl.symbol("a_suspended_process_runs_once_assigned_and_resumed_and_ends_with_its_job", file = "crates/botd-os/tests/process.rs", purpose = "On Windows, a process started suspended runs once assigned and resumed, is a member of its job, and is gone once the job is dropped.")
     ]
 }
 
