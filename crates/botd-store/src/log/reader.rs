@@ -178,13 +178,19 @@ impl LogReader {
         login.read(self.timeout_ms, Some(&role), f)
     }
 
-    /// Deletes the steps recorded before `before`, and then the body files in
-    /// `files` that no step left links. Never deletes an event, and a span
-    /// cut by the instant keeps whichever of its two rows is newer.
+    /// Deletes the steps recorded before `before`, and then the body files
+    /// that no step left, and no event, names. Never deletes an event, and a
+    /// span cut by the instant keeps whichever of its two rows is newer.
     ///
     /// A body file is named by its hash, so another step, or a file you
     /// attached, may be the same file. The file stays while a step or an
     /// event names it.
+    ///
+    /// The files the deleted steps linked are queued in the same transaction
+    /// that deletes them, and every prune clears the queue, the ones an
+    /// earlier prune left included. A file that cannot be removed, or a
+    /// prune that ended before it got to the files, leaves them queued for
+    /// the next.
     pub fn prune(
         &mut self,
         before: &ActivityBound,
@@ -193,32 +199,36 @@ impl LogReader {
         let mut params = Params::default();
         let at = instant(before, &mut params);
         let mut tx = begin_write(self.admin.client()?)?;
-        let row = tx
-            .query_one(
-                &format!("SELECT removed, bodies FROM botd_prune_steps({at})"),
-                &params.refs(),
-            )
-            .map_err(|e| classify(e, ""))?;
-        let (removed, linked): (i64, Vec<String>) = (row.try_get(0)?, row.try_get(1)?);
+        let removed: i64 = tx
+            .query_one(&format!("SELECT botd_prune_steps({at})"), &params.refs())
+            .map_err(|e| classify(e, ""))?
+            .try_get(0)?;
         tx.commit()?;
+        let (bodies, left) = self.remove_bodies(files)?;
         Ok(Pruned {
             steps: u64::try_from(removed).unwrap_or(0),
-            bodies: self.remove_bodies(&linked, files)?,
+            bodies,
+            left,
         })
     }
 
-    /// Removes the files of `linked` that no step and no event names.
+    /// Removes the queued body files that no step and no event names, and
+    /// says how many it removed and how many it could not.
     ///
     /// The events are read first, outside the write lock, because they are
     /// the larger table. The steps are read under it, and the files go
-    /// before it is released, so a step that links a file is written either
-    /// before the check, which then keeps the file, or after the removal,
-    /// when it writes the file again.
-    fn remove_bodies(&mut self, linked: &[String], files: &Attachments) -> Result<u64, LogError> {
-        if linked.is_empty() {
-            return Ok(0);
-        }
+    /// before it is released. A writer holds the lock from before it writes
+    /// a body file until its step is committed, so a step that links a file
+    /// is committed either before the check, which then keeps the file, or
+    /// after the removal, when it writes the file again.
+    fn remove_bodies(&mut self, files: &Attachments) -> Result<(u64, u64), LogError> {
         let admin = self.admin.client()?;
+        let queued: bool = admin
+            .query_one("SELECT EXISTS (SELECT 1 FROM botd_body_files)", &[])?
+            .try_get(0)?;
+        if !queued {
+            return Ok((0, 0));
+        }
         let named: HashSet<String> = admin
             .query(
                 "SELECT DISTINCT m[1] FROM events e,
@@ -230,25 +240,40 @@ impl LogReader {
             .map(|row| row.try_get(0))
             .collect::<Result<_, _>>()?;
         let mut tx = begin_write(admin)?;
-        let unlinked: Vec<String> = tx
+        let queue: Vec<(String, bool)> = tx
             .query(
-                "SELECT h FROM unnest($1::text[]) AS h
-                 WHERE NOT EXISTS (SELECT 1 FROM steps WHERE body_attachment = h)",
-                params![linked],
+                "SELECT f.hash, EXISTS (SELECT 1 FROM steps WHERE body_attachment = f.hash)
+                 FROM botd_body_files f",
+                &[],
             )?
             .iter()
-            .map(|row| row.try_get(0))
-            .collect::<Result<_, _>>()?;
-        let mut removed = 0;
-        for hash in unlinked.iter().filter(|h| !named.contains(*h)) {
-            if let Ok(hash) = hash.parse::<ContentHash>()
-                && files.remove(&hash).unwrap_or(false)
-            {
-                removed += 1;
+            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+            .collect::<Result<_, postgres::Error>>()?;
+        let (mut removed, mut left) = (0, 0);
+        let mut done = Vec::with_capacity(queue.len());
+        for (hash, linked) in queue {
+            // A file something names is not the prune's to remove.
+            let file = match hash.parse::<ContentHash>() {
+                Ok(file) if !linked && !named.contains(&hash) => file,
+                _ => {
+                    done.push(hash);
+                    continue;
+                }
+            };
+            match files.remove(&file) {
+                Ok(was_there) => {
+                    removed += u64::from(was_there);
+                    done.push(hash);
+                }
+                Err(_) => left += 1,
             }
         }
-        tx.rollback()?;
-        Ok(removed)
+        tx.execute(
+            "DELETE FROM botd_body_files WHERE hash = ANY($1)",
+            params![done],
+        )?;
+        tx.commit()?;
+        Ok((removed, left))
     }
 }
 

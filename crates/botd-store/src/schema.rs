@@ -384,19 +384,30 @@ CREATE TRIGGER steps_append_only BEFORE UPDATE OR DELETE ON steps
 
 CREATE INDEX steps_attachment ON steps (body_attachment) WHERE body_attachment IS NOT NULL;
 
--- Deletes the steps before `cutoff`, and says how many, and which body files
--- they linked, so the caller can remove the ones nothing else links.
-CREATE FUNCTION botd_prune_steps(cutoff timestamptz) RETURNS TABLE (removed bigint, bodies text[])
+-- The body files the steps a prune deleted linked, kept until the files are
+-- removed or found to be in use. The prune commits before it touches a file,
+-- and a failure or a crash between the two would otherwise leave the files
+-- with nothing to say they are unwanted: the next prune takes them from here.
+-- Nobody reads it but the owner.
+CREATE TABLE botd_body_files (hash text PRIMARY KEY);
+REVOKE ALL ON botd_body_files FROM PUBLIC;
+
+-- Deletes the steps before `cutoff`, queues the body files they linked, and
+-- says how many steps went.
+CREATE FUNCTION botd_prune_steps(cutoff timestamptz) RETURNS bigint
     LANGUAGE plpgsql AS $$
+DECLARE
+    removed bigint;
 BEGIN
     PERFORM set_config('botd.pruning', 'on', true);
-    WITH gone AS (DELETE FROM steps WHERE at < cutoff RETURNING body_attachment)
-    SELECT count(*),
-           coalesce(array_agg(DISTINCT g.body_attachment) FILTER (WHERE g.body_attachment IS NOT NULL), '{}')
-    INTO removed, bodies
-    FROM gone g;
+    WITH gone AS (DELETE FROM steps WHERE at < cutoff RETURNING body_attachment),
+         queued AS (
+             INSERT INTO botd_body_files (hash)
+             SELECT DISTINCT body_attachment FROM gone WHERE body_attachment IS NOT NULL
+             ON CONFLICT DO NOTHING)
+    SELECT count(*) INTO removed FROM gone;
     PERFORM set_config('botd.pruning', 'off', true);
-    RETURN NEXT;
+    RETURN removed;
 END
 $$;
 REVOKE ALL ON FUNCTION botd_prune_steps(timestamptz) FROM PUBLIC;

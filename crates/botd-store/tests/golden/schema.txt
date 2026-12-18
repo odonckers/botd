@@ -17,6 +17,7 @@ column activity.summary text
 column activity.body jsonb
 column activity.body_attachment text
 column activity.written timestamp with time zone
+column botd_body_files.hash text not null
 column botd_reach.reader name not null
 column botd_reach.kind text not null
 column botd_reach.id text not null collate C
@@ -136,6 +137,7 @@ column steps.written_at timestamp with time zone default clock_timestamp()
 view activity {security_invoker=true}
 view spans {security_invoker=true}
 
+constraint botd_body_files botd_body_files_pkey PRIMARY KEY (hash)
 constraint botd_reach botd_reach_kind_check CHECK ((kind = ANY (ARRAY['s'::text, 'b'::text])))
 constraint botd_reach botd_reach_pkey PRIMARY KEY (reader, kind, id)
 constraint command_receipts command_receipts_check CHECK (((rejection IS NULL) = ((first_sequence IS NOT NULL) AND (end_sequence IS NOT NULL))))
@@ -174,6 +176,7 @@ index CREATE INDEX steps_session ON public.steps USING btree (session, at) WHERE
 index CREATE INDEX steps_span ON public.steps USING btree (span) WHERE (span IS NOT NULL)
 index CREATE INDEX steps_thread ON public.steps USING btree (thread, at) WHERE (thread IS NOT NULL)
 index CREATE INDEX steps_written ON public.steps USING btree (COALESCE(written_at, at), id)
+index CREATE UNIQUE INDEX botd_body_files_pkey ON public.botd_body_files USING btree (hash)
 index CREATE UNIQUE INDEX botd_reach_pkey ON public.botd_reach USING btree (reader, kind, id)
 index CREATE UNIQUE INDEX command_receipts_pkey ON public.command_receipts USING btree (command_id)
 index CREATE UNIQUE INDEX events_pkey ON public.events USING btree (sequence)
@@ -280,18 +283,21 @@ END
 $function$
 
 function CREATE OR REPLACE FUNCTION public.botd_prune_steps(cutoff timestamp with time zone)
- RETURNS TABLE(removed bigint, bodies text[])
+ RETURNS bigint
  LANGUAGE plpgsql
 AS $function$
+DECLARE
+    removed bigint;
 BEGIN
     PERFORM set_config('botd.pruning', 'on', true);
-    WITH gone AS (DELETE FROM steps WHERE at < cutoff RETURNING body_attachment)
-    SELECT count(*),
-           coalesce(array_agg(DISTINCT g.body_attachment) FILTER (WHERE g.body_attachment IS NOT NULL), '{}')
-    INTO removed, bodies
-    FROM gone g;
+    WITH gone AS (DELETE FROM steps WHERE at < cutoff RETURNING body_attachment),
+         queued AS (
+             INSERT INTO botd_body_files (hash)
+             SELECT DISTINCT body_attachment FROM gone WHERE body_attachment IS NOT NULL
+             ON CONFLICT DO NOTHING)
+    SELECT count(*) INTO removed FROM gone;
     PERFORM set_config('botd.pruning', 'off', true);
-    RETURN NEXT;
+    RETURN removed;
 END
 $function$
 

@@ -280,7 +280,7 @@ pub const UNDO_READERS: &str = r"
         botd_ensure_bot_role(text, text[]), botd_ensure_session_role(text),
         botd_make_reader(text, text), botd_ensure_log_roles(text), botd_role_tag,
         botd_visible(text), botd_reader_hash(text);
-    DROP TABLE botd_reach;
+    DROP TABLE botd_reach, botd_body_files;
     DROP INDEX steps_session;
     DROP INDEX steps_attachment;
     DROP INDEX steps_written;

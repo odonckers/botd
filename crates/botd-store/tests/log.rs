@@ -1345,14 +1345,102 @@ fn prune_deletes_the_body_files_nothing_names_any_more() {
                  '{{\"attachments\":[{{\"hash\":\"{event}\"}}]}}')"
     ));
     let gone = log.reader.prune(&bound("1d"), &files).unwrap();
-    assert_eq!((gone.steps, gone.bodies), (3, 1));
+    assert_eq!((gone.steps, gone.bodies, gone.left), (3, 1, 0));
     let exists = |hash: &botd_domain::ContentHash| folder.path().join(hash.hex()).exists();
     assert!(!exists(&alone), "no step names it any more");
     assert!(exists(&shared), "a step that remains names it");
     assert!(exists(&event), "an event names it");
     // A file that is already gone is not an error, and not counted.
     let again = log.reader.prune(&bound("1d"), &files).unwrap();
-    assert_eq!((again.steps, again.bodies), (0, 0));
+    assert_eq!((again.steps, again.bodies, again.left), (0, 0, 0));
+}
+
+/// The files of the steps a prune deleted are queued with them, so a file the
+/// prune could not remove, or never got to, is not lost: the next prune,
+/// whether it deletes a step or not, takes it.
+#[test]
+fn a_body_file_a_prune_could_not_remove_goes_with_the_next_prune() {
+    let mut log = Log::new();
+    let folder = tempfile::tempdir().unwrap();
+    let files = Attachments::open(folder.path()).unwrap();
+    let hash = files.put(&b"a body"[..]).unwrap();
+    log.session.execute(&format!(
+        "INSERT INTO steps (id, at, session, thread, kind, origin, summary, body_attachment)
+         VALUES ('018f0000-0000-7000-8000-000000000001', '2020-01-01 00:00:00+00', 's1', 's1',
+                 'k', '\"daemon\"', 'x', '{hash}')"
+    ));
+    // A directory in the file's place cannot be removed as a file.
+    let path = folder.path().join(hash.hex());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let first = log.reader.prune(&bound("1d"), &files).unwrap();
+    assert_eq!((first.steps, first.bodies, first.left), (1, 0, 1));
+    assert_eq!(
+        count(&log.session, "SELECT count(*) FROM botd_body_files"),
+        1
+    );
+
+    std::fs::remove_dir(&path).unwrap();
+    assert_eq!(files.put(&b"a body"[..]).unwrap(), hash);
+    let second = log.reader.prune(&bound("1d"), &files).unwrap();
+    assert_eq!((second.steps, second.bodies, second.left), (0, 1, 0));
+    assert!(!path.exists(), "the later prune removed the file");
+    assert_eq!(
+        count(&log.session, "SELECT count(*) FROM botd_body_files"),
+        0
+    );
+}
+
+/// A prune checks that no step names a file, and removes it, holding the
+/// write lock, and a writer holds it from before it writes a body file until
+/// the step is committed. So the recorder writes the file only once it has
+/// the lock: a file written while another writer holds it could be removed
+/// by a prune that ran between the file and its row.
+#[test]
+fn the_recorder_writes_a_body_file_only_with_the_write_lock() {
+    use botd_domain::StepKind;
+    use botd_store::{NewStep, Recorder, RecorderSettings, Redactor, StepSink, WRITE_LOCK_TABLE};
+    use std::sync::Arc;
+
+    let log = Log::new();
+    let folder = tempfile::tempdir().unwrap();
+    let sink = StepSink::new(Arc::new(Attachments::open(folder.path()).unwrap()), 10);
+    let recorder = Recorder::start(
+        log.db.target(),
+        Durability::Full,
+        sink,
+        Redactor::new(),
+        RecorderSettings::default(),
+    )
+    .unwrap();
+    let engine = log.db.session();
+    engine.execute(&format!(
+        "BEGIN; LOCK TABLE {WRITE_LOCK_TABLE} IN EXCLUSIVE MODE"
+    ));
+    recorder.record(
+        NewStep::point(StepKind::PromptSent, "big").with_body(json!({"text": "x".repeat(100)})),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let files = || std::fs::read_dir(folder.path()).unwrap().count();
+    assert_eq!(
+        files(),
+        0,
+        "the recorder wrote the file before it had the lock"
+    );
+
+    engine.execute("COMMIT");
+    assert!(recorder.flush(Duration::from_secs(10)));
+    assert_eq!(files(), 1);
+    let linked = log
+        .session
+        .scalar("SELECT body_attachment FROM steps WHERE kind = 'prompt.sent'");
+    assert!(
+        folder
+            .path()
+            .join(linked.strip_prefix("sha256:").unwrap())
+            .exists(),
+        "{linked}"
+    );
 }
 
 /// A follower goes on from the last row it saw by when rows were written, so

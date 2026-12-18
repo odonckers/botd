@@ -617,8 +617,13 @@ impl Engine {
             NewStep::point(
                 StepKind::LogPruned,
                 format!(
-                    "pruned {} steps and {} body files recorded {asked}",
-                    pruned.steps, pruned.bodies
+                    "pruned {} steps and {} body files recorded {asked}{}",
+                    pruned.steps,
+                    pruned.bodies,
+                    match pruned.left {
+                        0 => String::new(),
+                        left => format!("; {left} could not be removed and stay queued"),
+                    }
                 ),
             )
             .via(Via::User),

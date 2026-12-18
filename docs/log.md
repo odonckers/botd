@@ -153,7 +153,7 @@ bot log prune --before 90d
 
 The `steps` table refuses every other change. Its trigger lets a delete through only in a transaction that has set a flag, which the prune function does. Anyone who can run statements as the owner of the table can set it too, and botd trusts the owner: the guard stops a mistake and an agent, not you. A span cut by the time keeps its end row. `--spans` no longer lists that span, and `bot log` still lists the end row.
 
-A body too large for its row is a file in `$XDG_DATA_HOME/botd/attachments/`, named by its content hash. `prune` removes the file of a body when no remaining step links it and no event names it. A file that another step or an event still uses stays.
+A body too large for its row is a file in `$XDG_DATA_HOME/botd/attachments/`, named by its content hash. `prune` removes the file of a body when no remaining step links it and no event names it. A file that another step or an event still uses stays. The files of the steps a prune deletes are queued in the same transaction, so a file that could not be removed, or a prune that stopped before it got to the files, is not lost: the next `prune` removes it, whether it deletes a step or not. The `log.pruned` step says how many files stayed queued.
 
 ## Not yet available
 

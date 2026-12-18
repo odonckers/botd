@@ -83,8 +83,12 @@ pub enum Viewer {
 pub struct Pruned {
     /// The steps deleted.
     pub steps: u64,
-    /// The body files deleted, which no remaining step or event names.
+    /// The body files deleted, which no remaining step or event names. It
+    /// counts the ones an earlier prune left as well.
     pub bodies: u64,
+    /// The body files that could not be removed. They stay queued, and the
+    /// next prune tries again.
+    pub left: u64,
 }
 
 /// Why a question or a prune failed.
