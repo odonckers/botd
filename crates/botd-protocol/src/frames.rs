@@ -340,6 +340,18 @@ pub struct ServerInfo {
 pub struct ProfileInfo {
     pub profile: ProfileId,
     pub capabilities: HarnessCapabilities,
+    /// Absent from a server that does not report them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<ProfileSessions>,
+}
+
+/// How many sessions a profile runs, and its cap.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ProfileSessions {
+    /// How many sessions the profile runs now.
+    pub running: u32,
+    /// How many it may run at once: `profiles.<profile>.max_sessions`.
+    pub max: u32,
 }
 
 /// The settings a new thread takes when the client names none.

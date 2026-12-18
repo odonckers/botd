@@ -37,6 +37,7 @@ mod configure;
 mod effects;
 mod projects;
 mod runner;
+mod sessions;
 mod skill;
 mod steps;
 mod store;
@@ -46,6 +47,7 @@ mod tools;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -85,12 +87,14 @@ pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 pub use crate::bots::{BotDecl, BotFailure, BotsConfig};
 pub use crate::captures::{CaptureRequest, Captured};
 pub use crate::configure::{ConfigError, Folder, Made, Planned};
+pub use crate::sessions::SessionCount;
 pub use crate::steps::ActivityConfig;
 pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};
 pub use crate::tools::{AgentTool, Audience, ToolError};
 
 use crate::activity::ActivityLog;
 use crate::actor::Msg;
+use crate::sessions::Sessions;
 use crate::store::StoreHandle;
 
 /// How many committed batches a subscriber may fall behind by before it
@@ -131,6 +135,10 @@ pub struct EngineConfig {
     /// How long a session may go with no turn in flight before it is
     /// closed. The thread's next turn opens a new one.
     pub session_idle_timeout: Duration,
+    /// How many sessions each profile runs at once. A profile this leaves
+    /// out has no cap; the server gives every profile its
+    /// `profiles.<profile>.max_sessions`.
+    pub max_sessions: BTreeMap<ProfileId, NonZeroUsize>,
     /// The memory server bots remember through, or why there is none.
     pub memory: Result<MemoryClient, String>,
     /// The bots the server loaded, or `None` when the bot files could not be
@@ -285,6 +293,7 @@ pub(crate) struct Shared {
     workdir: PathBuf,
     asks: PathBuf,
     timeouts: Timeouts,
+    sessions: Arc<Sessions>,
     log_id: LogId,
     committed: broadcast::Sender<Arc<[RecordedEvent]>>,
     deltas: broadcast::Sender<Delta>,
@@ -497,6 +506,7 @@ impl Engine {
                     call: config.call_timeout,
                     idle: config.session_idle_timeout,
                 },
+                sessions: Arc::new(Sessions::new(config.max_sessions)),
                 log_id,
                 committed: broadcast::channel(COMMITTED_BUFFER).0,
                 deltas: broadcast::channel(DELTA_BUFFER).0,
@@ -758,6 +768,11 @@ impl Engine {
         tokio::task::spawn_blocking(move || steps.flush(limit))
             .await
             .unwrap_or(false)
+    }
+
+    /// How many sessions `profile` runs now, and its cap.
+    pub fn sessions(&self, profile: &ProfileId) -> SessionCount {
+        self.shared.sessions.count(profile)
     }
 
     /// The id of the log this engine writes. A new database has a new one.

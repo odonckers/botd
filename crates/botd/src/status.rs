@@ -1,11 +1,13 @@
 //! `botd status`: whether botd and botmemd are installed as services and
-//! running, and where their sockets and data are.
+//! running, where their sockets and data are, and how many sessions each
+//! profile of a running botd runs against its cap.
 
 use std::fmt::Write as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use botd_client::{Client, ConnectOptions, Route};
 use botd_config::value::MemoryServer;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_server::DatabaseSpec;
@@ -22,14 +24,18 @@ pub fn status(flags: &[String]) -> ExitCode {
     let botd_socket = paths.path(Location::Socket);
     let memory_socket = paths.path(Location::MemorySocket);
     let mut out = String::new();
+    let botd_running = running(&botd_socket);
     section(
         &mut out,
         Unit::Botd,
         home.as_deref(),
-        running(&botd_socket),
+        botd_running,
         &botd_socket,
         paths.dir(Dir::Data),
     );
+    if botd_running {
+        let _ = writeln!(out, "  sessions {}", sessions(&botd_socket));
+    }
     database(&mut out, &paths, &effective.config);
     section(
         &mut out,
@@ -49,6 +55,43 @@ pub fn status(flags: &[String]) -> ExitCode {
     let _ = writeln!(out, "  used     {used}");
     print!("{out}");
     ExitCode::SUCCESS
+}
+
+/// Each profile's running sessions and its cap, as the server on `socket`
+/// reports them, or why they are unknown.
+fn sessions(socket: &Path) -> String {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => return format!("unknown: starting the async runtime: {e}"),
+    };
+    let info = runtime.block_on(async {
+        let client = Client::connect(ConnectOptions {
+            routes: vec![Route::Socket(socket.to_owned())],
+            autostart: None,
+            name: format!("botd {}", env!("CARGO_PKG_VERSION")),
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        client.describe_server().await.map_err(|e| e.to_string())
+    });
+    let info = match info {
+        Ok(info) => info,
+        Err(e) => return format!("unknown: {e}"),
+    };
+    if info.profiles.is_empty() {
+        return "no profile".to_owned();
+    }
+    info.profiles
+        .iter()
+        .map(|p| match p.sessions {
+            Some(s) => format!("{} {} of {}", p.profile.0, s.running, s.max),
+            None => format!("{} unknown", p.profile.0),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Whether a daemon runs on `socket`: it takes a connection. botmemd

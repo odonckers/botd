@@ -474,7 +474,7 @@ impl ConfigValue for u16 {
 mod access;
 mod bounded;
 pub use access::{ConfigureTarget, Group, ReportsTo, Target};
-pub use bounded::{MaxHops, Percent};
+pub use bounded::{MaxHops, MaxSessions, Percent};
 
 /// Where the memory server is. See `memory.server`.
 #[derive(Debug, Clone, PartialEq, Eq)]

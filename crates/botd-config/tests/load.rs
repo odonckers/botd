@@ -676,6 +676,37 @@ fn durations_outside_their_bounds_are_errors() {
 }
 
 #[test]
+fn a_profile_runs_five_sessions_unless_set_from_1_to_64() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    let max = |e: &botd_config::Effective, name: &str| {
+        e.config.profiles[name].settings.max_sessions.get().get()
+    };
+    write_config(&paths, "[profiles.work]\nharness = \"claude\"\n");
+    let e = load(&paths).unwrap();
+    assert_eq!(max(&e, "claude"), 5);
+    assert_eq!(max(&e, "work"), 5);
+    for (text, n) in [("1", 1), ("64", 64)] {
+        write_config(
+            &paths,
+            &format!("[profiles.claude]\nmax_sessions = {text}\n"),
+        );
+        assert_eq!(max(&load(&paths).unwrap(), "claude"), n);
+    }
+    for bad in ["0", "65", "-1", "\"3\""] {
+        write_config(
+            &paths,
+            &format!("[profiles.claude]\nmax_sessions = {bad}\n"),
+        );
+        let diagnostics = invalid(load(&paths));
+        assert!(
+            matches!(diagnostics[0].problem, Problem::Invalid(_)),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn settings_lists_every_set_key_with_its_layer_including_map_entries() {
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();

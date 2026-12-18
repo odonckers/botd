@@ -2414,11 +2414,44 @@
         },
         "profile": {
           "$ref": "#/$defs/ProfileId"
+        },
+        "sessions": {
+          "description": "Absent from a server that does not report them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileSessions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "profile",
         "capabilities"
+      ]
+    },
+    "ProfileSessions": {
+      "description": "How many sessions a profile runs, and its cap.",
+      "type": "object",
+      "properties": {
+        "max": {
+          "description": "How many it may run at once: `profiles.<profile>.max_sessions`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "running": {
+          "description": "How many sessions the profile runs now.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "running",
+        "max"
       ]
     },
     "ProjectId": {

@@ -907,6 +907,7 @@ ael.Operation(ref.component("engine"), "fire_routine") {
     post = [
         "A routine whose last run is still in flight records the new trigger as skipped instead of starting a second run."
         "A firing caused by an event on another stream is a pending effect, completed by committing the firing. Prompting the bot after the script is its own pending effect."
+        "A routine prompts a bot only when its file sets `uses_model = true`, which the user writes or approves. Without it the script still runs, and a firing that would have prompted the bot is recorded as skipped for that reason. A routine with only a script needs no opt-in."
     ]
     preserves = [ref.invariant("commands_are_idempotent"), ref.invariant("every_run_is_recorded"), ref.invariant("webhooks_are_authenticated")]
     satisfies = [ref.requirement("routines_and_webhooks"), ref.requirement("scripts_save_tokens")]

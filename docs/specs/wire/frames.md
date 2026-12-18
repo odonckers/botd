@@ -205,6 +205,8 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `activity` | `query_activity` | `answer`, what the activity log holds for the query. See [Reading the activity log](#reading-the-activity-log). |
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 
+In a `server` response, each profile carries `sessions`, optional: `running`, how many sessions the profile runs now, and `max`, how many it may run at once (`profiles.<profile>.max_sessions`). A server that does not report them leaves it out.
+
 A `memory` response's `answer.answer` names the answer:
 
 | `answer` | Fields |

@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use botd_config::value::MaybePath;
 use botd_config::{Config, Dir, Location, XdgPaths};
-use botd_domain::ThreadId;
+use botd_domain::{ProfileId, ThreadId};
 use botd_engine::{
     Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
     HarnessDriver, MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger,
@@ -507,6 +507,13 @@ impl Server {
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
+            max_sessions: config
+                .profiles
+                .iter()
+                .map(|(name, profile)| {
+                    (ProfileId(name.clone()), profile.settings.max_sessions.get())
+                })
+                .collect(),
             memory: memory(paths, config),
             activity: live::activity(paths, config),
             bots: bots::read(paths, &info, &settings, &identity),

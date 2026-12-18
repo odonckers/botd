@@ -43,9 +43,10 @@ pub use botd_domain::{
 };
 pub use frames::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,
-    EventBody, EventFrame, ProfileInfo, RequestBody, RequestFrame, ResponseBody, ResponseFrame,
-    ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo, SnapshotBody,
-    SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord, ThreadSnapshot,
+    EventBody, EventFrame, ProfileInfo, ProfileSessions, RequestBody, RequestFrame, ResponseBody,
+    ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
+    SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
+    ThreadSnapshot,
 };
 pub use shell::{
     AgentDecision, BotSummary, Decision, JournalEntry, JournalKind, ProjectSummary, ShellChange,
