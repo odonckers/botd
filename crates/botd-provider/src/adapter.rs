@@ -27,7 +27,10 @@ pub trait ProviderDriver: Send + Sync {
     fn capabilities(&self) -> &ProviderCapabilities;
 
     /// Whether the CLI is installed and signed in. Passive: it starts no
-    /// session, no MCP server and no hook, and triggers no sign-in.
+    /// MCP server and no hook, sends no prompt and triggers no sign-in. An
+    /// adapter whose protocol has no other way to learn the sign-in state may
+    /// open a session with no prompt, no MCP server and no project, in an
+    /// empty temporary folder, and end it.
     fn probe(&self) -> BoxFuture<'_, Probe>;
 
     /// Starts a native process or connection.
