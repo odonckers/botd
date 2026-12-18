@@ -4,6 +4,8 @@ Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the
 
 botd is a backing daemon for bots that anyone, a person or an agent, can attach to: a Rust daemon that runs bots, tasks and sessions on top of coding agents (Claude Code and Codex first), and a ratatui terminal client that attaches to it. It is defined by open protocols that other daemons and front ends can implement. See `ROADMAP.md` for the plan.
 
+The framing behind it: agents should be a part of the operating system, not shut inside one app. botd runs them as a service anyone can reach through open protocols and endpoints, and their memory belongs to the person or organization that owns the data. `docs/why.md` makes the case; keep the docs and the design true to it.
+
 ## Shape
 
 - **Server.** `botd`, a long-lived daemon that owns bots, tasks, threads and sessions, provider adapters, the event store, git, checkpoints, scheduled tasks and workflows. Several clients can attach at once, locally or over the network.

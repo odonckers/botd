@@ -11,8 +11,18 @@ use crate::rejection::Rejection;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProjectCommand {
-    Create { title: String, root: String },
-    Rename { title: String },
+    Create {
+        title: String,
+        root: String,
+    },
+    Rename {
+        title: String,
+    },
+    /// The user trusts the project: a provider session may load the
+    /// project's own agent configuration, such as its hooks and MCP servers.
+    Trust,
+    /// The user takes trust back.
+    Untrust,
     Remove,
 }
 
@@ -23,6 +33,8 @@ pub enum ProjectCommand {
 pub enum ProjectEvent {
     ProjectCreated { title: String, root: String },
     ProjectRenamed { title: String },
+    ProjectTrusted,
+    ProjectUntrusted,
     ProjectRemoved,
 }
 
@@ -32,6 +44,7 @@ pub struct Project {
     id: ProjectId,
     title: String,
     root: String,
+    trusted: bool,
     removed: bool,
     created_at: Timestamp,
 }
@@ -48,6 +61,12 @@ impl Project {
     /// The project folder, as a path on the server's machine.
     pub fn root(&self) -> &str {
         &self.root
+    }
+
+    /// Whether the user trusts the project, so that a provider session may
+    /// load the project's own agent configuration. A new project is untrusted.
+    pub const fn is_trusted(&self) -> bool {
+        self.trusted
     }
 
     pub const fn is_removed(&self) -> bool {
@@ -112,6 +131,13 @@ impl ProjectStream {
             ProjectCommand::Rename { title } => Ok(vec![ProjectEvent::ProjectRenamed {
                 title: title.clone(),
             }]),
+            ProjectCommand::Trust | ProjectCommand::Untrust if project.removed => {
+                Err(Rejection::Removed)
+            }
+            ProjectCommand::Trust if project.trusted => Ok(vec![]),
+            ProjectCommand::Trust => Ok(vec![ProjectEvent::ProjectTrusted]),
+            ProjectCommand::Untrust if !project.trusted => Ok(vec![]),
+            ProjectCommand::Untrust => Ok(vec![ProjectEvent::ProjectUntrusted]),
             ProjectCommand::Remove if project.removed => Ok(vec![]),
             ProjectCommand::Remove => Ok(vec![ProjectEvent::ProjectRemoved]),
         }
@@ -128,6 +154,7 @@ impl ProjectStream {
                     id: self.id,
                     title: title.clone(),
                     root: root.clone(),
+                    trusted: false,
                     removed: false,
                     created_at: at,
                 });
@@ -137,6 +164,8 @@ impl ProjectStream {
             (ProjectEvent::ProjectRenamed { title }, Some(project)) => {
                 project.title.clone_from(title);
             }
+            (ProjectEvent::ProjectTrusted, Some(project)) => project.trusted = true,
+            (ProjectEvent::ProjectUntrusted, Some(project)) => project.trusted = false,
             (ProjectEvent::ProjectRemoved, Some(project)) => project.removed = true,
         }
         Ok(())

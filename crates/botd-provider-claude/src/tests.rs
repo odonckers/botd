@@ -411,3 +411,68 @@ fn a_message_that_joins_a_turn_the_cli_started_ends_at_the_result_that_names_it(
             .any(|e| matches!(e, ProviderEvent::Usage { turn, .. } if *turn == second))
     );
 }
+
+/// A turn the API refuses for an account reason, with `retry` and `error`
+/// lines in place of `$RETRY` and `$ERROR`.
+fn refused(retry: &str, error: &str) -> Vec<ProviderEvent> {
+    let script = format!(
+        r#"emit {{"type":"command_lifecycle","command_uuid":"$UUID","state":"started","uuid":"a2","session_id":"s"}}
+emit {retry}
+emit {{"type":"assistant","message":{{"id":"m1","content":[{{"type":"text","text":"API Error: refused"}}]}},"parent_tool_use_id":null,"is_api_error_message":true,"error":"{error}"}}
+emit {{"type":"result","subtype":"success","is_error":true,"result":"API Error: refused","user_message_uuid":"$UUID"}}
+emit {{"type":"command_lifecycle","command_uuid":"$UUID","state":"completed","uuid":"a9","session_id":"s"}}
+"#
+    );
+    events(&replay(&script).1)
+}
+
+fn failed_with(events: &[ProviderEvent]) -> &str {
+    match events.last() {
+        Some(ProviderEvent::TurnEnded {
+            outcome: TurnOutcome::Failed { message },
+            ..
+        }) => message,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_turn_refused_for_billing_says_so_before_the_clis_own_text() {
+    let events = refused(r#"{"type":"system","subtype":"status"}"#, "billing_error");
+    let message = failed_with(&events);
+    assert!(
+        message.starts_with("Anthropic refused this turn for billing:"),
+        "{message}"
+    );
+    assert!(message.ends_with("\n\nAPI Error: refused"), "{message}");
+}
+
+#[test]
+fn a_usage_limit_names_the_limit_and_when_it_resets() {
+    let retry = r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":60000,"error_status":429,"error":"rate_limit","usage_limit":{"resets_at":1797606000,"rate_limit_type":"seven_day"}}"#;
+    let events = refused(retry, "rate_limit");
+    assert!(
+        failed_with(&events).starts_with(
+            "The Claude seven-day usage limit is reached. It resets at 2026-12-18 15:00 UTC."
+        ),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_passing_fault_adds_nothing_to_the_clis_text() {
+    let retry = r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":500,"error_status":529,"error":"overloaded"}"#;
+    assert_eq!(
+        failed_with(&refused(retry, "overloaded")),
+        "API Error: refused"
+    );
+}
+
+#[test]
+fn a_retry_that_recovered_does_not_explain_a_later_failure() {
+    let retry = r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":500,"error_status":429,"error":"rate_limit"}"#;
+    assert_eq!(
+        failed_with(&refused(retry, "overloaded")),
+        "API Error: refused"
+    );
+}

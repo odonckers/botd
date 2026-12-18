@@ -34,6 +34,8 @@ fn variant(event: &Event) -> &'static str {
         Event::Project { event, .. } => match event {
             ProjectEvent::ProjectCreated { .. } => "project_created",
             ProjectEvent::ProjectRenamed { .. } => "project_renamed",
+            ProjectEvent::ProjectTrusted => "project_trusted",
+            ProjectEvent::ProjectUntrusted => "project_untrusted",
             ProjectEvent::ProjectRemoved => "project_removed",
         },
         Event::Thread { event, .. } => match event {
@@ -99,6 +101,8 @@ impl Vocab {
                 ProjectEvent {
                     ProjectCreated,
                     ProjectRenamed,
+                    ProjectTrusted,
+                    ProjectUntrusted,
                     ProjectRemoved
                 }
             ),
@@ -490,6 +494,8 @@ fn samples() -> Vec<Event> {
         project(ProjectEvent::ProjectRenamed {
             title: "botd rust".to_owned(),
         }),
+        project(ProjectEvent::ProjectTrusted),
+        project(ProjectEvent::ProjectUntrusted),
         project(ProjectEvent::ProjectRemoved),
         thread(ThreadEvent::ThreadCreated {
             project: PROJECT,
@@ -943,12 +949,21 @@ fn the_golden_file_decodes_to_the_samples() {
 }
 
 /// Version 1 had no tool kinds or origin on a new thread. Its threads
-/// read as sessions that may use every kind of tool.
+/// read as sessions that may use every kind of tool. Trust came after it.
 #[test]
 fn version_1_events_decode_as_sessions_with_every_tool() {
     let as_v1 = samples()
         .into_iter()
         .filter(|e| e.stream() != StreamId::Thread(ASK))
+        .filter(|e| {
+            !matches!(
+                e,
+                Event::Project {
+                    event: ProjectEvent::ProjectTrusted | ProjectEvent::ProjectUntrusted,
+                    ..
+                }
+            )
+        })
         .map(|mut event| {
             if let Event::Thread {
                 event: ThreadEvent::ThreadCreated { tools, origin, .. },

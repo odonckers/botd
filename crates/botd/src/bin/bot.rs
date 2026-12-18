@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, config, memory, session};
+use botd::{ask, config, memory, project, session};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -28,6 +28,8 @@ enum Command {
     Config(config::Command),
     /// Start a session on a project and print its id.
     New(session::New),
+    /// Open the TUI on a session or thread.
+    Attach(session::Attach),
     /// Ask a quick question, as a session of its own.
     Ask(ask::Ask),
     /// List sessions, newest first.
@@ -36,6 +38,9 @@ enum Command {
     Decide(session::Decide),
     /// See and fix what a bot remembers.
     Memory(memory::MemoryArgs),
+    /// Trust a project, or take trust back.
+    #[command(subcommand)]
+    Project(project::Command),
 }
 
 fn main() -> ExitCode {
@@ -44,9 +49,11 @@ fn main() -> ExitCode {
         None => session::tui(&cli.config),
         Some(Command::Config(command)) => config::run(command, &cli.config),
         Some(Command::New(args)) => session::new(args, &cli.config),
+        Some(Command::Attach(args)) => session::attach(args, &cli.config),
         Some(Command::Ask(args)) => ask::ask(args, &cli.config),
         Some(Command::Sessions(args)) => ask::sessions(&args, &cli.config),
         Some(Command::Decide(args)) => session::decide(args, &cli.config),
         Some(Command::Memory(args)) => memory::memory(args, &cli.config),
+        Some(Command::Project(command)) => project::run_command(command, &cli.config),
     }
 }

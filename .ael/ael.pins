@@ -323,7 +323,7 @@
     "interface.event_log_format": {
       "verifier_files": {
         "crates/botd-domain/tests/stored_format.rs": {
-          "content_hash": "55f61dafb84c27fe41751d52ac11e0803e66d89e02ac4d44162e731e33c9bbe8"
+          "content_hash": "6c448d966e6634c92d2b01e15892ebddd88f7c491997a2f18ee6c2da2e930864"
         }
       },
       "verifier_symbols": {

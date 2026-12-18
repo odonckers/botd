@@ -342,6 +342,39 @@ async fn an_idle_client_stays_connected() {
     served.await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn attach_finds_a_session_by_a_prefix_of_its_id() {
+    let home = Home::new();
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let (stop, served) = serve(&home).await;
+
+    let new = home.bot(&["new", "--project", project.to_str().unwrap(), "hello"]);
+    let (out, err) = text(&new);
+    assert!(new.status.success(), "{err}");
+    let thread = out.trim().to_owned();
+
+    let unknown = home.bot(&["attach", "--session", "ffffffff"]);
+    assert!(!unknown.status.success());
+    assert!(
+        text(&unknown).1.contains("no session has the id ffffffff"),
+        "{}",
+        text(&unknown).1
+    );
+
+    // Found by its prefix, then refused only because a test has no terminal.
+    let found = home.bot(&["attach", "--session", &thread[..8]]);
+    assert!(!found.status.success());
+    let (_, err) = text(&found);
+    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
+
+    let both = home.bot(&["attach", "--session", "a", "--thread", "b"]);
+    assert_eq!(both.status.code(), Some(2), "{}", text(&both).1);
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
 #[test]
 fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
     let home = Home::new();
@@ -646,6 +679,75 @@ async fn a_thread_too_large_for_a_frame_fails_alone() {
     assert_eq!(shell.view().sync, SyncState::Live);
     assert!(client.describe_server().await.is_ok());
     drop(transcript);
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+/// What each session the fake opened was told of its project's trust, once
+/// it opened `n`.
+async fn opened(home: &Home, n: usize) -> Vec<String> {
+    let log = home.path().join("fake.log");
+    let until = std::time::Instant::now() + PATIENCE;
+    loop {
+        let opens: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.strip_prefix("sent open_session ").map(str::to_owned))
+            .collect();
+        if opens.len() >= n {
+            return opens;
+        }
+        assert!(std::time::Instant::now() < until, "{opens:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_runs_with_its_own_agent_config_only_once_trusted() {
+    let home = Home::new();
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let folder = project.to_str().unwrap();
+    let (stop, served) =
+        serve_with(&home, "started\nsay hi\ncomplete\n", botd_server::HEARTBEAT).await;
+
+    // A folder the server has no project for is refused.
+    let refused = home.bot(&["project", "trust", folder]);
+    let (_, err) = text(&refused);
+    assert!(!refused.status.success());
+    assert!(err.contains("is not a project"), "{err}");
+
+    // A new project is untrusted.
+    let new = home.bot(&["new", "--project", folder, "hi"]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    assert_eq!(opened(&home, 1).await, ["untrusted"]);
+
+    let trust = home.bot(&["project", "trust", folder]);
+    let (out, err) = text(&trust);
+    assert!(trust.status.success(), "{err}");
+    assert!(out.starts_with("trusted "), "{out}");
+    let again = home.bot(&["project", "trust", folder]);
+    assert!(
+        text(&again).0.contains("already trusted"),
+        "{:?}",
+        text(&again)
+    );
+
+    let new = home.bot(&["new", "--project", folder, "hi"]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    assert_eq!(opened(&home, 2).await, ["untrusted", "trusted"]);
+
+    let untrust = home.bot(&["project", "untrust", folder]);
+    let (out, err) = text(&untrust);
+    assert!(untrust.status.success(), "{err}");
+    assert!(out.starts_with("stopped trusting "), "{out}");
+    let new = home.bot(&["new", "--project", folder, "hi"]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    assert_eq!(
+        opened(&home, 3).await,
+        ["untrusted", "trusted", "untrusted"]
+    );
+
     stop.send(()).unwrap();
     served.await.unwrap();
 }

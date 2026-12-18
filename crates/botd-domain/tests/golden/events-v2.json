@@ -18,6 +18,20 @@
   },
   {
     "payload": {
+      "type": "project_trusted"
+    },
+    "schema_version": 2,
+    "stream": "project:00000000-0000-0000-0000-000000000009"
+  },
+  {
+    "payload": {
+      "type": "project_untrusted"
+    },
+    "schema_version": 2,
+    "stream": "project:00000000-0000-0000-0000-000000000009"
+  },
+  {
+    "payload": {
       "type": "project_removed"
     },
     "schema_version": 2,

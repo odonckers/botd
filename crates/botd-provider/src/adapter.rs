@@ -52,6 +52,10 @@ pub enum Probe {
 pub struct OpenSession {
     /// The folder the provider works in.
     pub cwd: PathBuf,
+    /// Whether the user trusts the session's project. An adapter loads the
+    /// project's own agent configuration, such as its hooks and MCP servers,
+    /// only when this is true.
+    pub trusted: bool,
 }
 
 /// How many events a session buffers before its sender waits. Adapters
