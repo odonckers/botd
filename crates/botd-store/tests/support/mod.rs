@@ -268,7 +268,7 @@ pub fn next_turn_step(
 
 /// Takes a database at the current schema back to what version 2 left, so a
 /// test can migrate it forward again.
-pub const UNDO_READERS: &str = "
+pub const UNDO_READERS: &str = r#"
     DROP POLICY events_scoped ON events;
     ALTER TABLE events DISABLE ROW LEVEL SECURITY;
     DROP POLICY steps_scoped ON steps;
@@ -280,5 +280,42 @@ pub const UNDO_READERS: &str = "
         botd_ensure_bot_role(text, text[]), botd_ensure_session_role(text),
         botd_make_reader(text, text), botd_ensure_log_roles(text), botd_role_tag,
         botd_visible(text), botd_reader_hash(text);
+    DROP TABLE botd_reach;
     DROP INDEX steps_session;
-    UPDATE meta SET value = '2' WHERE key = 'schema_version'";
+    -- The index and the views as version 2 made them, in terms of the stream.
+    DROP VIEW spans;
+    DROP VIEW activity;
+    DROP INDEX events_thread;
+    DROP FUNCTION botd_stream_thread;
+    CREATE INDEX events_thread ON events ((CASE WHEN stream LIKE 'thread:%' THEN substr(stream, 8) END));
+    CREATE VIEW activity WITH (security_invoker = true) AS
+    SELECT id, at, bot, session, thread, task, turn, kind, phase, span, origin, summary,
+           body, body_attachment
+    FROM steps
+    UNION ALL
+    SELECT botd_event_uuid(e.sequence),
+           to_timestamp(e.recorded_at / 1000.0),
+           NULL::text,
+           CASE WHEN e.stream LIKE 'thread:%' THEN substr(e.stream, 8) END,
+           CASE WHEN e.stream LIKE 'thread:%' THEN substr(e.stream, 8) END,
+           NULL::text,
+           e.doc->>'turn',
+           'event.' || e.type,
+           'point',
+           NULL::uuid,
+           '{}'::jsonb,
+           left(e.payload, 200),
+           e.doc,
+           NULL::text
+    FROM (SELECT events.*,
+                 CASE WHEN position('\u0000' IN payload) > 0 THEN NULL ELSE payload::jsonb END AS doc
+          FROM events) e;
+    CREATE VIEW spans WITH (security_invoker = true) AS
+    SELECT s.span, s.kind, s.bot, s.session, s.thread, s.task, s.turn, s.origin, s.summary,
+           s.at AS started, e.at AS ended, e.at - s.at AS duration, e.id IS NULL AS open,
+           s.id AS start_id, e.id AS end_id, s.body AS start_body, e.body AS end_body,
+           s.body_attachment AS start_attachment, e.body_attachment AS end_attachment
+    FROM steps s
+    LEFT JOIN steps e ON e.span = s.span AND e.phase = 'end'
+    WHERE s.phase = 'start';
+    UPDATE meta SET value = '2' WHERE key = 'schema_version'"#;

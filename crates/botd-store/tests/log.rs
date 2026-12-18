@@ -165,13 +165,12 @@ fn the_user_reads_every_step_and_event() {
 #[test]
 fn a_bot_reads_only_its_own_rows() {
     let mut log = populated();
-    let mut alpha = log.kinds(&bot("alpha", &[]), filter());
-    alpha.sort();
-    // Its two steps, and the event of the thread those steps are in.
-    assert_eq!(alpha, ["alpha.one", "alpha.two", "event.turn_queued"]);
-    let mut beta = log.kinds(&bot("beta", &[]), filter());
-    beta.sort();
-    assert_eq!(beta, ["beta.one", "event.turn_queued"]);
+    // Its two steps. The events of the thread they are in belong to the
+    // session the thread is, which a bot does not hold until bots have threads.
+    let alpha = log.kinds(&bot("alpha", &[]), filter());
+    assert_eq!(sorted(alpha), ["alpha.one", "alpha.two"]);
+    let beta = log.kinds(&bot("beta", &[]), filter());
+    assert_eq!(sorted(beta), ["beta.one"]);
     let events = log.rows(
         &bot("beta", &[]),
         Filter {
@@ -179,27 +178,17 @@ fn a_bot_reads_only_its_own_rows() {
             ..filter()
         },
     );
-    assert_eq!(events[0]["thread"], "b1");
+    assert!(events.is_empty(), "{events:?}");
 }
 
 #[test]
 fn a_bot_also_reads_the_bots_it_oversees() {
     let mut log = populated();
-    let mut kinds = log.kinds(&bot("beta", &["alpha"]), filter());
-    kinds.sort();
-    assert_eq!(
-        kinds,
-        [
-            "alpha.one",
-            "alpha.two",
-            "beta.one",
-            "event.turn_queued",
-            "event.turn_queued"
-        ]
-    );
+    let kinds = log.kinds(&bot("beta", &["alpha"]), filter());
+    assert_eq!(sorted(kinds), ["alpha.one", "alpha.two", "beta.one"]);
     // The overseen bot gains nothing, and the set can shrink again.
-    assert_eq!(log.kinds(&bot("alpha", &[]), filter()).len(), 3);
-    assert_eq!(log.kinds(&bot("beta", &[]), filter()).len(), 2);
+    assert_eq!(log.kinds(&bot("alpha", &[]), filter()).len(), 2);
+    assert_eq!(log.kinds(&bot("beta", &[]), filter()).len(), 1);
 }
 
 #[test]
@@ -349,8 +338,8 @@ fn a_reader_sees_through_raw_sql_only_its_own_rows() {
             .unwrap_or(-1)
     };
     assert_eq!(count(&mut log, &bot("alpha", &[]), "steps"), 2);
-    assert_eq!(count(&mut log, &bot("alpha", &[]), "events"), 1);
-    assert_eq!(count(&mut log, &bot("alpha", &["beta"]), "activity"), 5);
+    assert_eq!(count(&mut log, &bot("alpha", &[]), "events"), 0);
+    assert_eq!(count(&mut log, &bot("alpha", &["beta"]), "activity"), 3);
     assert_eq!(count(&mut log, &session("s2"), "steps"), 1);
     assert_eq!(count(&mut log, &session("s2"), "events"), 1);
     assert_eq!(count(&mut log, &Viewer::Admin, "steps"), 5);
@@ -1015,4 +1004,155 @@ fn a_session_lock_a_question_takes_is_gone_when_it_ends() {
     // The user may take it, and the question still lets go.
     assert_eq!(log.sql(&Viewer::Admin, &take).unwrap().len(), 1);
     assert!(write_lock_is_free(&log), "the user's question let go");
+}
+
+/// Alice oversees bob, and bob oversees carol. Each has a step.
+fn chain() -> Log {
+    let mut log = Log::new();
+    for (n, who) in ["alice", "bob", "carol"].into_iter().enumerate() {
+        log.step(
+            &format!("10:00:0{}", n + 1),
+            (Some(who), None),
+            &format!("{who}.one"),
+            who,
+        );
+    }
+    log
+}
+
+fn sorted(mut kinds: Vec<String>) -> Vec<String> {
+    kinds.sort();
+    kinds
+}
+
+#[test]
+fn a_bot_reaches_the_bots_it_oversees_and_not_the_bots_they_oversee() {
+    // Bob asks first, so a grant that followed chains would already be in place.
+    let mut log = chain();
+    let bob = log.kinds(&bot("bob", &["carol"]), filter());
+    assert_eq!(sorted(bob), ["bob.one", "carol.one"]);
+    let alice = log.kinds(&bot("alice", &["bob"]), filter());
+    assert_eq!(sorted(alice), ["alice.one", "bob.one"]);
+    // And the other way round, in a database where alice has asked first.
+    let mut log = chain();
+    let alice = log.kinds(&bot("alice", &["bob"]), filter());
+    assert_eq!(sorted(alice), ["alice.one", "bob.one"]);
+    let bob = log.kinds(&bot("bob", &["carol"]), filter());
+    assert_eq!(sorted(bob), ["bob.one", "carol.one"]);
+    let alice = log.kinds(&bot("alice", &["bob"]), filter());
+    assert_eq!(
+        sorted(alice),
+        ["alice.one", "bob.one"],
+        "bob's list is not alice's"
+    );
+    // A raw statement reaches no further than a filter does.
+    let rows = log
+        .sql(
+            &bot("alice", &["bob"]),
+            "select distinct bot from steps order by 1",
+        )
+        .unwrap();
+    assert_eq!(rows, [[json!("alice")], [json!("bob")]]);
+}
+
+#[test]
+fn a_bot_reaches_exactly_the_list_it_asks_with() {
+    let mut log = chain();
+    assert_eq!(
+        sorted(log.kinds(&bot("alice", &["bob", "carol"]), filter())),
+        ["alice.one", "bob.one", "carol.one"]
+    );
+    // The list as given now: bob is no longer overseen, and carol still is.
+    assert_eq!(
+        sorted(log.kinds(&bot("alice", &["carol"]), filter())),
+        ["alice.one", "carol.one"]
+    );
+    assert_eq!(log.kinds(&bot("alice", &[]), filter()), ["alice.one"]);
+    // A reader sees the plain ids it reaches and no one else's.
+    let reach = log
+        .sql(
+            &bot("alice", &["carol"]),
+            "select kind, id from botd_reach order by id",
+        )
+        .unwrap();
+    assert_eq!(
+        reach,
+        [[json!("b"), json!("alice")], [json!("b"), json!("carol")]]
+    );
+}
+
+/// A log of the size the reviewers measured: 100 000 events and 300 000
+/// steps, spread over 1 000 sessions, a third of the steps also a bot's.
+fn bulk() -> Log {
+    let log = Log::new();
+    log.session.execute(
+        "INSERT INTO steps (id, at, bot, session, thread, kind, phase, origin, summary)
+         SELECT ('018f0000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid,
+                timestamptz '2026-06-01 00:00:00+00' + n * interval '10 milliseconds',
+                CASE WHEN n % 3 = 0 THEN 'bot' || (n % 100) END,
+                'session' || (n % 1000), 'session' || (n % 1000),
+                'tool.call', 'point', '\"daemon\"', 'step ' || n
+         FROM generate_series(1, 300000) AS n",
+    );
+    log.session.execute(
+        "INSERT INTO events (sequence, stream, version, command_id, recorded_at, schema_version,
+                             type, payload)
+         SELECT n, 'thread:session' || (n % 1000), n / 1000 + 1, 'c' || n,
+                1780272000000 + n * 30, 1, 'turn_queued',
+                '{\"type\":\"turn_queued\",\"turn\":\"t' || n || '\"}'
+         FROM generate_series(1, 100000) AS n",
+    );
+    // A session that went quiet long before the rest, so the newest rows of
+    // the log are all someone else's.
+    for n in 1..=3 {
+        log.session.execute(&format!(
+            "INSERT INTO steps (id, at, session, thread, kind, origin, summary)
+             VALUES ('018e0000-0000-7000-8000-{n:012x}', timestamptz '2026-05-01 00:00:00+00' + {n} * interval '1 second',
+                     'quiet', 'quiet', 'tool.call', '\"daemon\"', 'old {n}')"
+        ));
+    }
+    // What autovacuum would have done by the time anyone reads.
+    log.session.execute("ANALYZE steps");
+    log.session.execute("ANALYZE events");
+    log
+}
+
+#[test]
+fn a_reader_of_a_large_log_is_as_quick_as_an_index_allows() {
+    let mut log = bulk();
+    let slowest = |log: &mut Log, viewer: &Viewer, filter: Filter| {
+        // The first run finds out what is cached, so the second is the one timed.
+        let first = log.rows(viewer, filter.clone()).len();
+        let started = std::time::Instant::now();
+        let rows = log.rows(viewer, filter);
+        assert_eq!(rows.len(), first);
+        (rows.len(), started.elapsed())
+    };
+    let newest = Filter {
+        limit: Some(100),
+        order: Order::Desc,
+        ..filter()
+    };
+    let by_kind = Filter {
+        kinds: vec!["tool.*".into()],
+        since: Some("2026-06-01T00:10:00Z".into()),
+        ..filter()
+    };
+    let mut report = Vec::new();
+    for (name, viewer) in [
+        ("session", session("session7")),
+        ("quiet session", session("quiet")),
+        ("bot", bot("bot7", &["bot8", "bot9"])),
+        ("admin", Viewer::Admin),
+    ] {
+        for (what, f) in [("newest", &newest), ("kind and time", &by_kind)] {
+            let (rows, took) = slowest(&mut log, &viewer, f.clone());
+            report.push(format!("{name} {what}: {rows} rows in {took:?}"));
+            assert!(
+                took < Duration::from_secs(1),
+                "{name} {what} took {took:?} for {rows} rows"
+            );
+        }
+    }
+    eprintln!("{}", report.join("\n"));
 }

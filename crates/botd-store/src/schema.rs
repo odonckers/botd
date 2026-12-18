@@ -208,47 +208,122 @@ WHERE s.phase = 'start';
 /// own role and no others. A reader is a role with no login: one per session,
 /// one per bot, both members of a base role that holds the `SELECT` grants.
 /// The roles are cluster-wide, so each name starts with a tag from this
-/// database's log id, and holds a hash of the session or bot it stands for,
-/// which the policies compare with a hash of each row's id. A bot role is a
-/// member of the role of every bot it oversees, with `INHERIT` and not `SET`,
-/// so the policies see the bots it reaches and a `SET ROLE` cannot go there.
+/// database's log id and holds a hash of the session or bot it stands for,
+/// and no id shows in `pg_roles`.
 ///
-/// This migration makes the policies, the helper functions and the prune
-/// function, which need no role to exist. The roles, and the login that
+/// What a role may read is data, in `botd_reach`: one row for each session or
+/// bot id it reaches. A session's role reaches its own session, and a bot's
+/// role reaches the bot and exactly the bots in the list it was last made
+/// with, which is the one the caller gave when it asked. Nothing follows a
+/// chain, so a bot reaches the bots it oversees and not the ones they do. A
+/// role reads only its own rows of the table. The policies compare a plain
+/// id with the array of ids `botd_visible` returns, which the planner works
+/// out once for the query, so an index on the column serves the policy.
+/// `botd_stream_thread` is the one expression of the thread a stream holds,
+/// which the events index, the policy and the `activity` view share.
+///
+/// This migration makes the table, the policies, the helper functions and the
+/// prune function, which need no role to exist. The roles, and the login that
 /// reaches them, are made by `botd_ensure_log_roles` and its siblings, which
 /// need `CREATEROLE`, when a reader first asks. The owner of the tables, and
 /// a superuser, are not subject to the policies, so the engine reads and
 /// writes as before and the user reads everything.
 ///
-/// The append-only trigger on `steps` now lets a row go when the transaction
-/// has set `botd.pruning`, which only `botd_prune_steps` does, so a prune is
-/// the one way a step is deleted. It never touches `events`.
-const READERS_MIGRATION: &str = r"
+/// The append-only trigger on `steps` lets a row go when the transaction has
+/// set `botd.pruning`. `botd_prune_steps` sets it, and so may any session
+/// that can run statements as the owner of the table, whom botd trusts: the
+/// guard stops a mistake and a reader, not the owner. It never touches
+/// `events`.
+const READERS_MIGRATION: &str = r#"
 CREATE INDEX steps_session ON steps (session, at) WHERE session IS NOT NULL;
 
 CREATE FUNCTION botd_reader_hash(name text) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$ SELECT encode(substr(sha256(convert_to(name, 'UTF8')), 1, 10), 'hex') $$;
 
-CREATE FUNCTION botd_visible(kind text) RETURNS text[]
-    LANGUAGE sql STABLE PARALLEL SAFE
-    AS $$ SELECT coalesce(array_agg(right(r.rolname, 20)), '{}')
-          FROM pg_roles r
-          WHERE r.rolname ~ ('^botd_[0-9a-f]{12}_' || kind || '_[0-9a-f]{20}$')
-            AND pg_has_role(current_user, r.oid, 'USAGE') $$;
+CREATE FUNCTION botd_stream_thread(stream text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$ SELECT CASE WHEN stream LIKE 'thread:%' THEN substr(stream, 8) END $$;
+
+DROP INDEX events_thread;
+CREATE INDEX events_thread ON events (botd_stream_thread(stream));
+
+DROP VIEW spans;
+DROP VIEW activity;
+
+CREATE VIEW activity WITH (security_invoker = true) AS
+SELECT id, at, bot, session, thread, task, turn, kind, phase, span, origin, summary,
+       body, body_attachment
+FROM steps
+UNION ALL
+SELECT botd_event_uuid(e.sequence),
+       to_timestamp(e.recorded_at / 1000.0),
+       NULL::text,
+       botd_stream_thread(e.stream),
+       botd_stream_thread(e.stream),
+       NULL::text,
+       e.doc->>'turn',
+       'event.' || e.type,
+       'point',
+       NULL::uuid,
+       '{}'::jsonb,
+       left(e.payload, 200),
+       e.doc,
+       NULL::text
+FROM (SELECT events.*,
+             CASE WHEN position('\u0000' IN payload) > 0 THEN NULL ELSE payload::jsonb END AS doc
+      FROM events) e;
+
+CREATE VIEW spans WITH (security_invoker = true) AS
+SELECT s.span,
+       s.kind,
+       s.bot,
+       s.session,
+       s.thread,
+       s.task,
+       s.turn,
+       s.origin,
+       s.summary,
+       s.at AS started,
+       e.at AS ended,
+       e.at - s.at AS duration,
+       e.id IS NULL AS open,
+       s.id AS start_id,
+       e.id AS end_id,
+       s.body AS start_body,
+       e.body AS end_body,
+       s.body_attachment AS start_attachment,
+       e.body_attachment AS end_attachment
+FROM steps s
+LEFT JOIN steps e ON e.span = s.span AND e.phase = 'end'
+WHERE s.phase = 'start';
+
+-- What each reader role reaches: the ids of the sessions (kind 's') and the
+-- bots (kind 'b') whose rows it may read. A role reads its own rows only.
+CREATE TABLE botd_reach (
+    reader name NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('s', 'b')),
+    id text COLLATE "C" NOT NULL,
+    PRIMARY KEY (reader, kind, id)
+);
+ALTER TABLE botd_reach ENABLE ROW LEVEL SECURITY;
+CREATE POLICY botd_reach_own ON botd_reach FOR SELECT USING (reader = current_user);
+
+-- The ids of one kind that the current role reaches.
+CREATE FUNCTION botd_visible(of_kind text) RETURNS text[]
+    LANGUAGE sql STABLE
+    AS $$ SELECT coalesce(array_agg(r.id), '{}') FROM botd_reach r
+          WHERE r.reader = current_user AND r.kind = of_kind $$;
 
 ALTER TABLE steps ENABLE ROW LEVEL SECURITY;
 CREATE POLICY steps_scoped ON steps FOR SELECT USING (
-    botd_reader_hash(bot) = ANY ((SELECT botd_visible('b'))::text[])
-    OR botd_reader_hash(session) = ANY ((SELECT botd_visible('s'))::text[])
+    bot = ANY ((SELECT botd_visible('b'))::text[])
+    OR session = ANY ((SELECT botd_visible('s'))::text[])
 );
 
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 CREATE POLICY events_scoped ON events FOR SELECT USING (
-    stream LIKE 'thread:%' AND (
-        botd_reader_hash(substr(stream, 8)) = ANY ((SELECT botd_visible('s'))::text[])
-        OR EXISTS (SELECT 1 FROM steps s WHERE s.thread = substr(stream, 8))
-    )
+    botd_stream_thread(stream) = ANY ((SELECT botd_visible('s'))::text[])
 );
 
 CREATE FUNCTION botd_steps_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -293,7 +368,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = base) THEN
         EXECUTE format('CREATE ROLE %I NOLOGIN', base);
     END IF;
-    EXECUTE format('GRANT SELECT ON events, steps, activity, spans TO %I', base);
+    EXECUTE format('GRANT SELECT ON events, steps, activity, spans, botd_reach TO %I', base);
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = login) THEN
         EXECUTE format(
             'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT',
@@ -322,6 +397,7 @@ BEGIN
         EXECUTE format('GRANT %I TO %I WITH ADMIN TRUE, INHERIT FALSE, SET FALSE',
                        reader, tag || '_log');
     END IF;
+    INSERT INTO botd_reach (reader, kind, id) VALUES (reader, kind, name) ON CONFLICT DO NOTHING;
     RETURN reader;
 END
 $$;
@@ -331,30 +407,18 @@ CREATE FUNCTION botd_ensure_session_role(session text) RETURNS text LANGUAGE sql
     AS $$ SELECT botd_make_reader('s', session) $$;
 REVOKE ALL ON FUNCTION botd_ensure_session_role(text) FROM PUBLIC;
 
--- A bot's role, with exactly `oversees` as the bots it reaches.
+-- A bot's role, reaching the bot and exactly the bots in `oversees`: the
+-- list replaces whatever the role reached before.
 CREATE FUNCTION botd_ensure_bot_role(bot text, oversees text[]) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
-    reader text := botd_make_reader('b', bot);
-    reach text[] := ARRAY(SELECT botd_make_reader('b', o) FROM unnest(oversees) AS o WHERE o <> bot);
-    held text;
-    wanted text;
+    me text := botd_make_reader('b', bot);
 BEGIN
-    FOR held IN
-        SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
-        WHERE m.member = reader::regrole AND r.rolname ~ '^botd_[0-9a-f]{12}_b_[0-9a-f]{20}$'
-    LOOP
-        IF NOT held = ANY (reach) THEN
-            EXECUTE format('REVOKE %I FROM %I', held, reader);
-        END IF;
-    END LOOP;
-    FOREACH wanted IN ARRAY reach LOOP
-        IF NOT EXISTS (
-            SELECT 1 FROM pg_auth_members WHERE roleid = wanted::regrole AND member = reader::regrole
-        ) THEN
-            EXECUTE format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', wanted, reader);
-        END IF;
-    END LOOP;
-    RETURN reader;
+    DELETE FROM botd_reach r
+    WHERE r.reader = me AND NOT (r.kind = 'b' AND r.id = ANY (array_append(oversees, bot)));
+    INSERT INTO botd_reach (reader, kind, id)
+    SELECT me, 'b', o FROM unnest(oversees) AS o
+    ON CONFLICT DO NOTHING;
+    RETURN me;
 END
 $$;
 REVOKE ALL ON FUNCTION botd_ensure_bot_role(text, text[]) FROM PUBLIC;
@@ -381,7 +445,7 @@ EXCEPTION WHEN insufficient_privilege THEN
     NULL;
 END
 $$;
-";
+"#;
 
 /// The read-model tables of [`READ_MODEL_VERSION`]. Every name starts with
 /// `rm_`, which is how a rebuild finds the tables to drop.

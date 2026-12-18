@@ -16,6 +16,9 @@ column activity.origin jsonb
 column activity.summary text
 column activity.body jsonb
 column activity.body_attachment text
+column botd_reach.reader name not null
+column botd_reach.kind text not null
+column botd_reach.id text not null collate C
 column command_receipts.command_id text not null
 column command_receipts.stream text not null
 column command_receipts.recorded_at bigint not null
@@ -129,6 +132,8 @@ column steps.body_attachment text
 view activity {security_invoker=true}
 view spans {security_invoker=true}
 
+constraint botd_reach botd_reach_kind_check CHECK ((kind = ANY (ARRAY['s'::text, 'b'::text])))
+constraint botd_reach botd_reach_pkey PRIMARY KEY (reader, kind, id)
 constraint command_receipts command_receipts_check CHECK (((rejection IS NULL) = ((first_sequence IS NOT NULL) AND (end_sequence IS NOT NULL))))
 constraint command_receipts command_receipts_pkey PRIMARY KEY (command_id)
 constraint events events_pkey PRIMARY KEY (sequence)
@@ -152,11 +157,7 @@ constraint steps steps_pkey PRIMARY KEY (id)
 constraint steps steps_span CHECK (((phase = 'point'::text) = (span IS NULL)))
 
 index CREATE INDEX events_recorded_at ON public.events USING btree (to_timestamp((((recorded_at)::numeric / 1000.0))::double precision))
-index CREATE INDEX events_thread ON public.events USING btree ((
-CASE
-    WHEN (stream ~~ 'thread:%'::text) THEN substr(stream, 8)
-    ELSE NULL::text
-END))
+index CREATE INDEX events_thread ON public.events USING btree (botd_stream_thread(stream))
 index CREATE INDEX rm_threads_active ON public.rm_threads USING btree (thread_id) WHERE (active_turn IS NOT NULL)
 index CREATE INDEX rm_threads_activity ON public.rm_threads USING btree (last_activity_at, thread_id)
 index CREATE INDEX rm_threads_project ON public.rm_threads USING btree (project_id, last_activity_at, thread_id)
@@ -166,6 +167,7 @@ index CREATE INDEX steps_kind ON public.steps USING btree (kind, at)
 index CREATE INDEX steps_session ON public.steps USING btree (session, at) WHERE (session IS NOT NULL)
 index CREATE INDEX steps_span ON public.steps USING btree (span) WHERE (span IS NOT NULL)
 index CREATE INDEX steps_thread ON public.steps USING btree (thread, at) WHERE (thread IS NOT NULL)
+index CREATE UNIQUE INDEX botd_reach_pkey ON public.botd_reach USING btree (reader, kind, id)
 index CREATE UNIQUE INDEX command_receipts_pkey ON public.command_receipts USING btree (command_id)
 index CREATE UNIQUE INDEX events_pkey ON public.events USING btree (sequence)
 index CREATE UNIQUE INDEX events_stream_version_key ON public.events USING btree (stream, version)
@@ -195,27 +197,14 @@ function CREATE OR REPLACE FUNCTION public.botd_ensure_bot_role(bot text, overse
  LANGUAGE plpgsql
 AS $function$
 DECLARE
-    reader text := botd_make_reader('b', bot);
-    reach text[] := ARRAY(SELECT botd_make_reader('b', o) FROM unnest(oversees) AS o WHERE o <> bot);
-    held text;
-    wanted text;
+    me text := botd_make_reader('b', bot);
 BEGIN
-    FOR held IN
-        SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
-        WHERE m.member = reader::regrole AND r.rolname ~ '^botd_[0-9a-f]{12}_b_[0-9a-f]{20}$'
-    LOOP
-        IF NOT held = ANY (reach) THEN
-            EXECUTE format('REVOKE %I FROM %I', held, reader);
-        END IF;
-    END LOOP;
-    FOREACH wanted IN ARRAY reach LOOP
-        IF NOT EXISTS (
-            SELECT 1 FROM pg_auth_members WHERE roleid = wanted::regrole AND member = reader::regrole
-        ) THEN
-            EXECUTE format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', wanted, reader);
-        END IF;
-    END LOOP;
-    RETURN reader;
+    DELETE FROM botd_reach r
+    WHERE r.reader = me AND NOT (r.kind = 'b' AND r.id = ANY (array_append(oversees, bot)));
+    INSERT INTO botd_reach (reader, kind, id)
+    SELECT me, 'b', o FROM unnest(oversees) AS o
+    ON CONFLICT DO NOTHING;
+    RETURN me;
 END
 $function$
 
@@ -231,7 +220,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = base) THEN
         EXECUTE format('CREATE ROLE %I NOLOGIN', base);
     END IF;
-    EXECUTE format('GRANT SELECT ON events, steps, activity, spans TO %I', base);
+    EXECUTE format('GRANT SELECT ON events, steps, activity, spans, botd_reach TO %I', base);
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = login) THEN
         EXECUTE format(
             'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT',
@@ -278,6 +267,7 @@ BEGIN
         EXECUTE format('GRANT %I TO %I WITH ADMIN TRUE, INHERIT FALSE, SET FALSE',
                        reader, tag || '_log');
     END IF;
+    INSERT INTO botd_reach (reader, kind, id) VALUES (reader, kind, name) ON CONFLICT DO NOTHING;
     RETURN reader;
 END
 $function$
@@ -330,13 +320,17 @@ BEGIN
 END
 $function$
 
-function CREATE OR REPLACE FUNCTION public.botd_visible(kind text)
+function CREATE OR REPLACE FUNCTION public.botd_stream_thread(stream text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+AS $function$ SELECT CASE WHEN stream LIKE 'thread:%' THEN substr(stream, 8) END $function$
+
+function CREATE OR REPLACE FUNCTION public.botd_visible(of_kind text)
  RETURNS text[]
  LANGUAGE sql
- STABLE PARALLEL SAFE
-AS $function$ SELECT coalesce(array_agg(right(r.rolname, 20)), '{}')
-          FROM pg_roles r
-          WHERE r.rolname ~ ('^botd_[0-9a-f]{12}_' || kind || '_[0-9a-f]{20}$')
-            AND pg_has_role(current_user, r.oid, 'USAGE') $function$
+ STABLE
+AS $function$ SELECT coalesce(array_agg(r.id), '{}') FROM botd_reach r
+          WHERE r.reader = current_user AND r.kind = of_kind $function$
 
 
