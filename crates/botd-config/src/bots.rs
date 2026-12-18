@@ -3,12 +3,16 @@
 //!
 //! A bot is a file the user owns. [`load`] reads every `bots/*.toml` and
 //! reports the ones it cannot use, so one bad file never stops the others.
+//! Each bot has an id, the one its file declares or one made from its name,
+//! and no two files may have the same one.
 //! A soul is read at each turn, not here, so that an edit applies from the
 //! next turn: [`SoulSource`] says where it is and [`SoulSource::read`] reads it.
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+use uuid::Uuid;
 
 use crate::error::Diagnostic;
 use crate::paths::{Location, XdgPaths};
@@ -19,10 +23,20 @@ use crate::value::Name;
 /// The most characters a soul may hold. A longer one is never cut.
 pub const MAX_SOUL_CHARS: usize = 16_000;
 
+const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d62_6f74_7300_0000_0000_0001);
+
+/// A bot's id: the one its file declares, or one made from its name, so the
+/// same file always names the same bot.
+pub fn bot_id(name: &Name, declared: Option<Uuid>) -> Uuid {
+    declared.unwrap_or_else(|| Uuid::new_v5(&NAMESPACE, name.as_str().as_bytes()))
+}
+
 /// A bot file that loaded.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BotDeclaration {
     pub name: Name,
+    /// The id the file declares, or the one its name gives ([`bot_id`]).
+    pub id: Uuid,
     pub file: BotFile,
     pub soul: SoulSource,
 }
@@ -32,6 +46,9 @@ pub struct BotDeclaration {
 pub struct BotProblem {
     /// The file, or the `bots/` directory when it cannot be listed.
     pub path: PathBuf,
+    /// The bot the file stands for, when its name is one. Such a bot keeps
+    /// what it had: a file that cannot be used is no reason to lose a bot.
+    pub name: Option<Name>,
     pub reason: String,
 }
 
@@ -89,19 +106,24 @@ impl SoulSource {
     }
 }
 
-/// Reads every bot file under `paths`. A missing `bots/` directory is no bots.
-pub fn load(paths: &XdgPaths) -> Bots {
+/// Reads every bot file under `paths`. A missing `bots/` directory is no
+/// bots. A directory that cannot be listed is the problem returned: it says
+/// nothing of the bots, so nothing may be concluded from it.
+///
+/// Two files with one id are one bot twice. The first, by file name, is
+/// used, and the second is a problem that names both files.
+pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
     let dir = paths.path(Location::Bots);
     let mut found = Bots::default();
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return found,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(found),
         Err(e) => {
-            found.problems.push(BotProblem {
+            return Err(BotProblem {
                 path: dir,
+                name: None,
                 reason: format!("cannot be read: {e}"),
             });
-            return found;
         }
     };
     let mut files: Vec<PathBuf> = entries
@@ -119,19 +141,56 @@ pub fn load(paths: &XdgPaths) -> Bots {
         let Ok(name) = Name::new(stem) else {
             found.problems.push(BotProblem {
                 path,
+                name: None,
                 reason: "is not a bot name: use lowercase letters, digits and `-`".to_owned(),
             });
             continue;
         };
-        match read_bot(&path) {
-            Ok(file) => {
-                let soul = soul_source(root, &name, &file);
-                found.bots.push(BotDeclaration { name, file, soul });
+        let file = match read_bot(&path) {
+            Ok(file) => file,
+            Err(reason) => {
+                found.problems.push(BotProblem {
+                    path,
+                    name: Some(name),
+                    reason,
+                });
+                continue;
             }
-            Err(reason) => found.problems.push(BotProblem { path, reason }),
+        };
+        let declared = file
+            .id
+            .as_ref()
+            .and_then(|id| Uuid::parse_str(id.as_str()).ok());
+        let id = bot_id(&name, declared);
+        let taken = found.bots.iter().find(|b| b.id == id);
+        let refusal = match (taken, soul_source(root, &name, &file)) {
+            (Some(first), _) => Err(format!(
+                "has the id {id}, which `{}` has already",
+                bots_file(&dir, &first.name).display()
+            )),
+            (None, Err(reason)) => Err(reason),
+            (None, Ok(soul)) => Ok(soul),
+        };
+        match refusal {
+            Ok(soul) => found.bots.push(BotDeclaration {
+                name,
+                id,
+                file,
+                soul,
+            }),
+            Err(reason) => found.problems.push(BotProblem {
+                path,
+                name: Some(name),
+                reason,
+            }),
         }
     }
-    found
+    Ok(found)
+}
+
+/// The file of the bot called `name`.
+fn bots_file(dir: &Path, name: &Name) -> PathBuf {
+    dir.join(format!("{}.toml", name.as_str()))
 }
 
 fn read_bot(path: &Path) -> Result<BotFile, String> {
@@ -149,8 +208,10 @@ fn read_bot(path: &Path) -> Result<BotFile, String> {
     })
 }
 
-fn soul_source(config_root: &Path, name: &Name, file: &BotFile) -> SoulSource {
-    match file.soul.as_deref() {
+/// Where the soul is, or why the file cannot name one: a soul is a file
+/// inside the configuration directory, so a path that leaves it is refused.
+fn soul_source(config_root: &Path, name: &Name, file: &BotFile) -> Result<SoulSource, String> {
+    Ok(match file.soul.as_deref() {
         None => SoulSource {
             path: Some(
                 config_root
@@ -163,11 +224,21 @@ fn soul_source(config_root: &Path, name: &Name, file: &BotFile) -> SoulSource {
             path: None,
             named: false,
         },
-        Some(relative) => SoulSource {
-            path: Some(config_root.join(relative)),
-            named: true,
-        },
-    }
+        Some(relative) => {
+            let inside = Path::new(relative)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+            if !inside {
+                return Err(format!(
+                    "names the soul `{relative}`, which is not a path inside the configuration directory: use one that is relative and has no `..`"
+                ));
+            }
+            SoulSource {
+                path: Some(config_root.join(relative)),
+                named: true,
+            }
+        }
+    })
 }
 
 /// The file chief starts with. Its text is the one in the configuration docs.
@@ -212,18 +283,16 @@ This file is mine. When you learn something lasting about how I want you to be, 
 /// again from whether the directory is there. `id` is chief's stable id.
 pub fn write_chief(paths: &XdgPaths, id: &str) -> io::Result<bool> {
     let bots = paths.path(Location::Bots);
-    if fs::symlink_metadata(&bots).is_ok() {
-        return Ok(false);
-    }
     let parent = bots
         .parent()
         .ok_or_else(|| io::Error::other("the bots directory has no parent"))?;
-    fs::create_dir_all(parent)?;
-    let staging = parent.join(format!("bots.tmp-{}", std::process::id()));
-    match fs::remove_dir_all(&staging) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+    if fs::symlink_metadata(&bots).is_ok() {
+        remove_staging(parent);
+        return Ok(false);
     }
+    fs::create_dir_all(parent)?;
+    let staging = parent.join(format!("{STAGING}{}", std::process::id()));
+    remove_staging(parent);
     fs::create_dir(&staging)?;
     let written = write_synced(&staging.join("chief.toml"), &chief_file(id))
         .and_then(|()| write_synced(&staging.join("chief.soul.md"), CHIEF_SOUL));
@@ -236,6 +305,29 @@ pub fn write_chief(paths: &XdgPaths, id: &str) -> io::Result<bool> {
         let _ = fs::remove_dir_all(&staging);
     }
     placed
+}
+
+/// What a staging directory's name starts with. One server owns a
+/// configuration directory, so a staging directory that is not the current
+/// one belongs to a start that crashed.
+const STAGING: &str = "bots.tmp-";
+
+/// Removes the staging directories a crashed start left in `parent`, and
+/// this process's own, which the next write starts afresh.
+fn remove_staging(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let stale = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(STAGING));
+        if stale {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
 }
 
 fn write_synced(path: &Path, text: &str) -> io::Result<()> {
