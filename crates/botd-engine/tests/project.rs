@@ -6,7 +6,9 @@ use botd_domain::{
     CommandId, Event, ProjectCommand, ProjectEvent, ProjectStream, Rejection, TurnPhase,
 };
 use botd_engine::{EngineError, Outcome};
-use support::{Env, PROJECT, THREAD, create_thread, send, turn, wait_phase};
+#[cfg(target_os = "linux")]
+use support::THREAD;
+use support::{Env, PROJECT, create_thread, send, turn, wait_phase};
 
 #[test]
 fn fake_harness() {

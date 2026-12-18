@@ -26,7 +26,7 @@ ael.Interface("config_file") {
 
 ael.Invariant("files_live_only_in_xdg_dirs") {
     title = "Files live only in XDG directories"
-    statement = "botd writes only under its XDG directories, inside a project's git repository (refs under `refs/botd/` and the metadata git keeps for worktrees it was asked to create), and where a harness itself writes. One exception: when the user has made `config.toml` a symbolic link, an edit writes through to the link's target, and creates no directory outside the XDG directories. All paths come from one resolver. The XDG defaults are used on macOS too."
+    statement = "botd writes only under its XDG directories, inside a project's git repository (refs under `refs/botd/` and the metadata git keeps for worktrees it was asked to create), and where a harness itself writes. One exception: when the user has made `config.toml` a symbolic link, an edit writes through to the link's target, and creates no directory outside the XDG directories. All paths come from one resolver. The XDG defaults are used on macOS and Windows too."
     rationale = "The user asked for a standard layout. A stray dotfile in the home directory or a file under `~/Library` breaks the promise that five directories hold everything."
     category = "consistency"
     scope = [ref.component("config"), ref.interface("xdg_layout")]
@@ -124,7 +124,7 @@ ael.Operation(ref.component("config"), "describe") {
 
 ael.Decision("xdg_on_every_platform") {
     title = "XDG directories on every platform"
-    statement = "botd uses the XDG base directories and their defaults (`~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache`) on Linux and macOS alike."
+    statement = "botd uses the XDG base directories and their defaults (`~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache`) on Linux, macOS and Windows alike. On Windows `~` is `HOME` when set, else `USERPROFILE`."
     rationale = "The user keeps dotfiles under `~/.config` on a Mac and wants one layout to document, back up and sync across machines."
     rejected_alternatives = {
         macos_library_directories = "Splits the layout by platform and hides config where terminal users do not look."

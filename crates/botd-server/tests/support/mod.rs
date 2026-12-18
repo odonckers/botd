@@ -8,13 +8,13 @@ use std::time::Duration;
 use botd_config::{Location, Sources, XdgPaths};
 use botd_domain::{CommandId, ProjectId};
 use botd_engine::testing::TestDatabase;
+use botd_os::endpoint::{self, Stream};
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     CallId, ClientFrame, ClientHello, ErrorCode, PROTOCOL_VERSION, RequestBody, RequestFrame,
     ResponseBody, Role, ServerFrame, SnapshotBody, SubscriptionId, Target,
 };
 use botd_server::Server;
-use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -130,14 +130,14 @@ impl Running {
         self.task.take().unwrap().await.unwrap();
     }
 
-    pub async fn raw(&self) -> UnixStream {
-        UnixStream::connect(self.paths.path(Location::Socket))
+    pub async fn raw(&self) -> Stream {
+        endpoint::connect(&self.paths.path(Location::Socket))
             .await
             .unwrap()
     }
 
     /// A connection past the hello exchange.
-    pub async fn connect(&self) -> UnixStream {
+    pub async fn connect(&self) -> Stream {
         let mut stream = self.raw().await;
         send(&mut stream, &hello(PROTOCOL_VERSION)).await;
         match recv(&mut stream).await {
@@ -246,7 +246,7 @@ pub fn request(id: u64, body: RequestBody) -> ClientFrame {
     })
 }
 
-pub async fn send(stream: &mut UnixStream, frame: &ClientFrame) {
+pub async fn send(stream: &mut Stream, frame: &ClientFrame) {
     codec::write(stream, frame).await.unwrap();
 }
 
@@ -273,7 +273,7 @@ pub fn command(n: u128) -> CommandId {
 
 /// Takes the shell subscription and returns its snapshot.
 pub async fn shell_snapshot(
-    client: &mut UnixStream,
+    client: &mut Stream,
     subscription: u64,
 ) -> botd_protocol::ShellSnapshot {
     send(

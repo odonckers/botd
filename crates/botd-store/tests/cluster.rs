@@ -5,6 +5,11 @@
 //! These need PostgreSQL 16 or newer, and a user that is not root, because
 //! `initdb` refuses root. Without either the tests say so and pass, unless
 //! `CI` is set: there a missing PostgreSQL is a failure.
+//!
+//! On Windows the cluster listens on loopback TCP instead: see
+//! `cluster_windows.rs`.
+
+#![cfg(unix)]
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};

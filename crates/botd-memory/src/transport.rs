@@ -151,7 +151,7 @@ pub(crate) async fn send(
             if let Some(agent) = agent {
                 request = request.header("memory-agent", agent.as_str());
             }
-            let stream = tokio::net::UnixStream::connect(path)
+            let stream = botd_os::endpoint::connect(path)
                 .await
                 .map_err(|e| Error::Unavailable(format!("{}: {e}", path.display())))?;
             exchange(stream, request, call.body).await

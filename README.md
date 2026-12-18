@@ -34,6 +34,18 @@ On macOS or Linux, install the latest release into `~/.local/bin`, or `$XDG_BIN_
 curl -fsSL https://botd.sh/install.sh | sh
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+irm https://botd.sh/install.ps1 | iex
+```
+
+Or with [winget](https://learn.microsoft.com/windows/package-manager/), once the package is published:
+
+```powershell
+winget install odonckers.botd
+```
+
 Or with [Homebrew](https://brew.sh):
 
 ```sh

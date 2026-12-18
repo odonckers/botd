@@ -385,7 +385,7 @@ async fn project_command(
     command: ProjectCommand,
 ) -> ServerFrame {
     if let ProjectCommand::Create { root, .. } = &command
-        && !std::path::Path::new(root).is_absolute()
+        && !std::path::Path::new(root).has_root()
     {
         return error(
             id,

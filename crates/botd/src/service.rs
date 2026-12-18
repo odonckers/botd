@@ -1,6 +1,6 @@
 //! `botd service install` and `botmemd service install|uninstall`: user
-//! services for the daemons, a systemd user unit on Linux and a launchd
-//! agent on macOS.
+//! services for the daemons, a systemd user unit on Linux, a launchd agent
+//! on macOS and a Task Scheduler task that runs at logon on Windows.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -36,32 +36,48 @@ impl Unit {
         format!("dev.usetty3.{}", self.name())
     }
 
-    /// Where the service manager reads this unit.
+    /// Where the service manager reads this unit. On Windows, where Task
+    /// Scheduler keeps tasks to itself, the task's definition, which
+    /// `schtasks /Create /XML` registers.
     pub fn path(self, home: &Path) -> PathBuf {
-        if cfg!(target_os = "macos") {
-            home.join(format!("Library/LaunchAgents/{}.plist", self.label()))
-        } else {
-            let config = std::env::var_os("XDG_CONFIG_HOME")
+        let config = || {
+            std::env::var_os("XDG_CONFIG_HOME")
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
-                .unwrap_or_else(|| home.join(".config"));
-            config.join(format!("systemd/user/{}.service", self.name()))
+                .unwrap_or_else(|| home.join(".config"))
+        };
+        if cfg!(target_os = "macos") {
+            home.join(format!("Library/LaunchAgents/{}.plist", self.label()))
+        } else if cfg!(windows) {
+            config()
+                .join("botd")
+                .join("tasks")
+                .join(format!("{}.xml", self.name()))
+        } else {
+            config().join(format!("systemd/user/{}.service", self.name()))
         }
+    }
+
+    /// The task's name in Task Scheduler, in a `botd` folder.
+    fn task(self) -> String {
+        format!(r"\botd\{}", self.name())
     }
 }
 
 #[derive(Subcommand)]
 pub enum Service {
     /// Register `botd` as a user service: a systemd user unit on Linux, a
-    /// launchd agent on macOS. botmemd's is registered too, unless
-    /// `memory.server` names another memory server. Prints how to start them.
+    /// launchd agent on macOS, a Task Scheduler task on Windows. botmemd's
+    /// is registered too, unless `memory.server` names another memory
+    /// server. Prints how to start them.
     Install,
 }
 
 #[derive(Subcommand)]
 pub enum MemoryService {
     /// Register `botmemd` as a user service: a systemd user unit on Linux,
-    /// a launchd agent on macOS. Prints how to start it.
+    /// a launchd agent on macOS, a Task Scheduler task on Windows. Prints
+    /// how to start it.
     Install,
     /// Stop botmemd's user service and remove it.
     Uninstall,
@@ -71,9 +87,7 @@ pub enum MemoryService {
 type Failed = String;
 
 fn home() -> Result<PathBuf, Failed> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or_else(|| "HOME is not set".to_owned())
+    botd_config::home_dir().ok_or_else(|| "HOME is not set".to_owned())
 }
 
 fn this_exe() -> Result<PathBuf, Failed> {
@@ -103,7 +117,8 @@ pub fn service(command: &Service, flags: &[String]) -> ExitCode {
             let botd = this_exe()?;
             install(Unit::Botd, &botd)?;
             if memory_server == MemoryServer::Botmemd {
-                let botmemd = botd.with_file_name("botmemd");
+                let botmemd =
+                    botd.with_file_name(format!("botmemd{}", std::env::consts::EXE_SUFFIX));
                 if !botmemd.is_file() {
                     return Err(format!(
                         "botmemd is not installed beside botd, at {}; reinstall botd, or set \
@@ -141,12 +156,23 @@ fn install(unit: Unit, exe: &Path) -> Result<(), Failed> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
     let (text, start) = if cfg!(target_os = "macos") {
         launchd(unit, &path, exe, &shell)
+    } else if cfg!(windows) {
+        task_scheduler(unit, &path, exe)?
     } else {
         systemd(unit, exe, &shell)
     };
+    // Task Scheduler reads a definition in UTF-16 most reliably.
+    let bytes = if cfg!(windows) {
+        std::iter::once(0xFEFF)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    } else {
+        text.into_bytes()
+    };
     path.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, text))
+        .and_then(|()| std::fs::write(&path, bytes))
         .map_err(|e| format!("writing {}: {e}", path.display()))?;
     println!("wrote {}", path.display());
     println!("start it with:\n  {start}");
@@ -163,12 +189,26 @@ fn uninstall(unit: Unit) -> Result<(), Failed> {
     }
     // The service manager may be absent or not running, as in a container;
     // the unit is removed either way.
+    stop(unit, &path);
+    std::fs::remove_file(&path).map_err(|e| format!("removing {}: {e}", path.display()))?;
+    if !cfg!(target_os = "macos") && !cfg!(windows) {
+        let _ = Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status();
+    }
+    println!("removed {}", path.display());
+    Ok(())
+}
+
+/// Stops the service and unregisters it from the service manager.
+#[cfg(unix)]
+fn stop(unit: Unit, path: &Path) {
     if cfg!(target_os = "macos") {
         let uid = rustix::process::getuid().as_raw();
         let _ = Command::new("launchctl")
             .arg("bootout")
             .arg(format!("gui/{uid}"))
-            .arg(&path)
+            .arg(path)
             .status();
     } else {
         let _ = Command::new("systemctl")
@@ -176,14 +216,17 @@ fn uninstall(unit: Unit) -> Result<(), Failed> {
             .arg(format!("{}.service", unit.name()))
             .status();
     }
-    std::fs::remove_file(&path).map_err(|e| format!("removing {}: {e}", path.display()))?;
-    if !cfg!(target_os = "macos") {
-        let _ = Command::new("systemctl")
-            .args(["--user", "daemon-reload"])
-            .status();
-    }
-    println!("removed {}", path.display());
-    Ok(())
+}
+
+/// Ends the task, and with it the daemon's processes, and deletes it.
+#[cfg(windows)]
+fn stop(unit: Unit, _path: &Path) {
+    let _ = Command::new("schtasks")
+        .args(["/End", "/TN", &unit.task()])
+        .status();
+    let _ = Command::new("schtasks")
+        .args(["/Delete", "/F", "/TN", &unit.task()])
+        .status();
 }
 
 /// The daemon runs through the user's login shell, so it has the PATH and
@@ -222,7 +265,7 @@ fn systemd(unit: Unit, exe: &Path, shell: &str) -> (String, String) {
 fn linger_hint() {
     let lingers = std::env::var_os("USER")
         .is_some_and(|user| Path::new("/var/lib/systemd/linger").join(user).exists());
-    if !cfg!(target_os = "macos") && !lingers {
+    if !cfg!(target_os = "macos") && !cfg!(windows) && !lingers {
         println!(
             "systemd stops user services when you log out; to keep bots running, run:\n  \
              loginctl enable-linger \"$USER\""
@@ -263,4 +306,67 @@ fn launchd(unit: Unit, path: &Path, exe: &Path, shell: &str) -> (String, String)
     );
     let start = format!("launchctl bootstrap gui/$(id -u) {}", path.display());
     (text, start)
+}
+
+/// A task that starts the daemon when the user logs on, restarts it when it
+/// fails, and never stops it for running long or on battery. It runs with
+/// the user's own rights and the environment of their logon. Started with
+/// a console of its own, the daemon lets it go, which closes the window.
+fn task_scheduler(unit: Unit, path: &Path, exe: &Path) -> Result<(String, String), Failed> {
+    let escape = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+        (Ok(domain), Ok(name)) => format!("{domain}\\{name}"),
+        (Err(_), Ok(name)) => name,
+        (_, Err(_)) => return Err("USERNAME is not set".to_owned()),
+    };
+    let text = format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>{description}</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>999</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{command}</Command>
+    </Exec>
+  </Actions>
+</Task>
+"#,
+        description = escape(unit.description()),
+        user = escape(&user),
+        command = escape(&exe.display().to_string()),
+    );
+    let task = unit.task();
+    let start = format!(
+        "schtasks /Create /F /TN {task} /XML \"{}\" && schtasks /Run /TN {task}",
+        path.display()
+    );
+    Ok((text, start))
 }

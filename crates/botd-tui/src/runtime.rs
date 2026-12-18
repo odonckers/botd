@@ -63,8 +63,7 @@ pub async fn run_on(
     // One clock for the spinner, so other events do not hold it back.
     let mut spin = tokio::time::interval(SPIN);
     spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
-    let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut ending = Ending::new()?;
 
     loop {
         // Only the thread on screen is subscribed.
@@ -95,8 +94,7 @@ pub async fn run_on(
             } => changed.ok().map(|()| Event::Changed),
             changed = status.changed() => changed.ok().map(|()| Event::Changed),
             _ = spin.tick(), if spinning => Some(Event::Tick),
-            _ = hangup.recv() => None,
-            _ = terminate.recv() => None,
+            () = ending.recv() => None,
         };
         let Some(event) = event else { break };
         connection = status.borrow().clone();
@@ -122,8 +120,58 @@ pub async fn run_on(
     Ok(())
 }
 
-fn signal(kind: tokio::signal::unix::SignalKind) -> io::Result<tokio::signal::unix::Signal> {
-    tokio::signal::unix::signal(kind)
+/// What tells the client to let go of the terminal and quit: the terminal
+/// hanging up or a request to terminate on Unix, the console closing or
+/// the user logging off or the machine shutting down on Windows.
+#[cfg(unix)]
+struct Ending {
+    hangup: tokio::signal::unix::Signal,
+    terminate: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl Ending {
+    fn new() -> io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            hangup: signal(SignalKind::hangup())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    async fn recv(&mut self) {
+        tokio::select! {
+            _ = self.hangup.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+    }
+}
+
+#[cfg(windows)]
+struct Ending {
+    close: tokio::signal::windows::CtrlClose,
+    logoff: tokio::signal::windows::CtrlLogoff,
+    shutdown: tokio::signal::windows::CtrlShutdown,
+}
+
+#[cfg(windows)]
+impl Ending {
+    fn new() -> io::Result<Self> {
+        use tokio::signal::windows::{ctrl_close, ctrl_logoff, ctrl_shutdown};
+        Ok(Self {
+            close: ctrl_close()?,
+            logoff: ctrl_logoff()?,
+            shutdown: ctrl_shutdown()?,
+        })
+    }
+
+    async fn recv(&mut self) {
+        tokio::select! {
+            _ = self.close.recv() => {}
+            _ = self.logoff.recv() => {}
+            _ = self.shutdown.recv() => {}
+        }
+    }
 }
 
 /// Reads terminal input on its own thread, which blocks, and forwards it.
@@ -358,8 +406,8 @@ async fn start(
 fn resolve(root: &str) -> Result<PathBuf, String> {
     let path = match root.strip_prefix('~') {
         Some(rest) => {
-            let home = std::env::var_os("HOME").ok_or("HOME is not set, so ~ means nothing")?;
-            PathBuf::from(home).join(rest.trim_start_matches('/'))
+            let home = botd_config::home_dir().ok_or("HOME is not set, so ~ means nothing")?;
+            home.join(rest.trim_start_matches('/'))
         }
         None => PathBuf::from(root),
     };

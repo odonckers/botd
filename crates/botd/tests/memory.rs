@@ -3,6 +3,7 @@
 //! default.
 
 use std::io::Write as _;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
@@ -106,6 +107,7 @@ async fn log(home: &Home, args: &[&str]) -> Vec<serde_json::Value> {
 /// this process has open for writing is open as well in every child another
 /// test thread forks meanwhile, and running it then fails with "Text file
 /// busy".
+#[cfg(unix)]
 fn write_program(path: &std::path::Path, text: &str) {
     use std::io::Write as _;
     let mut sh = std::process::Command::new("sh")
@@ -128,11 +130,13 @@ fn err(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Unix only: the stand-in editor is a shell script.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bots_memory_is_listed_shown_pinned_edited_forgotten_and_moved() {
     let home = Home::new();
     let (stop, task) = serve(&home).await;
-    let fake = home.memory(ALL_CALLS);
+    let fake = home.memory(botd_engine::fake_memory::ALL_CALLS);
     let seed = fake.insert(
         "scout",
         "fact",
@@ -294,13 +298,16 @@ fn login_stores_the_token_for_the_bot_in_an_owner_only_file() {
     let text = std::fs::read_to_string(&tokens).unwrap();
     assert!(text.contains("scout = \"s3cret\""), "{text}");
     assert!(text.contains("helper = \"other\""), "{text}");
-    let mode = std::fs::metadata(&tokens).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(&tokens).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
 
-    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let open = login("scout", "again");
-    assert!(!open.status.success());
-    assert!(err(&open).contains("chmod 600"), "{}", err(&open));
+        std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let open = login("scout", "again");
+        assert!(!open.status.success());
+        assert!(err(&open).contains("chmod 600"), "{}", err(&open));
+    }
 }
 
 /// A step of a bot holds the bot's id, which a rename leaves as it is. `bot

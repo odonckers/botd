@@ -6,6 +6,16 @@ use std::path::{Path, PathBuf};
 use crate::error::Error;
 use crate::value::Name;
 
+/// The user's home directory, which `~` means: `HOME`, or on Windows,
+/// where `HOME` is usually unset, `USERPROFILE`. `None` when neither is set.
+pub fn home_dir() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    let home = var("HOME");
+    #[cfg(windows)]
+    let home = home.or_else(|| var("USERPROFILE"));
+    home.map(PathBuf::from)
+}
+
 /// The five XDG base directories botd uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
@@ -210,7 +220,7 @@ impl XdgPaths {
         };
         let under_home = |dir: Dir| {
             base(dir)
-                .unwrap_or_else(|| home.join(dir.default_under_home().unwrap_or_default()))
+                .unwrap_or_else(|| join(home, dir.default_under_home().unwrap_or_default()))
                 .join("botd")
         };
         let state = under_home(Dir::State);
@@ -228,8 +238,8 @@ impl XdgPaths {
 
     /// Resolves the layout from this process's environment.
     pub fn from_env() -> Result<Self, Error> {
-        let home = std::env::var_os("HOME").ok_or(Error::NoHome)?;
-        Self::resolve(Path::new(&home), |name| std::env::var_os(name))
+        let home = home_dir().ok_or(Error::NoHome)?;
+        Self::resolve(&home, |name| std::env::var_os(name))
     }
 
     /// botd's own directory inside an XDG base directory.
@@ -241,7 +251,7 @@ impl XdgPaths {
         let root = self.dir(location.dir());
         match location.relative() {
             "" => root.to_owned(),
-            relative => root.join(relative),
+            relative => join(root, relative),
         }
     }
 
@@ -263,4 +273,12 @@ impl XdgPaths {
     pub fn bot_home(&self, name: &Name) -> PathBuf {
         self.path(Location::BotHomes).join(name.as_str())
     }
+}
+
+/// `relative`, written with `/`, under `base`, one part at a time, so the
+/// path has the platform's own separator throughout.
+fn join(base: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(base.to_owned(), |path, part| path.join(part))
 }

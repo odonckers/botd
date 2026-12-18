@@ -2,8 +2,6 @@
 
 use std::fs;
 use std::io::{Read as _, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use botd_config::XdgPaths;
@@ -73,7 +71,7 @@ impl Botmemd {
         agent: Option<&str>,
         body: Option<&Value>,
     ) -> (u16, Value) {
-        let mut stream = UnixStream::connect(&self.layout.socket).unwrap();
+        let mut stream = botd_os::endpoint::connect_blocking(&self.layout.socket).unwrap();
         let body = body.map(Value::to_string).unwrap_or_default();
         let agent = agent
             .map(|a| format!("memory-agent: {a}\r\n"))
@@ -144,20 +142,14 @@ fn event(text: &str) -> Value {
 fn the_socket_is_the_owners_alone_and_a_second_botmemd_is_refused() {
     let botmemd = Botmemd::start();
     let socket = &botmemd.layout.socket;
-    assert_eq!(
-        fs::metadata(socket).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    assert_mode(socket, 0o600);
     let dir = socket.parent().unwrap();
-    assert_eq!(
-        fs::metadata(dir).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
+    assert_mode(dir, 0o700);
 
     let _guard = botmemd.runtime.enter();
     let second = Daemon::start(&botmemd.layout, botmemd.settings.clone());
     assert!(matches!(second, Err(StartError::AlreadyRunning { .. })));
-    assert!(UnixStream::connect(socket).is_ok());
+    assert!(botd_os::endpoint::answers(socket));
 }
 
 #[test]
@@ -236,10 +228,7 @@ fn remember_writes_a_file_that_is_indexed_before_it_returns() {
         text.contains("written_by = \"agent\"\nsource_type = \"inferred\"\n"),
         "{text}"
     );
-    assert_eq!(
-        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    assert_mode(&file, 0o600);
 
     let priming = botmemd.prime("scout", &event("Is the orchard gate fixed?"));
     assert_eq!(ids(&priming["cued"]), std::slice::from_ref(&id));
@@ -292,6 +281,8 @@ fn a_hand_edit_is_what_the_next_priming_shows() {
     assert!(!ids(&priming["cued"]).contains(&id));
 }
 
+/// Unix only: Windows does not let a file botmemd holds open be deleted.
+#[cfg(unix)]
 #[test]
 fn a_deleted_index_is_rebuilt_from_the_files() {
     let mut botmemd = Botmemd::start();
@@ -996,4 +987,19 @@ fn exporting_and_importing_back_into_the_same_mind_adds_no_copy() {
     assert_eq!(after.len(), 1, "{after:?}");
     assert_eq!(after[0]["id"], before[0]["id"]);
     assert_eq!(after[0]["recorded_at"], before[0]["recorded_at"]);
+}
+
+/// Checks a file's mode, on systems that have modes. On Windows the file
+/// has its folder's access list.
+fn assert_mode(path: &std::path::Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            mode
+        );
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
 }

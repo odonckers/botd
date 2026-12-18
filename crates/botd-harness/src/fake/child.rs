@@ -399,12 +399,13 @@ impl Fake {
                 // Left running on purpose: it stands for a helper the agent
                 // CLI starts and forgets, which only its process group ties
                 // back to the session.
+                let sleeper = super::FakeProgram::sleeper();
                 #[expect(
                     clippy::zombie_processes,
                     reason = "the grandchild must outlive the fake"
                 )]
-                let child = std::process::Command::new("sleep")
-                    .arg("600")
+                let child = std::process::Command::new(&sleeper.program)
+                    .args(&sleeper.args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())

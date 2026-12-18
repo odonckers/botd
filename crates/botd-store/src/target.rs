@@ -26,6 +26,9 @@ const DEFAULT_PORT: u16 = 5432;
 #[derive(Clone, Debug)]
 pub struct Target {
     config: Config,
+    /// Whether this is the managed cluster, which botd reaches as the
+    /// cluster says, whatever the user's libpq settings are.
+    managed: bool,
 }
 
 /// What a server says about a database, from [`Target::inspect`].
@@ -67,11 +70,15 @@ impl Target {
         if config.get_connect_timeout().is_none() {
             config.connect_timeout(CONNECT_TIMEOUT);
         }
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            managed: false,
+        })
     }
 
     /// A database on the Unix socket in `dir`, as the managed cluster serves
     /// it, logged in with `password` when the cluster has one.
+    #[cfg(unix)]
     pub(crate) fn socket(dir: &Path, user: &str, database: &str, password: Option<&str>) -> Self {
         let mut config = Config::new();
         config
@@ -83,13 +90,37 @@ impl Target {
         if let Some(password) = password {
             config.password(password);
         }
-        Self { config }
+        Self {
+            config,
+            managed: true,
+        }
     }
 
-    /// Whether this reaches its server over a Unix socket, as the managed
-    /// cluster is reached.
-    pub(crate) fn is_socket(&self) -> bool {
-        matches!(self.config.get_hosts().first(), Some(Host::Unix(_)))
+    /// A database on this machine's loopback address at `port`, as the
+    /// managed cluster serves it on Windows, logged in with `password` when
+    /// the cluster has one.
+    #[cfg(windows)]
+    pub(crate) fn loopback(port: u16, user: &str, database: &str, password: Option<&str>) -> Self {
+        let mut config = Config::new();
+        config
+            .host("127.0.0.1")
+            .port(port)
+            .user(user)
+            .dbname(database)
+            .connect_timeout(CONNECT_TIMEOUT);
+        if let Some(password) = password {
+            config.password(password);
+        }
+        Self {
+            config,
+            managed: true,
+        }
+    }
+
+    /// Whether this is the managed cluster: its Unix socket, or on
+    /// Windows its loopback port.
+    pub(crate) fn is_managed(&self) -> bool {
+        self.managed
     }
 
     /// The same server and role, another database.
@@ -97,7 +128,10 @@ impl Target {
     pub fn with_database(&self, database: &str) -> Self {
         let mut config = self.config.clone();
         config.dbname(database);
-        Self { config }
+        Self {
+            config,
+            managed: self.managed,
+        }
     }
 
     /// The same server and database, logged in as another role with its
@@ -106,7 +140,10 @@ impl Target {
     pub(crate) fn with_login(&self, user: &str, password: &str) -> Self {
         let mut config = self.config.clone();
         config.user(user).password(password);
-        Self { config }
+        Self {
+            config,
+            managed: self.managed,
+        }
     }
 
     /// The database this target names.
@@ -123,6 +160,7 @@ impl Target {
     pub fn url(&self) -> String {
         let host = match self.config.get_hosts().first() {
             Some(Host::Tcp(name)) => percent_encode(name),
+            #[cfg(unix)]
             Some(Host::Unix(dir)) => percent_encode(&dir.to_string_lossy()),
             None => String::new(),
         };
@@ -189,10 +227,11 @@ impl Target {
         let file = std::env::var_os("PGPASSFILE")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".pgpass")))?;
+            .or_else(default_password_file)?;
         let host = match self.config.get_hosts().first()? {
             Host::Tcp(name) => name.clone(),
             // libpq matches a socket connection against `localhost`.
+            #[cfg(unix)]
             Host::Unix(_) => "localhost".to_owned(),
         };
         let port = self
@@ -211,6 +250,7 @@ impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let host = match self.config.get_hosts().first() {
             Some(Host::Tcp(name)) => name.clone(),
+            #[cfg(unix)]
             Some(Host::Unix(dir)) => dir.display().to_string(),
             None => String::new(),
         };
@@ -220,6 +260,21 @@ impl fmt::Display for Target {
             self.config.get_user().unwrap_or_default(),
             self.database()
         )
+    }
+}
+
+/// Where libpq looks for a password file when `PGPASSFILE` is unset:
+/// `~/.pgpass`, or on Windows `%APPDATA%\postgresql\pgpass.conf`.
+fn default_password_file() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .filter(|p| !p.is_empty())
+            .map(|dir| PathBuf::from(dir).join("postgresql").join("pgpass.conf"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".pgpass"))
     }
 }
 
@@ -291,6 +346,7 @@ fn split_fields(line: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_socket_directory_survives_the_round_trip_through_a_url() {
         let target = Target::socket(Path::new("/run/user/1000/botd"), "botd", "botd", None);

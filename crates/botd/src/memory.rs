@@ -3,7 +3,6 @@
 
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -357,20 +356,17 @@ fn shown(memory: &Memory) -> String {
 /// the editor added at the end is taken off again.
 fn in_editor(memory: &Memory) -> Result<String, String> {
     let path = std::env::temp_dir().join(format!("bot-memory-{}.md", memory.id));
-    let mut file = std::fs::OpenOptions::new()
+    let mut file = botd_os::private::file()
         .write(true)
         .create_new(true)
-        .mode(0o600)
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let edited = (|| {
         file.write_all(memory.content.as_bytes())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         drop(file);
-        let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".to_owned());
-        let status = std::process::Command::new("sh")
-            .args(["-c", &format!("{editor} \"$1\""), "sh"])
-            .arg(&path)
+        let editor = std::env::var("EDITOR").unwrap_or_else(|_| DEFAULT_EDITOR.to_owned());
+        let status = editor_command(&editor, &path)
             .status()
             .map_err(|e| format!("starting {editor}: {e}"))?;
         if !status.success() {
@@ -384,6 +380,32 @@ fn in_editor(memory: &Memory) -> Result<String, String> {
         edited.pop();
     }
     Ok(edited)
+}
+
+#[cfg(unix)]
+const DEFAULT_EDITOR: &str = "vi";
+#[cfg(windows)]
+const DEFAULT_EDITOR: &str = "notepad";
+
+/// `$EDITOR` on `path`, through the shell, so the editor may carry
+/// arguments, as `code --wait` does.
+#[cfg(unix)]
+fn editor_command(editor: &str, path: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", &format!("{editor} \"$1\""), "sh"])
+        .arg(path);
+    command
+}
+
+/// `$EDITOR` on `path`, through `cmd`, so the editor may carry arguments,
+/// as `code --wait` does. The temporary path has no quotes in it.
+#[cfg(windows)]
+fn editor_command(editor: &str, path: &Path) -> std::process::Command {
+    use std::os::windows::process::CommandExt as _;
+    let mut command = std::process::Command::new("cmd");
+    command.raw_arg(format!("/d /s /c \"{editor} \"{}\"\"", path.display()));
+    command
 }
 
 /// `relative` under `dir`, refusing a path the memory server gave that
@@ -402,22 +424,31 @@ fn within(dir: &Path, relative: &str) -> Result<PathBuf, String> {
 /// Writes an exported file readable by its owner only, in folders that
 /// are too. A symlink where the file goes is refused, not followed.
 fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
     if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
+        botd_os::private::create_dir_keeping(parent)?;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
-        .open(path)?;
+    let mut options = botd_os::private::file();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
+    }
+    // Windows has no flag that refuses a link and still writes the file;
+    // creating a symbolic link there takes a privilege users lack.
+    #[cfg(windows)]
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::other(
+            "a symbolic link is in the file's place",
+        ));
+    }
+    let mut file = options.open(path)?;
     // An existing file keeps its mode through open.
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     file.write_all(content.as_bytes())
 }
 
@@ -467,14 +498,9 @@ fn read_token(bot: &BotName) -> std::io::Result<String> {
     let mut text = String::new();
     if stdin.is_terminal() {
         eprint!("token for {bot}: ");
-        let before = rustix::termios::tcgetattr(&stdin)?;
-        let mut quiet = before.clone();
-        quiet.local_modes.remove(rustix::termios::LocalModes::ECHO);
-        rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &quiet)?;
-        let read = stdin.read_line(&mut text);
-        let _ = rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &before);
+        let read = botd_os::console::read_line_quietly();
         eprintln!();
-        read?;
+        text = read?;
     } else {
         stdin.lock().read_to_string(&mut text)?;
     }
@@ -483,8 +509,6 @@ fn read_token(bot: &BotName) -> std::io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
-
     use super::*;
 
     #[test]
@@ -496,8 +520,10 @@ mod tests {
         assert!(!starts(id, "01938a6e7d"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_exported_file_is_the_owners_alone_and_a_symlink_is_not_followed() {
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("notes/a.md");
         write_private(&path, "one").unwrap();

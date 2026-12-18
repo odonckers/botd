@@ -301,7 +301,8 @@ async fn a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on() {
 /// that long for an answer.
 fn late_fake() -> FakeProgram {
     let exe = std::env::current_exe().unwrap();
-    FakeProgram {
+    #[cfg(unix)]
+    return FakeProgram {
         program: "/bin/sh".into(),
         args: vec![
             "-c".to_owned(),
@@ -309,7 +310,21 @@ fn late_fake() -> FakeProgram {
                 .to_owned(),
             exe.to_string_lossy().into_owned(),
         ],
-    }
+    };
+    // cmd drops the quotes Rust puts around the line, so the test binary's
+    // path must hold no spaces. ping waits the second.
+    #[cfg(windows)]
+    return FakeProgram {
+        program: std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join(r"System32\cmd.exe"),
+        args: vec![
+            "/c".to_owned(),
+            format!(
+                "ping -n 2 127.0.0.1 >nul & {} fake_harness --exact --nocapture --test-threads=1",
+                exe.display()
+            ),
+        ],
+    };
 }
 
 /// Starts a turn and leaves the harness's binding of the thread unread

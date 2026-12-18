@@ -244,7 +244,7 @@ impl StrRule {
                     && !s.starts_with(|c: char| c.is_ascii_digit())
                     && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             }
-            Self::CredentialPath => s.starts_with('/') || s.starts_with("~/"),
+            Self::CredentialPath => s.starts_with("~/") || std::path::Path::new(s).has_root(),
             Self::PathOrEmpty => s.is_empty() || Self::CredentialPath.check(s).is_ok(),
             Self::MemoryServer => {
                 matches!(s, "botmemd" | "off")
@@ -505,7 +505,8 @@ impl Scalar for MemoryServer {
 /// Where the store's PostgreSQL database is. See `store.database`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreDatabase {
-    /// The cluster botd runs itself, on a Unix socket only.
+    /// The cluster botd runs itself, on a Unix socket only, or on Windows
+    /// on a loopback port.
     Managed,
     /// The user's own server, as a `postgres://` or `postgresql://` URL
     /// that names a user and holds no password.

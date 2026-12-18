@@ -10,7 +10,6 @@
 //! reads each one first.
 
 use std::collections::BTreeSet;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -36,8 +35,10 @@ impl Guard {
         for path in protected {
             closed.paths.push(path.clone());
             closed.paths.push(real_path(path));
-            if let Ok(meta) = std::fs::metadata(path) {
-                closed.files.insert((meta.dev(), meta.ino()));
+            if let Ok(meta) = std::fs::metadata(path)
+                && let Some(key) = file_key(&meta, path)
+            {
+                closed.files.insert(key);
             }
         }
         for own in [
@@ -55,8 +56,8 @@ impl Guard {
         self.0.paths.iter().any(|closed| path.starts_with(closed))
     }
 
-    fn is_closed_file(&self, meta: &std::fs::Metadata) -> bool {
-        self.0.files.contains(&(meta.dev(), meta.ino()))
+    fn is_closed_file(&self, meta: &std::fs::Metadata, path: &Path) -> bool {
+        file_key(meta, path).is_some_and(|key| self.0.files.contains(&key))
     }
 
     /// Refuses `path`, an absolute path, when it is closed.
@@ -64,7 +65,7 @@ impl Guard {
         let real = real_path(path);
         let closed = self.under_closed_path(path)
             || self.under_closed_path(&real)
-            || std::fs::metadata(&real).is_ok_and(|m| self.is_closed_file(&m));
+            || std::fs::metadata(&real).is_ok_and(|m| self.is_closed_file(&m, &real));
         if closed {
             return Err(format!(
                 "{}: botd keeps this out of reach: it holds credentials, or it is the memory of botd's own process",
@@ -77,7 +78,32 @@ impl Guard {
     /// Whether a walk may go on to `path`, an entry under a folder `check`
     /// let through.
     pub fn allows_entry(&self, path: &Path, meta: Option<&std::fs::Metadata>) -> bool {
-        !self.under_closed_path(path) && !meta.is_some_and(|m| self.is_closed_file(m))
+        !self.under_closed_path(path) && !meta.is_some_and(|m| self.is_closed_file(m, path))
+    }
+}
+
+/// What names the file `meta` describes, at `path`, whatever path reaches
+/// it, a hard link included: its device and inode on Unix. On Windows, its
+/// index on its volume, which a hard link shares; a file on another volume
+/// with the same index is refused too, which errs on the closed side.
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "Windows cannot always read the index"
+    )
+)]
+fn file_key(meta: &std::fs::Metadata, path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let _ = path;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        botd_os::private::file_id(path).ok().map(|id| (0, id))
     }
 }
 
@@ -89,6 +115,8 @@ mod tests {
         Guard::new(&[file.to_owned()])
     }
 
+    // Unix only: making a symlink on Windows needs a privilege.
+    #[cfg(unix)]
     #[test]
     fn a_credential_file_is_closed_by_path_symlink_and_hard_link() {
         let dir = tempfile::tempdir().unwrap();

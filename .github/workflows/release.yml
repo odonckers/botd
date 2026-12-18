@@ -10,14 +10,17 @@
 #
 # The rest runs from that tag:
 #
-# 3. Builds bot, botd and botmemd for macOS and Linux, on Intel and Arm.
+# 3. Builds bot, botd and botmemd for macOS, Linux and Windows, on Intel and
+#    Arm. Windows gets a .zip, the others a .tar.gz, each with a .sha256.
 # 4. Creates the GitHub release with the archives and notes from git-cliff.
 # 5. Waits for a second approval of the `release` environment.
 # 6. Pushes Formula/botd.rb to the Homebrew tap, odonckers/homebrew-tap.
-# 7. Publishes every crate to crates.io.
+# 7. Submits the new version to winget, as a pull request to
+#    microsoft/winget-pkgs, with Komac.
+# 8. Publishes every crate to crates.io.
 #
-# The `release` environment, and the RELEASE_DEPLOY_KEY, TAP_DEPLOY_KEY and
-# CARGO_REGISTRY_TOKEN secrets in it, come from odonckers/infra. See
+# The `release` environment, and the RELEASE_DEPLOY_KEY, TAP_DEPLOY_KEY,
+# WINGET_TOKEN and CARGO_REGISTRY_TOKEN secrets in it, come from odonckers/infra. See
 # "Releasing" in CONTRIBUTING.md.
 
 name: Release
@@ -91,6 +94,8 @@ jobs:
           - { target: darwin-x64, runner: macos-15-intel }
           - { target: linux-x64, runner: ubuntu-latest }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: windows-x64, runner: windows-latest }
+          - { target: windows-arm64, runner: windows-11-arm }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -99,6 +104,7 @@ jobs:
       - run: rustup toolchain install
       - run: cargo build --release --locked -p botd --bins
       - name: Package
+        if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -111,10 +117,31 @@ jobs:
           tar -czf "$GITHUB_WORKSPACE/botd-$TARGET.tar.gz" bot botd botmemd
           cd "$GITHUB_WORKSPACE"
           shasum -a 256 "botd-$TARGET.tar.gz" > "botd-$TARGET.tar.gz.sha256"
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location target/release
+          foreach ($bin in 'bot', 'botd', 'botmemd') {
+            $out = & ".\$bin.exe" --version
+            if ($LASTEXITCODE -ne 0 -or "$out" -notlike "*$env:VERSION*") {
+              throw "$bin.exe --version printed: $out"
+            }
+          }
+          $name = "botd-$env:TARGET.zip"
+          $zip = Join-Path $env:GITHUB_WORKSPACE $name
+          Compress-Archive -Path bot.exe, botd.exe, botmemd.exe -DestinationPath $zip
+          # The same "<hash>  <name>" line shasum writes for the .tar.gz files.
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$zip.sha256", "$hash  $name`n")
       - uses: actions/upload-artifact@v7
         with:
           name: botd-${{ matrix.target }}
-          path: botd-${{ matrix.target }}.tar.gz*
+          path: botd-${{ matrix.target }}.*
 
   release:
     name: GitHub release
@@ -175,6 +202,45 @@ jobs:
           git add Formula/botd.rb
           git commit -m "botd $VERSION"
           git push origin HEAD
+
+  # Komac only updates a package winget-pkgs already has. The first submission
+  # of odonckers.botd is made by hand, by the maintainer, from the manifests
+  # .github/scripts/winget.sh writes: run it on a release's checksums, copy
+  # manifests/o/odonckers/botd/<version>/ into a fork of microsoft/winget-pkgs,
+  # check it with `winget validate`, and open the pull request. Or run
+  # `komac new odonckers.botd --version <version> --urls <x64 zip> <arm64 zip>
+  # --submit` with a GITHUB_TOKEN. The job runs once the repository variable
+  # WINGET_PUBLISHED is `true`, set after that pull request is merged. Komac
+  # checks the manifests it writes before it submits them.
+  #
+  # WINGET_TOKEN is a classic token with the public_repo scope, from an account
+  # that has a fork of microsoft/winget-pkgs. Komac cannot open the pull
+  # request with a fine-grained token.
+  winget:
+    name: Submit to winget
+    needs: [version, release]
+    if: vars.WINGET_PUBLISHED == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binstall
+      - run: cargo binstall --no-confirm komac
+      - name: Submit the update
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          base="https://github.com/odonckers/botd/releases/download/v$VERSION"
+          komac update odonckers.botd --version "$VERSION" \
+            --urls "$base/botd-windows-x64.zip" "$base/botd-windows-arm64.zip" \
+            --submit
 
   crates:
     name: Publish to crates.io

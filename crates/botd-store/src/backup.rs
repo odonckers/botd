@@ -26,7 +26,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::cluster::{ClusterSpec, cluster_bin_dir, is_executable, parse_major, search_dirs};
+use crate::cluster::{ClusterSpec, cluster_bin_dir, parse_major, search_dirs};
 use crate::meta::schema_version;
 use crate::schema::{HARDENING, META_LOGIN_PASSWORD, SCHEMA_VERSION};
 use crate::target::Target;
@@ -164,7 +164,10 @@ impl Tools {
     }
 
     fn in_dir(dir: &Path) -> Option<(u32, Self)> {
-        let program = |name: &str| Some(dir.join(name)).filter(|path| is_executable(path));
+        let program = |name: &str| {
+            Some(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+                .filter(|path| botd_os::private::is_executable_file(path))
+        };
         let pg_dump = program("pg_dump")?;
         let pg_restore = program("pg_restore")?;
         let output = Command::new(&pg_dump)
@@ -267,11 +270,10 @@ const SESSION_VARIABLES: &[&str] = &[
 ];
 
 /// Takes the settings that change a session out of the environment of
-/// `command`, where `target` is reached over a Unix socket, which is how the
-/// managed cluster is. A server of the user's keeps them: its `PGSSLMODE` is
+/// `command`, where `target` is the managed cluster. A server of the user's keeps them: its `PGSSLMODE` is
 /// the user's to set.
 fn clear_session(command: &mut Command, target: &Target) {
-    if target.is_socket() {
+    if target.is_managed() {
         for name in SESSION_VARIABLES {
             command.env_remove(name);
         }
@@ -355,7 +357,9 @@ fn cannot_look(target: &Target, e: &postgres::Error) -> BackupError {
     ))
 }
 
-#[cfg(test)]
+// Unix only: the stand-in programs are shell scripts, and the managed
+// target is a Unix socket.
+#[cfg(all(test, unix))]
 mod tests {
     use std::io::Write as _;
     use std::path::{Path, PathBuf};

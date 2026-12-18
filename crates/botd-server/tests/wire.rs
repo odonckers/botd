@@ -7,6 +7,7 @@ use std::time::Duration;
 use botd_config::{Location, Sources, XdgPaths};
 use botd_domain::{CommandId, ProjectCommand};
 use botd_engine::testing::TestDatabase;
+use botd_os::endpoint::Stream;
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     ActivityAnswer, ActivityFilter, ActivityQuery, CallId, ClientFrame, CommandOutcome, ErrorCode,
@@ -15,7 +16,6 @@ use botd_protocol::{
 };
 use botd_server::Server;
 use support::*;
-use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 
 /// Runs this test binary as the fake harness when it was started as one.
@@ -179,7 +179,7 @@ async fn a_subscriber_that_stops_reading_is_told_to_resync() {
     let pad = "x".repeat(2000);
     // `slow` keeps the connection alive with heartbeats while it reads
     // nothing; what else it sends goes through `to_slow`.
-    let (mut slow_reader, mut slow_writer) = slow.into_split();
+    let (mut slow_reader, mut slow_writer) = tokio::io::split(slow);
     let (to_slow, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<ClientFrame>();
     tokio::spawn(async move {
         loop {
@@ -226,7 +226,7 @@ async fn a_subscriber_that_stops_reading_is_told_to_resync() {
                 .unwrap(),
             );
         }
-        let (mut reader, mut writer) = fast.into_split();
+        let (mut reader, mut writer) = tokio::io::split(fast);
         let writing = tokio::spawn(async move {
             tokio::io::AsyncWriteExt::write_all(&mut writer, &frames)
                 .await
@@ -504,6 +504,9 @@ async fn memory_is_curated_through_the_server_as_the_bot() {
 
 /// With no `store.database` the server runs a PostgreSQL of its own on a
 /// socket in its runtime directory, and stops it with the server.
+/// Unix only: on Windows the cluster listens on loopback TCP, which
+/// botd-store's `cluster_windows` tests cover.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_default_database_is_a_postgres_the_server_runs_and_stops() {
     if !botd_engine::testing::require_postgres() {
@@ -570,6 +573,8 @@ async fn a_server_that_cannot_find_postgresql_names_the_setting() {
 
 /// Whatever fails after the PostgreSQL started stops it again: here the
 /// socket cannot be bound because a directory is in its place.
+/// Unix only: a pipe name cannot be blocked by a directory.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_fails_to_start_stops_the_postgres_it_started() {
     if !botd_engine::testing::require_postgres() {
@@ -619,7 +624,7 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
     let mut client = running.connect().await;
     // The thread does not exist, so the domain refuses, and the refusal's
     // step holds the command.
-    let refuse = async |client: &mut UnixStream, n: u8| {
+    let refuse = async |client: &mut Stream, n: u8| {
         let thread = botd_domain::ThreadId::from_u128(0x7000 + u128::from(n));
         let rename = botd_domain::ThreadCommand::Rename {
             title: "x".to_owned(),
@@ -705,7 +710,7 @@ async fn a_bot_file_changed_while_the_server_runs_changes_the_shell() {
     let shell = shell_snapshot(&mut client, 1).await;
     assert_eq!(shell.bots.len(), 1);
 
-    let next = async |client: &mut UnixStream, want: fn(&ShellChange) -> bool| loop {
+    let next = async |client: &mut Stream, want: fn(&ShellChange) -> bool| loop {
         if let ServerFrame::Event(event) = recv(client).await {
             let botd_protocol::EventBody::Shell(shell) = event.body else {
                 continue;

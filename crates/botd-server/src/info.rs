@@ -52,10 +52,7 @@ pub(crate) fn server_info(
     asks: &Path,
 ) -> ServerInfo {
     let name = if config.server.name.is_empty() {
-        rustix::system::uname()
-            .nodename()
-            .to_string_lossy()
-            .into_owned()
+        host_name()
     } else {
         config.server.name.clone()
     };
@@ -151,6 +148,21 @@ fn model_options(options: &ModelOptions) -> BTreeMap<String, String> {
 fn permission_mode(value: ModeValue) -> PermissionMode {
     serde_json::from_value::<PermissionMode>(serde_json::Value::from(value.as_str()))
         .unwrap_or(PermissionMode::ApprovalRequired)
+}
+
+/// This machine's name.
+#[cfg(unix)]
+fn host_name() -> String {
+    rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// This machine's name, as Windows sets it for every process.
+#[cfg(windows)]
+fn host_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
 #[cfg(test)]

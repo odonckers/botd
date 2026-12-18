@@ -33,6 +33,18 @@ pub struct ClaudeDriver {
     bypass: bool,
 }
 
+/// Whether the CLI accepts `--dangerously-skip-permissions`: it refuses
+/// when run as root. Windows has no root.
+#[cfg(unix)]
+fn may_bypass() -> bool {
+    !rustix::process::geteuid().is_root()
+}
+
+#[cfg(windows)]
+fn may_bypass() -> bool {
+    true
+}
+
 impl ClaudeDriver {
     pub fn new(
         profile: ProfileId,
@@ -40,7 +52,7 @@ impl ClaudeDriver {
         env: &botd_harness::Environment,
         ledger: Arc<ProcessLedger>,
     ) -> Self {
-        let bypass = !rustix::process::geteuid().is_root();
+        let bypass = may_bypass();
         Self {
             profile,
             capabilities: capabilities(bypass),

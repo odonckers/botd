@@ -1,6 +1,5 @@
 //! The client against the fake memory server on a temporary socket.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -311,7 +310,7 @@ async fn a_server_that_is_not_there_or_does_not_answer_is_unavailable() {
 
     // A listener that takes the connection and never answers.
     let silent = dir.path().join("silent.sock");
-    let _listener = tokio::net::UnixListener::bind(&silent).unwrap();
+    let _listener = botd_os::endpoint::Listener::bind(&silent).unwrap();
     let deadlines = Deadlines {
         call: Duration::from_millis(200),
         bulk: Duration::from_millis(200),
@@ -327,7 +326,7 @@ async fn a_server_that_is_not_there_or_does_not_answer_is_unavailable() {
 /// after `delay`, with `answer`.
 fn slow_server(socket: &Path, delay: Duration, answer: &'static str) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    let mut listener = botd_os::endpoint::Listener::bind(socket).unwrap();
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             tokio::spawn(async move {
@@ -428,7 +427,9 @@ async fn a_tcp_server_needs_the_bots_token_from_an_owner_only_file() {
     );
 
     std::fs::write(&tokens, "scout = \"t0ken\"\n").unwrap();
-    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o644)).unwrap();
+    chmod(&tokens, 0o644);
+    // Windows has no modes: the file keeps its folder's owner-only access.
+    #[cfg(unix)]
     let open = client
         .remember(
             &scout(),
@@ -443,12 +444,13 @@ async fn a_tcp_server_needs_the_bots_token_from_an_owner_only_file() {
             },
         )
         .await;
+    #[cfg(unix)]
     assert!(
         matches!(&open, Err(Error::Unavailable(why)) if why.contains("chmod 600")),
         "{open:?}"
     );
 
-    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o600)).unwrap();
+    chmod(&tokens, 0o600);
     let unreachable = client.curate(&scout(), Mind::Bot, MemoryCall::Export).await;
     assert!(
         matches!(&unreachable, Err(Error::Unavailable(why)) if why.contains("127.0.0.1:1")),
@@ -462,7 +464,7 @@ async fn over_tcp_the_bot_is_named_by_its_bearer_token_under_the_urls_path() {
     let dir = tempfile::tempdir().unwrap();
     let tokens = dir.path().join("memory-tokens.toml");
     std::fs::write(&tokens, "scout = \"t0ken\"\nother = \"nope\"\n").unwrap();
-    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o600)).unwrap();
+    chmod(&tokens, 0o600);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
@@ -473,6 +475,15 @@ async fn over_tcp_the_bot_is_named_by_its_bearer_token_under_the_urls_path() {
             stream.read_exact(&mut byte).await.unwrap();
             head.push(byte[0]);
         }
+        // Read the request's body too: on Windows a socket closed with
+        // unread input resets the connection before the reply is read.
+        let text = String::from_utf8_lossy(&head).to_lowercase();
+        let length: usize = text
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .map_or(0, |v| v.trim().parse().unwrap());
+        let mut request = vec![0; length];
+        stream.read_exact(&mut request).await.unwrap();
         let body = br#"{"id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"}"#;
         let reply = format!(
             "HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
@@ -513,6 +524,17 @@ async fn over_tcp_the_bot_is_named_by_its_bearer_token_under_the_urls_path() {
     );
     assert!(head.contains("authorization: bearer t0ken\r\n"), "{head}");
     assert!(!head.contains("memory-agent"), "{head}");
+}
+
+/// Sets a file's mode, on systems that have modes.
+fn chmod(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
 }
 
 #[derive(Debug, Default)]
@@ -634,7 +656,7 @@ async fn an_observer_sees_a_call_that_fails_and_a_call_that_is_dropped() {
 
     // A server that never answers, and a caller that gives up first.
     let silent = dir.path().join("silent.sock");
-    let _listener = tokio::net::UnixListener::bind(&silent).unwrap();
+    let _listener = botd_os::endpoint::Listener::bind(&silent).unwrap();
     let patient = Client::new(Target::Socket(silent), DEADLINE)
         .unwrap()
         .observed(seen.clone());

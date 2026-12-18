@@ -14,15 +14,14 @@ homepage.workspace = true
 fake = []
 
 [dependencies]
-# Signals to whole process groups (kill(-pgid)) without `unsafe`, which the
-# workspace forbids. std can put a child in its own group but cannot signal one.
-rustix = { version = "1.1.6", features = ["process"] }
 # The profile ledger is JSON files, and the fake profile speaks JSON lines.
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Child processes with async pipes, the session event channel and timeouts.
 tokio = { version = "1.54.1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 botd-domain.workspace = true
+# Owner-only ledger files, and job objects on Windows.
+botd-os.workspace = true
 # v5: domain item and request ids derived from a profile's native ids, so the
 # same native item always maps to the same id. v4: the random server instance id.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v4", "v5"] }
@@ -33,3 +32,8 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# Signals to whole process groups (kill(-pgid)) without `unsafe`, which the
+# workspace forbids. std can put a child in its own group but cannot signal one.
+rustix = { version = "1.1.6", features = ["process"] }

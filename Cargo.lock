@@ -171,6 +171,7 @@ dependencies = [
  "botd-harness-claude",
  "botd-harness-codex",
  "botd-harness-pi",
+ "botd-os",
  "botd-server",
  "botd-store",
  "botd-tui",
@@ -190,6 +191,7 @@ version = "0.1.0"
 dependencies = [
  "botd-config",
  "botd-domain",
+ "botd-os",
  "botd-protocol",
  "tokio",
  "uuid",
@@ -241,6 +243,7 @@ name = "botd-harness"
 version = "0.1.0"
 dependencies = [
  "botd-domain",
+ "botd-os",
  "rustix",
  "serde",
  "serde_json",
@@ -267,6 +270,7 @@ name = "botd-harness-botd"
 version = "0.1.0"
 dependencies = [
  "botd-harness",
+ "botd-os",
  "futures-util",
  "globset",
  "ignore",
@@ -317,17 +321,27 @@ name = "botd-memory"
 version = "0.1.0"
 dependencies = [
  "botd-domain",
+ "botd-os",
  "bytes",
  "http-body-util",
  "hyper",
  "hyper-util",
- "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "toml_edit",
  "uuid",
+]
+
+[[package]]
+name = "botd-os"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -348,6 +362,7 @@ dependencies = [
  "botd-config",
  "botd-domain",
  "botd-engine",
+ "botd-os",
  "botd-protocol",
  "bytes",
  "http-body-util",
@@ -367,6 +382,7 @@ name = "botd-store"
 version = "0.1.0"
 dependencies = [
  "botd-domain",
+ "botd-os",
  "botd-store",
  "postgres",
  "postgres-protocol",
@@ -405,6 +421,7 @@ name = "botmemd"
 version = "0.1.0"
 dependencies = [
  "botd-config",
+ "botd-os",
  "bytes",
  "http-body-util",
  "hyper",

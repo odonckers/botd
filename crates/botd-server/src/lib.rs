@@ -23,10 +23,9 @@ mod summary;
 mod tasks;
 pub mod watch;
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -34,6 +33,7 @@ use std::time::Duration;
 
 use botd_config::value::MaybePath;
 use botd_config::{Config, Dir, Location, XdgPaths};
+#[cfg(unix)]
 use botd_domain::ThreadId;
 use botd_engine::{
     Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
@@ -41,9 +41,9 @@ use botd_engine::{
     ServerInstanceId, Target,
 };
 
+use botd_os::endpoint::{self, Listener};
 pub(crate) use connection::Caller;
 use info::Info;
-use tokio::net::{UnixListener, UnixStream};
 use watch::Stamp;
 
 pub use connection::HEARTBEAT;
@@ -122,7 +122,7 @@ fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
         MemoryServer::Off => return Err("memory.server is `off`".to_owned()),
         MemoryServer::Botmemd => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
         MemoryServer::Socket(path) => {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let home = botd_config::home_dir();
             MemoryTarget::Socket(path.resolve(home.as_deref()).ok_or_else(|| {
                 format!("memory.server is {}, and HOME is not set", path.as_str())
             })?)
@@ -152,11 +152,10 @@ fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
 pub fn try_server_lock(paths: &XdgPaths) -> Result<Option<File>, ServeError> {
     private_dir(paths.dir(Dir::Data))?;
     let path = paths.path(Location::ServerLock);
-    let file = OpenOptions::new()
+    let file = botd_os::private::file()
         .create(true)
         .truncate(false)
         .write(true)
-        .mode(0o600)
         .open(&path)
         .map_err(io_error(format!("opening {}", path.display())))?;
     match file.try_lock() {
@@ -214,7 +213,7 @@ impl DatabaseSpec {
                 )
                 .with_bin_dir(bin_dir(
                     &config.store.postgres_bin,
-                    std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+                    botd_config::home_dir().as_deref(),
                 )?),
             )),
         }
@@ -225,10 +224,9 @@ impl DatabaseSpec {
     /// `HOME` unset fails the command that needs the programs, and no other.
     pub fn bin_dir(&self) -> Result<Option<PathBuf>, ServeError> {
         match self {
-            Self::External { postgres_bin, .. } => bin_dir(
-                postgres_bin,
-                std::env::var_os("HOME").map(PathBuf::from).as_deref(),
-            ),
+            Self::External { postgres_bin, .. } => {
+                bin_dir(postgres_bin, botd_config::home_dir().as_deref())
+            }
             Self::Managed(spec) => Ok(spec.bin_dir().map(Path::to_owned)),
         }
     }
@@ -348,7 +346,7 @@ impl std::error::Error for ClusterFailure {
 /// A started server: lock held, engine booted, socket bound.
 pub struct Server {
     engine: Engine,
-    listener: UnixListener,
+    listener: Listener,
     context: connection::Context,
     /// The hub's task, which holds the engine until it ends.
     hub: tokio::task::JoinHandle<()>,
@@ -373,7 +371,7 @@ struct Booted {
     info: Info,
     hub: HubSender,
     hub_task: tokio::task::JoinHandle<()>,
-    listener: UnixListener,
+    listener: Listener,
     record: PathBuf,
     bot_files: Arc<bots::BotFiles>,
     bots_seen: Stamp,
@@ -398,7 +396,7 @@ impl Server {
         // one may own the socket; a socket nobody answers on is a dead
         // server's.
         let socket = paths.path(Location::Socket);
-        if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        if endpoint::answers(&socket) {
             return Err(ServeError::SocketInUse { socket });
         }
 
@@ -470,7 +468,7 @@ impl Server {
             }
         };
         let data = paths.dir(Dir::Data);
-        let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
+        let workdir = botd_config::home_dir().unwrap_or_else(|| data.to_owned());
         let (engine, boot) = Engine::start(EngineConfig {
             database: database.target().clone(),
             legacy_database: Some(paths.path(Location::LegacyDatabase)),
@@ -527,15 +525,7 @@ impl Server {
         paths: &XdgPaths,
         engine: &Engine,
         socket: &Path,
-    ) -> Result<
-        (
-            HubSender,
-            tokio::task::JoinHandle<()>,
-            UnixListener,
-            PathBuf,
-        ),
-        ServeError,
-    > {
+    ) -> Result<(HubSender, tokio::task::JoinHandle<()>, Listener, PathBuf), ServeError> {
         let (hub, hub_task) = hub::start(engine.clone())
             .await
             .map_err(ServeError::Engine)?;
@@ -568,7 +558,7 @@ impl Server {
     /// Accepts connections until `shutdown` resolves, then closes every
     /// connection, stops the engine, which ends every harness session, and
     /// removes the socket and the runtime record.
-    pub async fn run(self, shutdown: impl Future<Output = ()>) {
+    pub async fn run(mut self, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
         let bot_files =
             tokio::spawn(Arc::clone(&self.bot_files).follow(BOT_FILES_EVERY, self.bots_seen));
@@ -582,9 +572,9 @@ impl Server {
             tokio::select! {
                 () = &mut shutdown => break,
                 accepted = self.listener.accept() => match accepted {
-                    Ok((stream, _)) => {
-                        let caller = caller(&self.ledger, &stream);
-                        let (reader, writer) = stream.into_split();
+                    Ok((stream, pid)) => {
+                        let caller = caller(&self.ledger, pid);
+                        let (reader, writer) = tokio::io::split(stream);
                         connections.spawn(connection::serve(Arc::clone(&context), reader, writer, caller));
                     }
                     Err(error) => {
@@ -615,7 +605,8 @@ impl Server {
 
 /// Who a peer on the socket is, from its process and the harness
 /// processes in the ledger.
-fn caller(ledger: &ProcessLedger, stream: &UnixStream) -> Caller {
+#[cfg(unix)]
+fn caller(ledger: &ProcessLedger, pid: Option<u32>) -> Caller {
     let leaders = ledger.entries().map(|entries| {
         entries
             .iter()
@@ -625,15 +616,27 @@ fn caller(ledger: &ProcessLedger, stream: &UnixStream) -> Caller {
             })
             .collect::<Vec<_>>()
     });
-    let peer = stream
-        .peer_cred()
-        .ok()
-        .and_then(|c| c.pid())
+    let peer = pid
+        .and_then(|pid| i32::try_from(pid).ok())
         .and_then(Peer::read);
     classify(peer.as_ref(), leaders.as_deref().ok())
 }
 
+/// The caller on the pipe: an agent when it runs in a harness's job
+/// object, which holds every process a harness starts, with that
+/// harness's thread. It fails closed: a peer whose process id the pipe
+/// does not give is an observer.
+#[cfg(windows)]
+fn caller(ledger: &ProcessLedger, pid: Option<u32>) -> Caller {
+    match pid.map(|pid| ledger.harness_of(pid)) {
+        None => Caller::Observer,
+        Some(Some(thread)) => Caller::Agent { thread },
+        Some(None) => Caller::Operator,
+    }
+}
+
 /// A harness process in the ledger.
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug)]
 struct Leader {
     group: i32,
@@ -642,6 +645,7 @@ struct Leader {
 }
 
 /// What the server could learn about a peer process.
+#[cfg(unix)]
 #[derive(Debug)]
 struct Peer {
     /// Its process group.
@@ -651,6 +655,7 @@ struct Peer {
     ancestors: Vec<i32>,
 }
 
+#[cfg(unix)]
 impl Peer {
     /// `None` when the process is gone, as when it connected and exited.
     fn read(pid: i32) -> Option<Self> {
@@ -675,6 +680,7 @@ impl Peer {
 }
 
 /// A process's parent, where `/proc` says.
+#[cfg(unix)]
 fn parent(pid: i32) -> Option<i32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The command name is in parentheses and may hold anything; the fields
@@ -701,6 +707,7 @@ fn parent(pid: i32) -> Option<i32> {
 /// of the nearest of its ancestors that is one. An entry that names no
 /// thread, such as one a probe wrote, gives the agent none, and the agent
 /// reads nothing of the activity log.
+#[cfg(unix)]
 fn classify(peer: Option<&Peer>, leaders: Option<&[Leader]>) -> Caller {
     let (Some(peer), Some(leaders)) = (peer, leaders) else {
         return Caller::Observer;
@@ -718,18 +725,10 @@ fn classify(peer: Option<&Peer>, leaders: Option<&[Leader]>) -> Caller {
 
 /// Binds the socket, removing a dead server's, and writes the runtime
 /// record.
-fn bind(paths: &XdgPaths, socket: &Path) -> Result<(UnixListener, PathBuf), ServeError> {
+fn bind(paths: &XdgPaths, socket: &Path) -> Result<(Listener, PathBuf), ServeError> {
     private_dir(paths.dir(Dir::Runtime))?;
-    match std::fs::remove_file(socket) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            return Err(io_error(format!("removing {}", socket.display()))(e));
-        }
-        _ => {}
-    }
     let listener =
-        UnixListener::bind(socket).map_err(io_error(format!("binding {}", socket.display())))?;
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
-        .map_err(io_error(format!("restricting {}", socket.display())))?;
+        Listener::bind(socket).map_err(io_error(format!("binding {}", endpoint::name(socket))))?;
     let record = paths.path(Location::RuntimeRecord);
     let body = serde_json::json!({
         "pid": std::process::id(),
@@ -743,13 +742,7 @@ fn bind(paths: &XdgPaths, socket: &Path) -> Result<(UnixListener, PathBuf), Serv
 
 /// Creates `dir` readable only by its owner, or narrows an existing one.
 fn private_dir(dir: &Path) -> Result<(), ServeError> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(io_error(format!("creating {}", dir.display())))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(io_error(format!("restricting {}", dir.display())))
+    botd_os::private::create_dir(dir).map_err(io_error(format!("creating {}", dir.display())))
 }
 
 #[cfg(test)]
@@ -810,6 +803,7 @@ mod tests {
         assert_eq!(other, "the database: it broke");
     }
 
+    #[cfg(unix)]
     fn peer(group: i32, ancestors: &[i32]) -> Peer {
         Peer {
             group,
@@ -817,6 +811,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn leader(group: i32, thread: Option<u128>) -> Leader {
         Leader {
             group,
@@ -824,6 +819,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_peer_the_server_cannot_identify_is_an_observer() {
         let leaders = [leader(40, Some(1))];
@@ -831,6 +827,7 @@ mod tests {
         assert_eq!(classify(Some(&peer(7, &[])), None), Caller::Observer);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_harness_or_its_descendant_is_an_agent() {
         let leaders = [leader(40, Some(1))];
@@ -852,6 +849,7 @@ mod tests {
 
     /// The thread is the one of the process the peer runs in, else of the
     /// nearest ancestor, and an entry with none gives the agent none.
+    #[cfg(unix)]
     #[test]
     fn an_agent_has_the_thread_of_its_nearest_harness_process() {
         let leaders = [leader(40, Some(1)), leader(50, Some(2)), leader(60, None)];
@@ -874,6 +872,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn this_process_has_a_readable_parent() {
         let me = Peer::read(i32::try_from(std::process::id()).unwrap()).unwrap();

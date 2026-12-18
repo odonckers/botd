@@ -163,9 +163,10 @@ table! {
     /// `[store]`. Read by the server.
     Store {
         /// `managed` runs botd's own PostgreSQL in `$XDG_DATA_HOME/botd/postgres/`, on a Unix
-        /// socket only. A `postgres://user@host/database` URL uses your own server instead. It
-        /// names the user, and holds no password: that comes from the `PGPASSWORD` environment
-        /// variable, or from the password file `PGPASSFILE` names (`~/.pgpass` when unset).
+        /// socket only, or on Windows on a loopback port. A `postgres://user@host/database` URL
+        /// uses your own server instead. It names the user, and holds no password: that comes
+        /// from the `PGPASSWORD` environment variable, or from the password file `PGPASSFILE`
+        /// names (`~/.pgpass` when unset, `%APPDATA%\postgresql\pgpass.conf` on Windows).
         /// Only `sslmode`, `connect_timeout` and `application_name` may follow a `?`.
         database: StoreDatabase = r#""managed""#, Boot, Machine;
         /// The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which
@@ -282,7 +283,9 @@ table! {
         /// Names of variables to pass through from the server's own environment. Nothing else is
         /// passed except the basics (`PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `TERM`, `TMPDIR`) and
         /// the proxy and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, in either
-        /// case, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`).
+        /// case, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`). On Windows the basics also hold
+        /// `SystemRoot`, `SystemDrive`, `USERPROFILE`, `USERNAME`, `APPDATA`, `LOCALAPPDATA`,
+        /// `ProgramData`, `ProgramFiles`, `TEMP`, `TMP`, `PATHEXT` and `ComSpec`.
         inherit_env: Vec<EnvName> = "[]", Live, Machine, credential;
         /// Variables whose value is read from a file, such as an API key. Never a Claude plan's
         /// token: a plan signs in through `claude` itself, and `CLAUDE_CODE_OAUTH_TOKEN` and the

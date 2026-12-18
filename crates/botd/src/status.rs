@@ -2,8 +2,7 @@
 //! running, and where their sockets and data are.
 
 use std::fmt::Write as _;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use botd_config::value::MemoryServer;
@@ -18,7 +17,7 @@ pub fn status(flags: &[String]) -> ExitCode {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = botd_config::home_dir();
     let botd_socket = paths.path(Location::Socket);
     let memory_socket = paths.path(Location::MemorySocket);
     let mut out = String::new();
@@ -54,7 +53,7 @@ pub fn status(flags: &[String]) -> ExitCode {
 /// Whether a daemon runs on `socket`: it takes a connection. botmemd
 /// refuses to start on a socket that does.
 fn running(socket: &Path) -> bool {
-    UnixStream::connect(socket).is_ok()
+    botd_os::endpoint::answers(socket)
 }
 
 fn section(
@@ -75,7 +74,7 @@ fn section(
         out,
         "{}\n  service  {service}\n  running  {running}\n  socket   {}\n  data     {}\n",
         unit.name(),
-        socket.display(),
+        botd_os::endpoint::name(socket),
         data.display(),
     );
 }
@@ -93,7 +92,7 @@ fn database(out: &mut String, paths: &XdgPaths, config: &Config) {
     };
     let (answers, asked) = match &spec {
         DatabaseSpec::Managed(cluster) => (
-            UnixStream::connect(cluster.socket()).is_ok(),
+            cluster.answers(),
             cluster
                 .attach()
                 .map_err(|e| e.to_string())
@@ -109,7 +108,7 @@ fn database(out: &mut String, paths: &XdgPaths, config: &Config) {
             let _ = writeln!(out, "  kind     managed PostgreSQL, run by botd");
             let _ = writeln!(out, "  running  {}", yes(answers));
             let _ = writeln!(out, "  data     {}", cluster.data_dir().display());
-            let _ = writeln!(out, "  socket   {}", cluster.socket().display());
+            let _ = writeln!(out, "  socket   {}", cluster.listens_on());
         }
         DatabaseSpec::External { target, .. } => {
             let _ = writeln!(out, "  kind     your own PostgreSQL");

@@ -14,7 +14,7 @@ use crate::info::Info;
 /// How the activity log is kept: where a large body goes, how large is
 /// large, and the secret values that never reach a step or an event.
 pub(crate) fn activity(paths: &XdgPaths, config: &Config) -> ActivityConfig {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = botd_config::home_dir();
     let secrets = config
         .profiles
         .values()
@@ -116,7 +116,6 @@ impl LiveKeys {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::os::unix::fs::PermissionsExt as _;
 
     use botd_config::{Sources, XdgPaths};
 
@@ -148,14 +147,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = dir.path().join("anthropic-key");
         std::fs::write(&key, "sk-from-a-file\n").unwrap();
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        botd_os::private::restrict(&key).unwrap();
         let profile = profile(
             dir.path(),
             &format!(
                 "[profiles.claude]\n\
                  env = {{ PLAIN = \"sk-from-env-table\" }}\n\
                  inherit_env = [\"FROM_THE_SERVER\", \"NOT_SET\"]\n\
-                 env_files = {{ ANTHROPIC_API_KEY = \"{}\", MISSING = \"{}/none\" }}\n",
+                 env_files = {{ ANTHROPIC_API_KEY = '{}', MISSING = '{}/none' }}\n",
                 key.display(),
                 dir.path().display()
             ),

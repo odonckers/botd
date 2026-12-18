@@ -4,10 +4,10 @@
 
 use std::fs;
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use botd_domain::BotName;
+use botd_os::private;
 use toml_edit::DocumentMut;
 
 /// The token file at a path.
@@ -45,17 +45,12 @@ impl Tokens {
         tokens[bot.as_str()] = toml_edit::value(token);
         let shown = self.path.display();
         let dir = self.path.parent().unwrap_or(Path::new("."));
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        private::create_dir_keeping(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let temporary = self.path.with_extension("toml.tmp");
         let _ = fs::remove_file(&temporary);
-        let written = fs::OpenOptions::new()
+        let written = private::file()
             .write(true)
             .create_new(true)
-            .mode(0o600)
             .open(&temporary)
             .and_then(|mut file| {
                 file.write_all(tokens.to_string().as_bytes())?;
@@ -79,7 +74,7 @@ impl Tokens {
             Err(e) => return Err(format!("{shown}: {e}")),
         };
         let meta = file.metadata().map_err(|e| format!("{shown}: {e}"))?;
-        if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
+        if private::not_owner_only(&meta).is_some() {
             return Err(format!(
                 "{shown} must be yours and readable only by you; fix it with `chmod 600 {shown}`"
             ));

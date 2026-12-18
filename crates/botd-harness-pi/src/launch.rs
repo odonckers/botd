@@ -8,6 +8,7 @@
 
 use std::ffi::OsString;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
@@ -93,7 +94,13 @@ impl ToolExtension {
     /// it has read it.
     pub fn create(url: &str, token: &str) -> io::Result<Self> {
         let dir = std::env::temp_dir().join(format!("botd-pi-{}", uuid::Uuid::new_v4()));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        #[cfg_attr(windows, expect(unused_mut, reason = "only Unix sets a mode"))]
+        let mut builder = std::fs::DirBuilder::new();
+        // On Windows the temporary folder is in the user's profile, whose
+        // access list already keeps other users out.
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.create(&dir)?;
         let this = Self { dir };
         let config = serde_json::json!({"url": url, "tokenFile": this.token_path()});
         let source = format!("const CONFIG = {config};\n{EXTENSION}");
@@ -112,11 +119,11 @@ impl ToolExtension {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(path)?;
     io::Write::write_all(&mut file, bytes)
 }
 
@@ -132,7 +139,6 @@ impl Drop for ToolExtension {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
 
     fn strings(args: &[OsString]) -> Vec<&str> {
         args.iter().map(|a| a.to_str().unwrap()).collect()
@@ -205,10 +211,15 @@ mod tests {
         assert!(!source.contains("tok-0123456"));
         let token = extension.path().with_file_name("token");
         assert_eq!(std::fs::read_to_string(&token).unwrap(), "tok-0123456");
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&token), 0o600);
-        assert_eq!(mode(&extension.path()), 0o600);
-        assert_eq!(mode(extension.path().parent().unwrap()), 0o700);
+        // Windows keeps other users out with the profile's access list.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&token), 0o600);
+            assert_eq!(mode(&extension.path()), 0o600);
+            assert_eq!(mode(extension.path().parent().unwrap()), 0o700);
+        }
         let dir = extension.path().parent().unwrap().to_owned();
         drop(extension);
         assert!(!dir.exists());

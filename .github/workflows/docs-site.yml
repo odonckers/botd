@@ -53,6 +53,59 @@ jobs:
           sh site/public/install.sh
           for cmd in bot botd botmemd; do "$XDG_BIN_HOME/$cmd" --version; done
 
+  # botd.sh/install.ps1 is site/public/install.ps1. Lint it, then install a
+  # stand-in release from a local server with it, in PowerShell 7 and in
+  # Windows PowerShell 5.1, as `irm | iex` runs it. The stand-in's commands
+  # are copies of whoami.exe: what is checked is the download, the checksum,
+  # the copy and the user PATH.
+  installer-windows:
+    strategy:
+      matrix:
+        shell: [pwsh, powershell]
+    runs-on: windows-latest
+    # A step's shell cannot name the matrix; a job's default can.
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: lint
+        shell: pwsh
+        run: |
+          # An installer prints to the console, not the pipeline, and two of
+          # its catch blocks ignore a failure on purpose, each with a comment.
+          $skip = 'PSAvoidUsingWriteHost', 'PSAvoidUsingEmptyCatchBlock'
+          $issues = Invoke-ScriptAnalyzer -Path site/public/install.ps1 -Severity Warning,Error -ExcludeRule $skip
+          $issues | Format-Table -AutoSize
+          if ($issues) { exit 1 }
+      - name: make a stand-in release
+        shell: pwsh
+        run: |
+          $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          $serve = Join-Path $env:RUNNER_TEMP 'serve'
+          New-Item -ItemType Directory -Force -Path $stage, $serve | Out-Null
+          foreach ($cmd in 'bot', 'botd', 'botmemd') {
+            Copy-Item "$env:SystemRoot\System32\whoami.exe" (Join-Path $stage "$cmd.exe")
+          }
+          $zip = Join-Path $serve "botd-windows-$arch.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          Set-Content -Path "$zip.sha256" -Value "$hash  botd-windows-$arch.zip"
+          Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', $serve -WindowStyle Hidden
+          Start-Sleep -Seconds 2
+      - name: install it
+        env:
+          BOTD_DOWNLOAD_BASE: http://127.0.0.1:8765
+          BOTD_INSTALL_DIR: ${{ runner.temp }}\bin
+        run: |
+          Get-Content -Raw site/public/install.ps1 | Invoke-Expression
+          foreach ($cmd in 'bot', 'botd', 'botmemd') {
+            if (-not (Test-Path (Join-Path $env:BOTD_INSTALL_DIR "$cmd.exe"))) { throw "$cmd.exe was not installed" }
+          }
+          $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($user -split ';') -notcontains $env:BOTD_INSTALL_DIR) { throw "the user PATH lacks $env:BOTD_INSTALL_DIR" }
+
   # Publishes to botd.sh. GitHub Pages for this repository, with GitHub
   # Actions as its source and botd.sh as its domain, is set in odonckers/infra.
   deploy:

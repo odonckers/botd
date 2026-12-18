@@ -17,6 +17,10 @@
 //! - `expectraw` reads a line that is no command, such as an extension reply.
 //! - `sleep <ms>` waits, `exit <code>` ends the process; a script that runs
 //!   out waits for the end of its input, as pi does.
+//!
+//! Unix only: the stand-in pi is started by a shell script wrapper.
+
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

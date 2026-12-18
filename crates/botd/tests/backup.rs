@@ -3,6 +3,11 @@
 //!
 //! The tests that run the managed cluster need PostgreSQL 16 or newer and a
 //! user that is not root, and say so and pass where they have neither.
+//!
+//! Unix only for now: they check file modes and stand a Unix socket in for
+//! a running server. The Windows cluster's own tests are in botd-store.
+
+#![cfg(unix)]
 
 use std::fs::File;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};

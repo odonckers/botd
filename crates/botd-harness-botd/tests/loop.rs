@@ -1636,6 +1636,8 @@ async fn the_approval_for_a_write_names_the_real_file_and_shows_what_goes_in_it(
     );
 }
 
+// Unix only: making a symlink on Windows needs a privilege.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_approval_for_an_edit_through_a_symlink_names_its_target_and_shows_the_change() {
     let fake = Fake::start(scripted(vec![
@@ -1783,6 +1785,8 @@ async fn one_call(
     history_text(&fake.chats()[1])
 }
 
+// Unix only: making a symlink on Windows needs a privilege.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_file_tools_refuse_another_instances_key_file_however_it_is_named() {
     let dir = tempfile::tempdir().unwrap();

@@ -31,7 +31,7 @@ fn set_get_unset_check() {
     assert!(set.status.success(), "{}", stderr(&set));
 
     let get = bot(home, &["config", "get", "threads.run_in"]);
-    let file = home.join("config/botd/config.toml");
+    let file = home.join("config").join("botd").join("config.toml");
     assert_eq!(
         stdout(&get),
         format!("threads.run_in = \"worktree\"  # {}:2:1\n", file.display())
@@ -66,7 +66,7 @@ fn set_get_unset_check() {
 fn an_unknown_key_in_the_file_fails_check_with_its_position() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let file = home.join("config/botd/config.toml");
+    let file = home.join("config").join("botd").join("config.toml");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "[tui]\nmouse = true\nmose = false\n").unwrap();
     let check = bot(home, &["config", "check"]);
@@ -97,7 +97,7 @@ fn usage_errors_and_invalid_config_exit_differently() {
         Some(2)
     );
     assert_eq!(bot(home, &["config", "frobnicate"]).status.code(), Some(2));
-    let bad = home.join("presets/r.toml");
+    let bad = home.join("presets").join("r.toml");
     fs::create_dir_all(bad.parent().unwrap()).unwrap();
     fs::write(&bad, "description = \"no instructions\"\n").unwrap();
     assert_eq!(
@@ -115,12 +115,19 @@ fn path_and_schema() {
     let config = bot(home, &["config", "path", "config"]);
     assert_eq!(
         stdout(&config),
-        format!("{}\n", home.join("config/botd").display())
+        format!("{}\n", home.join("config").join("botd").display())
     );
     let runtime = bot(home, &["config", "path", "runtime"]);
     assert_eq!(
         stdout(&runtime),
-        format!("{}\n", home.join(".local/state/botd/run").display())
+        format!(
+            "{}\n",
+            home.join(".local")
+                .join("state")
+                .join("botd")
+                .join("run")
+                .display()
+        )
     );
     assert_eq!(stdout(&bot(home, &["config", "path"])).lines().count(), 5);
 
@@ -172,7 +179,11 @@ fn a_bad_flag_is_a_usage_error() {
 fn check_says_a_workflow_file_has_no_schema() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let file = home.join("config/botd/workflows/deploy.toml");
+    let file = home
+        .join("config")
+        .join("botd")
+        .join("workflows")
+        .join("deploy.toml");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "").unwrap();
     let out = bot(home, &["config", "check", file.to_str().unwrap()]);
@@ -256,7 +267,7 @@ fn set_of_a_secret_says_it_made_the_file_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let file = home.join("config/botd/config.toml");
+    let file = home.join("config").join("botd").join("config.toml");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "").unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();

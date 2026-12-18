@@ -114,7 +114,7 @@ fn options(paths: &XdgPaths, config: &Config) -> ConnectOptions {
 /// together.
 fn daemon() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let botd = exe.with_file_name("botd");
+    let botd = exe.with_file_name(format!("botd{}", std::env::consts::EXE_SUFFIX));
     botd.is_file().then_some(botd)
 }
 

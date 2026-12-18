@@ -36,6 +36,30 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
+  # botd on Windows: named pipes, job objects, Task Scheduler tasks and a
+  # PostgreSQL on loopback TCP. The runner image has PostgreSQL installed,
+  # with its bin folder in PGBIN and its service stopped; the tests start
+  # their own cluster.
+  rust-windows:
+    runs-on: windows-latest
+    # A test that hangs fails the job in an hour rather than six.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: put PostgreSQL on PATH
+        shell: pwsh
+        run: |
+          & "$env:PGBIN\postgres.exe" --version
+          Add-Content -Path $env:GITHUB_PATH -Value $env:PGBIN
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The runner sets PGPASSWORD for its own server. botd's tests start
+      # their own clusters and must not log in with it.
+      - run: cargo test --workspace --locked --no-fail-fast
+        env:
+          PGPASSWORD: ""
+
   ael:
     runs-on: ubuntu-latest
     env:

@@ -315,7 +315,18 @@ impl Env {
     }
 }
 
+/// Whether `pid` names a live process.
+#[cfg(windows)]
+pub fn alive(pid: i32) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}
+
 /// Whether `pid` names a live process. A zombie is not live.
+#[cfg(unix)]
 pub fn alive(pid: i32) -> bool {
     let out = std::process::Command::new("ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])

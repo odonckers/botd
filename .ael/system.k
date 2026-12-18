@@ -135,12 +135,12 @@ ael.Constraint("rust_only") {
     scope = [ref.component("workspace")]
 }
 
-ael.Constraint("unix_first") {
-    title = "Unix first"
-    statement = "The server and client target macOS and Linux and may rely on Unix domain sockets, POSIX file permissions and signals."
-    rationale = "Local trust rests on socket file permissions. Windows support would need a different local transport and is not planned."
+ael.Constraint("macos_linux_and_windows") {
+    title = "macOS, Linux and Windows"
+    statement = "The server, botmemd and the client run natively on macOS, Linux and Windows 10 version 1809 or later, on Intel and Arm. The os component gives the rest one local transport and owner-only files: a Unix domain socket and POSIX permissions on macOS and Linux; a named pipe with an owner-only access list, and the user profile's access list, on Windows. Every Windows API call is in it. Where a crate behaves differently by platform, such as provider process trees (process groups on Unix, job objects on Windows), the difference is a branch on the platform beside a comment that says why."
+    rationale = "Windows users want botd without WSL. Local trust rests on a transport only the user can reach and on knowing which processes are the server's agents; both exist on every platform, by different means. One crate for the transport and for the unsafe calls Windows needs keeps them out of the rest of the workspace."
     category = "platform"
-    scope = [ref.component("server"), ref.component("client"), ref.component("config")]
+    scope = [ref.component("os"), ref.component("server"), ref.component("client"), ref.component("config"), ref.component("botmemd")]
 }
 
 ael.Constraint("harness_protocols") {
@@ -191,6 +191,19 @@ ael.Component("workspace") {
     title = "botd workspace"
     statement = "Logical root of the Cargo workspace. It owns no files and exists so system-wide rules have a scope."
     preserves = [ref.invariant("no_unsolicited_egress")]
+}
+
+ael.Component("os") {
+    title = "Operating system layer"
+    statement = "Everything botd does differently by platform: the local endpoint (a Unix domain socket, or a named pipe named for the socket's path on Windows) with the peer's process id, owner-only folders and files, and process trees a server owns (a process group, or a job object that ends its processes when the server's handle closes). It knows nothing of botd's protocol or types. It is the one crate that may use `unsafe`, only for Windows API calls, each with its reason written beside it."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    preserves = [ref.invariant("local_socket_is_owner_only")]
+    forbids = [
+        ael.Forbid(ref.component("domain")) { reason = "The os layer is below every botd crate and knows no botd type." }
+        ael.Forbid(ref.component("config")) { reason = "The os layer is below every botd crate and knows no botd type." }
+        ael.Forbid(ref.component("protocol")) { reason = "The os layer carries bytes and knows no protocol." }
+    ]
 }
 
 ael.Component("domain") {
@@ -247,7 +260,8 @@ ael.Component("store") {
     runtime = "in_process_rust_crate"
     uses = [
         ael.Use(ref.component("domain")) { purpose = "Persists domain events and applies domain reducers to read-model rows." }
-        ael.Use(ref.component("postgres")) { purpose = "Every table, view, role and policy, over the owner-only Unix socket of the managed cluster or the address in `store.database`." }
+        ael.Use(ref.component("postgres")) { purpose = "Every table, view, role and policy, over the managed cluster's owner-only Unix socket (loopback TCP with a password on Windows) or the address in `store.database`." }
+        ael.Use(ref.component("os")) { purpose = "Owner-only files for the cluster and its password, and the job object that ends the managed PostgreSQL with the server on Windows." }
     ]
     implements = [ref.interface("event_log_format")]
     satisfies = [ref.requirement("durable_threads")]
@@ -272,7 +286,10 @@ ael.Component("harness_api") {
     statement = "The traits and normalized event types every harness adapter implements, with shared child-process supervision. The capability types themselves live in the domain crate, because clients branch on them and may not depend on this one."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
-    uses = [ael.Use(ref.component("domain")) { purpose = "Adapters emit normalized events in domain vocabulary." }]
+    uses = [
+        ael.Use(ref.component("domain")) { purpose = "Adapters emit normalized events in domain vocabulary." }
+        ael.Use(ref.component("os")) { purpose = "Owned process trees for harness processes, and owner-only ledger files." }
+    ]
     implements = [ref.interface("harness_adapter")]
     satisfies = [ref.requirement("harness_neutral_core")]
     forbids = [
@@ -395,6 +412,7 @@ ael.Component("harness_botd") {
     uses = [
         ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
         ael.Use(ref.component("model_api")) { purpose = "Sends the conversation and reads the streamed reply, with the provider's key." }
+        ael.Use(ref.component("os")) { purpose = "A file's identity on Windows, so the credential guard refuses a hard link to a closed file." }
     ]
     forbids = [
         ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
@@ -495,7 +513,7 @@ ael.Component("protocol") {
 
 ael.Component("server") {
     title = "Server"
-    statement = "Hosts the engine, listens on the local socket and optional TCP, authenticates connections, and fans events out to subscribed clients."
+    statement = "Hosts the engine, listens on the local socket (a named pipe on Windows) and optional TCP, authenticates connections, and fans events out to subscribed clients."
     parent = ref.component("workspace")
     runtime = "tokio_daemon_process"
     uses = [
@@ -503,6 +521,7 @@ ael.Component("server") {
         ael.Use(ref.component("protocol")) { via = [ref.interface("wire_protocol")] }
         ael.Use(ref.component("config")) { purpose = "Listener, pairing and path settings." }
         ael.Use(ref.component("domain")) { purpose = "Shared types." }
+        ael.Use(ref.component("os")) { purpose = "The local endpoint, the peer's process id, and owner-only runtime files." }
     ]
     implements = [ref.interface("agent_tools")]
     satisfies = [ref.requirement("multi_client_attach"), ref.requirement("remote_attach")]
@@ -527,6 +546,7 @@ ael.Component("client") {
         ael.Use(ref.component("protocol")) { via = [ref.interface("wire_protocol")] }
         ael.Use(ref.component("domain")) { purpose = "Folds events into the mirror with the same reducers the server uses." }
         ael.Use(ref.component("config")) { purpose = "Host entries and paths." }
+        ael.Use(ref.component("os")) { purpose = "Connecting to the local endpoint, and starting a detached server." }
     ]
     satisfies = [ref.requirement("remote_attach")]
     preserves = [ref.invariant("clients_see_only_the_wire")]
@@ -594,6 +614,7 @@ ael.Component("cli") {
         ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
         ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
         ael.Use(ref.component("botmemd")) { purpose = "The `botmemd` entry point, its user service, and `botd status` asking whether it answers on its socket." }
+        ael.Use(ref.component("os")) { purpose = "Whether a daemon answers on its endpoint, owner-only files, reading a token without echo, and leaving the terminal a background server came from." }
     ]
 }
 
@@ -605,6 +626,7 @@ ael.Component("memory") {
     uses = [
         ael.Use(ref.component("domain")) { purpose = "Bot, thread and turn identifiers." }
         ael.Use(ref.component("memory_server")) { purpose = "The prime and remember calls and the memory protocol's curation calls, over HTTP to the address the user configured: botmemd's socket by default." }
+        ael.Use(ref.component("os")) { purpose = "Connecting to a memory server's local endpoint, and the owner-only token file." }
     ]
     satisfies = [ref.requirement("bots_remember"), ref.requirement("see_and_fix_memory")]
     preserves = [ref.invariant("memory_never_blocks_a_turn"), ref.invariant("botd_knows_memory_only_by_protocol")]
@@ -669,7 +691,7 @@ ael.Component("model_api") {
 
 ael.Component("postgres") {
     title = "PostgreSQL"
-    statement = "PostgreSQL 16 or newer, installed by the user or by the Homebrew formula. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory, started before the engine and stopped after it. `pg_dump` and `pg_restore` from the same installation back it up and restore it. With `store.database` set to a URL, the user runs the server."
+    statement = "PostgreSQL 16 or newer, installed by the user, by the Homebrew formula or by winget. By default botd runs `initdb` once and then starts the server itself as a child process, listening only on a Unix socket in botd's runtime directory (on Windows, only on a loopback TCP port chosen at each start, with password login), shown in `botd status` and `processes.toml`, started before the engine and stopped after it. With `store.database` set to a URL, the user runs the server."
     external = True
     runtime = "subprocess_cli"
 }
@@ -698,12 +720,13 @@ ael.Interface("memory_protocol") {
 
 ael.Component("botmemd") {
     title = "botmemd"
-    statement = "The memory daemon that ships with botd. One person and their bots on one machine. It keeps each memory as a Markdown file with front matter, one folder per mind, fills Priming's three layers by stated rules, and serves the memory protocol on `$XDG_RUNTIME_DIR/botd/memory.sock`, owner-only like botd's own socket. Its settings are the `[botmemd]` table of botd's `config.toml`, described by the same schema. It accepts any `channel_id` and records it on each memory, but serves one reader, so it keeps no channel membership; its docs list the Priming rules that only matter with more than one reader."
+    statement = "The memory daemon that ships with botd. One person and their bots on one machine. It keeps each memory as a Markdown file with front matter, one folder per mind, fills Priming's three layers by stated rules, and serves the memory protocol on `$XDG_RUNTIME_DIR/botd/memory.sock` (on Windows, the named pipe for that path), owner-only like botd's own socket. Its settings are the `[botmemd]` table of botd's `config.toml`, described by the same schema. It accepts any `channel_id` and records it on each memory, but serves one reader, so it keeps no channel membership; its docs list the Priming rules that only matter with more than one reader."
     parent = ref.component("workspace")
     runtime = "process_entry_point"
     implements = [ref.interface("memory_protocol")]
     uses = [
         ael.Use(ref.component("config")) { purpose = "Its settings from the `[botmemd]` table and its paths from the XDG layout." }
+        ael.Use(ref.component("os")) { purpose = "Its local endpoint and owner-only folders and files." }
     ]
     satisfies = [ref.requirement("memory_works_out_of_the_box"), ref.requirement("see_and_fix_memory")]
     preserves = [ref.invariant("memory_files_are_the_record")]
@@ -852,6 +875,19 @@ ael.Decision("no_telemetry_no_relay") {
 
 # ---- Bindings ---------------------------------------------------------------
 # Each crate under crates/ is owned by the component it implements.
+
+impl.Bind(ref.component("os")) {
+    owns = [impl.glob("crates/botd-os/**")]
+    code = [
+        impl.symbol("endpoint::Listener", purpose = "Listens owner-only at a socket path: a Unix socket with mode 0600, or on Windows the named pipe for that path, owned by the user, granting only the user and refusing remote clients. Gives each client's process id.")
+        impl.symbol("endpoint::connect", purpose = "Connects to the endpoint for a path, and on Windows refuses a pipe another user owns.")
+        impl.symbol("process::Job", purpose = "A Windows job object that ends its processes when its last handle closes.")
+    ]
+    verified_by = [
+        impl.symbol("a_client_reaches_the_listener_and_the_peer_is_this_process", file = "crates/botd-os/tests/endpoint.rs", purpose = "A client connects, both ends talk, the listener reads the client's process id, and a second client gets the next instance.")
+        impl.symbol("a_suspended_process_runs_once_assigned_and_resumed_and_ends_with_its_job", file = "crates/botd-os/tests/process.rs", purpose = "On Windows, a process started suspended runs once assigned and resumed, is a member of its job, and is gone once the job is dropped.")
+    ]
+}
 
 impl.Bind(ref.component("domain")) {
     owns = [impl.glob("crates/botd-domain/**")]
@@ -1079,11 +1115,11 @@ impl.Bind(ref.component("harness_api")) {
         impl.symbol("Session", purpose = "A live session and its bounded event channel, which pushes back on the adapter's reader when the engine falls behind.")
         impl.symbol("HarnessEvent", purpose = "The normalized events a session emits, and the engine commands each maps to.")
         impl.symbol("ids::request", purpose = "Derives a request id from the thread, the turn and the harness's native id, so a native id a harness reuses in a later turn or process names a new request, and a turn id another thread also uses names another one.")
-        impl.symbol("ProcessLedger", purpose = "Spawns every harness process as the leader of its own process group, and holds the ledger folder's owner lock so a second live server cannot share it.")
-        impl.symbol("ProcessLedger::spawn", purpose = "Refuses a program that is not an absolute path to an executable file, then starts it behind a shell gate that waits on stdin, writes the ledger entry durably, then releases the gate, so the program runs only once its entry is on disk. The program gets exactly the environment it was given, and its stderr is kept as a bounded tail unless the caller asks otherwise.")
+        impl.symbol("ProcessLedger", purpose = "Spawns every harness process as an owned process tree (the leader of its own process group, or alone in a job object on Windows), and holds the ledger folder's owner lock so a second live server cannot share it.")
+        impl.symbol("ProcessLedger::spawn", purpose = "Refuses a program that is not an absolute path to an executable file, then starts it held (behind a shell gate that waits on stdin, or suspended on Windows), writes the ledger entry durably, then releases it, so the program runs only once its entry is on disk. The program gets exactly the environment it was given, and its stderr is kept as a bounded tail unless the caller asks otherwise.")
         impl.symbol("ProcessLedger::reap", purpose = "Kills another server's groups whose leader still has the recorded start time, or whose leader is gone while the group has members, and leaves a reused pid alone. A group it could not kill keeps its entry and is reported as survived. An unreadable entry is set aside, the newest sixteen kept, and reported; an entry a crash left under its temporary name is reaped like any other.")
-        impl.symbol("StartTime", purpose = "A process start time that reads the same in every time zone and locale: the kernel's boot id and start ticks on Linux, a UTC timestamp from ps elsewhere.")
-        impl.symbol("OwnedProcess::terminate", purpose = "Closes stdin, waits a grace period, then kills the whole group and removes the ledger entry.")
+        impl.symbol("StartTime", purpose = "A process start time that reads the same in every time zone and locale: the kernel's boot id and start ticks on Linux, the creation time in 100-nanosecond ticks on Windows, a UTC timestamp from ps elsewhere.")
+        impl.symbol("OwnedProcess::terminate", purpose = "Closes stdin, waits a grace period, then kills the whole tree and removes the ledger entry.")
     ]
 }
 
@@ -1114,7 +1150,7 @@ impl.Bind(ref.component("harness_api").operation("drive_session")) {
         impl.symbol("shutdown_cuts_through_a_call_that_never_returns_and_a_stuck_checkpoint", file = "crates/botd-engine/tests/session.rs", purpose = "Shutdown returns within seconds with a harness call or a checkpoint capture stuck, and leaves no ledger entry.")
         impl.symbol("a_harness_that_dies_mid_turn_fails_the_turn", file = "crates/botd-engine/tests/session.rs", purpose = "A harness process that exits mid-turn fails the turn, closes what it opened, leaves no entry, and the next turn gets a new process.")
         impl.symbol("an_idle_session_is_closed_and_the_next_turn_resumes", file = "crates/botd-engine/tests/session.rs", purpose = "A session idle past its deadline is closed and its process gone; the next turn opens a new one that resumes the native thread.")
-        impl.symbol("exported_functions_do_not_open_the_gate", file = "crates/botd-harness/src/process.rs", purpose = "With a function named read, exit, exec or unset exported in its environment, the gate's shell still waits for the release and runs nothing without it.")
+        impl.symbol("exported_functions_do_not_open_the_gate", file = "crates/botd-harness/src/process/unix.rs", purpose = "With a function named read, exit, exec or unset exported in its environment, the gate's shell still waits for the release and runs nothing without it.")
         impl.symbol("shutdown_returns_while_a_binding_waits_unread", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "Shutdown returns while the harness's binding of the thread waits unread in the actor's mailbox, and no process or ledger entry is left.")
         impl.symbol("an_interrupt_before_a_queued_start_keeps_the_turn_from_the_harness", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt that reaches a turn's start while it waits behind an idle session's close ends the turn interrupted without the harness getting it, and the thread runs the next turn.")
         impl.symbol("a_turn_that_leaves_its_thread_broken_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "A turn the harness ends with its native thread broken closes the session though the process would run on, and the next turn gets a new process.")

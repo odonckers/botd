@@ -13,7 +13,7 @@ use botd_client::domain::{
 };
 use botd_client::protocol::{CommandOutcome, ThreadStatus};
 use botd_client::{Client, ConnectOptions, Status, SyncState, ThreadMirror, View};
-use botd_config::{Location, Sources};
+use botd_config::{Dir, Location, Sources};
 use botd_engine::HarnessDriver;
 use botd_engine::fake::{FakeDriver, FakeProgram};
 use botd_server::Server;
@@ -54,6 +54,14 @@ impl Home {
             .env_clear()
             .envs(self.vars())
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            // What every Windows logon has, which Task Scheduler and sockets
+            // need.
+            .envs(
+                ["SystemRoot", "USERNAME", "USERDOMAIN"]
+                    .iter()
+                    .filter(|_| cfg!(windows))
+                    .filter_map(|k| std::env::var_os(k).map(|v| (k, v))),
+            )
             .current_dir(self.path())
             .output()
             .expect("run botd")
@@ -439,7 +447,12 @@ fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
     let home = Home::new();
     let listed = home.bot(&["decide"]);
     let (out, err) = text(&listed);
-    assert!(listed.status.success(), "{err}");
+    let log = home.paths().dir(Dir::State).join("log/server.log");
+    assert!(
+        listed.status.success(),
+        "{err}\nthe server's log:\n{}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
     assert!(out.is_empty(), "{out}");
     assert!(err.contains("no decisions are waiting"), "{err}");
 
@@ -456,22 +469,38 @@ fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
     let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
     assert!(!environ.windows(5).any(|w| w == b"BOTD_"));
 
-    let killed = Command::new("kill").arg(pid.to_string()).status().unwrap();
-    assert!(killed.success());
+    let killed = if cfg!(windows) {
+        Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .status()
+    } else {
+        Command::new("kill").arg(pid.to_string()).status()
+    };
+    assert!(killed.unwrap().success());
 }
 
 #[test]
 fn service_install_writes_a_user_unit_for_botd_and_botmemd() {
     let home = Home::new();
-    let unit = |name: &str| {
+    let units = |home: &Home| {
         if cfg!(target_os = "macos") {
-            home.path()
-                .join(format!("Library/LaunchAgents/dev.usetty3.{name}.plist"))
+            home.path().join("Library/LaunchAgents")
+        } else if cfg!(windows) {
+            home.path().join("config").join("botd").join("tasks")
         } else {
-            home.path()
-                .join(format!("config/systemd/user/{name}.service"))
+            home.path().join("config/systemd/user")
         }
     };
+    let unit = |name: &str| {
+        units(&home).join(if cfg!(target_os = "macos") {
+            format!("dev.usetty3.{name}.plist")
+        } else if cfg!(windows) {
+            format!("{name}.xml")
+        } else {
+            format!("{name}.service")
+        })
+    };
+    let systemd = !cfg!(target_os = "macos") && !cfg!(windows);
     let installed = home.botd(&["service", "install"]);
     let (out, err) = text(&installed);
     assert!(installed.status.success(), "{err}");
@@ -479,15 +508,15 @@ fn service_install_writes_a_user_unit_for_botd_and_botmemd() {
         ("botd", env!("CARGO_BIN_EXE_botd")),
         ("botmemd", env!("CARGO_BIN_EXE_botmemd")),
     ] {
-        let text = std::fs::read_to_string(unit(name)).unwrap();
+        let text = read_unit(&unit(name));
         assert!(text.contains(exe), "{text}");
         assert!(out.contains(&unit(name).display().to_string()), "{out}");
-        if !cfg!(target_os = "macos") {
+        if systemd {
             // One already running is not a failure to restart from.
             assert!(text.contains("SuccessExitStatus=4"), "{text}");
         }
     }
-    if !cfg!(target_os = "macos") {
+    if systemd {
         assert_eq!(out.matches("loginctl enable-linger").count(), 1, "{out}");
     }
 
@@ -495,16 +524,28 @@ fn service_install_writes_a_user_unit_for_botd_and_botmemd() {
     let other = Home::new();
     let installed = other.botd(&["-c", "memory.server=off", "service", "install"]);
     assert!(installed.status.success(), "{}", text(&installed).1);
-    let units: Vec<_> = std::fs::read_dir(if cfg!(target_os = "macos") {
-        other.path().join("Library/LaunchAgents")
-    } else {
-        other.path().join("config/systemd/user")
-    })
-    .unwrap()
-    .map(|e| e.unwrap().file_name().into_string().unwrap())
-    .collect();
+    let units: Vec<_> = std::fs::read_dir(units(&other))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
     assert_eq!(units.len(), 1, "{units:?}");
     assert!(units[0].contains("botd"), "{units:?}");
+}
+
+/// A unit's text. Task Scheduler's definitions are UTF-16.
+fn read_unit(path: &Path) -> String {
+    let bytes = std::fs::read(path).unwrap();
+    if cfg!(windows) {
+        let wide: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        String::from_utf16(&wide).unwrap()
+    } else {
+        String::from_utf8(bytes).unwrap()
+    }
 }
 
 #[test]
@@ -518,7 +559,7 @@ fn botd_status_shows_botmemd_running_on_its_socket() {
     assert!(
         out.contains(&format!(
             "botmemd\n  service  not installed\n  running  no\n  socket   {}\n  data     {}\n  used     yes\n",
-            socket.display(),
+            botd_os::endpoint::name(&socket),
             paths.path(Location::MemoryMinds).display()
         )),
         "{out}"
@@ -535,7 +576,7 @@ fn botd_status_shows_botmemd_running_on_its_socket() {
         .spawn()
         .unwrap();
     let deadline = std::time::Instant::now() + PATIENCE;
-    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+    while !botd_os::endpoint::answers(&socket) {
         assert!(
             std::time::Instant::now() < deadline,
             "botmemd did not start"

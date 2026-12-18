@@ -6,8 +6,6 @@
 //! managed cluster themselves when no server runs it.
 
 use std::fs::{self, File};
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -78,9 +76,8 @@ impl Partial {
         let mut partial = name.as_os_str().to_owned();
         partial.push(".partial");
         let partial = PathBuf::from(partial);
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&partial)
+        fs::create_dir(&partial)
+            .and_then(|()| botd_os::private::create_dir(&partial))
             .map_err(|e| {
                 format!(
                     "cannot create {}: {e}. If a backup was interrupted, remove it",
@@ -122,7 +119,7 @@ fn lock(paths: &XdgPaths) -> Result<Option<File>, String> {
 /// Whether a botd server answers on its socket, which a lock held by a
 /// backup or a restore does not.
 fn server_answers(paths: &XdgPaths) -> bool {
-    UnixStream::connect(paths.path(Location::Socket)).is_ok()
+    botd_os::endpoint::answers(&paths.path(Location::Socket))
 }
 
 /// A backup folder that is complete but not yet named.
@@ -213,7 +210,7 @@ fn write(tools: &Tools, target: &Target, dest: &Path, paths: &XdgPaths) -> Resul
     warn_skipped(&copied);
     // pg_dump makes the file as the umask says. The folder is owner-only,
     // and the file is too, for the day it is copied out of it.
-    fs::set_permissions(&dump, fs::Permissions::from_mode(0o600))
+    botd_os::private::restrict(&dump)
         .and_then(|()| File::open(&dump)?.sync_all())
         .map_err(|e| format!("finishing {}: {e}", dump.display()))?;
     let dump_bytes = fs::metadata(&dump).map_or(0, |m| m.len());
@@ -241,10 +238,7 @@ fn destination(given: Option<&Path>, paths: &XdgPaths) -> Result<PathBuf, String
             .collect::<PathBuf>()
     } else {
         let folder = paths.path(Location::Backups);
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&folder)
+        botd_os::private::create_dir_keeping(&folder)
             .map_err(|e| format!("creating {}: {e}", folder.display()))?;
         folder.join(format!("botd-{}", stamp()))
     };

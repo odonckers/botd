@@ -70,10 +70,7 @@ async fn wait_silent_running(env: &Env) {
 /// A harness that never answers: a process that reads nothing and says
 /// nothing until it is killed.
 fn silent() -> FakeProgram {
-    FakeProgram {
-        program: "/bin/sleep".into(),
-        args: vec!["600".to_owned()],
-    }
+    FakeProgram::sleeper()
 }
 
 #[tokio::test(flavor = "multi_thread")]

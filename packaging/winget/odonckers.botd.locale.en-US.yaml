@@ -1,0 +1,28 @@
+# Template for .github/scripts/winget.sh. Don't edit the @...@ markers.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/JSON/manifests/v1.28.0/manifest.defaultLocale.1.28.0.json
+
+PackageIdentifier: odonckers.botd
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: Owen Donckers
+PublisherUrl: https://github.com/odonckers
+PublisherSupportUrl: https://github.com/odonckers/botd/issues
+PackageName: botd
+PackageUrl: https://botd.sh
+License: MIT
+LicenseUrl: https://github.com/odonckers/botd/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Owen Donckers
+ShortDescription: Backing daemon for bots that anyone can attach to
+Description: botd runs bots, tasks and sessions on top of coding agents such as Claude Code and Codex. Bots remember through a memory server, and the bot terminal client attaches to the daemon.
+Moniker: botd
+Tags:
+- agent
+- ai
+- bot
+- claude-code
+- codex
+- daemon
+- tui
+ReleaseNotesUrl: https://github.com/odonckers/botd/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.28.0

@@ -132,8 +132,8 @@ pub(crate) fn selector(given: Option<&str>) -> Result<ProjectSelector, String> {
     let expanded = match value.strip_prefix('~') {
         None => value.to_owned(),
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            let home = std::env::var_os("HOME").ok_or("HOME is not set, so `~` names nothing")?;
-            format!("{}{rest}", home.to_string_lossy())
+            let home = botd_config::home_dir().ok_or("HOME is not set, so `~` names nothing")?;
+            format!("{}{rest}", home.display())
         }
         Some(_) => return Err(format!("{value}: only `~` and `~/…` are understood")),
     };

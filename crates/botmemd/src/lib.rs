@@ -14,18 +14,17 @@ mod store;
 mod times;
 
 use std::fmt;
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use botd_config::{Location, XdgPaths};
+use botd_os::endpoint::{self, Listener};
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
-use tokio::net::UnixListener;
 
 use crate::store::Store;
 
@@ -110,7 +109,7 @@ fn failed(doing: impl fmt::Display) -> impl FnOnce(io::Error) -> StartError {
 
 /// A started botmemd: the index is open and the socket bound.
 pub struct Daemon {
-    listener: UnixListener,
+    listener: Listener,
     socket: PathBuf,
     store: Arc<Mutex<Store>>,
 }
@@ -123,7 +122,7 @@ impl Daemon {
     /// Call it inside a Tokio runtime.
     pub fn start(layout: &Layout, settings: Settings) -> Result<Self, StartError> {
         let socket = layout.socket.clone();
-        if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        if endpoint::answers(&socket) {
             return Err(StartError::AlreadyRunning { socket });
         }
         for dir in [&layout.minds, &layout.minds.join("person")] {
@@ -134,16 +133,8 @@ impl Daemon {
         if let Some(dir) = socket.parent() {
             private_dir(dir).map_err(failed(format!("creating {}", dir.display())))?;
         }
-        match fs::remove_file(&socket) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                return Err(failed(format!("removing {}", socket.display()))(e));
-            }
-            _ => {}
-        }
-        let listener =
-            UnixListener::bind(&socket).map_err(failed(format!("binding {}", socket.display())))?;
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
-            .map_err(failed(format!("restricting {}", socket.display())))?;
+        let listener = Listener::bind(&socket)
+            .map_err(failed(format!("binding {}", endpoint::name(&socket))))?;
         Ok(Self {
             listener,
             socket,
@@ -156,7 +147,7 @@ impl Daemon {
     }
 
     /// Serves until `shutdown` completes, then removes the socket.
-    pub async fn run(self, shutdown: impl Future<Output = ()>) {
+    pub async fn run(mut self, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
@@ -179,6 +170,5 @@ impl Daemon {
 
 /// Creates `dir` readable only by its owner, or narrows an existing one.
 pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    botd_os::private::create_dir(dir)
 }

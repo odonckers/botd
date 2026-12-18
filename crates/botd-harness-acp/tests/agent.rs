@@ -18,6 +18,10 @@
 //!
 //! The real `vibe-acp` is checked by hand, not here: it needs a Python
 //! install and answers a turn only with a Mistral key.
+//!
+//! Unix only: the wrapper is a shell script found on a Unix `PATH`.
+
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
