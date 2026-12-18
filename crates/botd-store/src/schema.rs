@@ -14,7 +14,7 @@ pub const SCHEMA_VERSION: u32 = 2;
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
 /// drops every `rm_` table and rebuilds them from the log.
-pub const READ_MODEL_VERSION: u32 = 3;
+pub const READ_MODEL_VERSION: u32 = 4;
 
 /// The key of the one advisory lock every write transaction takes before it
 /// reads anything, as `pg_advisory_xact_lock(WRITE_LOCK)`. It makes writers
@@ -228,7 +228,18 @@ CREATE TABLE rm_threads (
     active_turn text,
     active_phase text,
     tools text NOT NULL,
-    origin text NOT NULL
+    origin text NOT NULL,
+    bot_id text
+);
+
+CREATE TABLE rm_bots (
+    bot_id text COLLATE "C" PRIMARY KEY,
+    name text NOT NULL,
+    standing_thread text,
+    standing_provider text,
+    generation integer NOT NULL,
+    removed boolean NOT NULL,
+    created_at bigint NOT NULL
 );
 
 CREATE INDEX rm_threads_activity ON rm_threads (last_activity_at, thread_id);

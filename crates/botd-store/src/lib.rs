@@ -52,7 +52,8 @@ pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;
 pub use read::{
-    ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView, TurnView,
+    BotView, ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView,
+    TurnView,
 };
 pub use record::{Recorder, RecorderSettings, RecorderStats};
 pub use redact::{MIN_SECRET_LEN, REDACTED, Redactor};
