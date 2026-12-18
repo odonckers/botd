@@ -707,25 +707,3 @@ botd also reads the XDG base directory variables:
 | `XDG_RUNTIME_DIR` | none             | `botd/` with the socket and the runtime record. Unset, these go to `$XDG_STATE_HOME/botd/run/`. |
 
 <!-- end of generated table -->
-
-## Decisions for the owner
-
-Each line is a choice this draft made, with the alternative.
-
-- `threads.permission_mode` defaults to `auto`, the provider's own automatic mode, which the owner chose. The alternatives are `auto_accept_edits`, `approval_required` and `full_access`.
-- `threads.permission_mode` is not project-scoped, so a cloned repository cannot raise its own agents' access. The alternative is to let a project file only lower it.
-- `client.autostart` from the network spec is `[hosts.<name>].autostart`, because `config_file` names no `[client]` table. The alternative is a `[client]` table.
-- `[notifications]` is read by the client, which sees every event it would notify about. The alternative is a server-side table, which needs a command hook to reach you with no client attached.
-- No notification command hook, because a command such as `curl` to a push service breaks the no-egress rule. The alternative is a `notifications.command` key.
-- Instances `claude` and `codex` exist without configuration. The alternative is that only declared instances exist.
-- Host `local` always exists, and one host may set `default = true`. The alternative is a single `default_host` key outside the `[hosts]` map.
-- Provider `args` is a TOML array. The alternative is a shell-style string.
-- Provider secrets come from `env_files` and `inherit_env`. The alternative is a secret store or keychain references.
-- The worktree folder is fixed under the XDG data directory. The alternative is a `worktrees.directory` key.
-- Automatic worktree removal never removes uncommitted changes, with no setting. The alternative is a `keep_when` choice.
-- Branch naming has two modes, `static` and `generated`. The alternative is a third, `custom`, meaning generated with instructions.
-- `git.fetch_interval` defaults to `"5m"`. The alternative is 30 seconds.
-- `[tui]`, `[keys]` and `[notifications]` keys apply live, because the client watches its own file. The alternative is boot, which makes the settings screen need a restart.
-- `-c table.key=value` is the generic flag for the command-line layer. The alternative is one flag per key.
-- `server.log_retention` and `server.default_device_role` are new keys this draft added.
-- Left out, each could be added later: a title model and title instructions, auto-settling and snoozing threads, resuming threads after a usage limit, MCP servers and disabled skills (the provider CLIs keep their own), continuing interrupted turns after a restart (the spec settles them as interrupted), pulling the base branch, sparse checkout and custom worktree layout commands, scripts that run when a thread settles, pull request merge method, removing agent credits, a bot's maximum number of workers, Claude's auto-compact window, interface language, and hidden thread tags.
