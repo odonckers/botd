@@ -8,17 +8,17 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use serde::Serialize;
+use botd_memory_server::body::{self, EditBody, ImportBody, RememberBody};
+use botd_memory_server::curation::{Exported, ExportedFile, Imported, ListQuery, Page, Refused};
+use botd_memory_server::{ApiError, Code};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::body::{self, EditBody, ImportBody, LayerBudget, PrimeBody, RememberBody};
-use crate::error::{ApiError, Code};
 use crate::file::{MemoryFile, import_id};
 use crate::index::{Found, Index};
 use crate::log::PrimingLog;
 use crate::memory::{Kind, Memory, Mind, SourceType, WrittenBy, word};
-use crate::priming::{self, Budget, PrimeAnswer, Request};
+use crate::priming::{self, Layers, PrimeRequest};
 use crate::{Layout, Settings, times};
 
 pub struct Store {
@@ -28,50 +28,7 @@ pub struct Store {
     settings: Settings,
 }
 
-/// The query of `GET /v1/memories`, checked.
-#[derive(Debug, Clone, Default)]
-pub struct ListQuery {
-    pub kinds: Vec<Kind>,
-    pub pinned_only: bool,
-    pub q: Option<String>,
-    pub limit: usize,
-    pub offset: usize,
-}
-
 type Result<T> = std::result::Result<T, ApiError>;
-
-/// What `GET /v1/memories` answers.
-#[derive(Debug, Serialize)]
-pub struct Page {
-    pub memories: Vec<Memory>,
-    pub next: Option<String>,
-}
-
-/// What `GET /v1/export` answers.
-#[derive(Debug, Serialize)]
-pub struct Exported {
-    pub files: Vec<ExportedFile>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ExportedFile {
-    pub path: String,
-    pub content: String,
-}
-
-/// What `POST /v1/import` answers.
-#[derive(Debug, Serialize)]
-pub struct Imported {
-    pub imported: usize,
-    pub refused: Vec<Refused>,
-}
-
-/// A file an import left out, and why.
-#[derive(Debug, Serialize)]
-pub struct Refused {
-    pub path: String,
-    pub message: String,
-}
 
 impl Store {
     pub fn open(layout: &Layout, settings: Settings) -> io::Result<Self> {
@@ -95,64 +52,30 @@ impl Store {
         self.minds.join(mind.as_str())
     }
 
-    /// `POST /v1/prime`.
-    pub fn prime(&mut self, agent: &Mind, body: PrimeBody) -> Result<PrimeAnswer> {
-        if agent.is_person() {
-            return Err(ApiError::new(
-                Code::Forbidden,
-                "A priming is only for an agent, not for the person.",
-            ));
-        }
-        let budget = |layer: Option<LayerBudget>, default| layer.map_or(default, |b| b.0);
-        let given = body.budget.unwrap_or_default();
-        let request = Request {
-            subject_ids: body.event.subject_ids.map(|s| s.0).unwrap_or_default(),
-            budget: Budget {
-                standing: budget(given.standing, 1500),
-                cued: budget(given.cued, 1500),
-                recent: budget(given.recent, 500),
-            },
-        };
+    /// `POST /v1/prime`: the layers, logged under the request's decision.
+    pub fn prime(&mut self, agent: &Mind, request: &PrimeRequest) -> Result<Layers> {
         let person = Mind::person();
         let minds = [agent, &person];
         self.refresh(&minds)?;
         let memories = self.index.memories(&minds)?;
-        let words = priming::words(&body.event.text.0, self.settings.search_chars);
+        let words = priming::words(&request.text, self.settings.search_chars);
         let matches = self.index.search(&minds, &words)?;
         let layers = priming::fill(
             agent,
             memories,
             &matches,
-            &request,
+            request,
             &self.settings,
             times::now(),
         );
-        let context_hash = priming::context_hash(
-            &layers.standing.text,
-            &layers.cued.text,
-            &layers.recent.text,
-        );
-        let decision_id = Uuid::now_v7();
         self.log
-            .append(decision_id, agent, &context_hash, &layers)?;
-        let standing_hash = body.standing_hash.map(|h| h.0);
-        Ok(PrimeAnswer::new(
-            layers,
-            decision_id,
-            context_hash,
-            standing_hash.as_deref(),
-        ))
+            .append(request.decision_id, agent, &layers.context_hash(), &layers)?;
+        Ok(layers)
     }
 
     /// `POST /v1/memories`: a new file in the agent's mind, indexed before
     /// the call returns.
     pub fn remember(&mut self, agent: &Mind, body: RememberBody) -> Result<Uuid> {
-        if agent.is_person() {
-            return Err(ApiError::new(
-                Code::Forbidden,
-                "The person's memory is written by editing or importing, not by remember.",
-            ));
-        }
         let kind = body.kind.0;
         let payload = body.payload.map(|p| p.0).unwrap_or_default();
         let cited_ids = match (kind, payload.get("prime").and_then(Value::as_str)) {
@@ -183,13 +106,12 @@ impl Store {
             recorded_at: now,
             updated_at: now,
             payload,
-            cited_ids,
         };
         let name = format!("{}.md", memory.id);
         write_atomic(
             &self.mind_dir(agent),
             &name,
-            &MemoryFile::new(&memory).render(),
+            &MemoryFile::new(&memory, &cited_ids).render(),
         )?;
         self.index.sync(&self.minds, agent)?;
         Ok(memory.id)
@@ -203,11 +125,18 @@ impl Store {
 
     /// `GET /v1/memories`.
     pub fn list(&mut self, mind: &Mind, query: &ListQuery) -> Result<Page> {
+        let offset: usize = match &query.cursor {
+            None => 0,
+            Some(cursor) => cursor
+                .parse()
+                .map_err(|_| ApiError::bad_request("`cursor` is not one this server gave."))?,
+        };
         self.refresh(&[mind])?;
         let mut memories: Vec<Memory> = self
             .index
             .memories(&[mind])?
             .into_iter()
+            .map(|(m, _)| m)
             .filter(|m| query.kinds.is_empty() || query.kinds.contains(&m.kind))
             .filter(|m| !query.pinned_only || m.pinned)
             .collect();
@@ -224,11 +153,11 @@ impl Store {
             // Stable, so equal scores stay newest first.
             memories.sort_by(|a, b| scores[&b.id].total_cmp(&scores[&a.id]));
         }
-        let end = query.offset.saturating_add(query.limit);
+        let end = offset.saturating_add(query.limit);
         let next = (end < memories.len()).then(|| end.to_string());
         let memories = memories
             .into_iter()
-            .skip(query.offset)
+            .skip(offset)
             .take(query.limit)
             .collect();
         Ok(Page { memories, next })
@@ -247,7 +176,7 @@ impl Store {
         id: Uuid,
         change: impl FnOnce(&mut MemoryFile),
     ) -> Result<Memory> {
-        let Found { name, memory } = self.find(mind, id)?;
+        let Found { name, memory, .. } = self.find(mind, id)?;
         let dir = self.mind_dir(mind);
         let text = fs::read_to_string(dir.join(&name))?;
         let mut file = MemoryFile::parse(&text).map_err(|e| ApiError::new(Code::Internal, e.0))?;

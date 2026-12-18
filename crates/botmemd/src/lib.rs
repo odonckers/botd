@@ -1,14 +1,11 @@
 //! botmemd, the memory server that ships with botd. It keeps each memory
 //! as a Markdown file, fills Priming's layers from them, and serves the
-//! memory protocol on an owner-only Unix socket. See `docs/botmemd.md` and `docs/specs/memory.md`.
+//! memory protocol on an owner-only Unix socket with `botd-memory-server`.
+//! See `docs/botmemd.md` and `docs/specs/memory.md`.
 
-mod body;
-mod error;
 mod file;
-mod http;
 mod index;
 mod log;
-pub mod memory;
 pub mod priming;
 mod store;
 mod times;
@@ -19,14 +16,18 @@ use std::future::Future;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use botd_config::{Location, XdgPaths};
-use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
-use tokio::net::UnixListener;
+use botd_memory_server::body::{EditBody, ImportBody, RememberBody};
+use botd_memory_server::curation::{Exported, Imported, ListQuery, Page};
+pub use botd_memory_server::memory;
+use botd_memory_server::{ApiError, BindError, Call, Server, ServerInfo, Socket};
+use uuid::Uuid;
 
+use crate::memory::{Memory, Mind};
+use crate::priming::{Layers, PrimeRequest};
 use crate::store::Store;
 
 /// How botmemd fills a priming: the `[botmemd]` table of `config.toml`.
@@ -101,6 +102,15 @@ impl fmt::Display for StartError {
 
 impl std::error::Error for StartError {}
 
+impl From<BindError> for StartError {
+    fn from(e: BindError) -> Self {
+        match e {
+            BindError::AlreadyRunning { socket } => Self::AlreadyRunning { socket },
+            BindError::Io { doing, error } => Self::Io { doing, error },
+        }
+    }
+}
+
 fn failed(doing: impl fmt::Display) -> impl FnOnce(io::Error) -> StartError {
     move |error| StartError::Io {
         doing: doing.to_string(),
@@ -110,70 +120,88 @@ fn failed(doing: impl fmt::Display) -> impl FnOnce(io::Error) -> StartError {
 
 /// A started botmemd: the index is open and the socket bound.
 pub struct Daemon {
-    listener: UnixListener,
-    socket: PathBuf,
-    store: Arc<Mutex<Store>>,
+    socket: Socket,
+    store: Store,
 }
 
 impl Daemon {
-    /// Opens the index and binds the socket, readable and writable by its
-    /// owner only. A socket that takes no connection is a dead botmemd's
+    /// Binds the socket, readable and writable by its owner only, and opens
+    /// the index. A socket that takes no connection is a dead botmemd's
     /// and is replaced; one that takes a connection means botmemd is
     /// running, as `botd status` reads it, and is refused.
     /// Call it inside a Tokio runtime.
     pub fn start(layout: &Layout, settings: Settings) -> Result<Self, StartError> {
-        let socket = layout.socket.clone();
-        if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
-            return Err(StartError::AlreadyRunning { socket });
-        }
+        let socket = Socket::bind(&layout.socket)?;
         for dir in [&layout.minds, &layout.minds.join("person")] {
             private_dir(dir).map_err(failed(format!("creating {}", dir.display())))?;
         }
         let store = Store::open(layout, settings)
             .map_err(failed(format!("opening {}", layout.index.display())))?;
-        if let Some(dir) = socket.parent() {
-            private_dir(dir).map_err(failed(format!("creating {}", dir.display())))?;
-        }
-        match fs::remove_file(&socket) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                return Err(failed(format!("removing {}", socket.display()))(e));
-            }
-            _ => {}
-        }
-        let listener =
-            UnixListener::bind(&socket).map_err(failed(format!("binding {}", socket.display())))?;
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
-            .map_err(failed(format!("restricting {}", socket.display())))?;
-        Ok(Self {
-            listener,
-            socket,
-            store: Arc::new(Mutex::new(store)),
-        })
+        Ok(Self { socket, store })
     }
 
     pub fn socket(&self) -> &Path {
-        &self.socket
+        self.socket.path()
     }
 
     /// Serves until `shutdown` completes, then removes the socket.
     pub async fn run(self, shutdown: impl Future<Output = ()>) {
-        tokio::pin!(shutdown);
-        loop {
-            tokio::select! {
-                () = &mut shutdown => break,
-                accepted = self.listener.accept() => {
-                    let Ok((stream, _)) = accepted else { continue };
-                    let store = Arc::clone(&self.store);
-                    tokio::spawn(async move {
-                        let service = service_fn(move |request| http::handle(Arc::clone(&store), request));
-                        let _ = hyper::server::conn::http1::Builder::new()
-                            .serve_connection(TokioIo::new(stream), service)
-                            .await;
-                    });
-                }
-            }
-        }
-        let _ = fs::remove_file(&self.socket);
+        let info = ServerInfo {
+            name: "botmemd",
+            version: env!("CARGO_PKG_VERSION"),
+            policy_version: priming::POLICY_VERSION,
+        };
+        botd_memory_server::serve(Botmemd(Mutex::new(self.store)), info, self.socket, shutdown)
+            .await;
+    }
+}
+
+/// The store as a memory server: one call at a time.
+struct Botmemd(Mutex<Store>);
+
+impl Botmemd {
+    fn store(&self) -> MutexGuard<'_, Store> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Server for Botmemd {
+    const CALLS: &'static [Call] = &Call::ALL;
+
+    fn prime(&self, agent: &Mind, request: &PrimeRequest) -> Result<Layers, ApiError> {
+        self.store().prime(agent, request)
+    }
+
+    fn remember(&self, agent: &Mind, body: RememberBody) -> Result<Uuid, ApiError> {
+        self.store().remember(agent, body)
+    }
+
+    fn list(&self, mind: &Mind, query: &ListQuery) -> Result<Page, ApiError> {
+        self.store().list(mind, query)
+    }
+
+    fn read(&self, mind: &Mind, id: Uuid) -> Result<Memory, ApiError> {
+        self.store().read(mind, id)
+    }
+
+    fn edit(&self, mind: &Mind, id: Uuid, body: EditBody) -> Result<Memory, ApiError> {
+        self.store().edit(mind, id, body)
+    }
+
+    fn pin(&self, mind: &Mind, id: Uuid, pinned: bool) -> Result<Memory, ApiError> {
+        self.store().pin(mind, id, pinned)
+    }
+
+    fn forget(&self, mind: &Mind, id: Uuid) -> Result<(), ApiError> {
+        self.store().forget(mind, id)
+    }
+
+    fn export(&self, mind: &Mind) -> Result<Exported, ApiError> {
+        self.store().export(mind)
+    }
+
+    fn import(&self, mind: &Mind, body: ImportBody) -> Result<Imported, ApiError> {
+        self.store().import(mind, body)
     }
 }
 
