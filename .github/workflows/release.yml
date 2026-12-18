@@ -10,7 +10,8 @@
 #
 # The rest runs from that tag:
 #
-# 3. Builds bot, botd and botmemd for macOS and Linux, on Intel and Arm.
+# 3. Builds bot, botd and botmemd for macOS, Linux and Windows, on Intel and
+#    Arm. Windows gets a .zip, the others a .tar.gz, each with a .sha256.
 # 4. Creates the GitHub release with the archives and notes from git-cliff.
 # 5. Waits for a second approval of the `release` environment.
 # 6. Pushes Formula/botd.rb to the Homebrew tap, odonckers/homebrew-tap.
@@ -91,6 +92,8 @@ jobs:
           - { target: darwin-x64, runner: macos-15-intel }
           - { target: linux-x64, runner: ubuntu-latest }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: windows-x64, runner: windows-latest }
+          - { target: windows-arm64, runner: windows-11-arm }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -99,6 +102,7 @@ jobs:
       - run: rustup toolchain install
       - run: cargo build --release --locked -p botd --bins
       - name: Package
+        if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -111,10 +115,31 @@ jobs:
           tar -czf "$GITHUB_WORKSPACE/botd-$TARGET.tar.gz" bot botd botmemd
           cd "$GITHUB_WORKSPACE"
           shasum -a 256 "botd-$TARGET.tar.gz" > "botd-$TARGET.tar.gz.sha256"
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location target/release
+          foreach ($bin in 'bot', 'botd', 'botmemd') {
+            $out = & ".\$bin.exe" --version
+            if ($LASTEXITCODE -ne 0 -or "$out" -notlike "*$env:VERSION*") {
+              throw "$bin.exe --version printed: $out"
+            }
+          }
+          $name = "botd-$env:TARGET.zip"
+          $zip = Join-Path $env:GITHUB_WORKSPACE $name
+          Compress-Archive -Path bot.exe, botd.exe, botmemd.exe -DestinationPath $zip
+          # The same "<hash>  <name>" line shasum writes for the .tar.gz files.
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$zip.sha256", "$hash  $name`n")
       - uses: actions/upload-artifact@v7
         with:
           name: botd-${{ matrix.target }}
-          path: botd-${{ matrix.target }}.tar.gz*
+          path: botd-${{ matrix.target }}.*
 
   release:
     name: GitHub release
