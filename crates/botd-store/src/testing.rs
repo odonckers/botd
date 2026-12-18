@@ -254,7 +254,12 @@ fn start_cluster() -> Target {
 /// found, the test is skipped.
 #[must_use]
 pub fn require_postgres() -> bool {
-    let why = if rustix::process::getuid().is_root() {
+    #[cfg(unix)]
+    let root = rustix::process::getuid().is_root();
+    // On Windows `pg_ctl` drops administrator rights itself.
+    #[cfg(not(unix))]
+    let root = false;
+    let why = if root {
         "initdb refuses to run as root"
     } else if postgres_bin_dir().is_none() {
         "PostgreSQL 16 or newer is not installed where botd looks for it"

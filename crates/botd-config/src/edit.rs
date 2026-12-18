@@ -133,6 +133,7 @@ fn restrict(path: &Path) -> io::Result<bool> {
 }
 
 #[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)] // The Unix one can fail.
 fn restrict(_: &Path) -> io::Result<bool> {
     Ok(false)
 }

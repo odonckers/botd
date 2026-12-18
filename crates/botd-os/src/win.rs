@@ -203,3 +203,17 @@ pub(crate) fn owned_by_current_user(handle: HANDLE) -> io::Result<bool> {
     // SAFETY: both SIDs are valid for the duration of the call.
     Ok(unsafe { EqualSid(owner, user.sid()) } != 0)
 }
+
+/// The file index of an open file, which names it on its volume.
+pub(crate) fn file_index(file: &std::fs::File) -> io::Result<u64> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the file's handle is live and the structure is writable.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow))
+}

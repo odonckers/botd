@@ -1,8 +1,7 @@
 //! The priming log: one JSON line per priming, never the event's text.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -71,10 +70,9 @@ impl PrimingLog {
         };
         let mut text = serde_json::to_string(&line).map_err(io::Error::other)?;
         text.push('\n');
-        let mut file = OpenOptions::new()
+        let mut file = botd_os::private::file()
             .create(true)
             .append(true)
-            .mode(0o600)
             .open(&self.path)?;
         file.write_all(text.as_bytes())?;
         file.sync_data()

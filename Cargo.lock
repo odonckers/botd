@@ -194,11 +194,11 @@ name = "botd-memory"
 version = "0.1.0"
 dependencies = [
  "botd-domain",
+ "botd-os",
  "bytes",
  "http-body-util",
  "hyper",
  "hyper-util",
- "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -283,6 +283,7 @@ name = "botd-store"
 version = "0.1.0"
 dependencies = [
  "botd-domain",
+ "botd-os",
  "botd-store",
  "postgres",
  "proptest",
@@ -320,6 +321,7 @@ name = "botmemd"
 version = "0.1.0"
 dependencies = [
  "botd-config",
+ "botd-os",
  "bytes",
  "http-body-util",
  "hyper",

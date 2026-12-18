@@ -111,3 +111,18 @@ pub fn is_executable_file(path: &Path) -> bool {
         })
     }
 }
+
+/// A number that names the file at `path` on its volume, and changes when
+/// the file is replaced by another under the same name: the inode on Unix,
+/// the file index on Windows.
+pub fn file_id(path: &Path) -> io::Result<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        Ok(fs::metadata(path)?.ino())
+    }
+    #[cfg(windows)]
+    {
+        crate::win::file_index(&fs::File::open(path)?)
+    }
+}

@@ -1,0 +1,226 @@
+//! The managed cluster on Windows: `postgres` on a loopback TCP port,
+//! started by `pg_ctl` inside a job object that ends it if botd dies.
+//!
+//! `postgres` refuses to run with administrator rights, which a Windows
+//! account often has, and `pg_ctl` starts it with them removed. So botd
+//! runs `pg_ctl start`, held until it is in botd's job, and `pg_ctl` starts
+//! `postgres` in the same job and returns once it accepts connections.
+//! [`Running::shut_down`] asks for a fast shutdown with `pg_ctl stop`. If
+//! botd dies, the job ends `postgres` at once, and the next start recovers
+//! from the write-ahead log, as after a power cut.
+//!
+//! The port is chosen at each start from those the system has free, and
+//! only `127.0.0.1` listens. Every login needs the password, which other
+//! users cannot read in botd's data folder.
+
+use std::fs;
+use std::io;
+use std::os::windows::io::AsRawHandle as _;
+use std::os::windows::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use botd_os::job::{self, Job};
+
+use super::{
+    Binaries, ClusterError, ClusterSpec, DATABASE, ROLE, START_TIMEOUT, STOP_TIMEOUT,
+    THROWAWAY_SETTINGS, io_error, log_tail, open_log,
+};
+use crate::target::Target;
+
+/// The flags `initdb` gets for logins: a password, or trust for a
+/// throwaway cluster, over TCP, which is all it listens on.
+pub(super) fn auth_flags(password: bool) -> [&'static str; 2] {
+    if password {
+        ["--auth-local=reject", "--auth-host=scram-sha-256"]
+    } else {
+        ["--auth-local=reject", "--auth-host=trust"]
+    }
+}
+
+pub(super) struct Running {
+    /// The job `postgres` runs in. Dropping it ends `postgres`.
+    job: Option<Job>,
+    pg_ctl: PathBuf,
+    data_dir: PathBuf,
+    /// Removed once `postgres` has stopped, for a throwaway cluster.
+    throwaway_root: Option<PathBuf>,
+}
+
+/// Starts `postgres` with `pg_ctl` in a job of botd's, and the target it
+/// serves.
+pub(super) fn launch(
+    bins: &Binaries,
+    spec: &ClusterSpec,
+    password: Option<&str>,
+) -> Result<(Running, Target), ClusterError> {
+    // Moves a large log aside; `pg_ctl` appends to it.
+    drop(open_log(&spec.log)?);
+    let port = free_port().map_err(io_error("finding a free port for postgres"))?;
+    let mut options = vec![
+        "-c listen_addresses=127.0.0.1".to_owned(),
+        format!("-c port={port}"),
+        "-c unix_socket_directories=''".to_owned(),
+        "-c log_checkpoints=off".to_owned(),
+    ];
+    if spec.throwaway_root.is_some() {
+        options.extend(THROWAWAY_SETTINGS.chunks(2).map(|pair| pair.join(" ")));
+    }
+    let job = Job::new().map_err(io_error("making a job for postgres"))?;
+    let mut pg_ctl = Command::new(&bins.pg_ctl)
+        .arg("start")
+        .arg("-D")
+        .arg(&spec.data_dir)
+        .arg("-l")
+        .arg(&spec.log)
+        .arg("-o")
+        .arg(options.join(" "))
+        .arg("--wait")
+        .arg(format!("--timeout={}", START_TIMEOUT.as_secs()))
+        .creation_flags(job::SUSPENDED)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(io_error(format!("running {}", bins.pg_ctl.display())))?;
+    let running = Running {
+        job: Some(job),
+        pg_ctl: bins.pg_ctl.clone(),
+        data_dir: spec.data_dir.clone(),
+        throwaway_root: spec.throwaway_root.clone(),
+    };
+    let held = running
+        .job
+        .as_ref()
+        .expect("just made")
+        .assign(pg_ctl.as_raw_handle())
+        .and_then(|()| job::resume(pg_ctl.id()));
+    if let Err(e) = held {
+        let _ = pg_ctl.kill();
+        return Err(io_error("starting pg_ctl in botd's job")(e));
+    }
+    let output = pg_ctl
+        .wait_with_output()
+        .map_err(io_error("waiting for pg_ctl"))?;
+    if !output.status.success() {
+        return Err(ClusterError::Failed(format!(
+            "pg_ctl could not start postgres ({}): {}. The end of {}:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim(),
+            spec.log.display(),
+            log_tail(&spec.log)
+        )));
+    }
+    let target = Target::loopback(port, ROLE, DATABASE, password);
+    Ok((running, target))
+}
+
+/// A port nothing listens on now. Another program could take it before
+/// `postgres` does; then `postgres` fails to start and says so in its log.
+fn free_port() -> io::Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port())
+}
+
+impl Running {
+    /// How `postgres` ended, when it has: `pg_ctl` has already waited for it
+    /// to accept connections, so a job with nothing left is a server that
+    /// stopped.
+    pub(super) fn ended(&mut self) -> Result<Option<String>, ClusterError> {
+        let Some(job) = &self.job else {
+            return Ok(Some("stopped".to_owned()));
+        };
+        let active = job.active().map_err(io_error("asking about postgres"))?;
+        Ok((active == 0).then(|| "exited".to_owned()))
+    }
+
+    /// Asks for a fast shutdown and waits for it, then lets go of the job.
+    pub(super) fn shut_down(&mut self) -> Result<(), ClusterError> {
+        let Some(job) = self.job.take() else {
+            return Ok(());
+        };
+        let stopped = stop(&self.pg_ctl, &self.data_dir);
+        drop(job);
+        if let Some(root) = self.throwaway_root.take() {
+            let _ = fs::remove_dir_all(root);
+        }
+        stopped
+    }
+}
+
+impl Drop for Running {
+    /// The last resort, for a cluster nobody stopped: shut it down on a
+    /// thread of its own, so the thread that drops this never waits.
+    fn drop(&mut self) {
+        if self.job.is_none() {
+            return;
+        }
+        let mut rest = Self {
+            job: self.job.take(),
+            pg_ctl: self.pg_ctl.clone(),
+            data_dir: self.data_dir.clone(),
+            throwaway_root: self.throwaway_root.take(),
+        };
+        let _ = std::thread::Builder::new()
+            .name("botd-postgres-stop".to_owned())
+            .spawn(move || rest.shut_down());
+    }
+}
+
+/// `pg_ctl stop` in fast mode, waiting for it.
+fn stop(pg_ctl: &Path, data: &Path) -> Result<(), ClusterError> {
+    let output = Command::new(pg_ctl)
+        .arg("stop")
+        .arg("-D")
+        .arg(data)
+        .args(["--mode=fast", "--wait"])
+        .arg(format!("--timeout={}", STOP_TIMEOUT.as_secs()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .output()
+        .map_err(io_error(format!("running {}", pg_ctl.display())))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(ClusterError::Failed(format!(
+            "postgres did not stop: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+}
+
+/// Stops a `postgres` left running on the data directory, which only one
+/// that botd did not start can be: botd's dies with botd's job. A
+/// `postmaster.pid` that names no running server is removed.
+pub(super) fn stop_leftover(bins: &Binaries, data: &Path) -> Result<(), ClusterError> {
+    let pid_file = data.join("postmaster.pid");
+    if !pid_file.exists() {
+        return Ok(());
+    }
+    let status = Command::new(&bins.pg_ctl)
+        .arg("status")
+        .arg("-D")
+        .arg(data)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(io_error(format!("running {}", bins.pg_ctl.display())))?;
+    if status.success() {
+        return stop(&bins.pg_ctl, data);
+    }
+    match fs::remove_file(&pid_file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            Err(io_error(format!("removing {}", pid_file.display()))(e))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Renames on NTFS are journaled with the folder, and a folder cannot be
+/// opened as a file to sync it.
+#[allow(clippy::unnecessary_wraps)] // The Unix one can fail.
+pub(super) fn sync_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}

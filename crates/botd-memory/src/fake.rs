@@ -51,7 +51,8 @@ impl FakeMemoryServer {
     ///
     /// When it cannot bind the socket.
     pub fn start(socket: &Path, calls: &[&str]) -> Self {
-        let listener = tokio::net::UnixListener::bind(socket).expect("bind the fake's socket");
+        let mut listener =
+            botd_os::endpoint::Listener::bind(socket).expect("bind the fake's socket");
         let state = Arc::new(Mutex::new(State {
             calls: calls.iter().map(|c| (*c).to_owned()).collect(),
             ..State::default()

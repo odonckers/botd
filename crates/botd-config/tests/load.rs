@@ -749,6 +749,7 @@ fn every_duration_key_is_bounded_and_the_schema_says_so() {
 
 /// Runs `f` on a thread and fails the test if it does not return within
 /// five seconds, so a read that blocks or never ends shows as a failure.
+#[cfg(unix)]
 fn promptly<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || tx.send(f()).unwrap());

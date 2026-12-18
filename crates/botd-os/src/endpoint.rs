@@ -58,6 +58,41 @@ pub async fn connect(path: &Path) -> io::Result<Stream> {
     }
 }
 
+/// Connects to the server at `path` without a runtime, for tools and tests
+/// that talk to it in plain blocking code.
+pub fn connect_blocking(path: &Path) -> io::Result<BlockingStream> {
+    #[cfg(windows)]
+    {
+        windows::connect_blocking(path).map(BlockingStream)
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::net::UnixStream::connect(path).map(BlockingStream)
+    }
+}
+
+/// A blocking connection to a server, from [`connect_blocking`].
+pub struct BlockingStream(
+    #[cfg(windows)] std::fs::File,
+    #[cfg(not(windows))] std::os::unix::net::UnixStream,
+);
+
+impl std::io::Read for BlockingStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Write for BlockingStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
 /// A server's end of the endpoint.
 pub struct Listener {
     #[cfg(not(windows))]
@@ -219,6 +254,31 @@ mod windows {
             ));
         }
         Ok(Inner::Client(client))
+    }
+
+    pub(super) fn connect_blocking(path: &Path) -> io::Result<std::fs::File> {
+        let name = pipe_name(path);
+        let until = Instant::now() + BUSY_WAIT;
+        let file = loop {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&name)
+            {
+                Ok(file) => break file,
+                Err(e) if busy(&e) && Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        if !owned_by_current_user(file.as_raw_handle())? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{name} belongs to another user"),
+            ));
+        }
+        Ok(file)
     }
 
     pub(super) struct Listener {

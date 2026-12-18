@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -102,16 +101,18 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn of(meta: &fs::Metadata) -> Self {
-        Self {
-            // Saturates past the year 2262, the last that i64 nanoseconds hold.
-            mtime: meta
-                .mtime()
-                .saturating_mul(1_000_000_000)
-                .saturating_add(meta.mtime_nsec()),
-            size: meta.size().cast_signed(),
-            ino: meta.ino().cast_signed(),
-        }
+    fn of(path: &Path, meta: &fs::Metadata) -> io::Result<Self> {
+        // Nanoseconds since 1970, saturating past the year 2262, the last
+        // that i64 nanoseconds hold.
+        let mtime = match meta.modified()?.duration_since(std::time::UNIX_EPOCH) {
+            Ok(after) => i64::try_from(after.as_nanos()).unwrap_or(i64::MAX),
+            Err(before) => i64::try_from(before.duration().as_nanos()).map_or(i64::MIN, |n| -n),
+        };
+        Ok(Self {
+            mtime,
+            size: meta.len().cast_signed(),
+            ino: botd_os::private::file_id(path)?.cast_signed(),
+        })
     }
 }
 
@@ -137,7 +138,7 @@ impl Index {
         conn.execute_batch(SCHEMA).map_err(sql)?;
         conn.pragma_update(None, "user_version", VERSION)
             .map_err(sql)?;
-        let ino = fs::metadata(path)?.ino();
+        let ino = botd_os::private::file_id(path)?;
         Ok(Self {
             path: path.to_owned(),
             conn,
@@ -146,7 +147,7 @@ impl Index {
     }
 
     fn open_current(path: &Path) -> io::Result<Option<Self>> {
-        let Ok(meta) = fs::metadata(path) else {
+        let Ok(ino) = botd_os::private::file_id(path) else {
             return Ok(None);
         };
         let conn = Connection::open(path).map_err(sql)?;
@@ -156,13 +157,13 @@ impl Index {
         Ok((version == VERSION).then(|| Self {
             path: path.to_owned(),
             conn,
-            ino: meta.ino(),
+            ino,
         }))
     }
 
     /// Opens the index again when its file was deleted or replaced.
     pub fn reopen_if_gone(&mut self) -> io::Result<()> {
-        if fs::metadata(&self.path).is_ok_and(|m| m.ino() == self.ino) {
+        if botd_os::private::file_id(&self.path).is_ok_and(|ino| ino == self.ino) {
             return Ok(());
         }
         *self = Self::open(&self.path)?;
@@ -417,10 +418,12 @@ fn memory_files(dir: &Path) -> io::Result<HashMap<String, Stamp>> {
         if name.starts_with('.') || !is_md(&name) {
             continue;
         }
-        if let Ok(meta) = fs::metadata(entry.path())
+        let path = entry.path();
+        if let Ok(meta) = fs::metadata(&path)
             && meta.is_file()
+            && let Ok(stamp) = Stamp::of(&path, &meta)
         {
-            files.insert(name, Stamp::of(&meta));
+            files.insert(name, stamp);
         }
     }
     Ok(files)

@@ -55,15 +55,24 @@
 //! the two versions named, because `postgres` cannot open it.
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use botd_os::private;
+
 use crate::target::Target;
+
+#[cfg(unix)]
+#[path = "cluster/unix.rs"]
+mod sys;
+#[cfg(windows)]
+#[path = "cluster/windows.rs"]
+mod sys;
+
+use sys::Running;
 
 /// The role and the database the cluster is made with.
 const ROLE: &str = "botd";
@@ -79,40 +88,11 @@ const START_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a shutdown may take.
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The longest a socket path may be: `sun_path` holds 104 bytes on macOS,
-/// with the terminating zero.
-const SOCKET_PATH_MAX: usize = 103;
-
-/// The name of the socket file in the socket directory, for the default port.
-const SOCKET_FILE: &str = ".s.PGSQL.5432";
-
 /// The log is moved aside at start when it has grown past this.
 const LOG_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// How much of the end of the log an error quotes.
 const LOG_TAIL: u64 = 2048;
-
-/// Runs `"$@"` in the background and waits on it, and ends it when stdin
-/// closes. Its first argument is a directory to remove afterwards, or empty.
-///
-/// A background command's own stdin is `/dev/null`, so the lifeline moves to
-/// file descriptor 3. A subshell watches it with `read`, a builtin, so that
-/// killing the subshell leaves nothing behind that still holds the pipe:
-/// with `cat`, a `postgres` that ended on its own left a `cat` waiting until
-/// botd let go. When the pipe closes, SIGINT asks `postgres` for a fast
-/// shutdown. The script's status is `postgres`'s.
-const WATCHDOG: &str = r#"cleanup=$1; shift
-exec 3<&0 </dev/null
-"$@" >&2 3<&- &
-pg=$!
-( read -r _ <&3; kill -s INT "$pg" 2>/dev/null ) &
-watcher=$!
-wait "$pg"
-status=$?
-kill "$watcher" 2>/dev/null
-wait "$watcher" 2>/dev/null
-if [ -n "$cleanup" ]; then rm -rf "$cleanup"; fi
-exit "$status""#;
 
 /// What a throwaway cluster adds: it trades every promise of durability for speed.
 const THROWAWAY_SETTINGS: &[&str] = &[
@@ -287,16 +267,11 @@ pub struct Cluster {
     running: Running,
 }
 
-struct Running {
-    /// The watchdog script, which ends when `postgres` does.
-    script: Option<Child>,
-    /// The write end of the lifeline. Closing it stops `postgres`.
-    lifeline: Option<ChildStdin>,
-}
-
 /// The programs of one PostgreSQL installation, and its version.
 struct Binaries {
     dir: PathBuf,
+    // On Windows `pg_ctl` runs it.
+    #[cfg_attr(windows, allow(dead_code))]
     postgres: PathBuf,
     initdb: PathBuf,
     pg_ctl: PathBuf,
@@ -317,6 +292,7 @@ impl Cluster {
     ///
     /// Blocks: see [`Target::connect`].
     pub fn start(spec: &ClusterSpec) -> Result<Self, ClusterError> {
+        #[cfg(unix)]
         if rustix::process::getuid().is_root() {
             return Err(ClusterError::Root);
         }
@@ -324,51 +300,10 @@ impl Cluster {
         let bins = Binaries::find(spec.bin_dir.as_deref(), Some(&spec.data_dir))?;
         private_dir(&spec.socket_dir)?;
         initialize(&bins, spec)?;
-        stop_leftover(&bins, &spec.data_dir)?;
+        sys::stop_leftover(&bins, &spec.data_dir)?;
         let password = read_password(spec)?;
-
-        let log = open_log(&spec.log)?;
-        let mut script = Command::new("/bin/sh")
-            .arg("-c")
-            .arg(WATCHDOG)
-            .arg("botd-postgres")
-            .arg(spec.throwaway_root.as_deref().unwrap_or(Path::new("")))
-            .arg(&bins.postgres)
-            .arg("-D")
-            .arg(&spec.data_dir)
-            .args(["-c", "listen_addresses="])
-            .arg("-c")
-            .arg(format!(
-                "unix_socket_directories=\"{}\"",
-                spec.socket_dir.display()
-            ))
-            .args(["-c", "unix_socket_permissions=0700"])
-            .args(["-c", "port=5432"])
-            .args(["-c", "log_checkpoints=off"])
-            // The default, POSIX shared memory, is removed by systemd when
-            // the user has no session left, which kills a server that a
-            // user-level service runs.
-            .args(["-c", "dynamic_shared_memory_type=mmap"])
-            .args(if spec.throwaway_root.is_some() {
-                THROWAWAY_SETTINGS
-            } else {
-                &[]
-            })
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(log))
-            // Its own process group: a Ctrl-C aimed at botd must not stop the
-            // database before botd has stopped using it.
-            .process_group(0)
-            .spawn()
-            .map_err(io_error("starting postgres"))?;
-        let lifeline = script.stdin.take();
-        let target = Target::socket(&spec.socket_dir, ROLE, DATABASE, password.as_deref());
-        // On an error, dropping `running` closes the lifeline and stops what started.
-        let mut running = Running {
-            script: Some(script),
-            lifeline,
-        };
+        // On an error, dropping `running` stops what started.
+        let (mut running, target) = sys::launch(&bins, spec, password.as_deref())?;
         wait_until_ready(&mut running, &target, spec)?;
         Ok(Self { target, running })
     }
@@ -390,54 +325,6 @@ impl Cluster {
     /// on a blocking thread.
     pub fn stop(mut self) -> Result<(), ClusterError> {
         self.running.shut_down()
-    }
-}
-
-impl Running {
-    /// Closes the lifeline, which makes the watchdog ask `postgres` to
-    /// shut down.
-    fn signal(&mut self) {
-        drop(self.lifeline.take());
-    }
-
-    fn shut_down(&mut self) -> Result<(), ClusterError> {
-        self.signal();
-        let Some(script) = self.script.as_mut() else {
-            return Ok(());
-        };
-        let deadline = Instant::now() + STOP_TIMEOUT;
-        loop {
-            match script.try_wait() {
-                Ok(Some(_)) => {
-                    self.script = None;
-                    return Ok(());
-                }
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Ok(None) => {
-                    return Err(ClusterError::Failed(format!(
-                        "postgres is still shutting down after {} seconds",
-                        STOP_TIMEOUT.as_secs()
-                    )));
-                }
-                Err(e) => return Err(io_error("waiting for postgres")(e)),
-            }
-        }
-    }
-}
-
-impl Drop for Running {
-    /// The last resort, for a cluster that nobody stopped: start the
-    /// shutdown, which the watchdog carries out, and reap the script on a
-    /// thread of its own, so that the thread that drops this never waits.
-    fn drop(&mut self) {
-        self.signal();
-        if let Some(mut script) = self.script.take() {
-            let _ = std::thread::Builder::new()
-                .name("botd-postgres-reaper".to_owned())
-                .spawn(move || script.wait());
-        }
     }
 }
 
@@ -489,8 +376,8 @@ impl Binaries {
         }
         let mut why = format!(
             "PostgreSQL {MIN_MAJOR} or newer was not found. botd looked on PATH, where \
-             `pg_config --bindir` points, in /usr/lib/postgresql/*/bin and in Homebrew's \
-             postgresql@*/bin"
+             `pg_config --bindir` points, in /usr/lib/postgresql/*/bin, in Homebrew's \
+             postgresql@*/bin and in %ProgramFiles%\\PostgreSQL\\*\\bin"
         );
         if let Some(bins) = oldest_enough_not {
             why = format!("{why}. {}", too_old(&bins));
@@ -499,7 +386,10 @@ impl Binaries {
     }
 
     fn in_dir(dir: &Path) -> Option<Self> {
-        let program = |name: &str| Some(dir.join(name)).filter(|path| is_executable(path));
+        let program = |name: &str| {
+            Some(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+                .filter(|path| private::is_executable_file(path))
+        };
         let postgres = program("postgres")?;
         let major = major_version(&postgres)?;
         Some(Self {
@@ -531,8 +421,8 @@ fn search_dirs() -> Vec<PathBuf> {
         .collect();
     let pg_config = path
         .iter()
-        .map(|dir| dir.join("pg_config"))
-        .find(|program| is_executable(program))
+        .map(|dir| dir.join(format!("pg_config{}", std::env::consts::EXE_SUFFIX)))
+        .find(|program| private::is_executable_file(program))
         .and_then(|program| {
             let output = Command::new(program)
                 .arg("--bindir")
@@ -549,6 +439,14 @@ fn search_dirs() -> Vec<PathBuf> {
     for brew in ["/opt/homebrew/opt", "/usr/local/opt"] {
         dirs.extend(versioned_dirs(Path::new(brew), "postgresql@", "bin"));
         dirs.push(Path::new(brew).join("postgresql").join("bin"));
+    }
+    // Where the EDB installer and winget's PostgreSQL put it.
+    if let Some(programs) = std::env::var_os("ProgramFiles") {
+        dirs.extend(versioned_dirs(
+            &Path::new(&programs).join("PostgreSQL"),
+            "",
+            "bin",
+        ));
     }
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|dir| seen.insert(dir.clone()));
@@ -599,12 +497,8 @@ fn parse_major(version: &str) -> Option<u32> {
     number[..digits].parse().ok()
 }
 
-fn is_executable(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-/// The paths must be absolute, and the socket's must fit a socket address
-/// and survive being written into a `postgres` option.
+/// The paths must be absolute, and on Unix the socket's must fit a socket
+/// address and survive being written into a `postgres` option.
 fn check_paths(spec: &ClusterSpec) -> Result<(), ClusterError> {
     for dir in [&spec.data_dir, &spec.socket_dir]
         .into_iter()
@@ -618,33 +512,14 @@ fn check_paths(spec: &ClusterSpec) -> Result<(), ClusterError> {
             )));
         }
     }
-    let socket = spec.socket_dir.join(SOCKET_FILE);
-    if socket.as_os_str().len() > SOCKET_PATH_MAX {
-        return Err(ClusterError::Failed(format!(
-            "{} is too long for a Unix socket, which holds at most {SOCKET_PATH_MAX} bytes of \
-             path; set XDG_RUNTIME_DIR to a shorter directory",
-            socket.display()
-        )));
-    }
-    let text = spec.socket_dir.to_string_lossy();
-    if text.contains(['"', '\n', '\\']) {
-        return Err(ClusterError::Failed(format!(
-            "{text} holds a quote, a backslash or a line break, which postgres cannot take in a \
-             socket directory"
-        )));
-    }
+    #[cfg(unix)]
+    sys::check_socket(spec)?;
     Ok(())
 }
 
 /// Creates `dir` readable only by its owner, or narrows an existing one.
 fn private_dir(dir: &Path) -> Result<(), ClusterError> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(io_error(format!("creating {}", dir.display())))?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-        .map_err(io_error(format!("restricting {}", dir.display())))
+    private::create_dir(dir).map_err(io_error(format!("creating {}", dir.display())))
 }
 
 /// Makes the cluster if it does not exist, or checks that the PostgreSQL
@@ -676,15 +551,15 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
         // Fixed, so a cluster does not depend on the environment that
         // happened to start botd for the first time.
         .args(["--encoding=UTF8", "--locale=C"]);
-    match (&spec.password_file, &spec.throwaway_root) {
-        (Some(file), _) => {
+    match &spec.password_file {
+        Some(file) => {
             write_password(file)?;
             initdb
-                .args(["--auth-local=scram-sha-256", "--auth-host=reject"])
+                .args(sys::auth_flags(true))
                 .arg(format!("--pwfile={}", file.display()));
         }
-        (None, _) => {
-            initdb.args(["--auth-local=trust", "--auth-host=reject"]);
+        None => {
+            initdb.args(sys::auth_flags(false));
         }
     }
     if spec.throwaway_root.is_some() {
@@ -711,9 +586,7 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
         "moving the new cluster to {}",
         data.display()
     )))?;
-    File::open(parent)
-        .and_then(|dir| dir.sync_all())
-        .map_err(io_error(format!("syncing {}", parent.display())))
+    sys::sync_dir(parent).map_err(io_error(format!("syncing {}", parent.display())))
 }
 
 /// The major version of the cluster in `data`, or `None` when it holds no
@@ -764,15 +637,14 @@ fn write_password(path: &Path) -> Result<(), ClusterError> {
     })?;
     private_dir(parent)?;
     let what = format!("writing {}", path.display());
-    let mut file = OpenOptions::new()
+    let mut file = private::file()
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(0o600)
         .open(path)
         .map_err(io_error(&what))?;
-    // `mode` applies only to a file that is new.
-    file.set_permissions(fs::Permissions::from_mode(0o600))
+    // The mode applies only to a file that is new.
+    private::restrict(path)
         .and_then(|()| writeln!(file, "{password}"))
         .and_then(|()| file.sync_all())
         .map_err(io_error(what))
@@ -794,103 +666,6 @@ fn read_password(spec: &ClusterSpec) -> Result<Option<String>, ClusterError> {
     }
 }
 
-/// Stops a `postgres` that a crashed server left running on the data
-/// directory, with a fast shutdown, and waits for it. A `postmaster.pid`
-/// that does not name such a server is removed.
-///
-/// The number in the file is the last server's. After a reboot, or just long
-/// enough, it names whatever process has it now, and `pg_ctl` would send that
-/// process an interrupt. So the process is asked what it is first.
-fn stop_leftover(bins: &Binaries, data: &Path) -> Result<(), ClusterError> {
-    let pid_file = data.join("postmaster.pid");
-    let text = match fs::read_to_string(&pid_file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(io_error(format!("reading {}", pid_file.display()))(e)),
-    };
-    let ours = match text
-        .lines()
-        .next()
-        .and_then(|line| line.trim().parse().ok())
-    {
-        Some(pid) => command_of(pid)
-            .map_err(io_error("asking ps about the process in postmaster.pid"))?
-            .is_some_and(|command| is_postmaster_of(&command, data)),
-        None => false,
-    };
-    if !ours {
-        return match fs::remove_file(&pid_file) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                Err(io_error(format!("removing {}", pid_file.display()))(e))
-            }
-            _ => Ok(()),
-        };
-    }
-    let output = Command::new(&bins.pg_ctl)
-        .arg("-D")
-        .arg(data)
-        .args(["stop", "--mode=fast", "--wait"])
-        .arg(format!("--timeout={}", STOP_TIMEOUT.as_secs()))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(io_error(format!("running {}", bins.pg_ctl.display())))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(ClusterError::Failed(format!(
-            "a postgres left running on {} would not stop: {}",
-            data.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )))
-    }
-}
-
-/// The command line of process `pid`, `None` when there is no such process.
-/// Asks `ps`, which Linux and macOS both have, and on a Linux without it
-/// reads `/proc`.
-fn command_of(pid: u32) -> io::Result<Option<String>> {
-    let ps = Command::new("ps")
-        .args(["-ww", "-o", "command=", "-p"])
-        .arg(pid.to_string())
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    match ps {
-        Ok(output) => {
-            let command = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-            Ok((output.status.success() && !command.is_empty()).then_some(command))
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            match fs::read(format!("/proc/{pid}/cmdline")) {
-                Ok(bytes) => Ok(Some(
-                    String::from_utf8_lossy(&bytes)
-                        .trim_end_matches('\0')
-                        .replace('\0', " "),
-                )),
-                // `/proc` is there and has no such process.
-                Err(_) if Path::new("/proc/self").exists() => Ok(None),
-                // No `ps`, and no `/proc` to ask instead.
-                Err(_) => Err(e),
-            }
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// Whether `command`, a process's command line, is a `postgres` run on the
-/// data directory `data`: `.../postgres -D <data> ...`.
-fn is_postmaster_of(command: &str, data: &Path) -> bool {
-    let Some((program, args)) = command.split_once(" -D ") else {
-        return false;
-    };
-    let program = program.rsplit('/').next().unwrap_or(program);
-    let data = data.to_string_lossy();
-    matches!(program, "postgres" | "postmaster")
-        && args
-            .strip_prefix(data.as_ref())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-}
-
 /// Opens the log for appending, owner-only, after moving a large one aside.
 fn open_log(path: &Path) -> Result<File, ClusterError> {
     if let Some(parent) = path.parent() {
@@ -901,10 +676,9 @@ fn open_log(path: &Path) -> Result<File, ClusterError> {
         old.push(".old");
         fs::rename(path, old).map_err(io_error(format!("moving {} aside", path.display())))?;
     }
-    OpenOptions::new()
+    private::file()
         .create(true)
         .append(true)
-        .mode(0o600)
         .open(path)
         .map_err(io_error(format!("opening {}", path.display())))
 }
@@ -921,14 +695,7 @@ fn wait_until_ready(
     let mut pause = Duration::from_millis(20);
     let mut last: String;
     let mut client = loop {
-        if let Some(status) = running
-            .script
-            .as_mut()
-            .map(Child::try_wait)
-            .transpose()
-            .map_err(io_error("waiting for postgres"))?
-            .flatten()
-        {
+        if let Some(status) = running.ended()? {
             return Err(ClusterError::Failed(format!(
                 "postgres stopped while starting ({status}). The end of {}:\n{}",
                 spec.log.display(),
@@ -1022,55 +789,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_postgres_run_on_the_data_directory_is_ours() {
-        let data = Path::new("/home/u/.local/share/botd/postgres");
-        for (command, ours) in [
-            (
-                "/usr/lib/postgresql/16/bin/postgres -D /home/u/.local/share/botd/postgres -c listen_addresses=",
-                true,
-            ),
-            ("postgres -D /home/u/.local/share/botd/postgres", true),
-            (
-                "/opt/pg/bin/postmaster -D /home/u/.local/share/botd/postgres -c x=y",
-                true,
-            ),
-            // Another cluster, a path that only starts alike, and other programs.
-            (
-                "/usr/lib/postgresql/16/bin/postgres -D /home/u/.local/share/botd/postgres2",
-                false,
-            ),
-            ("/usr/lib/postgresql/16/bin/postgres -D /tmp/other", false),
-            ("sleep 300", false),
-            (
-                "/bin/sh -c postgres -D /home/u/.local/share/botd/postgres",
-                false,
-            ),
-            (
-                "vim /home/u/.local/share/botd/postgres/postmaster.pid",
-                false,
-            ),
-            ("", false),
-        ] {
-            assert_eq!(is_postmaster_of(command, data), ours, "{command}");
-        }
-    }
-
-    #[test]
-    fn this_process_is_found_by_its_number_and_a_dead_one_is_not() {
-        let me = command_of(std::process::id()).unwrap().unwrap();
-        assert!(me.contains("botd_store"), "{me}");
-        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
-        let pid = child.id();
-        assert_eq!(command_of(pid).unwrap().as_deref(), Some("sleep 30"));
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert_eq!(command_of(pid).unwrap(), None);
-    }
-
     /// A directory with `postgres`, `initdb` and `pg_ctl` programs, of which
     /// only `postgres` does anything: it prints `major` as its version.
+    #[cfg(unix)]
     fn fake_installation(root: &Path, major: u32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = root.join(major.to_string());
         fs::create_dir_all(&dir).unwrap();
         for name in ["postgres", "initdb", "pg_ctl"] {
@@ -1085,6 +808,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_existing_cluster_gets_the_installation_of_its_own_version() {
         let root = tempfile::tempdir().unwrap();

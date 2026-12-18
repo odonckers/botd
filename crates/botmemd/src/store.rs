@@ -3,9 +3,8 @@
 //! is what the call sees.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
@@ -441,10 +440,9 @@ fn write_atomic(dir: &Path, name: &str, text: &str) -> io::Result<()> {
     crate::private_dir(dir)?;
     let temp = dir.join(format!(".{name}.{}.tmp", Uuid::now_v7().simple()));
     let written = (|| {
-        let mut file = OpenOptions::new()
+        let mut file = botd_os::private::file()
             .write(true)
             .create_new(true)
-            .mode(0o600)
             .open(&temp)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;

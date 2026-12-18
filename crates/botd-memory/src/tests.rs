@@ -1,6 +1,5 @@
 //! The client against the fake memory server on a temporary socket.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -308,7 +307,7 @@ async fn a_server_that_is_not_there_or_does_not_answer_is_unavailable() {
 
     // A listener that takes the connection and never answers.
     let silent = dir.path().join("silent.sock");
-    let _listener = tokio::net::UnixListener::bind(&silent).unwrap();
+    let _listener = botd_os::endpoint::Listener::bind(&silent).unwrap();
     let deadlines = Deadlines {
         call: Duration::from_millis(200),
         bulk: Duration::from_millis(200),
@@ -324,7 +323,7 @@ async fn a_server_that_is_not_there_or_does_not_answer_is_unavailable() {
 /// after `delay`, with `answer`.
 fn slow_server(socket: &Path, delay: Duration, answer: &'static str) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    let mut listener = botd_os::endpoint::Listener::bind(socket).unwrap();
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             tokio::spawn(async move {
@@ -425,7 +424,9 @@ async fn a_tcp_server_needs_the_bots_token_from_an_owner_only_file() {
     );
 
     std::fs::write(&tokens, "scout = \"t0ken\"\n").unwrap();
-    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o644)).unwrap();
+    chmod(&tokens, 0o644);
+    // Windows has no modes: the file keeps its folder's owner-only access.
+    #[cfg(unix)]
     let open = client
         .remember(
             &scout(),
@@ -440,12 +441,13 @@ async fn a_tcp_server_needs_the_bots_token_from_an_owner_only_file() {
             },
         )
         .await;
+    #[cfg(unix)]
     assert!(
         matches!(&open, Err(Error::Unavailable(why)) if why.contains("chmod 600")),
         "{open:?}"
     );
 
-    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o600)).unwrap();
+    chmod(&tokens, 0o600);
     let unreachable = client.curate(&scout(), Mind::Bot, MemoryCall::Export).await;
     assert!(
         matches!(&unreachable, Err(Error::Unavailable(why)) if why.contains("127.0.0.1:1")),
@@ -459,7 +461,7 @@ async fn over_tcp_the_bot_is_named_by_its_bearer_token_under_the_urls_path() {
     let dir = tempfile::tempdir().unwrap();
     let tokens = dir.path().join("memory-tokens.toml");
     std::fs::write(&tokens, "scout = \"t0ken\"\nother = \"nope\"\n").unwrap();
-    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o600)).unwrap();
+    chmod(&tokens, 0o600);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
@@ -510,4 +512,15 @@ async fn over_tcp_the_bot_is_named_by_its_bearer_token_under_the_urls_path() {
     );
     assert!(head.contains("authorization: bearer t0ken\r\n"), "{head}");
     assert!(!head.contains("memory-agent"), "{head}");
+}
+
+/// Sets a file's mode, on systems that have modes.
+fn chmod(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
 }

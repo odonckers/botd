@@ -59,11 +59,30 @@ impl Target {
 
     /// A database on the Unix socket in `dir`, as the managed cluster serves
     /// it, logged in with `password` when the cluster has one.
+    #[cfg(unix)]
     pub(crate) fn socket(dir: &Path, user: &str, database: &str, password: Option<&str>) -> Self {
         let mut config = Config::new();
         config
             .host_path(dir)
             .port(DEFAULT_PORT)
+            .user(user)
+            .dbname(database)
+            .connect_timeout(CONNECT_TIMEOUT);
+        if let Some(password) = password {
+            config.password(password);
+        }
+        Self { config }
+    }
+
+    /// A database on this machine's loopback address at `port`, as the
+    /// managed cluster serves it on Windows, logged in with `password` when
+    /// the cluster has one.
+    #[cfg(windows)]
+    pub(crate) fn loopback(port: u16, user: &str, database: &str, password: Option<&str>) -> Self {
+        let mut config = Config::new();
+        config
+            .host("127.0.0.1")
+            .port(port)
             .user(user)
             .dbname(database)
             .connect_timeout(CONNECT_TIMEOUT);
@@ -95,6 +114,7 @@ impl Target {
     pub fn url(&self) -> String {
         let host = match self.config.get_hosts().first() {
             Some(Host::Tcp(name)) => percent_encode(name),
+            #[cfg(unix)]
             Some(Host::Unix(dir)) => percent_encode(&dir.to_string_lossy()),
             None => String::new(),
         };
@@ -135,10 +155,11 @@ impl Target {
         let file = std::env::var_os("PGPASSFILE")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".pgpass")))?;
+            .or_else(default_password_file)?;
         let host = match self.config.get_hosts().first()? {
             Host::Tcp(name) => name.clone(),
             // libpq matches a socket connection against `localhost`.
+            #[cfg(unix)]
             Host::Unix(_) => "localhost".to_owned(),
         };
         let port = self
@@ -157,6 +178,7 @@ impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let host = match self.config.get_hosts().first() {
             Some(Host::Tcp(name)) => name.clone(),
+            #[cfg(unix)]
             Some(Host::Unix(dir)) => dir.display().to_string(),
             None => String::new(),
         };
@@ -166,6 +188,21 @@ impl fmt::Display for Target {
             self.config.get_user().unwrap_or_default(),
             self.database()
         )
+    }
+}
+
+/// Where libpq looks for a password file when `PGPASSFILE` is unset:
+/// `~/.pgpass`, or on Windows `%APPDATA%\postgresql\pgpass.conf`.
+fn default_password_file() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .filter(|p| !p.is_empty())
+            .map(|dir| PathBuf::from(dir).join("postgresql").join("pgpass.conf"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".pgpass"))
     }
 }
 
@@ -237,6 +274,7 @@ fn split_fields(line: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_socket_directory_survives_the_round_trip_through_a_url() {
         let target = Target::socket(Path::new("/run/user/1000/botd"), "botd", "botd", None);
