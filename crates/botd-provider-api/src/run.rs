@@ -107,7 +107,11 @@ impl Runner {
             }
         };
         tokio::pin!(sleep_until);
-        loop {
+        let mut eof = false;
+        // Ends when the command has exited and its pipe is drained, or at
+        // once on an interrupt or the deadline, whether or not the pipe is
+        // still open: a command can close its output and keep running.
+        while !(eof && status.is_some()) {
             let after_exit = async {
                 if status.is_some() {
                     tokio::time::sleep(AFTER_EXIT).await;
@@ -120,8 +124,8 @@ impl Runner {
                 () = cancel.cancelled() => { interrupted = true; break; }
                 () = &mut sleep_until => { timed_out = timeout; break; }
                 () = after_exit => break,
-                read = stdout.read(&mut buf) => match read {
-                    Ok(0) | Err(_) => break,
+                read = stdout.read(&mut buf), if !eof => match read {
+                    Ok(0) | Err(_) => eof = true,
                     Ok(n) => {
                         kept.extend_from_slice(&buf[..n]);
                         if kept.len() > KEPT {
@@ -134,9 +138,6 @@ impl Runner {
                     status = Some(waited.ok().and_then(|s| s.code()));
                 }
             }
-        }
-        if status.is_none() && !interrupted && timed_out.is_none() {
-            status = process.child_mut().wait().await.ok().map(|s| s.code());
         }
         // Whatever the command left running ends with it.
         process.terminate(Duration::ZERO).await;
@@ -273,5 +274,78 @@ mod tests {
             "<html><head><style>p{}</style><script>var x = 1 < 2;</script></head><body><h1>Title</h1><p>One &amp; two</p></body></html>",
         );
         assert_eq!(text, "Title\n\nOne & two");
+    }
+
+    use botd_provider::ServerInstanceId;
+
+    fn runner(dir: &std::path::Path) -> Runner {
+        Runner {
+            ledger: ProcessLedger::open(&dir.join("ledger"), ServerInstanceId::random()).unwrap(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            cwd: dir.to_owned(),
+            thread: ThreadId::from_u128(1),
+        }
+    }
+
+    /// A command that closes its output and keeps running, as a daemon does.
+    const SILENT_SLEEP: &str = "exec >/dev/null 2>&1; sleep 30";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_that_closes_its_output_still_times_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ignore = |_: String| Box::pin(async {}) as BoxFuture<'static, ()>;
+        let started = std::time::Instant::now();
+        let ran = tokio::time::timeout(
+            Duration::from_secs(10),
+            runner(dir.path()).shell(
+                SILENT_SLEEP,
+                Some(Duration::from_secs(1)),
+                &CancellationToken::new(),
+                &mut ignore,
+            ),
+        )
+        .await
+        .expect("the timeout ended the command")
+        .unwrap();
+        assert_eq!(ran.timed_out, Some(Duration::from_secs(1)));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_that_closes_its_output_still_stops_on_an_interrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancellationToken::new();
+        let later = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            later.cancel();
+        });
+        let mut ignore = |_: String| Box::pin(async {}) as BoxFuture<'static, ()>;
+        let ran = tokio::time::timeout(
+            Duration::from_secs(10),
+            runner(dir.path()).shell(SILENT_SLEEP, None, &cancel, &mut ignore),
+        )
+        .await
+        .expect("the interrupt ended the command")
+        .unwrap();
+        assert!(ran.interrupted);
+        assert_eq!(ran.exit_code, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_that_closes_its_output_and_exits_ends_with_its_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ignore = |_: String| Box::pin(async {}) as BoxFuture<'static, ()>;
+        let ran = runner(dir.path())
+            .shell(
+                "echo hi; exec >/dev/null 2>&1; sleep 0.3; exit 4",
+                None,
+                &CancellationToken::new(),
+                &mut ignore,
+            )
+            .await
+            .unwrap();
+        assert_eq!(ran.exit_code, Some(4));
+        assert_eq!(ran.output, "hi\n");
     }
 }
