@@ -159,5 +159,4 @@ A body too large for its row is a file in `$XDG_DATA_HOME/botd/attachments/`, na
 ## Not yet available
 
 - `--bot` and `--task` match no row until bots and tasks exist. Every step is still keyed to a session.
-- `bot sessions --grep` does not search the log yet. Use `bot log --grep <text>`.
 - A step does not record which device or bot caused it. Its `origin` says only whether botd, you, or a provider's agent did it.
