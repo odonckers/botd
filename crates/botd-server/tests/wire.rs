@@ -706,3 +706,65 @@ async fn a_server_that_fails_to_start_stops_the_postgres_it_started() {
         "PostgreSQL still answers after the server failed to start"
     );
 }
+
+/// `store.inline_limit` is a live key: a reload applies it to the steps
+/// written after it. A refused command's step holds the command, so it is
+/// a body of a known size without a provider.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reloaded_inline_limit_applies_to_the_next_step() {
+    let db = TestDatabase::new();
+    let (_dir, paths, config) = setup(Some(&db), &[]);
+    let (_other, _, smaller) = setup(Some(&db), &["store.inline_limit=0B".to_owned()]);
+    let server = Server::start(&paths, &config, |_| Vec::new())
+        .await
+        .unwrap();
+    let live = server.live_keys();
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(server.run(async {
+        let _ = stopped.await;
+    }));
+    let running = Running {
+        _dir: tempfile::tempdir().unwrap(),
+        _db: None,
+        paths,
+        stop: Some(stop),
+        task: Some(task),
+    };
+    let mut client = running.connect().await;
+    // The thread does not exist, so the domain refuses, and the refusal's
+    // step holds the command.
+    let refuse = async |client: &mut UnixStream, n: u128| {
+        let thread = botd_domain::ThreadId::from_u128(0x7000 + n);
+        let rename = botd_domain::ThreadCommand::Rename {
+            title: "x".to_owned(),
+        };
+        send(
+            client,
+            &request(
+                n as u64,
+                RequestBody::ThreadCommand {
+                    thread,
+                    command_id: command(n),
+                    command: rename,
+                },
+            ),
+        )
+        .await;
+        assert!(matches!(
+            recv(client).await,
+            ServerFrame::Response(r) if matches!(r.body, ResponseBody::Outcome(CommandOutcome::Rejected { .. }))
+        ));
+    };
+    let attached = || {
+        db.session().scalar(
+            "SELECT count(*) FROM steps WHERE kind = 'command.refused' AND body_attachment IS NOT NULL",
+        )
+    };
+
+    refuse(&mut client, 1).await;
+    assert_eq!(attached(), "0", "under the default limit the body stays");
+    live.apply(&smaller);
+    refuse(&mut client, 2).await;
+    assert_eq!(attached(), "1", "the new limit applies to the next step");
+    running.stop().await;
+}

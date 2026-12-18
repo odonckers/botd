@@ -12,6 +12,7 @@
 
 mod connection;
 mod hub;
+mod live;
 mod summary;
 
 use std::fs::{File, OpenOptions};
@@ -26,14 +27,15 @@ use std::time::Duration;
 use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
 use botd_engine::{
-    ActivityConfig, Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig,
-    EngineError, MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger,
-    ProviderDriver, ServerInstanceId, Target,
+    Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
+    MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver,
+    ServerInstanceId, Target,
 };
 use botd_protocol::{ProviderInfo, Role, ServerInfo, ThreadDefaults};
 use tokio::net::{UnixListener, UnixStream};
 
 pub use connection::HEARTBEAT;
+pub use live::LiveKeys;
 
 /// The model id a server asks for when neither the client nor
 /// `threads.default_model` names one: the provider CLI's own default.
@@ -123,22 +125,6 @@ fn memory(paths: &XdgPaths, config: &Config) -> Result<MemoryClient, String> {
         tracing::warn!(%why, "bots have no memory");
     }
     client
-}
-
-/// How the activity log is kept: where a large body goes, how large is
-/// large, and the secret values that never reach a step.
-fn activity(paths: &XdgPaths, config: &Config) -> ActivityConfig {
-    let secrets = config
-        .providers
-        .values()
-        .flat_map(|provider| provider.settings.env.values())
-        .map(|value| value.expose_secret().to_owned())
-        .collect();
-    ActivityConfig {
-        attachments: paths.path(Location::Attachments),
-        inline_limit: usize::try_from(config.store.inline_limit.bytes()).unwrap_or(usize::MAX),
-        secrets,
-    }
 }
 
 fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
@@ -397,7 +383,7 @@ impl Server {
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
             memory: memory(paths, config),
-            activity: activity(paths, config),
+            activity: live::activity(paths, config),
         })
         .await
         .map_err(ServeError::Engine)?;
@@ -449,6 +435,12 @@ impl Server {
 
     pub fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// A handle that applies the configuration's live keys while the
+    /// server runs, which [`run`](Self::run) takes away.
+    pub fn live_keys(&self) -> LiveKeys {
+        LiveKeys::new(self.engine.clone())
     }
 
     /// Accepts connections until `shutdown` resolves, then closes every
