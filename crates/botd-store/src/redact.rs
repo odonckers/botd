@@ -10,6 +10,8 @@
 use std::borrow::Cow;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 /// What replaces a secret.
@@ -78,35 +80,87 @@ impl Redactor {
         out
     }
 
-    /// Redacts every string in `value`, object keys included, and replaces a
-    /// NUL, which `jsonb` cannot hold, with U+FFFD, as read models do.
-    pub fn redact_value(&self, value: &mut Value) {
+    /// Whether no secret is held, so there is nothing to replace.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.read().is_empty()
+    }
+
+    /// Redacts every string in `value`, object keys included. Returns
+    /// whether anything changed.
+    pub fn redact_value(&self, value: &mut Value) -> bool {
+        self.walk(value, false)
+    }
+
+    /// Redacts `value` as the JSON it serializes to and builds it again from
+    /// the result, so a typed event or command is redacted without a walk
+    /// over its fields. A value no secret is in is left as it is. Returns
+    /// whether anything changed, or why the value does not survive the
+    /// round trip, in which case it is unchanged.
+    pub fn redact_json<T>(&self, value: &mut T) -> Result<bool, serde_json::Error>
+    where
+        T: Serialize + DeserializeOwned,
+    {
+        if self.is_empty() {
+            return Ok(false);
+        }
+        let mut json = serde_json::to_value(&*value)?;
+        let changed = self.redact_value(&mut json);
+        if changed {
+            *value = serde_json::from_value(json)?;
+        }
+        Ok(changed)
+    }
+
+    /// [`redact_value`](Self::redact_value), and a NUL, which `jsonb` cannot
+    /// hold, becomes U+FFFD, as read models do. For a step's body.
+    pub(crate) fn scrub_value(&self, value: &mut Value) {
+        self.walk(value, true);
+    }
+
+    /// Redacts every string of `value`, keys included, and with `nul` cleans
+    /// NULs too. Returns whether a secret was replaced.
+    fn walk(&self, value: &mut Value, nul: bool) -> bool {
+        let clean = |s: &str| -> String {
+            if nul {
+                crate::codec::nul_free(s).into_owned()
+            } else {
+                s.to_owned()
+            }
+        };
         match value {
             Value::String(s) => {
-                let cleaned = crate::codec::nul_free(s);
-                if let Cow::Owned(text) = self.redact(&cleaned) {
-                    *s = text;
-                } else if let Cow::Owned(text) = cleaned {
-                    *s = text;
+                let cleaned = clean(s);
+                let redacted = self.redact(&cleaned);
+                let hit = matches!(redacted, Cow::Owned(_));
+                if hit || cleaned != *s {
+                    *s = redacted.into_owned();
                 }
+                hit
             }
-            Value::Array(items) => items.iter_mut().for_each(|v| self.redact_value(v)),
+            Value::Array(items) => items
+                .iter_mut()
+                .fold(false, |hit, v| self.walk(v, nul) | hit),
             Value::Object(map) => {
-                let needs_rename = map
+                let renamed = map
                     .keys()
-                    .any(|k| k.contains('\0') || matches!(self.redact(k), Cow::Owned(_)));
-                if needs_rename {
-                    let old = std::mem::take(map);
-                    for (key, mut item) in old {
-                        let key = self.redact(&crate::codec::nul_free(&key)).into_owned();
-                        self.redact_value(&mut item);
-                        map.insert(key, item);
-                    }
-                } else {
-                    map.values_mut().for_each(|v| self.redact_value(v));
+                    .any(|k| (nul && k.contains('\0')) || matches!(self.redact(k), Cow::Owned(_)));
+                if !renamed {
+                    return map
+                        .values_mut()
+                        .fold(false, |hit, v| self.walk(v, nul) | hit);
                 }
+                let mut hit = false;
+                for (key, mut item) in std::mem::take(map) {
+                    let cleaned = clean(&key);
+                    let redacted = self.redact(&cleaned);
+                    hit |= matches!(redacted, Cow::Owned(_));
+                    hit |= self.walk(&mut item, nul);
+                    map.insert(redacted.into_owned(), item);
+                }
+                hit
             }
-            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+            Value::Null | Value::Bool(_) | Value::Number(_) => false,
         }
     }
 
@@ -180,10 +234,52 @@ mod tests {
     }
 
     #[test]
+    fn redacting_a_value_says_whether_a_secret_was_in_it() {
+        let r = redactor(&["s3cr3t-token"]);
+        let mut clean = json!({ "a": ["b", 1], "k\0": "x\0y" });
+        assert!(!r.redact_value(&mut clean));
+        // Only a step's body is scrubbed of NULs.
+        assert_eq!(clean, json!({ "a": ["b", 1], "k\0": "x\0y" }));
+        let mut dirty = json!({ "a": ["with s3cr3t-token"], "s3cr3t-token": 1 });
+        assert!(r.redact_value(&mut dirty));
+        assert_eq!(
+            dirty,
+            json!({ "a": [format!("with {REDACTED}")], REDACTED: 1 })
+        );
+    }
+
+    #[test]
+    fn a_typed_value_is_redacted_through_its_json() {
+        #[derive(Serialize, serde::Deserialize, PartialEq, Debug)]
+        struct Item {
+            id: u32,
+            text: String,
+            tags: Vec<String>,
+        }
+        let r = redactor(&["s3cr3t-token"]);
+        let mut item = Item {
+            id: 7,
+            text: "uses s3cr3t-token twice: s3cr3t-token".to_owned(),
+            tags: vec!["ok".to_owned(), "s3cr3t-token".to_owned()],
+        };
+        assert!(r.redact_json(&mut item).unwrap());
+        assert_eq!(
+            item,
+            Item {
+                id: 7,
+                text: format!("uses {REDACTED} twice: {REDACTED}"),
+                tags: vec!["ok".to_owned(), REDACTED.to_owned()],
+            }
+        );
+        assert!(!r.redact_json(&mut item).unwrap());
+        assert!(!Redactor::new().redact_json(&mut item).unwrap());
+    }
+
+    #[test]
     fn a_nul_in_a_body_becomes_the_replacement_character() {
         let r = Redactor::new();
         let mut body = json!({ "out": "a\0b", "k\0": ["\0"] });
-        r.redact_value(&mut body);
+        r.scrub_value(&mut body);
         assert_eq!(
             body,
             json!({ "out": "a\u{FFFD}b", "k\u{FFFD}": ["\u{FFFD}"] })

@@ -212,7 +212,7 @@ impl NewStep {
     pub(crate) fn prepare(self, redactor: &Redactor) -> PreparedStep {
         let text = |s: &str| redactor.redact(&nul_free(s)).into_owned();
         let body = self.body.map(|mut body| {
-            redactor.redact_value(&mut body);
+            redactor.scrub_value(&mut body);
             body.to_string()
         });
         PreparedStep {
