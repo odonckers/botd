@@ -3,7 +3,7 @@ title: Memory protocol
 description: The HTTP routes a memory server offers to botd and to any front end, the file format it keeps, and how it answers a priming request.
 ---
 
-> **Draft specification.** Memory protocol version `0.1`. It can change before botd's first release. The reference server is [botmemd](./botmemd.md), and the reference client is the `botd-memory` crate.
+> **Draft specification.** Memory protocol version `0.1`. It can change before botd's first release. The reference server is [botmemd](../botmemd.md), and the reference client is the `botd-memory` crate.
 
 The memory protocol is how botd, `bot memory` and any other client talk to a memory server. It carries [Priming](./priming.md) (`prime` and `remember`) over HTTP, and adds the calls a person needs to see and fix what an agent remembers. Any server that offers these routes can stand in for botmemd.
 

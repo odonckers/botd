@@ -1,9 +1,9 @@
 ---
-title: botmemd
+title: Bot memory
 description: "botmemd, the memory server that ships with botd and runs beside it: where it keeps its files, and how it fills a priming for a bot."
 ---
 
-botmemd is the memory server that comes with botd. It runs as its own process, beside `botd`, and speaks the [memory protocol](./protocol.md). botd uses it unless `memory.server` names another server.
+botmemd is the memory server that comes with botd. It runs as its own process, beside `botd`, and speaks the [memory protocol](./specs/memory.md). botd uses it unless `memory.server` names another server.
 
 It is deliberately simple. It serves one person and their bots on one machine, keeps every memory as a Markdown file you can read and edit, and fills each priming by the rules on this page. For memory shared between people, or memory that consolidates and fades, use a server built for it.
 
@@ -31,7 +31,7 @@ botmemd listens on `$XDG_RUNTIME_DIR/botd/memory.sock` (or `$XDG_STATE_HOME/botd
 
 The files are the record. The index is built from them: when it is missing, out of date, or older than a file, botmemd reads the files again. Before each call, botmemd checks each mind's folder for files added, changed or removed, so an edit you make by hand is what the next priming sees.
 
-Each file is in the memory protocol's [file format](./protocol.md#the-file-format): TOML front matter between `+++` lines, then the content. A new file is named `<id>.md`. You can name your own files anything that ends in `.md`, and leave `id` out: botmemd then derives a stable id from the file's path. A file with no `recorded_at` was recorded when it last changed, so before an edit or a pin rewrites it, botmemd writes that time into its front matter. botmemd reads the files at the top of a mind's folder, and skips names that start with a dot. An imported file with no id gets one derived from `botmemd:import/<mind>/<path>`, apart from the ids of files in the mind. A new memory is written as `<id>.md`, and an import refuses it when a file of that name is already there. A file that does not parse, or whose id another file in the mind already has, is skipped and named in botmemd's log.
+Each file is in the memory protocol's [file format](./specs/memory.md#the-file-format): TOML front matter between `+++` lines, then the content. A new file is named `<id>.md`. You can name your own files anything that ends in `.md`, and leave `id` out: botmemd then derives a stable id from the file's path. A file with no `recorded_at` was recorded when it last changed, so before an edit or a pin rewrites it, botmemd writes that time into its front matter. botmemd reads the files at the top of a mind's folder, and skips names that start with a dot. An imported file with no id gets one derived from `botmemd:import/<mind>/<path>`, apart from the ids of files in the mind. A new memory is written as `<id>.md`, and an import refuses it when a file of that name is already there. A file that does not parse, or whose id another file in the mind already has, is skipped and named in botmemd's log.
 
 When a turn's record cites refs, botmemd resolves them against that priming's line in `primings.jsonl` and writes the ids into the episode's front matter as `cited_ids`. Citation counts are read from those.
 
@@ -84,7 +84,7 @@ A memory's ref is the shortest prefix of its id's hex digits, eight or more, tha
 
 ## Settings
 
-botmemd reads the `[botmemd]` table of botd's `config.toml` at start. See [Configuration](../configuration.md#botmemd).
+botmemd reads the `[botmemd]` table of botd's `config.toml` at start. See [Configuration](./configuration.md#botmemd).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
