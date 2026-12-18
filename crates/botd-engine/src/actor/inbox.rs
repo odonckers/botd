@@ -94,12 +94,23 @@ impl Actor {
     }
 
     /// Whether an item from `source` no longer matters to this thread: it is
-    /// about a task that has ended, or the thread is a worker whose task
-    /// has.
+    /// about a task that has ended or a thought the bot filed, or the thread
+    /// is a worker whose task has ended.
     async fn moot(&self, source: InboxSource) -> Result<bool, Fatal> {
         let Some(thread) = self.state.thread() else {
             return Ok(false);
         };
+        // A thought the bot filed needs no reading.
+        if let InboxSource::Capture { capture } = source {
+            let Some(bot) = thread.role().standing_bot() else {
+                return Ok(false);
+            };
+            let state = self.bot_stream(bot).await?;
+            return Ok(state
+                .bot()
+                .and_then(|b| b.capture(capture))
+                .is_none_or(|c| c.filed().is_some()));
+        }
         let (Some(bot), Some(task)) = (
             thread.role().bot(),
             thread.role().task().or_else(|| source.task()),

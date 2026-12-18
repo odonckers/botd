@@ -7,12 +7,16 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    Attachment, BotId, BotName, BotStream, ContentHash, ProviderInstanceId, StreamId,
-    ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase, UserMessage,
+    Attachment, Attention, BotId, BotName, BotStream, ContentHash, DecisionKind,
+    ProviderInstanceId, StreamId, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase,
+    UserMessage,
 };
 use botd_engine::{BotDecl, Bots, Engine, MemoryClient, MemoryDeadlines, MemoryTarget};
 use botd_memory::fake::FakeMemoryServer;
-use support::{Env, Setup, command, send_on, turn, wait_no_pending_effects, wait_phase_on};
+use support::standing::open_decisions;
+use support::{
+    Env, Setup, command, send_on, turn, wait_no_pending_effects, wait_phase_on, wait_until_on,
+};
 
 #[test]
 fn fake_provider() {
@@ -346,6 +350,45 @@ async fn a_turn_does_not_wait_for_memory_that_is_not_there() {
         pending.iter().any(|p| p.kind.0 == "memory.remember"),
         "{pending:?}"
     );
+    // And the person is told, as an item of the queue with no answer.
+    let open = open_decisions(&engine, thread).await;
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(
+        open[0].kind(),
+        DecisionKind::Attention {
+            cause: Attention::MemoryUnreachable
+        }
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_memory_item_is_raised_once_and_leaves_the_queue_when_memory_is_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let socket = dir.path().join("memory.sock");
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, Bots::default()))
+        .await;
+    let bot = chief(dir.path());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+
+    send_on(&engine, thread, command(1), 0, "first").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    send_on(&engine, thread, command(2), 1, "second").await;
+    wait_phase_on(&engine, thread, turn(1), TurnPhase::Completed).await;
+    assert_eq!(open_decisions(&engine, thread).await.len(), 1);
+
+    // The memory server comes up: the next turn reaches it, and the item goes.
+    let _fake = FakeMemoryServer::start(&socket, &["prime", "remember"]);
+    send_on(&engine, thread, command(3), 2, "third").await;
+    wait_phase_on(&engine, thread, turn(2), TurnPhase::Completed).await;
+    wait_until_on(&engine, thread, "the memory item to leave", |s| {
+        s.thread()
+            .is_some_and(|t| t.open_decisions().next().is_none())
+    })
+    .await;
     engine.shutdown().await;
 }
 

@@ -368,6 +368,14 @@ fn an_attention_item_is_listed_once_per_cause_and_has_no_answer() {
         say(&mut stream, 1, "ok"),
         Err(Rejection::DecisionNotAnswerable { decision: id(1) })
     );
+    // The agent cannot take it back either: botd clears it.
+    assert_eq!(
+        engine(
+            &mut stream,
+            EngineCommand::WithdrawDecision { decision: id(1) }
+        ),
+        Err(Rejection::DecisionNotAnswerable { decision: id(1) })
+    );
     // It does not count against the questions an agent may have open.
     for n in 10..10 + MAX_OPEN_DECISIONS as u128 {
         raise(&mut stream, n, "question", &[]).unwrap();

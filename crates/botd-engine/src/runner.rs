@@ -90,6 +90,9 @@ pub(crate) enum Report {
         priming: Priming,
         recorded: oneshot::Sender<()>,
     },
+    /// The memory server did not prime the turn about to start. The runner
+    /// does not wait for it to be recorded: memory never holds a turn up.
+    MemoryMissing,
     Event(ProviderEvent),
     Done {
         effect: Effect,
@@ -463,6 +466,9 @@ impl Runner {
             next = interrupts.recv() => return Step::Cut(next),
             shaped = bots::shape(&self.shared, role, whose, input) => shaped,
         };
+        if shaped.memory_missing {
+            let _ = self.actor.send(Report::MemoryMissing).await;
+        }
         if let Some(priming) = shaped.priming {
             let (recorded, ack) = oneshot::channel();
             let report = Report::Primed {

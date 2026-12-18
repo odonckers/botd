@@ -68,8 +68,8 @@ pub(crate) enum Kind {
     /// `StandingThreadOpened` on a bot, for the thread it replaced: archive
     /// that thread.
     ArchiveStanding,
-    /// `TaskSubmitted` on a bot: put the task in the inbox of the bot's
-    /// standing thread.
+    /// `TaskSubmitted` or `CaptureStored` on a bot: put the task or the
+    /// thought in the inbox of the bot's standing thread.
     InboxQueue,
     /// `TurnRunning` of a turn that delivers a task: the bot's stream
     /// records that its standing thread took the task up.
@@ -79,6 +79,16 @@ pub(crate) enum Kind {
     WorkerResult,
     /// A task ended on a bot: stop the turns of a worker thread it started.
     WorkerStop,
+    /// A task ended on a bot: its standing thread takes back the questions
+    /// it asked the person about the task.
+    WithdrawTask,
+    /// `CaptureFiled` on a bot: its standing thread takes back the item that
+    /// said the capture was not filed.
+    WithdrawCapture,
+    /// `TurnSettled` of a turn that carried a capture: if the bot has not
+    /// filed it, the standing thread raises an item that says so. The turn
+    /// is the subject, so a capture read in two turns is checked twice.
+    CaptureCheck,
 }
 
 impl Kind {
@@ -95,6 +105,9 @@ impl Kind {
             Self::TaskTaken => "task.taken",
             Self::WorkerResult => "worker.result",
             Self::WorkerStop => "worker.stop",
+            Self::WithdrawTask => "decision.withdraw_task",
+            Self::WithdrawCapture => "decision.withdraw_capture",
+            Self::CaptureCheck => "capture.check",
         }
     }
 
@@ -111,6 +124,9 @@ impl Kind {
             Self::TaskTaken,
             Self::WorkerResult,
             Self::WorkerStop,
+            Self::WithdrawTask,
+            Self::WithdrawCapture,
+            Self::CaptureCheck,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -126,6 +142,8 @@ pub(crate) enum Subject {
     Bot(BotId),
     /// A task of the bot the effect's thread belongs to.
     Task(TaskId),
+    /// A capture of the bot the effect's thread belongs to.
+    Capture(InboxId),
     /// The turn of a worker thread that came to an end.
     Worker {
         thread: ThreadId,
@@ -150,6 +168,7 @@ impl Effect {
             Subject::Request(r) => r.as_uuid(),
             Subject::Bot(b) => b.as_uuid(),
             Subject::Task(t) => t.as_uuid(),
+            Subject::Capture(c) => c.as_uuid(),
             // A turn id is the worker's own, so the thread names it.
             Subject::Worker { thread, turn } => derived("worker", thread, turn.as_uuid()).as_uuid(),
         };
@@ -167,6 +186,7 @@ impl Effect {
             Subject::Request(r) => json!({ "request": r.to_string() }),
             Subject::Bot(b) => json!({ "bot": b.to_string() }),
             Subject::Task(t) => json!({ "task": t.to_string() }),
+            Subject::Capture(c) => json!({ "capture": c.to_string() }),
             Subject::Worker { thread, turn } => {
                 json!({ "thread": thread.to_string(), "turn": turn.to_string() })
             }
@@ -192,7 +212,12 @@ impl Effect {
             Kind::OpenThread | Kind::ArchiveStanding => {
                 Subject::Bot(BotId::from_uuid(field("bot")?))
             }
-            Kind::InboxQueue | Kind::TaskTaken | Kind::WorkerStop => {
+            // A task and a capture are put in the inbox the same way.
+            Kind::InboxQueue if pending.payload.get("capture").is_some() => {
+                Subject::Capture(InboxId::from_uuid(field("capture")?))
+            }
+            Kind::WithdrawCapture => Subject::Capture(InboxId::from_uuid(field("capture")?)),
+            Kind::InboxQueue | Kind::TaskTaken | Kind::WorkerStop | Kind::WithdrawTask => {
                 Subject::Task(TaskId::from_uuid(field("task")?))
             }
             Kind::WorkerResult => Subject::Worker {
@@ -211,9 +236,9 @@ impl Effect {
 ///
 /// A turn that finishes and settles in the same batch, as recovery does it,
 /// owes no settle. A turn that settles on a bot's standing thread owes its
-/// memory, and one that settles on a worker thread owes its result to the
-/// thread that started it. A turn that delivers a task owes the task's
-/// phase once it runs.
+/// memory, and, when it delivered a capture, a look at whether the bot filed
+/// it. One that settles on a worker thread owes its result to the thread that
+/// started it. A turn that delivers a task owes the task's phase once it runs.
 pub(crate) fn owed(
     thread: ThreadId,
     role: ThreadRole,
@@ -233,6 +258,17 @@ pub(crate) fn owed(
             InboxSource::Task { task } => Some(task),
             _ => None,
         }
+    };
+    // Whether a turn of this thread delivers a capture.
+    let carries_capture = |turn: &TurnId| {
+        let capture_of = || {
+            let thread = before.thread()?;
+            let item = thread.turn(*turn)?.carries()?;
+            thread
+                .inbox_entry(item)
+                .map(botd_domain::InboxEntry::source)
+        };
+        matches!(capture_of(), Some(InboxSource::Capture { .. }))
     };
     let mut owed = Vec::new();
     for event in events {
@@ -263,6 +299,13 @@ pub(crate) fn owed(
             ThreadEvent::TurnSettled { turn, .. } => match role {
                 ThreadRole::Standing { .. } => {
                     owed.push(Effect::new(thread, Kind::Remember, Subject::Turn(*turn)));
+                    if carries_capture(turn) {
+                        owed.push(Effect::new(
+                            thread,
+                            Kind::CaptureCheck,
+                            Subject::Turn(*turn),
+                        ));
+                    }
                 }
                 ThreadRole::Worker { parent, .. } => owed.push(Effect::new(
                     parent,
@@ -307,8 +350,9 @@ pub(crate) fn delivery(
 /// The effects the events of a bot's stream owe, decided against the stream
 /// as it stood before them: a new standing thread or a worker is created on
 /// its own stream, the thread a new standing thread replaced is archived, a
-/// task filed is put in the standing thread's inbox, and a worker whose task
-/// ended is stopped.
+/// task or capture filed is put in the standing thread's inbox, a capture
+/// that was filed no longer needs attention, and a worker whose task ended
+/// is stopped, as are the questions the standing thread asked about it.
 pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
     let bot = before.id();
     let mut standing = before.bot().and_then(|b| b.standing()).map(|s| s.thread);
@@ -336,7 +380,32 @@ pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
                     owed.push(Effect::new(thread, Kind::InboxQueue, Subject::Task(*task)));
                 }
             }
+            BotEvent::CaptureStored { capture, .. } => {
+                if let Some(thread) = standing {
+                    owed.push(Effect::new(
+                        thread,
+                        Kind::InboxQueue,
+                        Subject::Capture(*capture),
+                    ));
+                }
+            }
+            BotEvent::CaptureFiled { capture, .. } => {
+                if let Some(thread) = standing {
+                    owed.push(Effect::new(
+                        thread,
+                        Kind::WithdrawCapture,
+                        Subject::Capture(*capture),
+                    ));
+                }
+            }
             BotEvent::TaskFinished { task, .. } | BotEvent::TaskCancelled { task } => {
+                if let Some(thread) = standing {
+                    owed.push(Effect::new(
+                        thread,
+                        Kind::WithdrawTask,
+                        Subject::Task(*task),
+                    ));
+                }
                 owed.extend(
                     workers_of(*task)
                         .into_iter()
