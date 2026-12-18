@@ -72,7 +72,7 @@ These rules bind botd's tools. They do not bind an agent that can write the fold
 
 Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. The count goes through the threads a bot starts as well: a worker's result, and what a restarted thread reads of work under way, carry the count of the work, so a chain that goes through workers ends at the limit like any other. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./tasks.md#decisions), and you clear it with `bot decide <id> ok`.
 
-`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./tasks.md#decisions) shows the whole step: the message, the brief or the file. `bot decide <id> approve` does it, with access checked again and only if the step still reads as you read it, and anything else refuses it. That list holds an escalation to a bot too, under `message_bot`. [Agent tools](./protocol/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
+`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./tasks.md#decisions) shows the whole step: the message, the brief or the file. `bot decide <id> approve` does it, with access checked again and only if the step still reads as you read it, and anything else refuses it. That list holds an escalation to a bot too, under `message_bot`. [Agent tools](./specs/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
 
 ## Changing a bot
 
