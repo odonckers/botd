@@ -5,7 +5,8 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use botd_config::schema::{BotFile, ProfileFile, Scope};
+use botd_config::BotDocument;
+use botd_config::schema::{ProfileFile, Scope};
 use botd_config::value::{PermissionMode, RunIn};
 use botd_config::{
     Diagnostic, Error, FileKind, LiveConfig, Location, Origin, Pos, Problem, Shown, Sources,
@@ -485,10 +486,12 @@ fn credential_keys_hold_references_not_secrets() {
 #[test]
 fn bot_and_bot_files_are_checked() {
     let path = Path::new("/c/botd/bots/chief.toml");
-    let missing = BotFile::parse(path, "description = \"x\"\n").unwrap_err();
+    let missing = BotDocument::parse(path, "description = \"x\"\n").unwrap_err();
     assert_eq!(missing[0].problem, Problem::Missing);
     assert_eq!(missing[0].key.as_deref(), Some("instructions"));
-    let chief = BotFile::parse(path, "instructions = \"plan\"\nmodel = \"claude/opus\"\n").unwrap();
+    let chief = BotDocument::parse(path, "instructions = \"plan\"\nmodel = \"claude/opus\"\n")
+        .unwrap()
+        .file;
     assert_eq!(chief.model.unwrap().parts(), Some(("claude", "opus")));
     assert!(chief.permission_mode.is_none());
 

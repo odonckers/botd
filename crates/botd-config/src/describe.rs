@@ -8,7 +8,7 @@ use toml_edit::Value;
 
 use crate::load::FileKind;
 use crate::paths::{Dir, Location};
-use crate::schema::{Applies, DefaultValue, KeyDef, Node, PROJECT, Scope};
+use crate::schema::{Access, Applies, BotFile, DefaultValue, KeyDef, Node, PROJECT, Scope};
 use crate::value::{Kind, ROUTE_KEYS, StrRule, format_duration, format_size};
 
 // ---- JSON Schema ------------------------------------------------------------
@@ -115,6 +115,7 @@ fn string_schema(rule: StrRule) -> Json {
         StrRule::MemoryServer => Some("^(botmemd|off|/.*|~/.*|https?://.+)$"),
         StrRule::DatabaseUrl => Some("^(managed|postgres(ql)?://.+)$"),
         StrRule::NameOrEmpty => Some("^[a-z0-9-]*$"),
+        StrRule::Name => Some("^[a-z0-9-]+$"),
         StrRule::Uuid => Some("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
     };
     let mut fields = vec![("type", s("string"))];
@@ -492,10 +493,13 @@ pub fn reference_tables() -> Vec<(String, String)> {
         );
     }
     out.push(("config.hosts.routes".into(), routes_table()));
-    out.push((
-        "bot".into(),
-        file_table(FileKind::Bot.schema().keys(), None),
-    ));
+    let keys_of = |keys: &'static [KeyDef]| {
+        keys.iter()
+            .map(|def| (def.name.to_owned(), def))
+            .collect::<Vec<_>>()
+    };
+    out.push(("bot".into(), file_table(keys_of(BotFile::KEYS), None)));
+    out.push(("bot.access".into(), file_table(keys_of(Access::KEYS), None)));
     out.push((
         "profile".into(),
         file_table(FileKind::Profile.schema().keys(), None),
