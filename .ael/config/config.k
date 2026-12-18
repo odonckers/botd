@@ -190,7 +190,7 @@ impl.Bind(ref.component("config").operation("describe")) {
 impl.Bind(ref.component("config").operation("write_chief")) {
     code = [
         impl.symbol("write_chief", file = "crates/botd-config/src/bots.rs", purpose = "Writes chief's file and soul into a directory of its own and renames it to bots/, only when bots/ does not exist.")
-        impl.symbol("BotFiles::write_chief", file = "crates/botd-server/src/bots.rs", purpose = "Calls write_chief at server start, before the bot files are loaded, and reports a failure without stopping the server.")
+        impl.symbol("write_chief", file = "crates/botd-server/src/bots.rs", purpose = "Calls write_chief at server start, before the bot files are loaded, and reports a failure without stopping the server.")
     ]
     verified_by = [
         impl.symbol("a_start_with_no_bots_directory_writes_chief_and_its_soul", file = "crates/botd-config/tests/bots.rs", purpose = "With no bots directory, chief's file and soul are written; with one present, nothing is.")

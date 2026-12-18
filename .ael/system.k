@@ -872,6 +872,7 @@ impl.Bind(ref.component("store").config("inline_limit")) {
         impl.symbol("StepSink::set_inline_limit", purpose = "Sets the largest step body kept in its row, for the writer and the commit path alike.")
         impl.symbol("LiveKeys::apply", file = "crates/botd-server/src/live.rs", purpose = "Applies the live keys of a configuration loaded again, which today is store.inline_limit.")
         impl.symbol("follow", file = "crates/botd/src/reload.rs", purpose = "Loads the configuration again each time the content of config.toml differs from the content the server loaded or last saw, and hands it to the server.")
+        impl.symbol("follow", file = "crates/botd-server/src/watch.rs", purpose = "The one watch on a file's or a directory's content, shared by config.toml and the bot files, that calls back each time the content differs from what was seen.")
     ]
     verified_by = [
         impl.symbol("a_body_over_the_inline_limit_goes_to_an_attachment", file = "crates/botd-store/tests/activity.rs", purpose = "A body over the limit is written to the attachments folder by content hash and the row links it; one under it stays in the row; a changed limit applies to the next step.")
@@ -879,8 +880,9 @@ impl.Bind(ref.component("store").config("inline_limit")) {
         impl.symbol("the_inline_limit_is_a_size_with_a_unit", file = "crates/botd-config/tests/load.rs", purpose = "The key defaults to 64KiB, takes B, KiB, MiB and GiB, and refuses a bare number, another spelling and a value past 1GiB.")
         impl.symbol("a_reloaded_inline_limit_applies_to_the_next_step", file = "crates/botd-server/tests/wire.rs", purpose = "A running server's step bodies follow a reloaded store.inline_limit.")
         impl.symbol("a_changed_file_is_applied_and_a_bad_one_is_not", file = "crates/botd/src/reload.rs", purpose = "A changed config.toml is applied, one that does not load applies nothing, and the watch goes on.")
-        impl.symbol("a_change_made_while_the_server_started_is_applied", file = "crates/botd/src/reload.rs", purpose = "A change made after the file was loaded and before the watch began is applied by the watch's first look.")
-        impl.symbol("a_rewrite_with_the_same_size_and_time_is_applied", file = "crates/botd/src/reload.rs", purpose = "A rewrite that keeps the file's length and restores its modification time is applied, because the content is what is compared.")
+        impl.symbol("a_change_made_after_the_stamp_was_taken_is_seen", file = "crates/botd-server/src/watch.rs", purpose = "A change made after the file was stamped and before the watch began is seen by the watch's first look.")
+        impl.symbol("a_rewrite_with_the_same_size_and_time_is_a_change", file = "crates/botd-server/src/watch.rs", purpose = "A rewrite that keeps the file's length and restores its modification time is a change, because the content is what is compared.")
+        impl.symbol("a_reloaded_default_model_reaches_the_bots_that_take_it", file = "crates/botd-server/tests/wire.rs", purpose = "A configuration loaded again moves the standing thread of a bot whose file names no model to the new default, and changes what describe_server answers, with no change to a file.")
     ]
 }
 
@@ -1092,12 +1094,13 @@ impl.Bind(ref.invariant("bot_has_one_standing_thread")) {
         impl.symbol("a_bot_gets_one_standing_thread_that_a_second_set_and_a_restart_keep", file = "crates/botd-engine/tests/bots.rs", purpose = "Setting the same bots again and starting the engine again adds no event and keeps the thread; the thread carries the bot's role, name and home.")
         impl.symbol("renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it", file = "crates/botd-engine/tests/bots.rs", purpose = "A rename under the same id keeps the thread, a new provider instance archives it and opens another, a file that failed to load keeps its bot, and a file that is gone removes the bot and keeps its thread. Telling the new thread its open tasks waits for tasks.")
         impl.symbol("the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread", file = "crates/botd-server/tests/wire.rs", purpose = "Through the server and the wire, the shell lists chief with its standing thread, and a restart lists the same bot and thread and no second one.")
-        impl.file("crates/botd-domain/tests/bots.rs", purpose = "The bot reducer: a bot is registered first, a standing thread replaces the last and counts generations, and a removed bot comes back with its thread.")
+        impl.file("crates/botd-domain/tests/bots.rs", purpose = "The bot reducer: a declaration registers, renames, describes or revives a bot and opens a standing thread that replaces the last, the same declaration decides nothing, and a removed bot comes back with its thread.")
     ]
 }
 
 impl.Bind(ref.invariant("memory_never_blocks_a_turn")) {
     verified_by = [
+        impl.symbol("an_interrupt_during_the_wait_for_priming_ends_the_turn_without_the_wait", file = "crates/botd-engine/tests/bots.rs", purpose = "An interrupt while the turn waits for the memory server's priming ends the turn at once.")
         impl.symbol("a_turn_does_not_wait_for_memory_that_is_not_there", file = "crates/botd-engine/tests/bots.rs", purpose = "With no memory server answering, the turn still runs, the bot is told its memory could not be reached, and the turn stays owed. The attention item in the decision queue is not built yet.")
         impl.symbol("a_turn_owed_to_memory_is_recorded_when_the_server_starts_again", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn that could not be recorded is recorded after a restart, once the memory server is back.")
     ]
@@ -1107,12 +1110,15 @@ impl.Bind(ref.component("engine").operation("start_bot_turn_with_soul")) {
     code = [
         impl.symbol("shape", file = "crates/botd-engine/src/bots.rs", purpose = "Builds a bot's prompt: the soul, the instructions, the priming under a three second deadline with a note when memory was missing, then the event.")
         impl.symbol("remember_job", file = "crates/botd-engine/src/bots.rs", purpose = "Builds the episode a turn is recorded as; recording is a pending effect that retries until the memory server takes it.")
-        impl.symbol("Engine::set_bots", file = "crates/botd-engine/src/bots.rs", purpose = "Makes each declared bot's stream, home project and standing thread under ids derived from the bot, and removes a stored bot whose file is gone but not one whose file only failed to load.")
+        impl.symbol("Engine::set_bots", file = "crates/botd-engine/src/bots.rs", purpose = "Declares each bot's stream, home project and standing thread, which a new thread is opened for by the effects the declaration owes, and removes a stored bot whose file is gone but not one whose file only failed to load. A bot whose file is broken keeps the declaration it had.")
     ]
     verified_by = [
         impl.symbol("a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_event", file = "crates/botd-engine/tests/bots.rs", purpose = "The provider gets the soul, then the instructions, then the memory marked as evidence, then the event; the turn is recorded as an episode citing what the reply cited; the thread's steps carry the bot's name.")
         impl.symbol("a_missing_default_soul_is_no_soul_and_a_missing_named_soul_is_an_error", file = "crates/botd-config/tests/bots.rs", purpose = "A missing default soul file is no soul, and a missing file the soul key names is an error that names it.")
         impl.symbol("a_soul_over_the_limit_is_refused_by_name_and_never_cut", file = "crates/botd-config/tests/bots.rs", purpose = "A soul over 16,000 characters is refused with the file named and is not cut.")
+        impl.symbol("what_a_turn_was_primed_with_survives_a_restart_before_it_is_remembered", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn that was primed and not yet remembered is remembered with the priming it had after a restart.")
+        impl.symbol("a_long_turn_is_remembered_within_what_the_memory_protocol_takes", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn longer than the memory protocol's limit is cut to it, not refused.")
+        impl.symbol("a_bots_directory_that_cannot_be_listed_removes_no_bot", file = "crates/botd-server/tests/wire.rs", purpose = "A bots directory that cannot be listed removes no bot, and the files are the truth again once it can.")
     ]
 }
 
