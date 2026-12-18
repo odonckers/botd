@@ -95,6 +95,8 @@ pub struct Setup {
     pub session_idle_timeout: Duration,
     /// The memory server, if the test has one.
     pub memory: Option<botd_engine::MemoryClient>,
+    /// The bots the engine starts with.
+    pub bots: Vec<botd_engine::BotDecl>,
     /// Values the activity log and the event log must never hold.
     pub secrets: Vec<String>,
 }
@@ -110,6 +112,7 @@ impl Setup {
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
             memory: None,
+            bots: Vec::new(),
             secrets: Vec::new(),
         }
     }
@@ -220,6 +223,7 @@ impl Env {
             interrupt_timeout: setup.interrupt_timeout,
             call_timeout: setup.call_timeout,
             session_idle_timeout: setup.session_idle_timeout,
+            bots: setup.bots,
             memory: setup
                 .memory
                 .ok_or_else(|| "no memory in these tests".to_owned()),
@@ -425,6 +429,19 @@ pub async fn wait_until_on(
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Waits until the turn of `thread` is in `want`.
+pub async fn wait_phase_on(
+    engine: &Engine,
+    thread: ThreadId,
+    t: TurnId,
+    want: TurnPhase,
+) -> ThreadStream {
+    wait_until_on(engine, thread, &format!("{t} to be {want:?}"), |s| {
+        phase(s, t) == Some(want)
+    })
+    .await
 }
 
 /// Waits until the turn is in `want`.

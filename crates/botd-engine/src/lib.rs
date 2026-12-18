@@ -29,6 +29,8 @@
 //! their declared capabilities.
 
 mod actor;
+mod bot_stream;
+mod bots;
 mod effects;
 mod project;
 mod runner;
@@ -67,6 +69,7 @@ pub use botd_store::testing;
 // cluster and the database it opens, and what a commit answers.
 pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
 
+pub use crate::bots::BotDecl;
 pub use crate::steps::ActivityConfig;
 
 use crate::actor::Msg;
@@ -110,6 +113,10 @@ pub struct EngineConfig {
     pub session_idle_timeout: Duration,
     /// The memory server bots remember through, or why there is none.
     pub memory: Result<MemoryClient, String>,
+    /// The bots the server loaded. They are known before any thread
+    /// recovers, so a turn a bot still owes its memory is carried out at
+    /// boot. [`Engine::set_bots`] sets them up and replaces them later.
+    pub bots: Vec<BotDecl>,
     /// How the activity log is kept.
     pub activity: ActivityConfig,
 }
@@ -252,6 +259,12 @@ pub(crate) struct Shared {
     deltas: broadcast::Sender<Delta>,
     actors: Mutex<Actors>,
     memory: Result<MemoryClient, String>,
+    /// The bots the server declared, and the threads they stand in.
+    bots: Arc<Mutex<bots::Registry>>,
+    /// What priming gave the turns of bots' threads that are not yet
+    /// remembered. Lost at a restart, which leaves those turns recorded
+    /// without the link to their priming.
+    primings: Mutex<bots::Primings>,
     /// Where the engine's steps go.
     steps: Recorder,
 }
@@ -387,6 +400,8 @@ impl Engine {
         let memory = config
             .memory
             .map(|client| client.observed(steps::memory_observer(&steps)));
+        let bots = Arc::new(Mutex::new(bots::Registry::new(&config.bots)));
+        steps.set_bot_of_thread(bots::bot_of_thread(&bots));
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -415,6 +430,8 @@ impl Engine {
                     slots: HashMap::new(),
                 }),
                 memory,
+                bots,
+                primings: Mutex::new(bots::Primings::new()),
                 steps,
             }),
         };
@@ -457,7 +474,7 @@ impl Engine {
             after = Some(last.position);
             threads.extend(page.iter().filter_map(|e| match e.target {
                 StreamId::Thread(thread) => Some(thread),
-                StreamId::Project(_) => None,
+                StreamId::Project(_) | StreamId::Bot(_) => None,
             }));
         }
         let mut ready = Vec::with_capacity(threads.len());

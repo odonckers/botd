@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use botd_domain::{
     CommandId, EngineCommand, Event, RecordedEvent, Rejection, Sequence, StreamId, StreamVersion,
-    ThreadCommand, ThreadEvent, ThreadStream, Timestamp,
+    ThreadCommand, ThreadEvent, ThreadRole, ThreadStream, Timestamp,
 };
 use botd_store::{Batch, CommitError, Decision, Outcome, PendingEffect, Via};
 use uuid::Uuid;
@@ -107,7 +107,11 @@ impl Actor {
                         self.keep_secrets_out(&mut events)
                             .map_err(CommitFailure::Refused)?;
                     }
-                    let owed = effects::owed(self.id, &events);
+                    let role = self
+                        .state
+                        .thread()
+                        .map_or(ThreadRole::Session, botd_domain::Thread::role);
+                    let owed = effects::owed(self.id, role, &events);
                     let rows = effects::rows(self.id, &owed);
                     let steps =
                         steps::for_events(&self.shared.steps, self.id, &self.state, &events);

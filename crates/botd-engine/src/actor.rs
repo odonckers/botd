@@ -43,6 +43,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use self::commit::{Id, decide_all};
+use crate::bots::{self, REMEMBER_RETRY, RememberJob};
 use crate::effects::{self, Effect, Kind, Subject};
 use crate::runner::{Answered, Done, Interrupt, Job, Report, Runner, RunnerHandle};
 use crate::store::CommitFailure;
@@ -66,9 +67,22 @@ pub(crate) enum Msg {
         command: ThreadCommand,
         reply: oneshot::Sender<Result<Outcome, EngineError>>,
     },
+    /// A fact the engine records on the thread under its own id, as the
+    /// creation of a bot's standing thread.
+    Engine {
+        id: CommandId,
+        command: EngineCommand,
+        reply: oneshot::Sender<Result<Outcome, EngineError>>,
+    },
     Settled {
         effect: Effect,
         checkpoint: TurnCheckpoint,
+    },
+    /// The memory server took a turn, or did not and the effect is tried
+    /// again.
+    Remembered {
+        effect: Effect,
+        stored: bool,
     },
     Shutdown {
         done: oneshot::Sender<()>,
@@ -79,7 +93,7 @@ impl Msg {
     /// Answers a message no actor will handle: a client hears to retry.
     pub(crate) fn refuse(self) {
         match self {
-            Self::Client { reply, .. } => {
+            Self::Client { reply, .. } | Self::Engine { reply, .. } => {
                 let _ = reply.send(Err(EngineError::Unavailable));
             }
             Self::Shutdown { done } => {
@@ -87,7 +101,7 @@ impl Msg {
             }
             // The store still holds the effect pending; the next actor
             // picks it up.
-            Self::Settled { .. } => {}
+            Self::Settled { .. } | Self::Remembered { .. } => {}
         }
     }
 }
@@ -179,6 +193,9 @@ async fn run(
         .await;
     let why = match loaded {
         Ok(Ok(state)) => {
+            if let Some(bot) = state.thread().and_then(|t| t.role().bot()) {
+                shared.note_standing(id, bot);
+            }
             let (reports_tx, mut reports) = mpsc::channel(REPORT_MAILBOX);
             let runner = Runner::spawn(id, Arc::clone(&shared), reports_tx);
             let mut actor = Actor {
@@ -293,14 +310,14 @@ async fn stop(
 async fn stopped(control: &mut mpsc::UnboundedReceiver<Msg>, reason: &str) {
     while let Some(msg) = control.recv().await {
         match msg {
-            Msg::Client { reply, .. } => {
+            Msg::Client { reply, .. } | Msg::Engine { reply, .. } => {
                 let _ = reply.send(Err(EngineError::ThreadStopped(reason.to_owned())));
             }
             Msg::Shutdown { done } => {
                 let _ = done.send(());
                 return;
             }
-            Msg::Settled { .. } => {}
+            Msg::Settled { .. } | Msg::Remembered { .. } => {}
         }
     }
 }
@@ -389,6 +406,35 @@ impl Actor {
                         }));
                         return Err(fatal);
                     }
+                }
+            }
+            Msg::Engine { id, command, reply } => {
+                match self
+                    .commit(Id::Derived(id), |s| s.decide_engine(&command))
+                    .await
+                {
+                    Ok(outcome) => {
+                        let _ = reply.send(Ok(outcome));
+                    }
+                    Err(failure) => {
+                        let fatal = Fatal::from(failure);
+                        let _ = reply.send(Err(match &fatal {
+                            Fatal::Storage => EngineError::Unavailable,
+                            Fatal::Refused(reason) => EngineError::Refused(reason.clone()),
+                        }));
+                        return Err(fatal);
+                    }
+                }
+            }
+            Msg::Remembered { effect, stored } => {
+                self.running.remove(&effect.id);
+                if stored {
+                    if let Subject::Turn(turn) = effect.subject {
+                        self.shared.forget_priming(self.id, turn);
+                    }
+                    self.record_done(effect, None).await?;
+                } else {
+                    self.todo.push_back(effect);
                 }
             }
             Msg::Settled { effect, checkpoint } => {
@@ -483,8 +529,19 @@ impl Actor {
         if !self.running.insert(effect.id) {
             return Ok(());
         }
-        let Some(handout) = handout(self.id, &self.state, &self.shared.drivers, effect) else {
+        let handed = match (effect.kind, effect.subject) {
+            (Kind::Remember, Subject::Turn(turn)) => self
+                .state
+                .thread()
+                .and_then(|t| bots::remember_job(&self.shared, self.id, t, turn))
+                .map(Handout::Remember),
+            _ => handout(self.id, &self.state, &self.shared.drivers, effect),
+        };
+        let Some(handout) = handed else {
             self.running.remove(&effect.id);
+            if let (Kind::Remember, Subject::Turn(turn)) = (effect.kind, effect.subject) {
+                self.shared.forget_priming(self.id, turn);
+            }
             self.record_done(effect, None).await?;
             return Ok(());
         };
@@ -512,8 +569,33 @@ impl Actor {
             Handout::Job(job) => self.runner.job(job),
             Handout::Interrupt(interrupt) => self.runner.interrupt(interrupt),
             Handout::Settle(turn) => self.settle(effect, turn),
+            Handout::Remember(job) => self.remember(effect, job),
         }
         Ok(())
+    }
+
+    /// Records the turn in the bot's memory on a task of its own, so a slow
+    /// memory server holds up neither the actor nor the runner. A failure
+    /// waits a while and tries again: the effect stays pending until the
+    /// memory server has the turn.
+    fn remember(&mut self, effect: Effect, job: RememberJob) {
+        self.settling.retain(|task| !task.is_finished());
+        let Ok(memory) = self.shared.memory.clone() else {
+            return;
+        };
+        let me = self.me.clone();
+        let task = tokio::spawn(async move {
+            let stored = match memory.remember(&job.bot, &job.memory).await {
+                Ok(_) => true,
+                Err(e) => {
+                    tracing::warn!(bot = %job.bot, error = %e, "a turn was not remembered; trying again later");
+                    tokio::time::sleep(REMEMBER_RETRY).await;
+                    false
+                }
+            };
+            let _ = me.send(Msg::Remembered { effect, stored });
+        });
+        self.settling.push(task.abort_handle());
     }
 
     /// Captures the turn-end checkpoint on its own task, so a slow capture
@@ -639,6 +721,8 @@ enum Handout {
     Interrupt(Interrupt),
     /// By a checkpoint task of its own.
     Settle(TurnId),
+    /// By a memory call on a task of its own.
+    Remember(RememberJob),
 }
 
 /// What carrying out `effect` takes, from the thread's state. `None` when

@@ -94,7 +94,7 @@ fn answered() -> (ThreadStream, Effect) {
         },
     };
     let events = state.decide(&answer).unwrap();
-    let effect = effects::owed(THREAD, &events)[0];
+    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &events)[0];
     for event in events {
         state.apply(&event, now()).unwrap();
     }
@@ -163,6 +163,7 @@ impl Harness {
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
+            bots: Vec::new(),
             memory: Err("no memory in these tests".to_owned()),
             activity: crate::ActivityConfig::new(dir.path().join("attachments")),
         })
