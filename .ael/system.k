@@ -1126,7 +1126,7 @@ impl.Bind(ref.component("engine").operation("start_bot_turn_with_soul")) {
 
 impl.Bind(ref.component("engine").state("task")) {
     code = [
-        impl.symbol("BotStream", file = "crates/botd-domain/src/bot.rs", purpose = "The bot's stream decides a task's phase: filing, taking up, status lines, done, failed, cancelled, subtasks and workers, and the task and phase a worker thread serves.")
+        impl.symbol("BotStream", file = "crates/botd-domain/src/bot/mod.rs", purpose = "The bot's stream decides a task's phase: filing, taking up, status lines, done, failed, cancelled, subtasks and workers, and the task and phase a worker thread serves.")
         impl.symbol("Task", file = "crates/botd-domain/src/task.rs", purpose = "A task's title, brief, project, parent, journal and phase, and the worker threads of the bot that serve it.")
     ]
     verified_by = [
