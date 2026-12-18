@@ -2,15 +2,16 @@
 //! effect still owes, which refusals a receipt keeps, and a thread whose
 //! batch the store refuses every time.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    ModelId, ModelSelection, PermissionMode, ProjectId, RequestAnswer, RequestDetails, StreamId,
-    StreamVersion, UserMessage,
+    ModelId, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId, RequestAnswer,
+    RequestDetails, StreamId, StreamVersion, UserMessage,
 };
 use botd_provider::fake::{FakeDriver, FakeProgram};
-use botd_provider::{ProcessLedger, ServerInstanceId};
+use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
 use botd_store::testing::TestDatabase;
 use botd_store::{Batch, Decision, Durability, Store};
 
@@ -23,16 +24,18 @@ const TURN: TurnId = TurnId::from_u128(0x100);
 
 fn create() -> ThreadCommand {
     ThreadCommand::Create {
-        project: ProjectId::from_u128(0x1),
-        title: "test".to_owned(),
-        provider: ProviderInstanceId("fake".to_owned()),
-        model: ModelSelection {
-            model: ModelId("m".to_owned()),
-            options: BTreeMap::default(),
+        spec: botd_domain::ThreadSpec {
+            project: ProjectId::from_u128(0x1),
+            title: "test".to_owned(),
+            provider: ProviderInstanceId("fake".to_owned()),
+            model: ModelSelection {
+                model: ModelId("m".to_owned()),
+                options: BTreeMap::default(),
+            },
+            permission_mode: PermissionMode::ApprovalRequired,
+            tools: botd_domain::Tools::all(),
+            origin: botd_domain::ThreadOrigin::Session,
         },
-        permission_mode: PermissionMode::ApprovalRequired,
-        tools: botd_domain::Tools::all(),
-        origin: botd_domain::ThreadOrigin::Session,
     }
 }
 
@@ -163,7 +166,7 @@ impl Harness {
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
-            bots: Vec::new(),
+            bots: Some(crate::Bots::default()),
             memory: Err("no memory in these tests".to_owned()),
             activity: crate::ActivityConfig::new(dir.path().join("attachments")),
         })
@@ -543,6 +546,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
             subject: Subject::Turn(turn),
         };
         let job = Job::StartTurn {
+            role: botd_domain::ThreadRole::Session,
             effect,
             provider: ProviderInstanceId(provider.to_owned()),
             input: TurnInput {
@@ -619,6 +623,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
         subject: Subject::Turn(TURN),
     };
     runner.job(Job::StartTurn {
+        role: botd_domain::ThreadRole::Session,
         effect: effect(Kind::StartTurn),
         provider: ProviderInstanceId("a".to_owned()),
         input: TurnInput {
@@ -682,4 +687,117 @@ async fn next_report(reports: &mut mpsc::Receiver<Report>) -> Report {
         .await
         .expect("the runner reported nothing")
         .expect("the runner is gone")
+}
+
+#[test]
+fn a_memory_server_that_will_not_change_its_answer_ends_the_effect() {
+    use botd_domain::MemoryRefusal;
+    use botd_memory::Error;
+    let refused = |code| {
+        Remembered::of::<()>(&Err(Error::Refused {
+            code,
+            message: "no".to_owned(),
+        }))
+    };
+    assert!(matches!(Remembered::of(&Ok(())), Remembered::Stored));
+    assert!(matches!(
+        refused(MemoryRefusal::BadRequest),
+        Remembered::Dropped(why) if why == "no"
+    ));
+    assert!(matches!(
+        Remembered::of::<()>(&Err(Error::Unsupported {
+            call: "remember".to_owned()
+        })),
+        Remembered::Dropped(_)
+    ));
+    // A credential a person can still add, and a server that is away, may
+    // answer differently later.
+    assert!(matches!(
+        refused(MemoryRefusal::Unauthorized),
+        Remembered::Retry
+    ));
+    assert!(matches!(
+        refused(MemoryRefusal::Forbidden),
+        Remembered::Retry
+    ));
+    assert!(matches!(
+        Remembered::of::<()>(&Err(Error::Unavailable("down".to_owned()))),
+        Remembered::Retry
+    ));
+}
+
+/// The declaration of a bot commits with the effect that owes its standing
+/// thread, so a crash between the two leaves the effect for the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start() {
+    use botd_domain::{
+        BotEngineCommand, BotName, BotStream, ThreadOrigin, ThreadRole, ThreadSpec, Tools,
+    };
+
+    let bot = botd_domain::BotId::from_u128(0xB0);
+    let standing = ThreadId::from_u128(0x77);
+    let dir = tempfile::tempdir().unwrap();
+    let db = TestDatabase::new();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut store = Store::open(db.target(), Durability::Normal).unwrap();
+            let state = store.read(|r| r.load::<BotStream>(bot)).unwrap();
+            let events = state
+                .decide(&BotEngineCommand::Declare {
+                    name: BotName::new("chief").unwrap(),
+                    description: String::new(),
+                    standing,
+                    spec: ThreadSpec {
+                        project: ProjectId::from_u128(0x1),
+                        title: "chief".to_owned(),
+                        provider: ProviderInstanceId("fake".to_owned()),
+                        model: ModelSelection {
+                            model: ModelId("fake-model".to_owned()),
+                            options: BTreeMap::default(),
+                        },
+                        permission_mode: PermissionMode::Auto,
+                        tools: Tools::all(),
+                        origin: ThreadOrigin::default(),
+                    },
+                })
+                .unwrap();
+            let owed = effects::bot_owed(&state, &events);
+            assert_eq!(owed.len(), 1, "the new thread is the one effect owed");
+            store
+                .commit(
+                    state,
+                    Batch {
+                        command: CommandId::from_u128(0xC1),
+                        recorded_at: now(),
+                        steps: vec![],
+                        decision: Decision::Accept {
+                            events,
+                            effects: owed,
+                        },
+                    },
+                )
+                .unwrap();
+        });
+    });
+
+    // The thread does not exist yet. The next start creates it.
+    let (harness, restart) = Harness::start_on(dir, db, |_| vec![]).await;
+    assert!(restart.unrecovered.is_empty(), "{restart:?}");
+    assert_eq!(restart.effects, 1);
+    let state: ThreadStream = harness
+        .engine
+        .read(move |r| r.load(standing))
+        .await
+        .unwrap();
+    assert_eq!(
+        state.thread().map(botd_domain::Thread::role),
+        Some(ThreadRole::Standing { bot })
+    );
+    let pending = harness
+        .engine
+        .read(|r| r.pending_effects(None, 10))
+        .await
+        .unwrap();
+    assert!(pending.is_empty(), "{pending:?}");
+    harness.engine.shutdown().await;
 }

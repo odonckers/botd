@@ -30,13 +30,12 @@
 
 mod activity;
 mod actor;
-mod bot_stream;
 mod bots;
 mod effects;
-mod project;
 mod runner;
 mod steps;
 mod store;
+mod stream;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -46,8 +45,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StepKind,
-    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    MemoryCall, Mind, ProjectCommand, ProjectId, ProjectStream, ProviderInstanceId, RecordedEvent,
+    StepKind, StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
 use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
@@ -72,7 +71,7 @@ pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Ta
 // Who asks the activity log, and why it may refuse.
 pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
-pub use crate::bots::BotDecl;
+pub use crate::bots::{BotDecl, BotFailure, Bots};
 pub use crate::steps::ActivityConfig;
 
 use crate::activity::ActivityLog;
@@ -117,10 +116,13 @@ pub struct EngineConfig {
     pub session_idle_timeout: Duration,
     /// The memory server bots remember through, or why there is none.
     pub memory: Result<MemoryClient, String>,
-    /// The bots the server loaded. They are known before any thread
-    /// recovers, so a turn a bot still owes its memory is carried out at
-    /// boot. [`Engine::set_bots`] sets them up and replaces them later.
-    pub bots: Vec<BotDecl>,
+    /// The bots the server loaded, or `None` when the bot files could not be
+    /// read at all, in which case every bot stays as it is. They are known
+    /// before any thread recovers, so a turn a bot has queued is started
+    /// with its soul at boot. [`Engine::start`] sets them up once the
+    /// threads have recovered, and [`Engine::set_bots`] replaces them when
+    /// the files change.
+    pub bots: Option<Bots>,
     /// How the activity log is kept.
     pub activity: ActivityConfig,
 }
@@ -155,6 +157,9 @@ pub struct Boot {
     /// stops, and answers [`EngineError::ThreadStopped`] until the server
     /// restarts.
     pub unrecovered: Vec<Unrecovered>,
+    /// The bots that could not be set up, which the engine has logged. The
+    /// others were.
+    pub bots: Vec<BotFailure>,
 }
 
 /// A thread [`Engine::start`] could not recover, and why.
@@ -177,8 +182,9 @@ pub enum EngineError {
     /// starting again, or the engine is stopping. Retry with the same
     /// command id.
     Unavailable,
-    /// The store refused a batch the engine decided: a bug in the engine.
-    /// The thread's actor starts again.
+    /// The store, or the domain, refused what the engine decided on its own:
+    /// a bug in the engine, or in what it was given. A thread's actor starts
+    /// again after the store refuses its batch.
     Refused(String),
     /// The command id was already used on another stream. Nothing was
     /// written. Send the command again under a new id.
@@ -263,12 +269,8 @@ pub(crate) struct Shared {
     deltas: broadcast::Sender<Delta>,
     actors: Mutex<Actors>,
     memory: Result<MemoryClient, String>,
-    /// The bots the server declared, and the threads they stand in.
-    bots: Arc<Mutex<bots::Registry>>,
-    /// What priming gave the turns of bots' threads that are not yet
-    /// remembered. Lost at a restart, which leaves those turns recorded
-    /// without the link to their priming.
-    primings: Mutex<bots::Primings>,
+    /// The bots the server declared.
+    bots: Arc<bots::Registry>,
     /// Where the engine's steps go.
     steps: Recorder,
     log: Arc<ActivityLog>,
@@ -402,11 +404,10 @@ impl Engine {
         };
         let steps = steps::start(&database, durability, sink, &config.activity)
             .map_err(EngineError::Store)?;
+        let bots = Arc::new(bots::Registry::new(config.bots.as_ref()));
         let memory = config
             .memory
-            .map(|client| client.observed(steps::memory_observer(&steps)));
-        let bots = Arc::new(Mutex::new(bots::Registry::new(&config.bots)));
-        steps.set_bot_of_thread(bots::bot_of_thread(&bots));
+            .map(|client| client.observed(steps::memory_observer(&steps, Arc::clone(&bots))));
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -436,13 +437,17 @@ impl Engine {
                 }),
                 memory,
                 bots,
-                primings: Mutex::new(bots::Primings::new()),
                 steps,
                 log: Arc::new(ActivityLog::new(database, attachments)),
             }),
         };
         match engine.recover(reaped).await {
-            Ok(boot) => Ok((engine, boot)),
+            Ok(mut boot) => {
+                if let Some(bots) = config.bots {
+                    boot.bots = engine.set_bots(bots).await;
+                }
+                Ok((engine, boot))
+            }
             Err(e) => {
                 engine.shutdown().await;
                 Err(e)
@@ -495,6 +500,7 @@ impl Engine {
             recovered: 0,
             effects: 0,
             unrecovered: Vec::new(),
+            bots: Vec::new(),
         };
         for (thread, rx) in ready {
             match rx.await.unwrap_or(Err(EngineError::Unavailable)) {
@@ -546,7 +552,7 @@ impl Engine {
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
             self.shared.steps.record(steps::refused(
-                thread,
+                steps::Whose::of_thread(thread),
                 id,
                 Some(&command),
                 &steps::Refusal::ReservedId,
@@ -578,7 +584,10 @@ impl Engine {
         if self.shared.stopping() {
             return Err(EngineError::Unavailable);
         }
-        project::dispatch(&self.shared, project, id, command).await
+        stream::dispatch::<ProjectStream>(&self.shared, project, id, move |s| {
+            Ok((s.decide(&command)?, Vec::new()))
+        })
+        .await
     }
 
     /// Passes a curation call to the memory server as `bot`'s agent and

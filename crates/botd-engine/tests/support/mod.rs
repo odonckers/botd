@@ -11,15 +11,53 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    CommandId, ItemId, ModelId, ModelSelection, PermissionMode, ProjectId, ProviderCapabilities,
-    ProviderInstanceId, ThreadCommand, ThreadId, ThreadStream, TurnCheckpoint, TurnId, TurnPhase,
-    UserMessage,
+    BotId, BotName, CommandId, ItemId, ModelId, ModelSelection, PermissionMode, ProjectId,
+    ProviderCapabilities, ProviderInstanceId, ThreadCommand, ThreadId, ThreadStream,
+    TurnCheckpoint, TurnId, TurnPhase, UserMessage,
 };
-use botd_engine::{ActivityConfig, Boot, Checkpointer, Engine, EngineConfig, NoCheckpoints};
+use botd_engine::{
+    ActivityConfig, Boot, BotDecl, Checkpointer, Engine, EngineConfig, NoCheckpoints,
+};
 use botd_provider::fake::{FakeDriver, FakeProgram};
 use botd_provider::{BoxFuture, ProcessLedger, ServerInstanceId};
 use botd_store::testing::{Session, TestDatabase};
 use botd_store::{Durability, Outcome, Target};
+
+/// A bot named `name`, with the id `id`, whose soul file holds `soul`, or is
+/// missing. Its home is under `root`.
+pub fn bot(root: &Path, name: &str, id: BotId, soul: Option<&str>) -> BotDecl {
+    let config = root.join("config");
+    let paths = botd_config::XdgPaths::resolve(root, |var| {
+        (var == "XDG_CONFIG_HOME").then(|| config.clone().into())
+    })
+    .unwrap();
+    let dir = paths.path(botd_config::Location::Bots);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{name}.toml")), "instructions = \"x\"\n").unwrap();
+    if let Some(soul) = soul {
+        std::fs::write(dir.join(format!("{name}.soul.md")), soul).unwrap();
+    }
+    let loaded = botd_config::bots::load(&paths).unwrap();
+    let declaration = loaded
+        .bots
+        .into_iter()
+        .find(|b| b.name.as_str() == name)
+        .unwrap();
+    BotDecl {
+        id,
+        name: BotName::new(name).unwrap(),
+        description: format!("The bot {name}."),
+        instructions: format!("You are {name}."),
+        provider: ProviderInstanceId(PROVIDER.to_owned()),
+        model: ModelSelection {
+            model: ModelId("fake-model".to_owned()),
+            options: std::collections::BTreeMap::new(),
+        },
+        permission_mode: PermissionMode::Auto,
+        soul: declaration.soul,
+        home: root.join("bots").join(name),
+    }
+}
 
 pub const THREAD: ThreadId = ThreadId::from_u128(0x7);
 pub const PROJECT: ProjectId = ProjectId::from_u128(0x1);
@@ -96,7 +134,7 @@ pub struct Setup {
     /// The memory server, if the test has one.
     pub memory: Option<botd_engine::MemoryClient>,
     /// The bots the engine starts with.
-    pub bots: Vec<botd_engine::BotDecl>,
+    pub bots: botd_engine::Bots,
     /// Values the activity log and the event log must never hold.
     pub secrets: Vec<String>,
 }
@@ -112,7 +150,7 @@ impl Setup {
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
             memory: None,
-            bots: Vec::new(),
+            bots: botd_engine::Bots::default(),
             secrets: Vec::new(),
         }
     }
@@ -223,7 +261,7 @@ impl Env {
             interrupt_timeout: setup.interrupt_timeout,
             call_timeout: setup.call_timeout,
             session_idle_timeout: setup.session_idle_timeout,
-            bots: setup.bots,
+            bots: Some(setup.bots),
             memory: setup
                 .memory
                 .ok_or_else(|| "no memory in these tests".to_owned()),
@@ -318,16 +356,18 @@ pub async fn create(engine: &Engine, thread: ThreadId, id: CommandId, provider: 
             thread,
             id,
             ThreadCommand::Create {
-                project: PROJECT,
-                title: "test".to_owned(),
-                provider: ProviderInstanceId(provider.to_owned()),
-                model: ModelSelection {
-                    model: ModelId("fake-model".to_owned()),
-                    options: std::collections::BTreeMap::default(),
+                spec: botd_domain::ThreadSpec {
+                    project: PROJECT,
+                    title: "test".to_owned(),
+                    provider: ProviderInstanceId(provider.to_owned()),
+                    model: ModelSelection {
+                        model: ModelId("fake-model".to_owned()),
+                        options: std::collections::BTreeMap::default(),
+                    },
+                    permission_mode: PermissionMode::ApprovalRequired,
+                    tools: botd_domain::Tools::all(),
+                    origin: botd_domain::ThreadOrigin::Session,
                 },
-                permission_mode: PermissionMode::ApprovalRequired,
-                tools: botd_domain::Tools::all(),
-                origin: botd_domain::ThreadOrigin::Session,
             },
         )
         .await

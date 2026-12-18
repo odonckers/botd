@@ -4,18 +4,15 @@
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use botd_config::bots::SoulSource;
 use botd_domain::{
-    BotId, BotName, BotStream, ModelId, ModelSelection, PermissionMode, ProviderInstanceId,
-    StreamId, ThreadId, ThreadRole, ThreadStream, TurnPhase,
+    Attachment, BotId, BotName, BotStream, ContentHash, ProviderInstanceId, StreamId,
+    ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase, UserMessage,
 };
-use botd_engine::{BotDecl, Engine, MemoryClient, MemoryDeadlines, MemoryTarget};
+use botd_engine::{BotDecl, Bots, Engine, MemoryClient, MemoryDeadlines, MemoryTarget};
 use botd_memory::fake::FakeMemoryServer;
-use support::{
-    Env, PROVIDER, Setup, command, send_on, turn, wait_no_pending_effects, wait_phase_on,
-};
+use support::{Env, Setup, command, send_on, turn, wait_no_pending_effects, wait_phase_on};
 
 #[test]
 fn fake_provider() {
@@ -34,37 +31,22 @@ complete
 ";
 
 fn chief(root: &Path) -> BotDecl {
-    let name = BotName::new("chief").unwrap();
-    BotDecl {
-        id: BotDecl::id_for(&name, None),
-        name,
-        description: "The first bot.".to_owned(),
-        instructions: "You are chief. Take any task.".to_owned(),
-        provider: ProviderInstanceId(PROVIDER.to_owned()),
-        model: ModelSelection {
-            model: ModelId("fake-model".to_owned()),
-            options: std::collections::BTreeMap::new(),
-        },
-        permission_mode: PermissionMode::Auto,
-        soul: soul_in(root, Some("# chief\nPlain and short.")),
-        home: root.join("bots/chief"),
-    }
+    let mut chief = support::bot(
+        root,
+        "chief",
+        BotId::from_u128(0xc1),
+        Some("# chief\nPlain and short."),
+    );
+    "The first bot.".clone_into(&mut chief.description);
+    "You are chief. Take any task.".clone_into(&mut chief.instructions);
+    chief
 }
 
-/// A soul source for a file that holds `text`, or is missing.
-fn soul_in(root: &Path, text: Option<&str>) -> SoulSource {
-    let config = root.join("config");
-    let paths = botd_config::XdgPaths::resolve(root, |name| {
-        (name == "XDG_CONFIG_HOME").then(|| config.clone().into())
-    })
-    .unwrap();
-    let bots = paths.path(botd_config::Location::Bots);
-    std::fs::create_dir_all(&bots).unwrap();
-    std::fs::write(bots.join("scout.toml"), "instructions = \"x\"\n").unwrap();
-    if let Some(text) = text {
-        std::fs::write(bots.join("scout.soul.md"), text).unwrap();
+fn declared(bots: &[&BotDecl]) -> Bots {
+    Bots {
+        declared: bots.iter().map(|b| (*b).clone()).collect(),
+        broken: Vec::new(),
     }
-    botd_config::bots::load(&paths).bots.remove(0).soul
 }
 
 async fn standing_of(engine: &Engine, bot: BotId) -> Option<ThreadId> {
@@ -80,43 +62,77 @@ async fn bot_events(engine: &Engine, bot: BotId) -> usize {
         .len()
 }
 
-fn memory_setup(socket: &Path, bots: Vec<BotDecl>) -> Setup {
+fn memory_setup(socket: &Path, bots: Bots) -> Setup {
     let mut setup = Setup::new(SCRIPT);
     setup.bots = bots;
     setup.memory = MemoryClient::new(MemoryTarget::Socket(socket.to_owned()), DEADLINES).ok();
     setup
 }
 
+/// A bot set up on an engine with a fake memory server, and its thread.
+async fn with_memory(
+    dir: &Path,
+    env: &Env,
+    calls: &[&str],
+) -> (Engine, FakeMemoryServer, BotDecl, ThreadId) {
+    let socket = dir.join("memory.sock");
+    let fake = FakeMemoryServer::start(&socket, calls);
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, Bots::default()))
+        .await;
+    let bot = chief(dir);
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+    (engine, fake, bot, thread)
+}
+
 #[tokio::test(flavor = "multi_thread")]
+#[expect(
+    clippy::redundant_closure_for_method_calls,
+    reason = "the method path is not general over the reader's lifetime"
+)]
 async fn a_bot_gets_one_standing_thread_that_a_second_set_and_a_restart_keep() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env.start(SCRIPT).await;
     let bot = chief(dir.path());
 
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let thread = standing_of(&engine, bot.id)
         .await
         .expect("a standing thread");
     let events = bot_events(&engine, bot.id).await;
-    assert_eq!(events, 2, "registered, then the standing thread opened");
+    assert_eq!(
+        events, 3,
+        "registered, described, then the standing thread opened"
+    );
+    // The thread's id is random, so no client can have made it first.
+    assert_eq!(thread.as_uuid().get_version_num(), 7);
 
     let state: ThreadStream = engine.read(move |r| r.load(thread)).await.unwrap();
     let created = state.thread().unwrap();
     assert_eq!(created.role(), ThreadRole::Standing { bot: bot.id });
     assert_eq!(created.title(), "chief");
     assert!(dir.path().join("bots/chief").is_dir());
+    // The shell lists the bot with its description and its thread.
+    let bots = engine.read(|r| r.bots()).await.unwrap();
+    assert_eq!(bots.len(), 1);
+    assert_eq!(bots[0].description, "The first bot.");
+    assert_eq!(bots[0].standing.as_ref().map(|s| s.0), Some(thread));
+    wait_no_pending_effects(&engine).await;
 
     // The same bots again do nothing.
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     assert_eq!(bot_events(&engine, bot.id).await, events);
     engine.shutdown().await;
     drop(engine);
     env.wait_ledger_free().await;
 
-    // Nor does a server that starts again.
-    let (engine, _) = env.start(SCRIPT).await;
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    // Nor does a server that starts again with them.
+    let mut setup = Setup::new(SCRIPT);
+    setup.bots = declared(&[&bot]);
+    let (engine, started) = env.start_setup(setup).await;
+    assert!(started.bots.is_empty(), "{:?}", started.bots);
     assert_eq!(standing_of(&engine, bot.id).await, Some(thread));
     assert_eq!(bot_events(&engine, bot.id).await, events);
     engine.shutdown().await;
@@ -128,32 +144,73 @@ async fn renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it() {
     let env = Env::new(dir.path());
     let (engine, _) = env.start(SCRIPT).await;
     let mut bot = chief(dir.path());
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let first = standing_of(&engine, bot.id).await.unwrap();
 
     bot.name = BotName::new("boss").unwrap();
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    bot.description = "The boss.".to_owned();
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     assert_eq!(standing_of(&engine, bot.id).await, Some(first));
     let stream: BotStream = engine.read(move |r| r.load(bot.id)).await.unwrap();
     assert_eq!(stream.bot().unwrap().name().as_str(), "boss");
+    assert_eq!(stream.bot().unwrap().description(), "The boss.");
 
     bot.provider = ProviderInstanceId("another".to_owned());
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let second = standing_of(&engine, bot.id).await.unwrap();
     assert_ne!(second, first);
     let old: ThreadStream = engine.read(move |r| r.load(first)).await.unwrap();
     assert!(old.thread().unwrap().is_archived());
+    let new: ThreadStream = engine.read(move |r| r.load(second)).await.unwrap();
+    assert!(!new.thread().unwrap().is_archived());
+    assert_eq!(new.thread().unwrap().provider().0, "another");
+    wait_no_pending_effects(&engine).await;
 
     // A bot whose file cannot be used is kept as it was.
     let boss = BotName::new("boss").unwrap();
-    assert!(engine.set_bots(vec![], &[boss]).await.is_empty());
+    let broken = Bots {
+        declared: Vec::new(),
+        broken: vec![boss],
+    };
+    assert!(engine.set_bots(broken).await.is_empty());
     let stream: BotStream = engine.read(move |r| r.load(bot.id)).await.unwrap();
     assert!(!stream.bot().unwrap().is_removed());
 
     // A bot whose file is gone is removed, and its history stays.
-    assert!(engine.set_bots(vec![], &[]).await.is_empty());
+    assert!(engine.set_bots(Bots::default()).await.is_empty());
     let stream: BotStream = engine.read(move |r| r.load(bot.id)).await.unwrap();
     assert!(stream.bot().unwrap().is_removed());
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_whose_file_cannot_be_used_keeps_its_soul_and_instructions_for_its_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let socket = dir.path().join("memory.sock");
+    let fake = FakeMemoryServer::start(&socket, &["prime", "remember"]);
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, Bots::default()))
+        .await;
+    let bot = chief(dir.path());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let thread = standing_of(&engine, bot.id).await.unwrap();
+
+    // The user breaks the file. The bot stays what it was.
+    let broken = Bots {
+        declared: Vec::new(),
+        broken: vec![bot.name.clone()],
+    };
+    assert!(engine.set_bots(broken).await.is_empty());
+
+    send_on(&engine, thread, command(1), 0, "still there?").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    wait_no_pending_effects(&engine).await;
+    let log = std::fs::read_to_string(env.log()).unwrap();
+    assert!(log.contains("Plain and short."), "no soul:\n{log}");
+    assert!(log.contains("You are chief. Take any task."), "{log}");
+    // The turn was remembered, not recorded done and lost.
+    assert_eq!(fake.memories("chief").len(), 1);
     engine.shutdown().await;
 }
 
@@ -168,9 +225,11 @@ async fn a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_
         "fact",
         "Owen keeps the seed list in the shared drive.",
     );
-    let (engine, _) = env.start_setup(memory_setup(&socket, vec![])).await;
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, Bots::default()))
+        .await;
     let bot = chief(dir.path());
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let thread = standing_of(&engine, bot.id).await.unwrap();
 
     send_on(&engine, thread, command(1), 0, "where is the seed list?").await;
@@ -210,22 +269,57 @@ async fn a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_
     assert_eq!(episodes[0].payload["prime"], "d1");
     assert_eq!(episodes[0].payload["cited"][0], "01938a6e");
 
-    // The bot's steps carry its name, and are not a plain session's.
+    // What the turn was offered is in the log, on the turn.
+    let state: ThreadStream = engine.read(move |r| r.load(thread)).await.unwrap();
+    let primed = state.thread().unwrap().turn(turn(0)).unwrap().priming();
+    assert_eq!(primed.map(|p| p.decision_id.as_str()), Some("d1"));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_steps_of_a_bots_thread_are_the_bots_by_id_and_its_threads_by_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, _fake, bot, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+    send_on(&engine, thread, command(1), 0, "where is the seed list?").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    wait_no_pending_effects(&engine).await;
     assert!(engine.flush_steps(Duration::from_secs(5)).await);
+
     let db = env.session();
     let on_thread = format!("thread = '{thread}'");
-    assert_eq!(
+    let count = |extra: &str| {
         db.scalar(&format!(
-            "SELECT count(*) FROM steps WHERE {on_thread} AND bot = 'chief'"
-        )),
-        db.scalar(&format!("SELECT count(*) FROM steps WHERE {on_thread}")),
-    );
-    assert_eq!(
+            "SELECT count(*) FROM steps WHERE {on_thread}{extra}"
+        ))
+    };
+    let all = count("");
+    assert_ne!(all, "0");
+    // The bot column holds the bot's id, which a rename does not change.
+    assert_eq!(count(&format!(" AND bot = '{}'", bot.id)), all);
+    // And the session is the thread, so the agent in it reads its own steps.
+    assert_eq!(count(&format!(" AND session = '{thread}'")), all);
+    // The memory calls made for the bot are its steps too.
+    assert_ne!(
         db.scalar(&format!(
-            "SELECT count(*) FROM steps WHERE {on_thread} AND session IS NOT NULL"
+            "SELECT count(*) FROM steps WHERE kind = 'memory.prime' AND bot = '{}'",
+            bot.id
         )),
         "0"
     );
+
+    // The prompt step is what the person wrote. The soul, the instructions
+    // and the memory a bot adds are its own.
+    let summary = db.scalar(&format!(
+        "SELECT summary FROM steps WHERE {on_thread} AND kind = 'prompt.sent'"
+    ));
+    assert_eq!(summary, "where is the seed list?");
+    let body = db.scalar(&format!(
+        "SELECT body::text FROM steps WHERE {on_thread} AND kind = 'prompt.sent'"
+    ));
+    assert!(body.contains("where is the seed list?"), "{body}");
+    assert!(!body.contains("Your soul"), "{body}");
+    assert!(!body.contains("Your instructions"), "{body}");
     engine.shutdown().await;
 }
 
@@ -234,9 +328,9 @@ async fn a_turn_does_not_wait_for_memory_that_is_not_there() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let gone = dir.path().join("nobody.sock");
-    let (engine, _) = env.start_setup(memory_setup(&gone, vec![])).await;
+    let (engine, _) = env.start_setup(memory_setup(&gone, Bots::default())).await;
     let bot = chief(dir.path());
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let thread = standing_of(&engine, bot.id).await.unwrap();
 
     send_on(&engine, thread, command(1), 0, "hello").await;
@@ -260,9 +354,11 @@ async fn a_turn_owed_to_memory_is_recorded_when_the_server_starts_again() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let socket = dir.path().join("memory.sock");
-    let (engine, _) = env.start_setup(memory_setup(&socket, vec![])).await;
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, Bots::default()))
+        .await;
     let bot = chief(dir.path());
-    assert!(engine.set_bots(vec![bot.clone()], &[]).await.is_empty());
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let thread = standing_of(&engine, bot.id).await.unwrap();
     send_on(&engine, thread, command(1), 0, "remember this").await;
     wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
@@ -272,13 +368,168 @@ async fn a_turn_owed_to_memory_is_recorded_when_the_server_starts_again() {
 
     // The memory server comes up, and the next start carries the effect out.
     let fake = FakeMemoryServer::start(&socket, &["prime", "remember"]);
-    let (engine, _) = env
-        .start_setup(memory_setup(&socket, vec![bot.clone()]))
+    let (engine, started) = env
+        .start_setup(memory_setup(&socket, declared(&[&bot])))
         .await;
-    assert!(engine.set_bots(vec![bot], &[]).await.is_empty());
+    assert!(started.bots.is_empty(), "{:?}", started.bots);
     wait_no_pending_effects(&engine).await;
     let episodes = fake.memories("chief");
     assert_eq!(episodes.len(), 1, "{episodes:?}");
     assert!(episodes[0].content.contains("remember this"));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_turn_was_primed_with_survives_a_restart_before_it_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, bot, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+    // The first try fails, and the next waits a minute: the restart comes first.
+    fake.fail_next_remembers(1);
+    send_on(&engine, thread, command(1), 0, "where is the seed list?").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    // Both calls reached the server: the priming, and the memory it refused.
+    let until = Instant::now() + Duration::from_secs(10);
+    while fake.agents().len() < 2 {
+        assert!(Instant::now() < until, "the memory call never came");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.shutdown().await;
+    drop(engine);
+    env.wait_ledger_free().await;
+    assert_eq!(fake.memories("chief").len(), 0);
+
+    let socket = dir.path().join("memory.sock");
+    let (engine, _) = env
+        .start_setup(memory_setup(&socket, declared(&[&bot])))
+        .await;
+    wait_no_pending_effects(&engine).await;
+    let episodes = fake.memories("chief");
+    assert_eq!(episodes.len(), 1, "{episodes:?}");
+    assert_eq!(
+        episodes[0].payload["prime"], "d1",
+        "the restart lost what the turn was primed with"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_turn_is_remembered_within_what_the_memory_protocol_takes() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, _, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+
+    // A message the memory server takes as an event, and that with the reply
+    // is more than it takes as a memory.
+    let message = "m".repeat(19_000);
+    send_on(&engine, thread, command(1), 0, &message).await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    wait_no_pending_effects(&engine).await;
+
+    let episodes = fake.memories("chief");
+    assert_eq!(episodes.len(), 1, "the memory was refused and lost");
+    let chars = episodes[0].content.chars().count();
+    assert!(chars <= 20_000, "{chars}");
+    assert!(episodes[0].content.starts_with("Event: mmm"));
+    assert!(
+        episodes[0].content.contains("Noted."),
+        "the reply must survive a long event"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_memory_server_that_will_not_take_a_turn_is_asked_once_and_the_log_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    // It primes and does not offer `remember`, which no retry changes.
+    let (engine, fake, bot, thread) = with_memory(dir.path(), &env, &["prime"]).await;
+    send_on(&engine, thread, command(1), 0, "hello").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+
+    // The effect ends, with no wait of a minute.
+    wait_no_pending_effects(&engine).await;
+    assert_eq!(fake.memories("chief").len(), 0);
+    assert!(engine.flush_steps(Duration::from_secs(5)).await);
+    let db = env.session();
+    let summary = db.scalar(&format!(
+        "SELECT summary FROM steps WHERE kind = 'bot.remember_dropped' AND bot = '{}'",
+        bot.id
+    ));
+    assert!(summary.contains("remember"), "{summary}");
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_with_no_text_is_not_primed_and_is_no_failure_of_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, _, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+
+    // Text and attachments make a message: this has only an attachment.
+    let outcome = engine
+        .dispatch(
+            thread,
+            command(1),
+            ThreadCommand::SendMessage {
+                turn: turn(0),
+                item: support::item(0),
+                message: UserMessage {
+                    text: String::new(),
+                    attachments: vec![Attachment {
+                        hash: ContentHash::from_sha256([7; 32]),
+                        name: "seed-list.txt".to_owned(),
+                        media_type: "text/plain".to_owned(),
+                    }],
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, botd_engine::Outcome::Accepted { .. }));
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+
+    assert!(fake.primes().is_empty(), "an empty event cannot be primed");
+    let log = std::fs::read_to_string(env.log()).unwrap();
+    assert!(
+        !log.contains("could not be reached"),
+        "memory is fine, and was not asked:\n{log}"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interrupt_during_the_wait_for_priming_ends_the_turn_without_the_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, _, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+    fake.delay_primes(Duration::from_secs(30));
+
+    send_on(&engine, thread, command(1), 0, "slow memory").await;
+    // Let the turn reach its priming wait.
+    let until = Instant::now() + Duration::from_secs(10);
+    while fake.agents().is_empty() {
+        assert!(Instant::now() < until, "priming was never asked for");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let asked = Instant::now();
+    let outcome = engine
+        .dispatch(
+            thread,
+            command(2),
+            ThreadCommand::Interrupt { turn: turn(0) },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, botd_engine::Outcome::Accepted { .. }));
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Interrupted).await;
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "the interrupt waited for priming: {:?}",
+        asked.elapsed()
+    );
+    // The agent never got the prompt.
+    let log = std::fs::read_to_string(env.log()).unwrap_or_default();
+    assert!(!log.contains("slow memory"), "{log}");
     engine.shutdown().await;
 }
