@@ -37,11 +37,15 @@ The endpoint speaks the MCP streamable HTTP transport in its plainest form: each
 
 The endpoint checks a request in this order: the token (401), the path, which must be `/mcp` (404), the method (405), the size of the body (413), and then the message. The message is one JSON-RPC 2.0 object, never a batch. A body that is not JSON fails with the JSON-RPC error `-32700`, and one that is JSON but not a request, notification or response with `-32600`, both with HTTP status 400. A method the endpoint does not know fails with `-32601`, and a `tools/call` that names a tool the endpoint does not have with `-32602`, both with HTTP status 200. A message with no `id`, and any response, is a notification: it answers 202 with no body, and nothing runs.
 
+The endpoint serves at most 64 connections at once and closes a new one at once while it is full. It closes a connection whose request headers take more than 10 seconds to arrive, an idle one included, and answers HTTP status 408 when a body takes more than 10 seconds. An agent's client reconnects and carries on.
+
 If the server cannot bind the loopback address when it starts, it starts without the endpoint and says so in its log. Threads then run without the tools.
 
-A tool call answers with a `result` of the MCP tool-result form: `content` holds one `text` item, and `isError` is true when the tool refused. A tool that succeeds puts a JSON object in the text. A tool that refuses puts a sentence for the agent in it, which says what is wrong and what the agent can do. Arguments that are missing, of the wrong type or not an id are refused the same way, with a sentence that names the argument. A refusal is never a JSON-RPC error, so it never ends the agent's turn.
+A tool call answers with a `result` of the MCP tool-result form: `content` holds one `text` item, and `isError` is true when the tool refused. A tool that succeeds puts a JSON object in the text. A tool that refuses puts a sentence for the agent in it, which says what is wrong and what the agent can do. Arguments that are missing, of the wrong type or not an id are refused the same way, with a sentence that names the argument. A refusal is never a JSON-RPC error, so it never ends the agent's turn. When botd cannot do a call now, because the store or a thread is unavailable, the sentence says only that and that the agent may try again. It never repeats the server's own error text, which the server writes to its log.
 
-`tools/list` leaves out the tools the thread may not call: a worker's list has `start_worker` and `message_thread` only. A call to one it left out is refused all the same.
+Every text an agent gives a tool has a limit, counted in characters, so that what an agent writes cannot grow what a front end loads. A title is at most 120 characters, a status line at most 500, and a brief, a prompt, a summary, a reason or a message at most 20,000. A call over a limit is refused with a sentence that names the argument and its limit, and nothing is recorded.
+
+`tools/list` leaves out the tools the thread may not call: a worker's list has `start_worker` and `message_thread` only. A call to one it left out is refused all the same, by the same check.
 
 ## The tools
 
@@ -62,7 +66,7 @@ The worker runs on the caller's provider instance, with the caller's model and t
 
 When the worker's turn ends, botd tells the thread that started it, in a message of its own: what the worker said last, or why it did not finish. The caller does not poll for it.
 
-It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, and when `permission_mode` is wider than the caller's.
+A task has at most 32 worker threads in all, and a worker is at most 3 levels below the bot's standing thread: a worker the standing thread starts is at level 1, one that worker starts is at level 2. It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, when the task already has 32 workers or the new worker would be a fourth level down, and when `permission_mode` is wider than the caller's.
 
 ### message_thread
 
@@ -70,10 +74,10 @@ Sends a message to a thread of the same bot.
 
 | Argument | Meaning |
 | --- | --- |
-| `thread` | The id of the thread: the bot's standing thread, or a worker thread of one of its open tasks. |
+| `thread` | The id of the thread. The bot's standing thread may message a worker thread of one of its open tasks. A worker may message the thread that started it and the bot's standing thread, and no other. |
 | `text` | The message. |
 
-The message waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own, as the next message the thread reads. It answers with `queued: true`. It refuses when the thread is not one of those, or is the caller's own. A worker whose task has ended has stopped, and a message does not start it again.
+The message is not read as the person's own words. The receiving thread reads it framed, as `Message from worker thread <id> (task <id>):` or `Message from the bot's standing thread <id>:` and then the text, so that an agent that reads it knows who sent it. It waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own, as the next message the thread reads. It answers with `queued: true`. A call sent again within the same turn of the caller with the same thread and text queues no second message. It refuses when the thread is not one the caller may reach, or is the caller's own. A worker whose task has ended has stopped: its waiting messages are dropped, and a message does not start it again.
 
 ### create_subtask
 
