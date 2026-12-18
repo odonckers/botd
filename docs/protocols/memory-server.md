@@ -37,7 +37,15 @@ For a TCP server, give botd each bot's token with `bot memory login <bot>`. [`bo
 
 ## 6. Check it
 
-Send a message to a bot, then read the steps botd took:
+Run the protocol's checks against your server:
+
+```sh
+bot memory check /run/user/1000/mymemory.sock
+```
+
+It sends every call you list, with good input and bad, and prints each rule as `pass`, `FAIL` or `skip` with one line of why. It exits 1 when a rule fails, so it can run in your server's tests. It writes only as the agent `botd-check`, and forgets what it wrote when you offer `forget`. [`bot memory check`](../commands.md#bot-memory-check) lists every rule.
+
+Then send a message to a bot, and read the steps botd took:
 
 ```sh
 bot log

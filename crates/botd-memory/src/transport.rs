@@ -132,24 +132,35 @@ impl Call {
     }
 }
 
+/// Who a call is made as.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Caller<'a> {
+    /// No one: capabilities, or a call made to see it refused.
+    Nobody,
+    /// A bot: its name on the socket, its token over TCP.
+    Agent(&'a BotName),
+    /// The credential as it is sent, unchecked: the `Memory-Agent` value on
+    /// the socket, the bearer token over TCP. For a check that sends one a
+    /// server must refuse.
+    Raw(&'a str),
+}
+
 /// What the server answered: its status and body.
 pub(crate) struct Reply {
     pub(crate) status: StatusCode,
     pub(crate) body: Bytes,
 }
 
-/// Sends `call` as `agent`, or as no agent, on a new connection.
-pub(crate) async fn send(
-    route: &Route,
-    agent: Option<&BotName>,
-    call: Call,
-) -> Result<Reply, Error> {
+/// Sends `call` as `caller` on a new connection.
+pub(crate) async fn send(route: &Route, caller: Caller<'_>, call: Call) -> Result<Reply, Error> {
     let mut request = Request::builder().method(call.method);
     match route {
         Route::Socket(path) => {
             request = request.uri(call.path).header("host", "localhost");
-            if let Some(agent) = agent {
-                request = request.header("memory-agent", agent.as_str());
+            match caller {
+                Caller::Nobody => {}
+                Caller::Agent(agent) => request = request.header("memory-agent", agent.as_str()),
+                Caller::Raw(value) => request = request.header("memory-agent", value),
             }
             let stream = tokio::net::UnixStream::connect(path)
                 .await
@@ -166,14 +177,23 @@ pub(crate) async fn send(
             request = request
                 .uri(format!("{base}{}", call.path))
                 .header("host", authority.as_str());
-            if let Some(agent) = agent {
-                let token = tokens
-                    .read(agent)
-                    .map_err(Error::Unavailable)?
-                    .ok_or_else(|| Error::Refused {
-                        code: botd_domain::MemoryRefusal::Unauthorized,
-                        message: format!("{} holds no token for {agent}", tokens.path().display()),
-                    })?;
+            let token = match caller {
+                Caller::Nobody => None,
+                Caller::Agent(agent) => Some(
+                    tokens
+                        .read(agent)
+                        .map_err(Error::Unavailable)?
+                        .ok_or_else(|| Error::Refused {
+                            code: botd_domain::MemoryRefusal::Unauthorized,
+                            message: format!(
+                                "{} holds no token for {agent}",
+                                tokens.path().display()
+                            ),
+                        })?,
+                ),
+                Caller::Raw(token) => Some(token.to_owned()),
+            };
+            if let Some(token) = token {
                 request = request.header("authorization", format!("Bearer {token}"));
             }
             let stream = tokio::net::TcpStream::connect((host.as_str(), *port))
