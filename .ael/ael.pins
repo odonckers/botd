@@ -71,7 +71,7 @@
         "crates::botmemd::tests::daemon::remember_writes_a_file_that_is_indexed_before_it_returns": {
           "file": "crates/botmemd/tests/daemon.rs",
           "signature_hash": "ee2c53248f13ac5a21f2317226d22fc7000a850dc5b3f7f07bc296ad092425b7",
-          "body_hash": "8107df65305bc524434f05e7e0f420e71d463a8b933be7db08143cbf31d8543d"
+          "body_hash": "03a0e8754ed5b5637a8ed43ba63d7a115972f765e09ec1da1b1f6aa1f116e333"
         }
       }
     },
@@ -174,6 +174,34 @@
         "crates::botd-engine::src::lib::Engine::subscribe_deltas": {
           "file": "crates/botd-engine/src/lib.rs",
           "signature_hash": "7bc6ebab3f458b998ea644101c1357b2559508046d22348d26de56bab7aacb6b"
+        }
+      }
+    },
+    "component.os": {
+      "signatures": {
+        "crates::botd-os::src::endpoint::Listener": {
+          "file": "crates/botd-os/src/endpoint.rs",
+          "signature_hash": "890df0e9d599917373837bd8d52a66aadec448ae299e1f2e7cec143d4437478e"
+        },
+        "crates::botd-os::src::endpoint::connect": {
+          "file": "crates/botd-os/src/endpoint.rs",
+          "signature_hash": "dd050a4065cbccceff9915dc9a2b52dd00400801e2c7fed4d1da72a8144a02e6"
+        },
+        "crates::botd-os::src::process::Job": {
+          "file": "crates/botd-os/src/process.rs",
+          "signature_hash": "f4c7bdc3c9351316681ac4f1654a77f40fe5ac2669b83eda44ae98286edb7967"
+        }
+      },
+      "verifier_symbols": {
+        "crates::botd-os::tests::endpoint::a_client_reaches_the_listener_and_the_peer_is_this_process": {
+          "file": "crates/botd-os/tests/endpoint.rs",
+          "signature_hash": "83d0b9e12086b7bfca847322514539be8e6a30c3365f62e8f15f647207d771e7",
+          "body_hash": "67b388e76e72c05a89b252e744d20f95f32d41a4aa8d2ad75f2690597ec50c2c"
+        },
+        "crates::botd-os::tests::process::a_suspended_process_runs_once_assigned_and_resumed_and_ends_with_its_job": {
+          "file": "crates/botd-os/tests/process.rs",
+          "signature_hash": "2a66ccccd5107cdb240be18514ff21457feeeab91769ba8a510e6d6dd1c18d88",
+          "body_hash": "bd7a9f233440bc70280b7e23c3ac13019b12c9386640c19d2433a88e136a464c"
         }
       }
     },
@@ -377,7 +405,7 @@
         "crates::botmemd::tests::daemon::remember_writes_a_file_that_is_indexed_before_it_returns": {
           "file": "crates/botmemd/tests/daemon.rs",
           "signature_hash": "ee2c53248f13ac5a21f2317226d22fc7000a850dc5b3f7f07bc296ad092425b7",
-          "body_hash": "8107df65305bc524434f05e7e0f420e71d463a8b933be7db08143cbf31d8543d"
+          "body_hash": "03a0e8754ed5b5637a8ed43ba63d7a115972f765e09ec1da1b1f6aa1f116e333"
         }
       }
     },
@@ -386,7 +414,7 @@
         "crates::botd::tests::session::botd_status_shows_botmemd_running_on_its_socket": {
           "file": "crates/botd/tests/session.rs",
           "signature_hash": "dcf3d660e59af0828f649f3bbbc2d85642969e85e64e73cf84df3e384006d99f",
-          "body_hash": "bd7d1458c8f0030302f02e77ad0b2fb491290180fac241cd5860ca0656d14c0b"
+          "body_hash": "a22c525aebbd54193b4a28357af2189b44dd1b06702e58850182498560d776ac"
         },
         "crates::botd::tests::session::service_install_writes_a_user_unit_for_botd_and_botmemd": {
           "file": "crates/botd/tests/session.rs",
@@ -585,7 +613,7 @@
       },
       "verifier_files": {
         "crates/botd-engine/tests/crash.rs": {
-          "content_hash": "46608b60f02c8135d2de60351ec8d9c9f26028a502db9fd42983c873a81798cf"
+          "content_hash": "a0177ecb710e2d95f2c636e089e4417439495f4171a7ed9e5a2af44534f1effa"
         }
       },
       "verifier_symbols": {
@@ -701,8 +729,8 @@
           "signature_hash": "036723edc744cbdd1084887016c22bd75759386fd4ab347883931ad72a2a4489",
           "body_hash": "e520ee716e386c0f4b11298ec5cfc3e22229be93f6e4d238ee8b94d57e316c7b"
         },
-        "crates::botd-provider::src::process::tests::exported_functions_do_not_open_the_gate": {
-          "file": "crates/botd-provider/src/process.rs",
+        "crates::botd-provider::src::process::unix::tests::exported_functions_do_not_open_the_gate": {
+          "file": "crates/botd-provider/src/process/unix.rs",
           "signature_hash": "17e3780f41b8266ce726b96ce71a688e7c9b4e1918d2fbc54f7877add7f7b0aa",
           "body_hash": "07251372aa8738c323c6637e38b69aa3a4fcdecdbbab6a91a32060a6c1a6ec67"
         },
