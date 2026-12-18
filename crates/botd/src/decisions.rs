@@ -514,7 +514,13 @@ mod tests {
             assert!(!line.chars().any(char::is_control), "{line:?}");
             assert!(line.contains("a ]0;title b c"), "{line:?}");
         }
-        assert!(lines[0].contains("question: a ]0;title b c [a ]0;title b c, no]"));
+        assert!(
+            lines[0].contains(
+                "question from the agent of this thread: a ]0;title b c [a ]0;title b c, no]"
+            ),
+            "{}",
+            lines[0]
+        );
         assert!(
             lines[0].contains("(task ab120000  a ]0;title b c)"),
             "{}",
@@ -676,19 +682,25 @@ mod tests {
             answers: vec![],
             command_id: None,
         };
-        let attention = |options: &[&str]| {
+        let attention = |cause: Attention, options: &[&str]| {
             raised(
-                DecisionKind::Attention {
-                    cause: Attention::HopLimit {
-                        bot: botd_client::domain::BotId::from_u128(7),
-                    },
-                },
-                "A chain passed max_hops.",
+                DecisionKind::Attention { cause },
+                "Something needs you.",
                 options,
             )
         };
-        assert!(agent_answer_command(&attention(&["ok"]), &args(&["ok"])).is_ok());
-        assert!(agent_answer_command(&attention(&[]), &args(&["ok"])).is_err());
+        // The hop-limit item offers `ok`, and the memory item offers nothing.
+        let hop_limit = Attention::HopLimit {
+            bot: botd_client::domain::BotId::from_u128(7),
+        };
+        assert!(agent_answer_command(&attention(hop_limit, &["ok"]), &args(&["ok"])).is_ok());
+        assert!(
+            agent_answer_command(
+                &attention(Attention::MemoryUnreachable, &[]),
+                &args(&["ok"])
+            )
+            .is_err()
+        );
     }
 
     #[test]
