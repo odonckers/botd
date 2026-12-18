@@ -108,3 +108,44 @@ fn an_existing_folder_is_made_owner_only() {
     let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
 }
+
+#[test]
+fn a_folder_is_copied_whole_without_touching_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("live");
+    let live = Attachments::open(&source).unwrap();
+    let small = live.put(&b"hello"[..]).unwrap();
+    let big = live.put(&vec![7_u8; 300_000][..]).unwrap();
+    // A write in progress on the running server: not a file yet.
+    std::fs::write(source.join(".tmp-in-flight"), b"half").unwrap();
+
+    let copy = Attachments::open(dir.path().join("copy")).unwrap();
+    let copied = copy.import_from(&source).unwrap();
+    assert_eq!((copied.files, copied.bytes), (2, 300_005));
+    assert_eq!(read_all(&copy, &small), b"hello");
+    assert_eq!(read_all(&copy, &big).len(), 300_000);
+    assert!(!dir.path().join("copy/.tmp-in-flight").exists());
+    assert_eq!(
+        std::fs::read(source.join(".tmp-in-flight")).unwrap(),
+        b"half",
+        "the source's temporary file is the server's, and is left"
+    );
+
+    // Again changes nothing, and a folder that is not there holds nothing.
+    assert_eq!(copy.import_from(&source).unwrap(), copied);
+    let nothing = copy.import_from(&dir.path().join("missing")).unwrap();
+    assert_eq!((nothing.files, nothing.bytes), (0, 0));
+}
+
+#[test]
+fn a_file_that_is_not_its_name_is_not_copied_silently() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("live");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("0".repeat(64)), b"not the bytes of that hash").unwrap();
+
+    let copy = Attachments::open(dir.path().join("copy")).unwrap();
+    let error = copy.import_from(&source).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains(&"0".repeat(64)), "{error}");
+}

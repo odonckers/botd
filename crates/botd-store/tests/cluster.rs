@@ -14,7 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use botd_store::testing::{postgres_bin_dir, require_postgres};
-use botd_store::{Cluster, ClusterError, ClusterSpec, Target};
+use botd_store::{Cluster, ClusterError, ClusterSpec, Target, Tools};
 
 const CHILD_ROOT: &str = "BOTD_TEST_CLUSTER_CHILD";
 
@@ -216,6 +216,58 @@ fn logging_in_takes_the_password_in_the_file_beside_the_cluster() {
     std::fs::remove_file(&password_file).unwrap();
     let error = Cluster::start(&spec).err().expect("no password file");
     assert!(error.to_string().contains("password"), "{error}");
+}
+
+/// What `bot backup` does beside a server: reach the cluster it started, by
+/// its socket and its password file, and dump it with the programs of the
+/// version that made it. The password is not in the dump or in an error.
+#[test]
+fn a_cluster_a_server_runs_is_dumped_by_another_process_without_leaking_its_password() {
+    if !require_postgres() {
+        return;
+    }
+    let root = scratch();
+    let spec = ClusterSpec::in_dir(root.path());
+    let cluster = Cluster::start(&spec).unwrap();
+    assert!(spec.major().unwrap().is_some_and(|major| major >= 16));
+    assert!(spec.socket().exists());
+    let password = std::fs::read_to_string(root.path().join("password")).unwrap();
+    let password = password.trim();
+
+    let attached = spec.attach().unwrap();
+    let info = attached.inspect().unwrap();
+    assert!(
+        info.version.starts_with(char::is_numeric),
+        "{}",
+        info.version
+    );
+    assert!(info.size > 0);
+
+    let tools = Tools::find(None, Some(spec.data_dir())).unwrap();
+    let dump = root.path().join("database.dump");
+    tools.dump(&attached, &dump).unwrap();
+    let bytes = std::fs::read(&dump).unwrap();
+    assert!(
+        !bytes
+            .windows(password.len())
+            .any(|w| w == password.as_bytes())
+    );
+
+    // A login the server refuses says so without the password it was given.
+    let wrong = ClusterSpec::durable(
+        spec.data_dir().to_owned(),
+        root.path().join("wrong-password"),
+        spec.socket().parent().unwrap().to_owned(),
+        spec.log().to_owned(),
+    );
+    std::fs::write(root.path().join("wrong-password"), "hunter2-hunter2\n").unwrap();
+    let error = tools
+        .dump(&wrong.attach().unwrap(), &root.path().join("other.dump"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("password authentication failed"), "{error}");
+    assert!(!error.contains("hunter2"), "{error}");
+    cluster.stop().unwrap();
 }
 
 /// A password file that is not the cluster's is refused by the server at

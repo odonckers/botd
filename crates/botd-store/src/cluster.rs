@@ -209,6 +209,36 @@ impl ClusterSpec {
         &self.data_dir
     }
 
+    /// The directory `with_bin_dir` named, if one was.
+    pub fn bin_dir(&self) -> Option<&Path> {
+        self.bin_dir.as_deref()
+    }
+
+    /// The socket a running cluster listens on.
+    pub fn socket(&self) -> PathBuf {
+        self.socket_dir.join(SOCKET_FILE)
+    }
+
+    /// The major version of the cluster in the data directory, or `None`
+    /// while `initdb` has not made one.
+    pub fn major(&self) -> Result<Option<u32>, ClusterError> {
+        cluster_major(&self.data_dir)
+    }
+
+    /// The `botd` database of the cluster, as [`Cluster::target`] names it,
+    /// for a cluster this process did not start, such as the server's.
+    /// Nothing is started or connected: the password is read from its file,
+    /// and a connection that fails says whether anything is running.
+    pub fn attach(&self) -> Result<Target, ClusterError> {
+        let password = read_password(self)?;
+        Ok(Target::socket(
+            &self.socket_dir,
+            ROLE,
+            DATABASE,
+            password.as_deref(),
+        ))
+    }
+
     pub fn socket_dir(&self) -> &Path {
         &self.socket_dir
     }
@@ -441,6 +471,16 @@ impl Drop for Running {
     }
 }
 
+/// The directory [`Cluster::start`] would run the cluster in `data_dir` from,
+/// for programs beside `postgres` that must match its version, such as
+/// `pg_dump`. `data_dir` may not hold a cluster yet.
+pub(crate) fn cluster_bin_dir(
+    bin_dir: Option<&Path>,
+    data_dir: &Path,
+) -> Result<PathBuf, ClusterError> {
+    Binaries::find(bin_dir, Some(data_dir)).map(|bins| bins.dir)
+}
+
 impl Binaries {
     /// `postgres`, `initdb` and `pg_ctl` from one directory, so their
     /// versions agree: `bin_dir` if given, else the first directory the
@@ -521,7 +561,7 @@ fn too_old(bins: &Binaries) -> String {
 }
 
 /// The directories that may hold a PostgreSQL, in the order they are tried.
-fn search_dirs() -> Vec<PathBuf> {
+pub(crate) fn search_dirs() -> Vec<PathBuf> {
     let path: Vec<PathBuf> = std::env::var_os("PATH")
         .into_iter()
         .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
@@ -590,7 +630,7 @@ fn major_version(postgres: &Path) -> Option<u32> {
 /// The major version in `postgres (PostgreSQL) 16.4 (Debian 16.4-1)`, which
 /// is also what a release candidate or a development build, `17beta1` or
 /// `18devel`, starts with.
-fn parse_major(version: &str) -> Option<u32> {
+pub(crate) fn parse_major(version: &str) -> Option<u32> {
     let number = version.split_once("(PostgreSQL) ")?.1;
     let digits = number.len()
         - number
@@ -599,7 +639,7 @@ fn parse_major(version: &str) -> Option<u32> {
     number[..digits].parse().ok()
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 

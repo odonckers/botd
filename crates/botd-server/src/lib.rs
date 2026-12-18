@@ -142,6 +142,63 @@ fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
     move |error| ServeError::Io { what, error }
 }
 
+/// Where the database is and how to reach it, from `store.database`. Nothing
+/// is started or connected, so a command that works on the database without
+/// a server, such as `bot backup`, asks for this and decides what to do.
+pub enum DatabaseSpec {
+    /// The cluster botd runs under the data directory.
+    Managed(ClusterSpec),
+    /// The server of a URL, and the directory `store.postgres_bin` names for
+    /// the programs that work on it.
+    External {
+        target: Target,
+        bin_dir: Option<PathBuf>,
+    },
+}
+
+impl DatabaseSpec {
+    /// Reads `store.database` and `store.postgres_bin`.
+    pub fn new(paths: &XdgPaths, config: &Config) -> Result<Self, ServeError> {
+        use botd_config::value::StoreDatabase;
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let bin_dir = match config.store.postgres_bin.get() {
+            None => None,
+            Some(dir) => Some(dir.resolve(home.as_deref()).ok_or_else(|| {
+                ServeError::Database(
+                    format!(
+                        "store.postgres_bin is {}, and HOME is not set",
+                        dir.as_str()
+                    )
+                    .into(),
+                )
+            })?),
+        };
+        match &config.store.database {
+            StoreDatabase::Url(url) => {
+                let target = Target::from_url(url).map_err(|e| {
+                    ServeError::Database(
+                        BadSetting {
+                            key: "store.database",
+                            source: Box::new(e),
+                        }
+                        .into(),
+                    )
+                })?;
+                Ok(Self::External { target, bin_dir })
+            }
+            StoreDatabase::Managed => Ok(Self::Managed(
+                ClusterSpec::durable(
+                    paths.path(Location::Database),
+                    paths.path(Location::DatabasePassword),
+                    paths.dir(Dir::Runtime).to_owned(),
+                    paths.path(Location::Logs).join("postgres.log"),
+                )
+                .with_bin_dir(bin_dir),
+            )),
+        }
+    }
+}
+
 /// The database the engine opens: the PostgreSQL cluster botd runs, or the
 /// server of a URL. `store.database` says which.
 enum Database {
@@ -152,38 +209,9 @@ enum Database {
 impl Database {
     /// Starts the managed cluster or reads the URL.
     async fn open(paths: &XdgPaths, config: &Config) -> Result<Self, ServeError> {
-        use botd_config::value::StoreDatabase;
-        match &config.store.database {
-            StoreDatabase::Url(url) => Target::from_url(url).map(Self::External).map_err(|e| {
-                ServeError::Database(
-                    BadSetting {
-                        key: "store.database",
-                        source: Box::new(e),
-                    }
-                    .into(),
-                )
-            }),
-            StoreDatabase::Managed => {
-                let home = std::env::var_os("HOME").map(PathBuf::from);
-                let bin_dir = match config.store.postgres_bin.get() {
-                    None => None,
-                    Some(dir) => Some(dir.resolve(home.as_deref()).ok_or_else(|| {
-                        ServeError::Database(
-                            format!(
-                                "store.postgres_bin is {}, and HOME is not set",
-                                dir.as_str()
-                            )
-                            .into(),
-                        )
-                    })?),
-                };
-                let spec = ClusterSpec::durable(
-                    paths.path(Location::Database),
-                    paths.path(Location::DatabasePassword),
-                    paths.dir(Dir::Runtime).to_owned(),
-                    paths.path(Location::Logs).join("postgres.log"),
-                )
-                .with_bin_dir(bin_dir);
+        match DatabaseSpec::new(paths, config)? {
+            DatabaseSpec::External { target, .. } => Ok(Self::External(target)),
+            DatabaseSpec::Managed(spec) => {
                 // The cluster's client runs its own runtime, which a thread
                 // of this one cannot host.
                 tokio::task::spawn_blocking(move || Cluster::start(&spec))

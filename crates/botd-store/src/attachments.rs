@@ -10,6 +10,13 @@ use uuid::Uuid;
 
 const TEMP_PREFIX: &str = ".tmp-";
 
+/// What [`Attachments::import_from`] copied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Copied {
+    pub files: u64,
+    pub bytes: u64,
+}
+
 /// The attachment folder. A file is named by the 64 lowercase hex digits of
 /// its bytes' SHA-256, which is its [`ContentHash`] without the `sha256:`
 /// prefix. Files are immutable once written.
@@ -62,6 +69,52 @@ impl Attachments {
             let _ = fs::remove_file(&temp);
         }
         result
+    }
+
+    /// Copies every file of the attachment folder `from` into this one, and
+    /// says how many and how many bytes. `from` may be the folder of a
+    /// running server: nothing in it is changed, and it is not opened with
+    /// [`open`](Self::open), which removes the temporary files of a `put` in
+    /// progress. A file `from` loses while this runs, because the activity
+    /// log was pruned, is skipped. A folder that does not exist holds
+    /// nothing.
+    ///
+    /// Each file is stored by what its bytes hash to. One whose name is not
+    /// that hash is corrupt, and the copy fails with
+    /// [`io::ErrorKind::InvalidData`] naming it, so a backup never keeps
+    /// bytes that its restore would refuse.
+    pub fn import_from(&self, from: &Path) -> io::Result<Copied> {
+        let entries = match fs::read_dir(from) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Copied::default()),
+            Err(e) => return Err(e),
+        };
+        let mut copied = Copied::default();
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(TEMP_PREFIX) {
+                continue;
+            }
+            let file = match File::open(entry.path()) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            let bytes = file.metadata()?.len();
+            if self.put(file)?.hex() != name {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "attachment {} does not match its name",
+                        entry.path().display()
+                    ),
+                ));
+            }
+            copied.files += 1;
+            copied.bytes += bytes;
+        }
+        Ok(copied)
     }
 
     /// Opens a stored file for reading, at its start, once its bytes are

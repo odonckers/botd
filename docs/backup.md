@@ -40,7 +40,7 @@ The folder is written under a temporary name and renamed when it is complete, so
 - **Server stopped, managed database.** It starts the cluster for the length of the backup and stops it again. If a server starts meanwhile, that server stops with `already running`, as it does beside any other maintenance command.
 - **`store.database` is a URL.** It dumps from your server, whether or not `botd` runs.
 
-It uses `pg_dump` from the PostgreSQL botd found for the managed cluster, or, for your own server, the newest `pg_dump` it finds where `store.postgres_bin` says. A `pg_dump` older than the server refuses, and botd prints why. Install a newer PostgreSQL or set `store.postgres_bin`.
+It uses `pg_dump` from the PostgreSQL that runs the managed cluster. For your own server it uses the one in `store.postgres_bin`, or when that is empty the newest `pg_dump` it finds in the places botd looks for PostgreSQL. A `pg_dump` older than the server refuses, and botd prints why. Install a newer PostgreSQL or set `store.postgres_bin`.
 
 No secret goes into the backup's name or the command's output. The managed cluster's password is passed to `pg_dump` in its environment and is not in the dump.
 
@@ -80,7 +80,7 @@ bot restore ~/.local/share/botd/backups/botd-20261218-130501
 botd
 ```
 
-The restore creates a new managed cluster, with a new password, loads the dump into it in one transaction, and stops it again. A restore that fails leaves the database empty. Start `botd` as usual afterwards. It finds the log, so it does not import `botd.db` again.
+The restore creates a new managed cluster, with a new password, loads the dump into it in one transaction, and stops it again. A restore that fails leaves the database empty, and for the managed database it removes the cluster it made, so you can run it again. Start `botd` as usual afterwards. It finds the log, so it does not import `botd.db` again.
 
 A backup restores into the same major version of PostgreSQL or a newer one, and into a botd of the version that made it or a newer one. A botd refuses a database written by a newer botd.
 

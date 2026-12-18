@@ -1365,6 +1365,42 @@ impl.Bind(ref.component("cli")) {
     owns = [impl.glob("crates/botd/**")]
 }
 
+impl.Bind(ref.component("cli").operation("backup")) {
+    code = [impl.symbol("make", file = "crates/botd/src/backup.rs", purpose = "bot backup: picks the folder, takes the server lock or reaches the running cluster, dumps the database with pg_dump, copies the attachments after it, and renames the folder from its temporary name.")]
+    verified_by = [
+        impl.symbol("a_backup_holds_the_dump_and_the_attachments_and_never_replaces_one", file = "crates/botd/tests/backup.rs", purpose = "A backup is an owner-only folder with database.dump and attachments/, copies a file and not a write in progress, leaves the server's folder as it was, refuses a folder that exists and one whose parent is missing, and leaves no temporary folder.")
+        impl.symbol("a_backup_with_no_name_goes_under_the_data_directory_by_the_time", file = "crates/botd/tests/backup.rs", purpose = "With no name the folder is backups/botd-<UTC time>, owner-only.")
+        impl.symbol("the_managed_database_is_backed_up_and_restored_with_no_server_running", file = "crates/botd/tests/backup.rs", purpose = "With no server, a backup starts the managed cluster and stops it again; with no cluster there is nothing to back up and it says so.")
+        impl.symbol("a_backup_beside_a_running_server_uses_its_cluster_and_leaves_it_running", file = "crates/botd/tests/backup.rs", purpose = "With a server holding the lock, a backup dumps from the server's cluster and leaves it running.")
+        impl.symbol("a_dump_restores_the_log_the_read_models_and_the_scoped_reads", file = "crates/botd-store/tests/backup.rs", purpose = "A dump restores the log, the read models and row-level security, and the roles that scope reads are made again.")
+        impl.symbol("a_dump_is_one_snapshot_while_commits_land", file = "crates/botd-store/tests/backup.rs", purpose = "A dump taken while transactions commit never holds half of one.")
+        impl.symbol("a_folder_is_copied_whole_without_touching_the_source", file = "crates/botd-store/tests/attachments.rs", purpose = "The attachments are copied from a live folder without removing its temporary files, and a folder that is not there holds nothing.")
+        impl.symbol("a_cluster_a_server_runs_is_dumped_by_another_process_without_leaking_its_password", file = "crates/botd-store/tests/cluster.rs", purpose = "A process that did not start the cluster reaches it by its socket and password file, dumps it with the programs of its version, and neither the dump nor an error holds the password.")
+    ]
+    unverified = [impl.Gap { reason = "Attachments are copied after the dump, and a file the activity log prune removes in between is missing from the backup while the dump still links it. Nothing holds the prune back during a backup." }]
+}
+
+impl.Bind(ref.component("cli").operation("restore")) {
+    code = [impl.symbol("load", file = "crates/botd/src/backup.rs", purpose = "bot restore: takes the server lock, makes a new managed cluster or checks the URL's database is empty, copies the attachments, loads the dump in one transaction, and removes the cluster it made when that fails.")]
+    verified_by = [
+        impl.symbol("a_restore_brings_back_the_tables_and_the_attachments_and_goes_over_nothing", file = "crates/botd/tests/backup.rs", purpose = "A restore loads the tables and the attachments into an empty database, and a second restore into it is refused with the data kept.")
+        impl.symbol("a_restore_waits_for_the_server_and_a_folder_that_is_not_a_backup_is_refused", file = "crates/botd/tests/backup.rs", purpose = "A held server lock refuses a restore before anything changes, and so does a folder with no database.dump.")
+        impl.symbol("a_restore_that_fails_removes_the_cluster_it_made_so_the_next_can_make_another", file = "crates/botd/tests/backup.rs", purpose = "A truncated dump fails the restore and leaves no cluster or password, and the whole backup then restores.")
+        impl.symbol("a_database_that_holds_tables_is_not_restored_into", file = "crates/botd-store/tests/backup.rs", purpose = "A database with tables is refused and keeps its rows.")
+        impl.symbol("a_restore_that_fails_leaves_the_database_empty", file = "crates/botd-store/tests/backup.rs", purpose = "A dump that is cut short loads nothing.")
+    ]
+    unverified = [impl.Gap { reason = "A backup whose attachment file does not match its name is refused after the files before it were copied, so a retry copies them again; and the restore does not check that the dump's schema is one this build opens. botd refuses a newer database when it starts." }]
+}
+
+impl.Bind(ref.component("cli").operation("status")) {
+    code = [impl.symbol("database", file = "crates/botd/src/status.rs", purpose = "The database section of botd status: managed or the user's own, whether it answers, its version, folder and socket or URL, and its size, or the folder's size when the managed cluster is stopped.")]
+    verified_by = [
+        impl.symbol("status_shows_the_users_own_database_and_no_password", file = "crates/botd/tests/backup.rs", purpose = "The user's own database shows its URL, version and size, a server that is not there shows running no and a problem, and the password in the environment is printed nowhere.")
+        impl.symbol("status_shows_a_managed_database_that_is_not_running", file = "crates/botd/tests/backup.rs", purpose = "A managed database that is not running shows its folder, its socket and its size on disk, and starts nothing.")
+        impl.symbol("botd_status_shows_botmemd_running_on_its_socket", file = "crates/botd/tests/session.rs", purpose = "botd status shows botmemd's unit, socket and data folder, and running only when its socket answers.")
+    ]
+}
+
 impl.Bind(ref.component("cli").operation("log")) {
     code = [impl.symbol("log", file = "crates/botd/src/log.rs", purpose = "bot log: the listing and its filters, spans, show, sql, prune and follow, as one line a step or as JSON, with control characters printed as spaces.")]
     verified_by = [
