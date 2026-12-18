@@ -14,7 +14,7 @@ use crate::model::{
     Command, Data, Draft, DraftKey, Effect, Event, Focus, Mode, Model, Overlay, Screen,
 };
 use crate::side::{Hit, MenuPick};
-use crate::tasks::{Card, Target};
+use crate::tasks::{Card, CardId, Target};
 use crate::transcript;
 use crate::view::{self, Pick};
 use crate::vim;
@@ -694,11 +694,15 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
             match pick {
                 MenuPick::Details => {
                     model.overlay = Some(Overlay::Details {
-                        target: card.root.target,
+                        target: card.id.target(),
                         scroll: 0,
                     });
                 }
-                MenuPick::Chat => chat(model, card.id.chat()),
+                MenuPick::Chat => {
+                    if let Some(thread) = card.chat {
+                        chat(model, thread);
+                    }
+                }
                 MenuPick::Open(target) => open_target(model, target),
             }
         }
@@ -712,15 +716,15 @@ fn task_action(model: &mut Model, action: Action, data: &Data) {
         Action::Details => {
             if let Some(card) = acted_card(model, data) {
                 model.overlay = Some(Overlay::Details {
-                    target: card.root.target,
+                    target: card.id.target(),
                     scroll: 0,
                 });
             }
         }
         Action::Chat => {
             let thread = match model.overlay {
-                Some(Overlay::Details { target, .. }) => Some(details_thread(target)),
-                _ => acted_card(model, data).map(|c| c.id.chat()),
+                Some(Overlay::Details { target, .. }) => details_thread(model, data, target),
+                _ => acted_card(model, data).and_then(|c| c.chat),
             };
             if let Some(thread) = thread {
                 chat(model, thread);
@@ -770,16 +774,23 @@ fn open_target(model: &mut Model, target: Target) {
             model.overlay = None;
             open(model, Pick::Thread(thread));
         }
+        Target::Task(task) => {
+            model.overlay = Some(Overlay::Task {
+                card: CardId::Task(task),
+                selected: 0,
+            });
+        }
         Target::Agent { .. } => {
             model.overlay = Some(Overlay::Details { target, scroll: 0 });
         }
     }
 }
 
-/// The thread a details overlay belongs to.
-const fn details_thread(target: Target) -> ThreadId {
+/// The thread a details overlay's chat is in.
+fn details_thread(model: &Model, data: &Data, target: Target) -> Option<ThreadId> {
     match target {
-        Target::Thread(thread) | Target::Agent { thread, .. } => thread,
+        Target::Thread(thread) | Target::Agent { thread, .. } => Some(thread),
+        Target::Task(task) => crate::tasks::card(model, data, CardId::Task(task))?.chat,
     }
 }
 

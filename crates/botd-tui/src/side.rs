@@ -155,7 +155,7 @@ fn card_rows(
         line: side(vec![Span::styled(clip(&card.doing, inner), dim())]),
         hit: Some(Hit::Card(n)),
     });
-    let nodes = card.root.walk();
+    let nodes = card.nodes();
     if model.folded.contains(&card.id) {
         let text = format!("▸ {} threads", nodes.len());
         rows.push(Row {
@@ -250,7 +250,7 @@ pub fn menu(model: &Model, card: &Card, width: u16) -> Vec<(Line<'static>, MenuP
             MenuPick::Chat,
         ),
     ];
-    for (path, node) in card.root.walk() {
+    for (path, node) in card.nodes() {
         let (mark, style) = node.state.mark(model.spin);
         let branch = tasks::branch(&path);
         let room = width.saturating_sub(text_width(&branch) + 6);
