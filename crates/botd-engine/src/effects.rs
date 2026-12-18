@@ -104,6 +104,19 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    /// Whether the effect carries a message or a hand-off from one stream to
+    /// another, so what it commits keeps the origin of what it carries.
+    pub(crate) const fn relays(self) -> bool {
+        matches!(
+            self,
+            Self::InboxQueue
+                | Self::HandOff
+                | Self::HandBack
+                | Self::HandedReport
+                | Self::WorkerResult
+        )
+    }
+
     const fn name(self) -> &'static str {
         match self {
             Self::StartTurn => "provider.start_turn",

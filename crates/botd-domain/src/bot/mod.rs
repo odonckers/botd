@@ -25,7 +25,7 @@ use crate::thread::FirstTurn;
 use crate::vocab::ThreadSpec;
 
 pub use captures::{Capture, FileAs, Filed};
-pub use handoff::{HandOffSpec, Handed, Origin};
+pub use handoff::{HandOffSpec, Handed, HandedFrom};
 
 /// What the engine records on a bot.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -99,7 +99,7 @@ pub enum BotEngineCommand {
     /// the other bot minted.
     ReceiveTask {
         task: TaskId,
-        origin: Origin,
+        origin: HandedFrom,
         title: String,
         brief: String,
         #[serde(default, skip_serializing_if = "Hops::is_zero")]
@@ -197,7 +197,7 @@ pub enum BotEvent {
     /// thread to read it.
     TaskReceived {
         task: TaskId,
-        origin: Origin,
+        origin: HandedFrom,
         title: String,
         brief: String,
         #[serde(default, skip_serializing_if = "Hops::is_zero")]

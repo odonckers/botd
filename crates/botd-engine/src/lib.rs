@@ -49,12 +49,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
-    ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StepKind,
-    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    ActivityAnswer, ActivityBound, ActivityQuery, Address, BotId, BotName, CommandId, DaemonName,
+    Delta, LogId, MemoryAnswer, MemoryCall, Mind, Origin, ProjectCommand, ProjectId,
+    ProviderInstanceId, RecordedEvent, StepKind, StreamId, ThreadCommand, ThreadId, Timestamp,
+    TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
-use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
+use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
@@ -94,8 +95,35 @@ const COMMITTED_BUFFER: usize = 1024;
 /// Deltas are best effort: the settled item replaces them.
 const DELTA_BUFFER: usize = 1024;
 
+/// Who this daemon is, for the addresses it writes into origins: its name,
+/// and the person who runs it, whom every front end on its socket stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    daemon: DaemonName,
+    owner: Address,
+}
+
+impl Identity {
+    /// The daemon named `daemon`, run by the account `account`.
+    pub fn new(daemon: DaemonName, account: &str) -> Self {
+        let owner = Address::person(account, &daemon);
+        Self { daemon, owner }
+    }
+
+    pub const fn daemon(&self) -> &DaemonName {
+        &self.daemon
+    }
+
+    /// The person who runs the daemon.
+    pub const fn owner(&self) -> &Address {
+        &self.owner
+    }
+}
+
 /// What the engine needs to start.
 pub struct EngineConfig {
+    /// The daemon's name and its owner.
+    pub identity: Identity,
     /// The PostgreSQL database that holds the log.
     pub database: Target,
     /// The SQLite `botd.db` that botd wrote before 0.2. If the file is there
@@ -290,6 +318,7 @@ pub(crate) struct Shared {
     /// may call it.
     tool_endpoint: Option<String>,
     tokens: Arc<tools::Tokens>,
+    identity: Identity,
 }
 
 /// The thread actors, by thread.
@@ -308,6 +337,18 @@ enum Slot {
 }
 
 impl Shared {
+    /// The daemon acting on its own, for `acting_for`.
+    pub(crate) fn daemon_origin(&self, acting_for: Vec<Address>) -> Origin {
+        Origin::daemon(self.identity.daemon(), acting_for)
+    }
+
+    /// The address of a bot of this daemon, `None` for one the bot files do
+    /// not declare now.
+    pub(crate) fn bot_address(&self, bot: BotId) -> Option<Address> {
+        let decl = self.bots.decl(bot)?;
+        Address::bot(decl.name.as_str(), self.identity.daemon()).ok()
+    }
+
     fn actors(&self) -> std::sync::MutexGuard<'_, Actors> {
         // Nothing panics while holding the lock, and the table stays
         // consistent if something did.
@@ -434,8 +475,14 @@ impl Engine {
             .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
             .map_err(EngineError::Open)?
         };
-        let steps = steps::start(&database, durability, sink, &config.activity)
-            .map_err(EngineError::Store)?;
+        let steps = steps::start(
+            &database,
+            durability,
+            sink,
+            &config.activity,
+            config.identity.daemon().clone(),
+        )
+        .map_err(EngineError::Store)?;
         let bots = Arc::new(bots::Registry::new(config.bots.as_ref()));
         let memory = config
             .memory
@@ -473,6 +520,7 @@ impl Engine {
                 log: Arc::new(ActivityLog::new(database, attachments)),
                 tool_endpoint: config.tool_endpoint,
                 tokens: Arc::default(),
+                identity: config.identity,
             }),
         };
         match engine.recover(reaped).await {
@@ -487,6 +535,11 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+
+    /// Who this daemon is.
+    pub fn identity(&self) -> &Identity {
+        &self.shared.identity
     }
 
     /// Starts an actor for every thread with a turn in flight, a pending
@@ -582,6 +635,7 @@ impl Engine {
         &self,
         thread: ThreadId,
         id: CommandId,
+        origin: Origin,
         command: ThreadCommand,
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
@@ -590,12 +644,20 @@ impl Engine {
                 id,
                 Some(&command),
                 &steps::Refusal::ReservedId,
-                Via::User,
+                &origin,
             ));
             return Err(EngineError::ReservedCommandId(id));
         }
         let (reply, rx) = oneshot::channel();
-        self.shared.send(thread, Msg::Client { id, command, reply });
+        self.shared.send(
+            thread,
+            Msg::Client {
+                id,
+                command,
+                origin,
+                reply,
+            },
+        );
         rx.await.map_err(|_| EngineError::Unavailable)?
     }
 
@@ -610,6 +672,7 @@ impl Engine {
         &self,
         project: ProjectId,
         id: CommandId,
+        origin: Origin,
         command: ProjectCommand,
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
@@ -618,7 +681,7 @@ impl Engine {
         if self.shared.stopping() {
             return Err(EngineError::Unavailable);
         }
-        self.project_fact(project, id, command).await
+        self.project_fact(project, id, origin, command).await
     }
 
     /// Passes a curation call to the memory server as `bot`'s agent and
@@ -658,7 +721,11 @@ impl Engine {
     /// or an RFC 3339 instant, and the body files no step left links, and
     /// records that it did. Returns how many steps. Never deletes an event.
     /// Only an operator may ask.
-    pub async fn prune_activity(&self, before: ActivityBound) -> Result<u64, ActivityError> {
+    pub async fn prune_activity(
+        &self,
+        origin: Origin,
+        before: ActivityBound,
+    ) -> Result<u64, ActivityError> {
         let log = Arc::clone(&self.shared.log);
         let asked = match &before {
             ActivityBound::Ago(_) => format!("more than {before} ago"),
@@ -680,7 +747,7 @@ impl Engine {
                     }
                 ),
             )
-            .via(Via::User),
+            .by(origin),
         );
         Ok(pruned.steps)
     }

@@ -39,6 +39,7 @@ async fn start(
         memory,
         activity: botd_engine::ActivityConfig::new(dir.join("attachments")),
         tool_endpoint: None,
+        identity: botd_engine::Identity::new(botd_domain::DaemonName::new("test").unwrap(), "owen"),
     })
     .await
     .unwrap();

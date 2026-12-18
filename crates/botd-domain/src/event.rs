@@ -13,6 +13,7 @@ use crate::bot::BotEvent;
 use crate::id::{
     BotId, CommandId, ProjectId, Sequence, StreamId, StreamVersion, ThreadId, Timestamp,
 };
+use crate::origin::Origin;
 use crate::project::ProjectEvent;
 use crate::thread::ThreadEvent;
 
@@ -125,5 +126,8 @@ pub struct RecordedEvent {
     pub command: CommandId,
     /// When it was committed, as the committing caller's clock read.
     pub recorded_at: Timestamp,
+    /// Who wrote it, how it came in and whom it acts for. `None` for an
+    /// event written before origins existed.
+    pub origin: Option<Origin>,
     pub event: Event,
 }

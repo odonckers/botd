@@ -4,6 +4,7 @@
 
 mod support;
 
+use botd_store::testing::origin;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,6 +32,7 @@ async fn interrupt(engine: &Engine, n: u128, turn: TurnId) -> Outcome {
         .dispatch(
             THREAD,
             CommandId::from_u128(0x1_0000 + n),
+            origin(),
             ThreadCommand::Interrupt { turn },
         )
         .await

@@ -22,7 +22,7 @@ use super::{Bot, BotEvent};
 /// Where a task a bot received came from.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct Origin {
+pub struct HandedFrom {
     /// The bot that handed it over, and will read how it ended.
     pub bot: BotId,
     /// Every bot the task passed through on the way here, the one that
@@ -129,7 +129,7 @@ impl Bot {
     pub(super) fn receive(
         &self,
         task: TaskId,
-        origin: &Origin,
+        origin: &HandedFrom,
         title: &str,
         brief: &str,
         hops: Hops,

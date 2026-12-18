@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use botd_config::Config;
 use botd_config::value::{ModelOptions, ModelRef, OptionValue, PermissionMode as ModeValue};
-use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
-use botd_engine::ProviderDriver;
+use botd_domain::{DaemonName, ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
+use botd_engine::{Identity, ProviderDriver};
 use botd_protocol::{ProviderInfo, ServerInfo, ThreadDefaults};
 
 /// The model id a server asks for when neither the client nor
@@ -45,20 +45,30 @@ impl Info {
     }
 }
 
+/// Who this daemon is: the name `[server] name` gives, or the machine's host
+/// name when it gives none, and the account that runs the server as the
+/// person the daemon's owner is.
+pub(crate) fn identity(config: &Config) -> Identity {
+    let daemon = match config.server.name.as_str() {
+        "" => DaemonName::from_host(&rustix::system::uname().nodename().to_string_lossy()),
+        // The configuration only lets a daemon name through.
+        name => DaemonName::new(name).unwrap_or_else(|_| DaemonName::from_host(name)),
+    };
+    let account = ["USER", "LOGNAME"]
+        .iter()
+        .find_map(|var| std::env::var(var).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_default();
+    Identity::new(daemon, &account)
+}
+
 /// What `describe_server` answers when the server starts.
 pub(crate) fn server_info(
     config: &Config,
+    identity: &Identity,
     drivers: &[Arc<dyn ProviderDriver>],
     asks: &Path,
 ) -> ServerInfo {
-    let name = if config.server.name.as_str().is_empty() {
-        rustix::system::uname()
-            .nodename()
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        config.server.name.as_str().to_owned()
-    };
+    let name = identity.daemon().to_string();
     let providers: Vec<ProviderInfo> = drivers
         .iter()
         .map(|d| ProviderInfo {

@@ -6,6 +6,7 @@ use botd_domain::{
     CommandId, Event, ProjectCommand, ProjectEvent, ProjectStream, Rejection, TurnPhase,
 };
 use botd_engine::{EngineError, Outcome};
+use botd_store::testing::origin;
 use support::{Env, PROJECT, THREAD, create_thread, send, turn, wait_phase};
 
 #[test]
@@ -39,7 +40,7 @@ async fn a_project_command_commits_once_and_reaches_subscribers() {
     let id = CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0001);
 
     let first = engine
-        .dispatch_project(PROJECT, id, create("/srv/demo"))
+        .dispatch_project(PROJECT, id, origin(), create("/srv/demo"))
         .await
         .unwrap();
     let Outcome::Accepted { events } = &first else {
@@ -73,7 +74,7 @@ async fn a_project_command_commits_once_and_reaches_subscribers() {
 
     // Retried under its id, even as a different command: the first outcome.
     let again = engine
-        .dispatch_project(PROJECT, id, ProjectCommand::Remove)
+        .dispatch_project(PROJECT, id, origin(), ProjectCommand::Remove)
         .await
         .unwrap();
     assert_eq!(again, first);
@@ -85,6 +86,7 @@ async fn a_project_command_commits_once_and_reaches_subscribers() {
         .dispatch_project(
             PROJECT,
             CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0002),
+            origin(),
             create("/elsewhere"),
         )
         .await
@@ -103,7 +105,7 @@ async fn a_project_command_under_a_derived_id_is_refused() {
     let (engine, _) = env.start(SCRIPT).await;
     let derived = CommandId::from_uuid(uuid_v5());
     let refused = engine
-        .dispatch_project(PROJECT, derived, create("/srv/demo"))
+        .dispatch_project(PROJECT, derived, origin(), create("/srv/demo"))
         .await;
     assert!(
         matches!(refused, Err(EngineError::ReservedCommandId(_))),
@@ -124,6 +126,7 @@ async fn a_threads_session_runs_in_its_project_folder() {
         .dispatch_project(
             PROJECT,
             CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0003),
+            origin(),
             create(root.to_str().unwrap()),
         )
         .await
@@ -157,6 +160,7 @@ async fn a_thread_of_the_asks_project_runs_untrusted_in_a_folder_of_its_own() {
         .dispatch_project(
             PROJECT,
             CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0004),
+            origin(),
             create(asks.to_str().unwrap()),
         )
         .await
@@ -167,6 +171,7 @@ async fn a_thread_of_the_asks_project_runs_untrusted_in_a_folder_of_its_own() {
         .dispatch_project(
             PROJECT,
             CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0007),
+            origin(),
             ProjectCommand::Trust,
         )
         .await
@@ -212,6 +217,7 @@ async fn only_a_project_the_user_trusted_opens_trusted_sessions() {
         .dispatch_project(
             PROJECT,
             CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0005),
+            origin(),
             create(root.to_str().unwrap()),
         )
         .await
@@ -229,6 +235,7 @@ async fn only_a_project_the_user_trusted_opens_trusted_sessions() {
         .dispatch_project(
             PROJECT,
             CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0006),
+            origin(),
             ProjectCommand::Trust,
         )
         .await
@@ -270,6 +277,7 @@ async fn a_thread_stops_loading_project_config_on_its_next_turn_once_untrusted()
             .dispatch_project(
                 PROJECT,
                 CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0000 + id),
+                origin(),
                 command,
             )
             .await
@@ -286,6 +294,7 @@ async fn a_thread_stops_loading_project_config_on_its_next_turn_once_untrusted()
         .dispatch_project(
             PROJECT,
             CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0009),
+            origin(),
             ProjectCommand::Untrust,
         )
         .await

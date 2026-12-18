@@ -34,7 +34,11 @@ pub(crate) async fn submit(
         title,
         project,
     };
-    match context.engine.submit_task(command, request).await {
+    match context
+        .engine
+        .submit_task(command, context.origin(), request)
+        .await
+    {
         Ok(submitted) => ServerFrame::Response(ResponseFrame {
             id,
             body: ResponseBody::TaskSubmitted {
@@ -76,7 +80,11 @@ pub(crate) async fn command(
     command_id: CommandId,
     command: BotCommand,
 ) -> ServerFrame {
-    match context.engine.bot_command(bot, command_id, command).await {
+    match context
+        .engine
+        .bot_command(bot, command_id, context.origin(), command)
+        .await
+    {
         Ok(Outcome::Rejected(Rejection::NotCreated)) => error(
             id,
             ErrorCode::NoSuchBot,

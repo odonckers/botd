@@ -9,7 +9,7 @@
 use botd_domain::{Attention, EngineCommand, Raise, TurnId, Withdraw};
 use uuid::Uuid;
 
-use super::commit::Id;
+use super::commit::{Id, Who};
 use super::{Actor, Fatal, Msg};
 use crate::bots::{self, MemoryFault, REMEMBER_RETRY, RememberJob};
 use crate::effects::{self, Effect};
@@ -126,7 +126,7 @@ impl Actor {
             },
         };
         if let botd_store::Outcome::Rejected(rejection) = self
-            .commit(Id::Derived(id), |s| s.decide_engine(&command))
+            .commit(Id::Derived(id), Who::Daemon, |s| s.decide_engine(&command))
             .await?
         {
             tracing::warn!(thread = %self.id, %rejection, "the memory item was refused");

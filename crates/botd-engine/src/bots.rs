@@ -311,7 +311,8 @@ impl Engine {
         thread: ThreadId,
         command: ThreadCommand,
     ) -> Result<(), EngineError> {
-        match self.dispatch(thread, fresh_id(), command).await? {
+        let origin = self.shared.daemon_origin(Vec::new());
+        match self.dispatch(thread, fresh_id(), origin, command).await? {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
                 "the standing thread of {} refused its new settings: {rejection}",
@@ -348,7 +349,10 @@ impl Engine {
         let Some(command) = command else {
             return Ok(project);
         };
-        let outcome = self.project_fact(project, fresh_id(), command).await?;
+        let origin = self.shared.daemon_origin(Vec::new());
+        let outcome = self
+            .project_fact(project, fresh_id(), origin, command)
+            .await?;
         match outcome {
             Outcome::Accepted { .. } => Ok(project),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
@@ -362,7 +366,12 @@ impl Engine {
     /// owes. A refusal is an error: a bot's own facts are the engine's to
     /// get right.
     async fn dispatch_bot(&self, bot: BotId, command: BotEngineCommand) -> Result<(), EngineError> {
-        match stream::bot_fact(&self.shared, bot, fresh_id(), move |s| s.decide(&command)).await? {
+        let origin = self.shared.daemon_origin(Vec::new());
+        match stream::bot_fact(&self.shared, bot, fresh_id(), origin, move |s| {
+            s.decide(&command)
+        })
+        .await?
+        {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
                 "the bot's stream refused a fact: {rejection}"

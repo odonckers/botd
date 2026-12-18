@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use botd_domain::{CommandId, ProjectCommand, ProjectId, ProjectSelector, ProjectStream};
+use botd_domain::{CommandId, Origin, ProjectCommand, ProjectId, ProjectSelector, ProjectStream};
 use botd_store::{MAX_PAGE, Outcome, ProjectView};
 use uuid::Uuid;
 
@@ -22,9 +22,10 @@ impl Engine {
         &self,
         project: ProjectId,
         id: CommandId,
+        origin: Origin,
         command: ProjectCommand,
     ) -> Result<Outcome, EngineError> {
-        stream::dispatch::<ProjectStream>(&self.shared, project, id, move |s| {
+        stream::dispatch::<ProjectStream>(&self.shared, project, id, origin, move |s| {
             Ok((s.decide(&command)?, Vec::new()))
         })
         .await
@@ -60,6 +61,7 @@ impl Engine {
     pub(crate) async fn resolve_project(
         &self,
         selector: &ProjectSelector,
+        origin: &Origin,
     ) -> Result<ProjectId, SubmitError> {
         match selector {
             ProjectSelector::Name { name } => self
@@ -68,7 +70,7 @@ impl Engine {
                 .ok_or_else(|| {
                     SubmitError::ProjectNotFound(format!("no project is titled `{name}`"))
                 }),
-            ProjectSelector::Path { path } => self.open_project_at(Path::new(path)).await,
+            ProjectSelector::Path { path } => self.open_project_at(Path::new(path), origin).await,
         }
     }
 
@@ -79,7 +81,11 @@ impl Engine {
     /// A project that was removed is not the folder's project any more, so
     /// the folder gets a new one, with an id that comes from how many were
     /// removed before it: two requests that race to open the folder open one.
-    async fn open_project_at(&self, path: &Path) -> Result<ProjectId, SubmitError> {
+    async fn open_project_at(
+        &self,
+        path: &Path,
+        origin: &Origin,
+    ) -> Result<ProjectId, SubmitError> {
         let not_found =
             |why: &str| SubmitError::ProjectNotFound(format!("{}: {why}", path.display()));
         if !path.is_absolute() {
@@ -109,7 +115,12 @@ impl Engine {
             .file_name()
             .map_or_else(|| root.clone(), |n| n.to_string_lossy().into_owned());
         match self
-            .project_fact(id, command, ProjectCommand::Create { title, root })
+            .project_fact(
+                id,
+                command,
+                origin.clone(),
+                ProjectCommand::Create { title, root },
+            )
             .await?
         {
             Outcome::Accepted { .. } => Ok(id),

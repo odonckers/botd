@@ -43,7 +43,7 @@ mod target;
 pub mod testing;
 mod url;
 
-pub use activity::{DEFAULT_INLINE_LIMIT, NewStep, Phase, PreparedStep, SpanId, StepSink, Via};
+pub use activity::{DEFAULT_INLINE_LIMIT, NewStep, Phase, PreparedStep, SpanId, StepSink};
 pub use attachments::{Attachments, Copied};
 pub use backup::{BackupError, EmptyDatabase, Find, Tools, ensure_empty, ensure_store};
 pub use batch::{

@@ -2,6 +2,7 @@
 //! effect still owes, which refusals a receipt keeps, and a thread whose
 //! batch the store refuses every time.
 
+use botd_store::testing::origin;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -171,6 +172,7 @@ impl Harness {
             memory: Err("no memory in these tests".to_owned()),
             activity: crate::ActivityConfig::new(dir.path().join("attachments")),
             tool_endpoint: None,
+            identity: crate::Identity::new(botd_domain::DaemonName::new("test").unwrap(), "owen"),
         })
         .await
         .unwrap();
@@ -204,6 +206,7 @@ impl Harness {
             running: BTreeSet::new(),
             settling: Vec::new(),
             redelivery: super::Redelivery::default(),
+            cause: Vec::new(),
         };
         (actor, reports)
     }
@@ -220,15 +223,27 @@ async fn a_refusal_under_a_derived_id_is_not_kept_and_a_clients_is() {
     let accept = |s: &ThreadStream| s.decide(&create);
 
     let derived = Id::Derived(effects::derived("test", THREAD, TURN.as_uuid()));
-    let first = actor.commit(derived, refuse).await.unwrap();
+    let first = actor
+        .commit(derived, Who::Given(&origin()), refuse)
+        .await
+        .unwrap();
     assert_eq!(first, Outcome::Rejected(Rejection::EmptyMessage));
-    let again = actor.commit(derived, accept).await.unwrap();
+    let again = actor
+        .commit(derived, Who::Given(&origin()), accept)
+        .await
+        .unwrap();
     assert!(matches!(again, Outcome::Accepted { .. }), "{again:?}");
 
     let sent = send();
     let id = Id::Client(CommandId::from_u128(0xC1), &sent);
-    actor.commit(id, refuse).await.unwrap();
-    let again = actor.commit(id, accept).await.unwrap();
+    actor
+        .commit(id, Who::Given(&origin()), refuse)
+        .await
+        .unwrap();
+    let again = actor
+        .commit(id, Who::Given(&origin()), accept)
+        .await
+        .unwrap();
     assert_eq!(again, Outcome::Rejected(Rejection::EmptyMessage));
     actor.wind_down(&mut reports).await;
     harness.engine.shutdown().await;
@@ -255,6 +270,7 @@ async fn a_thread_the_store_refuses_every_time_stops_and_the_rest_boot() {
                         Batch {
                             command,
                             recorded_at: now(),
+                            origin: origin(),
                             steps: vec![],
                             decision: Decision::Accept {
                                 events,
@@ -288,7 +304,7 @@ async fn a_thread_the_store_refuses_every_time_stops_and_the_rest_boot() {
     let stopped = loop {
         let answer = harness
             .engine
-            .dispatch(THREAD, CommandId::from_u128(0xD1), rename("a"))
+            .dispatch(THREAD, CommandId::from_u128(0xD1), origin(), rename("a"))
             .await;
         match answer {
             Err(EngineError::ThreadStopped(reason)) => break reason,
@@ -304,13 +320,13 @@ async fn a_thread_the_store_refuses_every_time_stops_and_the_rest_boot() {
     assert!(matches!(
         harness
             .engine
-            .dispatch(THREAD, CommandId::from_u128(0xD2), rename("b"))
+            .dispatch(THREAD, CommandId::from_u128(0xD2), origin(), rename("b"))
             .await,
         Err(EngineError::ThreadStopped(_))
     ));
     let other = harness
         .engine
-        .dispatch(OTHER, CommandId::from_u128(0xD3), rename("c"))
+        .dispatch(OTHER, CommandId::from_u128(0xD3), origin(), rename("c"))
         .await
         .unwrap();
     assert!(matches!(other, Outcome::Accepted { .. }), "{other:?}");
@@ -332,14 +348,16 @@ async fn a_session_end_ends_only_the_turn_it_names() {
     let (mut actor, mut reports) = harness.actor(THREAD).await;
     for command in [create(), send()] {
         let outcome = actor
-            .commit(Id::fresh(), |s| s.decide(&command))
+            .commit(Id::fresh(), Who::Given(&origin()), |s| s.decide(&command))
             .await
             .unwrap();
         assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
     }
     let start = EngineCommand::StartTurn { turn: TURN };
     actor
-        .commit(Id::fresh(), |s| s.decide_engine(&start))
+        .commit(Id::fresh(), Who::Given(&origin()), |s| {
+            s.decide_engine(&start)
+        })
         .await
         .unwrap();
     let phase = |actor: &Actor| actor.state.thread().unwrap().turn(TURN).unwrap().phase();
@@ -387,7 +405,10 @@ async fn a_client_id_where_the_engine_derives_its_ids_is_the_clients_error() {
     let rename = ThreadCommand::Rename {
         title: "x".to_owned(),
     };
-    let refused = harness.engine.dispatch(THREAD, effect.id, rename).await;
+    let refused = harness
+        .engine
+        .dispatch(THREAD, effect.id, origin(), rename)
+        .await;
     assert!(
         matches!(refused, Err(EngineError::ReservedCommandId(id)) if id == effect.id),
         "{refused:?}"
@@ -397,7 +418,7 @@ async fn a_client_id_where_the_engine_derives_its_ids_is_the_clients_error() {
     let request = state.thread().unwrap().requests()[0].id();
     for command in [create(), send()] {
         actor
-            .commit(Id::fresh(), |s| s.decide(&command))
+            .commit(Id::fresh(), Who::Given(&origin()), |s| s.decide(&command))
             .await
             .unwrap();
     }
@@ -411,7 +432,9 @@ async fn a_client_id_where_the_engine_derives_its_ids_is_the_clients_error() {
         },
     ] {
         actor
-            .commit(Id::fresh(), |s| s.decide_engine(&command))
+            .commit(Id::fresh(), Who::Given(&origin()), |s| {
+                s.decide_engine(&command)
+            })
             .await
             .unwrap();
     }
@@ -420,6 +443,7 @@ async fn a_client_id_where_the_engine_derives_its_ids_is_the_clients_error() {
     let handled = actor
         .handle(Msg::Client {
             id: effect.id,
+            origin: origin(),
             command: ThreadCommand::AnswerRequest {
                 request,
                 answer: RequestAnswer::Choose {
@@ -450,7 +474,7 @@ async fn a_thread_waiting_to_restart_answers_unavailable() {
     shared.actors().slots.insert(THREAD, crate::Slot::Paused);
     let answer = harness
         .engine
-        .dispatch(THREAD, CommandId::from_u128(0xE1), create())
+        .dispatch(THREAD, CommandId::from_u128(0xE1), origin(), create())
         .await;
     assert!(
         matches!(answer, Err(EngineError::Unavailable)),
@@ -465,7 +489,7 @@ async fn a_thread_waiting_to_restart_answers_unavailable() {
     shared.actors().slots.remove(&THREAD);
     let answer = harness
         .engine
-        .dispatch(THREAD, CommandId::from_u128(0xE1), create())
+        .dispatch(THREAD, CommandId::from_u128(0xE1), origin(), create())
         .await;
     assert!(answer.is_ok(), "{answer:?}");
     harness.engine.shutdown().await;
@@ -740,7 +764,10 @@ async fn the_memory_item_is_one_fact_and_goes_when_the_server_answers() {
     let (mut actor, mut reports) = harness.actor(THREAD).await;
     let create = create();
     let first = Id::Derived(effects::derived("test", THREAD, TURN.as_uuid()));
-    actor.commit(first, |s| s.decide(&create)).await.unwrap();
+    actor
+        .commit(first, Who::Given(&origin()), |s| s.decide(&create))
+        .await
+        .unwrap();
     let open = |actor: &Actor| -> Vec<String> {
         actor
             .state
@@ -838,6 +865,7 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
                     Batch {
                         command: CommandId::from_u128(0xC1),
                         recorded_at: now(),
+                        origin: origin(),
                         steps: vec![],
                         decision: Decision::Accept {
                             events,

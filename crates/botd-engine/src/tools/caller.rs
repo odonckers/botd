@@ -10,8 +10,8 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use botd_domain::{
-    BotEngineCommand, BotId, BotStream, CommandId, DecisionId, EngineCommand, Hops, Rejection,
-    ThreadId, ThreadStream, TurnId,
+    BotEngineCommand, BotId, BotStream, CommandId, DecisionId, EngineCommand, Hops, Origin,
+    Rejection, ThreadId, ThreadStream, TurnId,
 };
 use botd_store::{Outcome, ThreadView};
 use tokio::sync::oneshot;
@@ -36,6 +36,10 @@ pub(crate) struct Seat {
     pub(super) stream: ThreadStream,
     /// The bots, read once, so what a call checks is what it does.
     pub(super) directory: Arc<Directory>,
+    /// What a fact this call writes says of its author: the bot, by a tool
+    /// call, acting for whom the thread was last asked to work for. Made
+    /// here from the thread the token names, and from nothing the call sent.
+    pub(super) origin: Origin,
 }
 
 /// What makes one call the same call as another: the turn it is made in, or
@@ -174,13 +178,14 @@ impl Engine {
                     };
                     let state: BotStream = r.load(bot)?;
                     let stream: ThreadStream = r.load(thread)?;
-                    Ok(Some((view, state, stream)))
+                    let asked = r.latest_request_origin(botd_domain::StreamId::Thread(thread))?;
+                    Ok(Some((view, state, stream, asked)))
                 })
             })
             .await
             .map_err(|_| EngineError::Unavailable)?
             .map_err(EngineError::Store)?;
-        let Some((view, state, stream)) = found else {
+        let Some((view, state, stream, asked)) = found else {
             return refuse("This thread belongs to no bot, so it has no tasks to act on.");
         };
         let audience = match state.bot() {
@@ -204,7 +209,15 @@ impl Engine {
         let Some(decl) = directory.decl(state.id()).cloned() else {
             return refuse("This bot's file is gone, so it cannot act.");
         };
+        let author = self.shared.bot_address(state.id()).ok_or_else(|| {
+            ToolError::Refused("This bot's name is not one an address can have.".to_owned())
+        })?;
+        let acting_for = asked.map_or_else(
+            || vec![self.shared.identity.owner().clone()],
+            |origin| origin.chain(),
+        );
         Ok(Seat {
+            origin: Origin::tool(author, acting_for),
             thread,
             view,
             state,
@@ -223,9 +236,13 @@ impl Engine {
         command: BotEngineCommand,
     ) -> Result<(), ToolError> {
         let id = CommandId::from_uuid(caller.mint("fact"));
-        let outcome = stream::bot_fact(&self.shared, caller.bot_id(), id, move |s| {
-            s.decide(&command)
-        })
+        let outcome = stream::bot_fact(
+            &self.shared,
+            caller.bot_id(),
+            id,
+            caller.origin.clone(),
+            move |s| s.decide(&command),
+        )
         .await?;
         match outcome {
             Outcome::Accepted { .. } => Ok(()),
@@ -244,7 +261,15 @@ impl Engine {
         command: EngineCommand,
     ) -> Result<(), ToolError> {
         let (reply, rx) = oneshot::channel();
-        self.shared.send(thread, Msg::Engine { id, command, reply });
+        self.shared.send(
+            thread,
+            Msg::Engine {
+                id,
+                command,
+                origin: caller.origin.clone(),
+                reply,
+            },
+        );
         match rx.await.map_err(|_| EngineError::Unavailable)?? {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(refusal(&rejection, &caller.state)),

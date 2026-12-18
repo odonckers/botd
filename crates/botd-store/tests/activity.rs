@@ -24,7 +24,15 @@ fn recorder_with(
     settings: RecorderSettings,
 ) -> Recorder {
     drop(open(db));
-    Recorder::start(db.target(), Durability::Full, sink, redactor, settings).unwrap()
+    Recorder::start(
+        db.target(),
+        Durability::Full,
+        sink,
+        redactor,
+        settings,
+        botd_domain::DaemonName::new("test").unwrap(),
+    )
+    .unwrap()
 }
 
 fn recorder(db: &TestDatabase) -> Recorder {
@@ -49,12 +57,13 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
          DROP FUNCTION botd_event_uuid, botd_event_sequence;
          DROP INDEX events_thread, events_recorded_at;
          DROP TABLE steps;
+         ALTER TABLE events DROP COLUMN origin;
          UPDATE meta SET value = '1' WHERE key = 'schema_version'",
     );
     drop(open(&db));
     assert_eq!(
         session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
-        "3"
+        "4"
     );
     assert_eq!(count(&session, "SELECT count(*) FROM steps"), 0);
     assert_eq!(count(&session, "SELECT count(*) FROM activity"), 0);
@@ -194,7 +203,7 @@ fn the_activity_view_lists_steps_and_events_as_one_log() {
         "turn_queued"
     );
     assert_eq!(
-        session.scalar("SELECT origin->>'via' FROM activity WHERE kind = 'prompt.sent'"),
+        session.scalar("SELECT origin->'via'->>'type' FROM activity WHERE kind = 'prompt.sent'"),
         "daemon"
     );
 }
@@ -787,5 +796,42 @@ fn a_step_the_database_refuses_does_not_fail_the_command() {
         session
             .scalar("SELECT body->>'reason' FROM steps WHERE kind = 'log.dropped'")
             .starts_with("refused:")
+    );
+}
+
+#[test]
+fn an_event_keeps_its_origin_and_a_row_from_before_origins_has_none() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let fresh = ThreadStream::new(thread_id(1));
+    let created = fresh.decide(&create_thread());
+    commit(
+        &mut store,
+        fresh,
+        batch(CommandId::from_u128(1), 1_000, created),
+    );
+    // A row an older daemon wrote has no origin: a copy of the first event
+    // on another thread, without one.
+    let session = db.session();
+    session.execute(&format!(
+        "INSERT INTO events (sequence, stream, version, command_id, recorded_at, schema_version, type, payload)
+         SELECT 99, 'thread:{}', 1, '00000000-0000-0000-0000-0000000000aa', recorded_at + 1, schema_version, type, payload
+         FROM events WHERE sequence = 1",
+        thread_id(2)
+    ));
+    let events = store.read(|r| r.events_after(None, 10)).unwrap();
+    assert_eq!(events[0].origin, Some(support::origin()));
+    assert_eq!(events.last().unwrap().origin, None);
+
+    assert_eq!(
+        session.column("SELECT coalesce(origin->>'author', '-') FROM activity ORDER BY at, id"),
+        ["owen@test", "-"]
+    );
+    assert_eq!(
+        count(
+            &session,
+            "SELECT count(*) FROM activity WHERE origin->>'author' = 'owen@test'"
+        ),
+        1
     );
 }

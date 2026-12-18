@@ -617,6 +617,7 @@ proptest! {
                 version: StreamVersion(n as u64 + 1),
                 command: CommandId::from_u128(b as u128),
                 recorded_at: at(StreamVersion(n as u64 + 1)),
+                origin: None,
                 event: Event::Thread { thread: THREAD, event: e.clone() },
             })
             .collect();

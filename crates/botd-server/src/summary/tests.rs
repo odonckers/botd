@@ -66,6 +66,7 @@ impl Log {
             version: botd_domain::StreamVersion(version),
             command: CommandId::from_u128(u128::from(self.sequence)),
             recorded_at: Timestamp(self.at),
+            origin: None,
             event,
         };
         self.model.apply(&recorded);

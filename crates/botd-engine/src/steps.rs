@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    BotId, BotName, ClosedStatus, CommandId, ItemContent, ItemId, ItemOutcome, ItemResult,
+    BotId, BotName, ClosedStatus, CommandId, ItemContent, ItemId, ItemOutcome, ItemResult, Origin,
     ProviderContent, ProviderInstanceId, Rejection, RequestAnswer, RequestDetails,
     RequestResolution, StepKind, StreamId, ThreadCommand, ThreadEvent, ThreadId, ThreadRole,
     ThreadStream, TurnId, TurnOutcome,
@@ -26,7 +26,7 @@ use botd_memory::{CallKind, Observation, Observer};
 use botd_provider::ProviderEvent;
 use botd_store::{
     Attachments, DEFAULT_INLINE_LIMIT, Durability, NewStep, PreparedStep, Recorder,
-    RecorderSettings, Redactor, SpanId, StepSink, StoreError, Target, Via,
+    RecorderSettings, Redactor, SpanId, StepSink, StoreError, Target,
 };
 use serde_json::{Value, json};
 
@@ -87,6 +87,7 @@ pub(crate) fn start(
     durability: Durability,
     sink: StepSink,
     config: &ActivityConfig,
+    daemon: botd_domain::DaemonName,
 ) -> Result<Recorder, StoreError> {
     let redactor = Redactor::new();
     for secret in config.secrets.iter().cloned().chain(target.password()) {
@@ -98,6 +99,7 @@ pub(crate) fn start(
         sink,
         redactor,
         RecorderSettings::default(),
+        daemon,
     )
 }
 
@@ -142,12 +144,13 @@ pub(crate) fn for_events(
     whose: Whose,
     before: &ThreadStream,
     events: &[ThreadEvent],
+    origin: &Origin,
 ) -> Vec<PreparedStep> {
     let mut opened = BTreeMap::new();
     events
         .iter()
         .flat_map(|event| event_steps(event, before, &mut opened))
-        .map(|step| recorder.prepare(whose.attach(step)))
+        .map(|step| recorder.prepare(whose.attach(step).by(origin.clone())))
         .collect()
 }
 
@@ -229,7 +232,6 @@ fn event_steps(
                 decision_summary(details),
             )
             .in_turn(*turn)
-            .via(Via::Provider)
             .with_body(json!({ "request": request, "details": details })),
         ],
         ThreadEvent::RequestResolved {
@@ -237,27 +239,22 @@ fn event_steps(
             request,
             resolution,
         } => {
-            let (kind, via, summary) = match resolution {
-                RequestResolution::Answered { answer } => (
-                    StepKind::DecisionAnswered,
-                    Via::User,
-                    answer_summary(answer),
-                ),
+            let (kind, summary) = match resolution {
+                RequestResolution::Answered { answer } => {
+                    (StepKind::DecisionAnswered, answer_summary(answer))
+                }
                 RequestResolution::Withdrawn => (
                     StepKind::DecisionWithdrawn,
-                    Via::Provider,
                     "the provider withdrew the request".to_owned(),
                 ),
                 RequestResolution::Expired => (
                     StepKind::DecisionExpired,
-                    Via::Daemon,
                     "the turn ended with the request open".to_owned(),
                 ),
             };
             vec![
                 NewStep::end(kind, decision_span(request.as_uuid()), summary)
                     .in_turn(*turn)
-                    .via(via)
                     .with_body(json!({ "request": request, "resolution": resolution })),
             ]
         }
@@ -285,11 +282,6 @@ fn decision_steps(event: &ThreadEvent) -> Vec<NewStep> {
                 decision_span(decision.as_uuid()),
                 format!("decision wanted: {}", one_line(question)),
             )
-            .via(if kind.attention().is_some() {
-                Via::Daemon
-            } else {
-                Via::Provider
-            })
             .with_body(json!({
                 "decision": decision,
                 "kind": kind,
@@ -304,7 +296,6 @@ fn decision_steps(event: &ThreadEvent) -> Vec<NewStep> {
                 decision_span(decision.as_uuid()),
                 "answered".to_owned(),
             )
-            .via(Via::User)
             .with_body(json!({ "decision": decision, "answer": answer })),
         ],
         ThreadEvent::DecisionWithdrawn { decision } => vec![
@@ -313,7 +304,6 @@ fn decision_steps(event: &ThreadEvent) -> Vec<NewStep> {
                 decision_span(decision.as_uuid()),
                 "the decision was withdrawn".to_owned(),
             )
-            .via(Via::Daemon)
             .with_body(json!({ "decision": decision })),
         ],
         _ => Vec::new(),
@@ -353,7 +343,7 @@ pub(crate) fn refused(
     id: CommandId,
     command: Option<&ThreadCommand>,
     refusal: &Refusal<'_>,
-    via: Via,
+    origin: &Origin,
 ) -> NewStep {
     let sent = command.and_then(|c| serde_json::to_value(c).ok());
     let (summary, why) = match refusal {
@@ -376,7 +366,7 @@ pub(crate) fn refused(
     }
     whose.attach(
         NewStep::point(StepKind::CommandRefused, summary)
-            .via(via)
+            .by(origin.clone())
             .with_body(body),
     )
 }
@@ -428,7 +418,7 @@ fn item_recorded(turn: TurnId, item: ItemId, content: &ProviderContent) -> Vec<N
         .with_body(json!({ "item": item, "input": content })),
         ProviderContent::Reasoning { .. } | ProviderContent::Plan { .. } => return Vec::new(),
     };
-    vec![step.in_turn(turn).via(Via::Provider)]
+    vec![step.in_turn(turn)]
 }
 
 fn call_end(turn: TurnId, item: ItemId, outcome: &ItemOutcome) -> NewStep {
@@ -449,7 +439,6 @@ fn call_end(turn: TurnId, item: ItemId, outcome: &ItemOutcome) -> NewStep {
     };
     NewStep::end(StepKind::ToolCall, item_span(item), summary)
         .in_turn(turn)
-        .via(Via::Provider)
         .with_body(json!({ "item": item, "output": outcome }))
 }
 
@@ -676,7 +665,6 @@ impl ModelWait {
                     format!("the wait ended: {}", by.as_str().replace('_', " ")),
                 )
                 .in_turn(turn)
-                .via(Via::Provider)
                 .with_body(json!({ "ended_by": by.as_str() })),
             ),
         );

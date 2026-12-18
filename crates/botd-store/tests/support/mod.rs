@@ -65,6 +65,15 @@ pub fn message(text: &str) -> UserMessage {
     }
 }
 
+/// Who the tests' commands are by: the person who runs the daemon, typing.
+pub fn origin() -> botd_domain::Origin {
+    let daemon = botd_domain::DaemonName::new("test").unwrap();
+    botd_domain::Origin::on_device(
+        botd_domain::Address::person("owen", &daemon),
+        botd_domain::DeviceName::local(),
+    )
+}
+
 /// A batch with the decision `decide` returned and no effects.
 pub fn batch<E>(
     command: CommandId,
@@ -74,6 +83,7 @@ pub fn batch<E>(
     Batch {
         command,
         recorded_at: Timestamp(at),
+        origin: origin(),
         steps: vec![],
         decision: match decided {
             Ok(events) => Decision::Accept {

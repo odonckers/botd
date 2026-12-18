@@ -1828,6 +1828,18 @@ impl.Bind(ref.component("botmemd")) {
     owns = [impl.glob("crates/botmemd/**")]
 }
 
+impl.Bind(ref.invariant("origins_are_set_by_the_daemon")) {
+    verified_by = [
+        impl.symbol("a_forged_author_in_a_request_is_dropped_and_the_daemon_names_the_operator", file = "crates/botd-server/tests/wire.rs", purpose = "An origin, author, via or on_behalf_of a client puts in a frame or a command is ignored; the event is the operator's, on the local device.")
+        impl.symbol("an_author_a_tool_call_claims_is_ignored", file = "crates/botd-engine/tests/origins.rs", purpose = "Arguments of a tool call that name an author or a chain change nothing; the bot that called is the author.")
+        impl.symbol("a_message_a_person_types_names_the_person_on_their_device", file = "crates/botd-engine/tests/origins.rs", purpose = "A typed message and the thread it starts are the person's, via their device.")
+        impl.symbol("a_bot_message_names_the_sending_bot_acting_for_the_person_it_answers", file = "crates/botd-engine/tests/origins.rs", purpose = "A bot's message is authored by the bot, via tool, acting for the person it answers.")
+        impl.symbol("a_task_a_person_files_is_theirs_and_its_work_acts_for_them", file = "crates/botd-engine/tests/origins.rs", purpose = "A task is the person's; the daemon's and the agent's steps on it act for the person.")
+        impl.symbol("an_event_keeps_its_origin_and_a_row_from_before_origins_has_none", file = "crates/botd-store/tests/activity.rs", purpose = "A committed event keeps its origin in the log, and a row from before origins reads as none.")
+        impl.symbol("a_bot_is_never_named_for_the_daemon", file = "crates/botd-engine/tests/access_make.rs", purpose = "A bot cannot be given the daemon's own name, so no bot writes as the daemon.")
+    ]
+}
+
 impl.Bind(ref.invariant("memory_files_are_the_record")) {
     verified_by = [
         impl.symbol("remember_writes_a_file_that_is_indexed_before_it_returns", file = "crates/botmemd/tests/daemon.rs", purpose = "A remembered memory is a Markdown file in its mind's folder, owner-only, and the next priming finds it.")

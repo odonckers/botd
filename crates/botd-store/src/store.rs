@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use botd_domain::{
-    BotStream, CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence,
-    StreamId, StreamVersion, ThreadStream, Timestamp,
+    BotStream, CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, Origin, ProjectStream,
+    Sequence, StreamId, StreamVersion, ThreadStream, Timestamp,
 };
 use postgres::{Client, Transaction};
 use uuid::Uuid;
@@ -416,10 +416,8 @@ fn commit_batch<S: Stream>(
             let end = append_events(
                 db,
                 stream,
-                actual,
-                start,
-                &command,
-                batch.recorded_at,
+                (actual, start),
+                (&command, batch.recorded_at, &batch.origin),
                 encoded,
             )?;
             add_effects(db, &command, batch.recorded_at, effects)?;
@@ -506,24 +504,25 @@ fn event_type(payload: &serde_json::Value) -> Result<String, String> {
     }
 }
 
-/// Inserts the encoded events of an accepted batch from sequence `start` and
-/// its receipt, and returns the sequence after the last event.
+/// Inserts the encoded events of an accepted batch, after version `from` of
+/// the stream and from sequence `start`, and its receipt, and returns the
+/// sequence after the last event. The command, the time and the origin are
+/// the batch's, and every event of it carries them.
 fn append_events(
     db: &mut Transaction<'_>,
     stream: StreamId,
-    from: StreamVersion,
-    start: u64,
-    command: &str,
-    at: Timestamp,
+    (from, start): (StreamVersion, u64),
+    (command, at, origin): (&str, Timestamp, &Origin),
     events: Vec<(String, String)>,
 ) -> Result<u64, CommitError> {
     let stream = stream.to_string();
+    let origin = json(origin)?;
     let mut next = start;
     for (version, (kind, payload)) in (from.0 + 1..).zip(events) {
         db.execute(
             "INSERT INTO events (sequence, stream, version, command_id, recorded_at,
-                 schema_version, type, payload)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                 schema_version, type, payload, origin)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb)",
             params![
                 int(next)?,
                 stream,
@@ -532,7 +531,8 @@ fn append_events(
                 at.0,
                 int4(EVENT_SCHEMA_VERSION)?,
                 kind,
-                payload
+                payload,
+                origin
             ],
         )?;
         next += 1;

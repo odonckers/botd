@@ -179,7 +179,9 @@ impl Engine {
                 name.as_str()
             ));
         }
-        if BotName::new(name.as_str()).is_err() {
+        if BotName::new(name.as_str()).is_err()
+            || botd_domain::Address::check_bot_name(name.as_str()).is_err()
+        {
             return refuse(format!("`{}` is not a name a bot may have.", name.as_str()));
         }
         let wanted = name.as_str().to_owned();

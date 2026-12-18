@@ -239,9 +239,9 @@ impl Engine {
         told: String,
     ) -> Result<T, ToolError> {
         self.shared.steps.record(
-            caller
-                .whose()
-                .attach(NewStep::point(StepKind::BotAccessRefused, logged)),
+            caller.whose().attach(
+                NewStep::point(StepKind::BotAccessRefused, logged).by(caller.origin.clone()),
+            ),
         );
         refuse(told)
     }

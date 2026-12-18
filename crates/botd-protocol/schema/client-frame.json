@@ -86,6 +86,17 @@
             "null"
           ]
         },
+        "from": {
+          "description": "The author of the row's origin.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Address"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "grep": {
           "description": "Text the summary or the body holds, ignoring case.",
           "type": [
@@ -275,6 +286,11 @@
           "const": "open_spans"
         }
       ]
+    },
+    "Address": {
+      "description": "The name of a person or a bot at a daemon, `name@daemon`.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,64}@[a-z0-9-]{1,64}$"
     },
     "Attachment": {
       "description": "A user-attached file, stored by content hash beside the database.",

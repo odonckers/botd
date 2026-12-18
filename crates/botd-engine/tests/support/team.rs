@@ -3,6 +3,7 @@
 
 #![allow(dead_code, reason = "each test binary uses part of the support")]
 
+use botd_store::testing::origin;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -91,7 +92,11 @@ pub async fn working_task(engine: &Engine, bot: BotId, name: &str, n: u128) -> T
         title: None,
         project: None,
     };
-    let task = engine.submit_task(command(n), request).await.unwrap().task;
+    let task = engine
+        .submit_task(command(n), origin(), request)
+        .await
+        .unwrap()
+        .task;
     wait_task(engine, bot, task, |phase| phase == TaskPhase::Working).await;
     task
 }
@@ -163,6 +168,7 @@ pub async fn answer(
         .dispatch(
             thread,
             command(n),
+            origin(),
             ThreadCommand::AnswerDecision {
                 decision,
                 answer: DecisionAnswer::Choose {

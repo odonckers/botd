@@ -194,6 +194,7 @@ mod tests {
             version: StreamVersion(version),
             command: CommandId::from_u128(version.into()),
             recorded_at: Timestamp(0),
+            origin: None,
             event,
             output_elided: false,
         }

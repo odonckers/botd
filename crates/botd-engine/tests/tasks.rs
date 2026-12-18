@@ -5,6 +5,7 @@
 
 mod support;
 
+use botd_store::testing::origin;
 use std::path::Path;
 
 use botd_domain::{
@@ -155,7 +156,7 @@ fn tool_lines(env: &Env) -> Vec<(ThreadId, String, String)> {
 /// Files a task under command `n` and waits until the bot has taken it up.
 async fn working_task(engine: &Engine, bot: BotId, n: u128, prompt: &str) -> TaskId {
     let task = engine
-        .submit_task(command(n), request(prompt))
+        .submit_task(command(n), origin(), request(prompt))
         .await
         .unwrap()
         .task;
@@ -246,7 +247,11 @@ async fn a_task_is_read_by_the_standing_thread_and_marked_working() {
     let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
 
     let submitted = engine
-        .submit_task(command(1), request("Add a --json flag.\n\nTo bot bots."))
+        .submit_task(
+            command(1),
+            origin(),
+            request("Add a --json flag.\n\nTo bot bots."),
+        )
         .await
         .unwrap();
     assert_eq!(submitted.bot, bot.id);
@@ -296,11 +301,11 @@ async fn filing_the_same_command_again_files_one_task() {
     let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
 
     let first = engine
-        .submit_task(command(1), request("Do the thing."))
+        .submit_task(command(1), origin(), request("Do the thing."))
         .await
         .unwrap();
     let again = engine
-        .submit_task(command(1), request("Do the thing."))
+        .submit_task(command(1), origin(), request("Do the thing."))
         .await
         .unwrap();
     assert_eq!(first, again);
@@ -322,7 +327,7 @@ async fn filing_the_same_command_again_files_one_task() {
 
     // Another command is another task.
     let other = engine
-        .submit_task(command(2), request("Do the thing."))
+        .submit_task(command(2), origin(), request("Do the thing."))
         .await
         .unwrap();
     assert_ne!(other.task, first.task);
@@ -330,7 +335,7 @@ async fn filing_the_same_command_again_files_one_task() {
     let reserved =
         botd_domain::CommandId::from_uuid(uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"x"));
     assert!(matches!(
-        engine.submit_task(reserved, request("x")).await,
+        engine.submit_task(reserved, origin(), request("x")).await,
         Err(SubmitError::Engine(
             botd_engine::EngineError::ReservedCommandId(_)
         ))
@@ -344,7 +349,7 @@ async fn a_task_filed_as_the_server_stops_is_read_once_after_it_restarts() {
     let env = Env::new(dir.path());
     let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
     let submitted = engine
-        .submit_task(command(1), request("Survive a restart."))
+        .submit_task(command(1), origin(), request("Survive a restart."))
         .await
         .unwrap();
     engine.shutdown().await;
@@ -393,7 +398,7 @@ async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
     let env = Env::new(dir.path());
     let (engine, bot, standing) = started(&env, SAYS_THEN_HANGS, dir.path()).await;
     let submitted = engine
-        .submit_task(command(1), request("Build it."))
+        .submit_task(command(1), origin(), request("Build it."))
         .await
         .unwrap();
     wait_task(
@@ -484,7 +489,7 @@ async fn cancelling_a_task_stops_its_workers_and_nobody_hears_of_it() {
 
     let cancel = BotCommand::CancelTask { task };
     let outcome = engine
-        .bot_command(bot.id, command(2), cancel)
+        .bot_command(bot.id, command(2), origin(), cancel)
         .await
         .unwrap();
     assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
@@ -523,7 +528,7 @@ async fn a_cancelled_task_takes_no_more_workers_and_cancels_to_no_effect() {
     let task = working_task(&engine, bot.id, 1, "Cancel me.").await;
     let cancel = || BotCommand::CancelTask { task };
     engine
-        .bot_command(bot.id, command(2), cancel())
+        .bot_command(bot.id, command(2), origin(), cancel())
         .await
         .unwrap();
 
@@ -531,7 +536,7 @@ async fn a_cancelled_task_takes_no_more_workers_and_cancels_to_no_effect() {
     assert!(refused(&more, "cancelled"), "{more:?}");
     // Cancelling it again records nothing.
     let again = engine
-        .bot_command(bot.id, command(3), cancel())
+        .bot_command(bot.id, command(3), origin(), cancel())
         .await
         .unwrap();
     assert!(
@@ -543,7 +548,7 @@ async fn a_cancelled_task_takes_no_more_workers_and_cancels_to_no_effect() {
         task: TaskId::from_u128(0x99),
     };
     let unknown = engine
-        .bot_command(bot.id, command(4), unknown)
+        .bot_command(bot.id, command(4), origin(), unknown)
         .await
         .unwrap();
     assert!(
@@ -680,7 +685,7 @@ async fn a_bot_reports_splits_and_ends_a_task_through_its_tools() {
     let env = Env::new(dir.path());
     let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let task = engine
-        .submit_task(command(1), request("The whole."))
+        .submit_task(command(1), origin(), request("The whole."))
         .await
         .unwrap()
         .task;
@@ -748,7 +753,7 @@ async fn a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session() {
     assert!(tool_lines(&env).is_empty(), "{:?}", tool_lines(&env));
 
     let task = engine
-        .submit_task(command(1), request("Take a token."))
+        .submit_task(command(1), origin(), request("Take a token."))
         .await
         .unwrap()
         .task;
@@ -814,11 +819,11 @@ async fn a_task_names_its_project_by_title_or_path() {
         ..request(&format!("Task {n}."))
     };
     let first = engine
-        .submit_task(command(1), by_path(1, &work))
+        .submit_task(command(1), origin(), by_path(1, &work))
         .await
         .unwrap();
     let second = engine
-        .submit_task(command(2), by_path(2, &work))
+        .submit_task(command(2), origin(), by_path(2, &work))
         .await
         .unwrap();
     let project = task_of(&engine, bot.id, first.task)
@@ -844,11 +849,21 @@ async fn a_task_names_its_project_by_title_or_path() {
         }),
         ..request("By name.")
     };
-    let third = engine.submit_task(command(3), named).await.unwrap();
+    let third = engine
+        .submit_task(command(3), origin(), named)
+        .await
+        .unwrap();
     assert_eq!(
         task_of(&engine, bot.id, third.task).await.project(),
         Some(project)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_names_no_project_or_bot_files_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, _) = started(&env, SAYS, dir.path()).await;
 
     // What is not a project or a folder is refused, and files nothing.
     let before = bot_state(&engine, bot.id)
@@ -871,6 +886,7 @@ async fn a_task_names_its_project_by_title_or_path() {
         let refused = engine
             .submit_task(
                 command(9),
+                origin(),
                 TaskRequest {
                     project: Some(project),
                     ..request("No.")
@@ -885,6 +901,7 @@ async fn a_task_names_its_project_by_title_or_path() {
     let unknown = engine
         .submit_task(
             command(10),
+            origin(),
             TaskRequest {
                 bot: botd_domain::BotName::new("nobody").unwrap(),
                 ..request("No.")
@@ -913,7 +930,7 @@ async fn a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_ba
     let env = Env::new(dir.path());
     let (engine, bot, old) = started(&env, SAYS, dir.path()).await;
     let working = engine
-        .submit_task(command(1), request("Under way."))
+        .submit_task(command(1), origin(), request("Under way."))
         .await
         .unwrap()
         .task;
@@ -981,7 +998,12 @@ async fn a_message_queued_before_a_task_is_cancelled_is_never_read() {
     );
 
     engine
-        .bot_command(bot.id, command(2), BotCommand::CancelTask { task })
+        .bot_command(
+            bot.id,
+            command(2),
+            origin(),
+            BotCommand::CancelTask { task },
+        )
         .await
         .unwrap();
     let state = wait_until_on(&engine, worker, "the worker's turn to end", |s| {
@@ -1058,13 +1080,19 @@ async fn a_result_queued_before_its_task_ended_is_not_read_afterwards() {
 
     // The task ends, and then the standing thread is free to read.
     engine
-        .bot_command(bot.id, command(3), BotCommand::CancelTask { task })
+        .bot_command(
+            bot.id,
+            command(3),
+            origin(),
+            BotCommand::CancelTask { task },
+        )
         .await
         .unwrap();
     let outcome = engine
         .dispatch(
             standing,
             command(4),
+            origin(),
             botd_domain::ThreadCommand::Interrupt {
                 turn: support::turn(7),
             },
@@ -1114,6 +1142,7 @@ async fn a_result_for_a_replaced_standing_thread_reaches_the_one_that_took_its_p
         .dispatch(
             worker,
             command(5),
+            origin(),
             botd_domain::ThreadCommand::Interrupt { turn },
         )
         .await
@@ -1203,7 +1232,7 @@ async fn text_an_agent_writes_is_bounded() {
         title: Some("t".repeat(121)),
         ..request("Go.")
     };
-    let refused_title = engine.submit_task(command(1), long_title).await;
+    let refused_title = engine.submit_task(command(1), origin(), long_title).await;
     assert!(
         matches!(
             refused_title,
@@ -1218,7 +1247,7 @@ async fn text_an_agent_writes_is_bounded() {
         "{refused_title:?}"
     );
     let long_prompt = engine
-        .submit_task(command(2), request(&"p".repeat(20_001)))
+        .submit_task(command(2), origin(), request(&"p".repeat(20_001)))
         .await;
     assert!(
         matches!(
@@ -1234,7 +1263,7 @@ async fn text_an_agent_writes_is_bounded() {
         "{long_prompt:?}"
     );
     let cut = engine
-        .submit_task(command(3), request(&"w".repeat(500)))
+        .submit_task(command(3), origin(), request(&"w".repeat(500)))
         .await
         .unwrap();
     let cut = task_of(&engine, bot.id, cut.task).await;
@@ -1288,7 +1317,7 @@ async fn a_folder_whose_project_was_removed_gets_a_new_one() {
     let path = work.to_string_lossy().into_owned();
 
     let first = engine
-        .submit_task(command(1), by_path(path.clone()))
+        .submit_task(command(1), origin(), by_path(path.clone()))
         .await
         .unwrap();
     let project = task_of(&engine, bot.id, first.task)
@@ -1297,7 +1326,7 @@ async fn a_folder_whose_project_was_removed_gets_a_new_one() {
         .unwrap();
     // A trailing slash is the same folder.
     let slashed = engine
-        .submit_task(command(2), by_path(format!("{path}/")))
+        .submit_task(command(2), origin(), by_path(format!("{path}/")))
         .await
         .unwrap();
     assert_eq!(
@@ -1307,12 +1336,17 @@ async fn a_folder_whose_project_was_removed_gets_a_new_one() {
 
     // Once the project is removed, the folder is not under it any more.
     let removed = engine
-        .dispatch_project(project, command(3), botd_domain::ProjectCommand::Remove)
+        .dispatch_project(
+            project,
+            command(3),
+            origin(),
+            botd_domain::ProjectCommand::Remove,
+        )
         .await
         .unwrap();
     assert!(matches!(removed, Outcome::Accepted { .. }), "{removed:?}");
     let again = engine
-        .submit_task(command(4), by_path(path.clone()))
+        .submit_task(command(4), origin(), by_path(path.clone()))
         .await
         .unwrap();
     let fresh = task_of(&engine, bot.id, again.task)
@@ -1328,7 +1362,10 @@ async fn a_folder_whose_project_was_removed_gets_a_new_one() {
     assert_eq!(live.len(), 1, "{projects:?}");
     assert_eq!(live[0].id, fresh);
     // And it is the folder's project from then on.
-    let third = engine.submit_task(command(5), by_path(path)).await.unwrap();
+    let third = engine
+        .submit_task(command(5), origin(), by_path(path))
+        .await
+        .unwrap();
     assert_eq!(
         task_of(&engine, bot.id, third.task).await.project(),
         Some(fresh)

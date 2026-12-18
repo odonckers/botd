@@ -68,6 +68,19 @@ pub(crate) struct Context {
     pub(crate) heartbeat: Duration,
 }
 
+impl Context {
+    /// The origin of what a request on this connection changes. Only an
+    /// operator may change anything, and an operator is the user, on the
+    /// server's own socket, so the origin is the owner typing on the local
+    /// device. Nothing a frame says enters it.
+    pub(crate) fn origin(&self) -> botd_domain::Origin {
+        botd_domain::Origin::on_device(
+            self.engine.identity().owner().clone(),
+            botd_domain::DeviceName::local(),
+        )
+    }
+}
+
 /// Whether `role` may send `request`. Every request is listed, so a new
 /// one is refused to everyone until someone decides who may send it.
 ///
@@ -321,16 +334,20 @@ async fn request(
             id,
             activity::query(&context.engine, caller, log_turn, query).await,
         ),
-        RequestBody::PruneActivity { before } => {
-            reply(id, activity::prune(&context.engine, before).await)
-        }
+        RequestBody::PruneActivity { before } => reply(
+            id,
+            activity::prune(&context.engine, context.origin(), before).await,
+        ),
         RequestBody::ThreadCommand {
             thread,
             command_id,
             command,
         } => answer(
             id,
-            context.engine.dispatch(thread, command_id, command).await,
+            context
+                .engine
+                .dispatch(thread, command_id, context.origin(), command)
+                .await,
         ),
         RequestBody::SubmitTask {
             command_id,
@@ -397,7 +414,7 @@ async fn project_command(
         id,
         context
             .engine
-            .dispatch_project(project, command_id, command)
+            .dispatch_project(project, command_id, context.origin(), command)
             .await,
     )
 }

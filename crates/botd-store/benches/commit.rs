@@ -339,6 +339,7 @@ fn batch(
     Batch {
         command,
         recorded_at: Timestamp(0),
+        origin: botd_store::testing::origin(),
         steps: vec![],
         decision: Decision::Accept { events, effects },
     }

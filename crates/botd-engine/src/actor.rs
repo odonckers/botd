@@ -36,9 +36,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    Attention, BotEngineCommand, BotId, Capability, CommandId, EngineCommand, Feature, ItemContent,
-    ProviderInstanceId, Rejection, RequestResolution, StepKind, ThreadCommand, ThreadId,
-    ThreadRole, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, Withdraw,
+    Address, Attention, BotEngineCommand, BotId, Capability, CommandId, EngineCommand, Feature,
+    ItemContent, Origin, ProviderInstanceId, Rejection, RequestResolution, StepKind, ThreadCommand,
+    ThreadId, ThreadRole, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, Withdraw,
 };
 use botd_provider::{ProviderDriver, ProviderEvent, TurnInput};
 use botd_store::{CommitError, NewStep, Outcome};
@@ -46,7 +46,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use self::commit::{Id, decide_all};
+use self::commit::{Id, Who, decide_all};
 use self::handoff::ReleaseJob;
 use self::inbox::Redelivery;
 pub(crate) use self::memory::Remembered;
@@ -73,6 +73,8 @@ pub(crate) enum Msg {
     Client {
         id: CommandId,
         command: ThreadCommand,
+        /// What the server made of the connection the command came on.
+        origin: Origin,
         reply: oneshot::Sender<Result<Outcome, EngineError>>,
     },
     /// A fact the engine records on the thread on behalf of a caller that is
@@ -80,6 +82,8 @@ pub(crate) enum Msg {
     Engine {
         id: CommandId,
         command: EngineCommand,
+        /// What the caller, a tool call or an effect, made of itself.
+        origin: Origin,
         reply: oneshot::Sender<Result<Outcome, EngineError>>,
     },
     /// Another stream owes this thread something, as a bot's does the
@@ -179,6 +183,10 @@ struct Actor {
     settling: Vec<AbortHandle>,
     /// How soon the inbox item that failed to be delivered is tried again.
     redelivery: Redelivery,
+    /// Whom the thread works for now: the chain of the latest message a
+    /// person or a bot sent it. What the daemon and the agent write here act
+    /// for it.
+    cause: Vec<Address>,
 }
 
 /// Why the actor's loop ended.
@@ -229,6 +237,7 @@ async fn run(
                 running: BTreeSet::new(),
                 settling: Vec::new(),
                 redelivery: Redelivery::default(),
+                cause: Vec::new(),
             };
             let outcome = match actor.start_up().await {
                 Ok(started) => {
@@ -388,6 +397,7 @@ impl Actor {
     /// Does for the thread what boot does: settles a turn left in flight,
     /// then picks up the thread's pending effects.
     async fn start_up(&mut self) -> Result<Started, Fatal> {
+        self.cause = self.load_cause().await?;
         let recovered = self.recover().await?;
         let effects = self.resume_pending().await?;
         self.drain().await?;
@@ -435,10 +445,15 @@ impl Actor {
 
     async fn handle(&mut self, msg: Msg) -> Result<(), Fatal> {
         match msg {
-            Msg::Client { id, command, reply } => {
+            Msg::Client {
+                id,
+                command,
+                origin,
+                reply,
+            } => {
                 let shared = Arc::clone(&self.shared);
                 let result = self
-                    .commit(Id::Client(id, &command), |s| {
+                    .commit(Id::Client(id, &command), Who::Given(&origin), |s| {
                         let events = s.decide(&command)?;
                         allowed(s, &command, &shared)?;
                         Ok(events)
@@ -446,12 +461,19 @@ impl Actor {
                     .await;
                 answer(id, result, reply)?;
             }
-            Msg::Engine { id, command, reply } => {
+            Msg::Engine {
+                id,
+                command,
+                origin,
+                reply,
+            } => {
                 let result = match self.refused_beforehand(&command).await? {
                     Some(rejection) => Ok(Outcome::Rejected(rejection)),
                     None => {
-                        self.commit(Id::Derived(id), |s| s.decide_engine(&command))
-                            .await
+                        self.commit(Id::Derived(id), Who::Given(&origin), |s| {
+                            s.decide_engine(&command)
+                        })
+                        .await
                     }
                 };
                 answer(id, result, reply)?;
@@ -553,7 +575,9 @@ impl Actor {
         };
         let id = Id::Derived(effects::derived("recover", self.id, turn.as_uuid()));
         let command = EngineCommand::RecoverTurn { turn };
-        if let Outcome::Rejected(rejection) = self.commit(id, |s| s.decide_engine(&command)).await?
+        if let Outcome::Rejected(rejection) = self
+            .commit(id, Who::Daemon, |s| s.decide_engine(&command))
+            .await?
         {
             tracing::error!(thread = %self.id, turn = %turn, %rejection, "recovery was refused");
         }
@@ -581,8 +605,9 @@ impl Actor {
             };
             let id = Id::Derived(effects::derived("start", self.id, next.as_uuid()));
             let command = EngineCommand::StartTurn { turn: next };
-            if let Outcome::Rejected(rejection) =
-                self.commit(id, |s| s.decide_engine(&command)).await?
+            if let Outcome::Rejected(rejection) = self
+                .commit(id, Who::Daemon, |s| s.decide_engine(&command))
+                .await?
             {
                 tracing::error!(thread = %self.id, turn = %next, %rejection, "the next turn was refused");
                 return Ok(());
@@ -626,7 +651,7 @@ impl Actor {
                 .standing_bot()
                 .map(|bot| Handout::BotFact(bot, BotEngineCommand::StartTask { task })),
             (Kind::WorkerStop, Subject::Task(_)) => Some(Handout::fact(EngineCommand::StopWork)),
-            (Kind::HandOff, Subject::Task(handed)) => self.handing_off(handed).await?,
+            (Kind::HandOff, Subject::Task(handed)) => self.handing_off(effect, handed).await?,
             (Kind::HandBack, Subject::Task(task)) => self.handing_back(task).await?,
             (Kind::HandedReport, Subject::Task(handed)) => {
                 self.handed_report(effect, handed).await?.map(Handout::fact)
@@ -739,8 +764,11 @@ impl Actor {
         effect: Effect,
         commands: &[EngineCommand],
     ) -> Result<(), Fatal> {
-        self.commit(Id::Effect(effect.id), |s| decide_all(s, commands))
-            .await?;
+        let origin = self.effect_origin(effect).await;
+        self.commit(Id::Effect(effect.id), Who::Given(&origin), |s| {
+            decide_all(s, commands)
+        })
+        .await?;
         Ok(())
     }
 
@@ -777,7 +805,7 @@ impl Actor {
         let commands = event.engine_commands();
         if !commands.is_empty()
             && let Outcome::Rejected(rejection) = self
-                .commit(Id::fresh(), |s| decide_all(s, &commands))
+                .commit(Id::fresh(), Who::Provider, |s| decide_all(s, &commands))
                 .await?
         {
             tracing::warn!(thread = %self.id, %rejection, ?event, "refused a provider event");
@@ -803,7 +831,7 @@ impl Actor {
     /// Commits an engine fact under a fresh id, logging a refusal.
     async fn record(&mut self, command: &EngineCommand) -> Result<(), Fatal> {
         if let Outcome::Rejected(rejection) = self
-            .commit(Id::fresh(), |s| s.decide_engine(command))
+            .commit(Id::fresh(), Who::Daemon, |s| s.decide_engine(command))
             .await?
         {
             tracing::warn!(thread = %self.id, %rejection, ?command, "refused an engine fact");

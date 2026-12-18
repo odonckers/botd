@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use botd_domain::{CommandId, Rejection, Sequence, StreamId, Timestamp};
+use botd_domain::{CommandId, Origin, Rejection, Sequence, StreamId, Timestamp};
 
 use crate::activity::PreparedStep;
 
@@ -12,6 +12,9 @@ pub struct Batch<E> {
     pub command: CommandId,
     /// The committing caller's clock, stamped on every event of the batch.
     pub recorded_at: Timestamp,
+    /// Who wrote the command's events, kept with each of them. The caller
+    /// takes it from what the daemon authenticated, never from the command.
+    pub origin: Origin,
     pub decision: Decision<E>,
     /// Steps that belong to this command, written in the same transaction,
     /// whether it is accepted or rejected. A duplicate command writes none,

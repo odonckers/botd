@@ -21,6 +21,7 @@ use crate::watch::{self, Stamp};
 
 /// The bot's name as the engine has it.
 fn bot_name(name: &Name) -> Result<botd_domain::BotName, String> {
+    botd_domain::Address::check_bot_name(name.as_str())?;
     botd_domain::BotName::new(name.as_str())
 }
 

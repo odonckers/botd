@@ -65,10 +65,11 @@ pub(crate) async fn query(
 /// Prunes for the operator. The role table has already decided who may.
 pub(crate) async fn prune(
     engine: &Engine,
+    origin: botd_domain::Origin,
     before: ActivityBound,
 ) -> Result<ResponseBody, (ErrorCode, String)> {
     let steps = engine
-        .prune_activity(before)
+        .prune_activity(origin, before)
         .await
         .map_err(|e| (code(&e), e.to_string()))?;
     Ok(ResponseBody::Pruned { steps })

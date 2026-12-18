@@ -926,7 +926,7 @@ fn a_database_at_schema_2_gets_the_readers_when_it_is_opened() {
     let store = open(&db);
     assert_eq!(
         direct.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
-        "3"
+        "4"
     );
     let mut reader = LogReader::open(db.target()).unwrap();
     direct.execute(&format!(
@@ -1412,6 +1412,7 @@ fn the_recorder_writes_a_body_file_only_with_the_write_lock() {
         sink,
         Redactor::new(),
         RecorderSettings::default(),
+        botd_domain::DaemonName::new("test").unwrap(),
     )
     .unwrap();
     let engine = log.db.session();
@@ -1462,6 +1463,7 @@ fn a_follower_misses_no_row_that_commits_while_another_is_in_flight() {
         StepSink::inline_only(),
         Redactor::new(),
         RecorderSettings::default(),
+        botd_domain::DaemonName::new("test").unwrap(),
     )
     .unwrap();
     log.step("10:00:01", (None, Some("s1")), "first", "first");

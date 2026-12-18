@@ -51,7 +51,7 @@ enum Command {
     Memory(memory::MemoryArgs),
     /// Read what botd did, step by step: prompts, replies, tool calls,
     /// waits for the model, decisions and refusals.
-    Log(log::LogArgs),
+    Log(Box<log::LogArgs>),
     /// Copy the database and its attachments into a new folder.
     Backup(backup::Backup),
     /// Restore a backup into an empty database.
@@ -77,7 +77,7 @@ fn main() -> ExitCode {
         Some(Command::Task(args)) => tasks::show(args, &cli.config),
         Some(Command::Decide(args)) => decisions::decide(args, &cli.config),
         Some(Command::Memory(args)) => memory::memory(args, &cli.config),
-        Some(Command::Log(args)) => log::log(args, &cli.config),
+        Some(Command::Log(args)) => log::log(*args, &cli.config),
         Some(Command::Backup(args)) => backup::backup(&args, &cli.config),
         Some(Command::Restore(args)) => backup::restore(&args, &cli.config),
         Some(Command::Project(command)) => project::run_command(command, &cli.config),

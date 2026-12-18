@@ -5,7 +5,7 @@
 mod support;
 
 use botd_domain::{
-    BotEngineCommand, BotEvent, BotId, BotStream, HandOffSpec, Hops, Origin, PermissionMode,
+    BotEngineCommand, BotEvent, BotId, BotStream, HandOffSpec, HandedFrom, Hops, PermissionMode,
     ProviderInstanceId, Rejection, TaskId, TaskPhase, TaskReport, ThreadId, ThreadOrigin,
     ThreadSpec, Timestamp, Tools,
 };
@@ -108,7 +108,7 @@ fn receive(stream: &mut BotStream, n: u128, brief: &str) -> Result<Vec<BotEvent>
         stream,
         &BotEngineCommand::ReceiveTask {
             task: task(n),
-            origin: Origin {
+            origin: HandedFrom {
                 bot: ALICE,
                 chain: vec![CAROL],
             },

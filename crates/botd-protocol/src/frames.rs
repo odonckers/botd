@@ -2,7 +2,7 @@
 
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId, Delta,
-    InboxId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection,
+    InboxId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection, Origin,
     PermissionMode, ProjectCommand, ProjectId, ProjectSelector, ProviderCapabilities,
     ProviderInstanceId, Rejection, Sequence, StreamVersion, TaskId, ThreadCommand, ThreadEvent,
     ThreadId, ThreadStream, Timestamp,
@@ -465,6 +465,10 @@ pub struct ThreadRecord {
     /// The command that caused it.
     pub command: CommandId,
     pub recorded_at: Timestamp,
+    /// Who wrote the event, how it came in and whom it acts for. Absent for
+    /// an event written before origins existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     /// `None` when this build cannot read the event, as one of a kind a
     /// newer server added. The receiver folds it as an event that changed
     /// nothing, so it still takes its version.

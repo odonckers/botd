@@ -30,7 +30,11 @@ pub(crate) async fn capture(
         text,
         project,
     };
-    match context.engine.capture(command, request).await {
+    match context
+        .engine
+        .capture(command, context.origin(), request)
+        .await
+    {
         Ok(captured) => ServerFrame::Response(ResponseFrame {
             id,
             body: ResponseBody::CaptureStored {

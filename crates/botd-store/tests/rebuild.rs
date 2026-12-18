@@ -294,6 +294,7 @@ fn carry_out_effect(store: &mut Store, threads: &mut [ThreadStream], k: usize, a
     let batch = Batch {
         command: e.command,
         recorded_at: at,
+        origin: botd_store::testing::origin(),
         steps: vec![],
         decision: Decision::Accept {
             events: vec![],
@@ -326,6 +327,7 @@ fn run(store: &mut Store, script: &[Step]) {
                 let batch = Batch {
                     command: id,
                     recorded_at: at,
+                    origin: botd_store::testing::origin(),
                     steps: vec![],
                     decision: decision(project.decide(cmd), vec![]),
                 };
@@ -352,6 +354,7 @@ fn run(store: &mut Store, script: &[Step]) {
                 let batch = Batch {
                     command: id,
                     recorded_at: at,
+                    origin: botd_store::testing::origin(),
                     steps: vec![],
                     decision: decision(decided, effects),
                 };

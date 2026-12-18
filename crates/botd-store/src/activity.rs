@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use botd_domain::{StepKind, ThreadId, TurnId};
+use botd_domain::{DaemonName, Origin, StepKind, ThreadId, TurnId};
 use postgres::GenericClient;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -90,30 +90,6 @@ impl Default for SpanId {
     }
 }
 
-/// How a step came about, as far as botd knows today. A later change defines
-/// origins fully; the column is one `jsonb` so that change adds no table.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Via {
-    /// botd did it on its own: a boot, a timeout, a session it opened.
-    Daemon,
-    /// A person did it through a client.
-    User,
-    /// A provider's agent did it.
-    Provider,
-}
-
-impl Via {
-    fn origin(self) -> Value {
-        json!({
-            "via": match self {
-                Self::Daemon => "daemon",
-                Self::User => "user",
-                Self::Provider => "provider",
-            }
-        })
-    }
-}
-
 /// A step as its caller describes it.
 #[derive(Clone, Debug)]
 pub struct NewStep {
@@ -127,7 +103,7 @@ pub struct NewStep {
     thread: Option<ThreadId>,
     turn: Option<TurnId>,
     task: Option<String>,
-    via: Via,
+    origin: Option<Origin>,
     body: Option<Value>,
 }
 
@@ -144,7 +120,7 @@ impl NewStep {
             thread: None,
             turn: None,
             task: None,
-            via: Via::Daemon,
+            origin: None,
             body: None,
         }
     }
@@ -185,9 +161,10 @@ impl NewStep {
         self
     }
 
+    /// Who wrote the step. A step with none is the daemon's own.
     #[must_use]
-    pub const fn via(mut self, via: Via) -> Self {
-        self.via = via;
+    pub fn by(mut self, origin: Origin) -> Self {
+        self.origin = Some(origin);
         self
     }
 
@@ -209,7 +186,7 @@ impl NewStep {
     }
 
     /// Redacts and encodes the step. Called by [`Recorder::prepare`](crate::Recorder::prepare).
-    pub(crate) fn prepare(self, redactor: &Redactor) -> PreparedStep {
+    pub(crate) fn prepare(self, redactor: &Redactor, daemon: &DaemonName) -> PreparedStep {
         let text = |s: &str| redactor.redact(&nul_free(s)).into_owned();
         let body = self.body.map(|mut body| {
             redactor.scrub_value(&mut body);
@@ -226,11 +203,20 @@ impl NewStep {
             kind: self.kind,
             phase: self.phase,
             span: self.span.map(SpanId::as_uuid),
-            origin: self.via.origin().to_string(),
+            origin: origin_json(
+                &self
+                    .origin
+                    .unwrap_or_else(|| Origin::daemon(daemon, Vec::new())),
+            ),
             summary: text(&self.summary),
             body,
         }
     }
+}
+
+/// An origin as the `origin` column keeps it.
+fn origin_json(origin: &Origin) -> String {
+    serde_json::to_string(origin).unwrap_or_else(|_| "{}".to_owned())
 }
 
 /// A step ready to write: its secrets redacted and its body encoded. Only a
@@ -275,7 +261,13 @@ impl PreparedStep {
     }
 
     /// The step the writer records when it dropped some, in place of them.
-    pub(crate) fn dropped(count: u64, first: SystemTime, last: SystemTime, reason: &str) -> Self {
+    pub(crate) fn dropped(
+        daemon: &DaemonName,
+        count: u64,
+        first: SystemTime,
+        last: SystemTime,
+        reason: &str,
+    ) -> Self {
         let secs = |t: SystemTime| {
             t.duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0.0, |d| d.as_secs_f64())
@@ -291,7 +283,7 @@ impl PreparedStep {
             kind: StepKind::LogDropped,
             phase: Phase::Point,
             span: None,
-            origin: Via::Daemon.origin().to_string(),
+            origin: origin_json(&Origin::daemon(daemon, Vec::new())),
             summary: format!("dropped {count} steps: {reason}"),
             body: Some(
                 json!({
