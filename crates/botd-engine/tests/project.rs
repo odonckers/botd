@@ -2,13 +2,13 @@
 
 mod support;
 
-#[cfg(target_os = "linux")]
-use botd_domain::TurnPhase;
-use botd_domain::{CommandId, Event, ProjectCommand, ProjectEvent, ProjectStream, Rejection};
+use botd_domain::{
+    CommandId, Event, ProjectCommand, ProjectEvent, ProjectStream, Rejection, TurnPhase,
+};
 use botd_engine::{EngineError, Outcome};
-use support::{Env, PROJECT};
 #[cfg(target_os = "linux")]
-use support::{THREAD, create_thread, send, turn, wait_phase};
+use support::THREAD;
+use support::{Env, PROJECT, create_thread, send, turn, wait_phase};
 
 #[test]
 fn fake_provider() {
