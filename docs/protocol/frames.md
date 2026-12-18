@@ -106,7 +106,7 @@ An agent raises a decision with the [`raise_decision` tool](./agent-tools.md#rai
 
 `answer_decision` answers one. `thread` is the thread that raised it, as the shell's `agent_decisions` entry says. `answer` is `{"kind":"choose","option":"…"}`, which must be one of the decision's options, or `{"kind":"text","text":"…"}`, of at most 20,000 characters, which a decision with options takes too. The answer is `outcome`, as `thread_command` answers. Sending the same answer again holds. The command is also a thread command, so `thread_command` carries it as `{"type":"answer_decision","decision":"…","answer":{…}}`, with the same rules.
 
-The server rejects an answer, and keeps the rejection, as `thread_command` does: `decision_not_found` when the thread has no such decision, `decision_not_open` when it was answered another way or withdrawn (the rejection says which), `decision_not_answerable` for an attention item, `option_not_offered` for a choice that is not one of the options, and `empty_message` or `too_long` for the text. An operator may send it. An observer and an agent may not, so an agent cannot answer a decision, its own or another\'s.
+The server rejects an answer, and keeps the rejection, as `thread_command` does: `no_such_decision` when the thread has no such decision, `decision_not_open` when it was answered another way or withdrawn (the rejection says which), `decision_not_answerable` for an attention item, `option_not_offered` for a choice that is not one of the options, and `empty_message` or `too_long` for the text. An operator may send it. An observer and an agent may not, so an agent cannot answer a decision, its own or another\'s.
 
 ### Reading the activity log
 
