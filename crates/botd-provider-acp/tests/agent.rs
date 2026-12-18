@@ -1,5 +1,5 @@
 //! The adapter driving a stand-in ACP agent that plays a script, as a real
-//! child process in the ledger, through the provider traits.
+//! child process in the ledger, through the harness traits.
 //!
 //! The stand-in is this test binary: [`standin`] plays the script named in
 //! its environment when a wrapper script starts it in place of the agent.
@@ -27,16 +27,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use botd_provider::domain::{
+use botd_harness::domain::{
     Enforcement, Feature, ModelId, ModelSelection, NativeThreadRef, PermissionMode,
-    ProviderContent, ProviderInstanceId, RequestAnswer, RequestDetails, ThreadId, ToolKind, Tools,
+    HarnessContent, ProfileId, RequestAnswer, RequestDetails, ThreadId, ToolKind, Tools,
     TurnId, TurnOutcome, UserMessage,
 };
-use botd_provider::{
-    EnsureThread, Environment, OpenSession, Probe, ProcessLedger, ProviderDriver, ProviderError,
-    ProviderEvent, ServerInstanceId, Session, ThreadDisposition, ToolEndpoint, TurnInput,
+use botd_harness::{
+    EnsureThread, Environment, OpenSession, Probe, ProcessLedger, HarnessDriver, HarnessError,
+    HarnessEvent, ServerInstanceId, Session, ThreadDisposition, ToolEndpoint, TurnInput,
 };
-use botd_provider_acp::Settings;
+use botd_harness_acp::Settings;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::mpsc;
@@ -159,7 +159,7 @@ const END_TURN: &str = "reply {\"stopReason\":\"end_turn\"}\n";
 
 struct Rig {
     dir: TempDir,
-    driver: Arc<dyn ProviderDriver>,
+    driver: Arc<dyn HarnessDriver>,
 }
 
 struct RigSpec<'a> {
@@ -218,8 +218,8 @@ impl RigSpec<'_> {
         );
         let ledger = ProcessLedger::open(&dir.path().join("ledger"), ServerInstanceId::random())
             .expect("ledger");
-        let driver = botd_provider_acp::driver(
-            ProviderInstanceId("agent".to_owned()),
+        let driver = botd_harness_acp::driver(
+            ProfileId("agent".to_owned()),
             Settings {
                 program: wrapper,
                 args: self.args.iter().map(OsString::from).collect(),
@@ -242,7 +242,7 @@ impl Rig {
         self.open_as(false).await.expect("opens")
     }
 
-    async fn open_as(&self, trusted: bool) -> Result<Session, ProviderError> {
+    async fn open_as(&self, trusted: bool) -> Result<Session, HarnessError> {
         self.open_with(trusted, None).await
     }
 
@@ -250,7 +250,7 @@ impl Rig {
         &self,
         trusted: bool,
         tools: Option<ToolEndpoint>,
-    ) -> Result<Session, ProviderError> {
+    ) -> Result<Session, HarnessError> {
         self.driver
             .open_session(OpenSession {
                 cwd: self.dir.path().to_owned(),
@@ -325,13 +325,13 @@ fn turn(mode: PermissionMode, message: &str) -> TurnInput {
 
 /// Takes events until one matches, and returns all of them but statuses.
 async fn until(
-    events: &mut mpsc::Receiver<ProviderEvent>,
-    done: impl Fn(&ProviderEvent) -> bool,
-) -> Vec<ProviderEvent> {
+    events: &mut mpsc::Receiver<HarnessEvent>,
+    done: impl Fn(&HarnessEvent) -> bool,
+) -> Vec<HarnessEvent> {
     let mut seen = Vec::new();
     tokio::time::timeout(WAIT, async {
         while let Some(event) = events.recv().await {
-            if matches!(event, ProviderEvent::Status(_)) {
+            if matches!(event, HarnessEvent::Status(_)) {
                 continue;
             }
             let last = done(&event);
@@ -347,8 +347,8 @@ async fn until(
     seen
 }
 
-fn turn_ended(e: &ProviderEvent) -> bool {
-    matches!(e, ProviderEvent::TurnEnded { .. })
+fn turn_ended(e: &HarnessEvent) -> bool {
+    matches!(e, HarnessEvent::TurnEnded { .. })
 }
 
 const ASK: PermissionMode = PermissionMode::ApprovalRequired;
@@ -468,35 +468,35 @@ async fn a_turn_streams_text_and_tool_calls_and_ends() {
     runtime.start_turn(turn(ASK, "hi")).await.unwrap();
     let seen = until(&mut events, turn_ended).await;
 
-    let contents: Vec<&ProviderContent> = seen
+    let contents: Vec<&HarnessContent> = seen
         .iter()
         .filter_map(|e| match e {
-            ProviderEvent::Item { content, .. } => Some(content),
+            HarnessEvent::Item { content, .. } => Some(content),
             _ => None,
         })
         .collect();
     assert_eq!(
         contents,
         [
-            &ProviderContent::AssistantMessage {
+            &HarnessContent::AssistantMessage {
                 text: "Hello world".to_owned()
             },
-            &ProviderContent::Command {
+            &HarnessContent::Command {
                 command: "cargo test".to_owned()
             }
         ]
     );
     assert!(matches!(
         seen.first(),
-        Some(ProviderEvent::TurnStarted { .. })
+        Some(HarnessEvent::TurnStarted { .. })
     ));
     assert!(
         seen.iter()
-            .any(|e| matches!(e, ProviderEvent::ItemClosed { .. }))
+            .any(|e| matches!(e, HarnessEvent::ItemClosed { .. }))
     );
     assert!(matches!(
         seen.last(),
-        Some(ProviderEvent::TurnEnded {
+        Some(HarnessEvent::TurnEnded {
             outcome: TurnOutcome::Completed,
             disposition: ThreadDisposition::Reusable,
             ..
@@ -537,10 +537,10 @@ async fn a_permission_request_round_trips_with_the_agents_option_ids() {
     runtime.ensure_thread(ensure(ASK, None)).await.unwrap();
     runtime.start_turn(turn(ASK, "clean")).await.unwrap();
     let seen = until(&mut events, |e| {
-        matches!(e, ProviderEvent::RequestOpened { .. })
+        matches!(e, HarnessEvent::RequestOpened { .. })
     })
     .await;
-    let Some(ProviderEvent::RequestOpened {
+    let Some(HarnessEvent::RequestOpened {
         request, details, ..
     }) = seen.last().cloned()
     else {
@@ -567,7 +567,7 @@ async fn a_permission_request_round_trips_with_the_agents_option_ids() {
             },
         )
         .await;
-    assert!(matches!(bad, Err(ProviderError::Failed(_))));
+    assert!(matches!(bad, Err(HarnessError::Failed(_))));
     runtime
         .answer(
             THREAD,
@@ -608,7 +608,7 @@ async fn an_interrupt_cancels_the_prompt_and_the_turn_ends_interrupted() {
     } = rig.open().await;
     runtime.ensure_thread(ensure(ASK, None)).await.unwrap();
     runtime.start_turn(turn(ASK, "long")).await.unwrap();
-    until(&mut events, |e| matches!(e, ProviderEvent::Delta(_))).await;
+    until(&mut events, |e| matches!(e, HarnessEvent::Delta(_))).await;
     runtime
         .interrupt(THREAD, TURN, Duration::from_secs(10))
         .await
@@ -616,7 +616,7 @@ async fn an_interrupt_cancels_the_prompt_and_the_turn_ends_interrupted() {
     let seen = until(&mut events, turn_ended).await;
     assert!(matches!(
         seen.last(),
-        Some(ProviderEvent::TurnEnded {
+        Some(HarnessEvent::TurnEnded {
             outcome: TurnOutcome::Interrupted,
             ..
         })
@@ -690,7 +690,7 @@ async fn a_tool_limit_is_refused_for_an_agent_botd_cannot_limit() {
     let mut request = ensure(ASK, None);
     request.tools = [ToolKind::Read].into_iter().collect();
     let error = runtime.ensure_thread(request).await.unwrap_err();
-    let ProviderError::Failed(why) = error else {
+    let HarnessError::Failed(why) = error else {
         panic!("{error:?}");
     };
     assert!(why.contains("cannot limit"), "{why}");
@@ -750,7 +750,7 @@ async fn calls_the_agent_lacks_are_declined_or_unsupported() {
         .await;
     let Session { runtime, .. } = rig.open().await;
     let steer = runtime
-        .steer(botd_provider::SteerInput {
+        .steer(botd_harness::SteerInput {
             thread: THREAD,
             turn: TURN,
             message: UserMessage {
@@ -759,16 +759,16 @@ async fn calls_the_agent_lacks_are_declined_or_unsupported() {
             },
         })
         .await;
-    assert_eq!(steer, Err(ProviderError::SteerDeclined));
+    assert_eq!(steer, Err(HarnessError::SteerDeclined));
     assert_eq!(
         runtime.compact(THREAD).await,
-        Err(ProviderError::Unsupported)
+        Err(HarnessError::Unsupported)
     );
     assert_eq!(
         runtime
-            .rollback(THREAD, botd_provider::RollbackTarget::ThreadStart)
+            .rollback(THREAD, botd_harness::RollbackTarget::ThreadStart)
             .await,
-        Err(ProviderError::Unsupported)
+        Err(HarnessError::Unsupported)
     );
     runtime.close().await;
 }
@@ -782,7 +782,7 @@ async fn a_signed_out_agent_fails_the_thread_with_sign_in_required() {
     let rig = RigSpec::vibe(vec![signed_out]).build().await;
     let Session { runtime, events } = rig.open().await;
     let error = runtime.ensure_thread(ensure(ASK, None)).await.unwrap_err();
-    assert_eq!(error, ProviderError::SignInRequired);
+    assert_eq!(error, HarnessError::SignInRequired);
     runtime.close().await;
     drop(events);
 }
@@ -793,8 +793,8 @@ fn limited(kinds: &[ToolKind]) -> EnsureThread {
     request
 }
 
-fn failure(error: ProviderError) -> String {
-    let ProviderError::Failed(why) = error else {
+fn failure(error: HarnessError) -> String {
+    let HarnessError::Failed(why) = error else {
         panic!("{error:?}");
     };
     why
@@ -940,7 +940,7 @@ async fn an_interrupt_of_the_turn_that_follows_one_still_cancels() {
         .await;
     // The agent never answers the second prompt, so the wait times out; the
     // cancel is what must have been sent.
-    assert_eq!(interrupted, Err(ProviderError::InterruptTimeout));
+    assert_eq!(interrupted, Err(HarnessError::InterruptTimeout));
     assert!(
         rig.received()
             .iter()

@@ -155,7 +155,7 @@ fn a_bad_flag_is_a_usage_error() {
         "nokv",
         "tui.mose=true",
         "tui.mouse=maybe",
-        "providers.claude.args=[--x, --y]",
+        "profiles.claude.args=[--x, --y]",
     ] {
         let out = bot(home, &["-c", flag, "config", "get", "tui.mouse"]);
         assert_eq!(out.status.code(), Some(2), "{flag}: {}", stderr(&out));
@@ -274,7 +274,7 @@ fn set_of_a_secret_says_it_made_the_file_owner_only() {
         &[
             "config",
             "set",
-            "providers.claude.env",
+            "profiles.claude.env",
             "{ KEY = \"sk-1\" }",
         ],
     );
@@ -326,19 +326,19 @@ fn help_agent_names_every_command_the_program_has() {
 }
 
 #[test]
-fn a_bot_file_and_a_profile_are_changed_with_a_diff_and_never_made_up() {
+fn a_bot_file_and_a_preset_are_changed_with_a_diff_and_never_made_up() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let folder = home.join("config/botd");
     fs::create_dir_all(folder.join("bots")).unwrap();
-    fs::create_dir_all(folder.join("profiles")).unwrap();
+    fs::create_dir_all(folder.join("presets")).unwrap();
     fs::write(
         folder.join("bots/scout.toml"),
         "instructions = \"Scout.\"\n",
     )
     .unwrap();
     fs::write(
-        folder.join("profiles/review.toml"),
+        folder.join("presets/review.toml"),
         "instructions = \"Review.\"\n",
     )
     .unwrap();
@@ -365,18 +365,18 @@ fn a_bot_file_and_a_profile_are_changed_with_a_diff_and_never_made_up() {
             .unwrap()
             .contains("description = \"Finds things\"")
     );
-    let profile = bot(
+    let preset = bot(
         home,
         &[
             "config",
             "set",
-            "--profile",
+            "--preset",
             "review",
             "permission_mode",
             "approval_required",
         ],
     );
-    assert!(profile.status.success(), "{}", stderr(&profile));
+    assert!(preset.status.success(), "{}", stderr(&preset));
 
     let missing = bot(
         home,

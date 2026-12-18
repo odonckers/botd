@@ -21,9 +21,9 @@ pub enum ConfigFile {
     Settings,
     /// A bot's file, `bots/<name>.toml`.
     Bot { name: BotName },
-    /// A profile file, `profiles/<name>.toml`. The name is checked by the
-    /// server, which knows what a profile may be called.
-    Profile { name: String },
+    /// A preset file, `presets/<name>.toml`. The name is checked by the
+    /// server, which knows what a preset may be called.
+    Preset { name: String },
 }
 
 /// What is asked to change.
@@ -106,13 +106,13 @@ mod tests {
             ),
             (
                 ConfigChange::Set {
-                    file: ConfigFile::Profile {
+                    file: ConfigFile::Preset {
                         name: "review".to_owned(),
                     },
                     key: "permission_mode".to_owned(),
                     value: "approval_required".to_owned(),
                 },
-                json!({"change": "set", "file": "profile", "name": "review",
+                json!({"change": "set", "file": "preset", "name": "review",
                        "key": "permission_mode", "value": "approval_required"}),
             ),
             (

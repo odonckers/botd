@@ -59,8 +59,8 @@ run_in = "worktree"  # keep
 follow_up = "queue"
 default_model_options = {effort="high"}
 
-# providers
-[providers.claude]
+# profiles
+[profiles.claude]
 binary = "/opt/homebrew/bin/claude"
 "#;
 
@@ -123,7 +123,7 @@ fn an_invalid_value_changes_nothing() {
         ("threads.permission_mode", "yolo"),
         ("tui.narrow_below", "wide"),
         ("threads.no_such_key", "1"),
-        ("providers.claude.env_files", "{ KEY = \"sk-secret\" }"),
+        ("profiles.claude.env_files", "{ KEY = \"sk-secret\" }"),
     ] {
         let error = common::set(&file, key, value, || {}).unwrap_err();
         assert!(error.is_argument_error(), "{key}: {error}");
@@ -187,12 +187,12 @@ fn a_symlinked_file_stays_a_symlink_and_keeps_its_mode() {
 #[test]
 fn list_text_that_starts_with_a_bracket_must_be_a_toml_array() {
     let (_home, file) = fixture();
-    let error = common::set(&file, "providers.claude.args", "[--x, --y]", || {}).unwrap_err();
+    let error = common::set(&file, "profiles.claude.args", "[--x, --y]", || {}).unwrap_err();
     assert!(error.is_argument_error(), "{error}");
     assert_eq!(fs::read_to_string(&file).unwrap(), FIXTURE);
 
-    common::set(&file, "providers.claude.args", "--x, --y", || {}).unwrap();
-    common::set(&file, "providers.codex.args", r#"["--a", "--b"]"#, || {}).unwrap();
+    common::set(&file, "profiles.claude.args", "--x, --y", || {}).unwrap();
+    common::set(&file, "profiles.codex.args", r#"["--a", "--b"]"#, || {}).unwrap();
     let text = fs::read_to_string(&file).unwrap();
     assert!(text.contains(r#"args = ["--x", "--y"]"#), "{text}");
     assert!(text.contains(r#"args = ["--a", "--b"]"#), "{text}");
@@ -391,7 +391,7 @@ fn a_binding_that_starts_with_a_bracket_hints_at_quoting() {
     let error = common::set(&file, "keys.global.help", "[", || {}).unwrap_err();
     assert!(error.is_argument_error(), "{error}");
     assert!(error.to_string().contains("quote it"), "{error}");
-    let error = common::set(&file, "providers.claude.args", "[x] y", || {}).unwrap_err();
+    let error = common::set(&file, "profiles.claude.args", "[x] y", || {}).unwrap_err();
     assert!(error.to_string().contains("quote an item"), "{error}");
 
     common::set(&file, "keys.global.help", "\"[\"", || {}).unwrap();
@@ -458,11 +458,11 @@ mod modes {
     fn setting_a_secret_makes_a_world_readable_file_owner_only() {
         let (_home, file) = world_readable();
         let tightened =
-            common::set(&file, "providers.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
+            common::set(&file, "profiles.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
         assert!(tightened);
         assert_eq!(mode(&file), 0o600);
         let again =
-            common::set(&file, "providers.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
+            common::set(&file, "profiles.claude.env", "{ KEY = \"sk-1\" }", || {}).unwrap();
         assert!(!again, "nothing left to tighten");
     }
 
@@ -470,9 +470,9 @@ mod modes {
     fn setting_the_same_secret_again_still_tightens_the_file() {
         let (_home, file) = world_readable();
         let value = "{ KEY = \"sk-1\" }";
-        common::set(&file, "providers.claude.env", value, || {}).unwrap();
+        common::set(&file, "profiles.claude.env", value, || {}).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(common::set(&file, "providers.claude.env", value, || {}).unwrap());
+        assert!(common::set(&file, "profiles.claude.env", value, || {}).unwrap());
         assert_eq!(mode(&file), 0o600);
     }
 

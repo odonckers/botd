@@ -1,4 +1,4 @@
-//! `botd` and the one place provider adapters are named.
+//! `botd` and the one place harness adapters are named.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -7,17 +7,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use botd_client::domain::ProviderInstanceId;
+use botd_client::domain::ProfileId;
 use botd_config::value::{Api, CredentialPath, Driver};
-use botd_config::{Config, Dir, Effective, Location, ProviderInstance, XdgPaths};
-use botd_engine::{Environment, ProcessLedger, ProviderDriver};
+use botd_config::{Config, Dir, Effective, Location, Profile, XdgPaths};
+use botd_engine::{Environment, ProcessLedger, HarnessDriver};
 use botd_server::{ServeError, Server};
 
 use crate::exit;
 
-/// What a provider process gets from the server's own environment without
+/// What a harness process gets from the server's own environment without
 /// the instance naming it: the login basics, and the machine's proxy and
-/// certificate settings, without which a provider behind a proxy cannot
+/// certificate settings, without which a harness behind a proxy cannot
 /// reach its API. The `XDG_*` directories go too, so that a `bot` command
 /// the agent runs finds the same socket, configuration and data as this
 /// server does.
@@ -44,7 +44,7 @@ const BASICS: [&str; 20] = [
     "NODE_EXTRA_CA_CERTS",
 ];
 
-/// Builds a driver for every enabled provider instance this build has an
+/// Builds a driver for every enabled profile this build has an
 /// adapter for. This is the only place adapters are named.
 ///
 /// The built-in `claude` and `codex` instances exist with no configuration.
@@ -52,17 +52,17 @@ const BASICS: [&str; 20] = [
 /// no ACP agent is started for a user who never configured one.
 /// One that `configured` does not name registers only when it can, and is
 /// skipped quietly otherwise, so a first run with `claude` on `PATH` and no
-/// config file has a provider. A configured instance that cannot register
+/// config file has a harness. A configured instance that cannot register
 /// says why.
 pub fn register(
     config: &Config,
     configured: &BTreeSet<String>,
     ledger: &Arc<ProcessLedger>,
     data_dir: &Path,
-) -> Vec<Arc<dyn ProviderDriver>> {
+) -> Vec<Arc<dyn HarnessDriver>> {
     let credentials = credentials(config);
     let drivers: Vec<_> = config
-        .providers
+        .profiles
         .iter()
         .filter(|(_, instance)| instance.settings.enabled)
         .filter_map(|(name, instance)| {
@@ -75,7 +75,7 @@ pub fn register(
             driver
                 .inspect_err(|why| {
                     if configured.contains(name) {
-                        eprintln!("botd: provider instance `{name}` is not available: {why}");
+                        eprintln!("botd: profile `{name}` is not available: {why}");
                     }
                 })
                 .ok()
@@ -83,8 +83,8 @@ pub fn register(
         .collect();
     if drivers.is_empty() {
         eprintln!(
-            "botd: no provider instance can run sessions: install Claude Code so `claude` is on \
-             PATH, or configure one under [providers.<instance>]"
+            "botd: no profile can run sessions: install Claude Code so `claude` is on \
+             PATH, or configure one under [profiles.<instance>]"
         );
     }
     drivers
@@ -95,7 +95,7 @@ fn configured_instances(effective: &Effective) -> BTreeSet<String> {
     effective
         .settings()
         .filter_map(|s| {
-            let rest = s.key.strip_prefix("providers.")?;
+            let rest = s.key.strip_prefix("profiles.")?;
             Some(rest.split('.').next()?.to_owned())
         })
         .collect()
@@ -103,9 +103,9 @@ fn configured_instances(effective: &Effective) -> BTreeSet<String> {
 
 fn claude(
     name: &str,
-    instance: &ProviderInstance,
+    instance: &Profile,
     ledger: &Arc<ProcessLedger>,
-) -> Result<Arc<dyn ProviderDriver>, String> {
+) -> Result<Arc<dyn HarnessDriver>, String> {
     let program = executable(&instance.binary)?;
     let mut env = environment(instance)?;
     if let Some(dir) = home(instance)? {
@@ -116,12 +116,12 @@ fn claude(
     }
     if !instance.settings.args.is_empty() {
         eprintln!(
-            "botd: provider instance `{name}`: `args` is ignored: the Claude Code adapter \
+            "botd: profile `{name}`: `args` is ignored: the Claude Code adapter \
              builds the command line itself"
         );
     }
-    Ok(botd_provider_claude::driver(
-        ProviderInstanceId(name.to_owned()),
+    Ok(botd_harness_claude::driver(
+        ProfileId(name.to_owned()),
         program,
         &env,
         Arc::clone(ledger),
@@ -134,17 +134,17 @@ fn claude(
 /// leaves the others running.
 fn acp(
     name: &str,
-    instance: &ProviderInstance,
+    instance: &Profile,
     ledger: &Arc<ProcessLedger>,
-) -> Result<Arc<dyn ProviderDriver>, String> {
-    let settings = botd_provider_acp::Settings {
+) -> Result<Arc<dyn HarnessDriver>, String> {
+    let settings = botd_harness_acp::Settings {
         program: executable(&instance.binary)?,
         args: instance.settings.args.iter().map(OsString::from).collect(),
         env: environment(instance)?,
         home: home(instance)?,
     };
-    let driver = botd_provider_acp::driver(
-        ProviderInstanceId(name.to_owned()),
+    let driver = botd_harness_acp::driver(
+        ProfileId(name.to_owned()),
         settings,
         Arc::clone(ledger),
     );
@@ -156,11 +156,11 @@ fn acp(
 /// nothing until a turn runs.
 fn api(
     name: &str,
-    instance: &ProviderInstance,
+    instance: &Profile,
     ledger: &Arc<ProcessLedger>,
     data_dir: &Path,
     credentials: &Credentials,
-) -> Result<Arc<dyn ProviderDriver>, String> {
+) -> Result<Arc<dyn HarnessDriver>, String> {
     let endpoint = instance
         .api
         .as_ref()
@@ -175,10 +175,10 @@ fn api(
                 .ok_or_else(|| format!("{}: HOME is not set", path.as_str()))
         })
         .transpose()?;
-    let settings = botd_provider_api::Settings {
+    let settings = botd_harness_botd::Settings {
         api: match endpoint.api {
-            Api::Mistral => botd_provider_api::Api::Mistral,
-            Api::Openai => botd_provider_api::Api::Openai,
+            Api::Mistral => botd_harness_botd::Api::Mistral,
+            Api::Openai => botd_harness_botd::Api::Openai,
         },
         base_url: endpoint.base_url.clone(),
         env: environment(instance)?,
@@ -188,8 +188,8 @@ fn api(
         secrets: credentials.secrets.clone(),
         data_dir: data_dir.to_owned(),
     };
-    botd_provider_api::driver(
-        ProviderInstanceId(name.to_owned()),
+    botd_harness_botd::driver(
+        ProfileId(name.to_owned()),
         settings,
         Arc::clone(ledger),
     )
@@ -211,7 +211,7 @@ fn credentials(config: &Config) -> Credentials {
         files: Vec::new(),
         secrets: Vec::new(),
     };
-    for settings in config.providers.values().map(|i| &i.settings) {
+    for settings in config.profiles.values().map(|i| &i.settings) {
         for path in settings
             .env_files
             .values()
@@ -262,7 +262,7 @@ fn executable(binary: &str) -> Result<PathBuf, String> {
 
 /// The instance's `home`, resolved: the folder its CLI keeps its config and
 /// sign-in in.
-fn home(instance: &ProviderInstance) -> Result<Option<PathBuf>, String> {
+fn home(instance: &Profile) -> Result<Option<PathBuf>, String> {
     let Some(dir) = instance.settings.home.get() else {
         return Ok(None);
     };
@@ -276,7 +276,7 @@ fn home(instance: &ProviderInstance) -> Result<Option<PathBuf>, String> {
 /// its configuration sets, in rising precedence: `inherit_env`, `env`,
 /// and `env_files`. Each file in `env_files` is read now and refused when
 /// other users can read it.
-fn environment(instance: &ProviderInstance) -> Result<Environment, String> {
+fn environment(instance: &Profile) -> Result<Environment, String> {
     let settings = &instance.settings;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let resolve = |path: &CredentialPath| {
@@ -453,8 +453,8 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(
             &file,
-            "[providers.mistral-api]\nenv_files = { MISTRAL_API_KEY = \"/keys/mistral\" }\n\
-             [providers.other]\ndriver = \"claude\"\nenabled = false\n\
+            "[profiles.mistral-api]\nenv_files = { MISTRAL_API_KEY = \"/keys/mistral\" }\n\
+             [profiles.other]\ndriver = \"claude\"\nenabled = false\n\
              env_files = { ANTHROPIC_API_KEY = \"/keys/other\" }\n",
         )
         .unwrap();
@@ -488,8 +488,8 @@ mod tests {
         std::fs::write(
             &file,
             format!(
-                "[providers.a]\ndriver = \"claude\"\nenv_files = {{ A_KEY = \"{}\" }}\n\
-                 [providers.b]\ndriver = \"claude\"\nenv = {{ B_KEY = \"sk-in-the-config\" }}\n",
+                "[profiles.a]\ndriver = \"claude\"\nenv_files = {{ A_KEY = \"{}\" }}\n\
+                 [profiles.b]\ndriver = \"claude\"\nenv = {{ B_KEY = \"sk-in-the-config\" }}\n",
                 key.display()
             ),
         )

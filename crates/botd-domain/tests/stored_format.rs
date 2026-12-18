@@ -21,7 +21,7 @@ use botd_domain::{
     DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecodeError, EVENT_SCHEMA_VERSION,
     Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, Gate, GatedTool, HandOffSpec,
     HandedFrom, Hops, InboxId, InboxSource, ItemOutcome, ItemResult, NativeThreadRef,
-    PermissionMode, Priming, ProjectEvent, ProviderContent, ProviderInstanceId, Question,
+    PermissionMode, Priming, ProjectEvent, HarnessContent, ProfileId, Question,
     QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution,
     StreamId, TaskId, TaskOutcome, TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole,
     ThreadSpec, ToolKind, Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
@@ -436,11 +436,11 @@ impl Vocab {
         }
     }
 
-    fn content(&mut self, content: &ProviderContent) {
+    fn content(&mut self, content: &HarnessContent) {
         tag!(
             self,
             content,
-            ProviderContent {
+            HarnessContent {
                 AssistantMessage,
                 Reasoning,
                 Command,
@@ -449,7 +449,7 @@ impl Vocab {
                 Plan
             }
         );
-        if let ProviderContent::FileChange { files } = content {
+        if let HarnessContent::FileChange { files } = content {
             for file in files {
                 tag!(
                     self,
@@ -558,8 +558,8 @@ impl Vocab {
                 ResultMissing,
                 ProgressNotStored,
                 EmptyMessage,
-                ProviderNotConfigured,
-                ProviderLacks,
+                ProfileNotConfigured,
+                HarnessLacks,
                 NoSuchTask,
                 TaskNotOpen,
                 OpenSubtasks,
@@ -639,7 +639,7 @@ impl Vocab {
                 }
             );
         }
-        if let Rejection::ProviderLacks { capability, .. } = rejection {
+        if let Rejection::HarnessLacks { capability, .. } = rejection {
             tag!(
                 self,
                 capability,
@@ -703,7 +703,7 @@ fn thread(event: ThreadEvent) -> Event {
     }
 }
 
-fn item_recorded(content: ProviderContent, outcome: Option<ItemOutcome>) -> Event {
+fn item_recorded(content: HarnessContent, outcome: Option<ItemOutcome>) -> Event {
     thread(ThreadEvent::ItemRecorded {
         turn: turn(0),
         item: item(1),
@@ -768,7 +768,7 @@ fn answered(n: u8, answer: RequestAnswer) -> Event {
 fn samples() -> Vec<Event> {
     let mut opus = model("opus");
     opus.options = BTreeMap::from([("effort".to_owned(), "high".to_owned())]);
-    let claude = ProviderInstanceId("claude".to_owned());
+    let claude = ProfileId("claude".to_owned());
     let allow_deny = || vec![option("allow", None), option("deny", None)];
     vec![
         project(ProjectEvent::ProjectCreated {
@@ -785,7 +785,7 @@ fn samples() -> Vec<Event> {
             spec: ThreadSpec {
                 project: PROJECT,
                 title: "fix the parser".to_owned(),
-                provider: claude.clone(),
+                profile: claude.clone(),
                 model: opus.clone(),
                 permission_mode: PermissionMode::ApprovalRequired,
                 tools: Tools::all(),
@@ -799,7 +799,7 @@ fn samples() -> Vec<Event> {
                 spec: ThreadSpec {
                     project: PROJECT,
                     title: "chief".to_owned(),
-                    provider: claude.clone(),
+                    profile: claude.clone(),
                     model: opus.clone(),
                     permission_mode: PermissionMode::Auto,
                     tools: Tools::all(),
@@ -822,7 +822,7 @@ fn samples() -> Vec<Event> {
             spec: ThreadSpec {
                 project: PROJECT,
                 title: "chief".to_owned(),
-                provider: claude.clone(),
+                profile: claude.clone(),
                 model: opus.clone(),
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
@@ -837,7 +837,7 @@ fn samples() -> Vec<Event> {
                 spec: ThreadSpec {
                     project: PROJECT,
                     title: "what does git rerere do".to_owned(),
-                    provider: claude.clone(),
+                    profile: claude.clone(),
                     model: opus.clone(),
                     permission_mode: PermissionMode::Auto,
                     tools: [ToolKind::Web, ToolKind::Read].into_iter().collect(),
@@ -887,7 +887,7 @@ fn samples() -> Vec<Event> {
         thread(ThreadEvent::TurnCancelled { turn: turn(1) }),
         thread(ThreadEvent::TurnStarting {
             turn: turn(0),
-            provider: claude.clone(),
+            profile: claude.clone(),
             model: opus.clone(),
             permission_mode: PermissionMode::ApprovalRequired,
         }),
@@ -901,25 +901,25 @@ fn samples() -> Vec<Event> {
         thread(ThreadEvent::TurnRunning { turn: turn(0) }),
         thread(ThreadEvent::InterruptRequested { turn: turn(0) }),
         item_recorded(
-            ProviderContent::AssistantMessage {
+            HarnessContent::AssistantMessage {
                 text: "Done.".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, None)),
         ),
         item_recorded(
-            ProviderContent::Reasoning {
+            HarnessContent::Reasoning {
                 text: "Look at the lexer.".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, None)),
         ),
         item_recorded(
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "cargo test".to_owned(),
             },
             None,
         ),
         item_recorded(
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "cargo fmt --check".to_owned(),
             },
             Some(ended(
@@ -931,7 +931,7 @@ fn samples() -> Vec<Event> {
             )),
         ),
         item_recorded(
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "cargo build".to_owned(),
             },
             Some(ended(
@@ -943,13 +943,13 @@ fn samples() -> Vec<Event> {
             )),
         ),
         item_recorded(
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "rm -rf target".to_owned(),
             },
             Some(ended(ClosedStatus::Failed, None)),
         ),
         item_recorded(
-            ProviderContent::FileChange {
+            HarnessContent::FileChange {
                 files: vec![
                     FileChange {
                         path: "src/lexer.rs".to_owned(),
@@ -968,14 +968,14 @@ fn samples() -> Vec<Event> {
             None,
         ),
         item_recorded(
-            ProviderContent::Tool {
+            HarnessContent::Tool {
                 name: "mcp__search".to_owned(),
                 input: json!({"query": "lexer"}),
             },
             Some(ended(ClosedStatus::Interrupted, None)),
         ),
         item_recorded(
-            ProviderContent::Plan {
+            HarnessContent::Plan {
                 text: "1. read\n2. fix".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, None)),
@@ -1141,7 +1141,7 @@ fn samples() -> Vec<Event> {
             checkpoint: TurnCheckpoint::NotCaptured,
         }),
         thread(ThreadEvent::NativeThreadBound {
-            provider: ProviderInstanceId("claude-work".to_owned()),
+            profile: ProfileId("claude-work".to_owned()),
             native: NativeThreadRef("9b2c4d1e-session".to_owned()),
         }),
         thread(ThreadEvent::PromptDropped { turn: turn(0) }),
@@ -1152,7 +1152,7 @@ fn samples() -> Vec<Event> {
                 spec: ThreadSpec {
                     project: PROJECT,
                     title: "port the lexer".to_owned(),
-                    provider: claude.clone(),
+                    profile: claude.clone(),
                     model: opus.clone(),
                     permission_mode: PermissionMode::Auto,
                     tools: Tools::all(),
@@ -1171,7 +1171,7 @@ fn samples() -> Vec<Event> {
                 spec: ThreadSpec {
                     project: PROJECT,
                     title: "from a newer botd".to_owned(),
-                    provider: claude.clone(),
+                    profile: claude.clone(),
                     model: opus.clone(),
                     permission_mode: PermissionMode::Auto,
                     tools: Tools::all(),
@@ -1356,7 +1356,7 @@ fn samples() -> Vec<Event> {
             spec: ThreadSpec {
                 project: PROJECT,
                 title: "port the lexer".to_owned(),
-                provider: claude.clone(),
+                profile: claude.clone(),
                 model: opus.clone(),
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
@@ -1489,17 +1489,17 @@ fn rejection_samples() -> Vec<Rejection> {
         Rejection::ResultMissing { item: item(1) },
         Rejection::ProgressNotStored { item: item(1) },
         Rejection::EmptyMessage,
-        Rejection::ProviderNotConfigured {
-            provider: ProviderInstanceId("claude-personal".to_owned()),
+        Rejection::ProfileNotConfigured {
+            profile: ProfileId("claude-personal".to_owned()),
         },
-        Rejection::ProviderLacks {
-            provider: ProviderInstanceId("codex".to_owned()),
+        Rejection::HarnessLacks {
+            profile: ProfileId("codex".to_owned()),
             capability: Capability::Feature {
                 feature: Feature::Interrupt,
             },
         },
-        Rejection::ProviderLacks {
-            provider: ProviderInstanceId("codex".to_owned()),
+        Rejection::HarnessLacks {
+            profile: ProfileId("codex".to_owned()),
             capability: Capability::PermissionMode {
                 mode: PermissionMode::AutoAcceptEdits,
             },
@@ -1929,14 +1929,14 @@ fn log_ids_and_turn_settings_have_a_plain_json_form() {
     assert_eq!(id.to_string().parse::<botd_domain::LogId>().unwrap(), id);
 
     let settings = botd_domain::TurnSettings {
-        provider: ProviderInstanceId("claude".to_owned()),
+        profile: ProfileId("claude".to_owned()),
         model: model("opus"),
         permission_mode: PermissionMode::Auto,
     };
     let json = serde_json::to_value(&settings).unwrap();
     assert_eq!(
         json,
-        json!({"provider": "claude", "model": {"model": "opus"}, "permission_mode": "auto"})
+        json!({"profile": "claude", "model": {"model": "opus"}, "permission_mode": "auto"})
     );
     assert_eq!(
         serde_json::from_value::<botd_domain::TurnSettings>(json).unwrap(),

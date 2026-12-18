@@ -78,7 +78,7 @@ fn whole(item: &Item, spans: &mut Vec<Range<usize>>) {
 mod tests {
     use super::*;
 
-    const FILE: &str = "[tui]\nmouse = true\n\n[providers.work]\nbinary = \"claude\"\nenv = { KEY = \"sk-secret\", OTHER = \"x\" }\n\n[providers.home.env]\nTOKEN = \"sk-more\"\n\n[ask]\nmode = \"once\"\n";
+    const FILE: &str = "[tui]\nmouse = true\n\n[profiles.work]\nbinary = \"claude\"\nenv = { KEY = \"sk-secret\", OTHER = \"x\" }\n\n[profiles.home.env]\nTOKEN = \"sk-more\"\n\n[ask]\nmode = \"once\"\n";
 
     #[test]
     fn a_secret_value_is_not_in_the_text_that_is_shown() {
@@ -92,9 +92,9 @@ mod tests {
 
     #[test]
     fn dotted_keys_and_quoted_keys_are_found_too() {
-        let text = "[providers.work]\nbinary = \"claude\"\nenv.KEY = \"sk-dotted\"\n";
+        let text = "[profiles.work]\nbinary = \"claude\"\nenv.KEY = \"sk-dotted\"\n";
         assert!(!hide(FileKind::Config, text).contains("sk-"));
-        let quoted = "providers.\"work\".\"env\" = { KEY = \"sk-quoted\" }\n";
+        let quoted = "profiles.\"work\".\"env\" = { KEY = \"sk-quoted\" }\n";
         assert!(!hide(FileKind::Config, quoted).contains("sk-"));
     }
 

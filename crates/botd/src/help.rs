@@ -33,7 +33,7 @@ would allow it, and changes nothing.
 
 - What waits for the person's yes: any change to `[access]`, to a gate (`ask_before`) \
 or to a permission mode; anything that decides what a session may run, where and on \
-what instructions or model, such as `ask`, a profile, `threads.default_model` and \
+what instructions or model, such as `ask`, a preset, `threads.default_model` and \
 `[git]`; `bots.default`, `schedule.enabled`, `tui.confirm_destructive` and `keys`; \
 any change that can run commands or reach outside this machine; and a change to the \
 file of another bot unless that bot is below you and has no more access and no wider \

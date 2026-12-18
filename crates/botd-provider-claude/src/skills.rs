@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use botd_provider::{ProcessLedger, Skill};
+use botd_harness::{ProcessLedger, Skill};
 
 /// The plugin's name; its skills show as `botd:<skill>`.
 const PLUGIN: &str = "botd";
@@ -112,7 +112,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let ledger = ProcessLedger::open(
             &tmp.path().join("ledger"),
-            botd_provider::ServerInstanceId::random(),
+            botd_harness::ServerInstanceId::random(),
         )
         .unwrap();
         assert!(write(&ledger, &[]).unwrap().is_none());
@@ -124,7 +124,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let ledger = ProcessLedger::open(
             &tmp.path().join("ledger"),
-            botd_provider::ServerInstanceId::random(),
+            botd_harness::ServerInstanceId::random(),
         )
         .unwrap();
         let skill = Skill {

@@ -260,7 +260,7 @@ The kinds:
 | `memory.prime`, `memory.remember`, `memory.curate` | A call to the memory server. |
 | `bot.soul_refused`, `bot.remember_dropped` | A turn ran with no soul, or was never recorded in memory. The summary says why. |
 | `bot.access_refused` | An agent of a bot asked to reach another bot, to write one, or to change a setting, a bot file or a soul with `bot`, and its `[access]` table did not allow it, or a chain of bots passed `max_hops`. The summary says which key would allow it. |
-| `config.changed` | A setting, a bot file, a profile or a soul was changed, by you or by an agent of a bot with `bot config set`, `bot config unset` or `bot soul edit`. The body holds the file, the key and the diff, and the step is by whoever made the change. A secret's value is never in the diff. |
+| `config.changed` | A setting, a bot file, a preset or a soul was changed, by you or by an agent of a bot with `bot config set`, `bot config unset` or `bot soul edit`. The body holds the file, the key and the diff, and the step is by whoever made the change. A secret's value is never in the diff. |
 | `command.refused` | A command the server did not accept, and why. |
 | `log.pruned`, `log.dropped` | A prune, or steps dropped while the database was away. |
 | `event.<type>` | A domain event, such as `event.turn_settled`. |
@@ -367,8 +367,8 @@ Reads, changes and checks configuration. [Configuration](./configuration.md#the-
 | --- | --- |
 | `path [kind]` | Print a botd directory (`config`, `data`, `state`, `cache`, `runtime`), or all five. |
 | `get <key>` | Print a key's effective value and the layer it came from. |
-| `set [--bot <name> \| --profile <name>] <key> <value>` | Validate a value, then write it in place: to `config.toml`, or to a bot's file or a profile. |
-| `unset [--bot <name> \| --profile <name>] <key>` | Remove a key, so its default applies. |
+| `set [--bot <name> \| --preset <name>] <key> <value>` | Validate a value, then write it in place: to `config.toml`, or to a bot's file or a preset. |
+| `unset [--bot <name> \| --preset <name>] <key>` | Remove a key, so its default applies. |
 | `check [file]` | Validate the configuration, or one config, bot, profile or `.botd.toml` file. |
 | `schema` | Print the schema: `--format json` (for editor completion) or `markdown`, and `--file config`, `project`, `bot` or `profile`. |
 

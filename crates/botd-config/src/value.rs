@@ -690,7 +690,7 @@ string_newtype! {
 pub const REDACTED: &str = "<redacted>";
 
 /// A value the schema marks secret, such as the value of a variable in
-/// `providers.<instance>.env`. `Debug` and `Display` print [`REDACTED`]; only
+/// `harnesses.<instance>.env`. `Debug` and `Display` print [`REDACTED`]; only
 /// [`expose_secret`](Self::expose_secret) returns the text.
 ///
 /// ```
@@ -717,7 +717,7 @@ pub const REDACTED: &str = "<redacted>";
 pub struct SecretString(String);
 
 impl SecretString {
-    /// The secret itself. Only the provider adapter, which sets a child
+    /// The secret itself. Only the harness adapter, which sets a child
     /// process's environment, reads it.
     pub fn expose_secret(&self) -> &str {
         &self.0
@@ -752,7 +752,7 @@ impl ModelRef {
         &self.0
     }
 
-    /// The provider instance and the model id, or `None` when empty.
+    /// The profile and the model id, or `None` when empty.
     pub fn parts(&self) -> Option<(&str, &str)> {
         self.0.split_once('/')
     }

@@ -76,7 +76,7 @@ impl std::error::Error for ConfigError {}
 /// configure.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Subject<'a> {
-    /// `config.toml` and the profiles.
+    /// `config.toml` and the presets.
     Settings,
     /// A bot's file or soul, by the bot's name.
     Bot(&'a str),
@@ -87,7 +87,7 @@ impl Subject<'_> {
     pub(crate) fn of(change: &ConfigChange) -> Subject<'_> {
         match change {
             ConfigChange::Set { file, .. } | ConfigChange::Unset { file, .. } => match file {
-                ConfigFile::Settings | ConfigFile::Profile { .. } => Subject::Settings,
+                ConfigFile::Settings | ConfigFile::Preset { .. } => Subject::Settings,
                 ConfigFile::Bot { name } => Subject::Bot(name.as_str()),
             },
             ConfigChange::Soul { bot, .. } => Subject::Bot(bot.as_str()),
@@ -249,7 +249,7 @@ struct Located {
 }
 
 impl Folder {
-    /// The folder `dir` holds `config.toml`, `bots/` and `profiles/`; `bots`
+    /// The folder `dir` holds `config.toml`, `bots/` and `presets/`; `bots`
     /// are the declared bots and their souls.
     pub fn new(dir: &Path, bots: impl IntoIterator<Item = (String, Option<PathBuf>)>) -> Self {
         Self {
@@ -280,7 +280,7 @@ impl Folder {
     }
 
     /// The file `file` names, which the person edits: settings need not
-    /// exist yet, a bot's file or a profile must.
+    /// exist yet, a bot's file or a preset must.
     fn locate(&self, file: &ConfigFile) -> Result<Located, ConfigError> {
         let (kind, path, shown, what, name) = match file {
             ConfigFile::Settings => {
@@ -297,13 +297,13 @@ impl Folder {
                 "bot",
                 name.as_str(),
             ),
-            ConfigFile::Profile { name } => {
+            ConfigFile::Preset { name } => {
                 botd_config::value::Name::new(name).map_err(ConfigError::Invalid)?;
                 (
-                    FileKind::Profile,
-                    self.dir.join("profiles").join(format!("{name}.toml")),
-                    format!("profiles/{name}.toml"),
-                    "profile",
+                    FileKind::Preset,
+                    self.dir.join("presets").join(format!("{name}.toml")),
+                    format!("presets/{name}.toml"),
+                    "preset",
                     name.as_str(),
                 )
             }

@@ -8,23 +8,23 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use botd_domain::{
-    ModelSelection, NativeThreadRef, PermissionMode, ProviderCapabilities, ProviderInstanceId,
+    ModelSelection, NativeThreadRef, PermissionMode, HarnessCapabilities, ProfileId,
     RequestAnswer, RequestId, ThreadId, Tools, TurnId, UserMessage,
 };
 use tokio::sync::mpsc;
 
-use crate::event::ProviderEvent;
+use crate::event::HarnessEvent;
 
 /// A boxed future, so the traits can be used as `dyn` objects: the engine
 /// holds adapters only through the interface.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// One configured provider instance: one account on one provider.
-pub trait ProviderDriver: Send + Sync {
-    fn instance(&self) -> &ProviderInstanceId;
+/// One configured profile: one account on one harness.
+pub trait HarnessDriver: Send + Sync {
+    fn instance(&self) -> &ProfileId;
 
-    /// What the provider can do. The engine and clients offer nothing else.
-    fn capabilities(&self) -> &ProviderCapabilities;
+    /// What the harness can do. The engine and clients offer nothing else.
+    fn capabilities(&self) -> &HarnessCapabilities;
 
     /// Whether the CLI is installed and signed in. Passive: it starts no
     /// MCP server and no hook, sends no prompt and triggers no sign-in. An
@@ -36,12 +36,12 @@ pub trait ProviderDriver: Send + Sync {
     /// Starts a native process or connection.
     ///
     /// Bounded by the engine's call deadline, like the session calls (see
-    /// [`ProviderSession`]). An open dropped part way must leave no process
+    /// [`HarnessSession`]). An open dropped part way must leave no process
     /// running.
-    fn open_session(&self, request: OpenSession) -> BoxFuture<'_, Result<Session, ProviderError>>;
+    fn open_session(&self, request: OpenSession) -> BoxFuture<'_, Result<Session, HarnessError>>;
 }
 
-/// What [`ProviderDriver::probe`] found. A missing or unsupported CLI is a
+/// What [`HarnessDriver::probe`] found. A missing or unsupported CLI is a
 /// status, not an error.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Probe {
@@ -53,20 +53,20 @@ pub enum Probe {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct OpenSession {
-    /// The folder the provider works in.
+    /// The folder the harness works in.
     pub cwd: PathBuf,
     /// The thread this session serves. The adapter records it with the
-    /// provider process, so the server can tell the thread's own agent.
+    /// harness process, so the server can tell the thread's own agent.
     pub thread: ThreadId,
     /// Whether the user trusts the session's project. An adapter loads the
     /// project's own agent configuration, such as its hooks and MCP servers,
     /// only when this is true.
     pub trusted: bool,
     /// The endpoint the agent calls back into the daemon through, when the
-    /// thread has one. An adapter hands it to the provider as the provider
+    /// thread has one. An adapter hands it to the harness as the harness
     /// takes an MCP server, and keeps the token out of every command line.
     pub tools: Option<ToolEndpoint>,
-    /// The know-how botd hands the agent, in the way the provider takes it.
+    /// The know-how botd hands the agent, in the way the harness takes it.
     /// An adapter that has no way to hand a skill over leaves them out, and
     /// never writes one into the user's project.
     pub skills: Vec<Skill>,
@@ -109,29 +109,29 @@ pub const SESSION_EVENT_BUFFER: usize = 256;
 
 /// An open session and its event channel.
 pub struct Session {
-    pub runtime: Box<dyn ProviderSession>,
+    pub runtime: Box<dyn HarnessSession>,
     /// Every event of every thread the session hosts, in the order the
-    /// provider produced them. It ends when the process is gone, after the
+    /// harness produced them. It ends when the process is gone, after the
     /// session reported every open turn ended.
     ///
     /// The channel is bounded. The adapter awaits room for each event, so
     /// an engine that falls behind slows the adapter's read of the
-    /// provider's output, and the provider blocks on its own pipe, instead
+    /// harness's output, and the harness blocks on its own pipe, instead
     /// of memory growing without bound.
-    pub events: mpsc::Receiver<ProviderEvent>,
+    pub events: mpsc::Receiver<HarnessEvent>,
 }
 
 /// One native process or connection. It may host several threads.
 ///
 /// Every call is in botd ids; the adapter keeps the native ids. An optional
-/// call the provider lacks returns [`ProviderError::Unsupported`], and the
+/// call the harness lacks returns [`HarnessError::Unsupported`], and the
 /// capabilities said so first.
 ///
 /// # Deadlines and cancellation
 ///
 /// The engine bounds every call. [`interrupt`](Self::interrupt) gets its
 /// `timeout` and a margin; every other call, and
-/// [`ProviderDriver::open_session`], gets the engine's call deadline. The
+/// [`HarnessDriver::open_session`], gets the engine's call deadline. The
 /// engine drops a call's future when the deadline passes, and also when an
 /// interrupt or a close for the session arrives while the call is in
 /// flight. After a dropped call the engine trusts nothing about the
@@ -156,8 +156,8 @@ pub struct Session {
 ///
 /// - An event for a thread other than the one the engine named is
 ///   dropped, and logged.
-/// - [`ProviderEvent::Status`] is not used yet.
-/// - A [`ProviderEvent::TurnEnded`] whose disposition is
+/// - [`HarnessEvent::Status`] is not used yet.
+/// - A [`HarnessEvent::TurnEnded`] whose disposition is
 ///   [`ThreadDisposition::Broken`](crate::ThreadDisposition::Broken)
 ///   closes the session; the thread's next turn opens a new one.
 /// - When [`start_turn`](Self::start_turn) fails or its future is
@@ -166,9 +166,9 @@ pub struct Session {
 ///   the engine drops such a report made while it closes the session.
 /// - A turn's end reported while the session closes is recorded once the
 ///   session is dropped, so the turn settles only once its process group
-///   is gone. Report a turn ended at any other time only once the provider
+///   is gone. Report a turn ended at any other time only once the harness
 ///   has stopped working on it.
-pub trait ProviderSession: Send + Sync {
+pub trait HarnessSession: Send + Sync {
     /// Creates the thread's native conversation, or resumes `resume`.
     /// Returns the reference to record for the next resume.
     ///
@@ -182,55 +182,55 @@ pub trait ProviderSession: Send + Sync {
     fn ensure_thread(
         &self,
         request: EnsureThread,
-    ) -> BoxFuture<'_, Result<NativeThreadRef, ProviderError>>;
+    ) -> BoxFuture<'_, Result<NativeThreadRef, HarnessError>>;
 
-    /// Returns once the provider accepted the turn. Progress and the
+    /// Returns once the harness accepted the turn. Progress and the
     /// terminal status arrive as events.
-    fn start_turn(&self, input: TurnInput) -> BoxFuture<'_, Result<(), ProviderError>>;
+    fn start_turn(&self, input: TurnInput) -> BoxFuture<'_, Result<(), HarnessError>>;
 
-    /// Gives a running turn another message. [`ProviderError::SteerDeclined`]
-    /// means the provider will not take this one mid-turn.
-    fn steer(&self, input: SteerInput) -> BoxFuture<'_, Result<(), ProviderError>>;
+    /// Gives a running turn another message. [`HarnessError::SteerDeclined`]
+    /// means the harness will not take this one mid-turn.
+    fn steer(&self, input: SteerInput) -> BoxFuture<'_, Result<(), HarnessError>>;
 
-    /// Stops a turn. An interrupt asked for before the provider confirmed
+    /// Stops a turn. An interrupt asked for before the harness confirmed
     /// the turn started is held until then. Returns once the turn ended, or
-    /// [`ProviderError::InterruptTimeout`] if it did not within `timeout`;
+    /// [`HarnessError::InterruptTimeout`] if it did not within `timeout`;
     /// the caller then closes the session, which ends the turn.
     fn interrupt(
         &self,
         thread: ThreadId,
         turn: TurnId,
         timeout: Duration,
-    ) -> BoxFuture<'_, Result<(), ProviderError>>;
+    ) -> BoxFuture<'_, Result<(), HarnessError>>;
 
-    /// Passes a user's answer to an open request, with the provider's own
+    /// Passes a user's answer to an open request, with the harness's own
     /// option ids unchanged.
     fn answer(
         &self,
         thread: ThreadId,
         request: RequestId,
         answer: RequestAnswer,
-    ) -> BoxFuture<'_, Result<(), ProviderError>>;
+    ) -> BoxFuture<'_, Result<(), HarnessError>>;
 
     /// Applies a model selection to the running process.
     fn apply_model(
         &self,
         thread: ThreadId,
         model: ModelSelection,
-    ) -> BoxFuture<'_, Result<(), ProviderError>>;
+    ) -> BoxFuture<'_, Result<(), HarnessError>>;
 
     /// Rolls the native conversation back.
     fn rollback(
         &self,
         thread: ThreadId,
         target: RollbackTarget,
-    ) -> BoxFuture<'_, Result<(), ProviderError>>;
+    ) -> BoxFuture<'_, Result<(), HarnessError>>;
 
     /// Copies a native conversation into a new thread.
-    fn fork(&self, request: ForkThread) -> BoxFuture<'_, Result<NativeThreadRef, ProviderError>>;
+    fn fork(&self, request: ForkThread) -> BoxFuture<'_, Result<NativeThreadRef, HarnessError>>;
 
     /// Compacts the native conversation.
-    fn compact(&self, thread: ThreadId) -> BoxFuture<'_, Result<(), ProviderError>>;
+    fn compact(&self, thread: ThreadId) -> BoxFuture<'_, Result<(), HarnessError>>;
 
     /// Ends the session and terminates its process group. Every open turn is
     /// reported ended before the event channel closes.
@@ -288,16 +288,16 @@ pub struct ForkThread {
 
 /// Why a session call failed.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum ProviderError {
-    /// The provider lacks this call. Its capabilities already said so.
+pub enum HarnessError {
+    /// The harness lacks this call. Its capabilities already said so.
     Unsupported,
     /// The instance is not signed in. Nothing was started.
     SignInRequired,
     /// Another process holds the native thread. Do not fall back to a new one.
     ThreadInUse,
-    /// The provider will not take this message mid-turn. Queue it as the next turn.
+    /// The harness will not take this message mid-turn. Queue it as the next turn.
     SteerDeclined,
-    /// The provider did not confirm the stop in time. Close the session.
+    /// The harness did not confirm the stop in time. Close the session.
     InterruptTimeout,
     /// The process is gone. The thread stays resumable in a new session.
     SessionStopped,
@@ -305,20 +305,20 @@ pub enum ProviderError {
     Failed(String),
 }
 
-impl fmt::Display for ProviderError {
+impl fmt::Display for HarnessError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unsupported => f.write_str("the provider does not support this"),
+            Self::Unsupported => f.write_str("the harness does not support this"),
             Self::SignInRequired => f.write_str(
-                "the provider instance is not signed in. Sign in with its CLI, such as `claude`, or give the instance an API key: name a key file in its `env_files`, or pass a variable from botd's own environment with `inherit_env`",
+                "the profile is not signed in. Sign in with its CLI, such as `claude`, or give the instance an API key: name a key file in its `env_files`, or pass a variable from botd's own environment with `inherit_env`",
             ),
             Self::ThreadInUse => f.write_str("another process holds the native thread"),
-            Self::SteerDeclined => f.write_str("the provider declined the message mid-turn"),
-            Self::InterruptTimeout => f.write_str("the provider did not confirm the interrupt"),
-            Self::SessionStopped => f.write_str("the provider process is gone"),
+            Self::SteerDeclined => f.write_str("the harness declined the message mid-turn"),
+            Self::InterruptTimeout => f.write_str("the harness did not confirm the interrupt"),
+            Self::SessionStopped => f.write_str("the harness process is gone"),
             Self::Failed(reason) => f.write_str(reason),
         }
     }
 }
 
-impl std::error::Error for ProviderError {}
+impl std::error::Error for HarnessError {}

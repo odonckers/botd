@@ -6,12 +6,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use botd_provider::domain::{
-    Enforcement, Feature, PermissionMode, ProviderCapabilities, ProviderInstanceId, Steering,
+use botd_harness::domain::{
+    Enforcement, Feature, PermissionMode, HarnessCapabilities, ProfileId, Steering,
     ThreadsPerSession,
 };
-use botd_provider::{
-    BoxFuture, OpenSession, Probe, ProcessLedger, ProgramSpec, ProviderDriver, ProviderError,
+use botd_harness::{
+    BoxFuture, OpenSession, Probe, ProcessLedger, ProgramSpec, HarnessDriver, HarnessError,
     Session, Stderr,
 };
 use tokio::io::AsyncReadExt as _;
@@ -23,8 +23,8 @@ use crate::session::{ClaudeSession, Launch};
 const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 
 pub struct ClaudeDriver {
-    instance: ProviderInstanceId,
-    capabilities: ProviderCapabilities,
+    instance: ProfileId,
+    capabilities: HarnessCapabilities,
     program: PathBuf,
     /// The instance's environment, already cleared of a parent session's.
     env: Vec<(OsString, OsString)>,
@@ -35,9 +35,9 @@ pub struct ClaudeDriver {
 
 impl ClaudeDriver {
     pub fn new(
-        instance: ProviderInstanceId,
+        instance: ProfileId,
         program: PathBuf,
-        env: &botd_provider::Environment,
+        env: &botd_harness::Environment,
         ledger: Arc<ProcessLedger>,
     ) -> Self {
         let bypass = !rustix::process::geteuid().is_root();
@@ -95,7 +95,7 @@ impl ClaudeDriver {
 /// disallowed), subagents (reported only as their parent's tool call), and
 /// MCP tools (the one server botd configures is its own tool endpoint, for a
 /// bot's threads).
-pub fn capabilities(bypass: bool) -> ProviderCapabilities {
+pub fn capabilities(bypass: bool) -> HarnessCapabilities {
     let mut permission_modes = BTreeSet::from([
         PermissionMode::ApprovalRequired,
         PermissionMode::AutoAcceptEdits,
@@ -104,7 +104,7 @@ pub fn capabilities(bypass: bool) -> ProviderCapabilities {
     if bypass {
         permission_modes.insert(PermissionMode::FullAccess);
     }
-    ProviderCapabilities {
+    HarnessCapabilities {
         permission_modes,
         enforcement: Enforcement::Native,
         threads_per_session: ThreadsPerSession::One,
@@ -119,12 +119,12 @@ pub fn capabilities(bypass: bool) -> ProviderCapabilities {
     }
 }
 
-impl ProviderDriver for ClaudeDriver {
-    fn instance(&self) -> &ProviderInstanceId {
+impl HarnessDriver for ClaudeDriver {
+    fn instance(&self) -> &ProfileId {
         &self.instance
     }
 
-    fn capabilities(&self) -> &ProviderCapabilities {
+    fn capabilities(&self) -> &HarnessCapabilities {
         &self.capabilities
     }
 
@@ -161,7 +161,7 @@ impl ProviderDriver for ClaudeDriver {
         })
     }
 
-    fn open_session(&self, request: OpenSession) -> BoxFuture<'_, Result<Session, ProviderError>> {
+    fn open_session(&self, request: OpenSession) -> BoxFuture<'_, Result<Session, HarnessError>> {
         Box::pin(async move {
             Ok(ClaudeSession::open(Launch {
                 program: self.program.clone(),

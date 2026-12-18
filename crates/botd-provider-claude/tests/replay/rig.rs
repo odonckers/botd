@@ -6,7 +6,7 @@ use super::*;
 pub struct Rig {
     pub dir: TempDir,
     pub ledger: Arc<ProcessLedger>,
-    pub driver: Arc<dyn ProviderDriver>,
+    pub driver: Arc<dyn HarnessDriver>,
 }
 
 impl Rig {
@@ -43,8 +43,8 @@ impl Rig {
         }
         let ledger = ProcessLedger::open(&dir.path().join("ledger"), ServerInstanceId::random())
             .expect("ledger");
-        let driver = botd_provider_claude::driver(
-            ProviderInstanceId("claude".to_owned()),
+        let driver = botd_harness_claude::driver(
+            ProfileId("claude".to_owned()),
             wrapper,
             &Environment {
                 inherited: env,
@@ -63,7 +63,7 @@ impl Rig {
         self.open_with(Vec::new()).await
     }
 
-    pub async fn open_with(&self, skills: Vec<botd_provider::Skill>) -> Session {
+    pub async fn open_with(&self, skills: Vec<botd_harness::Skill>) -> Session {
         self.driver
             .open_session(OpenSession {
                 cwd: self.dir.path().to_owned(),
@@ -109,7 +109,7 @@ pub fn ensure(resume: Option<&str>) -> EnsureThread {
         thread: THREAD,
         model: model("sonnet"),
         permission_mode: PermissionMode::ApprovalRequired,
-        tools: botd_provider::domain::Tools::all(),
+        tools: botd_harness::domain::Tools::all(),
         resume: resume.map(|r| NativeThreadRef(r.to_owned())),
     }
 }
@@ -133,9 +133,9 @@ pub fn nth_turn(n: u128, text: &str) -> TurnInput {
 
 /// Takes events until one matches, and returns all of them.
 pub async fn until(
-    events: &mut mpsc::Receiver<ProviderEvent>,
-    done: impl Fn(&ProviderEvent) -> bool,
-) -> Vec<ProviderEvent> {
+    events: &mut mpsc::Receiver<HarnessEvent>,
+    done: impl Fn(&HarnessEvent) -> bool,
+) -> Vec<HarnessEvent> {
     let mut seen = Vec::new();
     tokio::time::timeout(WAIT, async {
         while let Some(event) = events.recv().await {
@@ -152,22 +152,22 @@ pub async fn until(
     seen
 }
 
-pub fn ended(event: &ProviderEvent) -> bool {
-    matches!(event, ProviderEvent::TurnEnded { .. })
+pub fn ended(event: &HarnessEvent) -> bool {
+    matches!(event, HarnessEvent::TurnEnded { .. })
 }
 
-pub fn ended_turn(n: u128) -> impl Fn(&ProviderEvent) -> bool {
-    move |e| matches!(e, ProviderEvent::TurnEnded { turn, .. } if *turn == TurnId::from_u128(n))
+pub fn ended_turn(n: u128) -> impl Fn(&HarnessEvent) -> bool {
+    move |e| matches!(e, HarnessEvent::TurnEnded { turn, .. } if *turn == TurnId::from_u128(n))
 }
 
 /// The assistant text items of the events.
-pub fn replies(events: &[ProviderEvent]) -> Vec<(TurnId, String)> {
+pub fn replies(events: &[HarnessEvent]) -> Vec<(TurnId, String)> {
     events
         .iter()
         .filter_map(|e| match e {
-            ProviderEvent::Item {
+            HarnessEvent::Item {
                 turn,
-                content: ProviderContent::AssistantMessage { text },
+                content: HarnessContent::AssistantMessage { text },
                 ..
             } => Some((*turn, text.clone())),
             _ => None,
@@ -176,7 +176,7 @@ pub fn replies(events: &[ProviderEvent]) -> Vec<(TurnId, String)> {
 }
 
 /// Runs turn 1, then turn 2, and returns every event of both.
-pub async fn two_turns(session: &mut Session, second: &str) -> Vec<ProviderEvent> {
+pub async fn two_turns(session: &mut Session, second: &str) -> Vec<HarnessEvent> {
     session.runtime.ensure_thread(ensure(None)).await.unwrap();
     session
         .runtime

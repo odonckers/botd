@@ -1,6 +1,6 @@
 //! One `claude` process hosting one thread.
 //!
-//! The process starts in [`ensure_thread`](ProviderSession::ensure_thread),
+//! The process starts in [`ensure_thread`](HarnessSession::ensure_thread),
 //! not when the session opens: resume, session id, model and permission
 //! mode are flags of the command line. The session then speaks the CLI's
 //! stream-json protocol on its pipes, and a reader task maps every line the
@@ -13,12 +13,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use botd_provider::domain::{
+use botd_harness::domain::{
     ModelSelection, NativeThreadRef, PermissionMode, RequestAnswer, RequestId, ThreadId, TurnId,
 };
-use botd_provider::{
-    BoxFuture, EnsureThread, ForkThread, OwnedProcess, ProcessLedger, ProgramSpec, ProviderError,
-    ProviderEvent, ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus,
+use botd_harness::{
+    BoxFuture, EnsureThread, ForkThread, OwnedProcess, ProcessLedger, ProgramSpec, HarnessError,
+    HarnessEvent, HarnessSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus,
     Skill, Stderr, SteerInput, ToolEndpoint, TurnInput,
 };
 use serde_json::{Value, json};
@@ -85,17 +85,17 @@ struct Hosted {
 }
 
 /// Why a session cannot run in full access, when it cannot.
-fn no_bypass(launch: &Launch, mode: PermissionMode) -> Result<(), ProviderError> {
+fn no_bypass(launch: &Launch, mode: PermissionMode) -> Result<(), HarnessError> {
     if mode == PermissionMode::FullAccess && !launch.bypass {
-        return Err(ProviderError::Failed(
+        return Err(HarnessError::Failed(
             "Claude Code refuses to bypass permission checks when it runs as root, so botd has no full access for it here".to_owned(),
         ));
     }
     Ok(())
 }
 
-fn effort_of(model: &ModelSelection) -> Result<Option<&str>, ProviderError> {
-    cli::effort(model).map_err(ProviderError::Failed)
+fn effort_of(model: &ModelSelection) -> Result<Option<&str>, HarnessError> {
+    cli::effort(model).map_err(HarnessError::Failed)
 }
 
 type AckSender = oneshot::Sender<Result<Value, String>>;
@@ -116,7 +116,7 @@ struct Inner {
     reading: AtomicBool,
     /// What the process wrote to stderr before it exited.
     exit_stderr: Mutex<String>,
-    events: Mutex<Option<mpsc::Sender<ProviderEvent>>>,
+    events: Mutex<Option<mpsc::Sender<HarnessEvent>>>,
     /// Set once the process is gone and the event channel closed.
     stopped: watch::Sender<bool>,
 }
@@ -143,7 +143,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl ClaudeSession {
     pub fn open(launch: Launch) -> Session {
         let (tx, events) = mpsc::channel(SESSION_EVENT_BUFFER);
-        let _ = tx.try_send(ProviderEvent::Status(SessionStatus::Starting));
+        let _ = tx.try_send(HarnessEvent::Status(SessionStatus::Starting));
         let inner = Arc::new(Inner {
             launch,
             hosted: Mutex::new(None),
@@ -178,26 +178,26 @@ impl Inner {
         out
     }
 
-    async fn emit(&self, event: ProviderEvent) {
+    async fn emit(&self, event: HarnessEvent) {
         let tx = lock(&self.events).clone();
         if let Some(tx) = tx {
             let _ = tx.send(event).await;
         }
     }
 
-    async fn write(&self, value: &Value) -> Result<(), ProviderError> {
+    async fn write(&self, value: &Value) -> Result<(), HarnessError> {
         let mut line = value.to_string();
         line.push('\n');
         let mut stdin = self.stdin.lock().await;
-        let pipe = stdin.as_mut().ok_or(ProviderError::SessionStopped)?;
+        let pipe = stdin.as_mut().ok_or(HarnessError::SessionStopped)?;
         if pipe.write_all(line.as_bytes()).await.is_err() || pipe.flush().await.is_err() {
-            return Err(ProviderError::SessionStopped);
+            return Err(HarnessError::SessionStopped);
         }
         Ok(())
     }
 
     /// Sends a control request and waits for the CLI's answer.
-    async fn call(&self, request: &Value) -> Result<Value, ProviderError> {
+    async fn call(&self, request: &Value) -> Result<Value, HarnessError> {
         let id = format!("botd-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
         lock(&self.acks).insert(id.clone(), tx);
@@ -207,10 +207,10 @@ impl Inner {
         }
         match rx.await {
             Ok(Ok(response)) => Ok(response),
-            Ok(Err(error)) => Err(ProviderError::Failed(format!(
+            Ok(Err(error)) => Err(HarnessError::Failed(format!(
                 "Claude Code refused: {error}"
             ))),
-            Err(_) => Err(ProviderError::SessionStopped),
+            Err(_) => Err(HarnessError::SessionStopped),
         }
     }
 
@@ -225,10 +225,10 @@ impl Inner {
     }
 
     /// Why the process exited, for a call that needed it alive.
-    fn exit_reason(&self) -> ProviderError {
+    fn exit_reason(&self) -> HarnessError {
         let stderr = lock(&self.exit_stderr).clone();
         let stderr = stderr.trim();
-        ProviderError::Failed(if stderr.is_empty() {
+        HarnessError::Failed(if stderr.is_empty() {
             "the claude process exited".to_owned()
         } else {
             format!("the claude process exited: {stderr}")
@@ -279,7 +279,7 @@ async fn read(inner: Arc<Inner>, stdout: ChildStdout) {
         inner.emit(event).await;
     }
     inner
-        .emit(ProviderEvent::Status(SessionStatus::Stopped))
+        .emit(HarnessEvent::Status(SessionStatus::Stopped))
         .await;
     lock(&inner.acks).clear();
     inner.shut_down(Duration::ZERO).await;
@@ -289,7 +289,7 @@ async fn read(inner: Arc<Inner>, stdout: ChildStdout) {
 
 impl ClaudeSession {
     /// Starts the process for `request` and completes the handshake.
-    async fn start(&self, request: &EnsureThread) -> Result<NativeThreadRef, ProviderError> {
+    async fn start(&self, request: &EnsureThread) -> Result<NativeThreadRef, HarnessError> {
         let inner = &self.inner;
         let conversation = match &request.resume {
             Some(native) => Conversation::Resume {
@@ -305,7 +305,7 @@ impl ClaudeSession {
         let effort = effort_of(&request.model)?;
         no_bypass(&inner.launch, request.permission_mode)?;
         let folder = skills::write(&inner.launch.ledger, &inner.launch.skills)
-            .map_err(|e| ProviderError::Failed(format!("writing botd's skills: {e}")))?;
+            .map_err(|e| HarnessError::Failed(format!("writing botd's skills: {e}")))?;
         let plugin = folder
             .as_ref()
             .map(|folder| skills::plugin_args(folder.path()))
@@ -336,11 +336,11 @@ impl ClaudeSession {
                 thread: Some(request.thread),
             })
             .await
-            .map_err(|e| ProviderError::Failed(format!("claude did not start: {e}")))?;
+            .map_err(|e| HarnessError::Failed(format!("claude did not start: {e}")))?;
         let stdin = process.child_mut().stdin.take();
         let stdout = process.child_mut().stdout.take();
         let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
-            return Err(ProviderError::Failed("claude has no pipes".to_owned()));
+            return Err(HarnessError::Failed("claude has no pipes".to_owned()));
         };
         *lock(&inner.mapper) = Some(Mapper::new(request.thread, native.0.clone()));
         *inner.stdin.lock().await = Some(stdin);
@@ -349,7 +349,7 @@ impl ClaudeSession {
         tokio::spawn(read(Arc::clone(inner), stdout));
 
         let answer = match inner.call(&json!({"subtype": "initialize"})).await {
-            Err(ProviderError::SessionStopped) => {
+            Err(HarnessError::SessionStopped) => {
                 // The reader records stderr before it closes the channel.
                 let mut stopped = inner.stopped.subscribe();
                 let _ = stopped.wait_for(|s| *s).await;
@@ -361,14 +361,14 @@ impl ClaudeSession {
         let version = initialized.claude_code_version.unwrap_or_default();
         if !Version::parse(&version).is_some_and(Version::supported) {
             inner.shut_down(Duration::ZERO).await;
-            return Err(ProviderError::Failed(cli::unsupported(&version)));
+            return Err(HarnessError::Failed(cli::unsupported(&version)));
         }
         if initialized.account.signed_out() {
             inner.shut_down(Duration::ZERO).await;
-            return Err(ProviderError::SignInRequired);
+            return Err(HarnessError::SignInRequired);
         }
         inner
-            .emit(ProviderEvent::Status(SessionStatus::Ready))
+            .emit(HarnessEvent::Status(SessionStatus::Ready))
             .await;
         *lock(&inner.hosted) = Some(Hosted {
             thread: request.thread,
@@ -384,22 +384,22 @@ impl ClaudeSession {
     }
 
     /// Checks `thread` is the one the process hosts.
-    fn hosts(&self, thread: ThreadId) -> Result<(), ProviderError> {
+    fn hosts(&self, thread: ThreadId) -> Result<(), HarnessError> {
         match &*lock(&self.inner.hosted) {
             Some(h) if h.thread == thread => Ok(()),
-            Some(_) => Err(ProviderError::Failed(
+            Some(_) => Err(HarnessError::Failed(
                 "this claude process hosts another thread".to_owned(),
             )),
-            None => Err(ProviderError::Failed("no thread is open".to_owned())),
+            None => Err(HarnessError::Failed("no thread is open".to_owned())),
         }
     }
 
     /// Switches the running process to `model`: its model with
     /// `set_model`, its effort through the CLI's flag settings.
-    async fn set_model(&self, model: &ModelSelection) -> Result<(), ProviderError> {
+    async fn set_model(&self, model: &ModelSelection) -> Result<(), HarnessError> {
         let effort = effort_of(model)?;
         let Some(now) = lock(&self.inner.hosted).as_ref().map(|h| h.model.clone()) else {
-            return Err(ProviderError::SessionStopped);
+            return Err(HarnessError::SessionStopped);
         };
         if now.model != model.model {
             let name = cli::model(model).unwrap_or("default");
@@ -420,7 +420,7 @@ impl ClaudeSession {
         Ok(())
     }
 
-    async fn set_mode(&self, mode: PermissionMode) -> Result<(), ProviderError> {
+    async fn set_mode(&self, mode: PermissionMode) -> Result<(), HarnessError> {
         no_bypass(&self.inner.launch, mode)?;
         self.inner
             .call(&json!({"subtype": "set_permission_mode", "mode": cli::permission_mode(mode)}))
@@ -432,11 +432,11 @@ impl ClaudeSession {
     }
 }
 
-impl ProviderSession for ClaudeSession {
+impl HarnessSession for ClaudeSession {
     fn ensure_thread(
         &self,
         request: EnsureThread,
-    ) -> BoxFuture<'_, Result<NativeThreadRef, ProviderError>> {
+    ) -> BoxFuture<'_, Result<NativeThreadRef, HarnessError>> {
         Box::pin(async move {
             if let Some(h) = &*lock(&self.inner.hosted) {
                 return if h.thread == request.thread {
@@ -445,16 +445,16 @@ impl ProviderSession for ClaudeSession {
                     let native = lock(&self.inner.mapper)
                         .as_ref()
                         .map(|m| m.native().to_owned())
-                        .ok_or(ProviderError::SessionStopped)?;
+                        .ok_or(HarnessError::SessionStopped)?;
                     Ok(NativeThreadRef(native))
                 } else {
-                    Err(ProviderError::Failed(
+                    Err(HarnessError::Failed(
                         "this claude process hosts another thread".to_owned(),
                     ))
                 };
             }
             if self.inner.reading.load(Ordering::SeqCst) {
-                return Err(ProviderError::Failed(
+                return Err(HarnessError::Failed(
                     "an earlier start of this session did not finish".to_owned(),
                 ));
             }
@@ -462,22 +462,22 @@ impl ProviderSession for ClaudeSession {
         })
     }
 
-    fn start_turn(&self, input: TurnInput) -> BoxFuture<'_, Result<(), ProviderError>> {
+    fn start_turn(&self, input: TurnInput) -> BoxFuture<'_, Result<(), HarnessError>> {
         Box::pin(async move {
             self.hosts(input.thread)?;
             if !input.message.attachments.is_empty() {
-                return Err(ProviderError::Failed(
+                return Err(HarnessError::Failed(
                     "the Claude adapter does not send attachments yet".to_owned(),
                 ));
             }
             let (model, mode) = {
                 let hosted = lock(&self.inner.hosted);
-                let h = hosted.as_ref().ok_or(ProviderError::SessionStopped)?;
+                let h = hosted.as_ref().ok_or(HarnessError::SessionStopped)?;
                 // A slash command would bypass the engine: `/clear`, `/model`
                 // and `/compact` change the conversation and its settings
                 // behind its back, and `/loop` starts turns of its own.
                 if cli::names_command(&input.message.text, h.commands.iter().map(String::as_str)) {
-                    return Err(ProviderError::Failed(
+                    return Err(HarnessError::Failed(
                         "Claude Code would run this message as its own slash command, which botd does not support. Start it with a space to send it to the model as text.".to_owned(),
                     ));
                 }
@@ -508,8 +508,8 @@ impl ProviderSession for ClaudeSession {
         })
     }
 
-    fn steer(&self, _input: SteerInput) -> BoxFuture<'_, Result<(), ProviderError>> {
-        Box::pin(async { Err(ProviderError::Unsupported) })
+    fn steer(&self, _input: SteerInput) -> BoxFuture<'_, Result<(), HarnessError>> {
+        Box::pin(async { Err(HarnessError::Unsupported) })
     }
 
     fn interrupt(
@@ -517,7 +517,7 @@ impl ProviderSession for ClaudeSession {
         thread: ThreadId,
         turn: TurnId,
         timeout: Duration,
-    ) -> BoxFuture<'_, Result<(), ProviderError>> {
+    ) -> BoxFuture<'_, Result<(), HarnessError>> {
         Box::pin(async move {
             let _ = thread;
             let ours = |s: &TurnSignal| s.turn == Some(turn);
@@ -528,19 +528,19 @@ impl ProviderSession for ClaudeSession {
                 signal
                     .wait_for(|s| !ours(s) || s.started)
                     .await
-                    .map_err(|_| ProviderError::SessionStopped)?;
+                    .map_err(|_| HarnessError::SessionStopped)?;
                 if ours(&signal.borrow()) {
                     self.inner.call(&json!({"subtype": "interrupt"})).await?;
                 }
                 signal
                     .wait_for(|s| !ours(s))
                     .await
-                    .map_err(|_| ProviderError::SessionStopped)?;
+                    .map_err(|_| HarnessError::SessionStopped)?;
                 Ok(())
             };
             tokio::time::timeout(timeout, work)
                 .await
-                .unwrap_or(Err(ProviderError::InterruptTimeout))
+                .unwrap_or(Err(HarnessError::InterruptTimeout))
         })
     }
 
@@ -549,19 +549,19 @@ impl ProviderSession for ClaudeSession {
         thread: ThreadId,
         request: RequestId,
         answer: RequestAnswer,
-    ) -> BoxFuture<'_, Result<(), ProviderError>> {
+    ) -> BoxFuture<'_, Result<(), HarnessError>> {
         Box::pin(async move {
             self.hosts(thread)?;
             let RequestAnswer::Choose { option } = answer else {
-                return Err(ProviderError::Failed(
+                return Err(HarnessError::Failed(
                     "Claude's permission prompt takes one option".to_owned(),
                 ));
             };
             let answer = self
                 .inner
                 .map(|m| Some(m.answer(request, &option)))
-                .ok_or(ProviderError::SessionStopped)?
-                .map_err(ProviderError::Failed)?;
+                .ok_or(HarnessError::SessionStopped)?
+                .map_err(HarnessError::Failed)?;
             self.inner.write(&answer.reply).await?;
             if let Some(mode) = answer.mode {
                 // The CLI switches itself, so the next turn's mode is
@@ -571,7 +571,7 @@ impl ProviderSession for ClaudeSession {
                 }
             }
             self.inner
-                .emit(ProviderEvent::Status(SessionStatus::Running))
+                .emit(HarnessEvent::Status(SessionStatus::Running))
                 .await;
             Ok(())
         })
@@ -581,7 +581,7 @@ impl ProviderSession for ClaudeSession {
         &self,
         thread: ThreadId,
         model: ModelSelection,
-    ) -> BoxFuture<'_, Result<(), ProviderError>> {
+    ) -> BoxFuture<'_, Result<(), HarnessError>> {
         Box::pin(async move {
             self.hosts(thread)?;
             self.set_model(&model).await
@@ -592,16 +592,16 @@ impl ProviderSession for ClaudeSession {
         &self,
         _thread: ThreadId,
         _target: RollbackTarget,
-    ) -> BoxFuture<'_, Result<(), ProviderError>> {
-        Box::pin(async { Err(ProviderError::Unsupported) })
+    ) -> BoxFuture<'_, Result<(), HarnessError>> {
+        Box::pin(async { Err(HarnessError::Unsupported) })
     }
 
-    fn fork(&self, _request: ForkThread) -> BoxFuture<'_, Result<NativeThreadRef, ProviderError>> {
-        Box::pin(async { Err(ProviderError::Unsupported) })
+    fn fork(&self, _request: ForkThread) -> BoxFuture<'_, Result<NativeThreadRef, HarnessError>> {
+        Box::pin(async { Err(HarnessError::Unsupported) })
     }
 
-    fn compact(&self, _thread: ThreadId) -> BoxFuture<'_, Result<(), ProviderError>> {
-        Box::pin(async { Err(ProviderError::Unsupported) })
+    fn compact(&self, _thread: ThreadId) -> BoxFuture<'_, Result<(), HarnessError>> {
+        Box::pin(async { Err(HarnessError::Unsupported) })
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {
@@ -613,7 +613,7 @@ impl ProviderSession for ClaudeSession {
             } else {
                 // No process ever started, so no reader owns the channel.
                 self.inner
-                    .emit(ProviderEvent::Status(SessionStatus::Stopped))
+                    .emit(HarnessEvent::Status(SessionStatus::Stopped))
                     .await;
                 lock(&self.inner.events).take();
                 self.inner.stopped.send_replace(true);

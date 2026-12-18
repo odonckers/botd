@@ -4,7 +4,7 @@ use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId,
     ConfigChange, ConfigOutcome, Delta, InboxId, ItemId, ItemResult, LogId, MemoryAnswer,
     MemoryCall, Mind, ModelSelection, Origin, PermissionMode, ProjectCommand, ProjectId,
-    ProjectSelector, ProviderCapabilities, ProviderInstanceId, Rejection, Sequence, StreamVersion,
+    ProjectSelector, HarnessCapabilities, ProfileId, Rejection, Sequence, StreamVersion,
     TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
@@ -155,7 +155,7 @@ pub enum RequestBody {
     /// ago, a date or an RFC 3339 instant. Never deletes an event. An
     /// operator only.
     PruneActivity { before: ActivityBound },
-    /// Changes a setting, a key of a bot's or profile's file, or a bot's
+    /// Changes a setting, a key of a bot's or preset's file, or a bot's
     /// soul, and answers what changed. An operator's change is made as it
     /// asks. An agent's is checked against its bot's `configure`, and one
     /// that touches access waits in the decision queue for the person.
@@ -233,7 +233,7 @@ pub enum Role {
     /// Read and subscribe. Every request that would change state is
     /// refused with `forbidden`.
     Observer,
-    /// A provider agent the server started, connected on the local socket.
+    /// A harness agent the server started, connected on the local socket.
     /// Reads like an observer and can never answer a decision.
     Agent,
     /// A role this build does not know, from a newer server. Treat it as
@@ -323,7 +323,7 @@ pub enum CommandOutcome {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ServerInfo {
     pub name: String,
-    pub providers: Vec<ProviderInfo>,
+    pub profiles: Vec<ProfileInfo>,
     pub defaults: ThreadDefaults,
     /// The root of the `asks` project on the server's machine. A thread in
     /// a project with this root runs in a folder of its own under it.
@@ -335,19 +335,19 @@ pub struct ServerInfo {
     pub default_bot: Option<String>,
 }
 
-/// One provider instance the server can run threads on.
+/// One profile the server can run threads on.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ProviderInfo {
-    pub instance: ProviderInstanceId,
-    pub capabilities: ProviderCapabilities,
+pub struct ProfileInfo {
+    pub instance: ProfileId,
+    pub capabilities: HarnessCapabilities,
 }
 
 /// The settings a new thread takes when the client names none.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadDefaults {
-    /// Absent when the server has no provider instance.
+    /// Absent when the server has no profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<ProviderInstanceId>,
+    pub profile: Option<ProfileId>,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
 }

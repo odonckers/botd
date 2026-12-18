@@ -6,14 +6,14 @@ import ael.ref
 # botd: a Rust server and a ratatui terminal client for coding agents.
 # This file holds what spans subsystems: intent, the component map, the
 # boundaries between components, and the decisions behind them.
-# Subsystem detail lives in core/, net/, provider/, config/ and tui/.
+# Subsystem detail lives in core/, net/, harness/, config/ and tui/.
 # ---------------------------------------------------------------------------
 
 # ---- Intent: what the system delivers --------------------------------------
 
 ael.Requirement("drive_installed_agents") {
     title = "Drive installed coding agents"
-    statement = "Run coding-agent threads on the provider CLIs the user has already installed and signed in to, with turns, streaming output, tool activity, approvals and questions."
+    statement = "Run coding-agent threads on the harnesses the user has already installed and signed in to, with turns, streaming output, tool activity, approvals and questions."
     rationale = "botd resells nothing. It is a home for the subscriptions the user already has."
 }
 
@@ -41,10 +41,10 @@ ael.Requirement("durable_threads") {
     rationale = "Agent work is long and expensive. Losing it to a restart is not acceptable."
 }
 
-ael.Requirement("provider_neutral_core") {
-    title = "Provider-neutral core"
-    statement = "Every provider is driven through one adapter interface that fits Claude Code, Codex, ACP agents and other coding agent CLIs. Claude Code and Codex are the implemented adapters."
-    rationale = "Adding a provider must be a new adapter crate, never a change to orchestration or the client."
+ael.Requirement("harness_neutral_core") {
+    title = "Harness-neutral core"
+    statement = "Every harness is driven through one adapter interface that fits Claude Code, Codex, ACP agents and other coding agent CLIs. Claude Code and Codex are the implemented adapters."
+    rationale = "Adding a harness must be a new adapter crate, never a change to orchestration or the client."
 }
 
 ael.Requirement("workspace_safety_net") {
@@ -91,7 +91,7 @@ ael.Requirement("any_terminal_rex_first") {
 
 ael.Requirement("bots_remember") {
     title = "Bots remember"
-    statement = "Each bot has a persistent memory that outlives its threads and its provider sessions. botd does not keep that memory itself. It reaches a memory server through the Priming standard and the memory protocol: before each turn of a thread the bot owns it asks for a priming and puts it in front of the turn, and after the turn it records what happened. botmemd, shipped with botd, is the server it uses unless the user names another."
+    statement = "Each bot has a persistent memory that outlives its threads and its harness sessions. botd does not keep that memory itself. It reaches a memory server through the Priming standard and the memory protocol: before each turn of a thread the bot owns it asks for a priming and puts it in front of the turn, and after the turn it records what happened. botmemd, shipped with botd, is the server it uses unless the user names another."
     rationale = "A bot is worth delegating to only if it knows what it learned last week. Memory must work with no setup, and must be replaceable whole, because better memory servers will come."
 }
 
@@ -143,19 +143,19 @@ ael.Constraint("unix_first") {
     scope = [ref.component("server"), ref.component("client"), ref.component("config")]
 }
 
-ael.Constraint("provider_cli_protocols") {
-    title = "Provider CLIs set the protocol"
-    statement = "Each provider is reached through the stdio protocol its own CLI exposes, at the versions the adapter declares it supports. An ACP agent is reached through the Agent Client Protocol, at the protocol version botd speaks."
+ael.Constraint("harness_protocols") {
+    title = "Harness CLIs set the protocol"
+    statement = "Each harness is reached through the stdio protocol its own CLI exposes, at the versions the adapter declares it supports. An ACP agent is reached through the Agent Client Protocol, at the protocol version botd speaks."
     rationale = "botd does not control these protocols. An adapter must detect an unsupported CLI version and report it, never guess."
     category = "compatibility"
-    scope = [ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
+    scope = [ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp")]
 }
 
 # ---- Cross-cutting invariants ----------------------------------------------
 
 ael.Invariant("no_unsolicited_egress") {
     title = "No unsolicited network egress"
-    statement = "botd opens no outbound network connection of its own. Network traffic comes only from provider and git child processes, the model API at the `base_url` of an `api` provider instance the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
+    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `botd` profile's harness the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
     rationale = "No telemetry, no update pings and no hosted relay. The user can verify this by reading the config."
     category = "security"
     scope = [ref.component("workspace")]
@@ -163,26 +163,26 @@ ael.Invariant("no_unsolicited_egress") {
 
 ael.Invariant("clients_see_only_the_wire") {
     title = "Clients see only the wire protocol"
-    statement = "A client reads and changes server state only through the wire protocol. No client code opens the store, a provider process or a project's git repository."
+    statement = "A client reads and changes server state only through the wire protocol. No client code opens the store, a harness process or a project's git repository."
     rationale = "A remote client has no other path. A local shortcut would make local and remote behave differently."
     category = "consistency"
     scope = [ref.component("client"), ref.component("tui")]
 }
 
-ael.Invariant("engine_is_provider_blind") {
-    title = "Orchestration is provider-blind"
-    statement = "Orchestration and clients branch on declared provider capabilities and never on a provider's name or driver kind."
-    rationale = "A provider-name branch outside an adapter is the start of every provider needing a change to the core."
+ael.Invariant("engine_is_harness_blind") {
+    title = "Orchestration is harness-blind"
+    statement = "Orchestration and clients branch on declared harness capabilities and never on a harness's name or harness kind."
+    rationale = "A harness-name branch outside an adapter is the start of every harness needing a change to the core."
     category = "consistency"
     scope = [ref.component("engine"), ref.component("domain"), ref.component("protocol"), ref.component("tui")]
 }
 
 ael.Invariant("requests_are_never_auto_answered") {
     title = "Approvals are never answered for the user"
-    statement = "The server never answers a provider approval or question on the user's behalf. A request resolves only by a client command, by the provider withdrawing it, or by the turn ending."
-    rationale = "A permission mode the provider lacks must be shown as unavailable. Emulating it by auto-approving hides a safety downgrade."
+    statement = "The server never answers a harness approval or question on the user's behalf. A request resolves only by a client command, by the harness withdrawing it, or by the turn ending."
+    rationale = "A permission mode the harness lacks must be shown as unavailable. Emulating it by auto-approving hides a safety downgrade."
     category = "security"
-    scope = [ref.component("engine"), ref.component("provider_api")]
+    scope = [ref.component("engine"), ref.component("harness_api")]
 }
 
 # ---- Components -------------------------------------------------------------
@@ -202,16 +202,16 @@ ael.Component("domain") {
         ael.Forbid(ref.component("store")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("engine")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("vcs")) { per = [ref.decision("pure_domain_core")] }
-        ael.Forbid(ref.component("provider_api")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("harness_api")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("protocol")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("config")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("server")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("client")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("tui")) { per = [ref.decision("pure_domain_core")] }
-        ael.Forbid(ref.component("provider_claude")) { per = [ref.decision("pure_domain_core")] }
-        ael.Forbid(ref.component("provider_codex")) { per = [ref.decision("pure_domain_core")] }
-        ael.Forbid(ref.component("provider_acp")) { per = [ref.decision("pure_domain_core")] }
-        ael.Forbid(ref.component("provider_api_loop")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("harness_claude")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("harness_codex")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("harness_acp")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("harness_botd")) { per = [ref.decision("pure_domain_core")] }
     ]
 }
 
@@ -228,11 +228,11 @@ ael.Component("config") {
         ael.Forbid(ref.component("server")) { reason = "Config is a leaf that both the server and the client load." }
         ael.Forbid(ref.component("tui")) { reason = "Config is a leaf that both the server and the client load." }
         ael.Forbid(ref.component("vcs")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
-        ael.Forbid(ref.component("provider_api")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
-        ael.Forbid(ref.component("provider_claude")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
-        ael.Forbid(ref.component("provider_codex")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
-        ael.Forbid(ref.component("provider_acp")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
-        ael.Forbid(ref.component("provider_api_loop")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("harness_api")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("harness_botd")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("protocol")) { reason = "Config is a leaf below the protocol and the client runtime." }
         ael.Forbid(ref.component("client")) { reason = "Config is a leaf below the protocol and the client runtime." }
     ]
@@ -251,27 +251,27 @@ ael.Component("store") {
     satisfies = [ref.requirement("durable_threads")]
     forbids = [
         ael.Forbid(ref.component("engine")) { reason = "The store is called by the engine and never calls back into it." }
-        ael.Forbid(ref.component("provider_api")) { reason = "The store persists domain events, not provider traffic." }
+        ael.Forbid(ref.component("harness_api")) { reason = "The store persists domain events, not harness traffic." }
         ael.Forbid(ref.component("protocol")) { per = [ref.decision("stored_format_is_not_the_wire_format")] }
         ael.Forbid(ref.component("server")) { reason = "The store has no knowledge of connections." }
         ael.Forbid(ref.component("client")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("tui")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("vcs")) { reason = "Git state lives in the repository, not in the store." }
-        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
     ]
 }
 
-ael.Component("provider_api") {
-    title = "Provider adapter interface"
-    statement = "The traits and normalized event types every provider adapter implements, with shared child-process supervision. The capability types themselves live in the domain crate, because clients branch on them and may not depend on this one."
+ael.Component("harness_api") {
+    title = "Harness adapter interface"
+    statement = "The traits and normalized event types every harness adapter implements, with shared child-process supervision. The capability types themselves live in the domain crate, because clients branch on them and may not depend on this one."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     uses = [ael.Use(ref.component("domain")) { purpose = "Adapters emit normalized events in domain vocabulary." }]
-    implements = [ref.interface("provider_adapter")]
-    satisfies = [ref.requirement("provider_neutral_core")]
+    implements = [ref.interface("harness_adapter")]
+    satisfies = [ref.requirement("harness_neutral_core")]
     forbids = [
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
         ael.Forbid(ref.component("engine")) { reason = "The interface is below the engine." }
@@ -280,27 +280,27 @@ ael.Component("provider_api") {
         ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
         ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
-        ael.Forbid(ref.component("provider_claude")) { reason = "The interface is below every adapter." }
-        ael.Forbid(ref.component("provider_codex")) { reason = "The interface is below every adapter." }
-        ael.Forbid(ref.component("provider_acp")) { reason = "The interface is below every adapter." }
-        ael.Forbid(ref.component("provider_api_loop")) { reason = "The interface is below every adapter." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "The interface is below every adapter." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "The interface is below every adapter." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "The interface is below every adapter." }
+        ael.Forbid(ref.component("harness_botd")) { reason = "The interface is below every adapter." }
     ]
 }
 
-ael.Component("provider_claude") {
+ael.Component("harness_claude") {
     title = "Claude Code adapter"
-    statement = "Drives the Claude Code CLI as a child process and maps its stream to normalized provider events."
+    statement = "Drives the Claude Code CLI as a child process and maps its stream to normalized harness events."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     uses = [
-        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
         ael.Use(ref.component("claude_cli")) { purpose = "Spawns the CLI and speaks its stdio protocol." }
     ]
     forbids = [
-        ael.Forbid(ref.component("provider_codex")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("provider_acp")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("provider_api_loop")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
@@ -310,20 +310,20 @@ ael.Component("provider_claude") {
     ]
 }
 
-ael.Component("provider_codex") {
+ael.Component("harness_codex") {
     title = "Codex adapter"
-    statement = "Drives the Codex app-server as a child process and maps its JSON-RPC traffic to normalized provider events."
+    statement = "Drives the Codex app-server as a child process and maps its JSON-RPC traffic to normalized harness events."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     uses = [
-        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
         ael.Use(ref.component("codex_cli")) { purpose = "Spawns the app-server and speaks its stdio protocol." }
     ]
     forbids = [
-        ael.Forbid(ref.component("provider_claude")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("provider_acp")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("provider_api_loop")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
@@ -333,20 +333,20 @@ ael.Component("provider_codex") {
     ]
 }
 
-ael.Component("provider_acp") {
+ael.Component("harness_acp") {
     title = "ACP adapter"
-    statement = "Drives any Agent Client Protocol agent, such as Mistral Vibe's `vibe-acp`, as a child process and maps its JSON-RPC traffic to normalized provider events. What an agent can do comes from its own `initialize` answer and the session it opens, plus a table of what botd knows about agents it knows by name."
+    statement = "Drives any Agent Client Protocol agent, such as Mistral Vibe's `vibe-acp`, as a child process and maps its JSON-RPC traffic to normalized harness events. What an agent can do comes from its own `initialize` answer and the session it opens, plus a table of what botd knows about agents it knows by name."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     uses = [
-        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
         ael.Use(ref.component("acp_agent")) { purpose = "Spawns the agent and speaks ACP on its stdio." }
     ]
     forbids = [
-        ael.Forbid(ref.component("provider_api_loop")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("provider_claude")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("provider_codex")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
@@ -356,20 +356,20 @@ ael.Component("provider_acp") {
     ]
 }
 
-ael.Component("provider_api_loop") {
+ael.Component("harness_botd") {
     title = "API adapter"
     statement = "Runs the agent loop itself against a model API, Mistral's or any OpenAI-compatible server, with the user's API key. It keeps each conversation as a JSONL file in botd's data folder, sends it to the API, runs the tools the model calls and loops until the model answers without a tool call. Only `bash` and `search` start child processes."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     uses = [
-        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
         ael.Use(ref.component("model_api")) { purpose = "Sends the conversation and reads the streamed reply, with the instance's key." }
     ]
     forbids = [
-        ael.Forbid(ref.component("provider_claude")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("provider_codex")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("provider_acp")) { reason = "Adapters are independent. Shared code belongs in provider_api." }
-        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted. The conversation file is the adapter's own record, in botd's data folder." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
@@ -393,11 +393,11 @@ ael.Component("vcs") {
         ael.Forbid(ref.component("store")) { reason = "Git state lives in the repository. The engine records what happened." }
         ael.Forbid(ref.component("engine")) { reason = "The engine calls vcs, never the reverse." }
         ael.Forbid(ref.component("server")) { reason = "vcs has no knowledge of clients." }
-        ael.Forbid(ref.component("provider_api")) { reason = "vcs runs git and knows nothing about providers." }
-        ael.Forbid(ref.component("provider_claude")) { reason = "vcs runs git and knows nothing about providers." }
-        ael.Forbid(ref.component("provider_codex")) { reason = "vcs runs git and knows nothing about providers." }
-        ael.Forbid(ref.component("provider_acp")) { reason = "vcs runs git and knows nothing about providers." }
-        ael.Forbid(ref.component("provider_api_loop")) { reason = "vcs runs git and knows nothing about providers." }
+        ael.Forbid(ref.component("harness_api")) { reason = "vcs runs git and knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "vcs runs git and knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "vcs runs git and knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "vcs runs git and knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_botd")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("protocol")) { reason = "vcs has no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "vcs has no knowledge of clients." }
         ael.Forbid(ref.component("tui")) { reason = "vcs has no knowledge of clients." }
@@ -406,15 +406,15 @@ ael.Component("vcs") {
 
 ael.Component("engine") {
     title = "Orchestration engine"
-    statement = "Accepts commands, decides events, persists them, supervises provider sessions and runs subagents, workflows and scheduled tasks."
+    statement = "Accepts commands, decides events, persists them, supervises harness sessions and runs subagents, workflows and scheduled tasks."
     parent = ref.component("workspace")
     runtime = "tokio_tasks_in_server_process"
     uses = [
         ael.Use(ref.component("domain")) { purpose = "Commands, events and reducers." }
         ael.Use(ref.component("store")) { purpose = "Appends events and reads snapshots." }
-        ael.Use(ref.component("provider_api")) { via = [ref.interface("provider_adapter")] }
+        ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
         ael.Use(ref.component("vcs")) { purpose = "Checkpoints, worktrees and diffs." }
-        ael.Use(ref.component("config")) { purpose = "Reads provider instances and engine settings." }
+        ael.Use(ref.component("config")) { purpose = "Reads profiles and engine settings." }
         ael.Use(ref.component("memory")) { purpose = "Primes the turns of threads a bot owns and records them." }
     ]
     satisfies = [
@@ -422,12 +422,12 @@ ael.Component("engine") {
         ref.requirement("server_outlives_clients")
         ref.requirement("orchestration_beyond_chat")
     ]
-    preserves = [ref.invariant("engine_is_provider_blind"), ref.invariant("requests_are_never_auto_answered")]
+    preserves = [ref.invariant("engine_is_harness_blind"), ref.invariant("requests_are_never_auto_answered")]
     forbids = [
-        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("protocol")) { per = [ref.decision("engine_is_a_library")] }
         ael.Forbid(ref.component("server")) { per = [ref.decision("engine_is_a_library")] }
         ael.Forbid(ref.component("client")) { per = [ref.decision("engine_is_a_library")] }
@@ -446,15 +446,15 @@ ael.Component("protocol") {
     forbids = [
         ael.Forbid(ref.component("store")) { per = [ref.decision("stored_format_is_not_the_wire_format")] }
         ael.Forbid(ref.component("engine")) { reason = "The protocol crate is linked into clients, which must not link server code." }
-        ael.Forbid(ref.component("provider_api")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("harness_api")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("vcs")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("server")) { reason = "The protocol is below both ends." }
         ael.Forbid(ref.component("client")) { reason = "The protocol is below both ends." }
         ael.Forbid(ref.component("tui")) { reason = "The protocol is below both ends." }
-        ael.Forbid(ref.component("provider_claude")) { reason = "The protocol crate is linked into clients, which must not link server code." }
-        ael.Forbid(ref.component("provider_codex")) { reason = "The protocol crate is linked into clients, which must not link server code." }
-        ael.Forbid(ref.component("provider_acp")) { reason = "The protocol crate is linked into clients, which must not link server code." }
-        ael.Forbid(ref.component("provider_api_loop")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("harness_botd")) { reason = "The protocol crate is linked into clients, which must not link server code." }
     ]
 }
 
@@ -473,10 +473,10 @@ ael.Component("server") {
     satisfies = [ref.requirement("multi_client_attach"), ref.requirement("remote_attach")]
     forbids = [
         ael.Forbid(ref.component("store")) { reason = "The server reads and writes thread data only through the engine, so every write takes the single-writer path." }
-        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("engine_is_provider_blind")] }
-        ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("engine_is_provider_blind")] }
+        ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("client")) { reason = "The two ends share only the protocol crate." }
         ael.Forbid(ref.component("tui")) { reason = "The two ends share only the protocol crate." }
     ]
@@ -498,13 +498,13 @@ ael.Component("client") {
         ael.Forbid(ref.component("store")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("vcs")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_api")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_api")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("server")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("tui")) { reason = "The client runtime has no user interface, so a second front end can reuse it." }
-        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("clients_see_only_the_wire")] }
     ]
 }
 
@@ -529,12 +529,12 @@ ael.Component("tui") {
         ael.Forbid(ref.component("store")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("vcs")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_api")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_api")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("server")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("provider_api_loop")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("clients_see_only_the_wire")] }
     ]
 }
 
@@ -546,10 +546,10 @@ ael.Component("cli") {
     uses = [
         ael.Use(ref.component("server")) { purpose = "`botd`, the auto-started local server and the installed user service." }
         ael.Use(ref.component("engine")) { purpose = "Constructs the engine with the adapter set." }
-        ael.Use(ref.component("provider_claude")) { purpose = "The only place adapters are named and registered." }
-        ael.Use(ref.component("provider_codex")) { purpose = "The only place adapters are named and registered." }
-        ael.Use(ref.component("provider_acp")) { purpose = "The only place adapters are named and registered." }
-        ael.Use(ref.component("provider_api_loop")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("harness_claude")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("harness_codex")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("harness_acp")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("harness_botd")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands: `bot backup` and `bot restore` dump and load it, and `botd status` asks it for its version and size." }
         ael.Use(ref.component("tui")) { purpose = "The default command." }
         ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
@@ -576,11 +576,11 @@ ael.Component("memory") {
         ael.Forbid(ref.component("client")) { reason = "Memory has no knowledge of clients." }
         ael.Forbid(ref.component("tui")) { reason = "Memory has no knowledge of clients." }
         ael.Forbid(ref.component("protocol")) { reason = "Memory has no knowledge of clients." }
-        ael.Forbid(ref.component("provider_api")) { reason = "Memory knows nothing about providers." }
-        ael.Forbid(ref.component("provider_claude")) { reason = "Memory knows nothing about providers." }
-        ael.Forbid(ref.component("provider_codex")) { reason = "Memory knows nothing about providers." }
-        ael.Forbid(ref.component("provider_acp")) { reason = "Memory knows nothing about providers." }
-        ael.Forbid(ref.component("provider_api_loop")) { reason = "Memory knows nothing about providers." }
+        ael.Forbid(ref.component("harness_api")) { reason = "Memory knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "Memory knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "Memory knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "Memory knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_botd")) { reason = "Memory knows nothing about harnesses." }
     ]
 }
 
@@ -615,7 +615,7 @@ ael.Component("acp_agent") {
 
 ael.Component("model_api") {
     title = "Model API"
-    statement = "A chat completions API the user configured as an `api` provider instance: Mistral's at `https://api.mistral.ai/v1`, or an OpenAI-compatible server such as Ollama, LM Studio or vLLM. It takes the user's API key, or none for a local server."
+    statement = "A chat completions API the user configured as a `botd` profile's harness: Mistral's at `https://api.mistral.ai/v1`, or an OpenAI-compatible server such as Ollama, LM Studio or vLLM. It takes the user's API key, or none for a local server."
     external = True
     runtime = "local_http_service"
 }
@@ -748,7 +748,7 @@ ael.Decision("engine_is_a_library") {
 ael.Decision("pure_domain_core") {
     title = "Pure domain core"
     statement = "The domain crate has no I/O, no async runtime and no dependency on any other botd crate. State changes are functions from state and event to state."
-    rationale = "The server and the client fold the same events with the same reducers, so a client mirror cannot disagree with the server by construction. Pure reducers are also testable without a database or a provider."
+    rationale = "The server and the client fold the same events with the same reducers, so a client mirror cannot disagree with the server by construction. Pure reducers are also testable without a database or a harness."
     rejected_alternatives = {
         separate_client_view_models = "Two implementations of how an event changes a thread drift apart, and the drift shows up as a client that disagrees with the server."
     }
@@ -768,14 +768,14 @@ ael.Decision("stored_format_is_not_the_wire_format") {
 
 ael.Decision("adapters_registered_only_in_cli") {
     title = "Adapters are named in one place"
-    statement = "Concrete provider adapters are constructed and registered only in the binary crate. Every other crate sees them through the adapter interface."
-    rationale = "The import boundary makes a provider-name branch in the engine a build-time check failure instead of a review finding."
+    statement = "Concrete harness adapters are constructed and registered only in the binary crate. Every other crate sees them through the adapter interface."
+    rationale = "The import boundary makes a harness-name branch in the engine a build-time check failure instead of a review finding."
     rejected_alternatives = {
         dynamic_plugin_loading = "A stable ABI for out-of-tree adapters is a large commitment with no user for it yet."
-        engine_depends_on_adapters = "Lets provider-specific cases leak into orchestration, which is how every provider ends up needing core changes."
+        engine_depends_on_adapters = "Lets harness-specific cases leak into orchestration, which is how every harness ends up needing core changes."
     }
-    motivated_by = [ref.requirement("provider_neutral_core"), ref.invariant("engine_is_provider_blind")]
-    governs = [ref.component("cli"), ref.component("engine"), ref.component("provider_api")]
+    motivated_by = [ref.requirement("harness_neutral_core"), ref.invariant("engine_is_harness_blind")]
+    governs = [ref.component("cli"), ref.component("engine"), ref.component("harness_api")]
 }
 
 ael.Decision("config_file_is_the_source") {
@@ -810,7 +810,7 @@ impl.Bind(ref.component("domain")) {
     owns = [impl.glob("crates/botd-domain/**")]
     code = [
         impl.symbol("ThreadStream::decide", purpose = "Decides events for a client command against one thread stream.")
-        impl.symbol("ThreadStream::decide_engine", purpose = "Decides events for a provider fact, a settle or a recovery. No variant answers a request.")
+        impl.symbol("ThreadStream::decide_engine", purpose = "Decides events for a harness fact, a settle or a recovery. No variant answers a request.")
         impl.symbol("ThreadStream::apply", purpose = "The thread reducer the store, the engine and client mirrors share.")
         impl.symbol("ReadModel::apply", purpose = "Folds recorded events of every stream in sequence order and reports duplicates, gaps and events a reducer ignores.")
         impl.symbol("Event::decode", purpose = "Reads every stored payload version back, upcasting old shapes.")
@@ -910,7 +910,7 @@ impl.Bind(ref.component("store").state("steps")) {
         impl.symbol("the_activity_view_lists_steps_and_events_as_one_log", file = "crates/botd-store/tests/activity.rs", purpose = "The activity view returns steps and events as event.<type> rows with the same columns, in time order.")
         impl.symbol("the_spans_view_pairs_starts_with_ends_and_shows_open_ones", file = "crates/botd-store/tests/activity.rs", purpose = "A span's start and end rows pair on the span id with a duration, and a span with no end is open.")
         impl.symbol("a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it", file = "crates/botd-store/tests/activity.rs", purpose = "A batch's steps are written in the commit transaction and are gone when the commit is refused.")
-        impl.symbol("a_turn_leaves_its_steps_in_the_order_it_took_them", file = "crates/botd-engine/tests/activity.rs", purpose = "A turn through the fake provider leaves the turn, reply, tool call, prompt, wait and session steps in order, with the span pairs and the ids of its thread and turn.")
+        impl.symbol("a_turn_leaves_its_steps_in_the_order_it_took_them", file = "crates/botd-engine/tests/activity.rs", purpose = "A turn through the fake harness leaves the turn, reply, tool call, prompt, wait and session steps in order, with the span pairs and the ids of its thread and turn.")
     ]
 }
 
@@ -947,11 +947,11 @@ impl.Bind(ref.invariant("secrets_stay_out_of_the_record")) {
         impl.file("crates/botd-store/src/redact.rs", purpose = "Unit tests of the redaction function: overlapping secrets, JSON escaping, nesting, keys, typed values, and a secret added later.")
         impl.symbol("a_secret_never_reaches_the_table_by_either_path", file = "crates/botd-store/tests/activity.rs", purpose = "A secret is absent from the table whether the step went through the queue or a batch.")
         impl.symbol("a_secret_is_kept_out_of_every_step", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret typed in a prompt appears in no step the turn leaves.")
-        impl.symbol("a_secret_a_provider_prints_never_reaches_the_event_log", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret a provider prints in a reply, a command and its output is in no event, no step and no state the turn leaves.")
+        impl.symbol("a_secret_a_harness_prints_never_reaches_the_event_log", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret a harness prints in a reply, a command and its output is in no event, no step and no state the turn leaves.")
         impl.symbol("the_values_the_credential_keys_lead_to_are_secrets", file = "crates/botd-server/src/live.rs", purpose = "The values of the env table, of the variables inherit_env passes through and of the files env_files names are the secrets the engine is started with.")
     ]
     unverified = [
-        impl.Gap { reason = "A message a user types is stored in the event log as typed, since it is also what the provider is sent, and the streaming deltas published to subscribers are not redacted, since they are never stored. Thread and device tokens do not exist yet, so nothing adds them to the redactor: whoever mints one adds it to ActivityConfig::secrets. A memory server's bot tokens are not added." }
+        impl.Gap { reason = "A message a user types is stored in the event log as typed, since it is also what the harness is sent, and the streaming deltas published to subscribers are not redacted, since they are never stored. Thread and device tokens do not exist yet, so nothing adds them to the redactor: whoever mints one adds it to ActivityConfig::secrets. A memory server's bot tokens are not added." }
     ]
 }
 
@@ -1014,9 +1014,9 @@ impl.Bind(ref.invariant("activity_reads_are_scoped")) {
         impl.symbol("a_made_up_bot_gets_a_role_that_cannot_log_in", file = "crates/botd-store/tests/log.rs", purpose = "A role made for a bot name nobody checked has no login, no superuser and no bypass of row-level security, and does not carry the name.")
         impl.symbol("without_the_right_to_make_roles_only_the_user_reads", file = "crates/botd-store/tests/log.rs", purpose = "A database user that cannot make roles gives agents Unavailable and leaves the user's reads working.")
         impl.symbol("a_caller_reads_as_its_role_says", file = "crates/botd-server/src/activity.rs", purpose = "The operator reads everything, an agent with a thread reads that thread, and an agent with none and an observer read nothing.")
-        impl.symbol("an_agent_has_the_thread_of_its_nearest_provider_process", file = "crates/botd-server/src/lib.rs", purpose = "A peer in a provider process's group, or below it, has that process's thread, and an entry with no thread gives none.")
+        impl.symbol("an_agent_has_the_thread_of_its_nearest_harness_process", file = "crates/botd-server/src/lib.rs", purpose = "A peer in a harness process's group, or below it, has that process's thread, and an entry with no thread gives none.")
         impl.symbol("the_activity_log_is_read_by_operators_and_agents_and_pruned_by_operators", file = "crates/botd-server/src/connection.rs", purpose = "The role table lets operators and agents ask, operators alone prune, and observers do neither.")
-        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Two agents run bot log in their provider processes against a real server. Each reads one thread, cannot reset its role, and cannot prune, and the user reads both.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Two agents run bot log in their harness processes against a real server. Each reads one thread, cannot reset its role, and cannot prune, and the user reads both.")
         impl.symbol("a_bot_reads_the_log_as_itself_only_when_it_oversees_bots", file = "crates/botd-engine/tests/access.rs", purpose = "The standing thread of a bot whose oversee names bots reads as the bot with exactly the bots it oversees, read from its file at the time of the request. A bot that oversees none, a worker, and a thread of no bot read their own thread.")
     ]
     unverified = [
@@ -1024,15 +1024,15 @@ impl.Bind(ref.invariant("activity_reads_are_scoped")) {
     ]
 }
 
-impl.Bind(ref.component("provider_api")) {
-    owns = [impl.glob("crates/botd-provider/**")]
+impl.Bind(ref.component("harness_api")) {
+    owns = [impl.glob("crates/botd-harness/**")]
     code = [
-        impl.symbol("ProviderDriver", purpose = "One configured provider instance: probes it, declares its capabilities and opens sessions.")
-        impl.symbol("ProviderSession", purpose = "One live native session: binds threads, starts, interrupts and answers turns, and closes. Its docs hold the call contract: every call may be abandoned at a deadline or cut short by an interrupt or a close, so adapters must be cancel-safe, and a dropped session terminates its process group.")
+        impl.symbol("HarnessDriver", purpose = "One configured profile: probes it, declares its capabilities and opens sessions.")
+        impl.symbol("HarnessSession", purpose = "One live native session: binds threads, starts, interrupts and answers turns, and closes. Its docs hold the call contract: every call may be abandoned at a deadline or cut short by an interrupt or a close, so adapters must be cancel-safe, and a dropped session terminates its process group.")
         impl.symbol("Session", purpose = "A live session and its bounded event channel, which pushes back on the adapter's reader when the engine falls behind.")
-        impl.symbol("ProviderEvent", purpose = "The normalized events a session emits, and the engine commands each maps to.")
-        impl.symbol("ids::request", purpose = "Derives a request id from the thread, the turn and the provider's native id, so a native id a provider reuses in a later turn or process names a new request, and a turn id another thread also uses names another one.")
-        impl.symbol("ProcessLedger", purpose = "Spawns every provider process as the leader of its own process group, and holds the ledger folder's owner lock so a second live server cannot share it.")
+        impl.symbol("HarnessEvent", purpose = "The normalized events a session emits, and the engine commands each maps to.")
+        impl.symbol("ids::request", purpose = "Derives a request id from the thread, the turn and the harness's native id, so a native id a harness reuses in a later turn or process names a new request, and a turn id another thread also uses names another one.")
+        impl.symbol("ProcessLedger", purpose = "Spawns every harness process as the leader of its own process group, and holds the ledger folder's owner lock so a second live server cannot share it.")
         impl.symbol("ProcessLedger::spawn", purpose = "Refuses a program that is not an absolute path to an executable file, then starts it behind a shell gate that waits on stdin, writes the ledger entry durably, then releases the gate, so the program runs only once its entry is on disk. The program gets exactly the environment it was given, and its stderr is kept as a bounded tail unless the caller asks otherwise.")
         impl.symbol("ProcessLedger::reap", purpose = "Kills another server's groups whose leader still has the recorded start time, or whose leader is gone while the group has members, and leaves a reused pid alone. A group it could not kill keeps its entry and is reported as survived. An unreadable entry is set aside, the newest sixteen kept, and reported; an entry a crash left under its temporary name is reaped like any other.")
         impl.symbol("StartTime", purpose = "A process start time that reads the same in every time zone and locale: the kernel's boot id and start ticks on Linux, a UTC timestamp from ps elsewhere.")
@@ -1040,55 +1040,55 @@ impl.Bind(ref.component("provider_api")) {
     ]
 }
 
-impl.Bind(ref.interface("provider_adapter")) {
-    code = [impl.symbol("ProviderDriver"), impl.symbol("ProviderSession"), impl.symbol("ProviderEvent")]
+impl.Bind(ref.interface("harness_adapter")) {
+    code = [impl.symbol("HarnessDriver"), impl.symbol("HarnessSession"), impl.symbol("HarnessEvent")]
 }
 
-impl.Bind(ref.component("provider_api").operation("drive_session")) {
-    code = [impl.symbol("ProviderSession"), impl.symbol("ProcessLedger::spawn"), impl.symbol("ProcessLedger::reap")]
+impl.Bind(ref.component("harness_api").operation("drive_session")) {
+    code = [impl.symbol("HarnessSession"), impl.symbol("ProcessLedger::spawn"), impl.symbol("ProcessLedger::reap")]
     verified_by = [
-        impl.symbol("closing_a_process_kills_its_whole_group_and_removes_its_entry", file = "crates/botd-provider/tests/ledger.rs", purpose = "A leader and a backgrounded grandchild in its group both die when the process is closed, and the ledger entry is removed.")
-        impl.symbol("a_program_runs_only_once_its_entry_is_durable", file = "crates/botd-provider/tests/ledger.rs", purpose = "The program finds its own ledger entry on disk when it first runs.")
-        impl.symbol("a_killed_servers_groups_are_reaped_at_the_next_start", file = "crates/botd-provider/tests/ledger.rs", purpose = "A server process holding a ledger entry is SIGKILLed; the next ledger's reap kills the leader and its grandchild and removes the entry.")
-        impl.symbol("a_restart_in_another_time_zone_still_reaps", file = "crates/botd-provider/tests/ledger.rs", purpose = "A server in one time zone records a process and a reaper in another kills it: the start time does not depend on the zone.")
-        impl.symbol("a_group_whose_leader_died_is_still_reaped", file = "crates/botd-provider/tests/ledger.rs", purpose = "When the leader is gone but its group still has a member, reap kills the group.")
-        impl.symbol("a_pid_reused_by_another_process_is_not_killed", file = "crates/botd-provider/tests/ledger.rs", purpose = "An entry whose pid now names a process with another start time is removed and the process is left running.")
-        impl.symbol("an_unreadable_entry_is_set_aside_and_the_rest_are_reaped", file = "crates/botd-provider/tests/ledger.rs", purpose = "A corrupt entry is renamed aside and reported, and the readable entries beside it are still reaped.")
-        impl.symbol("an_entry_a_crash_left_unrenamed_is_reaped", file = "crates/botd-provider/tests/ledger.rs", purpose = "A complete entry left under its temporary name is reaped, and a partial one is removed and reported.")
-        impl.symbol("a_ledger_folder_has_one_live_owner", file = "crates/botd-provider/tests/ledger.rs", purpose = "A second ledger on the same folder is refused while the first is open, and allowed once it closes.")
-        impl.symbol("the_program_gets_exactly_the_environment_it_was_given", file = "crates/botd-provider/tests/ledger.rs", purpose = "The gate's shell adds no variable of its own, and a caller's own PWD and SHLVL reach the program unchanged.")
-        impl.symbol("a_program_the_gate_would_not_run_is_refused_with_a_reason", file = "crates/botd-provider/tests/ledger.rs", purpose = "A relative, dash-prefixed, missing, `=`-holding or non-executable program is refused with a reason and leaves no entry.")
-        impl.symbol("stderr_is_kept_and_never_blocks_the_process", file = "crates/botd-provider/tests/ledger.rs", purpose = "A process writing a megabyte to stderr never waits on the pipe, and the last bytes it wrote are kept, bounded.")
-        impl.symbol("unreadable_entries_set_aside_are_bounded", file = "crates/botd-provider/tests/ledger.rs", purpose = "Of twenty unreadable entries set aside, the newest sixteen stay.")
-        impl.symbol("a_crash_while_a_turn_is_running_recovers", file = "crates/botd-engine/tests/crash.rs", purpose = "An engine process is SIGKILLed while its fake provider ignores stdin EOF and has a grandchild; the next engine start kills both before it returns, with every turn recovered after the reap. The other crash tests show fakes exit when the dead server's pipe closes. Real provider CLIs exiting on stdin EOF is each adapter's part and is not covered here.")
-        impl.symbol("an_interrupt_the_provider_ignores_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt the fake acknowledges and ignores times out; the engine closes the session, which kills its group, removes its entry and ends the turn interrupted.")
-        impl.symbol("a_provider_that_never_answers_is_abandoned_at_the_deadline", file = "crates/botd-engine/tests/session.rs", purpose = "A provider that reads nothing fails the turn at the call deadline, and its process is killed.")
+        impl.symbol("closing_a_process_kills_its_whole_group_and_removes_its_entry", file = "crates/botd-harness/tests/ledger.rs", purpose = "A leader and a backgrounded grandchild in its group both die when the process is closed, and the ledger entry is removed.")
+        impl.symbol("a_program_runs_only_once_its_entry_is_durable", file = "crates/botd-harness/tests/ledger.rs", purpose = "The program finds its own ledger entry on disk when it first runs.")
+        impl.symbol("a_killed_servers_groups_are_reaped_at_the_next_start", file = "crates/botd-harness/tests/ledger.rs", purpose = "A server process holding a ledger entry is SIGKILLed; the next ledger's reap kills the leader and its grandchild and removes the entry.")
+        impl.symbol("a_restart_in_another_time_zone_still_reaps", file = "crates/botd-harness/tests/ledger.rs", purpose = "A server in one time zone records a process and a reaper in another kills it: the start time does not depend on the zone.")
+        impl.symbol("a_group_whose_leader_died_is_still_reaped", file = "crates/botd-harness/tests/ledger.rs", purpose = "When the leader is gone but its group still has a member, reap kills the group.")
+        impl.symbol("a_pid_reused_by_another_process_is_not_killed", file = "crates/botd-harness/tests/ledger.rs", purpose = "An entry whose pid now names a process with another start time is removed and the process is left running.")
+        impl.symbol("an_unreadable_entry_is_set_aside_and_the_rest_are_reaped", file = "crates/botd-harness/tests/ledger.rs", purpose = "A corrupt entry is renamed aside and reported, and the readable entries beside it are still reaped.")
+        impl.symbol("an_entry_a_crash_left_unrenamed_is_reaped", file = "crates/botd-harness/tests/ledger.rs", purpose = "A complete entry left under its temporary name is reaped, and a partial one is removed and reported.")
+        impl.symbol("a_ledger_folder_has_one_live_owner", file = "crates/botd-harness/tests/ledger.rs", purpose = "A second ledger on the same folder is refused while the first is open, and allowed once it closes.")
+        impl.symbol("the_program_gets_exactly_the_environment_it_was_given", file = "crates/botd-harness/tests/ledger.rs", purpose = "The gate's shell adds no variable of its own, and a caller's own PWD and SHLVL reach the program unchanged.")
+        impl.symbol("a_program_the_gate_would_not_run_is_refused_with_a_reason", file = "crates/botd-harness/tests/ledger.rs", purpose = "A relative, dash-prefixed, missing, `=`-holding or non-executable program is refused with a reason and leaves no entry.")
+        impl.symbol("stderr_is_kept_and_never_blocks_the_process", file = "crates/botd-harness/tests/ledger.rs", purpose = "A process writing a megabyte to stderr never waits on the pipe, and the last bytes it wrote are kept, bounded.")
+        impl.symbol("unreadable_entries_set_aside_are_bounded", file = "crates/botd-harness/tests/ledger.rs", purpose = "Of twenty unreadable entries set aside, the newest sixteen stay.")
+        impl.symbol("a_crash_while_a_turn_is_running_recovers", file = "crates/botd-engine/tests/crash.rs", purpose = "An engine process is SIGKILLed while its fake harness ignores stdin EOF and has a grandchild; the next engine start kills both before it returns, with every turn recovered after the reap. The other crash tests show fakes exit when the dead server's pipe closes. Real harnesses exiting on stdin EOF is each adapter's part and is not covered here.")
+        impl.symbol("an_interrupt_the_harness_ignores_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt the fake acknowledges and ignores times out; the engine closes the session, which kills its group, removes its entry and ends the turn interrupted.")
+        impl.symbol("a_harness_that_never_answers_is_abandoned_at_the_deadline", file = "crates/botd-engine/tests/session.rs", purpose = "A harness that reads nothing fails the turn at the call deadline, and its process is killed.")
         impl.symbol("an_interrupt_cuts_through_a_call_that_never_returns", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt during a call that would never return ends the turn interrupted within seconds and kills the process.")
-        impl.symbol("shutdown_cuts_through_a_call_that_never_returns_and_a_stuck_checkpoint", file = "crates/botd-engine/tests/session.rs", purpose = "Shutdown returns within seconds with a provider call or a checkpoint capture stuck, and leaves no ledger entry.")
-        impl.symbol("a_provider_that_dies_mid_turn_fails_the_turn", file = "crates/botd-engine/tests/session.rs", purpose = "A provider process that exits mid-turn fails the turn, closes what it opened, leaves no entry, and the next turn gets a new process.")
+        impl.symbol("shutdown_cuts_through_a_call_that_never_returns_and_a_stuck_checkpoint", file = "crates/botd-engine/tests/session.rs", purpose = "Shutdown returns within seconds with a harness call or a checkpoint capture stuck, and leaves no ledger entry.")
+        impl.symbol("a_harness_that_dies_mid_turn_fails_the_turn", file = "crates/botd-engine/tests/session.rs", purpose = "A harness process that exits mid-turn fails the turn, closes what it opened, leaves no entry, and the next turn gets a new process.")
         impl.symbol("an_idle_session_is_closed_and_the_next_turn_resumes", file = "crates/botd-engine/tests/session.rs", purpose = "A session idle past its deadline is closed and its process gone; the next turn opens a new one that resumes the native thread.")
-        impl.symbol("exported_functions_do_not_open_the_gate", file = "crates/botd-provider/src/process.rs", purpose = "With a function named read, exit, exec or unset exported in its environment, the gate's shell still waits for the release and runs nothing without it.")
-        impl.symbol("shutdown_returns_while_a_binding_waits_unread", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "Shutdown returns while the provider's binding of the thread waits unread in the actor's mailbox, and no process or ledger entry is left.")
-        impl.symbol("an_interrupt_before_a_queued_start_keeps_the_turn_from_the_provider", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt that reaches a turn's start while it waits behind an idle session's close ends the turn interrupted without the provider getting it, and the thread runs the next turn.")
-        impl.symbol("a_turn_that_leaves_its_thread_broken_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "A turn the provider ends with its native thread broken closes the session though the process would run on, and the next turn gets a new process.")
-        impl.symbol("a_turn_on_another_instance_gets_a_session_of_its_own", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A turn for another provider instance does not run on the session the last turn left open; that instance opens its own.")
+        impl.symbol("exported_functions_do_not_open_the_gate", file = "crates/botd-harness/src/process.rs", purpose = "With a function named read, exit, exec or unset exported in its environment, the gate's shell still waits for the release and runs nothing without it.")
+        impl.symbol("shutdown_returns_while_a_binding_waits_unread", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "Shutdown returns while the harness's binding of the thread waits unread in the actor's mailbox, and no process or ledger entry is left.")
+        impl.symbol("an_interrupt_before_a_queued_start_keeps_the_turn_from_the_harness", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt that reaches a turn's start while it waits behind an idle session's close ends the turn interrupted without the harness getting it, and the thread runs the next turn.")
+        impl.symbol("a_turn_that_leaves_its_thread_broken_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "A turn the harness ends with its native thread broken closes the session though the process would run on, and the next turn gets a new process.")
+        impl.symbol("a_turn_on_another_instance_gets_a_session_of_its_own", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A turn for another profile does not run on the session the last turn left open; that instance opens its own.")
     ]
 }
 
-impl.Bind(ref.component("provider_claude")) {
-    owns = [impl.glob("crates/botd-provider-claude/**")]
+impl.Bind(ref.component("harness_claude")) {
+    owns = [impl.glob("crates/botd-harness-claude/**")]
 }
 
-impl.Bind(ref.component("provider_codex")) {
-    owns = [impl.glob("crates/botd-provider-codex/**")]
+impl.Bind(ref.component("harness_codex")) {
+    owns = [impl.glob("crates/botd-harness-codex/**")]
 }
 
-impl.Bind(ref.component("provider_acp")) {
-    owns = [impl.glob("crates/botd-provider-acp/**")]
+impl.Bind(ref.component("harness_acp")) {
+    owns = [impl.glob("crates/botd-harness-acp/**")]
 }
 
-impl.Bind(ref.component("provider_api_loop")) {
-    owns = [impl.glob("crates/botd-provider-api/**")]
+impl.Bind(ref.component("harness_botd")) {
+    owns = [impl.glob("crates/botd-harness-botd/**")]
 }
 
 impl.Bind(ref.component("vcs")) {
@@ -1102,7 +1102,7 @@ impl.Bind(ref.component("engine")) {
         impl.symbol("Engine::dispatch", purpose = "Routes a client command to its thread's actor and returns the committed outcome. ReservedCommandId for a version 5 command id, the kind the engine derives, before anything is decided; Unavailable once the engine is stopping or while the thread's actor waits to restart; CommandIdTaken when the client reused an id from another stream, with the thread running on; ThreadStopped for a thread the store refused twice.")
         impl.symbol("Engine::subscribe", purpose = "Committed events, once durable, on a channel of their own.")
         impl.symbol("Engine::subscribe_deltas", purpose = "Streaming deltas on a separate bounded channel, so a flood of them never pushes committed events out of a subscriber's buffer.")
-        impl.symbol("Engine::shutdown", purpose = "Stops taking commands and closes every session, cutting short any provider call or checkpoint capture in flight.")
+        impl.symbol("Engine::shutdown", purpose = "Stops taking commands and closes every session, cutting short any harness call or checkpoint capture in flight.")
         impl.symbol("Checkpointer", purpose = "The seam where vcs captures turn-end checkpoints. NoCheckpoints settles with none until vcs is wired in.")
     ]
 }
@@ -1111,7 +1111,7 @@ impl.Bind(ref.component("engine").operation("read_activity")) {
     code = [impl.symbol("Engine::read_activity", purpose = "Reads the log for a viewer the server names, on a blocking thread, through the reader of the user or the reader of the agents, each behind a lock of its own, and puts back the bodies kept in attachment files. An agent waits its turn in a line of eight without holding a thread, and one that finds the line full is refused.")]
     verified_by = [
         impl.symbol("the_operator_reads_and_prunes_the_activity_log", file = "crates/botd-server/tests/wire.rs", purpose = "Over the socket, the operator gets the events its commands made, a statement's rows, the codes of a write and a bad id, and a prune date that is none refused as malformed.")
-        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "An agent in a provider process reads its own thread through bot log.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "An agent in a harness process reads its own thread through bot log.")
         impl.symbol("an_agents_slow_questions_do_not_hold_up_the_user", file = "crates/botd-engine/tests/activity.rs", purpose = "Three agent questions that sleep for three seconds do not delay the user's, which answers at once.")
         impl.symbol("many_slow_agent_questions_leave_a_blocking_thread_for_the_user", file = "crates/botd-engine/tests/activity.rs", purpose = "On a runtime with four blocking threads, twenty slow agent questions fill a line of eight and the other twelve are refused at once, and the user's question is answered without waiting for them.")
     ]
@@ -1132,37 +1132,37 @@ impl.Bind(ref.component("engine").operation("prune_activity")) {
 impl.Bind(ref.component("engine").operation("dispatch")) {
     code = [impl.symbol("Engine::dispatch")]
     verified_by = [
-        impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "A sent message runs through the real store and the fake provider as a real process to a settled turn, with the exact stored event sequence, its items, usage and the native thread recorded.")
+        impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "A sent message runs through the real store and the fake harness as a real process to a settled turn, with the exact stored event sequence, its items, usage and the native thread recorded.")
         impl.symbol("a_message_sent_again_with_its_id_changes_nothing", file = "crates/botd-engine/tests/turn.rs", purpose = "Dispatching a message again with its command id returns the first outcome and stores nothing.")
-        impl.symbol("a_command_the_provider_instance_does_not_allow_is_rejected", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A thread on an instance that is not configured, and a permission mode the instance does not declare are rejected with a stored rejection that a retry under the same id gets back.")
-        impl.symbol("an_interrupt_of_a_provider_that_has_none_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt on an instance that declares no interrupt is accepted and never sent; the engine closes the session, the turn ends interrupted, the process is gone and the next turn gets a new one.")
-        impl.symbol("an_interrupt_does_not_drop_an_end_the_provider_already_reported", file = "crates/botd-engine/src/actor/tests.rs", purpose = "On an instance with no interrupt, a turn end the provider reported before the interrupt arrived is passed on with its outcome, and the close that follows ends no turn.")
-        impl.symbol("commands_after_shutdown_are_unavailable", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "After shutdown, commands for a known and an unknown thread are Unavailable, nothing is stored and no provider starts.")
-        impl.symbol("an_interrupt_stops_the_turn_and_the_session_takes_the_next", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt of a running turn reaches the provider once and ends the turn interrupted; the same process takes the next turn.")
+        impl.symbol("a_command_the_profile_does_not_allow_is_rejected", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A thread on an instance that is not configured, and a permission mode the instance does not declare are rejected with a stored rejection that a retry under the same id gets back.")
+        impl.symbol("an_interrupt_of_a_harness_that_has_none_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt on an instance that declares no interrupt is accepted and never sent; the engine closes the session, the turn ends interrupted, the process is gone and the next turn gets a new one.")
+        impl.symbol("an_interrupt_does_not_drop_an_end_the_harness_already_reported", file = "crates/botd-engine/src/actor/tests.rs", purpose = "On an instance with no interrupt, a turn end the harness reported before the interrupt arrived is passed on with its outcome, and the close that follows ends no turn.")
+        impl.symbol("commands_after_shutdown_are_unavailable", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "After shutdown, commands for a known and an unknown thread are Unavailable, nothing is stored and no harness starts.")
+        impl.symbol("an_interrupt_stops_the_turn_and_the_session_takes_the_next", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt of a running turn reaches the harness once and ends the turn interrupted; the same process takes the next turn.")
         impl.symbol("a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A command id already used on another thread is answered CommandIdTaken naming that stream; the running turn and its process go on, and the thread takes further commands.")
         impl.symbol("a_turn_id_used_on_two_threads_runs_on_both_and_after_a_restart", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "One turn id on two threads runs to completion on both, and with both in flight a restart recovers both with nothing unrecovered.")
         impl.symbol("a_refusal_under_a_derived_id_is_not_kept_and_a_clients_is", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A rejection under a client id is kept for a retry; one under an id the engine derives is not, so the step can commit later under the same id.")
-        impl.symbol("an_answer_is_handed_out_only_while_its_turn_runs", file = "crates/botd-engine/src/actor/tests.rs", purpose = "An answer owed to the provider is handed to the runner while its turn runs and not once the turn has settled.")
+        impl.symbol("an_answer_is_handed_out_only_while_its_turn_runs", file = "crates/botd-engine/src/actor/tests.rs", purpose = "An answer owed to the harness is handed to the runner while its turn runs and not once the turn has settled.")
         impl.symbol("a_command_under_an_id_the_engine_derives_is_refused_and_the_turn_runs_on", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "An interrupt sent under the id the engine derives for its effect is refused; on two turns in a row the thread takes the next command, the turn and its process run on, and a real interrupt still ends it.")
         impl.symbol("a_client_id_where_the_engine_derives_its_ids_is_the_clients_error", file = "crates/botd-engine/src/actor/tests.rs", purpose = "Derived ids are version 5 and fresh ones are not; dispatch refuses a version 5 id as ReservedCommandId, and a client batch the store refuses for owing an effect under its own id is the client's error, writes nothing and leaves the actor running.")
         impl.symbol("a_thread_waiting_to_restart_answers_unavailable", file = "crates/botd-engine/src/actor/tests.rs", purpose = "While a thread's actor waits to restart, a command is Unavailable and starts no actor; once the pause is over the same command goes through.")
     ]
 }
 
-impl.Bind(ref.component("engine").operation("ingest_provider_event")) {
+impl.Bind(ref.component("engine").operation("ingest_harness_event")) {
     code = [
-        impl.symbol("Actor::keep_secrets_out", purpose = "Replaces every secret in the events a provider or the engine decided, in the one place they become events.")
+        impl.symbol("Actor::keep_secrets_out", purpose = "Replaces every secret in the events a harness or the engine decided, in the one place they become events.")
         impl.symbol("Redactor::redact_json", file = "crates/botd-store/src/redact.rs", purpose = "Redacts an event by way of the JSON it serializes to, and says whether a secret was in it.")
     ]
     verified_by = [
-        impl.symbol("a_secret_a_provider_prints_never_reaches_the_event_log", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret a provider prints in a reply, a command and its output is replaced in every event before it is stored.")
-        impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "Provider items, a command, usage and the turn end are committed as events in order.")
+        impl.symbol("a_secret_a_harness_prints_never_reaches_the_event_log", file = "crates/botd-engine/tests/activity.rs", purpose = "A secret a harness prints in a reply, a command and its output is replaced in every event before it is stored.")
+        impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "Harness items, a command, usage and the turn end are committed as events in order.")
         impl.symbol("streamed_text_reaches_subscribers_as_deltas", file = "crates/botd-engine/tests/session.rs", purpose = "Streamed text reaches a delta subscriber in order, for its thread and turn, and adds up to the message the item settles with.")
         impl.symbol("a_subscriber_sees_every_committed_event_once_in_order", file = "crates/botd-engine/tests/session.rs", purpose = "A subscriber sees each stored event once, in sequence order, and exactly the events the store holds.")
-        impl.symbol("a_prompt_the_provider_dropped_is_recorded_as_not_delivered", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose prompt the provider dropped ends interrupted with the drop stored and the prompt not delivered.")
+        impl.symbol("a_prompt_the_harness_dropped_is_recorded_as_not_delivered", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose prompt the harness dropped ends interrupted with the drop stored and the prompt not delivered.")
         impl.symbol("a_new_session_reusing_a_native_request_id_asks_again", file = "crates/botd-engine/tests/approval.rs", purpose = "A second process asking under the native request id the first one used opens a new request that the user answers.")
         impl.symbol("an_event_for_another_thread_is_dropped", file = "crates/botd-engine/tests/session.rs", purpose = "An item the session reports for another thread is not stored on this one.")
-        impl.symbol("a_session_that_ends_after_its_turn_does_not_end_the_next", file = "crates/botd-engine/tests/session.rs", purpose = "A provider that dies at the end of each of three queued turns fails each turn for its own process's exit: a session's late end never ends the turn after it.")
+        impl.symbol("a_session_that_ends_after_its_turn_does_not_end_the_next", file = "crates/botd-engine/tests/session.rs", purpose = "A harness that dies at the end of each of three queued turns fails each turn for its own process's exit: a session's late end never ends the turn after it.")
         impl.symbol("a_session_that_ends_without_reporting_its_turn_ends_it", file = "crates/botd-engine/tests/session.rs", purpose = "A session whose process exits without reporting the turn ended fails that turn.")
         impl.symbol("a_session_end_ends_only_the_turn_it_names", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A session end that names no turn leaves a starting turn alone; one that names it fails it.")
     ]
@@ -1172,25 +1172,25 @@ impl.Bind(ref.component("engine").operation("settle_turn")) {
     verified_by = [
         impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "The settle effect commits the turn settled with its checkpoint, and nothing stays pending.")
         impl.symbol("queued_messages_run_one_turn_after_another", file = "crates/botd-engine/tests/turn.rs", purpose = "A queued message starts once the turn before it settles.")
-        impl.symbol("a_turn_whose_start_failed_settles_once_its_provider_is_gone", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose start missed its deadline has its turn-end checkpoint captured with no provider process alive, and fails for the deadline.")
-        impl.symbol("a_turn_whose_answer_was_refused_settles_once_its_provider_is_gone", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose answer the provider refused has its turn-end checkpoint captured with no provider process alive, and fails for the refusal, not the provider's exit.")
+        impl.symbol("a_turn_whose_start_failed_settles_once_its_harness_is_gone", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose start missed its deadline has its turn-end checkpoint captured with no harness process alive, and fails for the deadline.")
+        impl.symbol("a_turn_whose_answer_was_refused_settles_once_its_harness_is_gone", file = "crates/botd-engine/tests/session.rs", purpose = "A turn whose answer the harness refused has its turn-end checkpoint captured with no harness process alive, and fails for the refusal, not the harness's exit.")
     ]
 }
 
 impl.Bind(ref.component("engine").operation("recover")) {
     code = [impl.symbol("Engine::start")]
     verified_by = [
-        impl.file("crates/botd-engine/tests/crash.rs", purpose = "An engine process is SIGKILLed with a turn queued, starting, running, waiting on the user, waiting on an answer the provider has not taken, and finishing; the next start settles it before returning (interrupted, or with the provider's outcome when finishing), closes every item and request, leaves no effect pending, starts the queued turn, and answers nothing the user did not. Worker reports and bot inboxes are not built yet and are not covered.")
+        impl.file("crates/botd-engine/tests/crash.rs", purpose = "An engine process is SIGKILLed with a turn queued, starting, running, waiting on the user, waiting on an answer the harness has not taken, and finishing; the next start settles it before returning (interrupted, or with the harness's outcome when finishing), closes every item and request, leaves no effect pending, starts the queued turn, and answers nothing the user did not. Worker reports and bot inboxes are not built yet and are not covered.")
         impl.symbol("a_thread_whose_actor_stopped_recovers_as_at_boot", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A thread whose actor stopped on a failing store closes its session, and its next actor settles the turn interrupted and takes new turns.")
         impl.symbol("a_thread_the_store_refuses_every_time_stops_and_the_rest_boot", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A thread whose recovery the store refuses every time is named in the boot result, answers ThreadStopped without a restart loop and writes nothing, while another thread takes commands.")
-        impl.symbol("a_store_failure_while_a_binding_waits_unread_restarts_the_thread", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "An actor that stops on a store failure while the provider's binding of the thread waits unread in its mailbox closes the session and steps aside; the thread answers again, its starting turn settles interrupted and no process is left.")
+        impl.symbol("a_store_failure_while_a_binding_waits_unread_restarts_the_thread", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "An actor that stops on a store failure while the harness's binding of the thread waits unread in its mailbox closes the session and steps aside; the thread answers again, its starting turn settles interrupted and no process is left.")
     ]
 }
 
 impl.Bind(ref.invariant("bot_has_one_standing_thread")) {
     verified_by = [
         impl.symbol("a_bot_gets_one_standing_thread_that_a_second_set_and_a_restart_keep", file = "crates/botd-engine/tests/bots.rs", purpose = "Setting the same bots again and starting the engine again adds no event and keeps the thread; the thread carries the bot's role, name and home.")
-        impl.symbol("renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it", file = "crates/botd-engine/tests/bots.rs", purpose = "A rename under the same id keeps the thread, a new provider instance archives it and opens another, a file that failed to load keeps its bot, and a file that is gone removes the bot and keeps its thread.")
+        impl.symbol("renaming_a_bot_keeps_its_thread_and_a_new_harness_replaces_it", file = "crates/botd-engine/tests/bots.rs", purpose = "A rename under the same id keeps the thread, a new profile archives it and opens another, a file that failed to load keeps its bot, and a file that is gone removes the bot and keeps its thread.")
         impl.symbol("a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_backs_off", file = "crates/botd-engine/tests/tasks.rs", purpose = "A standing thread that replaces another is told, in its inbox, which tasks are open, and an inbox item whose delivery keeps failing is tried again with a growing wait, never in a loop.")
         impl.symbol("a_task_is_read_by_the_standing_thread_and_marked_working", file = "crates/botd-engine/tests/tasks.rs", purpose = "A task filed with a bot is given to its standing thread as a turn of its own, and is working once that turn has started.")
         impl.symbol("the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread", file = "crates/botd-server/tests/wire.rs", purpose = "Through the server and the wire, the shell lists chief with its standing thread, and a restart lists the same bot and thread and no second one.")
@@ -1257,7 +1257,7 @@ impl.Bind(ref.component("engine").operation("answer_decision")) {
         impl.symbol("a_decision_an_agent_raised_is_answered_over_the_wire", file = "crates/botd-server/tests/captures.rs", purpose = "Through the wire, an answer closes the decision in the queue, the same answer again holds, and a different one is refused.")
         impl.symbol("thoughts_and_answers_are_sent_by_operators_alone", file = "crates/botd-server/src/connection.rs", purpose = "An operator answers a decision with a thread command, and an observer, an agent and an unknown peer cannot.")
     ]
-    unverified = [impl.Gap { reason = "A second answer to a decision is refused only when it differs from the first. The same answer again holds and changes nothing, as for a provider request, so that a client that lost the outcome can send it again under a new command id. The answer is the `answer_decision` thread command, sent with `thread_command` as an answer to a provider request is sent with `answer_request`, and the queue is the two lists, `decisions` and `agent_decisions`. There is no request of its own for it." }]
+    unverified = [impl.Gap { reason = "A second answer to a decision is refused only when it differs from the first. The same answer again holds and changes nothing, as for a harness request, so that a client that lost the outcome can send it again under a new command id. The answer is the `answer_decision` thread command, sent with `thread_command` as an answer to a harness request is sent with `answer_request`, and the queue is the two lists, `decisions` and `agent_decisions`. There is no request of its own for it." }]
 }
 
 impl.Bind(ref.component("engine").operation("capture")) {
@@ -1312,18 +1312,18 @@ impl.Bind(ref.component("cli").operation("capture")) {
 
 impl.Bind(ref.component("cli").operation("decide")) {
     code = [
-        impl.symbol("decide", file = "crates/botd/src/decisions.rs", purpose = "bot decide: lists the decision queue as one list, oldest first, each item with its id, where it came from and what it asks, and answers one by the start of its id, under a command id that is the person's own or minted once and reused when the connection drops. An agent's decision takes an option or words, an attention item has no answer, and it refuses inside a provider session.")
+        impl.symbol("decide", file = "crates/botd/src/decisions.rs", purpose = "bot decide: lists the decision queue as one list, oldest first, each item with its id, where it came from and what it asks, and answers one by the start of its id, under a command id that is the person's own or minted once and reused when the connection drops. An agent's decision takes an option or words, an attention item has no answer, and it refuses inside a harness session.")
     ]
     verified_by = [
         impl.symbol("a_decision_is_told_listed_and_answered_from_the_command_line", file = "crates/botd/tests/decisions.rs", purpose = "A decision is listed with its question, options and task, answered by the start of its id with an option in any case, and leaves the list.")
         impl.symbol("an_item_that_needs_attention_is_listed_and_has_no_answer", file = "crates/botd/tests/decisions.rs", purpose = "An attention item is listed as needing attention, and answering it is refused.")
         impl.symbol("a_line_of_the_queue_holds_no_control_character", file = "crates/botd/src/decisions.rs", purpose = "What an agent wrote in a question, an option, a title or a summary prints with control characters as spaces.")
         impl.symbol("an_answer_is_an_option_whatever_its_case_and_words_otherwise", file = "crates/botd/src/decisions.rs", purpose = "Words that are an option, in any case, answer with the option, and other words are the person's own.")
-        impl.symbol("the_queue_is_one_list_oldest_first", file = "crates/botd/src/decisions.rs", purpose = "A provider's requests and the decisions of agents are one list, ordered by the time each was raised.")
+        impl.symbol("the_queue_is_one_list_oldest_first", file = "crates/botd/src/decisions.rs", purpose = "A harness's requests and the decisions of agents are one list, ordered by the time each was raised.")
         impl.symbol("a_task_lists_what_the_server_says_waits_for_it_and_nothing_once_it_ended", file = "crates/botd/src/decisions.rs", purpose = "A task lists the items whose task the server named, and none once the task ended.")
         impl.symbol("a_command_id_makes_a_second_try_of_a_thought_or_an_answer_do_nothing_more", file = "crates/botd/tests/decisions.rs", purpose = "An answer sent under an id gets through once, and a second try under it finds the decision answered already.")
     ]
-    unverified = [impl.Gap { reason = "That it refuses inside a provider session is checked by the server's role for the peer, and no test runs it from inside one. A second try under the same command id after the answer got through finds no open decision and says it is likely answered already, since the shell lists only open ones, rather than reporting the first outcome again." }]
+    unverified = [impl.Gap { reason = "That it refuses inside a harness session is checked by the server's role for the peer, and no test runs it from inside one. A second try under the same command id after the answer got through finds no open decision and says it is likely answered already, since the shell lists only open ones, rather than reporting the first outcome again." }]
 }
 
 impl.Bind(ref.invariant("decision_queue_is_complete")) {
@@ -1338,7 +1338,7 @@ impl.Bind(ref.invariant("decision_queue_is_complete")) {
         impl.symbol("an_approval_is_listed_as_the_step_it_holds", file = "crates/botd/src/decisions.rs", purpose = "An approval is listed with the tool it holds, the whole step as the agent wrote it printed as words, and its two options.")
         impl.symbol("an_attention_item_is_answered_only_when_it_offers_an_option", file = "crates/botd/src/decisions.rs", purpose = "The hop-limit item, which offers ok, is answered, and an item with no option is not.")
     ]
-    unverified = [impl.Gap { reason = "The kinds that are built are a provider approval, a provider question, a decision an agent raised, a capture still unfiled after its bot went idle, and a memory server that cannot be reached. A plan awaiting approval, a project command or script awaiting approval, a project awaiting trust, a provider that needs sign-in, a forced interrupt, a half-failed revert, a failed routine run, and a task still open after its bot went idle are not in the queue, because the things they come from are not built or the TUI raises them." }]
+    unverified = [impl.Gap { reason = "The kinds that are built are a harness approval, a harness question, a decision an agent raised, a capture still unfiled after its bot went idle, and a memory server that cannot be reached. A plan awaiting approval, a project command or script awaiting approval, a project awaiting trust, a harness that needs sign-in, a forced interrupt, a half-failed revert, a failed routine run, and a task still open after its bot went idle are not in the queue, because the things they come from are not built or the TUI raises them." }]
 }
 
 impl.Bind(ref.invariant("durable_decisions_outlive_processes")) {
@@ -1376,7 +1376,7 @@ impl.Bind(ref.component("engine").operation("start_bot_turn_with_soul")) {
         impl.symbol("Engine::set_bots", file = "crates/botd-engine/src/bots.rs", purpose = "Declares each bot's stream, home project and standing thread, which a new thread is opened for by the effects the declaration owes, and removes a stored bot whose file is gone but not one whose file only failed to load. A bot whose file is broken keeps the declaration it had.")
     ]
     verified_by = [
-        impl.symbol("a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_event", file = "crates/botd-engine/tests/bots.rs", purpose = "The provider gets the soul, then the instructions, then the memory marked as evidence, then the event; the turn is recorded as an episode citing what the reply cited; the thread's steps carry the bot's name.")
+        impl.symbol("a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_event", file = "crates/botd-engine/tests/bots.rs", purpose = "The harness gets the soul, then the instructions, then the memory marked as evidence, then the event; the turn is recorded as an episode citing what the reply cited; the thread's steps carry the bot's name.")
         impl.symbol("a_missing_default_soul_is_no_soul_and_a_missing_named_soul_is_an_error", file = "crates/botd-config/tests/bots.rs", purpose = "A missing default soul file is no soul, and a missing file the soul key names is an error that names it.")
         impl.symbol("a_soul_over_the_limit_is_refused_by_name_and_never_cut", file = "crates/botd-config/tests/bots.rs", purpose = "A soul over 16,000 characters is refused with the file named and is not cut.")
         impl.symbol("what_a_turn_was_primed_with_survives_a_restart_before_it_is_remembered", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn that was primed and not yet remembered is remembered with the priming it had after a restart.")
@@ -1404,7 +1404,7 @@ impl.Bind(ref.component("engine").state("inbox")) {
         impl.symbol("Redelivery", file = "crates/botd-engine/src/actor/inbox.rs", purpose = "How long the thread waits before it tries an item again after a delivery failed, doubling to a limit.")
     ]
     verified_by = [
-        impl.file("crates/botd-domain/tests/tasks.rs", purpose = "The inbox on the thread's stream: an item waits until a turn delivers it, items are delivered in order, an item the provider took is delivered, one whose turn never reached the provider is pending again, a queued turn that is cancelled gives its item back, and a snapshot keeps the items not yet delivered.")
+        impl.file("crates/botd-domain/tests/tasks.rs", purpose = "The inbox on the thread's stream: an item waits until a turn delivers it, items are delivered in order, an item the harness took is delivered, one whose turn never reached the harness is pending again, a queued turn that is cancelled gives its item back, and a snapshot keeps the items not yet delivered.")
         impl.symbol("a_task_filed_as_the_server_stops_is_read_once_after_it_restarts", file = "crates/botd-engine/tests/tasks.rs", purpose = "A task filed as the server stops is in the standing thread's inbox after a restart and is read once.")
     ]
 }
@@ -1441,12 +1441,12 @@ impl.Bind(ref.component("engine").operation("deliver_to_thread")) {
         impl.symbol("a_result_queued_before_its_task_ended_is_not_read_afterwards", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker's result waiting in the standing thread's inbox when its task is cancelled is dropped, not read once the thread is free.")
         impl.symbol("a_result_for_a_replaced_standing_thread_reaches_the_one_that_took_its_place", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker whose parent thread was replaced has its result told to the bot's new standing thread.")
     ]
-    unverified = [impl.Gap { reason = "An item is never steered into a running turn: it waits for the next turn, which is what the operation says for a provider that cannot steer. Claude Code declares no steering, and the fake's steering is not used for the inbox, so the steer path is unbuilt. Delivery when the thread's provider session is gone is the engine's ordinary resume, and no inbox test kills a session first." }]
+    unverified = [impl.Gap { reason = "An item is never steered into a running turn: it waits for the next turn, which is what the operation says for a harness that cannot steer. Claude Code declares no steering, and the fake's steering is not used for the inbox, so the steer path is unbuilt. Delivery when the thread's harness session is gone is the engine's ordinary resume, and no inbox test kills a session first." }]
 }
 
 impl.Bind(ref.component("engine").operation("start_worker")) {
     code = [
-        impl.symbol("Engine::start_worker", file = "crates/botd-engine/src/tools/worker.rs", purpose = "Starts a worker thread for an open task of the caller's bot on the caller's provider instance, model and tools, with a permission mode no wider than the caller's and its prompt as its first message, under the thread that started it.")
+        impl.symbol("Engine::start_worker", file = "crates/botd-engine/src/tools/worker.rs", purpose = "Starts a worker thread for an open task of the caller's bot on the caller's profile, model and tools, with a permission mode no wider than the caller's and its prompt as its first message, under the thread that started it.")
         impl.symbol("Tokens", file = "crates/botd-engine/src/tools.rs", purpose = "Makes the token of a bot thread's session when it opens and voids it when the session closes.")
     ]
     verified_by = [
@@ -1459,7 +1459,7 @@ impl.Bind(ref.component("engine").operation("start_worker")) {
         impl.symbol("a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session", file = "crates/botd-engine/tests/tasks.rs", purpose = "A bot's thread gets a token when its session opens and it stops working when the session closes; a session has none.")
         impl.symbol("a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, a standing thread starts a worker, and the shell shows it under the task and the thread that started it.")
     ]
-    unverified = [impl.Gap { reason = "A worker gets no worktree, because vcs is not wired in, and no profile: it runs on its caller's provider, model and tools, in the task's project or its caller's. A project outside what the caller's token covers cannot be named, so NotAllowed arises for the mode only." }]
+    unverified = [impl.Gap { reason = "A worker gets no worktree, because vcs is not wired in, and no profile: it runs on its caller's harness, model and tools, in the task's project or its caller's. A project outside what the caller's token covers cannot be named, so NotAllowed arises for the mode only." }]
 }
 
 impl.Bind(ref.component("engine").operation("create_subtask")) {
@@ -1621,7 +1621,7 @@ impl.Bind(ref.component("server").operation("serve_agent_tools")) {
 impl.Bind(ref.interface("agent_tools")) {
     verified_by = [
         impl.symbol("the_tool_endpoint_checks_the_token_the_request_and_the_message", file = "crates/botd-server/tests/wire.rs", purpose = "The transport and the JSON-RPC answers the page specifies.")
-        impl.symbol("the_endpoint_is_an_http_server_whose_header_names_the_token_variable", file = "crates/botd-provider-claude/src/cli.rs", purpose = "Claude Code is given the endpoint's URL and an Authorization header that names the token's environment variable, and its tools run without asking.")
+        impl.symbol("the_endpoint_is_an_http_server_whose_header_names_the_token_variable", file = "crates/botd-harness-claude/src/cli.rs", purpose = "Claude Code is given the endpoint's URL and an Authorization header that names the token's environment variable, and its tools run without asking.")
     ]
 }
 
@@ -1689,9 +1689,9 @@ impl.Bind(ref.invariant("requests_are_never_auto_answered")) {
     verified_by = [
         impl.symbol("an_approval_waits_until_a_client_answers_it", file = "crates/botd-engine/tests/approval.rs", purpose = "An open approval stays open and unanswered at the fake for five seconds, past the interrupt timeout, and reaches the fake only after a client AnswerRequest.")
         impl.symbol("a_crash_while_waiting_on_the_user_recovers_without_answering", file = "crates/botd-engine/tests/crash.rs", purpose = "After a SIGKILL with an approval open, recovery ends the turn and marks the request expired; no request resolves as answered and the fake logs no answer.")
-        impl.symbol("a_crash_while_an_answer_is_pending_does_not_answer_again", file = "crates/botd-engine/tests/crash.rs", purpose = "After a SIGKILL while the user's answer is owed to the provider, the answer stays the request's resolution and the next engine does not hand it to a provider again: the turn it belonged to is over.")
-        impl.symbol("an_answer_the_provider_refuses_ends_the_turn", file = "crates/botd-engine/tests/session.rs", purpose = "An answer the provider refuses ends the turn failed rather than leave it waiting; nothing answers in its place.")
-        impl.symbol("a_turn_keeps_waiting_until_its_last_request_is_resolved", file = "crates/botd-domain/tests/lifecycle.rs", purpose = "A request the provider withdraws resolves as withdrawn.")
+        impl.symbol("a_crash_while_an_answer_is_pending_does_not_answer_again", file = "crates/botd-engine/tests/crash.rs", purpose = "After a SIGKILL while the user's answer is owed to the harness, the answer stays the request's resolution and the next engine does not hand it to a harness again: the turn it belonged to is over.")
+        impl.symbol("an_answer_the_harness_refuses_ends_the_turn", file = "crates/botd-engine/tests/session.rs", purpose = "An answer the harness refuses ends the turn failed rather than leave it waiting; nothing answers in its place.")
+        impl.symbol("a_turn_keeps_waiting_until_its_last_request_is_resolved", file = "crates/botd-domain/tests/lifecycle.rs", purpose = "A request the harness withdraws resolves as withdrawn.")
         impl.symbol("interrupting_a_waiting_turn_finishes_it_and_expires_its_requests", file = "crates/botd-domain/tests/lifecycle.rs", purpose = "A turn that ends resolves its open requests as expired, not answered.")
     ]
 }
@@ -1707,7 +1707,7 @@ impl.Bind(ref.component("server")) {
 impl.Bind(ref.component("server").operation("serve_requests")) {
     code = [
         impl.symbol("viewer", file = "crates/botd-server/src/activity.rs", purpose = "Reads the log as the admin for an operator, as the session of the thread the ledger names for an agent, and as nothing for anyone else.")
-        impl.symbol("classify", file = "crates/botd-server/src/lib.rs", purpose = "Tells an agent from an operator by the provider process group, and gives the agent the thread the ledger names for that process.")
+        impl.symbol("classify", file = "crates/botd-server/src/lib.rs", purpose = "Tells an agent from an operator by the harness process group, and gives the agent the thread the ledger names for that process.")
     ]
 }
 
@@ -1820,7 +1820,7 @@ impl.Bind(ref.component("cli").operation("log")) {
         impl.symbol("show_prints_one_step_in_full_and_sql_runs_a_statement", file = "crates/botd/tests/log.rs", purpose = "show prints a row and a span, sql prints a table and JSON, and a write or a role change fails.")
         impl.symbol("follow_prints_new_steps_once", file = "crates/botd/tests/log.rs", purpose = "-f prints the last steps once, then each new one once.")
         impl.symbol("control_characters_never_reach_the_terminal", file = "crates/botd/src/log.rs", purpose = "Escape sequences and other control characters in a summary or a cell print as spaces.")
-        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Run from a provider process, bot log reads only that session.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Run from a harness process, bot log reads only that session.")
     ]
 }
 
@@ -1896,14 +1896,14 @@ impl.Bind(ref.component("engine").operation("configure")) {
         impl.symbol("a_bot_never_widens_access_beyond_its_own", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change that gives any bot, itself included, more access than the caller has is refused and raises no decision."),
         impl.symbol("a_soul_follows_the_policy_of_the_bot_whose_soul_it_is", file = "crates/botd-engine/tests/access_configure.rs", purpose = "tell writes a soul at once, ask waits for the person, locked refuses."),
         impl.symbol("a_change_that_is_no_valid_setting_is_refused_whole", file = "crates/botd-engine/tests/access_configure.rs", purpose = "An unknown key and a value of the wrong type are refused and nothing is written."),
-        impl.symbol("what_steers_the_persons_next_session_waits_for_their_yes", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A change to ask.run_in, ask.profile, ask.tools or a profile's instructions waits for the person, and never writes before the yes."),
+        impl.symbol("what_steers_the_persons_next_session_waits_for_their_yes", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A change to ask.run_in, ask.preset, ask.tools or a preset's instructions waits for the person, and never writes before the yes."),
         impl.symbol("a_key_is_judged_as_the_parser_reads_it", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A quoted or spaced spelling of a never-for-an-agent key is refused as the key it parses to."),
         impl.symbol("a_diff_never_shows_a_secret_next_to_the_change_or_removed", file = "crates/botd-config/tests/policy.rs", purpose = "A diff redacts a secret line, also on unset and as a context line."),
         impl.symbol("a_person_changes_what_an_agent_may_not", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A person's change to an access key is made at once and recorded."),
         impl.symbol("a_configure_request_is_for_operators_and_agents_alone", file = "crates/botd-server/src/connection.rs", purpose = "An observer and an unknown caller cannot send the configure request."),
         impl.symbol("only_an_operator_is_the_person_and_only_a_known_agent_is_a_bot", file = "crates/botd-server/src/configure.rs", purpose = "A configure request is the person's only from an operator, a bot's only from an agent with a known thread, and an observer or an agent with none changes nothing."),
         impl.symbol("the_persons_change_is_made_on_the_file_and_a_wrong_one_is_an_invalid_config", file = "crates/botd-server/tests/configure.rs", purpose = "The person's change over the wire is written to the file, and a value the schema refuses is an invalid_config error."),
-        impl.symbol("a_profile_holds_what_bot_ask_runs_with", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A profile's model, model_options and plan, tui.confirm_destructive and a key binding wait for the person."),
+        impl.symbol("a_preset_holds_what_bot_ask_runs_with", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A preset's model, model_options and plan, tui.confirm_destructive and a key binding wait for the person."),
         impl.symbol("another_bots_text_waits_unless_the_bot_is_within_the_askers_reach", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A change to the instructions or model of a bot below the asker with no wider access or mode is written at once; the same change to a bot beside it or with a wider mode waits for the person."),
         impl.symbol("a_soul_the_person_pointed_elsewhere_does_not_stop_other_edits", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "Only a change that moves a soul to another file is refused; other edits to a bot whose soul points elsewhere are made."),
         impl.symbol("an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent", file = "crates/botd/tests/cli.rs", purpose = "bot config set run with the marker removed and the runtime folder redirected, under a shell that has the marker, changes no file."),
@@ -1923,6 +1923,6 @@ impl.Bind(ref.invariant("access_changes_need_the_user")) {
 impl.Bind(ref.requirement("agents_use_bot")) {
     verified_by = [
         impl.symbol("help_agent_names_every_command_the_program_has", file = "crates/botd/tests/cli.rs", purpose = "bot help --agent has a section for every command the program lists."),
-        impl.symbol("a_skill_is_written_as_a_plugin_and_nothing_else", file = "crates/botd-provider-claude/src/skills.rs", purpose = "A skill is written as a plugin folder with its manifest and SKILL.md."),
+        impl.symbol("a_skill_is_written_as_a_plugin_and_nothing_else", file = "crates/botd-harness-claude/src/skills.rs", purpose = "A skill is written as a plugin folder with its manifest and SKILL.md."),
     ]
 }

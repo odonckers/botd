@@ -40,9 +40,9 @@ pub(crate) enum Caller {
     Operator,
     /// A peer the server could not identify. It never reads the activity log.
     Observer,
-    /// A provider's process or one it started.
+    /// A harness's process or one it started.
     Agent {
-        /// The thread of the provider process the ledger names. It is the
+        /// The thread of the harness process the ledger names. It is the
         /// one thread the agent may read the activity of, and an entry that
         /// names none gives the agent none.
         thread: Option<ThreadId>,

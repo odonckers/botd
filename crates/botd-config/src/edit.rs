@@ -1,4 +1,4 @@
-//! `apply`: edit one key of a config, bot or profile file in place.
+//! `apply`: edit one key of a config, bot or preset file in place.
 //!
 //! An existing value is replaced by splicing its bytes, and a removed key
 //! takes only its own lines, so every other byte of the file stays as it was.

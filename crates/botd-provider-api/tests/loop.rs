@@ -1,6 +1,6 @@
 //! The adapter against a scripted HTTP server that speaks chat completions
 //! (and, for one test, botd's MCP tool endpoint), driven through the
-//! provider traits only.
+//! harness traits only.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -10,17 +10,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use botd_provider::domain::{
-    ItemResult, ModelId, ModelSelection, PermissionMode, ProviderContent, ProviderInstanceId,
+use botd_harness::domain::{
+    ItemResult, ModelId, ModelSelection, PermissionMode, HarnessContent, ProfileId,
     RequestAnswer, RequestDetails, RequestId, ThreadId, ToolKind, Tools, TurnId, TurnOutcome,
     UserMessage,
 };
-use botd_provider::{
-    EnsureThread, Environment, ForkThread, OpenSession, Probe, ProcessLedger, ProviderDriver,
-    ProviderError, ProviderEvent, RollbackTarget, ServerInstanceId, Session, ToolEndpoint,
+use botd_harness::{
+    EnsureThread, Environment, ForkThread, OpenSession, Probe, ProcessLedger, HarnessDriver,
+    HarnessError, HarnessEvent, RollbackTarget, ServerInstanceId, Session, ToolEndpoint,
     TurnInput,
 };
-use botd_provider_api::{Api, Settings};
+use botd_harness_botd::{Api, Settings};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -211,7 +211,7 @@ fn scripted(script: Vec<Reply>) -> impl Fn(&Req) -> Reply + Send + Sync + 'stati
 struct Rig {
     dir: TempDir,
     cwd: PathBuf,
-    driver: Arc<dyn ProviderDriver>,
+    driver: Arc<dyn HarnessDriver>,
 }
 
 fn rig_with(api: Api, base_url: String, key: Option<(&str, &str)>, search: Option<PathBuf>) -> Rig {
@@ -222,8 +222,8 @@ fn rig_with(api: Api, base_url: String, key: Option<(&str, &str)>, search: Optio
         ProcessLedger::open(&dir.path().join("ledger"), ServerInstanceId::random()).unwrap();
     let configured: Vec<(OsString, OsString)> =
         key.into_iter().map(|(n, v)| (n.into(), v.into())).collect();
-    let driver = botd_provider_api::driver(
-        ProviderInstanceId("api".to_owned()),
+    let driver = botd_harness_botd::driver(
+        ProfileId("api".to_owned()),
         Settings {
             api,
             base_url,
@@ -296,7 +296,7 @@ async fn ensure(
             model: model(),
             permission_mode: mode,
             tools,
-            resume: resume.map(|r| botd_provider::domain::NativeThreadRef(r.to_owned())),
+            resume: resume.map(|r| botd_harness::domain::NativeThreadRef(r.to_owned())),
         })
         .await
         .expect("ensures")
@@ -320,11 +320,11 @@ async fn turn(session: &Session, thread: ThreadId, n: u128, mode: PermissionMode
         .expect("starts");
 }
 
-async fn until_end(events: &mut mpsc::Receiver<ProviderEvent>) -> Vec<ProviderEvent> {
+async fn until_end(events: &mut mpsc::Receiver<HarnessEvent>) -> Vec<HarnessEvent> {
     let mut seen = Vec::new();
     tokio::time::timeout(WAIT, async {
         while let Some(event) = events.recv().await {
-            let ended = matches!(event, ProviderEvent::TurnEnded { .. });
+            let ended = matches!(event, HarnessEvent::TurnEnded { .. });
             seen.push(event);
             if ended {
                 return;
@@ -338,12 +338,12 @@ async fn until_end(events: &mut mpsc::Receiver<ProviderEvent>) -> Vec<ProviderEv
 }
 
 async fn until_request(
-    events: &mut mpsc::Receiver<ProviderEvent>,
-) -> (Vec<ProviderEvent>, RequestId, RequestDetails) {
+    events: &mut mpsc::Receiver<HarnessEvent>,
+) -> (Vec<HarnessEvent>, RequestId, RequestDetails) {
     let mut seen = Vec::new();
     let found = tokio::time::timeout(WAIT, async {
         while let Some(event) = events.recv().await {
-            if let ProviderEvent::RequestOpened {
+            if let HarnessEvent::RequestOpened {
                 request, details, ..
             } = &event
             {
@@ -361,22 +361,22 @@ async fn until_request(
     (seen, found.0, found.1)
 }
 
-fn outcome(events: &[ProviderEvent]) -> TurnOutcome {
+fn outcome(events: &[HarnessEvent]) -> TurnOutcome {
     events
         .iter()
         .find_map(|e| match e {
-            ProviderEvent::TurnEnded { outcome, .. } => Some(outcome.clone()),
+            HarnessEvent::TurnEnded { outcome, .. } => Some(outcome.clone()),
             _ => None,
         })
         .expect("a turn end")
 }
 
-fn replies(events: &[ProviderEvent]) -> Vec<String> {
+fn replies(events: &[HarnessEvent]) -> Vec<String> {
     events
         .iter()
         .filter_map(|e| match e {
-            ProviderEvent::Item {
-                content: ProviderContent::AssistantMessage { text },
+            HarnessEvent::Item {
+                content: HarnessContent::AssistantMessage { text },
                 ..
             } => Some(text.clone()),
             _ => None,
@@ -432,17 +432,17 @@ async fn a_turn_that_answers_text_streams_it_records_usage_and_settles() {
     assert!(
         events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::Delta(d) if d.text == "Hello there"))
+            .any(|e| matches!(e, HarnessEvent::Delta(d) if d.text == "Hello there"))
     );
     let usage = events
         .iter()
         .find_map(|e| match e {
-            ProviderEvent::Usage { usage, .. } => Some(*usage),
+            HarnessEvent::Usage { usage, .. } => Some(*usage),
             _ => None,
         })
         .expect("usage");
     assert_eq!((usage.input_tokens, usage.output_tokens), (10, 3));
-    assert!(matches!(events.first(), Some(ProviderEvent::Status(_))));
+    assert!(matches!(events.first(), Some(HarnessEvent::Status(_))));
 
     let chats = fake.chats();
     assert_eq!(chats.len(), 1);
@@ -486,12 +486,12 @@ async fn a_turn_that_calls_read_gets_the_file_and_then_answers() {
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::RequestOpened { .. }))
+            .any(|e| matches!(e, HarnessEvent::RequestOpened { .. }))
     );
     let closed = events
         .iter()
         .find_map(|e| match e {
-            ProviderEvent::ItemClosed { outcome, .. } => Some(outcome.clone()),
+            HarnessEvent::ItemClosed { outcome, .. } => Some(outcome.clone()),
             _ => None,
         })
         .expect("the tool item closes");
@@ -719,7 +719,7 @@ async fn an_allowed_command_runs_in_the_threads_folder_without_the_api_key() {
     let result = events
         .iter()
         .find_map(|e| match e {
-            ProviderEvent::ItemClosed { outcome, .. } => outcome.result.clone(),
+            HarnessEvent::ItemClosed { outcome, .. } => outcome.result.clone(),
             _ => None,
         })
         .expect("a command result");
@@ -737,13 +737,13 @@ async fn an_allowed_command_runs_in_the_threads_folder_without_the_api_key() {
     assert!(
         events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::Delta(d) if d.text.contains("oops")))
+            .any(|e| matches!(e, HarnessEvent::Delta(d) if d.text.contains("oops")))
     );
 }
 
 #[tokio::test]
 async fn modes_ask_exactly_where_the_spec_says() {
-    use botd_provider_api::asks_before;
+    use botd_harness_botd::asks_before;
     assert!(asks_before(PermissionMode::ApprovalRequired, "edit"));
     assert!(asks_before(PermissionMode::ApprovalRequired, "write"));
     assert!(asks_before(PermissionMode::ApprovalRequired, "bash"));
@@ -789,7 +789,7 @@ async fn modes_ask_exactly_where_the_spec_says() {
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::RequestOpened { .. }))
+            .any(|e| matches!(e, HarnessEvent::RequestOpened { .. }))
     );
     assert_eq!(
         std::fs::read_to_string(rig.cwd.join("out.txt")).unwrap(),
@@ -851,8 +851,8 @@ async fn an_interrupt_kills_a_running_commands_process_group_and_ends_the_turn()
     // The command's item ends interrupted.
     assert!(events.iter().any(|e| matches!(
         e,
-        ProviderEvent::ItemClosed { outcome, .. }
-            if outcome.status == botd_provider::domain::ClosedStatus::Interrupted
+        HarnessEvent::ItemClosed { outcome, .. }
+            if outcome.status == botd_harness::domain::ClosedStatus::Interrupted
     )));
     // The thread takes another turn.
     turn(&session, THREAD, 2, PermissionMode::FullAccess, "again").await;
@@ -885,7 +885,7 @@ async fn an_interrupt_stops_a_model_call_that_is_still_streaming() {
     turn(&session, THREAD, 1, PermissionMode::FullAccess, "slow").await;
     tokio::time::timeout(WAIT, async {
         while let Some(event) = session.events.recv().await {
-            if matches!(event, ProviderEvent::Delta(_)) {
+            if matches!(event, HarnessEvent::Delta(_)) {
                 return;
             }
         }
@@ -923,7 +923,7 @@ async fn closing_a_session_with_a_turn_open_reports_it_ended_and_closes_the_chan
         .await
         .unwrap()
     {
-        ended |= matches!(event, ProviderEvent::TurnEnded { .. });
+        ended |= matches!(event, HarnessEvent::TurnEnded { .. });
     }
     assert!(ended, "the open turn was not reported ended");
     assert!(matches!(
@@ -940,7 +940,7 @@ async fn closing_a_session_with_a_turn_open_reports_it_ended_and_closes_the_chan
                 permission_mode: PermissionMode::FullAccess,
             })
             .await,
-        Err(ProviderError::SessionStopped)
+        Err(HarnessError::SessionStopped)
     ));
 }
 
@@ -1149,7 +1149,7 @@ async fn botds_tool_endpoint_is_offered_with_a_prefix_and_called_with_the_token(
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::RequestOpened { .. }))
+            .any(|e| matches!(e, HarnessEvent::RequestOpened { .. }))
     );
     assert_eq!(tool_names(&fake.chats()[0]), ["botd__message_bot"]);
     assert!(history_text(&fake.chats()[1]).contains("sent to bot"));
@@ -1196,8 +1196,8 @@ async fn a_message_sent_mid_turn_joins_the_conversation_before_the_next_model_ca
         while let Some(event) = session.events.recv().await {
             if matches!(
                 event,
-                ProviderEvent::Item {
-                    content: ProviderContent::Command { .. },
+                HarnessEvent::Item {
+                    content: HarnessContent::Command { .. },
                     ..
                 }
             ) {
@@ -1209,7 +1209,7 @@ async fn a_message_sent_mid_turn_joins_the_conversation_before_the_next_model_ca
     .unwrap();
     session
         .runtime
-        .steer(botd_provider::SteerInput {
+        .steer(botd_harness::SteerInput {
             thread: THREAD,
             turn: TurnId::from_u128(1),
             message: UserMessage {
@@ -1225,7 +1225,7 @@ async fn a_message_sent_mid_turn_joins_the_conversation_before_the_next_model_ca
     assert!(matches!(
         session
             .runtime
-            .steer(botd_provider::SteerInput {
+            .steer(botd_harness::SteerInput {
                 thread: THREAD,
                 turn: TurnId::from_u128(1),
                 message: UserMessage {
@@ -1234,7 +1234,7 @@ async fn a_message_sent_mid_turn_joins_the_conversation_before_the_next_model_ca
                 },
             })
             .await,
-        Err(ProviderError::SteerDeclined)
+        Err(HarnessError::SteerDeclined)
     ));
 }
 
@@ -1251,8 +1251,8 @@ async fn the_models_list_keeps_tool_calling_mistral_models_and_every_openai_one(
         Reply::Json(listing.clone())
     })
     .await;
-    let mistral = botd_provider_api::ApiDriver::new(
-        ProviderInstanceId("m".into()),
+    let mistral = botd_harness_botd::ApiDriver::new(
+        ProfileId("m".into()),
         settings_for(Api::Mistral, &fake, Some("sk-test-key"), Path::new("/tmp")),
         ledger_in(&tempfile::tempdir().unwrap()),
     )
@@ -1270,8 +1270,8 @@ async fn the_models_list_keeps_tool_calling_mistral_models_and_every_openai_one(
         Some("Bearer sk-test-key")
     );
 
-    let local = botd_provider_api::ApiDriver::new(
-        ProviderInstanceId("l".into()),
+    let local = botd_harness_botd::ApiDriver::new(
+        ProfileId("l".into()),
         settings_for(Api::Openai, &fake, None, Path::new("/tmp")),
         ledger_in(&tempfile::tempdir().unwrap()),
     )
@@ -1323,7 +1323,7 @@ async fn mistral_needs_a_key_and_a_local_server_does_not() {
                 skills: Vec::new(),
             })
             .await,
-        Err(ProviderError::SignInRequired)
+        Err(HarnessError::SignInRequired)
     ));
     let local = rig_with(Api::Openai, "http://127.0.0.1:1/v1".into(), None, None);
     assert!(matches!(local.driver.probe().await, Probe::Ready { .. }));
@@ -1331,7 +1331,7 @@ async fn mistral_needs_a_key_and_a_local_server_does_not() {
 
 #[tokio::test]
 async fn the_capabilities_name_what_the_driver_really_has() {
-    use botd_provider::domain::Feature;
+    use botd_harness::domain::Feature;
     let rig = rig_with(Api::Openai, "http://127.0.0.1:1/v1".into(), None, None);
     let caps = rig.driver.capabilities();
     assert!(!caps.supports(PermissionMode::Auto));
@@ -1394,8 +1394,8 @@ async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() 
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("project");
     std::fs::create_dir(&cwd).unwrap();
-    let driver = botd_provider_api::driver(
-        ProviderInstanceId("api".to_owned()),
+    let driver = botd_harness_botd::driver(
+        ProfileId("api".to_owned()),
         Settings {
             api: Api::Openai,
             base_url: format!("http://localhost:{}/v1", fake.addr.port()),
@@ -1525,7 +1525,7 @@ async fn a_resumed_id_that_is_a_path_is_a_broken_thread_and_reads_nothing() {
                 model: model(),
                 permission_mode: PermissionMode::FullAccess,
                 tools: Tools::all(),
-                resume: Some(botd_provider::domain::NativeThreadRef(bad.to_owned())),
+                resume: Some(botd_harness::domain::NativeThreadRef(bad.to_owned())),
             })
             .await
             .expect_err("a path is not a conversation id");
@@ -1710,8 +1710,8 @@ async fn fetched(
     // The instance's own API is at a name, so its host is not the address.
     settings.base_url = format!("http://localhost:{}/v1", fake.addr.port());
     settings.fetch_allow = fetch_allow.iter().map(|h| (*h).to_owned()).collect();
-    let driver = botd_provider_api::driver(
-        ProviderInstanceId("api".to_owned()),
+    let driver = botd_harness_botd::driver(
+        ProfileId("api".to_owned()),
         settings,
         ledger_in(&dir),
     )
@@ -1764,8 +1764,8 @@ async fn one_call(
     let fake = Fake::start(scripted(vec![call("call00001", name, &args), say("done")])).await;
     let mut settings = settings_for(Api::Openai, &fake, None, &rig_dir.path().join("data"));
     settings.protected_files = protected;
-    let driver = botd_provider_api::driver(
-        ProviderInstanceId("api".to_owned()),
+    let driver = botd_harness_botd::driver(
+        ProfileId("api".to_owned()),
         settings,
         ledger_in(rig_dir),
     )
@@ -1887,8 +1887,8 @@ async fn no_key_or_token_reaches_the_model_through_a_tool_result() {
         &dir.path().join("data"),
     );
     settings.secrets = vec!["sk-other-instance-key".to_owned()];
-    let driver = botd_provider_api::driver(
-        ProviderInstanceId("api".to_owned()),
+    let driver = botd_harness_botd::driver(
+        ProfileId("api".to_owned()),
         settings,
         ledger_in(&dir),
     )

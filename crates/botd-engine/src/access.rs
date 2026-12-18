@@ -135,7 +135,7 @@ impl Directory {
         self.max_hops
     }
 
-    /// The mode a bot or profile with none of its own runs in.
+    /// The mode a bot or preset with none of its own runs in.
     pub(crate) const fn default_permission_mode(&self) -> PermissionMode {
         self.permission_mode
     }

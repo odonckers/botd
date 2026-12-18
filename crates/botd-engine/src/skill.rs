@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 
 use botd_config::schema::Access;
-use botd_provider::Skill;
+use botd_harness::Skill;
 
 use crate::bots::BotDecl;
 

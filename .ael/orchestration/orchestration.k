@@ -56,7 +56,7 @@ ael.Requirement("ordinary_threads_stay_first_class") {
 
 ael.Invariant("handoff_is_durable_before_acknowledged") {
     title = "A handoff is durable before it is acknowledged"
-    statement = "`bot run` reports success only after the task is committed to the event log. From then on the task survives a server restart and stays in its bot's inbox until the bot's provider has accepted it."
+    statement = "`bot run` reports success only after the task is committed to the event log. From then on the task survives a server restart and stays in its bot's inbox until the bot's harness has accepted it."
     rationale = "The user walks away after the command returns. A task that was only in memory, or that a crash could drop between commit and delivery, breaks the trust the command exists to create."
     category = "consistency"
     scope = [ref.component("engine"), ref.component("cli")]
@@ -64,7 +64,7 @@ ael.Invariant("handoff_is_durable_before_acknowledged") {
 
 ael.Invariant("decision_queue_is_complete") {
     title = "The decision queue is complete"
-    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a provider approval, a provider question, a plan awaiting approval, a decision an agent raised, a project command or script awaiting approval, a project whose agent configuration awaits trust, and attention items that have no answer but need an action (a provider that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, a routine run that failed, a task still open after its bot went idle with no worker running and no decision open, a capture still unfiled after its bot went idle, and a memory server that cannot be reached)."
+    statement = "Everything that waits on the user is in the decision queue exactly once and leaves it when answered, withdrawn or expired. The kinds are: a harness approval, a harness question, a plan awaiting approval, a decision an agent raised, a project command or script awaiting approval, a project whose agent configuration awaits trust, and attention items that have no answer but need an action (a harness that needs sign-in or has an unsupported version, an interrupt that had to be forced, a revert that half failed, a routine run that failed, a task still open after its bot went idle with no worker running and no decision open, a capture still unfiled after its bot went idle, and a memory server that cannot be reached)."
     rationale = "A request that is visible only inside its thread is a thread silently stuck. The queue is only useful if an empty queue means nothing is waiting."
     category = "liveness"
     scope = [ref.component("engine"), ref.component("store")]
@@ -72,7 +72,7 @@ ael.Invariant("decision_queue_is_complete") {
 
 ael.Invariant("durable_decisions_outlive_processes") {
     title = "Bot decisions outlive processes"
-    statement = "A decision a bot raises through botd is stored as an event and stays open across provider restarts and server restarts until it is answered or withdrawn. Its answer reaches the bot as a message, whether or not the turn that raised it is still running."
+    statement = "A decision a bot raises through botd is stored as an event and stays open across harness restarts and server restarts until it is answered or withdrawn. Its answer reaches the bot as a message, whether or not the turn that raised it is still running."
     rationale = "The user may answer hours later. A decision tied to a live process would be lost with it and leave the task stuck with no record of why."
     category = "liveness"
     scope = [ref.component("engine")]
@@ -80,8 +80,8 @@ ael.Invariant("durable_decisions_outlive_processes") {
 
 ael.Invariant("bot_has_one_standing_thread") {
     title = "A bot has one standing thread"
-    statement = "Each configured bot has a stable id in its file and exactly one current standing thread, which the engine creates when it first loads the bot. Tasks, decision answers, worker results and the user's chat messages are all delivered into it in order, one turn at a time. Renaming the file keeps the id and the thread. Changing the bot's provider instance archives the standing thread and starts a new one that is told its open tasks. Removing the file fails its open tasks with that reason."
-    rationale = "One ordered inbox is what lets the bot keep context across tasks and lets the user see everything it was told. A native conversation cannot move between providers, and tasks must never be left pointing at a bot that no longer exists."
+    statement = "Each configured bot has a stable id in its file and exactly one current standing thread, which the engine creates when it first loads the bot. Tasks, decision answers, worker results and the user's chat messages are all delivered into it in order, one turn at a time. Renaming the file keeps the id and the thread. Changing the bot's profile archives the standing thread and starts a new one that is told its open tasks. Removing the file fails its open tasks with that reason."
+    rationale = "One ordered inbox is what lets the bot keep context across tasks and lets the user see everything it was told. A native conversation cannot move between harnesses, and tasks must never be left pointing at a bot that no longer exists."
     category = "consistency"
     scope = [ref.component("engine")]
 }
@@ -145,7 +145,7 @@ ael.State(ref.component("engine"), "task") {
             from = "queued"
             to = "working"
             via = [ref.component("engine").operation("deliver_to_thread")]
-            condition = "The bot's provider accepted the turn that carries the task."
+            condition = "The bot's harness accepted the turn that carries the task."
         }
         ael.Transition {
             from = "working"
@@ -247,7 +247,7 @@ ael.State(ref.component("store"), "task_index") {
 
 ael.State(ref.component("engine"), "inbox") {
     title = "Thread inbox"
-    statement = "For each thread, the ordered items waiting to be given to its agent: a new task, a capture to file, a decision answer, a worker's result, a scheduled wake, a restart notice or a message from another agent. An item is delivered when the turn that carries it reached running and the provider did not drop the prompt. Until then it is pending."
+    statement = "For each thread, the ordered items waiting to be given to its agent: a new task, a capture to file, a decision answer, a worker's result, a scheduled wake, a restart notice or a message from another agent. An item is delivered when the turn that carries it reached running and the harness did not drop the prompt. Until then it is pending."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -264,14 +264,14 @@ ael.State(ref.component("engine"), "inbox") {
         ael.Transition {
             from = "in_turn"
             to = "delivered"
-            via = [ref.component("engine").operation("ingest_provider_event")]
-            condition = "The provider confirmed the turn started, or echoed the steer."
+            via = [ref.component("engine").operation("ingest_harness_event")]
+            condition = "The harness confirmed the turn started, or echoed the steer."
         }
         ael.Transition {
             from = "in_turn"
             to = "pending"
-            via = [ref.component("engine").operation("ingest_provider_event"), ref.component("engine").operation("recover")]
-            condition = "The turn ended before the provider accepted the prompt, the provider dropped it, or the server restarted first."
+            via = [ref.component("engine").operation("ingest_harness_event"), ref.component("engine").operation("recover")]
+            condition = "The turn ended before the harness accepted the prompt, the harness dropped it, or the server restarted first."
         }
     ]
     preserves = [ref.invariant("effects_survive_crashes"), ref.invariant("handoff_is_durable_before_acknowledged")]
@@ -279,7 +279,7 @@ ael.State(ref.component("engine"), "inbox") {
 
 ael.State(ref.component("engine"), "decision") {
     title = "Decision lifecycle"
-    statement = "One thing waiting on the user: its kind, who raised it, for which task and thread, the question, the options, and whether it lives only as long as a provider session or is durable. Each item is decided on the stream of the thread that raised it. The queue is the read model of all open items."
+    statement = "One thing waiting on the user: its kind, who raised it, for which task and thread, the question, the options, and whether it lives only as long as a harness session or is durable. Each item is decided on the stream of the thread that raised it. The queue is the read model of all open items."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -297,7 +297,7 @@ ael.State(ref.component("engine"), "decision") {
             to = "withdrawn"
             via = [
                 ref.component("engine").operation("raise_decision")
-                ref.component("engine").operation("ingest_provider_event")
+                ref.component("engine").operation("ingest_harness_event")
                 ref.component("engine").operation("report_task")
                 ref.component("engine").operation("submit_task")
             ]
@@ -306,8 +306,8 @@ ael.State(ref.component("engine"), "decision") {
         ael.Transition {
             from = "open"
             to = "expired"
-            via = [ref.component("engine").operation("ingest_provider_event"), ref.component("engine").operation("recover")]
-            condition = "A provider request whose session ended before it was answered. The owning agent is told on its next turn."
+            via = [ref.component("engine").operation("ingest_harness_event"), ref.component("engine").operation("recover")]
+            condition = "A harness request whose session ended before it was answered. The owning agent is told on its next turn."
         }
     ]
     preserves = [ref.invariant("decision_queue_is_complete")]
@@ -430,14 +430,14 @@ ael.Operation(ref.component("engine"), "search_tasks") {
 
 ael.Operation(ref.component("engine"), "deliver_to_thread") {
     title = "Deliver into a thread's inbox"
-    statement = "Gives a thread's agent its next pending inbox item, as a new turn when the thread is idle or as a steer when it is running and the provider supports steering. It serves any thread: a bot's standing thread, or a worker that raised a decision or was sent a message."
+    statement = "Gives a thread's agent its next pending inbox item, as a new turn when the thread is idle or as a steer when it is running and the harness supports steering. It serves any thread: a bot's standing thread, or a worker that raised a decision or was sent a message."
     calls = [ref.component("engine").operation("dispatch")]
     writes = [ref.component("engine").state("inbox"), ref.component("engine").state("task")]
     post = [
         "Items are given in the order they were committed."
-        "Delivery is at least once into the provider and exactly once in the log: the turn that carries an item has a command id derived from the item, so a retry after a crash cannot commit it twice, but a provider that received the prompt just before a crash may see it again and is told so."
+        "Delivery is at least once into the harness and exactly once in the log: the turn that carries an item has a command id derived from the item, so a retry after a crash cannot commit it twice, but a harness that received the prompt just before a crash may see it again and is told so."
         "An item that cannot be steered into a running turn waits and starts the next turn."
-        "If the thread's provider session is gone, a new one is opened and the thread resumes."
+        "If the thread's harness session is gone, a new one is opened and the thread resumes."
     ]
     preserves = [
         ref.invariant("bot_has_one_standing_thread")
@@ -464,10 +464,10 @@ ael.Operation(ref.component("engine"), "raise_decision") {
 
 ael.Operation(ref.component("engine"), "answer_decision") {
     title = "Answer a decision"
-    statement = "Records the user's answer to a queued item on the stream of the thread that raised it. Passing the answer on is a pending effect: a provider request is answered on its live session, and a durable decision's answer becomes an inbox item for the thread that raised it, whether that is a bot or a worker."
+    statement = "Records the user's answer to a queued item on the stream of the thread that raised it. Passing the answer on is a pending effect: a harness request is answered on its live session, and a durable decision's answer becomes an inbox item for the thread that raised it, whether that is a bot or a worker."
     calls = [
         ref.component("store").operation("commit")
-        ref.component("provider_api").operation("drive_session")
+        ref.component("harness_api").operation("drive_session")
         ref.component("engine").operation("deliver_to_thread")
     ]
     writes = [ref.component("engine").state("decision"), ref.component("engine").state("inbox")]
@@ -573,7 +573,7 @@ ael.Operation(ref.component("cli"), "decide") {
     statement = "Lists the decision queue, and answers one item by id with a choice or free text, from the command line."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
-    post = ["It refuses to answer when it runs inside a provider session, because the server sees that peer as an agent."]
+    post = ["It refuses to answer when it runs inside a harness session, because the server sees that peer as an agent."]
     preserves = [ref.invariant("clients_see_only_the_wire"), ref.invariant("requests_are_never_auto_answered")]
     satisfies = [ref.requirement("central_decision_queue")]
 }
@@ -648,7 +648,7 @@ ael.Operation(ref.component("botmemd"), "curate") {
 
 ael.Operation(ref.component("engine"), "curate_memory") {
     title = "Curate a bot's memory"
-    statement = "Passes a curation request from an operator to the configured memory server as the named bot's agent, and returns its answer. Reads are open to observers; changes only to operators, never to a provider agent's peer."
+    statement = "Passes a curation request from an operator to the configured memory server as the named bot's agent, and returns its answer. Reads are open to observers; changes only to operators, never to a harness agent's peer."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     errors = {
@@ -711,11 +711,11 @@ ael.Flow("handoff_to_outcome") {
 
 # ---- Decisions --------------------------------------------------------------
 
-ael.Decision("bots_are_provider_agents") {
-    title = "A bot is a provider agent with botd's tools"
-    statement = "A bot is a configured preset (provider instance, model, permission mode, instructions, home directory) running as an ordinary provider thread. What makes it a bot is its stream, its standing thread and its task tools. Every agent thread gets tools to start and message worker threads and to raise decisions. Only a standing thread can report task status and schedule its own wake-ups."
-    description = "A bot's long-term memory lives in the memory server and reaches each turn as a priming. Its standing thread, kept usable by the provider's compaction, holds the current conversation, and its home directory holds files it writes."
-    rationale = "The user's subscriptions are reached only through the provider CLIs. Reusing a normal thread means chat, steering, resume, compaction and approvals all work for bots with no second implementation."
+ael.Decision("bots_are_harness_agents") {
+    title = "A bot is a harness agent with botd's tools"
+    statement = "A bot is a configured preset (profile, model, permission mode, instructions, home directory) running as an ordinary harness thread. What makes it a bot is its stream, its standing thread and its task tools. Every agent thread gets tools to start and message worker threads and to raise decisions. Only a standing thread can report task status and schedule its own wake-ups."
+    description = "A bot's long-term memory lives in the memory server and reaches each turn as a priming. Its standing thread, kept usable by the harness's compaction, holds the current conversation, and its home directory holds files it writes."
+    rationale = "The user's subscriptions are reached only through the harnesses. Reusing a normal thread means chat, steering, resume, compaction and approvals all work for bots with no second implementation."
     rejected_alternatives = {
         built_in_model_loop_calling_apis = "Would need API keys instead of the subscriptions the user already has, and a second agent runtime inside botd."
         orchestration_logic_in_rust = "A fixed planner cannot be chatted with or redirected, which is the point of having a bot."
@@ -792,11 +792,11 @@ ael.Decision("captures_are_filed_by_the_bot") {
 
 ael.Decision("decisions_are_asynchronous_and_durable") {
     title = "Bot decisions are asynchronous and durable"
-    statement = "An agent raises a decision with a tool call that returns at once. The answer arrives later as a message in its thread. Provider-native approvals and questions also enter the queue but stay bound to their live session."
+    statement = "An agent raises a decision with a tool call that returns at once. The answer arrives later as a message in its thread. Harness-native approvals and questions also enter the queue but stay bound to their live session."
     rationale = "The user answers on their own schedule, possibly after a restart. A bot that is not blocked can keep working on other tasks while one waits."
     rejected_alternatives = {
-        block_the_tool_call_until_answered = "Holds a turn open for hours, dies with the provider process or a server restart, and stops the bot doing anything else."
-        native_question_tools_only = "Provider questions exist only while their session lives, and differ per provider."
+        block_the_tool_call_until_answered = "Holds a turn open for hours, dies with the harness process or a server restart, and stops the bot doing anything else."
+        native_question_tools_only = "Harness questions exist only while their session lives, and differ per harness."
         per_thread_requests_without_a_queue = "The user would have to visit every thread to find what is blocked."
     }
     motivated_by = [ref.requirement("central_decision_queue"), ref.invariant("durable_decisions_outlive_processes")]
@@ -924,7 +924,7 @@ ael.Config(ref.component("server"), "webhooks") {
 
 ael.Operation(ref.component("cli"), "script") {
     title = "bot script and bot routines"
-    statement = "`bot script list` shows every script a bot or the user can run with its trust, `bot script run <name> [args]` runs one, `bot routines` lists routines with their triggers and last runs, and `bot routines run <name>` fires one by hand. Running and firing are operator requests: a provider agent's peer on the socket is refused and must use `run_script`, with its mode check."
+    statement = "`bot script list` shows every script a bot or the user can run with its trust, `bot script run <name> [args]` runs one, `bot routines` lists routines with their triggers and last runs, and `bot routines run <name>` fires one by hand. Running and firing are operator requests: a harness agent's peer on the socket is refused and must use `run_script`, with its mode check."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     preserves = [ref.invariant("clients_see_only_the_wire")]
@@ -1211,7 +1211,7 @@ ael.Decision("the_daemon_routes_notifications") {
 
 ael.Requirement("agents_use_bot") {
     title = "Bots can do what `bot` does"
-    statement = "A bot's agent runs the same `bot` command as the user, and botd answers each request as that bot, within its access. Every bot and session starts with a built-in botd skill that says what botd is, which bot it is, what its access allows, and that `bot log` holds its history, and that points to `bot help --agent` for the full command reference. The skill is handed over in the way each provider supports and is never written into the user's project."
+    statement = "A bot's agent runs the same `bot` command as the user, and botd answers each request as that bot, within its access. Every bot and session starts with a built-in botd skill that says what botd is, which bot it is, what its access allows, and that `bot log` holds its history, and that points to `bot help --agent` for the full command reference. The skill is handed over in the way each harness supports and is never written into the user's project."
     rationale = "The user wants to talk to one bot and have it configure the rest of the system, and wants every bot to know it can search its own record."
 }
 
@@ -1225,7 +1225,7 @@ ael.Invariant("access_changes_need_the_user") {
 
 ael.Operation(ref.component("engine"), "configure") {
     title = "Change config for a caller"
-    statement = "Applies a `bot config set`, `bot config unset` or `bot soul edit` change to a setting, a bot file, a profile or a soul, from the user or an agent: checks it against the caller's `configure` access, its `soul` policy and the config schema, writes the same TOML file the user edits, and records a `config.changed` step with the diff. A change that touches access waits for the user first. Changes to routines and scripts arrive with those features."
+    statement = "Applies a `bot config set`, `bot config unset` or `bot soul edit` change to a setting, a bot file, a preset or a soul, from the user or an agent: checks it against the caller's `configure` access, its `soul` policy and the config schema, writes the same TOML file the user edits, and records a `config.changed` step with the diff. A change that touches access waits for the user first. Changes to routines and scripts arrive with those features."
     effects = ["io"]
     errors = {
         NotAllowed = "The caller's `configure` does not reach the target. The reply names the key that would allow it."
@@ -1286,10 +1286,10 @@ ael.Operation(ref.component("cli"), "status") {
 
 ael.Decision("agents_use_the_same_bot") {
     title = "Agents use the same `bot` as people"
-    statement = "Agents reach the whole of botd through the `bot` command on the local socket, identified by their provider process, instead of through a second set of agent tools that mirrors it. The agent tool endpoint keeps the tools that only make sense inside a turn. The built-in skill points to `bot help --agent`, which is generated from the CLI's own definitions."
+    statement = "Agents reach the whole of botd through the `bot` command on the local socket, identified by their harness process, instead of through a second set of agent tools that mirrors it. The agent tool endpoint keeps the tools that only make sense inside a turn. The built-in skill points to `bot help --agent`, which is generated from the CLI's own definitions."
     rationale = "One surface means nothing a person can do is missing for a bot, and nothing is built twice or drifts. Claude Code and Codex both have a shell."
     rejected_alternatives = {
-        mirrored_agent_tools = "Every `bot` command would need a matching tool, and the two would drift. A generated mirror can come later for a provider with no shell."
+        mirrored_agent_tools = "Every `bot` command would need a matching tool, and the two would drift. A generated mirror can come later for a harness with no shell."
         hand_written_skill_reference = "A skill that lists every command goes stale the first time a command changes."
     }
     motivated_by = [ref.requirement("agents_use_bot")]
@@ -1331,7 +1331,7 @@ ael.Operation(ref.component("config"), "write_chief") {
 
 ael.Decision("chief_is_a_plain_bot_file") {
     title = "chief is an ordinary bot file"
-    statement = "chief is the bot file botd writes on first start, and `[bots] default` is `chief` unless the user sets it. The file names no model, so chief runs on the first enabled provider instance. Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot, oversee the bots below it and manage sessions. No code checks a bot's name: chief has only the access its file gives it, `access_changes_need_the_user` holds for it like any other bot, and the user may edit, rename or delete it."
+    statement = "chief is the bot file botd writes on first start, and `[bots] default` is `chief` unless the user sets it. The file names no model, so chief runs on the first enabled profile. Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot, oversee the bots below it and manage sessions. No code checks a bot's name: chief has only the access its file gives it, `access_changes_need_the_user` holds for it like any other bot, and the user may edit, rename or delete it."
     rationale = "A real file keeps the promise that everything is out in the open, gives the user a working example of a bot file, and lets setup run through the same checked `bot` surface as everything else."
     rejected_alternatives = {
         built_in_bot = "A bot defined in code could not be read or edited where the other bots are, and its access would be a rule outside the files."
@@ -1369,13 +1369,13 @@ ael.Operation(ref.component("cli"), "ask") {
     post = [
         "When standard output is not a terminal, it prints only the finished reply, as plain text, once the turn settles."
         "In `once` mode it exits with success when the turn completes and with failure when the turn fails or is interrupted."
-        "In `once` mode a provider approval or question is declined, and the reply says what was declined. In `continue` and `tui` modes it enters the decision queue like any other."
+        "In `once` mode a harness approval or question is declined, and the reply says what was declined. In `continue` and `tui` modes it enters the decision queue like any other."
         "It starts a local server when none is running and auto-start is enabled."
     ]
     errors = {
         Unreachable = "No route to the host worked. Nothing was started and the exit status is a failure."
         UnknownSession = "`-r` named no plain session, or a prefix that matches more than one."
-        ToolsNotHeld = "The provider cannot hold the agent to the ask's tools. Nothing was started, and the message names the tools and the provider."
+        ToolsNotHeld = "The harness cannot hold the agent to the ask's tools. Nothing was started, and the message names the tools and the harness."
     }
     preserves = [ref.invariant("clients_see_only_the_wire"), ref.invariant("commands_are_idempotent")]
     satisfies = [ref.requirement("quick_questions"), ref.requirement("any_session_can_be_resumed")]
@@ -1398,23 +1398,23 @@ ael.Decision("asks_are_sessions") {
     rejected_alternatives = {
         separate_ask_kind = "A second kind of conversation would need its own storage, listing and resume, and front ends would have to learn it."
         ask_through_chief = "A question that goes through a bot costs a priming and a turn of the bot's thread, and lands in the bot's memory and tasks, which the user said quick questions should not."
-        call_the_provider_directly = "Running the provider CLI from `bot` without the daemon would leave the question out of the history and the activity log, and could not be resumed from another front end."
+        call_the_harness_directly = "Running the harness from `bot` without the daemon would leave the question out of the history and the activity log, and could not be resumed from another front end."
         ephemeral_asks = "Throwing asks away saves little and breaks the promise that every session can be found again."
     }
     motivated_by = [ref.requirement("quick_questions"), ref.requirement("any_session_can_be_resumed"), ref.requirement("ordinary_threads_stay_first_class")]
     governs = [ref.component("cli"), ref.component("engine")]
 }
 
-ael.Decision("tool_kinds_are_provider_neutral") {
+ael.Decision("tool_kinds_are_harness_neutral") {
     title = "Tool limits are named in botd's terms"
-    statement = "A profile and `[ask]` list the kinds of tool an agent may use: `web`, `read`, `edit` and `shell`. Each provider adapter maps the list to its CLI's own controls when it opens a session. A thread whose provider cannot hold the agent to the list does not start, and the refusal names the kinds it could not hold. botd never emulates a limit by watching tool calls."
+    statement = "A profile and `[ask]` list the kinds of tool an agent may use: `web`, `read`, `edit` and `shell`. Each harness adapter maps the list to its CLI's own controls when it opens a session. A thread whose harness cannot hold the agent to the list does not start, and the refusal names the kinds it could not hold. botd never emulates a limit by watching tool calls."
     rationale = "The same profile must mean the same thing on Claude Code and on Codex, and a limit botd only pretends to keep is worse than none."
     rejected_alternatives = {
-        provider_tool_names = "Lists of a provider's own tool names would tie each profile to one provider and break when the provider renames a tool."
+        harness_tool_names = "Lists of a harness's own tool names would tie each profile to one harness and break when the harness renames a tool."
         emulated_limits = "Denying tool calls after the fact leaves the agent trying tools it was never meant to have, and fails open when a new tool appears."
     }
     motivated_by = [ref.requirement("quick_questions")]
-    governs = [ref.component("config"), ref.component("cli"), ref.component("provider_api")]
+    governs = [ref.component("config"), ref.component("cli"), ref.component("harness_api")]
 }
 
 ael.Decision("soul_is_declared_not_remembered") {

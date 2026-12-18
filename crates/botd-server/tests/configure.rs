@@ -8,8 +8,8 @@ use botd_protocol::{ErrorCode, RequestBody, ResponseBody, ServerFrame};
 use support::*;
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 fn set(key: &str, value: &str) -> RequestBody {

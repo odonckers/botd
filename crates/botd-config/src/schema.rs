@@ -177,8 +177,8 @@ table! {
         default_device_role: DeviceRole = r#""operator""#, Live, Machine, OUTSIDE;
         /// Keep the machine from sleeping while any turn is running.
         keep_awake: bool = "true", Live, Machine, OUTSIDE;
-        /// How often the server checks each provider's install and sign-in state.
-        provider_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine, OUTSIDE;
+        /// How often the server checks each harness's install and sign-in state.
+        profile_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine, OUTSIDE;
         /// `error`, `warn`, `info`, `debug` or `trace`.
         log_level: LogLevel = r#""info""#, Live, Machine, OUTSIDE;
         /// Log files older than this are deleted.
@@ -216,13 +216,13 @@ table! {
 table! {
     /// `[threads]`. Read by the server. Applies to new threads.
     Threads {
-        /// `instance/model`, such as `claude/opus`. Empty means the first enabled provider
+        /// `instance/model`, such as `claude/opus`. Empty means the first enabled harness
         /// instance and its own default model.
         default_model: ModelRef = r#""""#, Live, Project, Held("it changes the model every new thread runs on");
-        /// Model options by id, such as `effort = "high"`. Each provider lists its options in the
-        /// model picker and in `bot providers`. An option the model lacks is ignored.
+        /// Model options by id, such as `effort = "high"`. Each harness lists its options in the
+        /// model picker and in `bot harnesses`. An option the model lacks is ignored.
         default_model_options: ModelOptions = "{}", Live, Project, Held("it changes the options of the model every new thread runs on");
-        /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider
+        /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the harness
         /// lacks is shown as unavailable and never emulated.
         permission_mode: PermissionMode = r#""auto""#, Live, Machine, Never(EVERY_BOT);
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
@@ -232,7 +232,7 @@ table! {
         /// worktree and branch).
         run_in: RunIn = r#""project""#, Live, Project, Held("it changes where new threads run");
         /// A message sent while a turn runs: `steer` sends it into the running turn, `queue`
-        /// holds it for the next turn. When the provider declines a steer, the message is queued.
+        /// holds it for the next turn. When the harness declines a steer, the message is queued.
         follow_up: FollowUp = r#""steer""#, Live, Project, Free;
         /// When to compact a long idle thread: `on_return` (when you send the next message),
         /// `before_cache_expires`, or `off`.
@@ -281,8 +281,8 @@ table! {
 }
 
 table! {
-    /// `[providers.<instance>]`. Read by the server. One account on one provider CLI.
-    Provider {
+    /// `[harnesses.<instance>]`. Read by the server. One account on one harness CLI.
+    Harness {
         /// `claude`, `codex`, `acp` or `api`. Required for any instance not named `claude`, `codex`,
         /// `mistral` or `mistral-api`.
         driver: Driver = (? "the instance name"), Boot, Machine, OUTSIDE;
@@ -462,7 +462,7 @@ table! {
         run_in: AskIn = r#""scratch""#, Live, Machine, Held("it changes where your next `bot ask` runs");
         /// A profile whose model, options, instructions, permission mode and tools an ask uses
         /// instead of the keys below. Empty means the keys below.
-        profile: NameRef = r#""""#, Live, Machine, Held("it changes which profile your next `bot ask` runs with");
+        preset: NameRef = r#""""#, Live, Machine, Held("it changes which preset your next `bot ask` runs with");
         /// `instance/model`.
         model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model your next `bot ask` runs on");
         /// Model options by id.
@@ -551,7 +551,7 @@ table! {
         /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
         create_bots: CreateBots = r#""no""#, Live, Machine, ACCESS;
         /// What it may change through `bot`: `self` (its own file and soul), `settings` (`config.toml`
-        /// and the profiles), bot names, and the groups `manager`, `reports`, `team`, `peers` and
+        /// and the presets), bot names, and the groups `manager`, `reports`, `team`, `peers` and
         /// `all`. A change to any `[access]` table, `ask_before` list or permission mode always waits
         /// for your yes, and a bot never gives any bot more access than it has.
         configure: Vec<ConfigureTarget> = "[]", Live, Machine, ACCESS;
@@ -582,21 +582,21 @@ table! {
         /// Shown in the profile picker and to bots choosing a profile.
         description: String = r#""""#, Live, Machine, Free;
         /// Given to the agent ahead of the prompt.
-        instructions: String = (!), Live, Machine, Held("it is what an agent is told when a session starts from the profile");
+        instructions: String = (!), Live, Machine, Held("it is what an agent is told when a session starts from the preset");
         /// `instance/model`.
-        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model a session from the profile runs on, and `bot ask` uses the profile you name in `ask.profile`");
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model a session from the preset runs on, and `bot ask` uses the preset you name in `ask.preset`");
         /// Model options by id.
-        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Held("it changes the options of the model a session from the profile runs on");
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Held("it changes the options of the model a session from the preset runs on");
         /// As in `[threads]`.
         permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine, MODE;
-        /// Start in plan mode, where the agent proposes a plan before it edits. Needs a provider
+        /// Start in plan mode, where the agent proposes a plan before it edits. Needs a harness
         /// with plan mode.
-        plan: bool = "false", Live, Machine, Held("it changes whether a session from the profile plans before it edits");
+        plan: bool = "false", Live, Machine, Held("it changes whether a session from the preset plans before it edits");
         /// `project` or `worktree`.
-        run_in: RunIn = (? "`threads.run_in`"), Live, Machine, Held("it changes where a session from the profile runs");
+        run_in: RunIn = (? "`threads.run_in`"), Live, Machine, Held("it changes where a session from the preset runs");
         /// The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read
         /// files), `edit` (change files) and `shell` (run commands). botd never emulates a
-        /// limit: a thread whose provider cannot hold the agent to this list does not start.
+        /// limit: a thread whose harness cannot hold the agent to this list does not start.
         tools: Vec<ToolClass> = r#"["read", "edit", "shell", "web"]"#, Live, Machine, TOOLS;
     }
 }
@@ -690,11 +690,11 @@ pub const CONFIG: Node = Node::Table {
         ("worktrees", keys(Worktrees::KEYS)),
         ("git", keys(Git::KEYS)),
         (
-            "providers",
+            "profiles",
             Node::Map {
                 placeholder: "<instance>",
                 names: NameRule::Ident,
-                of: &keys(Provider::KEYS),
+                of: &keys(Harness::KEYS),
             },
         ),
         (
@@ -808,7 +808,7 @@ impl Node {
     }
 
     /// Every key under this node, with its dotted path. Map entries are shown
-    /// by their placeholder, such as `providers.<instance>.binary`.
+    /// by their placeholder, such as `harnesses.<instance>.binary`.
     pub fn keys(&'static self) -> Vec<(String, &'static KeyDef)> {
         let mut out = Vec::new();
         self.collect("", &mut out);

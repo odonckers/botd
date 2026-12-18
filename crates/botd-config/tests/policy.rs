@@ -52,7 +52,7 @@ fn the_same_name_in_another_table_has_its_own_policy() {
         AgentPolicy::Held(_)
     ));
     assert!(matches!(
-        policy(FileKind::Profile, "permission_mode"),
+        policy(FileKind::Preset, "permission_mode"),
         AgentPolicy::Held(_)
     ));
     assert!(matches!(
@@ -66,7 +66,7 @@ fn the_same_name_in_another_table_has_its_own_policy() {
 #[test]
 fn what_starts_or_steers_a_session_waits() {
     for key in [
-        "ask.profile",
+        "ask.preset",
         "ask.run_in",
         "ask.instructions",
         "ask.tools",
@@ -76,7 +76,7 @@ fn what_starts_or_steers_a_session_waits() {
         "bots.default",
         "schedule.enabled",
         "git.commit_instructions",
-        "providers.claude.binary",
+        "profiles.claude.binary",
         "server.listen",
     ] {
         assert!(
@@ -86,24 +86,24 @@ fn what_starts_or_steers_a_session_waits() {
     }
     for key in ["instructions", "run_in", "tools", "permission_mode"] {
         assert!(
-            matches!(policy(FileKind::Profile, key), AgentPolicy::Held(_)),
-            "profile {key}"
+            matches!(policy(FileKind::Preset, key), AgentPolicy::Held(_)),
+            "preset {key}"
         );
     }
 }
 
 #[test]
 fn removing_a_secret_is_a_secret_change_too() {
-    let removing = ResolvedKey::new(FileKind::Config, "providers.claude.env").unwrap();
+    let removing = ResolvedKey::new(FileKind::Config, "profiles.claude.env").unwrap();
     assert!(removing.secret());
     assert!(
-        !ResolvedKey::new(FileKind::Config, "providers.claude.binary")
+        !ResolvedKey::new(FileKind::Config, "profiles.claude.binary")
             .unwrap()
             .secret()
     );
 }
 
-const FILE: &str = "[ask]\nmode = \"once\"\n\n[providers.claude]\nbinary = \"claude\"\nenv = { KEY = \"sk-secret\" }\n";
+const FILE: &str = "[ask]\nmode = \"once\"\n\n[profiles.claude]\nbinary = \"claude\"\nenv = { KEY = \"sk-secret\" }\n";
 
 #[test]
 fn a_diff_never_shows_a_secret_next_to_the_change_or_removed() {
@@ -114,7 +114,7 @@ fn a_diff_never_shows_a_secret_next_to_the_change_or_removed() {
     std::fs::write(&file, FILE).unwrap();
     // A change next to the secret line.
     let next_to = Change::Set {
-        key: "providers.claude.binary".to_owned(),
+        key: "profiles.claude.binary".to_owned(),
         value: "other".to_owned(),
     };
     let applied = apply(FileKind::Config, &file, &next_to, None, || {}).unwrap();
@@ -126,7 +126,7 @@ fn a_diff_never_shows_a_secret_next_to_the_change_or_removed() {
     assert!(!applied.diff.contains("sk-secret"), "{}", applied.diff);
     // Removing the secret itself.
     let removing = Change::Unset {
-        key: "providers.claude.env".to_owned(),
+        key: "profiles.claude.env".to_owned(),
     };
     let applied = apply(FileKind::Config, &file, &removing, None, || {}).unwrap();
     assert!(applied.key.secret());

@@ -115,7 +115,7 @@ impl Scalar for ReportsTo {
 pub enum ConfigureTarget {
     /// The bot's own file and soul.
     Own,
-    /// `config.toml` and the profile files.
+    /// `config.toml` and the preset files.
     Settings,
     /// The files of a group of bots, worked out from the bot files at each
     /// request.

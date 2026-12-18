@@ -337,7 +337,7 @@ impl Client {
         }
     }
 
-    /// Changes a setting, a key of a bot's or profile's file, or a bot's soul.
+    /// Changes a setting, a key of a bot's or preset's file, or a bot's soul.
     /// An operator's change is made as it asks. An agent's is checked against
     /// its bot's `configure` and may wait in the decision queue for the
     /// person, which the outcome says. A refusal is an error whose message

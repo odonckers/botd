@@ -15,7 +15,7 @@ pub enum Command {
     Path { kind: Option<DirKind> },
     /// Print a key's effective value and the layer it came from.
     Get { key: String },
-    /// Validate a value, then write it to config.toml, or to a bot or profile
+    /// Validate a value, then write it to config.toml, or to a bot or preset
     /// file, in place.
     Set {
         #[command(flatten)]
@@ -23,7 +23,7 @@ pub enum Command {
         key: String,
         value: String,
     },
-    /// Remove a key from config.toml, or from a bot or profile file, so its
+    /// Remove a key from config.toml, or from a bot or preset file, so its
     /// default applies.
     Unset {
         #[command(flatten)]
@@ -47,18 +47,18 @@ pub enum Command {
 pub struct FileArg {
     /// Change this bot's file, `bots/<name>.toml`, such as `instructions` or
     /// `access.talk_to`.
-    #[arg(long, value_name = "NAME", conflicts_with = "profile")]
+    #[arg(long, value_name = "NAME", conflicts_with = "preset")]
     bot: Option<BotName>,
-    /// Change this profile's file, `profiles/<name>.toml`.
+    /// Change this preset's file, `presets/<name>.toml`.
     #[arg(long, value_name = "NAME")]
-    profile: Option<String>,
+    preset: Option<String>,
 }
 
 impl FileArg {
     fn file(self) -> ConfigFile {
-        match (self.bot, self.profile) {
+        match (self.bot, self.preset) {
             (Some(name), _) => ConfigFile::Bot { name },
-            (None, Some(name)) => ConfigFile::Profile { name },
+            (None, Some(name)) => ConfigFile::Preset { name },
             (None, None) => ConfigFile::Settings,
         }
     }

@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use botd_provider::{OwnedProcess, ProcessLedger, ProgramSpec, ServerInstanceId, start_time};
+use botd_harness::{OwnedProcess, ProcessLedger, ProgramSpec, ServerInstanceId, start_time};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
 
 const SERVER_MODE: &str = "BOTD_LEDGER_SERVER";
@@ -88,7 +88,7 @@ fn shell(script: &str) -> ProgramSpec {
         args: vec!["-c".into(), script.into()],
         cwd: std::env::temp_dir(),
         env: std::env::vars_os().collect::<Vec<(OsString, OsString)>>(),
-        stderr: botd_provider::Stderr::Discarded,
+        stderr: botd_harness::Stderr::Discarded,
         thread: None,
     }
 }
@@ -215,7 +215,7 @@ fn write_entry(dir: &Path, name: &str, pid: i32, start_time: &str) -> serde_json
 }
 
 /// A program started for a thread knows it is an agent: it is told so by the
-/// environment, whatever the provider.
+/// environment, whatever the harness.
 #[test]
 fn a_program_for_a_thread_carries_the_agent_marker_and_others_do_not() {
     let dir = tempfile::tempdir().unwrap();
@@ -223,10 +223,10 @@ fn a_program_for_a_thread_carries_the_agent_marker_and_others_do_not() {
         let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
         let mut spec = shell("echo \"marker=${BOTD_AGENT-unset}\"");
         spec.env
-            .retain(|(name, _)| name != botd_provider::AGENT_MARKER);
+            .retain(|(name, _)| name != botd_harness::AGENT_MARKER);
         let mut plain = ledger.spawn(spec.clone()).await.unwrap();
         assert_eq!(read_line(&mut plain).await, "marker=unset");
-        spec.thread = Some(botd_provider::domain::ThreadId::from_u128(1));
+        spec.thread = Some(botd_harness::domain::ThreadId::from_u128(1));
         let mut agent = ledger.spawn(spec).await.unwrap();
         assert_eq!(read_line(&mut agent).await, "marker=1");
     });
@@ -402,7 +402,7 @@ fn an_unreadable_entry_is_set_aside_and_the_rest_are_reaped() {
     assert!(!junk.exists());
     assert!(dir.path().join("junk.json.unreadable").exists());
     // Set aside, it is not reported again.
-    assert_eq!(ledger.reap().unwrap(), botd_provider::Reaped::default());
+    assert_eq!(ledger.reap().unwrap(), botd_harness::Reaped::default());
 }
 
 /// A crash between writing an entry and renaming it leaves a `.tmp` file.
@@ -499,7 +499,7 @@ fn the_program_gets_exactly_the_environment_it_was_given() {
         args: vec![],
         cwd: dir.path().to_owned(),
         env: env_of(pairs),
-        stderr: botd_provider::Stderr::Kept,
+        stderr: botd_harness::Stderr::Kept,
         thread: None,
     };
     runtime().block_on(async {
@@ -526,7 +526,7 @@ fn a_program_the_gate_would_not_run_is_refused_with_a_reason() {
         args: vec![],
         cwd: dir.path().to_owned(),
         env: vec![],
-        stderr: botd_provider::Stderr::Kept,
+        stderr: botd_harness::Stderr::Kept,
         thread: None,
     };
     runtime().block_on(async {
@@ -554,14 +554,14 @@ fn a_program_the_gate_would_not_run_is_refused_with_a_reason() {
     assert_eq!(ledger.entries().unwrap(), vec![]);
 }
 
-/// What a provider says on stderr when it cannot start is kept for the
+/// What a harness says on stderr when it cannot start is kept for the
 /// adapter, and a process that writes a lot of it never waits on the pipe.
 #[test]
 fn stderr_is_kept_and_never_blocks_the_process() {
     let dir = tempfile::tempdir().unwrap();
     let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
     let mut spec = shell("head -c 1000000 /dev/zero >&2; echo 'please sign in' >&2; echo done");
-    spec.stderr = botd_provider::Stderr::Kept;
+    spec.stderr = botd_harness::Stderr::Kept;
     runtime().block_on(async {
         let (out, owned) = tokio::time::timeout(Duration::from_secs(20), output(&ledger, spec))
             .await
@@ -573,7 +573,7 @@ fn stderr_is_kept_and_never_blocks_the_process() {
             assert!(Instant::now() < until, "{:?}", owned.stderr().len());
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(owned.stderr().len(), botd_provider::STDERR_KEPT);
+        assert_eq!(owned.stderr().len(), botd_harness::STDERR_KEPT);
     });
 }
 

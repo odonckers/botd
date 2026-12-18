@@ -201,11 +201,11 @@ fn judge(
                 return denied(why);
             }
         }
-        (FileKind::Profile, _) => {
+        (FileKind::Preset, _) => {
             let mode_of = |text: &str| {
-                botd_config::schema::ProfileFile::parse(planned.file(), text)
+                botd_config::schema::PresetFile::parse(planned.file(), text)
                     .ok()
-                    .and_then(|profile| profile.permission_mode)
+                    .and_then(|preset| preset.permission_mode)
             };
             if let Err(why) =
                 within_mode(caller, mode_of(planned.before()), mode_of(planned.after()))
@@ -255,7 +255,7 @@ fn file_name(file: &ConfigFile) -> String {
     match file {
         ConfigFile::Settings => "config.toml".to_owned(),
         ConfigFile::Bot { name } => format!("bots/{name}.toml"),
-        ConfigFile::Profile { name } => format!("profiles/{name}.toml"),
+        ConfigFile::Preset { name } => format!("presets/{name}.toml"),
     }
 }
 
@@ -272,7 +272,7 @@ fn within_mode(
     let (was, asked) = (applies(old), applies(new));
     if asked > caller.decl.permission_mode && asked > was {
         return Err(format!(
-            "You run in {} mode and may not give a bot or a profile the wider {asked} mode.",
+            "You run in {} mode and may not give a bot or a preset the wider {asked} mode.",
             caller.decl.permission_mode
         ));
     }

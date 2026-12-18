@@ -17,13 +17,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use botd_provider::domain::{
-    ModelId, ModelSelection, NativeThreadRef, PermissionMode, ProviderContent, ProviderInstanceId,
+use botd_harness::domain::{
+    ModelId, ModelSelection, NativeThreadRef, PermissionMode, HarnessContent, ProfileId,
     RequestAnswer, RequestDetails, ThreadId, TurnId, TurnOutcome, UserMessage,
 };
-use botd_provider::{
-    EnsureThread, Environment, OpenSession, Probe, ProcessLedger, ProviderDriver, ProviderError,
-    ProviderEvent, ServerInstanceId, Session, ThreadDisposition, TurnInput,
+use botd_harness::{
+    EnsureThread, Environment, OpenSession, Probe, ProcessLedger, HarnessDriver, HarnessError,
+    HarnessEvent, ServerInstanceId, Session, ThreadDisposition, TurnInput,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -176,20 +176,20 @@ async fn a_turn_runs_through_a_real_process_and_the_child_gets_no_parent_session
         .await
         .unwrap();
     let events = until(&mut session.events, ended).await;
-    assert!(events.contains(&ProviderEvent::TurnStarted {
+    assert!(events.contains(&HarnessEvent::TurnStarted {
         thread: THREAD,
         turn: TURN
     }));
     assert_eq!(
         events
             .iter()
-            .filter(|e| matches!(e, ProviderEvent::Item { .. }))
+            .filter(|e| matches!(e, HarnessEvent::Item { .. }))
             .count(),
         6
     );
     assert!(matches!(
         events.last(),
-        Some(ProviderEvent::TurnEnded {
+        Some(HarnessEvent::TurnEnded {
             outcome: TurnOutcome::Completed,
             disposition: ThreadDisposition::Reusable,
             ..
@@ -218,10 +218,10 @@ async fn an_approval_goes_back_to_the_cli_with_its_own_answer() {
     session.runtime.ensure_thread(ensure(None)).await.unwrap();
     session.runtime.start_turn(turn("clean up")).await.unwrap();
     let events = until(&mut session.events, |e| {
-        matches!(e, ProviderEvent::RequestOpened { .. })
+        matches!(e, HarnessEvent::RequestOpened { .. })
     })
     .await;
-    let Some(ProviderEvent::RequestOpened { request, .. }) = events.last() else {
+    let Some(HarnessEvent::RequestOpened { request, .. }) = events.last() else {
         unreachable!()
     };
     session
@@ -239,7 +239,7 @@ async fn an_approval_goes_back_to_the_cli_with_its_own_answer() {
     assert!(
         events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::RequestWithdrawn { .. }))
+            .any(|e| matches!(e, HarnessEvent::RequestWithdrawn { .. }))
     );
     let answer = rig
         .received()
@@ -263,14 +263,14 @@ async fn an_interrupt_is_sent_as_a_control_request_and_ends_the_turn_interrupted
     session.runtime.ensure_thread(ensure(None)).await.unwrap();
     session.runtime.start_turn(turn("wait")).await.unwrap();
     until(&mut session.events, |e| {
-        matches!(e, ProviderEvent::Item { .. })
+        matches!(e, HarnessEvent::Item { .. })
     })
     .await;
     session.runtime.interrupt(THREAD, TURN, WAIT).await.unwrap();
     let events = until(&mut session.events, ended).await;
     assert!(matches!(
         events.last(),
-        Some(ProviderEvent::TurnEnded {
+        Some(HarnessEvent::TurnEnded {
             outcome: TurnOutcome::Interrupted,
             disposition: ThreadDisposition::Reusable,
             ..
@@ -288,7 +288,7 @@ async fn a_cli_that_dies_mid_turn_fails_the_turn_with_its_stderr_and_ends_the_st
     let events = until(&mut session.events, ended).await;
     assert_eq!(
         events.last(),
-        Some(&ProviderEvent::TurnEnded {
+        Some(&HarnessEvent::TurnEnded {
             thread: THREAD,
             turn: TURN,
             outcome: TurnOutcome::Failed {
@@ -308,7 +308,7 @@ async fn a_signed_out_cli_is_refused_at_the_handshake() {
     let session = rig.open().await;
     assert_eq!(
         session.runtime.ensure_thread(ensure(None)).await,
-        Err(ProviderError::SignInRequired)
+        Err(HarnessError::SignInRequired)
     );
     close(&rig, session).await;
 }
@@ -319,7 +319,7 @@ async fn a_resume_of_a_missing_conversation_fails_with_the_clis_reason() {
     let session = rig.open().await;
     let resume = "6f1c2d3e-0000-4000-8000-000000000001";
     let result = session.runtime.ensure_thread(ensure(Some(resume))).await;
-    let Err(ProviderError::Failed(reason)) = result else {
+    let Err(HarnessError::Failed(reason)) = result else {
         panic!("a failure: {result:?}");
     };
     assert!(reason.contains("No conversation found"), "{reason}");
@@ -358,8 +358,8 @@ async fn the_probe_reports_the_version_and_sign_in_state() {
         }
     );
     assert_eq!(rig.ledger.entries().unwrap(), vec![]);
-    let missing = botd_provider_claude::driver(
-        ProviderInstanceId("claude".to_owned()),
+    let missing = botd_harness_claude::driver(
+        ProfileId("claude".to_owned()),
         PathBuf::from("/nonexistent/claude"),
         &Environment::default(),
         Arc::clone(&rig.ledger),
@@ -392,8 +392,8 @@ async fn the_real_cli_reports_it_is_signed_out() {
     ];
     let ledger =
         ProcessLedger::open(&dir.path().join("ledger"), ServerInstanceId::random()).unwrap();
-    let driver = botd_provider_claude::driver(
-        ProviderInstanceId("claude".to_owned()),
+    let driver = botd_harness_claude::driver(
+        ProfileId("claude".to_owned()),
         program,
         &Environment {
             inherited: env,
@@ -419,7 +419,7 @@ async fn the_real_cli_reports_it_is_signed_out() {
     request.model = model("default");
     assert_eq!(
         session.runtime.ensure_thread(request).await,
-        Err(ProviderError::SignInRequired)
+        Err(HarnessError::SignInRequired)
     );
     tokio::time::timeout(WAIT, session.runtime.close())
         .await
@@ -437,7 +437,7 @@ async fn a_turn_the_cli_starts_itself_is_not_credited_to_the_users_next_turn() {
     let mut session = rig.open().await;
     let events = two_turns(&mut session, "what is two plus two").await;
     let second = TurnId::from_u128(2);
-    assert!(events.contains(&ProviderEvent::TurnStarted {
+    assert!(events.contains(&HarnessEvent::TurnStarted {
         thread: THREAD,
         turn: second
     }));
@@ -451,7 +451,7 @@ async fn a_turn_the_cli_starts_itself_is_not_credited_to_the_users_next_turn() {
     );
     assert!(matches!(
         events.last(),
-        Some(ProviderEvent::TurnEnded {
+        Some(HarnessEvent::TurnEnded {
             outcome: TurnOutcome::Completed,
             ..
         })
@@ -489,7 +489,7 @@ async fn a_tool_a_turn_the_cli_started_asks_for_while_idle_is_refused() {
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::RequestOpened { .. })),
+            .any(|e| matches!(e, HarnessEvent::RequestOpened { .. })),
         "{events:?}"
     );
     let [answer] = answers(&rig).try_into().expect("one answer");
@@ -514,7 +514,7 @@ async fn a_tool_a_turn_the_cli_started_asks_for_while_a_message_waits_is_refused
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::RequestOpened { .. })),
+            .any(|e| matches!(e, HarnessEvent::RequestOpened { .. })),
         "{events:?}"
     );
     let [answer] = answers(&rig).try_into().expect("one answer");
@@ -529,7 +529,7 @@ async fn a_tool_a_turn_the_cli_started_asks_for_while_a_message_waits_is_refused
     );
     assert!(matches!(
         events.last(),
-        Some(ProviderEvent::TurnEnded {
+        Some(HarnessEvent::TurnEnded {
             outcome: TurnOutcome::Completed,
             ..
         })
@@ -554,7 +554,7 @@ async fn a_slash_command_is_refused_and_a_reset_conversation_is_rebound() {
     for command in ["/clear", "/reset", "/compact keep the plan", "/model opus"] {
         let refused = session.runtime.start_turn(nth_turn(2, command)).await;
         assert!(
-            matches!(&refused, Err(ProviderError::Failed(m)) if m.contains("slash command")),
+            matches!(&refused, Err(HarnessError::Failed(m)) if m.contains("slash command")),
             "{command}: {refused:?}"
         );
     }
@@ -597,10 +597,10 @@ async fn the_clis_permission_suggestions_are_options_and_go_back_when_picked() {
         .await
         .unwrap();
     let events = until(&mut session.events, |e| {
-        matches!(e, ProviderEvent::RequestOpened { .. })
+        matches!(e, HarnessEvent::RequestOpened { .. })
     })
     .await;
-    let Some(ProviderEvent::RequestOpened {
+    let Some(HarnessEvent::RequestOpened {
         request,
         details: RequestDetails::Approval { options, .. },
         ..
@@ -656,7 +656,7 @@ async fn the_clis_permission_suggestions_are_options_and_go_back_when_picked() {
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, ProviderEvent::RequestOpened { .. })),
+            .any(|e| matches!(e, HarnessEvent::RequestOpened { .. })),
         "{events:?}"
     );
     let [answer] = answers(&rig).try_into().expect("one answer");
@@ -686,10 +686,10 @@ async fn a_picked_mode_suggestion_is_switched_back_for_a_turn_in_another_mode() 
         .await
         .unwrap();
     let events = until(&mut session.events, |e| {
-        matches!(e, ProviderEvent::RequestOpened { .. })
+        matches!(e, HarnessEvent::RequestOpened { .. })
     })
     .await;
-    let Some(ProviderEvent::RequestOpened { request, .. }) = events.last() else {
+    let Some(HarnessEvent::RequestOpened { request, .. }) = events.last() else {
         unreachable!()
     };
     session
@@ -729,7 +729,7 @@ async fn effort_is_passed_as_the_clis_flag_and_other_options_are_refused() {
     request.model.options = BTreeMap::from([("speed".to_owned(), "fast".to_owned())]);
     let refused = session.runtime.ensure_thread(request).await;
     assert!(
-        matches!(refused, Err(ProviderError::Failed(_))),
+        matches!(refused, Err(HarnessError::Failed(_))),
         "{refused:?}"
     );
     assert_eq!(rig.ledger.entries().unwrap(), vec![]);
@@ -748,7 +748,7 @@ async fn effort_is_passed_as_the_clis_flag_and_other_options_are_refused() {
 async fn skills_reach_the_cli_as_a_private_plugin_folder_that_goes_with_the_session() {
     use std::os::unix::fs::MetadataExt as _;
     let rig = Rig::new("turn.script");
-    let skill = botd_provider::Skill {
+    let skill = botd_harness::Skill {
         name: "botd".to_owned(),
         description: "Use botd.".to_owned(),
         body: "Text.".to_owned(),
@@ -791,7 +791,7 @@ async fn full_access_is_declared_only_where_the_cli_allows_it() {
     request.permission_mode = PermissionMode::FullAccess;
     let refused = session.runtime.ensure_thread(request).await;
     assert!(
-        matches!(&refused, Err(ProviderError::Failed(m)) if m.contains("root")),
+        matches!(&refused, Err(HarnessError::Failed(m)) if m.contains("root")),
         "{refused:?}"
     );
     assert_eq!(rig.ledger.entries().unwrap(), vec![]);

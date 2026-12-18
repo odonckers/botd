@@ -1,10 +1,10 @@
-//! Provider adapter that drives the Claude Code CLI.
+//! Harness adapter that drives the Claude Code CLI.
 //!
 //! Each session runs one `claude -p` process in stream-json mode for one
 //! thread, speaks its control protocol on stdin and stdout, and maps what it
-//! writes to normalized [`ProviderEvent`](botd_provider::ProviderEvent)s.
+//! writes to normalized [`HarnessEvent`](botd_harness::HarnessEvent)s.
 //! The process runs in its own group and is recorded in the server's process
-//! ledger, like every provider process.
+//! ledger, like every harness process.
 
 mod cli;
 mod driver;
@@ -19,18 +19,18 @@ mod tests;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use botd_provider::domain::ProviderInstanceId;
-use botd_provider::{Environment, ProcessLedger, ProviderDriver};
+use botd_harness::domain::ProfileId;
+use botd_harness::{Environment, ProcessLedger, HarnessDriver};
 
 /// The driver of one configured Claude Code instance.
 ///
 /// `program` is the absolute path of the `claude` executable. The ledger
 /// records every process the instance starts.
 pub fn driver(
-    instance: ProviderInstanceId,
+    instance: ProfileId,
     program: PathBuf,
     env: &Environment,
     ledger: Arc<ProcessLedger>,
-) -> Arc<dyn ProviderDriver> {
+) -> Arc<dyn HarnessDriver> {
     Arc::new(driver::ClaudeDriver::new(instance, program, env, ledger))
 }

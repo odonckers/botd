@@ -1,15 +1,15 @@
-//! Provider processes owned by process group and recorded in a ledger.
+//! Harness processes owned by process group and recorded in a ledger.
 //!
-//! Each provider process runs as the leader of its own process group, so
+//! Each harness process runs as the leader of its own process group, so
 //! the helpers it starts share the group and die with it. Its pid, group,
 //! start time and the server instance that started it are written to a
-//! ledger file before the provider program runs. Closing the process
+//! ledger file before the harness program runs. Closing the process
 //! terminates the group and removes the entry. A server that was killed
 //! leaves its entries behind, and the next server's [`ProcessLedger::reap`]
 //! terminates them before any turn is recovered.
 //!
 //! The ledger is a folder of small files, not rows in the event store: the
-//! provider crate may not use the store, an entry must be durable before
+//! harness crate may not use the store, an entry must be durable before
 //! the process works and gone the moment it is reaped, and none of it is
 //! history worth keeping.
 
@@ -65,7 +65,7 @@ pub const STDERR_KEPT: usize = 16 * 1024;
 const UNREADABLE_KEPT: usize = 16;
 
 /// The variable set, to `1`, in the environment of every process botd runs
-/// for a thread, whatever the provider. A `bot` command that finds it knows
+/// for a thread, whatever the harness. A `bot` command that finds it knows
 /// an agent runs it, and does not change files on its own word.
 pub const AGENT_MARKER: &str = "BOTD_AGENT";
 
@@ -145,7 +145,7 @@ impl ServerInstanceId {
 #[serde(transparent)]
 pub struct StartTime(String);
 
-/// What the ledger knows about one provider process.
+/// What the ledger knows about one harness process.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct LedgerEntry {
     pub pid: i32,
@@ -161,9 +161,9 @@ pub struct LedgerEntry {
     pub thread: Option<ThreadId>,
 }
 
-/// A provider program to run. The child gets exactly `env` and nothing of
+/// A harness program to run. The child gets exactly `env` and nothing of
 /// the server's own environment, so an adapter decides every variable a
-/// provider sees.
+/// harness sees.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProgramSpec {
     /// An absolute path to an executable file. No search path is used, so
@@ -193,7 +193,7 @@ impl std::fmt::Debug for ProgramSpec {
     }
 }
 
-/// Where a provider process's stderr goes.
+/// Where a harness process's stderr goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Stderr {
     /// The last [`STDERR_KEPT`] bytes are kept for
@@ -212,7 +212,7 @@ pub enum Stderr {
 ///
 /// What it guarantees, and what it does not:
 ///
-/// - The provider program runs only after its entry is durable. Between
+/// - The harness program runs only after its entry is durable. Between
 ///   the fork and the release, the process is a `/bin/sh` waiting on its
 ///   stdin. It does no work, and if the server dies in that window the
 ///   shell sees the pipe close and exits.
@@ -407,7 +407,7 @@ impl ProcessLedger {
         command
             .arg("-c")
             .arg(GATE)
-            .arg("botd-provider")
+            .arg("botd-harness")
             .args(env_arguments(&spec.env))
             .arg(&spec.program)
             .args(&spec.args)
@@ -463,25 +463,25 @@ fn check_program(program: &Path) -> io::Result<()> {
     if !program.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("the provider program must be an absolute path, not `{shown}`"),
+            format!("the harness program must be an absolute path, not `{shown}`"),
         ));
     }
     if program.as_os_str().as_bytes().contains(&b'=') {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("the provider program's path may not hold `=`: `{shown}`"),
+            format!("the harness program's path may not hold `=`: `{shown}`"),
         ));
     }
     let metadata = fs::metadata(program).map_err(|e| {
         io::Error::new(
             e.kind(),
-            format!("the provider program `{shown}` cannot be found: {e}"),
+            format!("the harness program `{shown}` cannot be found: {e}"),
         )
     })?;
     if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("the provider program `{shown}` is not an executable file"),
+            format!("the harness program `{shown}` is not an executable file"),
         ));
     }
     Ok(())
@@ -604,7 +604,7 @@ fn entry_files(dir: &Path) -> io::Result<Vec<EntryFile>> {
     Ok(files)
 }
 
-/// A provider process this server owns. Dropping it kills its group and
+/// A harness process this server owns. Dropping it kills its group and
 /// removes its entry, so a clean server exit leaves nothing running.
 pub struct OwnedProcess {
     child: Child,
@@ -620,7 +620,7 @@ pub struct OwnedProcess {
 
 impl OwnedProcess {
     /// The last bytes the process wrote to stderr, for [`Stderr::Kept`]:
-    /// what a provider says when it cannot start, such as a sign-in error.
+    /// what a harness says when it cannot start, such as a sign-in error.
     /// Empty for the other modes.
     pub fn stderr(&self) -> String {
         self.stderr.as_ref().map_or_else(String::new, |(tail, _)| {
@@ -831,7 +831,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ran = dir.path().join("ran");
         let status = std::process::Command::new("/bin/sh")
-            .args(["-c", GATE, "botd-provider", "touch"])
+            .args(["-c", GATE, "botd-harness", "touch"])
             .arg(&ran)
             .stdin(Stdio::null())
             .status()
@@ -840,7 +840,7 @@ mod tests {
         assert!(!ran.exists(), "the program ran without a release");
     }
 
-    /// A function exported in the provider's environment cannot stand in
+    /// A function exported in the harness's environment cannot stand in
     /// for the gate's commands: the program still waits for its release.
     #[test]
     fn exported_functions_do_not_open_the_gate() {
@@ -848,7 +848,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let ran = dir.path().join("ran");
             let status = std::process::Command::new("/bin/sh")
-                .args(["-c", GATE, "botd-provider", "touch"])
+                .args(["-c", GATE, "botd-harness", "touch"])
                 .arg(&ran)
                 .env(format!("BASH_FUNC_{name}%%"), "() { return 0; }")
                 .stdin(Stdio::null())

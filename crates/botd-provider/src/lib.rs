@@ -1,11 +1,11 @@
-//! The provider adapter interface: the driver and session traits every
+//! The harness adapter interface: the driver and session traits every
 //! adapter implements, the normalized events they emit, and shared
-//! supervision of provider child processes.
+//! supervision of harness child processes.
 //!
 //! The capability types live in `botd-domain`, because clients branch on
 //! them and may not depend on this crate.
 //!
-//! With the `fake` feature, [`fake`] is a scripted provider that runs as a
+//! With the `fake` feature, [`fake`] is a scripted harness that runs as a
 //! real child process, for tests of this interface and of the engine.
 
 mod adapter;
@@ -18,15 +18,15 @@ mod process;
 pub mod fake;
 
 pub use adapter::{
-    BoxFuture, EnsureThread, ForkThread, OpenSession, Probe, ProviderDriver, ProviderError,
-    ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, Skill, SteerInput,
+    BoxFuture, EnsureThread, ForkThread, OpenSession, Probe, HarnessDriver, HarnessError,
+    HarnessSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, Skill, SteerInput,
     ToolEndpoint, TurnInput,
 };
 /// The domain vocabulary the interface is written in, for adapters, which
 /// reach the domain only through this crate.
 pub use botd_domain as domain;
 pub use env::Environment;
-pub use event::{ProviderEvent, SessionStatus, ThreadDisposition};
+pub use event::{HarnessEvent, SessionStatus, ThreadDisposition};
 
 pub use process::{
     AGENT_MARKER, LedgerEntry, OwnedProcess, ProcessLedger, ProgramSpec, Reaped, STDERR_KEPT,

@@ -1,7 +1,7 @@
 //! `configure`: a change to a setting, a bot's file or a soul.
 //!
 //! The person's change is made as asked. A bot's agent is known by the
-//! thread of the provider process its connection comes from, so its change is
+//! thread of the harness process its connection comes from, so its change is
 //! the bot's: the engine checks it against the bot's `[access]` table, holds
 //! it for the person where the table says so, and writes it by the bot.
 
@@ -16,7 +16,7 @@ use crate::Caller;
 enum Asker {
     /// The person, with the origin the server names for them.
     Person(Origin),
-    /// A bot's agent, by the thread of the provider process it runs in.
+    /// A bot's agent, by the thread of the harness process it runs in.
     Agent(ThreadId),
 }
 
