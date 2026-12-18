@@ -1,6 +1,6 @@
 ---
 title: Harnesses
-description: The agent programs botd attaches bots to, each with its own profiles, and botd's own harness, which sends model calls to a provider with your API key. Claude Code, Codex, Mistral Vibe, pi and any ACP agent.
+description: The agent programs botd attaches bots to, each with its own profiles, and the botd harness, which calls a provider with your API key.
 ---
 
 > **Partly built.** The Claude Code and ACP harnesses (Mistral Vibe among them) and the botd harness work today. The `codex` harness comes in milestone 8, and `pi` in milestone 13. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.

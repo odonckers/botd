@@ -1,6 +1,6 @@
 ---
 title: Glossary
-description: "Every word botd gives a meaning to, defined once: harness, profile, provider, bot, task, thread and the rest. The docs, the config and the code use these words and no others."
+description: "Every word botd gives a meaning to, defined once: harness, profile, provider, preset, bot, task, thread and the rest, with the words they replace."
 ---
 
 This page defines every word botd uses in its own sense. The docs, the configuration keys, the wire protocol and the code use these words, each with one meaning. A word that is not here has its everyday meaning.
