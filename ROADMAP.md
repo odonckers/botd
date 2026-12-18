@@ -20,6 +20,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Architecture](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
 | Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [`bot run`](./docs/commands.md#bot-run) |
 | Bots working together | `[access]` rules, `max_hops`, `ask_before` approvals answered with `bot decide`, and the agent tools `list_bots`, `message_bot`, `hand_off_task`, `escalate` and `create_bot`. | [Access](./docs/configuration.md#access), [Bots working together](./docs/concepts.md#bots-working-together) |
+| Agents using `bot` | `bot config set` and `unset` on settings, bot files and profiles, and `bot soul show` and `edit`, from a bot's agent, checked against its `[access]` (`configure`, `soul`) with approvals for access changes; the built-in botd skill; and `bot help --agent`. The skill is handed to Claude Code only so far. | [Set up your bots](./docs/setup.md), [Access](./docs/configuration.md#access) |
 | Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
 | Providers | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Providers](./docs/providers.md) |
@@ -31,9 +32,8 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Docs |
 | --- | --- |
-| The rest of `[access]`: `sessions`, `configure`, `soul` and `skills`, and `ask_before` in a profile | [Configuration](./docs/configuration.md#access) |
-| Agents that configure botd with `bot`, and `bot help --agent` | [Set up your bots](./docs/setup.md) |
-| `bot soul edit`, `bot soul show` and the `[access] soul` setting | [Give a bot a soul](./docs/souls.md) |
+| The rest of `[access]`: `sessions` and `skills`, and `ask_before` in a profile | [Configuration](./docs/configuration.md#access) |
+| The botd skill for Codex, ACP agents and the `api` driver | [Set up your bots](./docs/setup.md) |
 | `bot backup` and `bot restore` | |
 
 ### Planned
@@ -88,7 +88,7 @@ You need one thing before botd is useful: Claude Code or Codex, installed and si
 
 - **One bot to start.** The first time botd starts, it writes one bot file, `bots/chief.toml`, and `[bots] default` names it. Plain `bot`, `bot run` and `bot capture` go to chief until you name another bot.
 - **An ordinary file.** chief is a bot file like any you would write, shown in full in the configuration docs. botd writes it only when there is no `bots/` directory, and never again, so your edits, a new name or a deletion stand. No code checks for the name.
-- **It sets botd up with you.** Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot and manage sessions. It does all of it with `bot` and the built-in botd skill, like any bot. Ask it for a writer bot, a morning routine or another memory server, and it writes the files and shows you.
+- **It sets botd up with you.** Its `[access]` lets it configure itself, every bot and settings, create bots and reach every bot. Routines, scripts and sessions follow with the milestones that build them. It does all of it with `bot` and the built-in botd skill, like any bot. Ask it for a writer bot, a morning routine or another memory server, and it writes the files and shows you.
 - **It cannot widen access.** chief can never give a bot more access than it has, and any change to `[access]`, `ask_before` or a permission mode waits for your yes in the decision queue.
 - **Two other ways.** Claude Code, Codex or any agent with a shell can run `bot` from outside botd, starting from `bot help --agent`. It acts as you, and its changes are in `bot log`. And every setting is a TOML file you can edit by hand. See [Set up your bots](./docs/setup.md).
 
@@ -280,7 +280,7 @@ You start with chief, set up more bots by talking to it, and hand them work from
 - The task record: brief, subtasks, journal, outcome, and its wire messages.
 - The activity log: the PostgreSQL schema with a role and row-level security per bot, and recording prompts, replies, tool calls and waits.
 - `bot log` with filters, search, follow, JSON and read-only SQL, answered as the calling bot when an agent runs it.
-- Agents using `bot`: requests checked against `[access]`, the `configure` key, the built-in botd skill, and `bot help --agent`.
+- Agents using `bot`: requests checked against `[access]`, the `configure` and `soul` keys, `bot soul`, the built-in botd skill for Claude Code, and `bot help --agent`.
 - chief: the bot file botd writes on first start, `[bots] default = "chief"`, and plain `bot` opening it.
 - `bot run`, `bot capture`, and the inbox that holds captures until the bot files them.
 - `bot ask` and `bot sessions`: quick questions as plain sessions, the `[ask]` settings, the `asks` project, resuming any session by id, and `tools` in profiles, mapped by each provider adapter.

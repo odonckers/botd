@@ -1211,7 +1211,7 @@ ael.Decision("the_daemon_routes_notifications") {
 
 ael.Requirement("agents_use_bot") {
     title = "Bots can do what `bot` does"
-    statement = "A bot's agent runs the same `bot` command as the user, and botd answers each request as that bot, within its access. Every bot and session starts with a built-in botd skill that says what botd is, which bot it is, what its access allows, and that `bot log` holds its history, and that points to `bot help --agent` for the full command reference."
+    statement = "A bot's agent runs the same `bot` command as the user, and botd answers each request as that bot, within its access. Every bot and session starts with a built-in botd skill that says what botd is, which bot it is, what its access allows, and that `bot log` holds its history, and that points to `bot help --agent` for the full command reference. The skill is handed over in the way each provider supports and is never written into the user's project."
     rationale = "The user wants to talk to one bot and have it configure the rest of the system, and wants every bot to know it can search its own record."
 }
 
@@ -1225,7 +1225,7 @@ ael.Invariant("access_changes_need_the_user") {
 
 ael.Operation(ref.component("engine"), "configure") {
     title = "Change config for a caller"
-    statement = "Applies a `bot config`, `bot bots`, `bot routines` or `bot script` change from the user or an agent: checks it against the caller's `configure` access and the config schema, writes the same TOML file the user edits, and records a `config.changed` step with the diff. A change that touches access waits for the user first."
+    statement = "Applies a `bot config set`, `bot config unset` or `bot soul edit` change to a setting, a bot file, a profile or a soul, from the user or an agent: checks it against the caller's `configure` access, its `soul` policy and the config schema, writes the same TOML file the user edits, and records a `config.changed` step with the diff. A change that touches access waits for the user first. Changes to routines and scripts arrive with those features."
     effects = ["io"]
     errors = {
         NotAllowed = "The caller's `configure` does not reach the target. The reply names the key that would allow it."

@@ -3,8 +3,6 @@ title: Souls
 description: Give a bot a voice, values and limits of its own in a plain Markdown file beside its bot file, and let it grow only with your say.
 ---
 
-> **Partly built.** `bot soul edit`, `bot soul show` and the `[access] soul` setting come later in milestone 3, so a soul changes only when you edit its file. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
-
 A soul is who a bot is: how it sounds, what it cares about, and what it will not do. You write it in plain Markdown, in a file beside the bot's own file. botd puts it ahead of everything else in each of the bot's turns, so the bot sounds like itself in every thread.
 
 A bot is made of three things, each kept in its own place:
@@ -77,7 +75,7 @@ The soul is yours, and it changes in the open.
 
 - **You edit it.** Open the file in any editor, or run `bot soul edit <bot>`, which opens it in `$EDITOR`. `bot soul show <bot>` prints it.
 - **The bot proposes.** When a bot learns something lasting about how you want it to be, it can propose a change with `bot soul edit`, like any `bot` command it runs. What happens next is set by `soul` in its [`[access]`](./configuration.md#access) table.
-- **Every change is recorded.** Each change to a soul file that botd writes, and each edit it notices you made, goes into the activity log with the whole diff, so `bot log` shows how a soul came to be.
+- **Every change is recorded.** Each change to a soul file that botd writes, by `bot soul edit` or by an agent, goes into the activity log as a `config.changed` step with the whole diff, so `bot log` shows how a soul came to be. An edit you make in an editor is not in the log.
 
 | `[access] soul` | What happens when the bot changes its own soul |
 | --- | --- |
@@ -85,7 +83,7 @@ The soul is yours, and it changes in the open.
 | `"tell"` | The file is written at once, and you get a notice with the diff. |
 | `"locked"` | The bot cannot change its soul. Only you can. |
 
-A bot never changes another bot's soul unless its `configure` list names that bot, and even then the change follows the other bot's `soul` setting. A change to `[access]` itself always waits for your yes.
+A bot never changes another bot's soul unless its `configure` list names that bot, and even then the change follows the other bot's `soul` setting. A bot changes only a soul that is the bot's own file, `<name>.soul.md`; a soul that bots share, named by the `soul` key, is yours alone. A change to `[access]` itself always waits for your yes.
 
 Memory has its own place for what a bot learns about itself: a `trait` memory, which stands in every priming. A trait is learned and can fade or be forgotten. The soul is declared. When a trait has proved itself, the bot can propose writing it into the soul.
 

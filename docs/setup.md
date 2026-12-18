@@ -3,7 +3,7 @@ title: Set up your bots
 description: "Three ways to set botd up: talk to chief, its default bot; have your own coding agent run bot commands; or edit the TOML files by hand."
 ---
 
-> **Partly built.** Talking to chief works, but chief cannot change settings until the `bot` commands that do it, and `bot help --agent`, are built later in milestone 3. Until then, edit the files, as the last section says. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Partly built.** chief and your own agent can change settings, bots and souls with `bot`. Routines, scripts and skills come in later milestones, so ask for those only once they are built. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Mistral and model APIs, including local models, are on the way; see [Providers](./providers.md). Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
 
@@ -24,7 +24,7 @@ Ask for what you want in plain words, as you would ask a person:
 
 chief makes the change with `bot`, the same command you use, and shows you the file it wrote. botd checks every change against the config schema before it is written.
 
-chief can change any setting, but not access. A change to any bot's `[access]` table, to an `ask_before` list or to a permission mode waits in the decision queue until you answer it, and chief can never give a bot more access than chief has. chief's own file is in [Configuration](./configuration.md#chief).
+chief can change any setting and any bot, but not access on its own. A change to any bot's `[access]` table, to an `ask_before` list or to a permission mode waits in the decision queue until you answer it, as does a change to a soul, and chief can never give a bot more access than chief has. Every `bot` call chief makes is checked against chief's `[access]` table, which holds `configure` for this, and a refusal says which key would allow it. botd hands each agent it runs a built-in `botd` skill that says what botd is, which bot the agent is and what it may change, and points it at `bot help --agent`. The skill is given to the agent as the provider takes it and is never written into your project. chief's own file is in [Configuration](./configuration.md#chief).
 
 ## Have your own agent run `bot`
 
@@ -34,7 +34,7 @@ Claude Code, Codex or any other agent with a shell can set up botd from outside 
 claude "Run bot help --agent, then set up a bot named writer that drafts posts and reports to chief."
 ```
 
-An agent outside botd runs `bot` as you, with your rights, so no access check applies to it. Its changes are in `bot log` with their diffs, like everyone's.
+An agent outside botd runs `bot` as you, with your rights, so no access check applies to it. Its changes are in `bot log` with their diffs, like everyone's. An agent that botd runs for a bot is told apart by the process it runs in, and its calls are held to that bot's `[access]`.
 
 ## Edit the files
 

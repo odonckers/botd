@@ -160,15 +160,15 @@ Read by the server. Applies to new threads, including worker threads, unless a p
 
 <!-- generated from the schema: config.threads -->
 
-| Key                     | Type             | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                  |
-| ----------------------- | ---------------- | ------------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `default_model`         | string           | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                      |
-| `default_model_options` | table            | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.        |
-| `permission_mode`       | string           | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                 |
-| `ask_before`            | array of strings | `[]`          | live    | no             | Steps that wait for your approval in every thread of every bot, on top of the bot's own `ask_before`: `message_bot`, `hand_off_task`, `start_worker` and `create_bot`.   |
-| `run_in`                | string           | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                   |
-| `follow_up`             | string           | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued. |
-| `idle_compaction`       | string           | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                      |
+| Key                     | Type             | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                             |
+| ----------------------- | ---------------- | ------------- | ------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default_model`         | string           | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                                 |
+| `default_model_options` | table            | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.                   |
+| `permission_mode`       | string           | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                            |
+| `ask_before`            | array of strings | `[]`          | live    | no             | Steps that wait for your approval in every thread of every bot, on top of the bot's own `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `create_bot` and `configure`. |
+| `run_in`                | string           | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                              |
+| `follow_up`             | string           | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued.            |
+| `idle_compaction`       | string           | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                                 |
 
 <!-- end of generated table -->
 
@@ -706,9 +706,10 @@ talk_to = ["all"]
 delegate_to = ["all"]
 oversee = "team"
 create_bots = "ask"
+configure = ["self", "settings", "all"]
 ```
 
-The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. Its `[access]` lets it message and hand tasks to every bot, read the bots below it, and write new bots, which you see whole in the decision queue first. It has no `configure` or `sessions` yet, because botd does not accept those keys until the commands they govern exist. They will let chief change any setting through `bot` and manage sessions, but never its own access or another bot's without you. See [Set up your bots](./setup.md).
+The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. Its `[access]` lets it message and hand tasks to every bot, read the bots below it, and write new bots, which you see whole in the decision queue first. Its `configure` lets it change any setting, any bot's file and its own soul through `bot`, though a change to any `[access]` table, `ask_before` list or permission mode waits for your yes, and chief can never give any bot more access than it has itself. A soul it changes waits for your yes too, because `soul` is `ask` by default. See [Set up your bots](./setup.md).
 
 ### Access
 
@@ -716,15 +717,17 @@ The `[access]` table of a bot file says what the bot may do beyond its own tasks
 
 <!-- generated from the schema: bot.access -->
 
-| Key           | Type             | Default  | Meaning                                                                                                                                                                               |
-| ------------- | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reports_to`  | string           | `""`     | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, makes the file unusable and names the bots involved.                                  |
-| `talk_to`     | array of strings | `[]`     | Bots it may message on its own: names, and the groups `manager`, `reports`, `team`, `peers` and `all`. A bot may always answer a message it received.                                 |
-| `delegate_to` | array of strings | `[]`     | Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its own task waits for it. Empty by default: a bot hands a task to no bot until its file says so. |
-| `escalate`    | boolean          | `true`   | Whether it may take a question or blocker to the bot it reports to, and so message that bot about a task they share. A bot that reports to you escalates as a decision in your queue. |
-| `oversee`     | string           | `"none"` | Whose steps in `bot log` it may read: `none`, `reports` or `team`. A bot that oversees a bot may also message it about a task they share.                                             |
-| `create_bots` | string           | `"no"`   | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker.           |
-| `ask_before`  | array of strings | `[]`     | Steps that wait for your approval: `message_bot` (which also holds an escalation to a bot), `hand_off_task`, `start_worker` and `create_bot`.                                         |
+| Key           | Type             | Default  | Meaning                                                                                                                                                                                                                                                                                                                                            |
+| ------------- | ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reports_to`  | string           | `""`     | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, makes the file unusable and names the bots involved.                                                                                                                                                                                               |
+| `talk_to`     | array of strings | `[]`     | Bots it may message on its own: names, and the groups `manager`, `reports`, `team`, `peers` and `all`. A bot may always answer a message it received.                                                                                                                                                                                              |
+| `delegate_to` | array of strings | `[]`     | Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its own task waits for it. Empty by default: a bot hands a task to no bot until its file says so.                                                                                                                                                              |
+| `escalate`    | boolean          | `true`   | Whether it may take a question or blocker to the bot it reports to, and so message that bot about a task they share. A bot that reports to you escalates as a decision in your queue.                                                                                                                                                              |
+| `oversee`     | string           | `"none"` | Whose steps in `bot log` it may read: `none`, `reports` or `team`. A bot that oversees a bot may also message it about a task they share.                                                                                                                                                                                                          |
+| `create_bots` | string           | `"no"`   | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker.                                                                                                                                                                        |
+| `configure`   | array of strings | `[]`     | What it may change through `bot`: `self` (its own file and soul), `settings` (`config.toml` and the profiles), bot names, and the groups `manager`, `reports`, `team`, `peers` and `all`. A change to any `[access]` table, `ask_before` list or permission mode always waits for your yes, and a bot never gives any bot more access than it has. |
+| `soul`        | string           | `"ask"`  | What happens when it changes a soul it may configure: `ask` (the diff waits for your yes), `tell` (written at once, and the diff is in `bot log`) or `locked` (only you can change it). The setting of the bot whose soul changes decides.                                                                                                         |
+| `ask_before`  | array of strings | `[]`     | Steps that wait for your approval: `message_bot` (which also holds an escalation to a bot), `hand_off_task`, `start_worker`, `create_bot` and `configure`.                                                                                                                                                                                         |
 
 <!-- end of generated table -->
 
@@ -749,16 +752,17 @@ ask_before = ["hand_off_task"]
 
 **Which keys act.** Every key of the table acts, through the tools on the [agent tool endpoint](./specs/agent-tools.md) and `bot log`. `oversee` and `escalate` also give reach: a bot may message the bot it reports to, if `escalate` is on, and every bot it oversees, about a task they share, whatever its `talk_to` says.
 
-**Not built yet.** The table is specified with four more keys, which the server rejects as unknown keys until the commands they govern exist, so that no file says more than botd does:
+**Changing settings.** `configure` names what a bot may change with `bot config set`, `bot config unset` and `bot soul edit`: `self` (its own bot file and soul), `settings` (`config.toml` and the profile files), bot names, and the groups. A bot with no `configure` changes nothing, and an agent that asks is refused with the key that would allow it. Every change is checked against the config schema before a file is written, written to the same TOML file you edit, and logged as a `config.changed` step in [`bot log`](./commands.md#bot-log) with its diff and the bot that made it. What waits for your yes, in the decision queue:
 
-| Key | What it will do |
-| --- | --- |
-| `sessions` | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open). |
-| `configure` | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
-| `soul` | What happens when the bot changes its own [soul](./souls.md): `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it). |
-| `skills` | What happens when the bot writes or changes a [skill](https://github.com/odonckers/botd/blob/main/plans/skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
+- every key under `[access]` and every `ask_before` list, in a bot file or in `config.toml`;
+- `permission_mode`, `tools` and `max_hops`;
+- every table of `config.toml` except `[threads]`, `[worktrees]`, `[git]`, `[tui]`, `[keys]`, `[schedule]`, `[ask]` and `[bots]`: the others, such as `[providers]`, `[server]`, `[hosts]` and `[memory]`, can run commands, open the network, name a credential or reach another server.
 
-The steps `start_session`, `run_script`, `send` and `configure` of `ask_before`, and `ask_before` in a profile file, wait for the same reason.
+A bot never gives itself or another bot more than it has: a `reports_to` that moves a bot out of its place, a name added to `talk_to` or `delegate_to` that the bot does not reach itself, or a wider `create_bots`, `configure`, `soul` or `permission_mode` is refused before it is shown to you. A bot's `id`, `threads.ask_before`, `threads.permission_mode` and `bots.max_hops` are yours alone, and a key that holds a secret cannot be changed by an agent.
+
+`soul` says what happens when the bot changes a soul it may configure, and the setting of the bot whose soul changes decides: `ask` (the diff waits for your yes, the default), `tell` (written at once, and the diff is in `bot log`) or `locked` (only you can change it). A bot changes only a soul that is its own file, `<name>.soul.md`: a soul that several bots share is yours alone.
+
+**Not built yet.** `sessions` (open plain sessions with `bot new`, and read and stop sessions the bot did not open) and `skills` (what happens when the bot writes a [skill](https://github.com/odonckers/botd/blob/main/plans/skills.md#bots-that-write-skills)) are specified and not accepted yet: the server rejects them as unknown keys, so that no file says more than botd does. So are the steps `start_session`, `run_script` and `send` of `ask_before`, and `ask_before` in a profile file, which waits for profiles to drive threads. `configure` takes no `routines` or `scripts` until there are such files.
 
 **Approvals.** `ask_before` lists the steps that wait for your yes:
 
@@ -768,6 +772,7 @@ The steps `start_session`, `run_script`, `send` and `configure` of `ask_before`,
 | `hand_off_task` | Handing a task to another bot. |
 | `start_worker` | Starting a worker thread. |
 | `create_bot` | Writing a new bot file. |
+| `configure` | Any change with `bot config set`, `bot config unset` or `bot soul edit` by this bot, whether or not it would wait anyway. |
 
 A gated step is an approval in the [decision queue](./commands.md#bot-decide), showing everything the step would do, whole. The agent that asked is told so and goes on with other work. When you approve, botd does the step, checking access again, and tells the agent what came of it. When you deny, the agent is told that, with your words. A step in `[threads] ask_before` or in the bot's file is gated, and one list cannot lift what the other asks for. `create_bots = "ask"` gates `create_bot` too. An escalation by a bot that reports to you is not gated, because it is already a decision in your queue.
 

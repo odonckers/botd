@@ -259,7 +259,8 @@ The kinds:
 | `session.started`, `session.stopped` | botd opened or closed a provider session. |
 | `memory.prime`, `memory.remember`, `memory.curate` | A call to the memory server. |
 | `bot.soul_refused`, `bot.remember_dropped` | A turn ran with no soul, or was never recorded in memory. The summary says why. |
-| `bot.access_refused` | An agent of a bot asked to reach another bot, or to write one, and its `[access]` table did not allow it, or a chain of bots passed `max_hops`. The summary says which key would allow it. |
+| `bot.access_refused` | An agent of a bot asked to reach another bot, to write one, or to change a setting, a bot file or a soul with `bot`, and its `[access]` table did not allow it, or a chain of bots passed `max_hops`. The summary says which key would allow it. |
+| `config.changed` | A setting, a bot file, a profile or a soul was changed, by you or by an agent of a bot with `bot config set`, `bot config unset` or `bot soul edit`. The body holds the file, the key and the diff, and the step is by whoever made the change. A secret's value is never in the diff. |
 | `command.refused` | A command the server did not accept, and why. |
 | `log.pruned`, `log.dropped` | A prune, or steps dropped while the database was away. |
 | `event.<type>` | A domain event, such as `event.turn_settled`. |
@@ -360,14 +361,35 @@ bot config path                        # all five botd directories
 
 Reads, changes and checks configuration. [Configuration](./configuration.md#the-bot-config-command) lists every key.
 
+`set` and `unset` print the change as a diff, or say that the file already said so. When a server runs, they go to it: it checks a change from a bot's agent against that bot's [`[access]`](./configuration.md#access), and a change from you against nothing, and it records each as a `config.changed` step in [`bot log`](#bot-log). With no server running, only you can be asking, and the files are changed directly. A change that waits for your yes prints `waiting` and the decision's id, and is answered with [`bot decide`](#bot-decide). An agent that botd runs for a bot is told apart from you by the process its command runs in, and its steps are authored by the bot, with `tool` as the way they came.
+
 | Command | What it does |
 | --- | --- |
 | `path [kind]` | Print a botd directory (`config`, `data`, `state`, `cache`, `runtime`), or all five. |
 | `get <key>` | Print a key's effective value and the layer it came from. |
-| `set <key> <value>` | Validate a value, then write it to `config.toml` in place. |
-| `unset <key>` | Remove a key from `config.toml`, so its default applies. |
+| `set [--bot <name> \| --profile <name>] <key> <value>` | Validate a value, then write it in place: to `config.toml`, or to a bot's file or a profile. |
+| `unset [--bot <name> \| --profile <name>] <key>` | Remove a key, so its default applies. |
 | `check [file]` | Validate the configuration, or one config, bot, profile or `.botd.toml` file. |
 | `schema` | Print the schema: `--format json` (for editor completion) or `markdown`, and `--file config`, `project`, `bot` or `profile`. |
+
+## `bot soul`
+
+```sh
+bot soul show writer
+echo "# writer\nPlain and dry." | bot soul edit writer
+bot soul edit writer          # opens $EDITOR on a terminal
+```
+
+Reads and writes a bot's [soul](./souls.md). `show <bot>` prints it. `edit <bot>` reads the new text from standard input when it is not a terminal and opens `$EDITOR` when it is. The change is checked and recorded like any [`bot config`](#bot-config) change, and what happens to it follows the `soul` key of the bot whose soul it is: `ask` waits for your yes in the decision queue, `tell` writes it at once, and `locked` refuses an agent. You are never held to those.
+
+## `bot help`
+
+```sh
+bot help --agent
+bot help config set
+```
+
+`bot help <command>` prints that command's help. `bot help --agent` prints the whole command reference an agent reads: a preface on how access works, then a section for every command and subcommand, made from the commands themselves, so it names every command `bot` has and cannot go stale. The built-in botd skill points each agent botd runs at it.
 
 ## `botd`
 
