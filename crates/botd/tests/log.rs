@@ -477,7 +477,13 @@ async fn follow_prints_new_steps_once() {
     }
     std::thread::sleep(Duration::from_secs(3));
     first.extend(std::iter::from_fn(next));
-    let last_two: Vec<&Value> = earlier.iter().rev().take(2).rev().collect();
+    // The last two in the order they were written, which is the order -f
+    // goes by. The order of `earlier` is the order the steps happened in,
+    // and a step can be stamped a few microseconds before the event of the
+    // command it belongs to while the event is written first.
+    let mut written: Vec<&Value> = earlier.iter().collect();
+    written.sort_by_key(|row| (row["written"].as_str(), row["id"].as_str()));
+    let last_two: Vec<&Value> = written.iter().rev().take(2).rev().copied().collect();
     assert_eq!(first.iter().collect::<Vec<_>>(), last_two);
 
     // Then the steps of a new one, each once.
