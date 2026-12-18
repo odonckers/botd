@@ -621,7 +621,7 @@ ael.Invariant("secrets_stay_out_of_the_record") {
     statement = "No thread token, device token, database password or value of a config key marked secret is written to a step or an event. Adapters redact them from prompts, tool input and tool output before recording."
     rationale = "The record is kept forever and bots can read it. A secret in it would leak to every reader for good."
     category = "security"
-    scope = [ref.component("store"), ref.component("engine"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp")]
+    scope = [ref.component("store"), ref.component("engine"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_api_loop")]
 }
 
 ael.Operation(ref.component("store"), "record_step") {

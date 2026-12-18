@@ -14,16 +14,16 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Notes | Docs |
 | --- | --- | --- |
-| The daemon and its user services | `botd service install` for `botd` and `botmemd`, `botd status`, and `bot` starting the daemon when none runs. | [Install](./docs/install.md) |
-| Sessions | `bot`, `bot new`, `bot attach --session` and `--thread`, and `bot sessions` with `--grep`. | [Install](./docs/install.md#start) |
-| Quick questions | `bot ask`, and resuming any session by id. `tools` in a profile is honored by the Claude Code driver only. | [Ask a quick question](./docs/ask.md) |
-| Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Talk to and change a bot](./docs/bots.md), [Give a bot a soul](./docs/souls.md) |
-| Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [Hand work to a bot](./docs/tasks.md) |
-| Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [Manage a bot's memory](./docs/memory.md) |
-| Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [Read the activity log](./docs/log.md) |
-| Providers | Claude Code, and Agent Client Protocol agents such as Mistral Vibe. | [Providers](./docs/providers.md) |
+| The daemon and its user services | `botd service install` for `botd` and `botmemd`, `botd status`, and `bot` starting the daemon when none runs. | [Install botd](./docs/install.md) |
+| Sessions | `bot`, `bot new`, `bot attach --session` and `--thread`, and `bot sessions` with `--grep`. | [Install botd](./docs/install.md#start) |
+| Quick questions | `bot ask`, and resuming any session by id. `tools` in a profile is honored by the Claude Code driver only. | [`bot ask`](./docs/commands.md#bot-ask) |
+| Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Architecture](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
+| Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [`bot run`](./docs/commands.md#bot-run) |
+| Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [`bot memory`](./docs/commands.md#bot-memory) |
+| Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
+| Providers | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Providers](./docs/providers.md) |
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
-| Project trust | `bot project trust` and `untrust`. | [Trust a project](./docs/trust.md) |
+| Project trust | `bot project trust` and `untrust`. | [`bot project`](./docs/commands.md#bot-project) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
 
 ### Being built in milestone 3
@@ -31,7 +31,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Feature | Docs |
 | --- | --- |
 | Bot access rules (`[access]`), approval gates (`ask_before`) and bots that message one another | [Configuration](./docs/configuration.md#access) |
-| Agents that configure botd with `bot`, and `bot help --agent` | [Set up botd](./docs/setup.md) |
+| Agents that configure botd with `bot`, and `bot help --agent` | [Set up your bots](./docs/setup.md) |
 | `bot soul edit`, `bot soul show` and the `[access] soul` setting | [Give a bot a soul](./docs/souls.md) |
 | `bot backup` and `bot restore` | |
 
@@ -39,8 +39,8 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Milestone | Docs |
 | --- | --- | --- |
-| A tab per bot in Rex, tool splits and a capture key | 4 | [A tab per bot in Rex](./docs/workflows/rex.md) |
-| The `[tools]` settings for diff, Git, Markdown and files | 4 | [Tools that work well with botd](./docs/tools.md) |
+| A tab per bot in Rex, tool splits and a capture key | 4 | [Work with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
+| The `[tools]` settings for diff, Git, Markdown and files | 4 | [Work with bots](./docs/working-with-bots.md#your-own-tools) |
 | Notifications from the daemon | 4 | [Configuration](./docs/configuration.md#notify) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
@@ -49,7 +49,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
 | A Linux desktop for bots | 11 | |
 | Skills and the marketplace | 12 | [Skills](./plans/skills.md), [Marketplace](./plans/marketplace.md) |
-| The `api` and `pi` drivers, and the Mistral API | 13 | [Providers](./docs/providers.md) |
+| The `pi` driver | 13 | [Providers](./docs/providers.md) |
 
 ### Specifications
 
@@ -89,7 +89,7 @@ You need one thing before botd is useful: Claude Code or Codex, installed and si
 - **An ordinary file.** chief is a bot file like any you would write, shown in full in the configuration docs. botd writes it only when there is no `bots/` directory, and never again, so your edits, a new name or a deletion stand. No code checks for the name.
 - **It sets botd up with you.** Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot and manage sessions. It does all of it with `bot` and the built-in botd skill, like any bot. Ask it for a writer bot, a morning routine or another memory server, and it writes the files and shows you.
 - **It cannot widen access.** chief can never give a bot more access than it has, and any change to `[access]`, `ask_before` or a permission mode waits for your yes in the decision queue.
-- **Two other ways.** Claude Code, Codex or any agent with a shell can run `bot` from outside botd, starting from `bot help --agent`. It acts as you, and its changes are in `bot log`. And every setting is a TOML file you can edit by hand. See [Set up botd](./docs/setup.md).
+- **Two other ways.** Claude Code, Codex or any agent with a shell can run `bot` from outside botd, starting from `bot help --agent`. It acts as you, and its changes are in `bot log`. And every setting is a TOML file you can edit by hand. See [Set up your bots](./docs/setup.md).
 
 ## How you work with it
 
@@ -97,7 +97,7 @@ botd lives in the terminal next to the tools you already use, and leaves your te
 
 - **A tab per bot.** `bot attach <bot>` opens the TUI on one bot and stays there. What a tab shows depends on the command that opened it, not on the directory you ran it in or on what another tab last looked at. Under Rex, the tab takes the bot's name and registers `bot attach <bot>` as its resume command, so your tabs come back after a restart.
 - **Talk to the bot, it runs the work.** Type in the bot's tab and the bot files it as a task, starts threads, and asks you for decisions. The picker in that tab lists the bot's tasks and threads. Pick a thread to read it there, or open it in a new tab with `bot attach --thread <id>`.
-- **Your tools on the right.** Diffs, Git and Markdown open in the tools you configured, such as ydiff, lazygit and leaf. Under Rex they open in a split on the right of the tab, in the directory of the thread on screen. Elsewhere `bot` hands the screen to the tool and takes it back when the tool exits. botd draws no diff viewer of its own. See [Tools that work well with botd](./docs/tools.md).
+- **Your tools on the right.** Diffs, Git and Markdown open in the tools you configured, such as ydiff, lazygit and leaf. Under Rex they open in a split on the right of the tab, in the directory of the thread on screen. Elsewhere `bot` hands the screen to the tool and takes it back when the tool exits. botd draws no diff viewer of its own. See [Work with bots](./docs/working-with-bots.md#your-own-tools).
 - **Capture from anywhere.** `bot capture "<thought>"` sends a thought to a bot, by default chief, and returns at once. The bot adds it to the task it belongs to, or makes a new task. A Rex action in `init.lua` puts the same thing behind one key: a text prompt, then `bot capture`.
 
 ## Quick questions
@@ -382,7 +382,7 @@ You can run any bot or session on Mistral, through Mistral Vibe or straight agai
 - The `acp` driver: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
 - Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and `[providers.mistral]` known by name.
 - The `pi` driver through `pi --mode rpc`, with sessions in a folder botd gives each instance and `full_access` only.
-- The `api` driver, modeled on pi: the agent loop, the conversation in the store, steer, rollback, fork and compact, and approvals through the decision queue.
+- The `api` driver, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
 - botd's own tools for the `api` driver, by kind, with commands in the process ledger, and `search` scripts for `web`.
-- The `mistral` and `openai` APIs, model lists from each API, token counts in the activity log, and `[providers.mistral-api]` known by name.
+- The `mistral` and `openai` APIs, token counts per turn, and `[providers.mistral-api]` known by name. Built. The adapter reads each API's model list, but the provider interface has no call to show it in the picker yet.
 - The spec changes: the `provider_acp`, `provider_pi` and `provider_api_loop` components, `no_unsolicited_egress` widened to the model APIs of configured instances, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.

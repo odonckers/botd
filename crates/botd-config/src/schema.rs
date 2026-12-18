@@ -253,8 +253,8 @@ table! {
 table! {
     /// `[providers.<instance>]`. Read by the server. One account on one provider CLI.
     Provider {
-        /// `claude`, `codex` or `acp`. Required for any instance not named `claude`, `codex` or
-        /// `mistral`.
+        /// `claude`, `codex`, `acp` or `api`. Required for any instance not named `claude`, `codex`,
+        /// `mistral` or `mistral-api`.
         driver: Driver = (? "the instance name"), Boot, Machine;
         /// Turn the instance off without deleting its table. Threads on a disabled instance stay
         /// readable.
@@ -284,6 +284,27 @@ table! {
         /// The file must be yours, and no other user may read or write it: the instance is not
         /// started otherwise.
         env_files: std::collections::BTreeMap<String, CredentialPath> = "{}", Live, Machine, credential;
+        /// The wire format of an `api` instance: `mistral` (Mistral's chat completions) or
+        /// `openai` (any OpenAI-compatible server, such as Ollama, LM Studio or vLLM).
+        /// Required for an `api` instance not named `mistral-api`. The `api` driver reads its key
+        /// from the instance's environment: `MISTRAL_API_KEY` for `mistral`, `OPENAI_API_KEY` for
+        /// `openai`, and none for a local server.
+        api: Api = (? r#"`"mistral"` for `mistral-api`"#), Boot, Machine;
+        /// Where an `api` instance sends its requests, such as `http://127.0.0.1:11434/v1`. The
+        /// key goes only there.
+        base_url: HttpUrl = (? r#"`"https://api.mistral.ai/v1"` for `mistral` and `"https://api.openai.com/v1"` for `openai`"#), Boot, Machine;
+        /// A script that gives an `api` instance's `web` tools a search: it gets the query as its
+        /// one argument and prints the results. Empty means the instance has `fetch` and no
+        /// `search`. An absolute path or one under `~/`.
+        search: MaybePath = r#""""#, Boot, Machine;
+        /// Hosts an `api` instance's `fetch` may reach although they are on this machine or its
+        /// network: names or addresses, with no scheme or port, as in
+        /// `["docs.internal", "10.0.0.7"]`. `fetch` refuses loopback, private, shared
+        /// (`100.64.0.0/10`), link-local, unspecified and multicast addresses, so a page the model
+        /// reads cannot send it to a service on this machine. The host of `base_url` is always
+        /// allowed. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names, and botd can check
+        /// only addresses written in the URL.
+        fetch_allow: Vec<String> = "[]", Boot, Machine;
         /// Model ids to leave out of the model picker.
         hidden_models: Vec<String> = "[]", Live, Machine;
         /// Close a session's process after this long with no turn running. The thread resumes in

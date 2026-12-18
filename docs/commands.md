@@ -1,0 +1,367 @@
+---
+title: Commands
+description: "Every command botd installs, for bot, botd and botmemd: what each one does, the options it takes, and an example you can copy and run."
+---
+
+botd installs three programs. `bot` is the one you use: it opens the terminal UI and runs every command on this page against the daemon. `botd` is the daemon, and `botmemd` the memory server beside it; you rarely run either by hand.
+
+A few rules hold for every command:
+
+- `-c table.key=value` sets a [configuration](./configuration.md) key for one run. Repeat it for more keys.
+- An id, of a task, session, thread, decision, memory or step, can be given as a prefix of it when the prefix names one thing. Lists print the fewest digits that do, eight at least.
+- A command that takes words (a prompt, a question, a thought) reads them from standard input when you give `-`, or give none and the input is not a terminal.
+- `--json` prints JSON for scripts, where a command has it.
+- Text a bot or an agent wrote prints with its control characters as spaces, so it cannot move your cursor or retitle your window.
+
+## `bot`
+
+```sh
+bot
+```
+
+Opens the terminal UI on the default bot's standing thread: chief, unless [`[bots] default`](./configuration.md#bots) names another. The [keys](./configuration.md#default-keys) are in Configuration.
+
+## `bot attach`
+
+```sh
+bot attach writer           # a bot's standing thread
+bot attach --session 4f2a   # a session
+bot attach --thread 9c1e    # any thread, a task's worker among them
+```
+
+Opens the terminal UI on one bot, session or thread. Each bot has one standing thread, the same every time: it keeps its history across restarts, and `bot sessions` does not list it. What a tab shows is fixed by the command that opened it, so it never jumps elsewhere because you changed directory.
+
+| Option | Meaning |
+| --- | --- |
+| `<bot>` | The bot to open. |
+| `--session <id>` | The session to open. |
+| `--thread <id>` | The thread to open. |
+
+## `bot bots`
+
+```sh
+bot bots
+bot bots --json   # names and ids, for scripts
+```
+
+Lists the bots and what each is doing. To add or change a bot, edit its [bot file](./configuration.md#bot-files); botd picks the change up from the bot's next turn.
+
+## `bot ask`
+
+```sh
+bot ask "how do I undo the last git rebase?"
+git log --oneline -20 | bot ask "which of these commits touched the release flow?"
+bot ask --here "where does this crate read its config?"
+```
+
+Asks a quick question with no bot: nothing is filed as a task, and nothing goes into a bot's memory. Every ask is a session of its own, so you can come back to it. The answer prints as it arrives, and `bot ask` exits when the turn ends. When standard output is not a terminal, it prints only the finished answer as plain text, which is what a launcher wants.
+
+By default an ask runs in a scratch folder under `$XDG_DATA_HOME/botd/asks/` and can only search the web. `--here` runs it in the project around the current directory and lets it read files there. The [`[ask]`](./configuration.md#ask) table sets the model, the tools (`web`, `read`, `edit`, `shell`), where it runs and the default mode.
+
+| Option | Meaning |
+| --- | --- |
+| `--continue` | Continue the newest session `bot ask` started. |
+| `-r`, `--resume <id>` | Continue any session, ask or not. |
+| `--mode once` | Print the reply and exit. |
+| `--mode continue` | Wait in the terminal for the next question. An empty line ends it. |
+| `--mode tui`, `-i` | Open the session in the terminal UI. |
+| `--here` | Ask in the project around the current directory, and let the agent read files there. |
+
+With no `--mode`, `[ask] mode` decides. Any launcher that can run a command and show its output can ask. With [fuzzel](https://codeberg.org/dnkl/fuzzel):
+
+```sh
+q=$(fuzzel --dmenu --prompt "ask: " < /dev/null) && notify-send "botd" "$(bot ask "$q")"
+```
+
+> **Partly built.** `tools` in a profile is honored by the Claude Code driver only. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+
+## `bot new`
+
+```sh
+bot new "tidy the README"
+bot new --project ~/notes --title "trip plan" < brief.md
+```
+
+Starts a plain [session](./concepts.md#sessions) on a project and prints its id. Open it with `bot attach --session <id>`.
+
+| Option | Meaning |
+| --- | --- |
+| `--project <dir>` | The project folder. The default is the Git repository around the current directory, or the directory itself. |
+| `--title <text>` | The session's title. The default is the start of the prompt. |
+
+## `bot sessions`
+
+```sh
+bot sessions                 # newest first, asks included
+bot sessions --asks          # only asks
+bot sessions --grep rebase   # only sessions where it was said
+```
+
+Lists sessions, newest first. A bot's standing thread is not a session; `bot bots` lists the bots.
+
+| Option | Meaning |
+| --- | --- |
+| `--asks` | Only sessions `bot ask` started. |
+| `--project <dir>` | Only sessions in this project folder. |
+| `--grep <text>` | Only sessions where this text was said, in a prompt or a reply, ignoring case. Searches the activity log. |
+| `--archived` | Include archived sessions. |
+| `--json` | Print JSON. |
+
+## `bot run`
+
+```sh
+bot run "Add a --json flag to bot bots."            # chief, in the folder you are in
+bot run --bot writer --project notes "Draft the release post."
+bot run --wait "Why does the build fail on main?"   # stay until it is over
+echo "Rename the old API." | bot run -
+```
+
+Hands a bot work. The bot files it as a [task](./concepts.md#tasks-and-threads) and starts threads for it. `bot run` prints the task's id, says on standard error which bot took it, and returns; the work goes on in the daemon. A busy bot takes the task when its turn ends.
+
+| Option | Meaning |
+| --- | --- |
+| `--bot <name>` | The bot to hand the work to. The default is the bot `[bots] default` names. |
+| `--project <name or path>` | Where the work happens: a project's title, or a folder on the daemon's machine. A value with a `/` in it, or that starts with `.` or `~`, is a path. The default is the folder you ran `bot` in. |
+| `--title <text>` | A line to show for the task. The default is the prompt's first line. |
+| `--wait` | Stay attached, print each status line and each decision the task waits on, then the summary. Exits 0 when the task is done, and 1 when it failed or was cancelled, with the reason on standard error. |
+
+## `bot capture`
+
+```sh
+bot capture "the export button does nothing on Safari"
+bot capture --bot writer --project notes "the intro needs a story, not a list"
+```
+
+Hands a bot a thought that is not yet work, and returns as soon as the daemon has stored it. The bot reads it in order with everything else and files it as a **note** on an open task, a **subtask** of one, or a **task** of its own, and the capture records where it went. Until the bot files it, it stays among the bot's unfiled captures, and a restart does not lose it. A capture the bot read and left unfiled shows in `bot decide` until it is filed.
+
+| Option | Meaning |
+| --- | --- |
+| `--bot <name>` | As for `bot run`. |
+| `--project <name or path>` | Where a task made from the thought runs. A thought names no project unless you give one. |
+| `--command-id <uuid>` | Store the thought under this id. Sent again under the same id, it is stored once. When `bot` cannot tell whether the daemon stored it, it prints the id so you can try again with it. |
+
+## `bot tasks`
+
+```sh
+bot tasks          # open tasks as a tree
+bot tasks --all    # finished tasks too
+```
+
+Lists tasks, oldest first, one a line: the start of its id, its phase, its bot, its title and, for an open task, the bot's latest status line. Subtasks are indented under their parent, and a task waiting on you is marked.
+
+| Option | Meaning |
+| --- | --- |
+| `--all` | Show finished tasks too. |
+| `--bot <name>` | Show only this bot's tasks. |
+| `--json` | Print JSON. |
+
+## `bot task`
+
+```sh
+bot task 0193b0a1
+bot task 0193b0a1 --cancel
+```
+
+Shows one task in full: its brief, journal, notes, outcome, subtasks, and its threads, each under the thread that started it. `--cancel` cancels the task and the subtasks under it: their worker threads stop, and their open decisions are withdrawn. `--json` prints JSON. The data comes from the [wire protocol](./specs/wire/frames.md#tasks), so a front end of your own can show the same.
+
+## `bot decide`
+
+```sh
+bot decide                       # everything waiting on you
+bot decide 0193b0a2 "ship it"    # answer one, with an option or your own words
+bot decide 0193b0a2 -a scope=small -a deadline=friday
+```
+
+Lists the decisions waiting on you, oldest first, or answers one. The queue holds a bot's or worker's questions (`raise_decision`), a provider's approvals and questions in any thread, and items that need an action rather than an answer: a memory server that cannot be reached or refuses a bot's credentials, or a capture read and not filed. Those leave by themselves when the cause is gone.
+
+The agent that asked is not held up. Your answer reaches it later as a message in its thread, even after its turn ended or the daemon restarted. `bot decide` refuses to run inside a provider session, so an agent cannot answer for you.
+
+| Option | Meaning |
+| --- | --- |
+| `<id> <answer>` | The decision, and an option's id or label, or free text. |
+| `-a`, `--answer <question=answer>` | For a request with several questions. Repeatable. |
+| `--command-id <uuid>` | As for `bot capture`. A second try after an answer got through says it is answered already. |
+
+## `bot memory`
+
+```sh
+bot memory list scout                 # newest first
+bot memory search scout seed list     # best match first
+bot memory show scout 01938a6e
+bot memory edit scout 01938a6e        # opens it in $EDITOR
+bot memory pin scout 01938a6e         # it stands in every priming
+bot memory export scout ./scout-memory
+```
+
+Sees and fixes what a bot remembers, through the memory server that [`memory.server`](./configuration.md#memory) names, [Bot memory](./botmemd.md) by default. A call the server does not offer is reported, not faked. Add `--person` to any of them to work on your own mind, which every bot reads.
+
+| Command | What it does |
+| --- | --- |
+| `list <bot>` | Memories, newest first. `--kind` (episode, fact, intent, trait), `--pinned`, `--limit`. |
+| `search <bot> <words>` | Memories that match, best first. |
+| `show <bot> <id>` | One memory. |
+| `edit <bot> <id>` | Opens its text in `$EDITOR`, and saves it if it changed. |
+| `pin <bot> <id>`, `unpin <bot> <id>` | Make a memory stand in every priming, or let it go. |
+| `forget <bot> <id>` | Forget a memory. |
+| `export <bot> <dir>`, `import <bot> <dir>` | Write the mind to a folder as Markdown files, or add one. An imported file whose id the mind holds replaces that memory. |
+| `login <bot>` | Store the bot's token for a server reached over TCP, read from standard input, in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`. Tokens never go in `config.toml`. |
+
+An export or import travels in one message of the [wire protocol](./specs/wire/framing.md), at most 16 MiB; with botmemd, copy the mind's folder for anything larger. The server gets two minutes for an export or import, and ten seconds for any other call. This build reaches a server over TCP only with `http://` on a loopback address.
+
+## `bot log`
+
+```sh
+bot log                                         # the newest 100 steps
+bot log --kind 'tool.*' --since 2h --grep cargo
+bot log --spans                                 # one line a span, with how long it ran
+bot log -f                                      # follow new steps
+```
+
+Reads the activity log: every step botd took, a prompt sent, a reply received, a tool call, a wait for the model, a decision, a memory call, a command refused, with the domain events beside them. It prints the newest steps, oldest first, one a line:
+
+```
+e00e4b4b  2026-12-18 00:45:44.589    prompt.sent               68701036           say hello again
+3d017218  2026-12-18 00:45:44.589  > model.wait                68701036           waiting for the model
+8c8c3898  2026-12-18 00:45:44.590  < model.wait                68701036           the wait ended: item
+```
+
+The columns are the end of the step's id, its time in UTC, a mark (`>` starts a span, `<` ends one), its kind, whose it is (the bot, then the end of the thread's id), and a summary of at most 120 characters. When more steps match, the next page's cursor prints on standard error; pass it to `--after` with the same `--order`.
+
+Every filter you give must hold. A time is a duration ago (`30s`, `15m`, `2h`, `7d`, `1w`), a date (midnight UTC) or an RFC 3339 instant.
+
+| Option | Meaning |
+| --- | --- |
+| `--bot <name or id>` | This bot's steps. Events have no bot: use `--thread` with its standing thread. |
+| `--session <id>` | This session's steps. A session's id is its thread's. |
+| `--thread <id>` | This thread's steps, by its full id. |
+| `--task <id>` | This task's steps. |
+| `--kind <pattern>` | This kind, where `*` matches any run of characters. Repeatable. |
+| `--since <when>`, `--until <when>` | Steps from or up to this time. |
+| `--grep <text>` | Steps whose summary or body holds the text, ignoring case. |
+| `--spans` | One line a span in place of its two rows, with how long it ran, or `open`. |
+| `--open` | The spans that have not ended. |
+| `--order asc`, `--order desc` | Oldest first from the oldest, or newest first from the newest. |
+| `--limit <n>` | At most `n`, 1 to 1000. The default is 100. |
+| `--after <cursor>` | The page after a cursor. |
+| `--json` | One JSON object a line, with the fields the [wire protocol](./specs/wire/frames.md#reading-the-activity-log) names. |
+| `-f`, `--follow` | Print the last steps, then each new one as it is written, checking once a second. Takes the filters, but not `--since`, `--until`, `--after`, `--order`, `--spans` or `--open`. |
+
+The kinds:
+
+| Kind | Records |
+| --- | --- |
+| `prompt.sent`, `reply.received` | A prompt reached the provider, with the message, model and permission mode; a reply settled. |
+| `model.wait`, `tool.call`, `turn` | Spans: a wait for the model, one tool call, one turn. |
+| `decision.raised`, `decision.answered`, `decision.withdrawn`, `decision.expired` | A span for a request that waits on you: raised, then answered, withdrawn by the provider, or expired with its turn. |
+| `session.started`, `session.stopped` | botd opened or closed a provider session. |
+| `memory.prime`, `memory.remember`, `memory.curate` | A call to the memory server. |
+| `bot.soul_refused`, `bot.remember_dropped` | A turn ran with no soul, or was never recorded in memory. The summary says why. |
+| `command.refused` | A command the server did not accept, and why. |
+| `log.pruned`, `log.dropped` | A prune, or steps dropped while the database was away. |
+| `event.<type>` | A domain event, such as `event.turn_settled`. |
+
+**Who reads what.** You read everything. An agent that runs `bot log` from its shell reads only its own session's steps and events; botd tells which session by the provider process the connection comes from, and refuses with `forbidden` when it cannot tell. PostgreSQL enforces this with a role per session that sees only its rows, in a read-only transaction stopped after 10 seconds. An agent cannot prune. botd needs a database user that can create roles; for your own server, grant `CREATEROLE` to the user in [`store.database`](./configuration.md#store).
+
+**Limits.** A statement runs at most 10 seconds. An answer holds at most 8 MiB. Agents' questions take turns, eight at once, and never hold up yours.
+
+> **Partly built.** `--task` matches nothing until tasks record their steps, and a step does not yet record which device or bot caused it. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+
+### `bot log show`
+
+```sh
+bot log show e00e4b4b
+```
+
+Prints one step, or one span by its start id, with every field and its body as JSON. Give the end of the id from the listing, eight hex digits at least. A body too large for its row is kept in a file under `$XDG_DATA_HOME/botd/attachments/`, and `show` reads it back.
+
+### `bot log sql`
+
+```sh
+bot log sql "select kind, count(*) as n from activity group by kind order by n desc"
+```
+
+Runs one read-only `select`, `with`, `values` or `table` statement and prints a tab-separated table. A statement that tries to write, change its role or run a second statement fails and does nothing. `--limit` sets the most rows, 1 to 1000, the default; `--json` prints `columns`, `rows` and `truncated`.
+
+| Relation | Holds |
+| --- | --- |
+| `activity` | Every step and event: `id`, `at`, `bot`, `session`, `thread`, `task`, `turn`, `kind`, `phase`, `span`, `origin`, `summary`, `body`, `body_attachment`, `written`. |
+| `spans` | One row a span: `span`, `kind`, `bot`, `session`, `thread`, `task`, `turn`, `origin`, `summary`, `started`, `ended`, `duration`, `open`, `start_id`, `end_id`, `start_body`, `end_body`, `start_attachment`, `end_attachment`. |
+| `steps`, `events` | The tables behind `activity`. |
+
+`bot` is a bot's id, not its name. `body` is `jsonb`, so a query can reach into it with `body->'message'->>'text'`.
+
+### `bot log prune`
+
+```sh
+bot log prune --before 90d
+```
+
+Deletes the steps recorded before a time, and the body files no remaining step or event uses. It never deletes an event, only you can run it, and nothing is pruned unless you do. botd records it as a `log.pruned` step. A file that could not be removed stays queued, and the next prune removes it.
+
+## `bot backup`
+
+```sh
+bot backup [<folder>]
+```
+
+Copies the database and its attachments into a new folder, `$XDG_DATA_HOME/botd/backups/botd-<time>/` or the folder you name, which must not exist yet. See [Back up and restore](./backup.md).
+
+## `bot restore`
+
+```sh
+bot restore <folder>
+```
+
+Loads a backup into an empty database, with the server stopped. See [Back up and restore](./backup.md).
+
+## `bot project`
+
+```sh
+bot project trust            # the project around the current directory
+bot project trust ~/src/app
+bot project untrust
+```
+
+Trusts a project, or takes trust back. Until you trust it, a session runs Claude Code with only your own settings in `~/.claude`, so a cloned repository cannot run code as you before you have read it. botd passes `--setting-sources user`, and Claude Code skips what the project supplies: `.claude/settings.json` and `settings.local.json` with their hooks, `env` and helpers; the MCP servers in `.mcp.json`; `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`; and the project's skills, commands and subagents.
+
+Every project starts untrusted. The project must already exist on the server, so start a session in it first. A change applies from each session's next turn.
+
+> **Not built yet.** botd does not ask you in the decision queue when an untrusted project has its own settings.
+
+## `bot config`
+
+```sh
+bot config get threads.default_model   # the value, and the layer it came from
+bot config set tui.border flat
+bot config check                       # validate everything
+bot config path                        # all five botd directories
+```
+
+Reads, changes and checks configuration. [Configuration](./configuration.md#the-bot-config-command) lists every key.
+
+| Command | What it does |
+| --- | --- |
+| `path [kind]` | Print a botd directory (`config`, `data`, `state`, `cache`, `runtime`), or all five. |
+| `get <key>` | Print a key's effective value and the layer it came from. |
+| `set <key> <value>` | Validate a value, then write it to `config.toml` in place. |
+| `unset <key>` | Remove a key from `config.toml`, so its default applies. |
+| `check [file]` | Validate the configuration, or one config, bot, profile or `.botd.toml` file. |
+| `schema` | Print the schema: `--format json` (for editor completion) or `markdown`, and `--file config`, `project`, `bot` or `profile`. |
+
+## `botd`
+
+```sh
+botd service install   # a systemd user unit on Linux, a launchd agent on macOS
+botd status            # are botd and botmemd installed and running, and where are their sockets and data
+```
+
+The daemon. Run with no command, it serves in the foreground. `botd service install` registers it as a user service, and botmemd's too unless `memory.server` names another server, then prints how to start them. Without a service, `bot` starts `botd` in the background when none is running.
+
+## `botmemd`
+
+```sh
+botmemd service install
+botmemd service uninstall   # once another memory server replaces it
+```
+
+The memory server that ships with botd. Run with no command, it serves in the foreground. [Bot memory](./botmemd.md) says where it keeps its files and how it fills a priming.

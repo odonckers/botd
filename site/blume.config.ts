@@ -33,49 +33,27 @@ export default defineConfig({
     fonts: { display: inter, body: inter, mono: jetbrainsMono },
   },
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
-  // The sidebar is sorted by kind of page, so each section can take more
-  // pages without a rename: do something first, then guides by task, the
-  // ideas behind botd, lookups, and building your own part of botd on its
-  // protocols. Status, plans and the brand live in the repository.
-  // The landing page routes each kind of reader to one of them.
+  // Four sections in reading order, each named with one noun and opened by
+  // a root page of the same title. Pages that do a task are titled with a
+  // verb ("Install botd"); every other page with a noun ("Commands").
+  // Status, plans and the brand live in the repository.
   navigation: {
     sidebar: [
-      { label: "Get started", items: ["/install", "/first-task", "/setup"] },
-      {
-        label: "Guides",
-        root: "/guides",
-        items: [
-          "/ask",
-          "/bots",
-          "/souls",
-          "/memory",
-          "/tasks",
-          "/trust",
-          "/log",
-          "/backup",
-          { label: "Ways to work", root: "/workflows", items: ["/workflows/rex", "/workflows/terminal", "/tools"] },
-        ],
-      },
+      { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/setup", "/working-with-bots", "/backup"] },
       { label: "Architecture", root: "/concepts", items: ["/why", "/architecture"] },
-      { label: "Reference", root: "/reference", items: ["/configuration", "/providers", "/botmemd"] },
+      { label: "Reference", root: "/reference", items: ["/commands", "/configuration", "/souls", "/providers", "/botmemd"] },
       {
-        label: "Build on botd",
-        root: "/build",
+        label: "Protocols",
+        root: "/protocols",
         items: [
-          "/build/front-end",
-          "/build/memory-server",
-          {
-            label: "Specifications",
-            root: "/specs",
-            items: [
-              "/specs/wire",
-              "/specs/wire/framing",
-              "/specs/wire/frames",
-              "/specs/agent-tools",
-              "/specs/priming",
-              "/specs/memory",
-            ],
-          },
+          "/protocols/front-end",
+          "/protocols/memory-server",
+          "/specs/wire",
+          "/specs/wire/framing",
+          "/specs/wire/frames",
+          "/specs/agent-tools",
+          "/specs/priming",
+          "/specs/memory",
         ],
       },
     ],
@@ -103,5 +81,20 @@ export default defineConfig({
     { from: "/memory/priming", to: "/specs/priming", status: 301 },
     { from: "/memory/protocol", to: "/specs/memory", status: 301 },
     { from: "/memory/botmemd", to: "/botmemd", status: 301 },
+    { from: "/guides", to: "/commands", status: 301 },
+    { from: "/build", to: "/protocols", status: 301 },
+    { from: "/build/front-end", to: "/protocols/front-end", status: 301 },
+    { from: "/build/memory-server", to: "/protocols/memory-server", status: 301 },
+    { from: "/specs", to: "/protocols#specifications", status: 301 },
+    { from: "/ask", to: "/commands#bot-ask", status: 301 },
+    { from: "/bots", to: "/concepts#bots", status: 301 },
+    { from: "/memory", to: "/commands#bot-memory", status: 301 },
+    { from: "/tasks", to: "/commands#bot-run", status: 301 },
+    { from: "/trust", to: "/commands#bot-project", status: 301 },
+    { from: "/log", to: "/commands#bot-log", status: 301 },
+    { from: "/workflows", to: "/working-with-bots", status: 301 },
+    { from: "/workflows/rex", to: "/working-with-bots#in-rex-or-any-terminal", status: 301 },
+    { from: "/workflows/terminal", to: "/working-with-bots#in-rex-or-any-terminal", status: 301 },
+    { from: "/tools", to: "/working-with-bots#your-own-tools", status: 301 },
   ],
 });

@@ -60,7 +60,7 @@ A backup holds what only the database and its attachments hold. The rest is plai
 | `$XDG_DATA_HOME/botd/server/`, `client/` | The server's certificate and the credentials of paired devices.                        | Copy them if you do not want to pair again.                     |
 | `$XDG_DATA_HOME/botd/postgres.password`  | The password of the managed cluster. A restore makes a new cluster with a new password. | Not needed.                                                     |
 
-Roles and grants are not in the dump either. The roles that limit what an agent reads from the [activity log](./log.md#what-an-agent-can-read) belong to the PostgreSQL server, not to the database, and carry the log's id in their names. botd makes them again, with their grants, the first time an agent reads the log after a restore, and the table of who may reach what is in the dump.
+Roles and grants are not in the dump either. The roles that limit what an agent reads from the [activity log](./commands.md#bot-log) belong to the PostgreSQL server, not to the database, and carry the log's id in their names. botd makes them again, with their grants, the first time an agent reads the log after a restore, and the table of who may reach what is in the dump.
 
 The dump holds the password of the activity log's login, in the `meta` table, because the database needs it to make that role again. Treat a dump as a secret while the database it came from is in use. `bot restore` removes the copy it loads, so the restored database makes a new password the first time the log is read, and the old one opens nothing there.
 

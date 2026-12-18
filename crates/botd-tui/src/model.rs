@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use botd_client::domain::{RequestAnswer, RequestId, ThreadId, TurnId};
+use botd_client::domain::{DecisionAnswer, DecisionId, RequestAnswer, RequestId, ThreadId, TurnId};
 use botd_client::{ShellMirror, Status, ThreadMirror, View};
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 
@@ -147,6 +147,9 @@ pub struct Model {
     pub size: (u16, u16),
     /// The open request last seen, so a new one can take focus once.
     pub seen_request: Option<RequestId>,
+    /// The agent's question the composer answers, chosen in the task
+    /// pane. The next message sent on its thread is the answer.
+    pub answering: Option<DecisionId>,
     /// The last failure, shown until the next key.
     pub notice: Option<String>,
     pub quit: bool,
@@ -163,6 +166,7 @@ impl Model {
             scroll: 0,
             side_selected: 0,
             seen_decisions: None,
+            answering: None,
             folded: HashSet::new(),
             spin: 0,
             side_toggled: false,
@@ -252,6 +256,11 @@ pub enum Command {
     Answer {
         request: RequestId,
         answer: RequestAnswer,
+    },
+    /// Answers a decision an agent raised.
+    Decide {
+        decision: DecisionId,
+        answer: DecisionAnswer,
     },
     Interrupt(TurnId),
 }

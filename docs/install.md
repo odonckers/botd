@@ -1,5 +1,5 @@
 ---
-title: Install
+title: Install botd
 description: Install botd with one command, Homebrew or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
 ---
 
@@ -88,13 +88,13 @@ cargo install --locked --path crates/botd
 bot
 ```
 
-`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. [Hand your first task to a bot](./first-task.md) walks you through a first run. To start a plain session from a script instead:
+`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. [Hand a bot its first task](./first-task.md) walks you through a first run. To start a plain session from a script instead:
 
 ```sh
 bot new "explain this repository"
 ```
 
-Before botd runs an agent with a project's own settings, hooks and MCP servers, you trust the project. See [Trust a project](./trust.md).
+Before botd runs an agent with a project's own settings, hooks and MCP servers, you trust the project. See [`bot project`](./commands.md#bot-project).
 
 ## Run the daemon
 

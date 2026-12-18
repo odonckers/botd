@@ -1,5 +1,5 @@
 ---
-title: Hand your first task to a bot
+title: Hand a bot its first task
 description: "A first run of botd: talk to chief, the bot botd starts with, hand it a small task in a folder of yours, and read every step it took."
 ---
 
@@ -7,7 +7,7 @@ In this tutorial you talk to chief, the bot botd starts with, hand it a small ta
 
 ## What you need
 
-- botd installed, as [Install](./install.md) says.
+- botd installed, as [Install botd](./install.md) says.
 - [Claude Code](https://code.claude.com), installed and signed in.
 - A folder with a few files in it, such as a repository you know.
 
@@ -64,6 +64,6 @@ You talked to a bot in its standing thread, handed it a task with `bot run`, fol
 
 ## Next
 
-- [Set up botd](./setup.md): make more bots, and change what chief and the others do.
-- [Hand work to a bot](./tasks.md): captures, decisions and everything `bot run` can take.
-- [Concepts](./concepts.md): what bots, tasks, threads and sessions are, and how they relate.
+- [Set up your bots](./setup.md): make more bots, and change what chief and the others do.
+- [Commands](./commands.md): `bot run`, `bot capture`, `bot decide` and every other command.
+- [Architecture](./concepts.md): what bots, tasks, threads and sessions are, and how they relate.
