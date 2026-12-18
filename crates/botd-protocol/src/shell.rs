@@ -78,7 +78,8 @@ pub struct TaskSummary {
     pub threads: Vec<ThreadId>,
     pub created_at: Timestamp,
     /// The time of the task's latest event or of the latest event of one of
-    /// its threads, to the second.
+    /// its threads, to the millisecond. A thread's event that changes nothing
+    /// else of the summary is not sent as a change.
     pub updated_at: Timestamp,
 }
 

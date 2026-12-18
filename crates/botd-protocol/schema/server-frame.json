@@ -3540,7 +3540,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "The time of the task's latest event or of the latest event of one of\nits threads, to the second.",
+          "description": "The time of the task's latest event or of the latest event of one of\nits threads, to the millisecond. A thread's event that changes nothing\nelse of the summary is not sent as a change.",
           "$ref": "#/$defs/Timestamp"
         }
       },
