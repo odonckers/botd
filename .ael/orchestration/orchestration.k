@@ -979,7 +979,7 @@ ael.Invariant("bot_reach_is_checked") {
 
 ael.Invariant("bot_tree_has_no_loops") {
     title = "The reporting tree has no loops"
-    statement = "Following `reports_to` from any bot reaches a bot that reports to the user. A set of bot files that would make a loop, or a `reports_to` that names no configured bot, is a config error that names the bots involved, and those bots keep their last valid access until it is fixed."
+    statement = "Following `reports_to` from any bot reaches a bot that reports to the user. A set of bot files that would make a loop, or a `reports_to` that names no configured bot, is a config error that names the bots involved, and those bots keep their persona and their place in the tree, and none of the reach their last file gave, until it is fixed."
     rationale = "Escalation climbs the tree and groups such as `team` walk down it. A loop would make both run forever."
     category = "consistency"
     scope = [ref.component("config"), ref.component("engine")]
@@ -987,7 +987,7 @@ ael.Invariant("bot_tree_has_no_loops") {
 
 ael.Invariant("bot_chains_are_bounded") {
     title = "Chains between bots are bounded"
-    statement = "Every message, hand-off and escalation carries a step count: one when the turn that sent it was started by the user, a routine or a schedule, and one more than the item that started the turn otherwise. The count rides on the inbox item, the worker and the task, so a bot cannot reset it. A step whose count would pass `bots.max_hops` is refused and raised as an attention item. A task cannot be handed to a bot that an open task of the caller came through, nor back to the caller's own bot."
+    statement = "Every message, hand-off and escalation carries a step count: one when the turn that sent it was started by the user, a routine or a schedule, and one more than the item that started the turn otherwise. The count rides on the inbox item, the turn, the worker's result and the task, and is counted once, when the item enters the inbox, so a bot cannot reset it, and a call made outside a turn, or a result whose turn is gone, is refused or counts as the limit. A step whose count would pass `bots.max_hops` is refused and raised as an attention item. A task cannot be handed to a bot that an open task of the caller came through, nor back to the caller's own bot."
     rationale = "Two bots allowed to talk could otherwise answer each other forever and spend the user's tokens with nobody watching."
     category = "liveness"
     scope = [ref.component("engine")]
@@ -1011,7 +1011,7 @@ ael.Invariant("handed_off_work_returns") {
 
 ael.Config(ref.component("engine"), "bot_access") {
     title = "The `[access]` table of a bot file"
-    statement = "`reports_to` (a bot name, empty for the user), `talk_to` and `delegate_to` (lists of bot names, addresses of bots on linked daemons such as `support@acme`, and groups: `manager`, `reports`, `team`, `peers`, `all`), `escalate` (boolean), `oversee` (`none`, `reports` or `team`), `sessions` (`none`, `start` or `manage`), `create_bots` (`no`, `ask` or `yes`), `configure` (what the bot may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`), `people` (which members may use the bot on a shared daemon, see `bot_people`), and `ask_before` (a list of steps: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`). Groups are resolved from the bot files at each request. Defaults: no manager, no one to talk to, `delegate_to = [\"reports\"]`, `escalate = true`, `oversee = \"none\"`, `sessions = \"none\"`, `create_bots = \"no\"`, `configure = []`, `ask_before = []`. Profiles and `[threads]` take `ask_before` too."
+    statement = "`reports_to` (a bot name, empty for the user), `talk_to` and `delegate_to` (lists of bot names, addresses of bots on linked daemons such as `support@acme`, and groups: `manager`, `reports`, `team`, `peers`, `all`), `escalate` (boolean), `oversee` (`none`, `reports` or `team`), `sessions` (`none`, `start` or `manage`), `create_bots` (`no`, `ask` or `yes`), `configure` (what the bot may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`), `people` (which members may use the bot on a shared daemon, see `bot_people`), and `ask_before` (a list of steps: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`). Groups are resolved from the bot files at each request. Defaults: no manager, no one to talk to, `delegate_to = []`, `escalate = true`, `oversee = \"none\"`, `sessions = \"none\"`, `create_bots = \"no\"`, `configure = []`, `ask_before = []`. Profiles and `[threads]` take `ask_before` too."
     set_at = "dynamic"
 }
 
@@ -1059,14 +1059,14 @@ ael.Operation(ref.component("engine"), "hand_off_task") {
     interface = ref.interface("agent_tools")
     calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
     writes = [ref.component("engine").state("task"), ref.component("engine").state("bot"), ref.component("engine").state("inbox")]
-    pre = ["The caller serves the task it hands off from. The command carries a unique command id."]
+    pre = ["The receiver is in the caller's `delegate_to` and has a standing thread, and a task the hand-off is named under, when there is one, is an open task of the caller. The command carries a unique command id."]
     post = [
-        "The new task starts queued in the receiver's inbox, and the task it came from lists it, in one commit."
-        "When `ask_before` gates it, nothing is created until the user approves."
+        "The hand-off is recorded on the caller's bot stream, and the task it is named under, when there is one, lists it, in one commit. The receiving bot then takes it as its own queued task through an effect under the effect's own id, so it is taken once. A receiver that is gone or refuses it ends the hand-off as failed, and the caller reads that as the outcome."
+        "When `ask_before` gates it, nothing is recorded until the user approves, and it is then done exactly as the user read it."
     ]
     errors = {
         NotAllowed = "The caller's `delegate_to` does not include the receiver."
-        NoSuchBot = "The named bot is not configured."
+        NoSuchBot = "No bot the caller can reach has that name, or the bot has no standing thread yet."
         NoSuchTask = "The task to hand off from is not one the caller serves."
         WouldLoop = "The receiver already coordinates a task this one was handed off from."
         TooManyHops = "The chain passed `bots.max_hops`. An attention item is raised."
@@ -1081,7 +1081,10 @@ ael.Operation(ref.component("engine"), "escalate") {
     interface = ref.interface("agent_tools")
     calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
     writes = [ref.component("engine").state("inbox"), ref.component("engine").state("bot")]
-    post = ["The escalation names the task, the bot it came from and its hop count."]
+    post = [
+        "The escalation names the task, the bot it came from and its hop count."
+        "When `ask_before` holds `message_bot`, an escalation to a bot waits for the user's approval as a message does."
+    ]
     errors = {
         NotAllowed = "The caller's bot has `escalate = false`."
         TooManyHops = "The chain passed `bots.max_hops`. An attention item is raised."
@@ -1098,12 +1101,13 @@ ael.Operation(ref.component("engine"), "create_bot") {
     writes = [ref.component("engine").state("bot"), ref.component("engine").state("decision")]
     effects = ["io"]
     post = [
-        "The file is written only under the XDG config directory, never over an existing bot file, and records in a comment which bot made it and when."
+        "The file is written only under the XDG config directory, whole or not at all, never over an existing file, and records in a comment which bot made it."
+        "A new bot never takes the name or the identity of a bot that exists, was removed or has a file that does not load, nor of any bot whose id the name gives, nor a name that has a soul file. Only the file the user read when it waited for approval is written."
         "A bot cannot edit or remove a bot file. The user does that."
     ]
     errors = {
         NotAllowed = "The caller's `create_bots` is `no`, or the proposed access is more than the caller's own."
-        NameTaken = "A bot with that name exists."
+        NameTaken = "A bot, a removed bot, a file or a soul file already has the name, or the id the name gives."
     }
     preserves = [ref.invariant("created_bots_never_exceed_their_maker"), ref.invariant("bot_tree_has_no_loops"), ref.invariant("decision_queue_is_complete")]
     satisfies = [ref.requirement("bots_work_together"), ref.requirement("access_is_declared")]
