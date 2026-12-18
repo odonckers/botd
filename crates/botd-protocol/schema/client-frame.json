@@ -1186,35 +1186,6 @@
           ]
         },
         {
-          "description": "Answers a decision an agent raised, which waits on the thread that\nraised it. A command id the server has seen returns the first\noutcome and changes nothing, as `thread_command` does.",
-          "type": "object",
-          "properties": {
-            "answer": {
-              "$ref": "#/$defs/DecisionAnswer"
-            },
-            "command_id": {
-              "$ref": "#/$defs/CommandId"
-            },
-            "decision": {
-              "$ref": "#/$defs/DecisionId"
-            },
-            "method": {
-              "type": "string",
-              "const": "answer_decision"
-            },
-            "thread": {
-              "$ref": "#/$defs/ThreadId"
-            }
-          },
-          "required": [
-            "method",
-            "thread",
-            "decision",
-            "command_id",
-            "answer"
-          ]
-        },
-        {
           "description": "Fetches the output body of a command or tool item, which a thread\nsnapshot leaves out.",
           "type": "object",
           "properties": {

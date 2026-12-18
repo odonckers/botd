@@ -133,13 +133,23 @@ impl TaskReport {
 }
 
 /// What a journal line is.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum JournalKind {
     /// The bot reported progress.
     #[default]
     Status,
     /// The bot added what the person handed it, which is not progress.
     Note,
+}
+
+impl JournalKind {
+    /// For `skip_serializing_if`: a status line is the default and is left
+    /// out of the wire.
+    pub const fn is_status(&self) -> bool {
+        matches!(self, Self::Status)
+    }
 }
 
 /// One line in a task's journal.

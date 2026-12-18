@@ -8,14 +8,17 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use botd_client::domain::{
-    DecisionAnswer, DecisionKind, QuestionAnswer, RequestAnswer, RequestDetails, ThreadCommand,
+    CommandId, DecisionAnswer, DecisionKind, QuestionAnswer, RequestAnswer, RequestDetails,
+    ThreadCommand,
 };
-use botd_client::protocol::{AgentDecision, Decision, Role, ShellSnapshot, TaskSummary};
-use botd_client::{Client, Status, command_id};
+use botd_client::protocol::{
+    AgentDecision, CommandOutcome, Decision, Role, ShellSnapshot, TaskSummary,
+};
+use botd_client::{Status, command_id};
 use clap::Args;
 
 use crate::log::plain;
-use crate::session::{Failed, accepted, fail, run, shell};
+use crate::session::{Failed, fail, retried, run, shell};
 use crate::tasks::task_id;
 
 #[derive(Args)]
@@ -28,6 +31,11 @@ pub struct Decide {
     /// For a request with several questions: `QUESTION=ANSWER`. Repeatable.
     #[arg(short = 'a', long = "answer", value_name = "QUESTION=ANSWER")]
     answers: Vec<String>,
+    /// The id the answer is sent under. An answer sent again under the same
+    /// id is recorded once, so a command that did not say whether it worked
+    /// can be run again with the id it printed.
+    #[arg(long, value_name = "ID")]
+    command_id: Option<CommandId>,
 }
 
 /// One item of the queue.
@@ -57,15 +65,44 @@ pub fn decide(args: Decide, flags: &[String]) -> ExitCode {
                 "this runs inside a provider session, and an agent cannot answer decisions",
             ));
         }
-        match find(&shell, wanted)? {
-            Item::Request(decision) => answer_request(&client, decision, &args).await,
-            Item::Agent(decision) => answer_agent(&client, decision, &args).await,
+        let id = args.command_id.unwrap_or_else(command_id);
+        let (thread, command, answered) = match find(&shell, wanted, args.command_id)? {
+            Item::Request(decision) => (
+                decision.thread,
+                request_answer(decision, &args)?,
+                decision.request.to_string(),
+            ),
+            Item::Agent(decision) => (
+                decision.thread,
+                agent_answer_command(decision, &args)?,
+                decision.decision.to_string(),
+            ),
+        };
+        let outcome = retried("answering", id, async || {
+            client.thread_command(thread, id, command.clone()).await
+        })
+        .await?;
+        match outcome {
+            CommandOutcome::Accepted { .. } => {
+                eprintln!("answered {answered}");
+                Ok(())
+            }
+            CommandOutcome::Rejected { rejection } => {
+                Err(fail(format!("answering was refused: {rejection}")))
+            }
         }
     })
 }
 
 /// The one item whose id starts with `wanted`.
-fn find<'a>(shell: &'a ShellSnapshot, wanted: &str) -> Result<Item<'a>, Failed> {
+///
+/// An answer that already got through leaves nothing open, so a second try
+/// under the same `--command-id` finds none and says that is likely why.
+fn find<'a>(
+    shell: &'a ShellSnapshot,
+    wanted: &str,
+    tried: Option<CommandId>,
+) -> Result<Item<'a>, Failed> {
     let requests = shell
         .decisions
         .iter()
@@ -79,34 +116,31 @@ fn find<'a>(shell: &'a ShellSnapshot, wanted: &str) -> Result<Item<'a>, Failed> 
     let matching: Vec<Item> = requests.chain(agents).collect();
     match matching.as_slice() {
         [one] => Ok(*one),
-        [] => Err(fail(format!("no open decision has the id {wanted}"))),
+        [] => Err(fail(match tried {
+            Some(id) => format!(
+                "no open decision has the id {wanted}; if an earlier try under \
+                 `--command-id {id}` got through, it is answered already"
+            ),
+            None => format!("no open decision has the id {wanted}"),
+        })),
         _ => Err(fail(format!(
             "{wanted} names more than one decision; give more of the id"
         ))),
     }
 }
 
-async fn answer_request(client: &Client, decision: &Decision, args: &Decide) -> Result<(), Failed> {
+/// The command that answers a provider's request, from the words given.
+fn request_answer(decision: &Decision, args: &Decide) -> Result<ThreadCommand, Failed> {
     let answer = answer(&decision.details, &args.answer.join(" "), &args.answers).map_err(fail)?;
-    let command = ThreadCommand::AnswerRequest {
+    Ok(ThreadCommand::AnswerRequest {
         request: decision.request,
         answer,
-    };
-    accepted(
-        "answering",
-        client
-            .thread_command(decision.thread, command_id(), command)
-            .await,
-    )?;
-    eprintln!("answered {}", decision.request);
-    Ok(())
+    })
 }
 
-async fn answer_agent(
-    client: &Client,
-    decision: &AgentDecision,
-    args: &Decide,
-) -> Result<(), Failed> {
+/// The command that answers a decision an agent raised, from the words
+/// given.
+fn agent_answer_command(decision: &AgentDecision, args: &Decide) -> Result<ThreadCommand, Failed> {
     if decision.kind != DecisionKind::Question {
         return Err(fail(format!(
             "{} needs your attention and has no answer; it leaves the list when its cause is gone",
@@ -120,14 +154,10 @@ async fn answer_agent(
     }
     let words = args.answer.join(" ");
     let answer = agent_answer(&decision.options, &words).map_err(fail)?;
-    accepted(
-        "answering",
-        client
-            .answer_decision(decision.thread, decision.decision, command_id(), answer)
-            .await,
-    )?;
-    eprintln!("answered {}", decision.decision);
-    Ok(())
+    Ok(ThreadCommand::AnswerDecision {
+        decision: decision.decision,
+        answer,
+    })
 }
 
 /// An option when the words are one of the options, whatever their case,
@@ -149,16 +179,29 @@ fn agent_answer(options: &[String], words: &str) -> Result<DecisionAnswer, Strin
     )
 }
 
+/// The lines of the queue, oldest first: the provider's requests and the
+/// decisions agents raised, one queue, in the order they opened.
+fn queue(shell: &ShellSnapshot) -> Vec<String> {
+    let requests = shell
+        .decisions
+        .iter()
+        .map(|d| (d.raised_at, d.request.to_string(), request_line(shell, d)));
+    let raised = shell
+        .agent_decisions
+        .iter()
+        .map(|d| (d.raised_at, d.decision.to_string(), agent_line(shell, d)));
+    let mut lines: Vec<_> = requests.chain(raised).collect();
+    lines.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    lines.into_iter().map(|(_, _, line)| line).collect()
+}
+
 fn list(shell: &ShellSnapshot) {
-    if shell.decisions.is_empty() && shell.agent_decisions.is_empty() {
+    let lines = queue(shell);
+    if lines.is_empty() {
         eprintln!("no decisions are waiting");
-        return;
     }
-    for decision in &shell.decisions {
-        println!("{}", request_line(shell, decision));
-    }
-    for decision in &shell.agent_decisions {
-        println!("{}", agent_line(shell, decision));
+    for line in lines {
+        println!("{line}");
     }
 }
 
@@ -240,21 +283,22 @@ fn agent_line(shell: &ShellSnapshot, decision: &AgentDecision) -> String {
     )
 }
 
-/// What a task waits on you for, as lines of the queue: the requests and
-/// decisions of its threads, and the decisions that name it, each with its
-/// id.
+/// What a task waits on you for, as lines of the queue: the entries whose
+/// `task` it is, each with its id. The server decides what an entry waits
+/// for, and a task that has ended waits for nothing, as its summary counts.
 pub(crate) fn waiting_on(shell: &ShellSnapshot, task: &TaskSummary) -> Vec<(String, String)> {
-    let ofs = |thread| task.threads.contains(&thread);
+    if !task.phase.is_open() {
+        return Vec::new();
+    }
     let requests = shell
         .decisions
         .iter()
-        .filter(|d| ofs(d.thread))
+        .filter(|d| d.task == Some(task.id))
         .map(|d| (d.request.to_string(), request_line(shell, d)));
     let raised = shell
         .agent_decisions
         .iter()
-        .filter(|d| d.kind == DecisionKind::Question)
-        .filter(|d| d.task == Some(task.id) || ofs(d.thread))
+        .filter(|d| d.task == Some(task.id))
         .map(|d| (d.decision.to_string(), agent_line(shell, d)));
     requests.chain(raised).collect()
 }
@@ -439,6 +483,8 @@ mod tests {
                     description: None,
                 }],
             },
+            task: Some(TASK),
+            raised_at: Timestamp(0),
         };
         let lines = [
             agent_line(&shell, &question),
@@ -490,6 +536,64 @@ mod tests {
             [DecisionId::from_u128(0xd1).to_string()],
             "the question of the task, and no other thread's, and no attention item"
         );
+    }
+
+    #[test]
+    fn the_queue_is_one_list_oldest_first() {
+        let mut shell = shell();
+        let request = |n: u128, at: i64| Decision {
+            request: botd_client::domain::RequestId::from_u128(n),
+            thread: THREAD,
+            project: PROJECT,
+            turn: botd_client::domain::TurnId::from_u128(1),
+            details: RequestDetails::Question {
+                questions: Vec::new(),
+            },
+            task: None,
+            raised_at: Timestamp(at),
+        };
+        let question = |n: u128, at: i64| AgentDecision {
+            decision: DecisionId::from_u128(n),
+            raised_at: Timestamp(at),
+            ..raised(DecisionKind::Question, "Ship it?", &[])
+        };
+        shell.decisions = vec![request(0xe1, 20), request(0xe2, 40)];
+        shell.agent_decisions = vec![question(0xd1, 10), question(0xd2, 30)];
+        let lines = queue(&shell);
+        let ids: Vec<String> = lines
+            .iter()
+            .map(|l| l.split_whitespace().next().unwrap().to_owned())
+            .collect();
+        let want = [0xd1, 0xe1, 0xd2, 0xe2].map(|n| {
+            if n < 0xe0 {
+                DecisionId::from_u128(n).to_string()
+            } else {
+                botd_client::domain::RequestId::from_u128(n).to_string()
+            }
+        });
+        assert_eq!(ids, want);
+    }
+
+    #[test]
+    fn a_task_lists_what_the_server_says_waits_for_it_and_nothing_once_it_ended() {
+        let mut shell = shell();
+        // A request on another thread, which the server says is the task's.
+        shell.decisions = vec![Decision {
+            request: botd_client::domain::RequestId::from_u128(0xe1),
+            thread: ThreadId::from_u128(0x7002),
+            project: PROJECT,
+            turn: botd_client::domain::TurnId::from_u128(1),
+            details: RequestDetails::Question {
+                questions: Vec::new(),
+            },
+            task: Some(TASK),
+            raised_at: Timestamp(1),
+        }];
+        shell.agent_decisions = vec![raised(DecisionKind::Question, "Ship it?", &[])];
+        let mut task = shell.task(TASK).unwrap().clone();
+        assert_eq!(waiting_on(&shell, &task).len(), 2);
+        task.phase = botd_client::domain::TaskPhase::Cancelled;
+        assert_eq!(waiting_on(&shell, &task), []);
     }
 
     #[test]

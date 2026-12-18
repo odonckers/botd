@@ -1,11 +1,11 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId,
-    DecisionAnswer, DecisionId, Delta, InboxId, ItemId, ItemResult, LogId, MemoryAnswer,
-    MemoryCall, Mind, ModelSelection, PermissionMode, ProjectCommand, ProjectId, ProjectSelector,
-    ProviderCapabilities, ProviderInstanceId, Rejection, Sequence, StreamVersion, TaskId,
-    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId, Delta,
+    InboxId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection,
+    PermissionMode, ProjectCommand, ProjectId, ProjectSelector, ProviderCapabilities,
+    ProviderInstanceId, Rejection, Sequence, StreamVersion, TaskId, ThreadCommand, ThreadEvent,
+    ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -136,15 +136,6 @@ pub enum RequestBody {
         /// home.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<ProjectSelector>,
-    },
-    /// Answers a decision an agent raised, which waits on the thread that
-    /// raised it. A command id the server has seen returns the first
-    /// outcome and changes nothing, as `thread_command` does.
-    AnswerDecision {
-        thread: ThreadId,
-        decision: DecisionId,
-        command_id: CommandId,
-        answer: DecisionAnswer,
     },
     /// Fetches the output body of a command or tool item, which a thread
     /// snapshot leaves out.

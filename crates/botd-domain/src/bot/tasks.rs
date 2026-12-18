@@ -20,6 +20,13 @@ use crate::vocab::ThreadSpec;
 
 use super::{Bot, BotEvent};
 
+/// What a new task, subtask or task made from a thought must say: a title
+/// that fits, which may be empty, and a brief that says something.
+pub(super) fn check_new_task(title: &str, brief: &str) -> Result<(), Rejection> {
+    TextField::Title.check(title)?;
+    TextField::Brief.require(brief)
+}
+
 /// A command that asks again for what exists holds, and one that asks for
 /// something else under the same id is refused.
 fn already(same: bool) -> Result<Vec<BotEvent>, Rejection> {
@@ -56,8 +63,9 @@ impl BotEvent {
 }
 
 impl Bot {
-    /// Folds an event about the bot's tasks and their workers. The events
-    /// about the bot itself are folded by [`BotStream::apply`](super::BotStream::apply).
+    /// Folds an event about the bot's tasks and their workers, the ones that
+    /// make a task from a thought included. [`BotStream::apply`](super::BotStream::apply)
+    /// says which events come here.
     pub(super) fn apply_task(&mut self, event: &BotEvent, at: Timestamp) -> Result<(), Ignored> {
         match event {
             BotEvent::TaskSubmitted {
@@ -90,6 +98,27 @@ impl Bot {
                     TaskPhase::Working,
                     at,
                 ))?;
+            }
+            BotEvent::TaskCreated {
+                task,
+                title,
+                brief,
+                project,
+            } => self.add_task(Task::new(
+                *task,
+                None,
+                title,
+                brief,
+                *project,
+                TaskPhase::Working,
+                at,
+            ))?,
+            BotEvent::TaskNoted { task, note } => {
+                self.edit_open(*task, at)?.journal.push(JournalLine {
+                    at,
+                    kind: JournalKind::Note,
+                    line: note.clone(),
+                });
             }
             BotEvent::TaskStarted { task } => {
                 if self.open_in(*task)?.phase != TaskPhase::Queued {
@@ -135,16 +164,8 @@ impl Bot {
                     first: Some(first.clone()),
                 });
             }
-            BotEvent::BotRegistered { .. }
-            | BotEvent::BotRenamed { .. }
-            | BotEvent::BotDescribed { .. }
-            | BotEvent::BotRevived
-            | BotEvent::BotRemoved
-            | BotEvent::StandingThreadOpened { .. }
-            | BotEvent::CaptureStored { .. }
-            | BotEvent::CaptureFiled { .. }
-            | BotEvent::TaskNoted { .. }
-            | BotEvent::TaskCreated { .. } => {}
+            // Dispatched to the bot or its captures by `BotStream::apply`.
+            _ => {}
         }
         Ok(())
     }
@@ -182,8 +203,9 @@ impl Bot {
             .ok_or(Rejection::NoSuchTask { task: id })
     }
 
-    /// The task, which must be open.
-    pub(super) fn open_task(&self, id: TaskId) -> Result<&Task, Rejection> {
+    /// The task, which must be open: the rule a fact about a task is held to,
+    /// for whoever asks it on the bot's behalf.
+    pub fn open_task(&self, id: TaskId) -> Result<&Task, Rejection> {
         let task = self.known_task(id)?;
         if task.phase.is_open() {
             Ok(task)
@@ -244,11 +266,7 @@ impl Bot {
         if self.standing.is_none() {
             return Err(Rejection::NoStandingThread);
         }
-        TextField::Title.check(title)?;
-        TextField::Brief.check(brief)?;
-        if brief.trim().is_empty() {
-            return Err(Rejection::EmptyMessage);
-        }
+        check_new_task(title, brief)?;
         Ok(vec![BotEvent::TaskSubmitted {
             task,
             title: title.to_owned(),
@@ -266,10 +284,7 @@ impl Bot {
         let (field, text) = report.text();
         let Some(outcome) = report.outcome() else {
             self.open_task(task)?;
-            field.check(text)?;
-            if text.trim().is_empty() {
-                return Err(Rejection::EmptyMessage);
-            }
+            field.require(text)?;
             return Ok(vec![BotEvent::TaskReported {
                 task,
                 line: text.to_owned(),
@@ -306,11 +321,7 @@ impl Bot {
             return already(existing.filed_as(Some(parent), title, brief));
         }
         self.open_task(parent)?;
-        TextField::Title.check(title)?;
-        TextField::Brief.check(brief)?;
-        if brief.trim().is_empty() {
-            return Err(Rejection::EmptyMessage);
-        }
+        check_new_task(title, brief)?;
         Ok(vec![BotEvent::SubtaskCreated {
             task,
             parent,
@@ -338,7 +349,7 @@ impl Bot {
         }
         let found = self.open_task(task)?;
         TextField::Title.check(&spec.title)?;
-        TextField::Prompt.check(&first.message.text)?;
+        TextField::Prompt.require(&first.message.text)?;
         if found.workers.len() >= MAX_WORKERS {
             return Err(Rejection::TooManyWorkers {
                 task,

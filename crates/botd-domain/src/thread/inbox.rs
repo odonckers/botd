@@ -83,6 +83,13 @@ impl Thread {
         self.inbox.iter().rev().find(|e| e.id == item)
     }
 
+    /// What the inbox item `turn` delivers came from, when the turn delivers
+    /// one the thread still holds.
+    pub fn carried_source(&self, turn: TurnId) -> Option<InboxSource> {
+        let item = self.turn(turn)?.carries()?;
+        self.inbox_entry(item).map(InboxEntry::source)
+    }
+
     /// Where `entry` stands. A turn a snapshot window left out was long
     /// over, and delivered the item.
     pub fn inbox_state(&self, entry: &InboxEntry) -> InboxState {

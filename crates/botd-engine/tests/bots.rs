@@ -592,3 +592,48 @@ async fn an_interrupt_during_the_wait_for_priming_ends_the_turn_without_the_wait
     assert!(!log.contains("slow memory"), "{log}");
     engine.shutdown().await;
 }
+
+/// A server that is slow is not one that is down: the turn goes on without
+/// its memory, and the person is not told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_memory_server_does_not_put_an_item_in_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, _bot, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+    fake.delay_primes(Duration::from_secs(5));
+
+    send_on(&engine, thread, command(1), 0, "hello").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    let log = std::fs::read_to_string(env.log()).unwrap();
+    assert!(log.contains("your memory could not be reached"), "{log}");
+    assert_eq!(open_decisions(&engine, thread).await, []);
+    engine.shutdown().await;
+}
+
+/// A server that refuses the bot's token is named as that, and the item goes
+/// when the server takes the bot again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_memory_server_that_refuses_the_bots_token_says_so_in_the_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, fake, _bot, thread) = with_memory(dir.path(), &env, &["prime", "remember"]).await;
+    fake.refuse_agents(true);
+
+    send_on(&engine, thread, command(1), 0, "hello").await;
+    wait_phase_on(&engine, thread, turn(0), TurnPhase::Completed).await;
+    let open = open_decisions(&engine, thread).await;
+    assert_eq!(open.len(), 1, "{open:?}");
+    let said = open[0].question();
+    assert!(said.contains("refused this bot's credentials"), "{said}");
+    assert!(said.contains("does not know this bot's token"), "{said}");
+
+    fake.refuse_agents(false);
+    send_on(&engine, thread, command(2), 1, "again").await;
+    wait_phase_on(&engine, thread, turn(1), TurnPhase::Completed).await;
+    wait_until_on(&engine, thread, "the memory item to leave", |s| {
+        s.thread()
+            .is_some_and(|t| t.open_decisions().next().is_none())
+    })
+    .await;
+    engine.shutdown().await;
+}

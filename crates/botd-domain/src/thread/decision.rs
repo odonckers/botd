@@ -66,6 +66,49 @@ impl DecisionKind {
     }
 }
 
+/// What a decision is as it is raised, with what that kind takes: the task
+/// and options of a question, the cause of an attention item. An attention
+/// item has neither, so a command cannot say it has.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Raise {
+    Question {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<TaskId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+    },
+    Attention {
+        #[serde(flatten)]
+        cause: Attention,
+    },
+}
+
+impl Raise {
+    /// What the decision is, once raised.
+    const fn kind(&self) -> DecisionKind {
+        match self {
+            Self::Question { .. } => DecisionKind::Question,
+            Self::Attention { cause } => DecisionKind::Attention { cause: *cause },
+        }
+    }
+
+    fn task(&self) -> Option<TaskId> {
+        match self {
+            Self::Question { task, .. } => *task,
+            Self::Attention { .. } => None,
+        }
+    }
+
+    fn options(&self) -> &[String] {
+        match self {
+            Self::Question { options, .. } => options,
+            Self::Attention { .. } => &[],
+        }
+    }
+}
+
 /// How a person answers a decision.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -190,6 +233,17 @@ impl Decision {
     pub const fn is_open(&self) -> bool {
         matches!(self.state, DecisionState::Open)
     }
+
+    /// What raising the decision again, on another thread, would say.
+    pub fn as_raised(&self) -> Raise {
+        match self.kind {
+            DecisionKind::Question => Raise::Question {
+                task: self.task,
+                options: self.options.clone(),
+            },
+            DecisionKind::Attention { cause } => Raise::Attention { cause },
+        }
+    }
 }
 
 impl DecisionId {
@@ -222,31 +276,13 @@ impl Thread {
     }
 }
 
-/// What a raised decision must hold, which a retry under the same id must
-/// match.
-fn same(
-    existing: &Decision,
-    kind: DecisionKind,
-    task: Option<TaskId>,
-    question: &str,
-    options: &[String],
-) -> bool {
-    existing.kind == kind
-        && existing.task == task
-        && existing.question == question
-        && existing.options == options
-}
-
 /// What a question's options and the thread's open questions must hold.
 fn check_question(thread: &Thread, options: &[String]) -> Result<(), Rejection> {
     if options.len() > MAX_OPTIONS {
         return Err(Rejection::TooManyOptions { limit: MAX_OPTIONS });
     }
     for option in options {
-        if option.trim().is_empty() {
-            return Err(Rejection::EmptyMessage);
-        }
-        TextField::Option.check(option)?;
+        TextField::Option.require(option)?;
     }
     let open = thread
         .open_decisions()
@@ -265,35 +301,34 @@ fn check_question(thread: &Thread, options: &[String]) -> Result<(), Rejection> 
 pub(super) fn raise(
     thread: &Thread,
     decision: DecisionId,
-    kind: DecisionKind,
-    task: Option<TaskId>,
     question: &str,
-    options: &[String],
+    raise: &Raise,
 ) -> Result<Vec<ThreadEvent>, Rejection> {
     if let Some(existing) = thread.decision(decision) {
-        return if same(existing, kind, task, question, options) {
+        let same = existing.kind == raise.kind()
+            && existing.task == raise.task()
+            && existing.question == question
+            && existing.options == raise.options();
+        return if same {
             Ok(vec![])
         } else {
             Err(Rejection::AlreadyExists)
         };
     }
-    if question.trim().is_empty() {
-        return Err(Rejection::EmptyMessage);
-    }
-    TextField::Question.check(question)?;
-    if let Some(cause) = kind.attention() {
-        if thread.open_attention(cause).is_some() {
+    TextField::Question.require(question)?;
+    match raise {
+        Raise::Attention { cause } if thread.open_attention(*cause).is_some() => {
             return Ok(vec![]);
         }
-    } else {
-        check_question(thread, options)?;
+        Raise::Attention { .. } => {}
+        Raise::Question { options, .. } => check_question(thread, options)?,
     }
     Ok(vec![ThreadEvent::DecisionRaised {
         decision,
-        kind,
-        task,
+        kind: raise.kind(),
+        task: raise.task(),
         question: question.to_owned(),
-        options: options.to_vec(),
+        options: raise.options().to_vec(),
     }])
 }
 
@@ -345,12 +380,7 @@ pub(super) fn answer(
                 });
             }
         }
-        DecisionAnswer::Text { text } => {
-            if text.trim().is_empty() {
-                return Err(Rejection::EmptyMessage);
-            }
-            TextField::Answer.check(text)?;
-        }
+        DecisionAnswer::Text { text } => TextField::Answer.require(text)?,
     }
     Ok(vec![
         ThreadEvent::DecisionAnswered {

@@ -2,137 +2,144 @@
 //! the questions it asked about a task, and the items botd raises when
 //! something needs the person to act.
 
-use uuid::Uuid;
-
 use botd_domain::{
-    Attention, DecisionId, DecisionKind, EngineCommand, InboxId, InboxSource, TurnId, Withdraw,
+    Attention, Bot, BotId, DecisionId, DecisionKind, EngineCommand, InboxSource, Raise, Rejection,
+    TaskPhase, TurnId,
 };
 
 use super::{Actor, Fatal, Handout};
-use crate::bots;
-use crate::effects::{self, Effect, Kind, Subject};
-
-/// What a bot's thread says when its memory server could not be reached.
-const MEMORY_UNREACHABLE: &str = "The memory server could not be reached, so this bot ran a turn \
-     without its memory. This goes when the server answers again.";
+use crate::effects::{self, Subject};
+use crate::{bots, captures};
 
 /// The most characters of a thought the item about it repeats.
 const THOUGHT_SHOWN: usize = 200;
 
 impl Actor {
-    /// What carrying out `effect` takes, for the effects that put a thought
-    /// in this thread's inbox and the ones that settle its decisions. `None`
-    /// when the effect no longer applies.
-    pub(super) async fn decision_effect(&self, effect: Effect) -> Result<Option<Handout>, Fatal> {
-        let command = match (effect.kind, effect.subject) {
-            (Kind::InboxQueue, Subject::Capture(capture)) => self.queueing_capture(capture).await?,
-            (Kind::CaptureCheck, Subject::Turn(turn)) => self.checking(turn).await?,
-            (Kind::WithdrawTask, Subject::Task(task)) => Some(EngineCommand::WithdrawDecisions {
-                scope: Withdraw::Task { task },
-            }),
-            (Kind::WithdrawCapture, Subject::Capture(capture)) => {
-                Some(EngineCommand::WithdrawDecisions {
-                    scope: Withdraw::Attention {
-                        cause: Attention::CaptureUnfiled { capture },
-                    },
-                })
-            }
-            _ => None,
-        };
-        Ok(command.map(|command| Handout::Facts(vec![command])))
-    }
-
-    /// The command that puts a capture in this thread's inbox, or `None`
-    /// when the bot filed it, or it belongs to another thread's inbox.
-    async fn queueing_capture(&self, capture: InboxId) -> Result<Option<EngineCommand>, Fatal> {
+    /// The bot this thread is the standing thread of, as its stream says it
+    /// is now. `None` when the thread is not its standing thread, as when a
+    /// newer one took its place, or the bot is gone.
+    pub(super) async fn own_bot(&self) -> Result<Option<Bot>, Fatal> {
         let Some(bot) = self.role().standing_bot() else {
             return Ok(None);
         };
         let state = self.bot_stream(bot).await?;
-        let Some(record) = state.bot() else {
+        Ok(state.bot().filter(|b| b.is_standing(self.id)).cloned())
+    }
+
+    /// The command that puts a task or a thought in this thread's inbox, or
+    /// `None` when it was taken, ended, filed, queued already, or belongs
+    /// to another thread's inbox.
+    pub(super) async fn queueing(&self, about: Subject) -> Result<Option<EngineCommand>, Fatal> {
+        let Some(bot) = self.own_bot().await? else {
             return Ok(None);
         };
-        let ours = record.standing().is_some_and(|s| s.thread == self.id);
-        Ok(record
-            .capture(capture)
-            .filter(|c| ours && c.filed().is_none())
-            .map(|c| bots::capture_item(self.id, record, c)))
+        let command = match about {
+            Subject::Task(task) => bot
+                .task(task)
+                .filter(|t| t.phase() == TaskPhase::Queued)
+                .map(|t| bots::task_item(self.id, t)),
+            Subject::Capture(capture) => self
+                .state
+                .thread()
+                .and_then(|thread| captures::queue_capture(thread, &bot, capture)),
+            _ => None,
+        };
+        Ok(command)
     }
 
     /// The command that raises an attention item for the thought `turn`
     /// delivered, when the bot read it and has not filed it. A turn that
     /// delivered none, or a thought that is filed, needs nothing.
-    async fn checking(&self, turn: TurnId) -> Result<Option<EngineCommand>, Fatal> {
-        let Some(bot) = self.role().standing_bot() else {
+    pub(super) async fn checking(&self, turn: TurnId) -> Result<Option<EngineCommand>, Fatal> {
+        let Some(InboxSource::Capture { capture }) =
+            self.state.thread().and_then(|t| t.carried_source(turn))
+        else {
             return Ok(None);
         };
-        let Some(thread) = self.state.thread() else {
+        let Some(bot) = self.own_bot().await? else {
             return Ok(None);
         };
-        let carried = thread
-            .turn(turn)
-            .and_then(botd_domain::Turn::carries)
-            .and_then(|item| thread.inbox_entry(item))
-            .map(botd_domain::InboxEntry::source);
-        let Some(InboxSource::Capture { capture }) = carried else {
-            return Ok(None);
-        };
-        let state = self.bot_stream(bot).await?;
-        let Some(record) = state.bot() else {
-            return Ok(None);
-        };
-        let ours = record.standing().is_some_and(|s| s.thread == self.id);
-        Ok(record
+        Ok(bot
             .capture(capture)
-            .filter(|c| ours && c.filed().is_none())
+            .filter(|c| c.filed().is_none())
             .map(|c| EngineCommand::RaiseDecision {
                 decision: DecisionId::from_uuid(
                     effects::derived("capture.unfiled", self.id, capture.as_uuid()).as_uuid(),
                 ),
-                kind: DecisionKind::Attention {
-                    cause: Attention::CaptureUnfiled { capture },
-                },
-                task: None,
                 question: format!(
                     "{} read a thought you handed it and has not filed it: \"{}\"",
-                    record.name(),
+                    bot.name(),
                     bots::clip(c.text().lines().next().unwrap_or(""), THOUGHT_SHOWN)
                 ),
-                options: Vec::new(),
+                raise: Raise::Attention {
+                    cause: Attention::CaptureUnfiled { capture },
+                },
             }))
     }
 
-    /// Raises the item that says the memory server could not be reached,
-    /// once while the cause stands. A fact the actor sees once and records
-    /// at once, so the item has an id of its own each time it is raised.
-    pub(super) async fn memory_missing(&mut self) -> Result<(), Fatal> {
-        let command = EngineCommand::RaiseDecision {
-            decision: DecisionId::from_uuid(Uuid::now_v7()),
-            kind: DecisionKind::Attention {
-                cause: Attention::MemoryUnreachable,
+    /// Why a fact from outside the thread's own stream is refused before it
+    /// is committed: a question about a task that is not open, as the bot's
+    /// stream says it is now. A task that ends after this look owes the
+    /// thread a withdrawal, which takes the question back.
+    pub(super) async fn refused_beforehand(
+        &self,
+        command: &EngineCommand,
+    ) -> Result<Option<Rejection>, Fatal> {
+        let EngineCommand::RaiseDecision {
+            raise: Raise::Question {
+                task: Some(task), ..
             },
-            task: None,
-            question: MEMORY_UNREACHABLE.to_owned(),
-            options: Vec::new(),
+            ..
+        } = command
+        else {
+            return Ok(None);
         };
-        self.record(&command).await
+        let Some(bot) = self.role().bot() else {
+            return Ok(None);
+        };
+        let state = self.bot_stream(bot).await?;
+        Ok(state
+            .bot()
+            .map_or(Some(Rejection::NoSuchTask { task: *task }), |b| {
+                b.open_task(*task).err()
+            }))
     }
 
-    /// Takes the memory item back: the server answered. Does nothing when
-    /// none is open.
-    pub(super) async fn memory_reached(&mut self) -> Result<(), Fatal> {
-        let open = self.state.thread().is_some_and(|t| {
-            t.open_decisions()
-                .any(|d| d.kind().attention() == Some(Attention::MemoryUnreachable))
-        });
-        if !open {
-            return Ok(());
-        }
-        let command = EngineCommand::WithdrawDecisions {
-            scope: Withdraw::Attention {
-                cause: Attention::MemoryUnreachable,
-            },
+    /// What replacing this thread as the bot's standing thread takes: the
+    /// questions it asked about open tasks are asked again on the thread
+    /// that replaced it, which reads the answers, and then it is archived.
+    /// A new thread that cannot be asked now leaves the effect to another
+    /// try.
+    pub(super) async fn archiving(&self, bot: BotId) -> Result<Handout, Fatal> {
+        let archive = Handout::Facts(vec![EngineCommand::ArchiveReplaced]);
+        let state = self.bot_stream(bot).await?;
+        let Some(to) = state
+            .bot()
+            .and_then(|b| b.standing())
+            .map(|s| s.thread)
+            .filter(|to| *to != self.id)
+        else {
+            return Ok(archive);
         };
-        self.record(&command).await
+        let Some(thread) = self.state.thread() else {
+            return Ok(archive);
+        };
+        let questions = thread
+            .open_decisions()
+            .filter(|d| d.kind() == DecisionKind::Question);
+        for decision in questions {
+            // The new thread's question has an id of its own, from the old
+            // one's, so asking twice asks once.
+            let id = effects::derived("handoff", to, decision.id().as_uuid());
+            let command = EngineCommand::RaiseDecision {
+                decision: DecisionId::from_uuid(id.as_uuid()),
+                question: decision.question().to_owned(),
+                raise: decision.as_raised(),
+            };
+            if let Some(defer) = self.relay(to, id, command).await {
+                return Ok(defer);
+            }
+        }
+        Ok(archive)
     }
 }

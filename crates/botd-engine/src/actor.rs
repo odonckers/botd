@@ -28,15 +28,16 @@
 mod commit;
 mod decisions;
 mod inbox;
+mod memory;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    BotEngineCommand, BotId, Capability, CommandId, EngineCommand, Feature, ItemContent,
-    MemoryRefusal, ProviderInstanceId, Rejection, RequestResolution, StepKind, ThreadCommand,
-    ThreadId, ThreadRole, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase,
+    Attention, BotEngineCommand, BotId, Capability, CommandId, EngineCommand, Feature, ItemContent,
+    ProviderInstanceId, Rejection, RequestResolution, StepKind, ThreadCommand, ThreadId,
+    ThreadRole, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, Withdraw,
 };
 use botd_provider::{ProviderDriver, ProviderEvent, TurnInput};
 use botd_store::{CommitError, NewStep, Outcome};
@@ -46,7 +47,8 @@ use tokio::time::Instant;
 
 use self::commit::{Id, decide_all};
 use self::inbox::Redelivery;
-use crate::bots::{self, REMEMBER_RETRY, RememberJob};
+pub(crate) use self::memory::Remembered;
+use crate::bots::RememberJob;
 use crate::effects::{self, Effect, Kind, Subject};
 use crate::runner::{Answered, Done, Interrupt, Job, Report, Runner, RunnerHandle};
 use crate::steps::Whose;
@@ -96,40 +98,6 @@ pub(crate) enum Msg {
     Shutdown {
         done: oneshot::Sender<()>,
     },
-}
-
-/// How a call to the memory server for a turn ended.
-pub(crate) enum Remembered {
-    Stored,
-    /// The server refused the turn in a way sending it again cannot mend.
-    /// The turn is given up on, with the reason.
-    Dropped(String),
-    /// The server could not be reached or failed. The effect stays pending
-    /// and is tried again.
-    Retry,
-}
-
-impl Remembered {
-    /// What the memory server's answer to a `remember` means for the turn.
-    ///
-    /// A refusal of the request, or a server that does not offer the call,
-    /// answers the same way every time, so the turn is given up on. A server
-    /// that cannot be reached, fails, or refuses for want of a credential a
-    /// person can still add, gets another try.
-    pub(crate) fn of<T>(answer: &Result<T, botd_memory::Error>) -> Self {
-        match answer {
-            Ok(_) => Self::Stored,
-            Err(botd_memory::Error::Unsupported { call }) => {
-                Self::Dropped(format!("the memory server does not offer `{call}`"))
-            }
-            Err(botd_memory::Error::Refused { code, message })
-                if !matches!(code, MemoryRefusal::Unauthorized | MemoryRefusal::Forbidden) =>
-            {
-                Self::Dropped(message.clone())
-            }
-            Err(_) => Self::Retry,
-        }
-    }
 }
 
 impl Msg {
@@ -471,9 +439,13 @@ impl Actor {
                 answer(id, result, reply)?;
             }
             Msg::Engine { id, command, reply } => {
-                let result = self
-                    .commit(Id::Derived(id), |s| s.decide_engine(&command))
-                    .await;
+                let result = match self.refused_beforehand(&command).await? {
+                    Some(rejection) => Ok(Outcome::Rejected(rejection)),
+                    None => {
+                        self.commit(Id::Derived(id), |s| s.decide_engine(&command))
+                            .await
+                    }
+                };
                 answer(id, result, reply)?;
             }
             Msg::Resume { done } => {
@@ -481,23 +453,7 @@ impl Actor {
                 self.drain().await?;
                 let _ = done.send(Ok(()));
             }
-            Msg::Remembered { effect, outcome } => {
-                self.running.remove(&effect.id);
-                match outcome {
-                    Remembered::Stored => {
-                        self.memory_reached().await?;
-                        self.record_done(effect, &[]).await?;
-                    }
-                    Remembered::Dropped(why) => {
-                        self.record_dropped(effect, &why);
-                        self.record_done(effect, &[]).await?;
-                    }
-                    Remembered::Retry => {
-                        self.memory_missing().await?;
-                        self.todo.push_back(effect);
-                    }
-                }
-            }
+            Msg::Remembered { effect, outcome } => self.remembered(effect, outcome).await?,
             Msg::Settled { effect, checkpoint } => {
                 let Subject::Turn(turn) = effect.subject else {
                     return Ok(());
@@ -558,7 +514,7 @@ impl Actor {
                 self.memory_reached().await?;
                 let _ = recorded.send(());
             }
-            Report::MemoryMissing => self.memory_missing().await?,
+            Report::MemoryMissing(fault) => self.memory_missing(&fault).await?,
             Report::Event(event) => self.ingest(event).await?,
             Report::Done { effect, done } => {
                 self.running.remove(&effect.id);
@@ -636,23 +592,31 @@ impl Actor {
                 self.remembering(turn).await?.map(Handout::Remember)
             }
             (Kind::OpenThread, Subject::Bot(bot)) => self.opening(bot).await?.map(Handout::Facts),
-            (Kind::InboxQueue, Subject::Task(task)) => self
-                .queueing(task)
-                .await?
-                .map(|command| Handout::Facts(vec![command])),
+            (Kind::InboxQueue, about) => self.queueing(about).await?.map(Handout::fact),
             (Kind::WorkerResult, Subject::Worker { thread, turn }) => {
                 self.resulting(effect, thread, turn).await?
             }
-            (Kind::InboxQueue | Kind::WithdrawCapture, Subject::Capture(_))
-            | (Kind::WithdrawTask, Subject::Task(_))
-            | (Kind::CaptureCheck, Subject::Turn(_)) => self.decision_effect(effect).await?,
+            (Kind::CaptureCheck, Subject::Turn(turn)) => {
+                self.checking(turn).await?.map(Handout::fact)
+            }
+            (Kind::WithdrawTask, Subject::Task(task)) => {
+                Some(Handout::fact(EngineCommand::WithdrawDecisions {
+                    scope: Withdraw::Task { task },
+                }))
+            }
+            (Kind::WithdrawCapture, Subject::Capture(capture)) => {
+                Some(Handout::fact(EngineCommand::WithdrawDecisions {
+                    scope: Withdraw::Attention {
+                        cause: Attention::CaptureUnfiled { capture },
+                    },
+                }))
+            }
+            (Kind::ArchiveStanding, Subject::Bot(bot)) => Some(self.archiving(bot).await?),
             (Kind::TaskTaken, Subject::Task(task)) => self
                 .role()
                 .standing_bot()
                 .map(|bot| Handout::BotFact(bot, BotEngineCommand::StartTask { task })),
-            (Kind::WorkerStop, Subject::Task(_)) => {
-                Some(Handout::Facts(vec![EngineCommand::StopWork]))
-            }
+            (Kind::WorkerStop, Subject::Task(_)) => Some(Handout::fact(EngineCommand::StopWork)),
             _ => handout(self.id, &self.state, &self.shared.drivers, effect),
         };
         let Some(handout) = handed else {
@@ -709,41 +673,6 @@ impl Actor {
                 "could not count an attempt at an effect: the store stopped"
             ),
         }
-    }
-
-    /// What the bot's memory is to be told of `turn`, or `None` when there
-    /// is nothing to tell: no memory server, or the turn has no reply.
-    async fn remembering(&self, turn: TurnId) -> Result<Option<RememberJob>, Fatal> {
-        let (Ok(_), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
-            return Ok(None);
-        };
-        let Some(bot) = thread.role().standing_bot() else {
-            return Ok(None);
-        };
-        let name = self.bot_stream(bot).await?.bot().map(|b| b.name().clone());
-        Ok(name.and_then(|name| bots::remember_job(thread, turn, name)))
-    }
-
-    /// Records the turn in the bot's memory on a task of its own, so a slow
-    /// memory server holds up neither the actor nor the runner. A failure
-    /// waits a while and tries again: the effect stays pending until the
-    /// memory server has the turn.
-    fn remember(&mut self, effect: Effect, job: RememberJob) {
-        self.settling.retain(|task| !task.is_finished());
-        let Ok(memory) = self.shared.memory.clone() else {
-            return;
-        };
-        let me = self.me.clone();
-        let task = tokio::spawn(async move {
-            let answer = memory.remember(&job.bot, &job.memory).await;
-            let outcome = Remembered::of(&answer);
-            if let (Remembered::Retry, Err(e)) = (&outcome, &answer) {
-                tracing::warn!(bot = %job.bot, error = %e, "a turn was not remembered; trying again later");
-                tokio::time::sleep(REMEMBER_RETRY).await;
-            }
-            let _ = me.send(Msg::Remembered { effect, outcome });
-        });
-        self.settling.push(task.abort_handle());
     }
 
     /// Captures the turn-end checkpoint on its own task, so a slow capture
@@ -880,6 +809,13 @@ enum Handout {
     Defer,
 }
 
+impl Handout {
+    /// By recording one fact on the thread's own stream.
+    fn fact(command: EngineCommand) -> Self {
+        Self::Facts(vec![command])
+    }
+}
+
 /// What carrying out `effect` takes, from the thread's state. `None` when
 /// the effect no longer applies, as after recovery settled its turn.
 fn handout(
@@ -944,9 +880,6 @@ fn handout(
             .turn(turn)
             .filter(|t| t.phase() == TurnPhase::Finishing)
             .map(|_| Handout::Settle(turn)),
-        (Kind::ArchiveStanding, Subject::Bot(_)) => {
-            Some(Handout::Facts(vec![EngineCommand::ArchiveReplaced]))
-        }
         _ => None,
     }
 }

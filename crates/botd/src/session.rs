@@ -8,10 +8,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use botd_client::domain::{
-    ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
+    CommandId, ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
 use botd_client::protocol::{CommandOutcome, ShellSnapshot, ThreadSummary};
-use botd_client::{AutoStart, Client, ConnectOptions, SyncState, command_id};
+use botd_client::{AutoStart, Client, CommandError, ConnectOptions, SyncState, command_id};
 use botd_config::{Config, Dir, Location, XdgPaths};
 use clap::Args;
 
@@ -151,6 +151,39 @@ pub(crate) fn accepted(
             Err(fail(format!("{what} was refused: {rejection}")))
         }
         Err(e) => Err(fail(format!("{what}: {e}"))),
+    }
+}
+
+/// How many times a command is sent under one id before the person is told.
+const TRIES: u32 = 3;
+/// The wait before a command is sent again.
+const RETRY_PAUSE: Duration = Duration::from_millis(500);
+
+/// Sends a command under `id`, and again under the same id while the
+/// connection drops before the server answers, so a retry stores nothing
+/// twice. A command that still has no answer is reported with the id to give
+/// `--command-id`, so the person can try again the same way.
+pub(crate) async fn retried<T>(
+    what: &str,
+    id: CommandId,
+    send: impl AsyncFn() -> Result<T, CommandError>,
+) -> Result<T, Failed> {
+    let mut tried = 0;
+    loop {
+        tried += 1;
+        match send().await {
+            Ok(done) => return Ok(done),
+            Err(CommandError::OutcomeUnknown | CommandError::NotConnected) if tried < TRIES => {
+                tokio::time::sleep(RETRY_PAUSE).await;
+            }
+            Err(CommandError::OutcomeUnknown) => {
+                return Err(fail(format!(
+                    "{what}: the connection dropped before the server answered; \
+                     run it again with `--command-id {id}` and it is done once"
+                )));
+            }
+            Err(e) => return Err(fail(format!("{what}: {e}"))),
+        }
     }
 }
 
@@ -415,4 +448,51 @@ pub(crate) fn project_folder(given: Option<&Path>) -> Result<PathBuf, String> {
         return Ok(start);
     }
     Ok(botd_config::project_root(&start).unwrap_or(start))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_command_with_no_answer_is_sent_again_under_its_id_and_then_reported() {
+        let id = CommandId::from_u128(0xc1);
+        let sent = Cell::new(0);
+        let done = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            if sent.get() < 3 {
+                Err(CommandError::OutcomeUnknown)
+            } else {
+                Ok("stored")
+            }
+        })
+        .await;
+        assert!(matches!(done, Ok("stored")));
+        assert_eq!(sent.get(), 3);
+
+        // Still no answer after the last try: the person is told the id.
+        let sent = Cell::new(0);
+        let lost: Result<(), Failed> = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            Err(CommandError::OutcomeUnknown)
+        })
+        .await;
+        assert!(lost.is_err());
+        assert_eq!(sent.get(), TRIES);
+
+        // An answer that says no is not sent again.
+        let sent = Cell::new(0);
+        let refused: Result<(), Failed> = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            Err(CommandError::Server {
+                code: botd_client::protocol::ErrorCode::Malformed,
+                message: "no".to_owned(),
+            })
+        })
+        .await;
+        assert!(refused.is_err());
+        assert_eq!(sent.get(), 1);
+    }
 }

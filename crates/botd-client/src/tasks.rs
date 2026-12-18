@@ -1,8 +1,6 @@
 //! What a client sends a bot, and reads of the tasks it files.
 
-use botd_domain::{
-    BotCommand, BotId, BotName, CommandId, DecisionAnswer, DecisionId, InboxId, TaskId, ThreadId,
-};
+use botd_domain::{BotCommand, BotId, BotName, CommandId, InboxId, TaskId};
 use botd_protocol::{CommandOutcome, ProjectSelector, RequestBody, ResponseBody, TaskDetail};
 
 use crate::{Client, CommandError, outcome, unexpected};
@@ -96,23 +94,5 @@ impl Client {
             ResponseBody::CaptureStored { capture, bot } => Ok((capture, bot)),
             other => Err(unexpected(&other)),
         }
-    }
-
-    /// Answers a decision an agent raised on `thread`, with the same retry
-    /// rule as a command.
-    pub async fn answer_decision(
-        &self,
-        thread: ThreadId,
-        decision: DecisionId,
-        id: CommandId,
-        answer: DecisionAnswer,
-    ) -> Result<CommandOutcome, CommandError> {
-        let body = RequestBody::AnswerDecision {
-            thread,
-            decision,
-            command_id: id,
-            answer,
-        };
-        outcome(self.request(body).await?)
     }
 }

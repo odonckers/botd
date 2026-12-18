@@ -2,9 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::decision::{DecisionAnswer, DecisionKind, Withdraw};
+use super::decision::{DecisionAnswer, Raise, Withdraw};
 use crate::id::{
-    DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TaskId, TurnId,
+    DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId,
 };
 use crate::vocab::{
     InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent,
@@ -112,10 +112,9 @@ pub enum EngineCommand {
     /// open holds.
     RaiseDecision {
         decision: DecisionId,
-        kind: DecisionKind,
-        task: Option<TaskId>,
         question: String,
-        options: Vec<String>,
+        #[serde(flatten)]
+        raise: Raise,
     },
     /// The agent that raised the decision no longer needs it. Withdrawing
     /// one that is withdrawn holds.

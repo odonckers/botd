@@ -96,7 +96,19 @@ impl TextField {
         }
     }
 
-    /// `text` as it is when it fits this field, or why it does not.
+    /// `text` when it says something and fits this field, or why it does not.
+    /// A text of nothing but blanks is refused as empty, however long it is,
+    /// so a field that needs words fails the same way each time.
+    pub fn require(self, text: &str) -> Result<(), Rejection> {
+        if text.trim().is_empty() {
+            Err(Rejection::EmptyMessage)
+        } else {
+            self.check(text)
+        }
+    }
+
+    /// `text` as it is when it fits this field, or why it does not. Use it
+    /// where an empty text is allowed, as for a title that has a default.
     pub fn check(self, text: &str) -> Result<(), Rejection> {
         // A text that is longer in bytes than a character can be wide is over
         // without counting its characters.

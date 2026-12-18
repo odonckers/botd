@@ -17,9 +17,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use botd_domain::{
-    BotEngineCommand, BotId, BotStream, EngineCommand, FirstTurn, InboxSource, ItemId,
-    PermissionMode, ReportKind, TEXT_LIMIT, TaskId, TaskReport, ThreadId, ThreadOrigin, ThreadSpec,
-    TurnId, UserMessage, title_of,
+    BotEngineCommand, BotId, BotStream, CommandId, EngineCommand, FirstTurn, InboxSource, ItemId,
+    PermissionMode, Rejection, ReportKind, TaskId, TaskReport, TextField, ThreadId, ThreadOrigin,
+    ThreadSpec, TurnId, UserMessage, title_of,
 };
 use botd_store::{Outcome, ThreadView};
 use schemars::JsonSchema;
@@ -510,13 +510,10 @@ impl Engine {
                 ),
             });
         }
-        if text.trim().is_empty() {
-            return refuse("The message is empty.");
-        }
-        if text.chars().count() > TEXT_LIMIT {
-            return refuse(format!(
-                "The message is longer than the {TEXT_LIMIT} characters a message may be."
-            ));
+        // The framed text is what the thread's stream checks, so the words
+        // are checked here: they are the person's or the agent's to shorten.
+        if let Err(rejection) = TextField::Message.require(&text) {
+            return refuse(format!("The {rejection}."));
         }
         let from = caller.thread;
         let framed = match caller.audience {
@@ -527,33 +524,15 @@ impl Engine {
         };
         // The same words from the same thread in the same turn are one
         // message, however often the call is sent again.
-        let turn = caller
-            .view
-            .active_turn
-            .map_or(Uuid::nil(), |(t, _)| t.as_uuid());
-        let mut name = from.as_uuid().as_bytes().to_vec();
-        name.extend_from_slice(turn.as_bytes());
-        name.extend_from_slice(text.as_bytes());
-        let source = Uuid::new_v5(&NAMESPACE, &name);
-        let (reply, rx) = oneshot::channel();
-        self.shared.send(
-            thread,
-            Msg::Engine {
-                id: effects::derived("message", thread, source),
-                command: EngineCommand::QueueInbox {
-                    item: effects::inbox_id(thread, "message", source),
-                    source: InboxSource::Message { from },
-                    text: framed,
-                },
-                reply,
-            },
-        );
-        match rx.await.map_err(|_| EngineError::Unavailable)?? {
-            Outcome::Accepted { .. } => Ok(json!({"queued": true})),
-            Outcome::Rejected(rejection) => {
-                refuse(format!("Thread {thread} refused it: {rejection}."))
-            }
-        }
+        let source = call_source(caller, &[text.as_bytes()]);
+        let command = EngineCommand::QueueInbox {
+            item: effects::inbox_id(thread, "message", source),
+            source: InboxSource::Message { from },
+            text: framed,
+        };
+        let id = effects::derived("message", thread, source);
+        self.thread_fact(caller, thread, id, command).await?;
+        Ok(json!({"queued": true}))
     }
 
     /// Files `brief` as a part of `parent`, a task of the caller's bot.
@@ -650,9 +629,59 @@ impl Engine {
         .await?;
         match outcome {
             Outcome::Accepted { .. } => Ok(()),
-            Outcome::Rejected(rejection) => refuse(format!("{rejection}.")),
+            Outcome::Rejected(rejection) => Err(refusal(&rejection, &caller.state)),
         }
     }
+
+    /// Commits a fact on `thread`'s stream, under `id`, and says why the
+    /// stream refuses it. The thread's actor decides it, so it is durable
+    /// when this returns.
+    async fn thread_fact(
+        &self,
+        caller: &Caller,
+        thread: ThreadId,
+        id: CommandId,
+        command: EngineCommand,
+    ) -> Result<(), ToolError> {
+        let (reply, rx) = oneshot::channel();
+        self.shared.send(thread, Msg::Engine { id, command, reply });
+        match rx.await.map_err(|_| EngineError::Unavailable)?? {
+            Outcome::Accepted { .. } => Ok(()),
+            Outcome::Rejected(rejection) => Err(refusal(&rejection, &caller.state)),
+        }
+    }
+}
+
+/// The tool's refusal for what a stream refused. One about a task goes on to
+/// list the tasks the bot may name.
+fn refusal(rejection: &Rejection, state: &BotStream) -> ToolError {
+    match rejection {
+        Rejection::NoSuchTask { .. } | Rejection::TaskNotOpen { .. } => {
+            ToolError::Refused(format!(
+                "{rejection}, so it is not one of this bot's open tasks. {}",
+                open_tasks(state)
+            ))
+        }
+        _ => ToolError::Refused(format!("{rejection}.")),
+    }
+}
+
+/// An id for what the same call from the same thread in the same turn is.
+/// The turn is part of it, so the same words asked in another turn are
+/// another call. Each part comes with its length, so parts cannot run
+/// together into the same call as other parts.
+fn call_source(caller: &Caller, parts: &[&[u8]]) -> Uuid {
+    let turn = caller
+        .view
+        .active_turn
+        .map_or(Uuid::nil(), |(t, _)| t.as_uuid());
+    let mut name = caller.thread.as_uuid().as_bytes().to_vec();
+    name.extend_from_slice(turn.as_bytes());
+    for part in parts {
+        name.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        name.extend_from_slice(part);
+    }
+    Uuid::new_v5(&NAMESPACE, &name)
 }
 
 /// A sentence that lists the bot's open tasks, for a refusal that names a

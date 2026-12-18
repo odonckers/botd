@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use botd_domain::{
-    BotEngineCommand, BotId, BotStream, EngineCommand, InboxSource, InboxState, TaskId, TaskPhase,
-    ThreadId, ThreadRole, ThreadStream, TurnId,
+    BotEngineCommand, BotId, BotStream, CommandId, EngineCommand, InboxId, InboxSource, InboxState,
+    TaskId, ThreadId, ThreadRole, ThreadStream, TurnId,
 };
 use botd_store::Outcome;
 use tokio::sync::oneshot;
@@ -27,6 +27,24 @@ pub(super) struct Redelivery {
     not_before: Option<Instant>,
     /// The instant a wake is set for.
     waking: Option<Instant>,
+}
+
+/// What an inbox item is about, as far as whether it still matters.
+enum About {
+    /// The task the item names or a worker thread serves.
+    Task(TaskId),
+    /// The thought the item carries.
+    Capture(InboxId),
+}
+
+impl About {
+    /// What an item from `source` is about, for a thread of `role`.
+    fn of(role: ThreadRole, source: InboxSource) -> Option<Self> {
+        match source {
+            InboxSource::Capture { capture } => Some(Self::Capture(capture)),
+            _ => role.task().or_else(|| source.task()).map(Self::Task),
+        }
+    }
 }
 
 /// The wait before an inbox item is tried a second time. It doubles for each
@@ -97,31 +115,22 @@ impl Actor {
     /// about a task that has ended or a thought the bot filed, or the thread
     /// is a worker whose task has ended.
     async fn moot(&self, source: InboxSource) -> Result<bool, Fatal> {
-        let Some(thread) = self.state.thread() else {
+        let Some(bot) = self.role().bot() else {
             return Ok(false);
         };
-        // A thought the bot filed needs no reading.
-        if let InboxSource::Capture { capture } = source {
-            let Some(bot) = thread.role().standing_bot() else {
-                return Ok(false);
-            };
-            let state = self.bot_stream(bot).await?;
-            return Ok(state
-                .bot()
-                .and_then(|b| b.capture(capture))
-                .is_none_or(|c| c.filed().is_some()));
-        }
-        let (Some(bot), Some(task)) = (
-            thread.role().bot(),
-            thread.role().task().or_else(|| source.task()),
-        ) else {
+        let Some(about) = About::of(self.role(), source) else {
             return Ok(false);
         };
         let state = self.bot_stream(bot).await?;
-        Ok(!state
-            .bot()
-            .and_then(|b| b.task(task))
-            .is_some_and(|t| t.phase().is_open()))
+        let record = state.bot();
+        Ok(!match about {
+            About::Capture(capture) => record
+                .and_then(|b| b.capture(capture))
+                .is_some_and(|c| c.filed().is_none()),
+            About::Task(task) => record
+                .and_then(|b| b.task(task))
+                .is_some_and(|t| t.phase().is_open()),
+        })
     }
 
     /// Has the actor look at its inbox again at `at`, once.
@@ -150,23 +159,6 @@ impl Actor {
     pub(super) async fn opening(&self, bot: BotId) -> Result<Option<Vec<EngineCommand>>, Fatal> {
         let state = self.bot_stream(bot).await?;
         Ok(bots::creation(&state, self.id))
-    }
-
-    /// The command that puts a task in this thread's inbox, or `None` when
-    /// the task was taken, ended, or belongs to another thread's inbox.
-    pub(super) async fn queueing(&self, task: TaskId) -> Result<Option<EngineCommand>, Fatal> {
-        let Some(bot) = self.role().standing_bot() else {
-            return Ok(None);
-        };
-        let state = self.bot_stream(bot).await?;
-        let Some(bot) = state.bot() else {
-            return Ok(None);
-        };
-        let ours = bot.standing().is_some_and(|s| s.thread == self.id);
-        Ok(bot
-            .task(task)
-            .filter(|t| ours && t.phase() == TaskPhase::Queued)
-            .map(|t| bots::task_item(self.id, t)))
     }
 
     /// What telling this thread what a worker's turn came to takes: the
@@ -225,26 +217,25 @@ impl Actor {
         if to == self.id {
             return Ok(Some(Handout::Facts(vec![command])));
         }
-        Ok(self.relay(to, effect, command).await)
+        let id = effects::derived("relay", to, effect.id.as_uuid());
+        Ok(self.relay(to, id, command).await)
     }
 
-    /// Hands a fact to another thread's actor and waits for its answer.
-    /// `None` when it took it, or refused it for good; `Defer` when it could
-    /// not be asked now.
-    async fn relay(&self, to: ThreadId, effect: Effect, command: EngineCommand) -> Option<Handout> {
+    /// Hands a fact to another thread's actor, under `id`, and waits for its
+    /// answer. `None` when it took it, or refused it for good; `Defer` when
+    /// it could not be asked now.
+    pub(super) async fn relay(
+        &self,
+        to: ThreadId,
+        id: CommandId,
+        command: EngineCommand,
+    ) -> Option<Handout> {
         let (reply, rx) = oneshot::channel();
-        self.shared.send(
-            to,
-            Msg::Engine {
-                id: effects::derived("relay", to, effect.id.as_uuid()),
-                command,
-                reply,
-            },
-        );
+        self.shared.send(to, Msg::Engine { id, command, reply });
         match rx.await {
             Ok(Ok(Outcome::Accepted { .. })) => None,
             Ok(Ok(Outcome::Rejected(rejection))) => {
-                tracing::warn!(thread = %self.id, %to, %rejection, "a worker's result was refused by the thread that replaced this one");
+                tracing::warn!(thread = %self.id, %to, %rejection, "the thread that replaced this one refused a fact handed on");
                 None
             }
             Ok(Err(_)) | Err(_) => Some(Handout::Defer),
