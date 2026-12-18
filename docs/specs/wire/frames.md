@@ -33,6 +33,7 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `item_output` | `thread`, `item` | Fetches the output of a command or tool item, which a thread snapshot leaves out. |
 | `curate_memory` | `bot`, `mind`, `call` | Passes a curation call to the memory server as the bot's agent. See [Curating memory](#curating-memory). |
 | `query_activity` | `query` | Reads the activity log as the connection's role: filtered rows or spans, one row in full, or read-only SQL. See [Reading the activity log](#reading-the-activity-log). |
+| `agent_command` | `tool`, `arguments` | An agent runs one of the commands of `bot` as the bot it runs for. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 | `prune_activity` | `before` | Deletes the steps recorded before an instant, which is a duration ago, a date or an RFC 3339 instant, and the body files no step or event names any more. Never events. An operator only. See [Reading the activity log](#reading-the-activity-log). |
 
 A command id the server has already seen returns the first outcome and changes nothing. A client whose command has an unknown outcome sends it again under the same id.
@@ -75,7 +76,7 @@ An observer may send the calls that read only. Only an operator may send the oth
 
 `change` is one of: `{"change":"set","file":…,"key":…,"value":…}`, `{"change":"unset","file":…,"key":…}` or `{"change":"soul","bot":…,"text":…}`. `file` is `{"file":"settings"}` for `config.toml`, `{"file":"bot","name":…}` for a bot's file or `{"file":"preset","name":…}` for a preset. `value` is read as the key's type, as `bot config set` reads it. A `key` is at most 200 characters, a `value` 8,000 and a soul 16,000. The answer is `configured` with an `outcome` of `{"result":"changed","diff":…}`, `{"result":"unchanged"}` or `{"result":"waiting","decision":…}`: the change waits for the person's yes in the [decision queue](#decisions-agents-raise) and the file is not written. A change that is not valid, such as an unknown key, a value of the wrong type or a file that is not there, fails with `invalid_config` and the message says why, naming the file and line when it can.
 
-An operator may send it, and the server makes the change as asked. An agent may send it too, only when the server can tell the process it comes from is one it started for a thread: then it is that thread's bot acting, held to the bot's `[access]` as [the agent tools](../agent-tools.md#changes-through-bot) say, and a call the bot's access does not allow fails with `forbidden` and the key that would allow it. An observer may not. Every change writes a `config.changed` step, with the file, the key and the diff in its body, and the [origin](#origins) is the person's for an operator and the bot's, `via` `tool`, for an agent's.
+An operator may send it, and the server makes the change as asked. An agent and an observer may not: an agent changes settings with the [`configure` command](#commands-of-a-bots-agent). Every change writes a `config.changed` step, with the file, the key and the diff in its body, and the [origin](#origins) is the person's for an operator and the bot's, `via` `tool`, for an agent's.
 
 ### Tasks
 
@@ -107,16 +108,21 @@ A capture is a thought handed to a bot without saying where it belongs. The bot 
 
 An operator may send it. An observer and an agent may not. It fails with the codes `submit_task` fails with: `no_such_bot`, `no_default_bot` and `project_not_found`, and with `unavailable` for a bot that has no standing thread yet, which can be sent again, and `command_id_taken` for a `command_id` that an earlier command on another stream used, or an earlier `capture` used for another text or project.
 
-### Sessions
+### Commands of a bot's agent
 
 ```json
-{"type":"request","id":18,"body":{"method":"sessions","call":{"call":"start","project":"/home/user/code/shop","title":"Fix the checkout test","prompt":"Find why checkout_total fails on Safari and fix it."}}}
-{"type":"request","id":19,"body":{"method":"sessions","call":{"call":"list"}}}
+{"type":"request","id":18,"body":{"method":"agent_command","tool":"start_session","arguments":{"project":"/home/user/code/shop","title":"Fix the checkout test","prompt":"Find why checkout_total fails on Safari and fix it."}}}
+{"type":"request","id":19,"body":{"method":"agent_command","tool":"list_sessions","arguments":{}}}
+{"type":"request","id":20,"body":{"method":"agent_command","tool":"configure","arguments":{"change":"set","file":"settings","key":"tui.mouse","value":"false"}}}
 ```
 
-An agent opens a plain session on a project, or lists them, as the bot it runs for. `call` is `start`, with the `project` (an absolute folder on the server's machine, at most 200 characters), an optional `title` of at most 120 characters and the `prompt` of at most 20,000, or `list`. The answer is `sessions` with an `outcome`: `{"result":"started","thread":…}`, `{"result":"waiting","decision":…}` when `start_session` is in the `ask_before` of the bot or of `[threads]` and the call waits for the person's yes in the [decision queue](#decisions-agents-raise), or `{"result":"listed","sessions":[…]}` with each plain session's `id`, `title`, `project` (its root) and `last_activity_at`, newest first.
+An agent runs a command of `bot` as the bot it runs for. `tool` names one of the [tools that `bot` reaches](../agent-tools.md#tools-through-bot): `configure`, `start_session` or `list_sessions`. `arguments` is the object the tool takes, as the agent tool endpoint would take it, and the tool is the same one: the server answers it as the bot's own thread, through the same code the endpoint calls, so a command has the same rules, refusals and held steps whichever way an agent reaches it. A tool that is on the endpoint is not a command: naming one fails with `malformed`.
 
-Only an agent that the server can tie to a bot's own thread may send it, as for `configure`; a worker may not. An operator and an observer may not, because a person opens a session with a thread command. The server checks the bot's `[access] sessions` before anything else: `start` allows `start` calls and `manage` also `list`, and a call the key does not allow fails with `forbidden`, naming the key that would allow it. The session is opened with the thread's profile, model and tools, in a permission mode no wider than the thread's, and with the bot's [origin](#origins). A `start` that names a folder that does not exist fails with `project_not_found`, a text over its limit or an empty prompt with `malformed`, and a store that cannot take the call with `unavailable`. The same `start` again in the same turn opens one session.
+The answer is `command_result` with the tool's `result`, the object the tool answers with: for `configure` the `outcome` of the change (`changed`, `unchanged` or `waiting`), for `start_session` `{"result":"started","thread":…}` or `{"result":"waiting","decision":…}`, and for `list_sessions` `{"sessions":[…]}`. A call the person must say yes to first answers `waiting` with the `decision`, and the step is done when the person approves, with access checked again.
+
+Only an agent that the server can tie to a bot's own thread may send it, as for any agent: a worker may not, and neither may an operator or an observer, who change settings with `configure` and open a session with a thread command. Every refusal is an `error` whose `message` is the sentence the tool would give an agent, and whose `code` is one of: `forbidden` (the bot's access, or the kind of thread, does not allow it, naming the key that would), `malformed` (a value or text over its limit, an empty prompt, a project that is not an absolute folder path, or arguments that do not fit the tool), `project_not_found` (a `start_session` for a folder that does not exist), `invalid_config` (a `configure` change that is not valid, as for the `configure` request) and `unavailable` (botd could not do it now: send it again).
+
+`configure` replaced an agent's use of the `configure` request in this version, which is not yet released: an agent that sends the `configure` request is now refused.
 
 ### Decisions agents raise
 
@@ -215,6 +221,7 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `memory` | `curate_memory` | `answer`, what the memory server answered. See below. |
 | `activity` | `query_activity` | `answer`, what the activity log holds for the query. See [Reading the activity log](#reading-the-activity-log). |
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
+| `command_result` | `agent_command` | `result`, what the tool answered. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 
 A `memory` response's `answer.answer` names the answer:
 
@@ -256,9 +263,9 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 | `memory_unavailable` | No memory server is configured, or it cannot be reached or did not answer in time. |
 | `no_such_bot` | `submit_task` or `bot_command` names a bot the server does not have. The message lists the bots it has. |
 | `no_default_bot` | `submit_task` named no bot, and the server has no default bot. |
-| `project_not_found` | `submit_task` named a project the server does not know, or a path that is not a directory on the server's machine. |
+| `project_not_found` | `submit_task` named a project the server does not know, or a path that is not a directory on the server's machine, or `start_session` named a folder that does not exist. |
 | `no_such_task` | `read_task` named a task the server does not have. |
-| `invalid_config` | `configure` named a file or key that does not exist, a value that does not fit the key, a text over its limit, or a file that changed while the change was made, whoever asked. Nothing was written. |
+| `invalid_config` | `configure`, as a request or as an agent command, named a file or key that does not exist, a value that does not fit the key, a text over its limit, or a file that changed while the change was made, whoever asked. Nothing was written. |
 | `invalid_query` | An activity filter or statement is not valid. The message says which and where. |
 | `not_read_only` | The SQL tried to write or to change its role. Nothing ran. |
 | `timed_out` | The query ran past its statement timeout and was cancelled. |

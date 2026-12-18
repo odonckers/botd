@@ -49,8 +49,8 @@ botd hands every agent it runs a built-in `botd` skill, built for the session wh
 | --- | --- |
 | `claude` | As a plugin folder botd keeps in its own data directory and passes with `--plugin-dir`. |
 | `botd` | In the system prompt, as a `<skill name="…">` block after the tool list. |
-| `acp` | As the first text block of the first prompt of a new session. The protocol has no system prompt, so a resumed session is not given it again. |
-| `pi` | In the first prompt of a new session, ahead of your message, and not on a resumed one. |
+| `acp` | As the first text block of the first prompt of a new session. The protocol has no system prompt, so a resumed session is not given it again. A prompt the agent does not accept does not use it up: it goes ahead of the next one. |
+| `pi` | In the first prompt of a new session, ahead of your message. A resumed session already has it, but a resume that finds pi's session file gone starts a new session, and that one is given it. |
 | `codex` | Not built: the harness is not built yet. It arrives with the Codex harness in milestone 8, through Codex's own instructions mechanism outside your project. |
 
 A harness with no way to hand a skill over is given none, and botd never falls back to writing a file into your project. An agent without the skill still has `bot help --agent`, which holds the same rules.
