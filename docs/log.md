@@ -162,5 +162,4 @@ A body too large for its row is a file in `$XDG_DATA_HOME/botd/attachments/`, na
 
 - `--task` matches no row until tasks exist.
 - Events have no `bot`, so `--bot` lists steps only. A reader that wants a bot's events asks for the bot's standing thread with `--thread`.
-- `bot sessions --grep` does not search the log yet. Use `bot log --grep <text>`.
 - A step does not record which device or bot caused it. Its `origin` says only whether botd, you, or a provider's agent did it.

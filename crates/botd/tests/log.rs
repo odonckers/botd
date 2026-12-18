@@ -518,3 +518,29 @@ async fn follow_prints_new_steps_once() {
     stop.send(()).unwrap();
     served.await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bot_sessions_grep_finds_the_sessions_that_said_it() {
+    let home = Home::new();
+    let (stop, served) = serve(&home).await;
+    let (quiet, _) = settled(&home);
+    let zebras = home.session("count the zebras");
+    let id = zebras.to_string();
+    home.rows_when(&["--thread", id.as_str()], |rows| {
+        kinds(rows).contains(&"prompt.sent")
+    });
+
+    let found = home.bot(&["sessions", "--grep", "ZEBRAS"]);
+    let (out, err) = text(&found);
+    assert!(found.status.success(), "{err}");
+    assert!(out.contains(&id), "{out}");
+    assert!(!out.contains(&quiet.to_string()), "{out}");
+    assert_eq!(out.lines().count(), 1, "{out}");
+
+    let none = home.bot(&["sessions", "--grep", "no session says this"]);
+    assert!(none.status.success());
+    assert_eq!(text(&none), (String::new(), "no sessions\n".to_owned()));
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
