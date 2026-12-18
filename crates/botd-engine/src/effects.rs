@@ -207,24 +207,23 @@ impl Effect {
         };
         let kind = Kind::from_name(&pending.kind.0)?;
         let field = |name: &str| pending.payload.get(name)?.as_str()?.parse::<Uuid>().ok();
-        let subject = match kind {
-            Kind::Answer => Subject::Request(RequestId::from_uuid(field("request")?)),
-            Kind::OpenThread | Kind::ArchiveStanding => {
-                Subject::Bot(BotId::from_uuid(field("bot")?))
+        // The payload names the subject by the key `to_new` wrote. The id
+        // check below is what ties the subject to the kind.
+        let subject = if let (Some(thread), Some(turn)) = (field("thread"), field("turn")) {
+            Subject::Worker {
+                thread: ThreadId::from_uuid(thread),
+                turn: TurnId::from_uuid(turn),
             }
-            // A task and a capture are put in the inbox the same way.
-            Kind::InboxQueue if pending.payload.get("capture").is_some() => {
-                Subject::Capture(InboxId::from_uuid(field("capture")?))
-            }
-            Kind::WithdrawCapture => Subject::Capture(InboxId::from_uuid(field("capture")?)),
-            Kind::InboxQueue | Kind::TaskTaken | Kind::WorkerStop | Kind::WithdrawTask => {
-                Subject::Task(TaskId::from_uuid(field("task")?))
-            }
-            Kind::WorkerResult => Subject::Worker {
-                thread: ThreadId::from_uuid(field("thread")?),
-                turn: TurnId::from_uuid(field("turn")?),
-            },
-            _ => Subject::Turn(TurnId::from_uuid(field("turn")?)),
+        } else if let Some(turn) = field("turn") {
+            Subject::Turn(TurnId::from_uuid(turn))
+        } else if let Some(request) = field("request") {
+            Subject::Request(RequestId::from_uuid(request))
+        } else if let Some(bot) = field("bot") {
+            Subject::Bot(BotId::from_uuid(bot))
+        } else if let Some(task) = field("task") {
+            Subject::Task(TaskId::from_uuid(task))
+        } else {
+            Subject::Capture(InboxId::from_uuid(field("capture")?))
         };
         let effect = Self::new(thread, kind, subject);
         (effect.id == pending.command).then_some(effect)
@@ -250,26 +249,8 @@ pub(crate) fn owed(
             .iter()
             .any(|e| matches!(e, ThreadEvent::TurnSettled { turn: t, .. } if t == turn))
     };
-    // The task a turn of this thread delivers, if it delivers one.
-    let task_of = |turn: &TurnId| {
-        let thread = before.thread()?;
-        let item = thread.turn(*turn)?.carries()?;
-        match thread.inbox_entry(item)?.source() {
-            InboxSource::Task { task } => Some(task),
-            _ => None,
-        }
-    };
-    // Whether a turn of this thread delivers a capture.
-    let carries_capture = |turn: &TurnId| {
-        let capture_of = || {
-            let thread = before.thread()?;
-            let item = thread.turn(*turn)?.carries()?;
-            thread
-                .inbox_entry(item)
-                .map(botd_domain::InboxEntry::source)
-        };
-        matches!(capture_of(), Some(InboxSource::Capture { .. }))
-    };
+    // What a turn of this thread delivers, if it delivers an inbox item.
+    let carried = |turn: &TurnId| before.thread()?.carried_source(*turn);
     let mut owed = Vec::new();
     for event in events {
         match event {
@@ -292,14 +273,14 @@ pub(crate) fn owed(
                 owed.push(Effect::new(thread, Kind::Settle, Subject::Turn(*turn)));
             }
             ThreadEvent::TurnRunning { turn } => {
-                if let Some(task) = task_of(turn) {
+                if let Some(InboxSource::Task { task }) = carried(turn) {
                     owed.push(Effect::new(thread, Kind::TaskTaken, Subject::Task(task)));
                 }
             }
             ThreadEvent::TurnSettled { turn, .. } => match role {
                 ThreadRole::Standing { .. } => {
                     owed.push(Effect::new(thread, Kind::Remember, Subject::Turn(*turn)));
-                    if carries_capture(turn) {
+                    if matches!(carried(turn), Some(InboxSource::Capture { .. })) {
                         owed.push(Effect::new(
                             thread,
                             Kind::CaptureCheck,

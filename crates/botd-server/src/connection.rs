@@ -94,7 +94,6 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::BotCommand { .. }
         | RequestBody::SubmitTask { .. }
         | RequestBody::Capture { .. }
-        | RequestBody::AnswerDecision { .. }
         | RequestBody::CurateMemory { .. }
         | RequestBody::PruneActivity { .. } => role == Role::Operator,
     }
@@ -347,12 +346,6 @@ async fn request(
             bot,
             project,
         } => captures::capture(context, id, command_id, text, bot, project).await,
-        RequestBody::AnswerDecision {
-            thread,
-            decision,
-            command_id,
-            answer,
-        } => captures::answer_decision(context, id, thread, command_id, decision, answer).await,
         RequestBody::BotCommand {
             bot,
             command_id,
@@ -623,24 +616,26 @@ mod tests {
         }
     }
 
-    /// A thought and an answer to a decision are the operator's alone, as a
-    /// task is: an agent files a thought through its tools, and an agent
-    /// never answers.
+    /// A thought is the operator's alone, as a task is: an agent files a
+    /// thought through its tools. An answer to a decision is a command of the
+    /// thread that raised it, so it is the operator's alone too.
     #[test]
     fn thoughts_and_answers_are_sent_by_operators_alone() {
-        use botd_domain::{CommandId, DecisionAnswer, DecisionId, ThreadId};
+        use botd_domain::{CommandId, DecisionAnswer, DecisionId, ThreadCommand, ThreadId};
         let capture = RequestBody::Capture {
             command_id: CommandId::from_u128(1),
             text: "x".to_owned(),
             bot: None,
             project: None,
         };
-        let answer = RequestBody::AnswerDecision {
+        let answer = RequestBody::ThreadCommand {
             thread: ThreadId::from_u128(2),
-            decision: DecisionId::from_u128(3),
             command_id: CommandId::from_u128(4),
-            answer: DecisionAnswer::Text {
-                text: "x".to_owned(),
+            command: ThreadCommand::AnswerDecision {
+                decision: DecisionId::from_u128(3),
+                answer: DecisionAnswer::Text {
+                    text: "x".to_owned(),
+                },
             },
         };
         for (role, sends) in [

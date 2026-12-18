@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::id::{InboxId, ProjectId, TaskId, Timestamp};
 use crate::ignored::Ignored;
 use crate::rejection::Rejection;
-use crate::task::{JournalKind, JournalLine, Task, TaskPhase};
 use crate::text::TextField;
 
+use super::tasks::check_new_task;
 use super::{Bot, BotEvent};
 
 /// How a bot files a capture, with the words it files it in.
@@ -161,10 +161,7 @@ impl Bot {
         if self.standing.is_none() {
             return Err(Rejection::NoStandingThread);
         }
-        TextField::Capture.check(text)?;
-        if text.trim().is_empty() {
-            return Err(Rejection::EmptyMessage);
-        }
+        TextField::Capture.require(text)?;
         Ok(vec![BotEvent::CaptureStored {
             capture,
             text: text.to_owned(),
@@ -194,10 +191,7 @@ impl Bot {
         match filing {
             FileAs::Note { task, note } => {
                 self.open_task(*task)?;
-                TextField::Note.check(note)?;
-                if note.trim().is_empty() {
-                    return Err(Rejection::EmptyMessage);
-                }
+                TextField::Note.require(note)?;
                 Ok(vec![
                     BotEvent::TaskNoted {
                         task: *task,
@@ -226,11 +220,7 @@ impl Bot {
                 if self.tasks.contains_key(task) {
                     return Err(Rejection::AlreadyExists);
                 }
-                TextField::Title.check(title)?;
-                TextField::Brief.check(brief)?;
-                if brief.trim().is_empty() {
-                    return Err(Rejection::EmptyMessage);
-                }
+                check_new_task(title, brief)?;
                 Ok(vec![
                     BotEvent::TaskCreated {
                         task: *task,
@@ -247,8 +237,8 @@ impl Bot {
         }
     }
 
-    /// Folds an event about the bot's captures, and the two that file one
-    /// as a task of its own or a note.
+    /// Folds an event about the bot's captures. What filing one does to a
+    /// task is folded with the tasks.
     pub(super) fn apply_capture(&mut self, event: &BotEvent, at: Timestamp) -> Result<(), Ignored> {
         match event {
             BotEvent::CaptureStored {
@@ -280,27 +270,6 @@ impl Bot {
                 }
                 held.filed = Some(*filed);
             }
-            BotEvent::TaskNoted { task, note } => {
-                self.edit_open(*task, at)?.journal.push(JournalLine {
-                    at,
-                    kind: JournalKind::Note,
-                    line: note.clone(),
-                });
-            }
-            BotEvent::TaskCreated {
-                task,
-                title,
-                brief,
-                project,
-            } => self.add_task(Task::new(
-                *task,
-                None,
-                title,
-                brief,
-                *project,
-                TaskPhase::Working,
-                at,
-            ))?,
             _ => {}
         }
         Ok(())

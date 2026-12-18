@@ -366,7 +366,7 @@
       "type": "object",
       "properties": {
         "decision": {
-          "description": "Answered with `answer_decision`, on `thread`.",
+          "description": "Answered with the thread's `answer_decision` command, on `thread`.",
           "$ref": "#/$defs/DecisionId"
         },
         "kind": {
@@ -613,9 +613,25 @@
         "project": {
           "$ref": "#/$defs/ProjectId"
         },
+        "raised_at": {
+          "description": "When the request opened. A server that does not say leaves the time\nzero, which sorts it first.",
+          "$ref": "#/$defs/Timestamp",
+          "default": 0
+        },
         "request": {
           "description": "Answered with the thread's `answer_request` command.",
           "$ref": "#/$defs/RequestId"
+        },
+        "task": {
+          "description": "The task it waits for: the one a worker thread serves, or the one the\nstanding thread was working when it asked. Absent when it belongs to\nnone.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "thread": {
           "$ref": "#/$defs/ThreadId"

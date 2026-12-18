@@ -494,3 +494,88 @@ fn an_attention_kind_is_not_a_question() {
     assert_ne!(kind, DecisionKind::Question);
     assert_eq!(kind.attention(), Some(Attention::MemoryUnreachable));
 }
+
+/// What a replaced standing thread asked is still wanted: the person's answer
+/// has to reach a thread that reads it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_standing_thread_asks_its_open_questions_again_on_the_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, old) = started(&env, HANGS, dir.path()).await;
+    let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
+    let asked = raise(
+        &engine,
+        old,
+        json!({"question": "Which branch?", "options": ["main", "dev"], "task": task}),
+    )
+    .await
+    .unwrap();
+
+    let moved = botd_engine::BotDecl {
+        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        ..bot.clone()
+    };
+    assert!(
+        engine
+            .set_bots(support::standing::declared(&[&moved]))
+            .await
+            .is_empty()
+    );
+    let new = support::standing::standing_of(&engine, bot.id).await;
+    assert_ne!(new, old);
+    wait_until_on(&engine, old, "the old thread to be archived", |s| {
+        s.thread().is_some_and(botd_domain::Thread::is_archived)
+    })
+    .await;
+    wait_no_pending_effects(&engine).await;
+
+    // The old thread asks nothing, and the new one asks what it asked.
+    assert_eq!(open_decisions(&engine, old).await, []);
+    let open = open_decisions(&engine, new).await;
+    let [again] = &open[..] else {
+        panic!("{open:?}");
+    };
+    assert_ne!(again.id(), asked);
+    assert_eq!(again.question(), "Which branch?");
+    assert_eq!(again.options(), ["main", "dev"]);
+    assert_eq!(again.task(), Some(task));
+
+    // Its answer is read by the thread that is the bot now.
+    let outcome = answer(&engine, new, 30, again.id(), choose("dev")).await;
+    assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
+    wait_until_on(&engine, new, "the answer to be queued", |s| {
+        s.thread().is_some_and(|t| {
+            t.inbox()
+                .iter()
+                .any(|e| matches!(e.source(), InboxSource::Answer { .. }))
+        })
+    })
+    .await;
+    engine.shutdown().await;
+}
+
+/// The id of a call comes from its words, each with its length, so words
+/// cannot be moved from one to the next to make the same call.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_questions_whose_options_run_together_are_two_questions() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, _, standing) = started(&env, SAYS, dir.path()).await;
+    let first = raise(
+        &engine,
+        standing,
+        json!({"question": "Which?", "options": ["a\u{0}b", "c"]}),
+    )
+    .await
+    .unwrap();
+    let second = raise(
+        &engine,
+        standing,
+        json!({"question": "Which?", "options": ["a", "b\u{0}c"]}),
+    )
+    .await
+    .unwrap();
+    assert_ne!(first, second);
+    assert_eq!(open_decisions(&engine, standing).await.len(), 2);
+    engine.shutdown().await;
+}

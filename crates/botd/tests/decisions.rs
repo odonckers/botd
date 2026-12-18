@@ -261,3 +261,47 @@ async fn an_item_that_needs_attention_is_listed_and_has_no_answer() {
     agent.report(task, "done", "Looked.");
     stop(served).await;
 }
+
+/// A command sent again under the id it was first sent under does nothing
+/// more, so a person whose first try gave no answer can run it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_id_makes_a_second_try_of_a_thought_or_an_answer_do_nothing_more() {
+    let home = Home::new();
+    let served = serve(&home).await;
+    let id = "0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01";
+
+    let first = home.bot(&["capture", "--command-id", id, "Water", "the", "plants."]);
+    assert!(first.status.success(), "{}", text(&first).1);
+    let again = home.bot(&["capture", "--command-id", id, "Water", "the", "plants."]);
+    assert!(again.status.success(), "{}", text(&again).1);
+    assert_eq!(text(&first).0, text(&again).0, "one thought, stored once");
+    let another = home.bot(&["capture", "Water", "the", "plants."]);
+    assert_ne!(text(&another).0, text(&first).0, "no id, another thought");
+    let notice = home.bot(&["capture", "--command-id", "not-an-id", "A", "thought."]);
+    assert!(!notice.status.success());
+    assert!(text(&notice).1.contains("not-an-id"), "{}", text(&notice).1);
+
+    let task = run(&home, &["Decide", "once."]);
+    let agent = home.agent();
+    let raised = agent.call(
+        "raise_decision",
+        &json!({"question": "Ship it?", "options": ["yes", "no"], "task": task}),
+    );
+    let decision = raised["decision"].as_str().unwrap().to_owned();
+    until(&home, &["decide"], &decision);
+    let answer_id = "0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01";
+    let answered = home.bot(&["decide", &decision[..8], "--command-id", answer_id, "yes"]);
+    assert!(answered.status.success(), "{}", text(&answered).1);
+    // The answer closed the decision, so a second try finds nothing open and
+    // says that an earlier try under the id is the likely reason.
+    let again = home.bot(&["decide", &decision[..8], "--command-id", answer_id, "yes"]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(
+        text(&again).1.contains("answered already"),
+        "{}",
+        text(&again).1
+    );
+    let other = home.bot(&["decide", &decision[..8], "no"]);
+    assert_eq!(other.status.code(), Some(1), "another answer is too late");
+    stop(served).await;
+}

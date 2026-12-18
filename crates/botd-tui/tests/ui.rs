@@ -520,6 +520,8 @@ fn nothing_is_drawn_in_a_color_of_its_own() {
             ThreadEvent::RequestOpened { details, .. } => details,
             _ => unreachable!(),
         },
+        task: None,
+        raised_at: Timestamp(0),
     });
     let mut colored = false;
     for keys in [
@@ -600,6 +602,8 @@ fn decision(thread: ThreadId) -> Decision {
             ThreadEvent::RequestOpened { details, .. } => details,
             _ => unreachable!(),
         },
+        task: None,
+        raised_at: Timestamp(0),
     }
 }
 

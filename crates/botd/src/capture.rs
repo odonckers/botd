@@ -2,11 +2,11 @@
 
 use std::process::ExitCode;
 
-use botd_client::domain::BotName;
+use botd_client::domain::{BotName, CommandId};
 use botd_client::{NewCapture, command_id};
 use clap::Args;
 
-use crate::session::{fail, run, shell};
+use crate::session::{fail, retried, run, shell};
 use crate::tasks;
 
 #[derive(Args)]
@@ -20,6 +20,11 @@ pub struct Capture {
     /// `~`, is a path. A thought names no project unless this says which.
     #[arg(long, value_name = "NAME OR PATH")]
     project: Option<String>,
+    /// The id the thought is stored under. A thought sent again under the
+    /// same id is stored once, so a command that did not say whether it
+    /// worked can be run again with the id it printed.
+    #[arg(long, value_name = "ID")]
+    command_id: Option<CommandId>,
     /// The thought, in your own words. `-`, or nothing on a command line
     /// whose input is not a terminal, reads it from standard input.
     thought: Vec<String>,
@@ -42,8 +47,12 @@ pub fn capture(args: &Capture, flags: &[String]) -> ExitCode {
         None => None,
     };
     run(flags, async move |client| {
+        let id = args.command_id.unwrap_or_else(command_id);
         let new = NewCapture { text, bot, project };
-        let (capture, owner) = client.capture(command_id(), new).await.map_err(fail)?;
+        let (capture, owner) = retried("storing the thought", id, async || {
+            client.capture(id, new.clone()).await
+        })
+        .await?;
         println!("{capture}");
         let shell = shell(&client).await?;
         let name = shell.bot(owner).map_or("the bot", |b| b.name.as_str());

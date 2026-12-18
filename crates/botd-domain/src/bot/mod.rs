@@ -241,6 +241,12 @@ impl Bot {
         self.removed
     }
 
+    /// Whether `thread` is the bot's current standing thread, the one that
+    /// reads what the bot is handed.
+    pub fn is_standing(&self, thread: ThreadId) -> bool {
+        self.standing.as_ref().is_some_and(|s| s.thread == thread)
+    }
+
     pub const fn created_at(&self) -> Timestamp {
         self.created_at
     }
@@ -468,13 +474,23 @@ impl BotStream {
                 });
             }
             (
-                event @ (BotEvent::CaptureStored { .. }
-                | BotEvent::CaptureFiled { .. }
-                | BotEvent::TaskNoted { .. }
-                | BotEvent::TaskCreated { .. }),
+                event @ (BotEvent::CaptureStored { .. } | BotEvent::CaptureFiled { .. }),
                 Some(bot),
-            ) => bot.apply_capture(event, at)?,
-            (event, Some(bot)) => bot.apply_task(event, at)?,
+            ) => {
+                bot.apply_capture(event, at)?;
+            }
+            (
+                event @ (BotEvent::TaskSubmitted { .. }
+                | BotEvent::TaskCreated { .. }
+                | BotEvent::SubtaskCreated { .. }
+                | BotEvent::TaskStarted { .. }
+                | BotEvent::TaskReported { .. }
+                | BotEvent::TaskNoted { .. }
+                | BotEvent::TaskFinished { .. }
+                | BotEvent::TaskCancelled { .. }
+                | BotEvent::WorkerStarted { .. }),
+                Some(bot),
+            ) => bot.apply_task(event, at)?,
         }
         Ok(())
     }

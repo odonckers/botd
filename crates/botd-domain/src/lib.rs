@@ -61,7 +61,7 @@ pub use text::{
 };
 pub use thread::{
     Attention, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState, EngineCommand,
-    FirstTurn, InboxEntry, InboxState, Item, MAX_OPEN_DECISIONS, MAX_OPTIONS, NativeBinding,
+    FirstTurn, InboxEntry, InboxState, Item, MAX_OPEN_DECISIONS, MAX_OPTIONS, NativeBinding, Raise,
     Request, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase, TurnSettings,
     Withdraw,
 };

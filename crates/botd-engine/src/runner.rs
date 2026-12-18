@@ -41,7 +41,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::Shared;
-use crate::bots;
+use crate::bots::{self, MemoryFault};
 use crate::effects::Effect;
 use crate::steps::{self, ModelWait, WaitEnd, Whose};
 use crate::tools::ToolGrant;
@@ -90,9 +90,10 @@ pub(crate) enum Report {
         priming: Priming,
         recorded: oneshot::Sender<()>,
     },
-    /// The memory server did not prime the turn about to start. The runner
-    /// does not wait for it to be recorded: memory never holds a turn up.
-    MemoryMissing,
+    /// The memory server failed the bot when asked to prime the turn about
+    /// to start, in a way a person can mend. The runner does not wait for it
+    /// to be recorded: memory never holds a turn up.
+    MemoryMissing(MemoryFault),
     Event(ProviderEvent),
     Done {
         effect: Effect,
@@ -466,8 +467,8 @@ impl Runner {
             next = interrupts.recv() => return Step::Cut(next),
             shaped = bots::shape(&self.shared, role, whose, input) => shaped,
         };
-        if shaped.memory_missing {
-            let _ = self.actor.send(Report::MemoryMissing).await;
+        if let Some(fault) = shaped.fault {
+            let _ = self.actor.send(Report::MemoryMissing(fault)).await;
         }
         if let Some(priming) = shaped.priming {
             let (recorded, ack) = oneshot::channel();

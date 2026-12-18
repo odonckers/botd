@@ -46,11 +46,32 @@ pub enum SubmitError {
     },
     /// No project has that title, or the path is not a folder.
     ProjectNotFound(String),
-    /// The bot's stream refused the task or the thought: the bot was
-    /// removed, has no standing thread yet, or the words are empty or too
-    /// long.
-    Rejected(Rejection),
+    /// The stream refused what `what` handed it: the bot was removed, has
+    /// no standing thread yet, or the words are empty or too long.
+    Rejected {
+        what: Handed,
+        rejection: Rejection,
+    },
     Engine(EngineError),
+}
+
+/// What a person handed the server, for the sentence that says it was
+/// refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handed {
+    Task,
+    Thought,
+    Project,
+}
+
+impl Handed {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Task => "the prompt",
+            Self::Thought => "the thought",
+            Self::Project => "the project",
+        }
+    }
 }
 
 impl std::fmt::Display for SubmitError {
@@ -67,7 +88,13 @@ impl std::fmt::Display for SubmitError {
                 )
             }
             Self::ProjectNotFound(why) => f.write_str(why),
-            Self::Rejected(rejection) => write!(f, "the bot refused it: {rejection}"),
+            Self::Rejected {
+                what,
+                rejection: Rejection::EmptyMessage,
+            } => write!(f, "{} is empty", what.noun()),
+            Self::Rejected { what, rejection } => {
+                write!(f, "{} was refused: {rejection}", what.noun())
+            }
             Self::Engine(error) => error.fmt(f),
         }
     }
@@ -112,7 +139,10 @@ impl Engine {
         };
         match stream::bot_fact(&self.shared, bot, command, move |s| s.decide(&fact)).await? {
             Outcome::Accepted { .. } => Ok(Submitted { task, bot }),
-            Outcome::Rejected(rejection) => Err(SubmitError::Rejected(rejection)),
+            Outcome::Rejected(rejection) => Err(SubmitError::Rejected {
+                what: Handed::Task,
+                rejection,
+            }),
         }
     }
 

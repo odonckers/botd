@@ -8,7 +8,7 @@ use botd_domain::{
     Attention, BotName, DecisionKind, Filed, InboxId, InboxSource, InboxState, ProjectId,
     ProjectSelector, Rejection, TaskPhase, ThreadCommand,
 };
-use botd_engine::{AgentTool, BotDecl, CaptureRequest, EngineError, SubmitError};
+use botd_engine::{AgentTool, BotDecl, CaptureRequest, EngineError, Handed, SubmitError};
 use serde_json::json;
 use support::standing::{
     HANGS, SAYS, bot_state, declared, id_in, open_decisions, prompts, refused, running_worker,
@@ -121,13 +121,19 @@ async fn a_thought_for_no_bot_or_with_no_words_is_refused() {
     ));
     assert!(matches!(
         engine.capture(command(2), thought("  ")).await,
-        Err(SubmitError::Rejected(Rejection::EmptyMessage))
+        Err(SubmitError::Rejected {
+            what: Handed::Thought,
+            rejection: Rejection::EmptyMessage
+        })
     ));
     assert!(matches!(
         engine
             .capture(command(3), thought(&"x".repeat(20_001)))
             .await,
-        Err(SubmitError::Rejected(Rejection::TooLong { .. }))
+        Err(SubmitError::Rejected {
+            what: Handed::Thought,
+            rejection: Rejection::TooLong { .. }
+        })
     ));
     let lost = CaptureRequest {
         project: Some(ProjectSelector::Name {

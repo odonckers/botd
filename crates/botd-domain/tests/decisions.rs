@@ -7,9 +7,9 @@ mod support;
 use botd_domain::{
     Attention, BotId, DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecisionState,
     EngineCommand, InboxSource, InboxState, MAX_OPEN_DECISIONS, MAX_OPTIONS, OPTION_LIMIT,
-    PermissionMode, ProviderInstanceId, QUESTION_LIMIT, Rejection, TEXT_LIMIT, TaskId, TextField,
-    ThreadCommand, ThreadEvent, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream,
-    Tools, Withdraw,
+    PermissionMode, ProviderInstanceId, QUESTION_LIMIT, Raise, Rejection, TEXT_LIMIT, TaskId,
+    TextField, ThreadCommand, ThreadEvent, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec,
+    ThreadStream, Tools, Withdraw,
 };
 use support::{PROJECT, apply, client, engine, model};
 
@@ -57,10 +57,11 @@ fn raise(
         stream,
         EngineCommand::RaiseDecision {
             decision: id(n),
-            kind: DecisionKind::Question,
-            task: Some(TASK),
             question: question.to_owned(),
-            options: options.iter().map(|o| (*o).to_owned()).collect(),
+            raise: Raise::Question {
+                task: Some(TASK),
+                options: options.iter().map(|o| (*o).to_owned()).collect(),
+            },
         },
     )
 }
@@ -70,10 +71,8 @@ fn attention(stream: &mut ThreadStream, n: u128, cause: Attention) -> Vec<Thread
         stream,
         EngineCommand::RaiseDecision {
             decision: id(n),
-            kind: DecisionKind::Attention { cause },
-            task: None,
             question: "needs you".to_owned(),
-            options: vec![],
+            raise: Raise::Attention { cause },
         },
     )
     .unwrap()
@@ -420,10 +419,11 @@ fn the_questions_of_a_task_are_withdrawn_when_it_ends() {
         &mut stream,
         EngineCommand::RaiseDecision {
             decision: id(2),
-            kind: DecisionKind::Question,
-            task: Some(TaskId::from_u128(0x7b)),
             question: "Another task's".to_owned(),
-            options: vec![],
+            raise: Raise::Question {
+                task: Some(TaskId::from_u128(0x7b)),
+                options: vec![],
+            },
         },
     )
     .unwrap();

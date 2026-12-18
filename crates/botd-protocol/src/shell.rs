@@ -1,6 +1,7 @@
 //! The shell subscription: projects, thread summaries and the decision
 //! queue, and how its changes fold.
 
+pub use botd_domain::JournalKind;
 use botd_domain::{
     BotId, DecisionId, DecisionKind, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId,
     RequestDetails, RequestId, TaskId, TaskPhase, ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
@@ -99,24 +100,6 @@ pub enum TaskResult {
     Cancelled,
 }
 
-/// What a journal line is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum JournalKind {
-    /// The bot reported progress.
-    #[default]
-    Status,
-    /// The bot added what the person handed it, which is not progress.
-    Note,
-}
-
-impl JournalKind {
-    #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
-    const fn is_status(&self) -> bool {
-        matches!(self, Self::Status)
-    }
-}
-
 /// A line the bot reported or noted on a task.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct JournalEntry {
@@ -203,6 +186,15 @@ pub struct Decision {
     pub project: ProjectId,
     pub turn: TurnId,
     pub details: RequestDetails,
+    /// The task it waits for: the one a worker thread serves, or the one the
+    /// standing thread was working when it asked. Absent when it belongs to
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    /// When the request opened. A server that does not say leaves the time
+    /// zero, which sorts it first.
+    #[serde(default)]
+    pub raised_at: Timestamp,
 }
 
 /// One item of the decision queue that is not a provider request: a decision
@@ -210,7 +202,7 @@ pub struct Decision {
 /// raised to say something needs the person.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct AgentDecision {
-    /// Answered with `answer_decision`, on `thread`.
+    /// Answered with the thread's `answer_decision` command, on `thread`.
     pub decision: DecisionId,
     /// The thread that raised it.
     pub thread: ThreadId,

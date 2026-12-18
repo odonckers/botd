@@ -2,19 +2,15 @@
 //! the filing of a thought the person handed the bot.
 
 use botd_domain::{
-    BotEngineCommand, CommandId, DecisionId, DecisionKind, EngineCommand, FileAs, InboxId, TaskId,
-    ThreadId, title_of,
+    BotEngineCommand, DecisionId, EngineCommand, FileAs, InboxId, Raise, TaskId, title_of,
 };
-use botd_store::Outcome;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::{Audience, Caller, NAMESPACE, ToolError, open_tasks, refuse};
-use crate::actor::Msg;
-use crate::{Engine, EngineError, effects};
+use super::{Audience, Caller, NAMESPACE, ToolError, call_source, open_tasks, refuse};
+use crate::{Engine, effects};
 
 /// What `raise_decision` is asked.
 #[derive(Deserialize, JsonSchema)]
@@ -65,23 +61,6 @@ pub(super) struct FileCapture {
     title: Option<String>,
 }
 
-/// An id for what the same call from the same thread in the same turn is.
-/// The turn is part of it, so the same words asked in another turn are
-/// another call.
-fn call_source(caller: &Caller, parts: &[&[u8]]) -> Uuid {
-    let turn = caller
-        .view
-        .active_turn
-        .map_or(Uuid::nil(), |(t, _)| t.as_uuid());
-    let mut name = caller.thread.as_uuid().as_bytes().to_vec();
-    name.extend_from_slice(turn.as_bytes());
-    for part in parts {
-        name.push(0);
-        name.extend_from_slice(part);
-    }
-    Uuid::new_v5(&NAMESPACE, &name)
-}
-
 impl Engine {
     /// Raises a decision on the caller's own thread, which is durable before
     /// this returns. The decision belongs to a task of the caller's bot.
@@ -103,21 +82,9 @@ impl Engine {
                     "This worker serves task {own}, and its decisions belong to it. Leave `task` out."
                 ));
             }
-            (Audience::Bot, None) => None,
-            (Audience::Bot, Some(named)) => {
-                let open = caller
-                    .state
-                    .bot()
-                    .and_then(|b| b.task(named))
-                    .is_some_and(|t| t.phase().is_open());
-                if !open {
-                    return refuse(format!(
-                        "Task {named} is not one of this bot's open tasks. {}",
-                        open_tasks(&caller.state)
-                    ));
-                }
-                Some(named)
-            }
+            // A task of the bot that is not open is refused by the thread,
+            // which reads the bot's stream as it commits.
+            (Audience::Bot, named) => named,
         };
         let options = options.unwrap_or_default();
         let task_part = task.map(|t| t.to_string()).unwrap_or_default();
@@ -128,13 +95,11 @@ impl Engine {
             DecisionId::from_uuid(effects::derived("decision", caller.thread, source).as_uuid());
         let command = EngineCommand::RaiseDecision {
             decision,
-            kind: DecisionKind::Question,
-            task,
             question,
-            options,
+            raise: Raise::Question { task, options },
         };
         let id = effects::derived("raise", caller.thread, source);
-        self.thread_fact(caller.thread, id, command).await?;
+        self.thread_fact(caller, caller.thread, id, command).await?;
         Ok(json!({"decision": decision, "task": task}))
     }
 
@@ -148,7 +113,7 @@ impl Engine {
         let command = EngineCommand::WithdrawDecision {
             decision: call.decision,
         };
-        self.thread_fact(caller.thread, id, command).await?;
+        self.thread_fact(caller, caller.thread, id, command).await?;
         Ok(json!({"withdrawn": true}))
     }
 
@@ -178,31 +143,16 @@ impl Engine {
         let text = text
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| held.text().to_owned());
-        // Where a note or a subtask goes must be a task that is open, which
-        // the bot can choose from the ones it is told of. A capture that is
-        // filed already answers from the record instead.
-        let open = |named: TaskId| {
-            record.task(named).is_some_and(|t| t.phase().is_open()) || held.filed().is_some()
-        };
-        let parent = match (filing, task) {
-            (Filing::Note | Filing::Subtask, None) => {
-                return refuse(format!(
-                    "A {} needs the task it goes with: name it with `task`. {}",
-                    if filing == Filing::Note {
-                        "note"
-                    } else {
-                        "subtask"
-                    },
+        // A note and a subtask go with a task the bot names. Whether it is
+        // open is the bot's stream's to say, and the refusal lists the ones
+        // that are.
+        let needs_task = |what: &str| {
+            task.ok_or_else(|| {
+                ToolError::Refused(format!(
+                    "A {what} needs the task it goes with: name it with `task`. {}",
                     open_tasks(&caller.state)
-                ));
-            }
-            (Filing::Note | Filing::Subtask, Some(named)) if !open(named) => {
-                return refuse(format!(
-                    "Task {named} is not one of this bot's open tasks. {}",
-                    open_tasks(&caller.state)
-                ));
-            }
-            (_, named) => named,
+                ))
+            })
         };
         let made = |tag: &str, parent: Option<TaskId>| {
             let mut name = capture.as_uuid().as_bytes().to_vec();
@@ -215,9 +165,13 @@ impl Engine {
         let title = title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| title_of(&text));
-        let (how, went) = match (filing, parent) {
-            (Filing::Note, Some(task)) => (FileAs::Note { task, note: text }, task),
-            (Filing::Subtask, Some(parent)) => {
+        let (how, went) = match filing {
+            Filing::Note => {
+                let task = needs_task("note")?;
+                (FileAs::Note { task, note: text }, task)
+            }
+            Filing::Subtask => {
+                let parent = needs_task("subtask")?;
                 let task = made("subtask", Some(parent));
                 (
                     FileAs::Subtask {
@@ -229,7 +183,7 @@ impl Engine {
                     task,
                 )
             }
-            (Filing::Task, _) => {
+            Filing::Task => {
                 let task = made("task", None);
                 (
                     FileAs::Task {
@@ -240,7 +194,6 @@ impl Engine {
                     task,
                 )
             }
-            (Filing::Note | Filing::Subtask, None) => unreachable!("refused above"),
         };
         self.tool_fact(
             caller,
@@ -251,22 +204,5 @@ impl Engine {
         )
         .await?;
         Ok(json!({"filed": filing, "task": went}))
-    }
-
-    /// Commits a fact on `thread`'s own stream, under `id`, and says why the
-    /// stream refuses it. The thread's actor decides it, so it is durable when
-    /// this returns.
-    async fn thread_fact(
-        &self,
-        thread: ThreadId,
-        id: CommandId,
-        command: EngineCommand,
-    ) -> Result<(), ToolError> {
-        let (reply, rx) = oneshot::channel();
-        self.shared.send(thread, Msg::Engine { id, command, reply });
-        match rx.await.map_err(|_| EngineError::Unavailable)?? {
-            Outcome::Accepted { .. } => Ok(()),
-            Outcome::Rejected(rejection) => refuse(format!("{rejection}.")),
-        }
     }
 }

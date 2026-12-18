@@ -97,11 +97,9 @@ impl ThreadStream {
             }
             EngineCommand::RaiseDecision {
                 decision,
-                kind,
-                task,
                 question,
-                options,
-            } => decision::raise(thread, *decision, *kind, *task, question, options),
+                raise,
+            } => decision::raise(thread, *decision, question, raise),
             EngineCommand::WithdrawDecision { decision } => decision::withdraw(thread, *decision),
             EngineCommand::WithdrawDecisions { scope } => {
                 Ok(decision::withdraw_where(thread, *scope))
@@ -245,10 +243,7 @@ fn queue_inbox(
     source: InboxSource,
     text: &str,
 ) -> Result<Vec<ThreadEvent>, Rejection> {
-    if text.trim().is_empty() {
-        return Err(Rejection::EmptyMessage);
-    }
-    TextField::Message.check(text)?;
+    TextField::Message.require(text)?;
     match thread.inbox_entry(item) {
         None => Ok(vec![ThreadEvent::InboxQueued {
             item,
