@@ -41,13 +41,14 @@ pub use botd_domain::{
 };
 pub use frames::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,
-    EventBody, EventFrame, ProviderInfo, RequestBody, RequestFrame, ResponseBody, ResponseFrame,
-    ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo, SnapshotBody,
-    SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord, ThreadSnapshot,
+    EventBody, EventFrame, ProjectSelector, ProviderInfo, RequestBody, RequestFrame, ResponseBody,
+    ResponseFrame, ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
+    SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
+    ThreadSnapshot,
 };
 pub use shell::{
-    BotSummary, Decision, ProjectSummary, ShellChange, ShellEvent, ShellSnapshot, ThreadStatus,
-    ThreadSummary,
+    BotSummary, Decision, JournalEntry, ProjectSummary, ShellChange, ShellEvent, ShellSnapshot,
+    TaskDetail, TaskResult, TaskSummary, ThreadStatus, ThreadSummary,
 };
 
 /// The protocol version this build speaks. A peer on another version is

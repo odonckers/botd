@@ -26,15 +26,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use botd_domain::{
-    BotName, CommandId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ProjectCommand,
-    ProjectId, Sequence, ThreadCommand, ThreadId,
+    BotCommand, BotId, BotName, CommandId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall,
+    Mind, ProjectCommand, ProjectId, Sequence, TaskId, ThreadCommand, ThreadId,
 };
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     ActivityAnswer, ActivityBound, ActivityQuery, CallId, ClientFrame, ClientHello, CommandOutcome,
     Credit, DeltaFrame, ErrorCode, ErrorFrame, EventBody, EventFrame, PROTOCOL_VERSION,
-    RequestBody, RequestFrame, ResponseBody, Role, ServerFrame, ServerHello, ServerInfo,
-    SnapshotBody, SnapshotFrame, SubscriptionId, Target,
+    ProjectSelector, RequestBody, RequestFrame, ResponseBody, Role, ServerFrame, ServerHello,
+    ServerInfo, SnapshotBody, SnapshotFrame, SubscriptionId, Target, TaskDetail,
 };
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -189,6 +189,19 @@ impl<M> Drop for Subscription<M> {
     }
 }
 
+/// The work a client hands a bot with [`Client::submit_task`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NewTask {
+    /// The work, in the person's words.
+    pub prompt: String,
+    /// The bot's name. `None` is the server's default bot.
+    pub bot: Option<BotName>,
+    /// Where the work happens. `None` is the bot's home.
+    pub project: Option<ProjectSelector>,
+    /// A line to show for the task. `None` is the prompt's first line.
+    pub title: Option<String>,
+}
+
 /// A new command id: a version 7 UUID, which orders by time and is never
 /// one the server derives.
 pub fn command_id() -> CommandId {
@@ -275,6 +288,51 @@ impl Client {
             command,
         };
         outcome(self.request(body).await?)
+    }
+
+    /// Sends a command to a bot, with the same retry rule.
+    pub async fn bot_command(
+        &self,
+        bot: BotId,
+        id: CommandId,
+        command: BotCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let body = RequestBody::BotCommand {
+            bot,
+            command_id: id,
+            command,
+        };
+        outcome(self.request(body).await?)
+    }
+
+    /// Hands a bot work, which it files as a task, and returns the task and
+    /// the bot that took it. The task's id comes from `id`, so a retry under
+    /// the same one files no second. With no `bot`, the server's default bot
+    /// takes it.
+    pub async fn submit_task(
+        &self,
+        id: CommandId,
+        task: NewTask,
+    ) -> Result<(TaskId, BotId), CommandError> {
+        let body = RequestBody::SubmitTask {
+            command_id: id,
+            prompt: task.prompt,
+            bot: task.bot,
+            project: task.project,
+            title: task.title,
+        };
+        match self.request(body).await? {
+            ResponseBody::TaskSubmitted { task, bot } => Ok((task, bot)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Reads one task in full.
+    pub async fn read_task(&self, task: TaskId) -> Result<TaskDetail, CommandError> {
+        match self.request(RequestBody::ReadTask { task }).await? {
+            ResponseBody::Task { task } => Ok(*task),
+            other => Err(unexpected(&other)),
+        }
     }
 
     /// Fetches the output body of a command or tool item, which a thread

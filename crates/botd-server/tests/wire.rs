@@ -45,6 +45,13 @@ impl Running {
         Self::boot(dir, Some(db), paths, &config, true).await
     }
 
+    /// A server with a fake provider instance and these settings.
+    async fn start_with_flags(flags: &[String]) -> Self {
+        let db = TestDatabase::new();
+        let (dir, paths, config) = setup(Some(&db), flags);
+        Self::boot(dir, Some(db), paths, &config, true).await
+    }
+
     async fn boot(
         dir: tempfile::TempDir,
         db: Option<TestDatabase>,
@@ -1182,4 +1189,230 @@ async fn the_operator_reads_and_prunes_the_activity_log() {
         other => panic!("{other:?}"),
     }
     server.stop().await;
+}
+
+/// One request on its own connection, answered.
+async fn ask(running: &Running, body: RequestBody) -> ServerFrame {
+    let mut client = running.connect().await;
+    send(&mut client, &request(1, body)).await;
+    recv(&mut client).await
+}
+
+fn submit(n: u128, bot: Option<&str>, prompt: &str) -> RequestBody {
+    submit_as(command(n), bot, prompt, None)
+}
+
+fn submit_as(
+    command_id: CommandId,
+    bot: Option<&str>,
+    prompt: &str,
+    project: Option<botd_protocol::ProjectSelector>,
+) -> RequestBody {
+    RequestBody::SubmitTask {
+        command_id,
+        prompt: prompt.to_owned(),
+        bot: bot.map(|b| botd_domain::BotName::new(b).unwrap()),
+        project,
+        title: None,
+    }
+}
+
+fn error_code(frame: &ServerFrame) -> ErrorCode {
+    match frame {
+        ServerFrame::Error(e) => e.code,
+        other => panic!("not an error: {other:?}"),
+    }
+}
+
+fn submitted(frame: ServerFrame) -> (botd_domain::TaskId, botd_domain::BotId) {
+    match frame {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::TaskSubmitted { task, bot } => (task, bot),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A task handed to the default bot shows in the shell and reads back in
+/// full, a retry under the same id files no second, and cancelling it ends
+/// it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_is_filed_listed_read_and_cancelled_over_the_wire() {
+    let running = Running::start_with_provider().await;
+    let mut client = running.connect().await;
+    let shell = shell_snapshot(&mut client, 1).await;
+    assert_eq!(shell.tasks.len(), 0);
+    let chief = shell.bots[0].id;
+
+    // No bot named: the default bot, chief, takes it.
+    send(
+        &mut client,
+        &request(2, submit(1, None, "Add a flag.\n\nTo bot bots.")),
+    )
+    .await;
+    let (task, bot) = loop {
+        match recv(&mut client).await {
+            ServerFrame::Response(r) if r.id == CallId(2) => {
+                break submitted(ServerFrame::Response(r));
+            }
+            ServerFrame::Event(_) => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(bot, chief);
+    assert_eq!(
+        submitted(ask(&running, submit(1, None, "Add a flag.\n\nTo bot bots.")).await),
+        (task, bot)
+    );
+
+    let shell = shell_where(&running, |s| s.task(task).is_some()).await;
+    assert_eq!(shell.tasks.len(), 1, "a retry files nothing more");
+    let listed = shell.task(task).unwrap();
+    assert_eq!(listed.title, "Add a flag.");
+    assert_eq!(listed.bot, chief);
+    assert!(listed.parent.is_none() && listed.project.is_none() && listed.doing.is_none());
+
+    let detail = match ask(&running, RequestBody::ReadTask { task }).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Task { task } => task,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(detail.brief, "Add a flag.\n\nTo bot bots.");
+    assert!(detail.journal.is_empty() && detail.outcome.is_none() && detail.subtasks.is_empty());
+
+    // Cancelled, it ends in the shell and in its detail.
+    let cancel = RequestBody::BotCommand {
+        bot,
+        command_id: command(2),
+        command: botd_domain::BotCommand::CancelTask { task },
+    };
+    match ask(&running, cancel).await {
+        ServerFrame::Response(r) => assert!(
+            matches!(
+                r.body,
+                ResponseBody::Outcome(CommandOutcome::Accepted { events: 1, .. })
+            ),
+            "{r:?}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    let shell = shell_where(&running, |s| {
+        s.task(task)
+            .is_some_and(|t| t.phase == botd_domain::TaskPhase::Cancelled)
+    })
+    .await;
+    assert_eq!(shell.tasks.len(), 1);
+    match ask(&running, RequestBody::ReadTask { task }).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Task { task } => {
+                assert_eq!(task.outcome, Some(botd_protocol::TaskResult::Cancelled));
+            }
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+    running.stop().await;
+}
+
+/// Each way a task request fails has the code the page gives it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_request_that_cannot_be_filed_fails_with_the_code_the_page_names() {
+    let running = Running::start_with_provider().await;
+    let known = submitted(ask(&running, submit(1, Some("chief"), "Real work.")).await).0;
+
+    let nobody = ask(&running, submit(2, Some("nobody"), "Work.")).await;
+    assert_eq!(error_code(&nobody), ErrorCode::NoSuchBot);
+    match nobody {
+        ServerFrame::Error(e) => assert!(e.message.contains("chief"), "{}", e.message),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        error_code(&ask(&running, submit(3, Some("chief"), "   ")).await),
+        ErrorCode::Malformed
+    );
+    // An id another stream used is taken. The same id on the bot's own
+    // stream is a retry, and answers the task it filed.
+    let made = RequestBody::ProjectCommand {
+        project: PROJECT,
+        command_id: command(6),
+        command: ProjectCommand::Create {
+            title: "p".to_owned(),
+            root: "/tmp".to_owned(),
+        },
+    };
+    assert!(matches!(
+        ask(&running, made).await,
+        ServerFrame::Response(_)
+    ));
+    assert_eq!(
+        error_code(&ask(&running, submit(6, Some("chief"), "Work.")).await),
+        ErrorCode::CommandIdTaken
+    );
+    assert_eq!(
+        submitted(ask(&running, submit(1, Some("chief"), "Different work.")).await).0,
+        known
+    );
+    let project = |selector| submit_as(command(4), Some("chief"), "Work.", Some(selector));
+    for selector in [
+        botd_protocol::ProjectSelector::Name {
+            name: "nonesuch".to_owned(),
+        },
+        botd_protocol::ProjectSelector::Path {
+            path: "/no/such/folder".to_owned(),
+        },
+        botd_protocol::ProjectSelector::Path {
+            path: "relative".to_owned(),
+        },
+    ] {
+        assert_eq!(
+            error_code(&ask(&running, project(selector)).await),
+            ErrorCode::ProjectNotFound
+        );
+    }
+    let unknown = RequestBody::ReadTask {
+        task: botd_domain::TaskId::from_u128(0x77),
+    };
+    assert_eq!(
+        error_code(&ask(&running, unknown).await),
+        ErrorCode::NoSuchTask
+    );
+    let strange_bot = RequestBody::BotCommand {
+        bot: botd_domain::BotId::from_u128(0x77),
+        command_id: command(9),
+        command: botd_domain::BotCommand::CancelTask {
+            task: botd_domain::TaskId::from_u128(0x77),
+        },
+    };
+    assert_eq!(
+        error_code(&ask(&running, strange_bot).await),
+        ErrorCode::NoSuchBot
+    );
+    // The engine's own ids are not a client's.
+    let reserved = submit_as(
+        CommandId::from_u128(0x0000_0000_0000_5000_8000_0000_0000_0001),
+        Some("chief"),
+        "Work.",
+        None,
+    );
+    assert_eq!(
+        error_code(&ask(&running, reserved).await),
+        ErrorCode::ReservedCommandId
+    );
+    running.stop().await;
+}
+
+/// With no default bot, a request that names none says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_names_no_bot_needs_a_default_bot() {
+    let running = Running::start_with_flags(&["bots.default=".to_owned()]).await;
+    assert_eq!(
+        error_code(&ask(&running, submit(1, None, "Work.")).await),
+        ErrorCode::NoDefaultBot
+    );
+    // Naming one still works.
+    submitted(ask(&running, submit(1, Some("chief"), "Work.")).await);
+    running.stop().await;
 }

@@ -18,6 +18,7 @@ mod hub;
 mod info;
 mod live;
 mod summary;
+mod tasks;
 pub mod watch;
 
 use std::fs::{File, OpenOptions};
