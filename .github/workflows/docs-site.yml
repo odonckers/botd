@@ -63,6 +63,10 @@ jobs:
       matrix:
         shell: [pwsh, powershell]
     runs-on: windows-latest
+    # A step's shell cannot name the matrix; a job's default can.
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v7
       - name: lint
@@ -91,7 +95,6 @@ jobs:
           Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', $serve -WindowStyle Hidden
           Start-Sleep -Seconds 2
       - name: install it
-        shell: ${{ matrix.shell }}
         env:
           BOTD_DOWNLOAD_BASE: http://127.0.0.1:8765
           BOTD_INSTALL_DIR: ${{ runner.temp }}\bin
