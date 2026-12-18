@@ -102,6 +102,7 @@ fn create_then_rename(title: &str) -> Batch<ProjectEvent> {
     Batch {
         command: CommandId::from_u128(1),
         recorded_at: Timestamp(1),
+        origin: botd_store::testing::origin(),
         steps: vec![],
         decision: Decision::Accept {
             events: vec![

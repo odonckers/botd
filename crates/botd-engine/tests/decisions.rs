@@ -9,6 +9,7 @@ use botd_domain::{
     Rejection, ThreadCommand,
 };
 use botd_engine::{AgentTool, Engine, Outcome, ToolError};
+use botd_store::testing::origin;
 use serde_json::json;
 use support::standing::{
     HANGS, HANGS_THEN_SAYS, end_turn, id_in, open_decisions, prompts, raise, refused,
@@ -32,6 +33,7 @@ async fn answer(
         .dispatch(
             thread,
             command(n),
+            origin(),
             ThreadCommand::AnswerDecision { decision, answer },
         )
         .await
@@ -226,7 +228,12 @@ async fn the_decisions_of_a_task_are_withdrawn_when_it_ends() {
         .unwrap();
 
     engine
-        .bot_command(bot.id, command(2), BotCommand::CancelTask { task })
+        .bot_command(
+            bot.id,
+            command(2),
+            origin(),
+            BotCommand::CancelTask { task },
+        )
         .await
         .unwrap();
 
@@ -272,7 +279,7 @@ async fn a_decision_names_only_a_task_the_caller_may() {
     let task = working_task(&engine, bot.id, 1, "One.").await;
     // A task that is filed and not yet read is open.
     let other = engine
-        .submit_task(command(2), support::standing::request("Two."))
+        .submit_task(command(2), origin(), support::standing::request("Two."))
         .await
         .unwrap()
         .task;
@@ -296,7 +303,12 @@ async fn a_decision_names_only_a_task_the_caller_may() {
         "{missing:?}"
     );
     engine
-        .bot_command(bot.id, command(5), BotCommand::CancelTask { task: other })
+        .bot_command(
+            bot.id,
+            command(5),
+            origin(),
+            BotCommand::CancelTask { task: other },
+        )
         .await
         .unwrap();
     let ended = raise(&engine, standing, json!({"question": "Q?", "task": other})).await;

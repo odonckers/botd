@@ -143,8 +143,14 @@ table! {
         /// TCP addresses to listen on with TLS, in addition to the local socket, such as
         /// `"0.0.0.0:7443"`. Empty means no TCP listener.
         listen: Vec<HostPort> = "[]", Boot, Machine;
-        /// The name clients show for this server. Empty means the machine's host name.
-        name: String = r#""""#, Live, Machine;
+        /// The daemon's name, the part after the `@` in every address on this daemon, such as
+        /// `home-mac` in `chief@home-mac`, and the name clients show for this server. Empty
+        /// means the machine's host name, cut at its first `.`. Either way the name is tidied the
+        /// same way: lowercased, any character other than a letter, digit or `-` made `-`, `-`
+        /// trimmed from both ends and at most 64 characters kept, so a name that is not tidy
+        /// still starts the server.
+        /// Changing it changes the address of every person and bot on the daemon.
+        name: String = r#""""#, Boot, Machine;
         /// The role a newly paired device gets: `operator` (can do everything) or `observer`
         /// (can read, cannot change anything). `bot pair --role` overrides it.
         default_device_role: DeviceRole = r#""operator""#, Live, Machine;

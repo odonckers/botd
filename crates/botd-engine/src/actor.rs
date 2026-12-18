@@ -28,31 +28,31 @@
 mod commit;
 mod decisions;
 mod handoff;
+mod handout;
 mod inbox;
 mod memory;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    Attention, BotEngineCommand, BotId, Capability, CommandId, EngineCommand, Feature, ItemContent,
-    ProfileId, Rejection, RequestResolution, StepKind, ThreadCommand, ThreadId, ThreadRole,
-    ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, Withdraw,
+    Address, Attention, BotEngineCommand, Capability, CommandId, EngineCommand, Origin, Rejection,
+    StepKind, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnCheckpoint, TurnId,
+    TurnOutcome, TurnPhase, Withdraw,
 };
-use botd_harness::{HarnessDriver, HarnessEvent, TurnInput};
-use botd_store::{CommitError, NewStep, Outcome};
+use botd_harness::HarnessEvent;
+use botd_store::{CommitError, EventRef, Outcome};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use self::commit::{Id, decide_all};
-use self::handoff::ReleaseJob;
+use self::commit::{Id, Who, decide_all};
+use self::handout::{Handout, handout};
 use self::inbox::Redelivery;
 pub(crate) use self::memory::Remembered;
-use crate::bots::RememberJob;
 use crate::effects::{self, Effect, Kind, Subject};
-use crate::runner::{Answered, Done, Interrupt, Job, Report, Runner, RunnerHandle};
+use crate::runner::{Answered, Done, Report, Runner, RunnerHandle};
 use crate::steps::Whose;
 use crate::store::CommitFailure;
 use crate::{EngineError, Shared, now};
@@ -73,6 +73,8 @@ pub(crate) enum Msg {
     Client {
         id: CommandId,
         command: ThreadCommand,
+        /// What the server made of the connection the command came on.
+        origin: Origin,
         reply: oneshot::Sender<Result<Outcome, EngineError>>,
     },
     /// A fact the engine records on the thread on behalf of a caller that is
@@ -80,6 +82,8 @@ pub(crate) enum Msg {
     Engine {
         id: CommandId,
         command: EngineCommand,
+        /// What the caller, a tool call or an effect, made of itself.
+        origin: Origin,
         reply: oneshot::Sender<Result<Outcome, EngineError>>,
     },
     /// Another stream owes this thread something, as a bot's does the
@@ -155,6 +159,12 @@ enum Fatal {
     Refused(String),
 }
 
+impl From<EngineError> for Fatal {
+    fn from(_: EngineError) -> Self {
+        Self::Storage
+    }
+}
+
 impl From<CommitFailure> for Fatal {
     fn from(failure: CommitFailure) -> Self {
         match failure {
@@ -179,6 +189,13 @@ struct Actor {
     settling: Vec<AbortHandle>,
     /// How soon the inbox item that failed to be delivered is tried again.
     redelivery: Redelivery,
+    /// Whom the latest turn of the thread works for: the chain of the
+    /// message or inbox item the turn answers, bound when the turn starts.
+    /// What the daemon and the agent write while it runs act for it.
+    chain: Vec<Address>,
+    /// The bot's address, which what its agent writes is by. `None` for a
+    /// session, whose agent has no address of its own.
+    author: Option<Address>,
 }
 
 /// Why the actor's loop ended.
@@ -229,6 +246,8 @@ async fn run(
                 running: BTreeSet::new(),
                 settling: Vec::new(),
                 redelivery: Redelivery::default(),
+                chain: Vec::new(),
+                author: None,
             };
             let outcome = match actor.start_up().await {
                 Ok(started) => {
@@ -388,6 +407,13 @@ impl Actor {
     /// Does for the thread what boot does: settles a turn left in flight,
     /// then picks up the thread's pending effects.
     async fn start_up(&mut self) -> Result<Started, Fatal> {
+        self.refresh_author().await?;
+        if let Some(turn) = self.in_flight() {
+            self.chain = self
+                .shared
+                .chain_of(self.id, EventRef::TurnStarting(turn))
+                .await?;
+        }
         let recovered = self.recover().await?;
         let effects = self.resume_pending().await?;
         self.drain().await?;
@@ -435,10 +461,15 @@ impl Actor {
 
     async fn handle(&mut self, msg: Msg) -> Result<(), Fatal> {
         match msg {
-            Msg::Client { id, command, reply } => {
+            Msg::Client {
+                id,
+                command,
+                origin,
+                reply,
+            } => {
                 let shared = Arc::clone(&self.shared);
                 let result = self
-                    .commit(Id::Client(id, &command), |s| {
+                    .commit(Id::Client(id, &command), Who::Given(&origin), |s| {
                         let events = s.decide(&command)?;
                         allowed(s, &command, &shared)?;
                         Ok(events)
@@ -446,12 +477,19 @@ impl Actor {
                     .await;
                 answer(id, result, reply)?;
             }
-            Msg::Engine { id, command, reply } => {
+            Msg::Engine {
+                id,
+                command,
+                origin,
+                reply,
+            } => {
                 let result = match self.refused_beforehand(&command).await? {
                     Some(rejection) => Ok(Outcome::Rejected(rejection)),
                     None => {
-                        self.commit(Id::Derived(id), |s| s.decide_engine(&command))
-                            .await
+                        self.commit(Id::Derived(id), Who::Given(&origin), |s| {
+                            s.decide_engine(&command)
+                        })
+                        .await
                     }
                 };
                 answer(id, result, reply)?;
@@ -469,16 +507,41 @@ impl Actor {
                 };
                 self.running.remove(&effect.id);
                 let command = EngineCommand::SettleTurn { turn, checkpoint };
-                self.record_done(effect, &[command]).await?;
+                self.record_done(&effect, &[command]).await?;
             }
             Msg::Shutdown { .. } => {}
         }
         Ok(())
     }
 
-    /// Whose steps this thread's are.
-    fn whose(&self) -> Whose {
-        Whose::new(self.id, self.role())
+    /// Whose steps this thread's are, when they are by `origin`.
+    fn whose(&self, origin: &Origin) -> Whose {
+        Whose::new(self.id, self.role(), origin.clone())
+    }
+
+    /// The turn in flight, if there is one.
+    fn in_flight(&self) -> Option<TurnId> {
+        self.state
+            .thread()
+            .and_then(|t| t.in_flight_turn())
+            .map(botd_domain::Turn::id)
+    }
+
+    /// Takes the address of the thread's bot from the bot's own stream, the
+    /// record of its name, so a bot whose file is gone keeps its address. A
+    /// name that cannot be a bot's address stops the actor.
+    async fn refresh_author(&mut self) -> Result<(), Fatal> {
+        let Some(bot) = self.role().bot() else {
+            self.author = None;
+            return Ok(());
+        };
+        let state = self.bot_stream(bot).await?;
+        let name = state
+            .bot()
+            .map(|b| b.name().clone())
+            .ok_or_else(|| Fatal::Refused(format!("the bot {bot} of this thread has no record")))?;
+        self.author = Some(self.shared.identity.bot(&name).map_err(Fatal::Refused)?);
+        Ok(())
     }
 
     fn role(&self) -> ThreadRole {
@@ -488,16 +551,17 @@ impl Actor {
     }
 
     /// Records that a turn will not be remembered, and why.
-    fn record_dropped(&self, effect: Effect, why: &str) {
+    fn record_dropped(&self, effect: &Effect, why: &str) {
         tracing::warn!(thread = %self.id, %why, "a turn was not remembered; the memory server refused it");
-        let mut step = NewStep::point(
+        let whose = Whose::new(self.id, self.role(), effect.origin.clone());
+        let mut step = whose.point(
             StepKind::BotRememberDropped,
             format!("not remembered: {why}"),
         );
         if let Subject::Turn(turn) = effect.subject {
             step = step.in_turn(turn);
         }
-        self.shared.steps.record(self.whose().attach(step));
+        self.shared.steps.record(step);
     }
 
     async fn on_report(&mut self, report: Report) -> Result<(), Fatal> {
@@ -528,8 +592,8 @@ impl Actor {
             Report::Done { effect, done } => {
                 self.running.remove(&effect.id);
                 let commands: Vec<EngineCommand> =
-                    self.ended_by(effect, done).into_iter().collect();
-                self.record_done(effect, &commands).await?;
+                    self.ended_by(&effect, done).into_iter().collect();
+                self.record_done(&effect, &commands).await?;
             }
             Report::Ended { left_open } => {
                 if let Some(turn) = left_open {
@@ -553,7 +617,9 @@ impl Actor {
         };
         let id = Id::Derived(effects::derived("recover", self.id, turn.as_uuid()));
         let command = EngineCommand::RecoverTurn { turn };
-        if let Outcome::Rejected(rejection) = self.commit(id, |s| s.decide_engine(&command)).await?
+        if let Outcome::Rejected(rejection) = self
+            .commit(id, Who::Daemon, |s| s.decide_engine(&command))
+            .await?
         {
             tracing::error!(thread = %self.id, turn = %turn, %rejection, "recovery was refused");
         }
@@ -581,12 +647,22 @@ impl Actor {
             };
             let id = Id::Derived(effects::derived("start", self.id, next.as_uuid()));
             let command = EngineCommand::StartTurn { turn: next };
-            if let Outcome::Rejected(rejection) =
-                self.commit(id, |s| s.decide_engine(&command)).await?
+            // The turn works for whom the message that queued it came from.
+            let chain = self
+                .shared
+                .chain_of(self.id, EventRef::TurnQueued(next))
+                .await?;
+            self.refresh_author().await?;
+            if let Outcome::Rejected(rejection) = self
+                .commit(id, Who::DaemonFor(chain.clone()), |s| {
+                    s.decide_engine(&command)
+                })
+                .await?
             {
                 tracing::error!(thread = %self.id, turn = %next, %rejection, "the next turn was refused");
                 return Ok(());
             }
+            self.chain = chain;
         }
     }
 
@@ -603,7 +679,7 @@ impl Actor {
             (Kind::OpenThread, Subject::Bot(bot)) => self.opening(bot).await?.map(Handout::Facts),
             (Kind::InboxQueue, about) => self.queueing(about).await?.map(Handout::fact),
             (Kind::WorkerResult, Subject::Worker { thread, turn }) => {
-                self.resulting(effect, thread, turn).await?
+                self.resulting(&effect, thread, turn).await?
             }
             (Kind::CaptureCheck, Subject::Turn(turn)) => {
                 self.checking(turn).await?.map(Handout::fact)
@@ -626,19 +702,20 @@ impl Actor {
                 .standing_bot()
                 .map(|bot| Handout::BotFact(bot, BotEngineCommand::StartTask { task })),
             (Kind::WorkerStop, Subject::Task(_)) => Some(Handout::fact(EngineCommand::StopWork)),
-            (Kind::HandOff, Subject::Task(handed)) => self.handing_off(handed).await?,
+            (Kind::HandOff, Subject::Task(handed)) => self.handing_off(&effect, handed).await?,
             (Kind::HandBack, Subject::Task(task)) => self.handing_back(task).await?,
-            (Kind::HandedReport, Subject::Task(handed)) => {
-                self.handed_report(effect, handed).await?.map(Handout::fact)
-            }
+            (Kind::HandedReport, Subject::Task(handed)) => self
+                .handed_report(&effect, handed)
+                .await?
+                .map(Handout::fact),
             (Kind::Release, Subject::Decision(decision)) => {
                 self.releasing(decision).map(Handout::Release)
             }
-            _ => handout(self.id, &self.state, &self.shared.drivers, effect),
+            _ => handout(self.id, &self.state, &self.shared.drivers, effect.clone()),
         };
         let Some(handout) = handed else {
             self.running.remove(&effect.id);
-            self.record_done(effect, &[]).await?;
+            self.record_done(&effect, &[]).await?;
             return Ok(());
         };
         if matches!(
@@ -649,7 +726,7 @@ impl Actor {
                 | Handout::Remember(_)
                 | Handout::Release(_)
         ) {
-            self.count_attempt(effect).await;
+            self.count_attempt(&effect).await;
         }
         match handout {
             Handout::Job(job) => self.runner.job(job),
@@ -659,11 +736,11 @@ impl Actor {
             Handout::Release(job) => self.release(effect, job),
             Handout::Facts(commands) => {
                 self.running.remove(&effect.id);
-                self.record_done(effect, &commands).await?;
+                self.record_done(&effect, &commands).await?;
             }
             Handout::BotFact(bot, command) => {
                 self.running.remove(&effect.id);
-                self.record_bot_fact(effect, bot, command).await?;
+                self.record_bot_fact(&effect, bot, command).await?;
             }
             Handout::Defer => {
                 self.running.remove(&effect.id);
@@ -674,12 +751,13 @@ impl Actor {
     }
 
     /// Counts a try at an effect that a task of its own carries out.
-    async fn count_attempt(&self, effect: Effect) {
+    async fn count_attempt(&self, effect: &Effect) {
         let at = now();
+        let id = effect.id;
         let counted = self
             .shared
             .store
-            .run(move |s| s.record_effect_attempt(effect.id, at, None))
+            .run(move |s| s.record_effect_attempt(id, at, None))
             .await;
         match counted {
             Ok(Ok(_)) => {}
@@ -712,7 +790,7 @@ impl Actor {
 
     /// The fact a runner's result records: the end of a turn the harness
     /// could not carry on with, or nothing.
-    fn ended_by(&self, effect: Effect, done: Done) -> Option<EngineCommand> {
+    fn ended_by(&self, effect: &Effect, done: Done) -> Option<EngineCommand> {
         let (turn, reason) = match (done, effect.subject) {
             (Done::Started(Err(reason)), Subject::Turn(turn)) => {
                 tracing::warn!(thread = %self.id, turn = %turn, %reason, "the turn did not start");
@@ -736,11 +814,14 @@ impl Actor {
     /// longer needed.
     async fn record_done(
         &mut self,
-        effect: Effect,
+        effect: &Effect,
         commands: &[EngineCommand],
     ) -> Result<(), Fatal> {
-        self.commit(Id::Effect(effect.id), |s| decide_all(s, commands))
-            .await?;
+        let origin = effect.origin.clone();
+        self.commit(Id::Effect(effect.id), Who::Given(&origin), |s| {
+            decide_all(s, commands)
+        })
+        .await?;
         Ok(())
     }
 
@@ -777,7 +858,7 @@ impl Actor {
         let commands = event.engine_commands();
         if !commands.is_empty()
             && let Outcome::Rejected(rejection) = self
-                .commit(Id::fresh(), |s| decide_all(s, &commands))
+                .commit(Id::fresh(), Who::Harness, |s| decide_all(s, &commands))
                 .await?
         {
             tracing::warn!(thread = %self.id, %rejection, ?event, "refused a harness event");
@@ -803,108 +884,12 @@ impl Actor {
     /// Commits an engine fact under a fresh id, logging a refusal.
     async fn record(&mut self, command: &EngineCommand) -> Result<(), Fatal> {
         if let Outcome::Rejected(rejection) = self
-            .commit(Id::fresh(), |s| s.decide_engine(command))
+            .commit(Id::fresh(), Who::Daemon, |s| s.decide_engine(command))
             .await?
         {
             tracing::warn!(thread = %self.id, %rejection, ?command, "refused an engine fact");
         }
         Ok(())
-    }
-}
-
-/// How an effect is carried out.
-enum Handout {
-    /// By the runner, in order.
-    Job(Job),
-    /// By the runner, cutting through what it is doing.
-    Interrupt(Interrupt),
-    /// By a checkpoint task of its own.
-    Settle(TurnId),
-    /// By a memory call on a task of its own.
-    Remember(RememberJob),
-    /// By the step the person approved, on a task of its own.
-    Release(ReleaseJob),
-    /// By recording facts on the thread's own stream, at once, as one batch.
-    Facts(Vec<EngineCommand>),
-    /// By recording a fact on the bot's stream, at once, under the effect's
-    /// own id.
-    BotFact(BotId, BotEngineCommand),
-    /// By another try after a pause: it could not be done now.
-    Defer,
-}
-
-impl Handout {
-    /// By recording one fact on the thread's own stream.
-    fn fact(command: EngineCommand) -> Self {
-        Self::Facts(vec![command])
-    }
-}
-
-/// What carrying out `effect` takes, from the thread's state. `None` when
-/// the effect no longer applies, as after recovery settled its turn.
-fn handout(
-    id: ThreadId,
-    state: &ThreadStream,
-    drivers: &BTreeMap<ProfileId, Arc<dyn HarnessDriver>>,
-    effect: Effect,
-) -> Option<Handout> {
-    let thread = state.thread()?;
-    match (effect.kind, effect.subject) {
-        (Kind::StartTurn, Subject::Turn(turn)) => {
-            let t = thread
-                .turn(turn)
-                .filter(|t| t.phase() == TurnPhase::Starting)?;
-            let settings = t.settings()?.clone();
-            // Only the profile that issued a reference can resume it, and
-            // only if it says it can resume at all.
-            let native = drivers
-                .get(&settings.profile)
-                .filter(|d| d.capabilities().has(Feature::Resume))
-                .and_then(|_| thread.resumable_by(&settings.profile))
-                .cloned();
-            let ItemContent::UserMessage(message) = thread.item(t.prompt())?.content().clone()
-            else {
-                return None;
-            };
-            Some(Handout::Job(Job::StartTurn {
-                effect,
-                profile: settings.profile,
-                role: thread.role(),
-                input: TurnInput {
-                    thread: id,
-                    turn,
-                    message,
-                    model: settings.model,
-                    permission_mode: settings.permission_mode,
-                },
-                native,
-            }))
-        }
-        (Kind::Interrupt, Subject::Turn(turn)) => thread
-            .turn(turn)
-            .filter(|t| t.phase().is_in_flight())
-            .map(|_| Handout::Interrupt(Interrupt { effect, turn })),
-        (Kind::Answer, Subject::Request(request)) => {
-            let r = thread.request(request)?;
-            let RequestResolution::Answered { answer } = r.resolution()? else {
-                return None;
-            };
-            // Only a turn that still runs waits on the answer.
-            thread
-                .turn(r.turn())
-                .filter(|t| matches!(t.phase(), TurnPhase::Running | TurnPhase::WaitingOnUser))?;
-            Some(Handout::Job(Job::Answer {
-                effect,
-                turn: r.turn(),
-                request,
-                answer: answer.clone(),
-            }))
-        }
-        (Kind::Settle, Subject::Turn(turn)) => thread
-            .turn(turn)
-            .filter(|t| t.phase() == TurnPhase::Finishing)
-            .map(|_| Handout::Settle(turn)),
-        _ => None,
     }
 }
 

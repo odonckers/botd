@@ -13,6 +13,7 @@ use crate::tasks::{default_bot, failure};
 pub(crate) async fn capture(
     context: &Context,
     id: CallId,
+    by: botd_domain::Origin,
     command: CommandId,
     text: String,
     bot: Option<BotName>,
@@ -30,7 +31,7 @@ pub(crate) async fn capture(
         text,
         project,
     };
-    match context.engine.capture(command, request).await {
+    match context.engine.capture(command, by, request).await {
         Ok(captured) => ServerFrame::Response(ResponseFrame {
             id,
             body: ResponseBody::CaptureStored {

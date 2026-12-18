@@ -9,6 +9,7 @@
 pub mod standing;
 pub mod team;
 
+use botd_store::testing::origin;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -281,6 +282,7 @@ impl Env {
                 ..ActivityConfig::new(self.root.join("attachments"))
             },
             tool_endpoint: setup.tool_endpoint,
+            identity: botd_store::testing::identity(),
         })
         .await
         .unwrap()
@@ -367,6 +369,7 @@ pub async fn create(engine: &Engine, thread: ThreadId, id: CommandId, profile: &
         .dispatch(
             thread,
             id,
+            origin(),
             ThreadCommand::Create {
                 spec: botd_domain::ThreadSpec {
                     project: PROJECT,
@@ -402,6 +405,7 @@ pub async fn send_on(
         .dispatch(
             thread,
             id,
+            origin(),
             ThreadCommand::SendMessage {
                 turn: turn(n),
                 item: item(n),
@@ -421,6 +425,7 @@ pub async fn answer(engine: &Engine, n: u128, request: botd_domain::RequestId) {
         .dispatch(
             THREAD,
             CommandId::from_u128(0xA00 + n),
+            origin(),
             ThreadCommand::AnswerRequest {
                 request,
                 answer: botd_domain::RequestAnswer::Choose {

@@ -129,7 +129,7 @@ fn write_history(store: &mut Store) {
 /// the database's own and differs between two databases, so it is left out.
 fn rows(db: &TestDatabase, table: &str) -> Vec<String> {
     db.session().column(&format!(
-        "SELECT (to_jsonb(r) - 'written_at')::text FROM {table} r ORDER BY 1"
+        "SELECT (to_jsonb(r) - 'written_at' - 'origin')::text FROM {table} r ORDER BY 1"
     ))
 }
 

@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use botd_domain::{
     Bot, BotEngineCommand, BotId, BotName, Capture, CommandId, EngineCommand, Hops, INBOX_LIMIT,
-    InboxId, InboxSource, ProjectSelector, Task, Thread, ThreadId,
+    InboxId, InboxSource, Origin, ProjectSelector, Task, Thread, ThreadId,
 };
 use botd_store::Outcome;
 use uuid::Uuid;
@@ -44,6 +44,7 @@ impl Engine {
     pub async fn capture(
         &self,
         command: CommandId,
+        origin: Origin,
         request: CaptureRequest,
     ) -> Result<Captured, SubmitError> {
         if effects::is_derived(command) {
@@ -51,7 +52,7 @@ impl Engine {
         }
         let bot = self.bot_named(&request.bot).await?;
         let project = match &request.project {
-            Some(selector) => Some(self.resolve_project(selector).await?),
+            Some(selector) => Some(self.resolve_project(selector, &origin).await?),
             None => None,
         };
         let capture = InboxId::from_uuid(Uuid::new_v5(&NAMESPACE, command.as_uuid().as_bytes()));
@@ -60,7 +61,8 @@ impl Engine {
             text: request.text,
             project,
         };
-        match stream::bot_fact(&self.shared, bot, command, move |s| s.decide(&fact)).await? {
+        match stream::bot_fact(&self.shared, bot, command, origin, move |s| s.decide(&fact)).await?
+        {
             Outcome::Accepted { .. } => Ok(Captured { capture, bot }),
             Outcome::Rejected(rejection) => Err(SubmitError::Rejected {
                 what: Handed::Thought,

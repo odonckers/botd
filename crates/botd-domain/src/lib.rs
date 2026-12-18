@@ -16,8 +16,11 @@ mod capability;
 mod event;
 mod hops;
 mod id;
+mod identity;
 mod ignored;
 mod memory;
+mod name;
+mod origin;
 mod project;
 mod read_model;
 mod rejection;
@@ -33,7 +36,7 @@ pub use activity::{
 };
 pub use bot::{
     Bot, BotCommand, BotEngineCommand, BotEvent, BotStream, Capture, FileAs, Filed, HandOffSpec,
-    Handed, Origin, Standing,
+    Handed, HandedFrom, Standing,
 };
 pub use capability::{
     Capability, Enforcement, Feature, HarnessCapabilities, Steering, ThreadsPerSession,
@@ -45,12 +48,14 @@ pub use id::{
     NativeThreadRef, ParseContentHashError, ParseStreamIdError, ProfileId, ProjectId, RequestId,
     Sequence, StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
 };
+pub use identity::Identity;
 pub use ignored::Ignored;
 pub use memory::{
     BotName, Memory, MemoryAnswer, MemoryCall, MemoryChange, MemoryExport, MemoryFile,
     MemoryImport, MemoryPage, MemoryQuery, MemoryRefusal, MemoryServerInfo, MemoryServerName, Mind,
     RefusedFile,
 };
+pub use origin::{Address, DAEMON_ACCOUNT, DaemonName, DeviceName, MAX_CHAIN, Origin, Via};
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;

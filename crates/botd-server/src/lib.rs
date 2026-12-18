@@ -451,8 +451,10 @@ impl Server {
         socket: &Path,
     ) -> Result<Booted, ServeError> {
         let drivers = register(ledger);
+        let identity = info::identity(config);
         let info = Info::new(info::server_info(
             config,
+            &identity,
             &drivers,
             &paths.path(Location::Asks),
         ));
@@ -472,6 +474,7 @@ impl Server {
         let data = paths.dir(Dir::Data);
         let workdir = std::env::var_os("HOME").map_or_else(|| data.to_owned(), PathBuf::from);
         let (engine, boot) = Engine::start(EngineConfig {
+            identity: identity.clone(),
             database: database.target().clone(),
             legacy_database: Some(paths.path(Location::LegacyDatabase)),
             durability: match config.store.durability {
@@ -495,7 +498,7 @@ impl Server {
                 .collect(),
             memory: memory(paths, config),
             activity: live::activity(paths, config),
-            bots: bots::read(paths, &info, &settings),
+            bots: bots::read(paths, &info, &settings, &identity),
             tool_endpoint: tools.as_ref().map(|t| t.url().to_owned()),
         })
         .await

@@ -24,7 +24,15 @@ fn recorder_with(
     settings: RecorderSettings,
 ) -> Recorder {
     drop(open(db));
-    Recorder::start(db.target(), Durability::Full, sink, redactor, settings).unwrap()
+    Recorder::start(
+        db.target(),
+        Durability::Full,
+        sink,
+        redactor,
+        settings,
+        botd_store::testing::origin(),
+    )
+    .unwrap()
 }
 
 fn recorder(db: &TestDatabase) -> Recorder {
@@ -49,12 +57,13 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
          DROP FUNCTION botd_event_uuid, botd_event_sequence;
          DROP INDEX events_thread, events_recorded_at;
          DROP TABLE steps;
+         ALTER TABLE events DROP COLUMN origin;
          UPDATE meta SET value = '1' WHERE key = 'schema_version'",
     );
     drop(open(&db));
     assert_eq!(
         session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
-        "3"
+        "4"
     );
     assert_eq!(count(&session, "SELECT count(*) FROM steps"), 0);
     assert_eq!(count(&session, "SELECT count(*) FROM activity"), 0);
@@ -64,7 +73,11 @@ fn a_database_at_schema_1_is_migrated_to_the_steps_table() {
 fn a_step_cannot_be_rewritten_or_removed() {
     let db = TestDatabase::new();
     let rec = recorder(&db);
-    rec.record(NewStep::point(StepKind::PromptSent, "one"));
+    rec.record(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::PromptSent,
+        "one",
+    ));
     assert!(rec.flush(FLUSH));
     let session = db.session();
     for sql in [
@@ -147,7 +160,7 @@ fn the_activity_view_lists_steps_and_events_as_one_log() {
 
     let rec = recorder(&db);
     rec.record(
-        NewStep::point(StepKind::PromptSent, "hello")
+        NewStep::point(botd_store::testing::origin(), StepKind::PromptSent, "hello")
             .on_thread(t)
             .in_turn(turn)
             .with_body(json!({ "text": "hello" })),
@@ -194,8 +207,8 @@ fn the_activity_view_lists_steps_and_events_as_one_log() {
         "turn_queued"
     );
     assert_eq!(
-        session.scalar("SELECT origin->>'via' FROM activity WHERE kind = 'prompt.sent'"),
-        "daemon"
+        session.scalar("SELECT origin->>'author' FROM activity WHERE kind = 'prompt.sent'"),
+        "owen@test"
     );
 }
 
@@ -234,17 +247,39 @@ fn the_spans_view_pairs_starts_with_ends_and_shows_open_ones() {
     let done = SpanId::new();
     let open_span = SpanId::new();
     rec.record(
-        NewStep::start(StepKind::ToolCall, done, "ls")
-            .at(t0)
-            .with_body(json!({ "in": 1 })),
+        NewStep::start(
+            botd_store::testing::origin(),
+            StepKind::ToolCall,
+            done,
+            "ls",
+        )
+        .at(t0)
+        .with_body(json!({ "in": 1 })),
     );
     rec.record(
-        NewStep::end(StepKind::ToolCall, done, "ls")
-            .at(t0 + Duration::from_millis(2500))
-            .with_body(json!({ "out": 2 })),
+        NewStep::end(
+            botd_store::testing::origin(),
+            StepKind::ToolCall,
+            done,
+            "ls",
+        )
+        .at(t0 + Duration::from_millis(2500))
+        .with_body(json!({ "out": 2 })),
     );
-    rec.record(NewStep::start(StepKind::ModelWait, open_span, "waiting").at(t0));
-    rec.record(NewStep::point(StepKind::PromptSent, "not a span"));
+    rec.record(
+        NewStep::start(
+            botd_store::testing::origin(),
+            StepKind::ModelWait,
+            open_span,
+            "waiting",
+        )
+        .at(t0),
+    );
+    rec.record(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::PromptSent,
+        "not a span",
+    ));
     assert!(rec.flush(FLUSH));
 
     let session = db.session();
@@ -291,7 +326,11 @@ fn span_ids_derived_from_the_same_source_meet_and_others_do_not() {
 fn a_step_written_twice_leaves_one_row() {
     let db = TestDatabase::new();
     let rec = recorder(&db);
-    let step = rec.prepare(NewStep::point(StepKind::PromptSent, "once"));
+    let step = rec.prepare(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::PromptSent,
+        "once",
+    ));
     rec.record_prepared(step.clone());
     assert!(rec.flush(FLUSH));
     rec.record_prepared(step.clone());
@@ -304,7 +343,11 @@ fn a_step_written_twice_leaves_one_row() {
 fn the_writer_reconnects_after_its_connection_is_cut() {
     let db = TestDatabase::new();
     let rec = recorder(&db);
-    rec.record(NewStep::point(StepKind::PromptSent, "before"));
+    rec.record(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::PromptSent,
+        "before",
+    ));
     assert!(rec.flush(FLUSH));
     let session = db.session();
     session.execute(
@@ -313,6 +356,7 @@ fn the_writer_reconnects_after_its_connection_is_cut() {
     );
     for n in 0..5 {
         rec.record(NewStep::point(
+            botd_store::testing::origin(),
             StepKind::ReplyReceived,
             format!("after {n}"),
         ));
@@ -372,8 +416,12 @@ fn recording_does_not_wait_for_a_stalled_writer() {
         let started = Instant::now();
         for n in 0..2000 {
             recording.record(
-                NewStep::point(StepKind::ReplyReceived, format!("step {n}"))
-                    .with_body(json!({ "n": n })),
+                NewStep::point(
+                    botd_store::testing::origin(),
+                    StepKind::ReplyReceived,
+                    format!("step {n}"),
+                )
+                .with_body(json!({ "n": n })),
             );
         }
         let _ = done.send(started.elapsed());
@@ -409,10 +457,18 @@ fn a_full_queue_drops_the_oldest_steps_and_writes_log_dropped() {
     );
     let stall = Stall::new(&db);
     // The writer takes this one and waits on the lock with it in hand.
-    rec.record(NewStep::point(StepKind::ReplyReceived, "held"));
+    rec.record(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::ReplyReceived,
+        "held",
+    ));
     wait_until_a_writer_waits(&db);
     for n in 0..20 {
-        rec.record(NewStep::point(StepKind::ReplyReceived, format!("step {n}")));
+        rec.record(NewStep::point(
+            botd_store::testing::origin(),
+            StepKind::ReplyReceived,
+            format!("step {n}"),
+        ));
     }
     assert_eq!(rec.stats().queued, 8);
     assert_eq!(rec.stats().dropped, 12);
@@ -456,12 +512,20 @@ fn a_flood_of_large_bodies_is_held_to_the_byte_bound() {
         },
     );
     let stall = Stall::new(&db);
-    rec.record(NewStep::point(StepKind::ReplyReceived, "held"));
+    rec.record(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::ReplyReceived,
+        "held",
+    ));
     wait_until_a_writer_waits(&db);
     for n in 0..10 {
         rec.record(
-            NewStep::point(StepKind::ReplyReceived, format!("big {n}"))
-                .with_body(json!("x".repeat(4000))),
+            NewStep::point(
+                botd_store::testing::origin(),
+                StepKind::ReplyReceived,
+                format!("big {n}"),
+            )
+            .with_body(json!("x".repeat(4000))),
         );
     }
     // Two fit in 10 000 bytes with what else a step weighs.
@@ -491,8 +555,14 @@ fn a_body_over_the_inline_limit_goes_to_an_attachment() {
         RecorderSettings::default(),
     );
     let big = json!({ "output": "y".repeat(5000) });
-    rec.record(NewStep::point(StepKind::ToolCall, "big").with_body(big.clone()));
-    rec.record(NewStep::point(StepKind::ToolCall, "small").with_body(json!({ "output": "z" })));
+    rec.record(
+        NewStep::point(botd_store::testing::origin(), StepKind::ToolCall, "big")
+            .with_body(big.clone()),
+    );
+    rec.record(
+        NewStep::point(botd_store::testing::origin(), StepKind::ToolCall, "small")
+            .with_body(json!({ "output": "z" })),
+    );
     assert!(rec.flush(FLUSH));
 
     let session = db.session();
@@ -529,7 +599,12 @@ fn a_body_over_the_inline_limit_goes_to_an_attachment() {
     // The limit is a setting that changes while botd runs.
     sink.set_inline_limit(0);
     rec.record(
-        NewStep::point(StepKind::ToolCall, "now small too").with_body(json!({ "output": "z" })),
+        NewStep::point(
+            botd_store::testing::origin(),
+            StepKind::ToolCall,
+            "now small too",
+        )
+        .with_body(json!({ "output": "z" })),
     );
     assert!(rec.flush(FLUSH));
     assert_eq!(
@@ -560,7 +635,10 @@ fn a_body_that_cannot_be_attached_is_lost_and_never_fails_the_command() {
 
     // Through the writer: the step is written with its body marked lost,
     // not retried for ever, and nothing is dropped.
-    rec.record(NewStep::point(StepKind::ToolCall, "queued").with_body(big.clone()));
+    rec.record(
+        NewStep::point(botd_store::testing::origin(), StepKind::ToolCall, "queued")
+            .with_body(big.clone()),
+    );
     assert!(rec.flush(Duration::from_secs(5)), "the writer is stuck");
 
     // With a command: the command commits.
@@ -568,9 +646,16 @@ fn a_body_that_cannot_be_attached_is_lost_and_never_fails_the_command() {
     let fresh = ThreadStream::new(t);
     let decided = fresh.decide(&create_thread());
     let mut with_big = batch(CommandId::from_u128(1), 1, decided);
-    with_big
-        .steps
-        .push(rec.prepare(NewStep::point(StepKind::ToolCall, "committed").with_body(big)));
+    with_big.steps.push(
+        rec.prepare(
+            NewStep::point(
+                botd_store::testing::origin(),
+                StepKind::ToolCall,
+                "committed",
+            )
+            .with_body(big),
+        ),
+    );
     commit(&mut store, fresh, with_big);
 
     let session = db.session();
@@ -614,8 +699,12 @@ fn a_secret_never_reaches_the_table_by_either_path() {
     store.set_step_sink(rec.sink().clone());
 
     rec.record(
-        NewStep::point(StepKind::ToolCall, "curl -H sk-live-0123456789")
-            .with_body(json!({ "env": { "KEY": "sk-live-0123456789" }, "n\0ul": "a\0b" })),
+        NewStep::point(
+            botd_store::testing::origin(),
+            StepKind::ToolCall,
+            "curl -H sk-live-0123456789",
+        )
+        .with_body(json!({ "env": { "KEY": "sk-live-0123456789" }, "n\0ul": "a\0b" })),
     );
     let t = thread_id(3);
     let fresh = ThreadStream::new(t);
@@ -623,8 +712,12 @@ fn a_secret_never_reaches_the_table_by_either_path() {
     let mut with_step = batch(CommandId::from_u128(1), 1, decided);
     with_step.steps.push(
         rec.prepare(
-            NewStep::point(StepKind::ToolCall, "again sk-live-0123456789")
-                .with_body(json!(["sk-live-0123456789"])),
+            NewStep::point(
+                botd_store::testing::origin(),
+                StepKind::ToolCall,
+                "again sk-live-0123456789",
+            )
+            .with_body(json!(["sk-live-0123456789"])),
         ),
     );
     commit(&mut store, fresh, with_step);
@@ -665,9 +758,16 @@ fn a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it() {
 
     // Accepted: the events and the steps are there together.
     let mut accepted = batch(CommandId::from_u128(1), 1, decided.clone());
-    accepted
-        .steps
-        .push(rec.prepare(NewStep::point(StepKind::PromptSent, "created").on_thread(t)));
+    accepted.steps.push(
+        rec.prepare(
+            NewStep::point(
+                botd_store::testing::origin(),
+                StepKind::PromptSent,
+                "created",
+            )
+            .on_thread(t),
+        ),
+    );
     let (state, _) = commit(&mut store, fresh.clone(), accepted);
     let session = db.session();
     assert_eq!(count(&session, "SELECT count(*) FROM events"), 1);
@@ -675,9 +775,16 @@ fn a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it() {
 
     // Retried: the command is a duplicate, and its steps are not written again.
     let mut retried = batch(CommandId::from_u128(1), 2, decided);
-    retried
-        .steps
-        .push(rec.prepare(NewStep::point(StepKind::PromptSent, "created again").on_thread(t)));
+    retried.steps.push(
+        rec.prepare(
+            NewStep::point(
+                botd_store::testing::origin(),
+                StepKind::PromptSent,
+                "created again",
+            )
+            .on_thread(t),
+        ),
+    );
     let again = store.commit(fresh.clone(), retried).unwrap();
     assert!(again.duplicate);
     assert_eq!(count(&session, "SELECT count(*) FROM steps"), 1);
@@ -696,9 +803,16 @@ fn a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it() {
     });
     assert!(refused.is_err());
     let mut rejected = batch(CommandId::from_u128(2), 3, refused);
-    rejected
-        .steps
-        .push(rec.prepare(NewStep::point(StepKind::CommandRefused, "no").on_thread(t)));
+    rejected.steps.push(
+        rec.prepare(
+            NewStep::point(
+                botd_store::testing::origin(),
+                StepKind::CommandRefused,
+                "no",
+            )
+            .on_thread(t),
+        ),
+    );
     commit(&mut store, state.clone(), rejected);
     assert_eq!(
         count(
@@ -715,9 +829,11 @@ fn a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it() {
         4,
         state.decide(&botd_domain::ThreadCommand::Rename { title: "x".into() }),
     );
-    behind
-        .steps
-        .push(rec.prepare(NewStep::point(StepKind::SessionStopped, "behind")));
+    behind.steps.push(rec.prepare(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::SessionStopped,
+        "behind",
+    )));
     let error = store.commit(fresh, behind).unwrap_err();
     assert!(
         matches!(error, botd_store::CommitError::VersionConflict { .. }),
@@ -751,8 +867,16 @@ fn a_step_the_database_refuses_does_not_fail_the_command() {
     let decided = fresh.decide(&create_thread());
     let mut with_poison = batch(CommandId::from_u128(1), 1, decided);
     with_poison.steps = vec![
-        rec.prepare(NewStep::point(StepKind::LogPruned, "refused")),
-        rec.prepare(NewStep::point(StepKind::SessionStarted, "kept?")),
+        rec.prepare(NewStep::point(
+            botd_store::testing::origin(),
+            StepKind::LogPruned,
+            "refused",
+        )),
+        rec.prepare(NewStep::point(
+            botd_store::testing::origin(),
+            StepKind::SessionStarted,
+            "kept?",
+        )),
     ];
     commit(&mut store, fresh, with_poison);
     let session = db.session();
@@ -766,8 +890,16 @@ fn a_step_the_database_refuses_does_not_fail_the_command() {
     );
 
     // On the writer's path the bad step is dropped and the rest are kept.
-    rec.record(NewStep::point(StepKind::LogPruned, "refused"));
-    rec.record(NewStep::point(StepKind::SessionStarted, "kept"));
+    rec.record(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::LogPruned,
+        "refused",
+    ));
+    rec.record(NewStep::point(
+        botd_store::testing::origin(),
+        StepKind::SessionStarted,
+        "kept",
+    ));
     assert!(rec.flush(FLUSH));
     assert_eq!(
         count(
@@ -787,5 +919,35 @@ fn a_step_the_database_refuses_does_not_fail_the_command() {
         session
             .scalar("SELECT body->>'reason' FROM steps WHERE kind = 'log.dropped'")
             .starts_with("refused:")
+    );
+}
+
+#[test]
+fn an_event_keeps_its_origin_and_a_row_from_before_origins_has_none() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let fresh = ThreadStream::new(thread_id(1));
+    let created = fresh.decide(&create_thread());
+    commit(
+        &mut store,
+        fresh,
+        batch(CommandId::from_u128(1), 1_000, created),
+    );
+    // A row an older daemon wrote has no origin: a copy of the first event
+    // on another thread, without one.
+    let session = db.session();
+    session.execute(&format!(
+        "INSERT INTO events (sequence, stream, version, command_id, recorded_at, schema_version, type, payload)
+         SELECT 99, 'thread:{}', 1, '00000000-0000-0000-0000-0000000000aa', recorded_at + 1, schema_version, type, payload
+         FROM events WHERE sequence = 1",
+        thread_id(2)
+    ));
+    let events = store.read(|r| r.events_after(None, 10)).unwrap();
+    assert_eq!(events[0].origin, Some(support::origin()));
+    assert_eq!(events.last().unwrap().origin, None);
+
+    assert_eq!(
+        session.column("SELECT coalesce(origin->>'author', '-') FROM activity ORDER BY at, id"),
+        ["owen@test", "-"]
     );
 }

@@ -307,3 +307,19 @@ fn explain(e: &postgres::Error) -> String {
     e.as_db_error()
         .map_or_else(|| e.to_string(), ToString::to_string)
 }
+
+/// Who a test's daemon is: the daemon `test`, run by the account `owen`.
+#[must_use]
+pub fn identity() -> botd_domain::Identity {
+    botd_domain::Identity::new(
+        botd_domain::DaemonName::new("test").expect("a valid daemon name"),
+        "owen",
+    )
+}
+
+/// Who a test's commands are by: the person who runs the daemon, typing on
+/// its local socket.
+#[must_use]
+pub fn origin() -> botd_domain::Origin {
+    identity().local_origin()
+}

@@ -38,8 +38,8 @@ mod shell;
 
 pub use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
-    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, ProjectSelector,
-    SpanRow,
+    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, Address, Origin,
+    ProjectSelector, SpanRow, Via,
 };
 pub use frames::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,

@@ -3,6 +3,7 @@
 
 mod support;
 
+use botd_store::testing::origin;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -533,6 +534,7 @@ async fn a_message_with_no_text_is_not_primed_and_is_no_failure_of_memory() {
         .dispatch(
             thread,
             command(1),
+            origin(),
             ThreadCommand::SendMessage {
                 turn: turn(0),
                 item: support::item(0),
@@ -579,6 +581,7 @@ async fn an_interrupt_during_the_wait_for_priming_ends_the_turn_without_the_wait
         .dispatch(
             thread,
             command(2),
+            origin(),
             ThreadCommand::Interrupt { turn: turn(0) },
         )
         .await

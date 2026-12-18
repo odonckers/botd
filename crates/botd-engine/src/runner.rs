@@ -378,7 +378,8 @@ impl Runner {
         let step = if self.interrupted == Some(turn) {
             Step::Done(Err("interrupted before the harness got the turn".to_owned()))
         } else {
-            self.try_start(profile, role, input, native, interrupts)
+            let whose = Whose::new(self.thread, role, effect.origin.clone());
+            self.try_start(profile, role, whose, input, native, interrupts)
                 .await
         };
         let (result, next) = match step {
@@ -405,11 +406,11 @@ impl Runner {
         &mut self,
         profile: &ProfileId,
         role: ThreadRole,
+        whose: Whose,
         input: TurnInput,
         native: Option<NativeThreadRef>,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) -> Step<()> {
-        let whose = Whose::new(self.thread, role);
         let call = self.shared.timeouts.call;
         let trusted = match &self.session {
             Some(_) => self.place().await.ok().map(|place| place.trusted),
@@ -428,7 +429,7 @@ impl Runner {
             let opened = tokio::select! {
                 biased;
                 next = interrupts.recv() => return Step::Cut(next),
-                opened = self.open(profile, whose) => opened,
+                opened = self.open(profile, &whose) => opened,
             };
             if let Err(e) = opened {
                 return Step::Done(Err(e));
@@ -468,12 +469,12 @@ impl Runner {
         }
         // The prompt as the person wrote it is what the log keeps. What the
         // bot adds to it is the bot's own.
-        let sent = steps::prompt_sent(whose, &input);
+        let sent = steps::prompt_sent(&whose, &input);
         let turn = input.turn;
         let shaped = tokio::select! {
             biased;
             next = interrupts.recv() => return Step::Cut(next),
-            shaped = bots::shape(&self.shared, role, whose, input) => shaped,
+            shaped = bots::shape(&self.shared, role, &whose, input) => shaped,
         };
         if let Some(fault) = shaped.fault {
             let _ = self.actor.send(Report::MemoryMissing(fault)).await;
@@ -581,7 +582,7 @@ impl Runner {
         })
     }
 
-    async fn open(&mut self, profile: &ProfileId, whose: Whose) -> Result<(), String> {
+    async fn open(&mut self, profile: &ProfileId, whose: &Whose) -> Result<(), String> {
         let driver = self
             .shared
             .drivers
@@ -620,7 +621,7 @@ impl Runner {
         self.shared.steps.record(started);
         self.session = Some(Live {
             profile: profile.clone(),
-            whose,
+            whose: whose.clone(),
             tools,
             trusted,
             grant,
@@ -631,7 +632,7 @@ impl Runner {
                 broken: false,
                 ended: false,
                 idle_since: Instant::now(),
-                wait: ModelWait::new(self.shared.steps.clone(), whose),
+                wait: ModelWait::new(self.shared.steps.clone(), whose.clone()),
                 slot,
             },
         });
@@ -829,7 +830,7 @@ impl Runner {
         state.wait.stop(WaitEnd::SessionClosed);
         self.shared
             .steps
-            .record(steps::session_closed(whose, &profile, state.turn, closed));
+            .record(steps::session_closed(&whose, &profile, state.turn, closed));
         let _ = self
             .actor
             .send(Report::Ended {

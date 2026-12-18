@@ -8,8 +8,8 @@
 //! at boot, or when it starts.
 
 use botd_domain::{
-    BotCommand, BotEngineCommand, BotId, BotName, BotStream, CommandId, ProjectSelector, Rejection,
-    TaskId, title_of,
+    BotCommand, BotEngineCommand, BotId, BotName, BotStream, CommandId, Origin, ProjectSelector,
+    Rejection, TaskId, title_of,
 };
 use botd_store::Outcome;
 use uuid::Uuid;
@@ -116,6 +116,7 @@ impl Engine {
     pub async fn submit_task(
         &self,
         command: CommandId,
+        origin: Origin,
         request: TaskRequest,
     ) -> Result<Submitted, SubmitError> {
         if effects::is_derived(command) {
@@ -123,7 +124,7 @@ impl Engine {
         }
         let bot = self.bot_named(&request.bot).await?;
         let project = match &request.project {
-            Some(selector) => Some(self.resolve_project(selector).await?),
+            Some(selector) => Some(self.resolve_project(selector, &origin).await?),
             None => None,
         };
         let task = TaskId::from_uuid(Uuid::new_v5(&NAMESPACE, command.as_uuid().as_bytes()));
@@ -137,7 +138,8 @@ impl Engine {
             brief: request.prompt,
             project,
         };
-        match stream::bot_fact(&self.shared, bot, command, move |s| s.decide(&fact)).await? {
+        match stream::bot_fact(&self.shared, bot, command, origin, move |s| s.decide(&fact)).await?
+        {
             Outcome::Accepted { .. } => Ok(Submitted { task, bot }),
             Outcome::Rejected(rejection) => Err(SubmitError::Rejected {
                 what: Handed::Task,
@@ -153,6 +155,7 @@ impl Engine {
         &self,
         bot: BotId,
         id: CommandId,
+        origin: Origin,
         command: BotCommand,
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
@@ -161,7 +164,10 @@ impl Engine {
         if self.shared.stopping() {
             return Err(EngineError::Unavailable);
         }
-        stream::bot_fact(&self.shared, bot, id, move |s| s.decide_client(&command)).await
+        stream::bot_fact(&self.shared, bot, id, origin, move |s| {
+            s.decide_client(&command)
+        })
+        .await
     }
 
     /// The id of the bot of this name that is not removed.

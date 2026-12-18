@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use botd_domain::{
-    BotEngineCommand, DecisionId, EngineCommand, Gate, Hops, InboxSource, Origin, TaskId,
+    BotEngineCommand, DecisionId, EngineCommand, Gate, HandedFrom, Hops, InboxSource, TaskId,
     TaskOutcome, TaskPhase,
 };
 use botd_store::Outcome;
@@ -33,7 +33,11 @@ impl Actor {
     /// records it as its own. When that bot is gone, or its stream refuses
     /// the task, the hand-off ends here, as failed, and the bot that handed
     /// it over is told how.
-    pub(super) async fn handing_off(&self, handed: TaskId) -> Result<Option<Handout>, Fatal> {
+    pub(super) async fn handing_off(
+        &self,
+        effect: &Effect,
+        handed: TaskId,
+    ) -> Result<Option<Handout>, Fatal> {
         let Some(bot) = self.role().standing_bot() else {
             return Ok(None);
         };
@@ -61,7 +65,7 @@ impl Actor {
         }
         let command = BotEngineCommand::ReceiveTask {
             task: handed,
-            origin: Origin {
+            handed_from: HandedFrom {
                 bot,
                 chain: spec.chain.clone(),
             },
@@ -70,7 +74,12 @@ impl Actor {
             hops: spec.hops,
         };
         let id = effects::derived("receive", self.id, handed.as_uuid());
-        match stream::bot_fact(&self.shared, spec.to, id, move |s| s.decide(&command)).await {
+        let origin = effect.origin.clone();
+        match stream::bot_fact(&self.shared, spec.to, id, origin, move |s| {
+            s.decide(&command)
+        })
+        .await
+        {
             Ok(Outcome::Accepted { .. }) => Ok(None),
             Ok(Outcome::Rejected(rejection)) => failed(format!(
                 "the bot it was handed to could not take it: {rejection}"
@@ -97,7 +106,7 @@ impl Actor {
                     (TaskPhase::Cancelled, _) => "cancelled".to_owned(),
                     _ => "ended".to_owned(),
                 };
-                Some((t.origin()?.bot, outcome))
+                Some((t.handed_from()?.bot, outcome))
             })
         else {
             return Ok(None);
@@ -115,7 +124,7 @@ impl Actor {
     /// ended.
     pub(super) async fn handed_report(
         &self,
-        effect: Effect,
+        effect: &Effect,
         handed: TaskId,
     ) -> Result<Option<EngineCommand>, Fatal> {
         let Some(bot) = self.own_bot().await? else {
@@ -188,7 +197,7 @@ impl Actor {
             text: format!("The person approved your step (decision {decision}). {said}"),
             hops: Hops::ZERO,
         };
-        self.record_done(effect, &[command]).await
+        self.record_done(&effect, &[command]).await
     }
 }
 

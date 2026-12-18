@@ -193,6 +193,7 @@ impl Bench {
             kind: EffectKind("harness.deliver".to_owned()),
             schema_version: 1,
             payload: serde_json::json!({ "turn": n.to_string() }),
+            origin: botd_store::testing::origin(),
         };
         batch(CommandId::from_u128(n), events, vec![effect])
     }
@@ -339,6 +340,7 @@ fn batch(
     Batch {
         command,
         recorded_at: Timestamp(0),
+        origin: botd_store::testing::origin(),
         steps: vec![],
         decision: Decision::Accept { events, effects },
     }

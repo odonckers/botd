@@ -3,6 +3,7 @@
 
 #![allow(dead_code, reason = "each test binary uses part of the support")]
 
+use botd_store::testing::origin;
 use std::path::Path;
 
 use botd_domain::{
@@ -123,7 +124,7 @@ pub async fn standing_of(engine: &Engine, bot: BotId) -> ThreadId {
 /// Files a task under command `n` and waits until the bot has taken it up.
 pub async fn working_task(engine: &Engine, bot: BotId, n: u128, prompt: &str) -> TaskId {
     let task = engine
-        .submit_task(command(n), request(prompt))
+        .submit_task(command(n), origin(), request(prompt))
         .await
         .unwrap()
         .task;
@@ -170,6 +171,7 @@ pub async fn end_turn(engine: &Engine, thread: ThreadId) {
         .dispatch(
             thread,
             CommandId::from_uuid(Uuid::now_v7()),
+            origin(),
             ThreadCommand::Interrupt { turn },
         )
         .await
@@ -191,6 +193,7 @@ pub async fn in_turn(engine: &Engine, thread: ThreadId) {
         .dispatch(
             thread,
             CommandId::from_uuid(Uuid::now_v7()),
+            origin(),
             ThreadCommand::SendMessage {
                 turn: TurnId::from_uuid(Uuid::now_v7()),
                 item: ItemId::from_uuid(Uuid::now_v7()),

@@ -10,17 +10,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    CommandId, EngineCommand, Event, RecordedEvent, Rejection, Sequence, StreamId, StreamVersion,
-    ThreadCommand, ThreadEvent, ThreadStream, Timestamp,
+    Address, CommandId, EngineCommand, Event, Origin, RecordedEvent, Rejection, Sequence, StreamId,
+    StreamVersion, ThreadCommand, ThreadEvent, ThreadStream, Timestamp,
 };
-use botd_store::{Batch, CommitError, Decision, Outcome, PendingEffect, Via};
+use botd_store::{Batch, CommitError, Decision, Outcome, PendingEffect};
 use uuid::Uuid;
 
 use super::Actor;
-use crate::effects::{self, Effect};
+use crate::effects::{self, Acting, Effect};
 use crate::now;
 use crate::steps::{self, Refusal};
 use crate::store::CommitFailure;
+
+/// What a decision leaves to commit: the decision, the events and effects it
+/// owes, and the steps that commit with it.
+type Decided = (
+    Decision<ThreadEvent>,
+    Option<(Vec<ThreadEvent>, Vec<Effect>)>,
+    Vec<botd_store::PreparedStep>,
+);
 
 /// How often a commit whose outcome is unknown is retried under its own id
 /// before the actor stops.
@@ -41,6 +49,22 @@ pub(super) enum Id<'a> {
     Derived(CommandId),
     /// Fresh, for a harness or engine fact no one retries.
     Fresh(CommandId),
+}
+
+/// Who a batch is by. Only the actor says; no command holds it.
+#[derive(Clone)]
+pub(super) enum Who<'a> {
+    /// The origin of the message the actor was handed, which the server or
+    /// the tool endpoint made from what it authenticated, or the one an
+    /// effect was owed with.
+    Given(&'a Origin),
+    /// The daemon, for whom the turn in flight works for.
+    Daemon,
+    /// The daemon, for `chain`: the people and bots an inbox item or a queued
+    /// turn came from, which no turn is running for yet.
+    DaemonFor(Vec<Address>),
+    /// The thread's agent, for whom the turn in flight works for.
+    Harness,
 }
 
 impl<'a> Id<'a> {
@@ -65,16 +89,66 @@ impl<'a> Id<'a> {
             _ => None,
         }
     }
-
-    const fn via(self) -> Via {
-        match self {
-            Self::Client(..) => Via::User,
-            _ => Via::Daemon,
-        }
-    }
 }
 
 impl Actor {
+    /// What `decide` makes of the state: the decision, what it owes and the
+    /// steps that commit with it. A refusal the receipt does not keep is the
+    /// outcome to return at once.
+    fn decided(
+        &self,
+        id: Id<'_>,
+        origin: &Origin,
+        decide: &impl Fn(&ThreadStream) -> Result<Vec<ThreadEvent>, Rejection>,
+    ) -> Result<Result<Decided, Outcome>, CommitFailure> {
+        let command = id.command();
+        Ok(Ok(match decide(&self.state) {
+            Ok(mut events) => {
+                // What a client sent is theirs to say. Anything else came
+                // from a harness or the engine, and may hold a secret the
+                // record must not keep.
+                if !matches!(id, Id::Client(..)) {
+                    self.keep_secrets_out(&mut events)
+                        .map_err(CommitFailure::Refused)?;
+                }
+                let acting = Acting {
+                    identity: &self.shared.identity,
+                    origin,
+                };
+                let owed = effects::owed(self.id, self.role(), &self.state, &events, &acting);
+                let rows = effects::rows(&owed);
+                let steps = steps::for_events(
+                    &self.shared.steps,
+                    &self.whose(origin),
+                    &self.state,
+                    &events,
+                );
+                (
+                    Decision::Accept {
+                        events: events.clone(),
+                        effects: rows,
+                    },
+                    Some((events, owed)),
+                    steps,
+                )
+            }
+            Err(rejection) => {
+                let step = steps::refused(
+                    &self.whose(origin),
+                    command,
+                    id.sent(),
+                    &Refusal::Rejection(&rejection),
+                );
+                if !id.keeps_refusals() {
+                    self.shared.steps.record(step);
+                    return Ok(Err(Outcome::Rejected(rejection)));
+                }
+                let step = self.shared.steps.prepare(step);
+                (Decision::Reject(rejection), None, vec![step])
+            }
+        }))
+    }
+
     /// Decides with `decide` against the current state and commits the
     /// result under `id`: the events and the effects they owe, or the
     /// rejection if `id` keeps refusals. Publishes the events once
@@ -93,48 +167,16 @@ impl Actor {
     pub(super) async fn commit(
         &mut self,
         id: Id<'_>,
+        who: Who<'_>,
         decide: impl Fn(&ThreadStream) -> Result<Vec<ThreadEvent>, Rejection>,
     ) -> Result<Outcome, CommitFailure> {
         let command = id.command();
+        let origin = self.origin_of(&who);
         let mut unknown = false;
         for attempt in 0..=STORAGE_RETRIES {
-            let (decision, owed, steps) = match decide(&self.state) {
-                Ok(mut events) => {
-                    // What a client sent is theirs to say. Anything else
-                    // came from a harness or the engine, and may hold a
-                    // secret the record must not keep.
-                    if !matches!(id, Id::Client(..)) {
-                        self.keep_secrets_out(&mut events)
-                            .map_err(CommitFailure::Refused)?;
-                    }
-                    let owed = effects::owed(self.id, self.role(), &self.state, &events);
-                    let rows = effects::rows(&owed);
-                    let steps =
-                        steps::for_events(&self.shared.steps, self.whose(), &self.state, &events);
-                    (
-                        Decision::Accept {
-                            events: events.clone(),
-                            effects: rows,
-                        },
-                        Some((events, owed)),
-                        steps,
-                    )
-                }
-                Err(rejection) => {
-                    let step = steps::refused(
-                        self.whose(),
-                        command,
-                        id.sent(),
-                        &Refusal::Rejection(&rejection),
-                        id.via(),
-                    );
-                    if !id.keeps_refusals() {
-                        self.shared.steps.record(step);
-                        return Ok(Outcome::Rejected(rejection));
-                    }
-                    let step = self.shared.steps.prepare(step);
-                    (Decision::Reject(rejection), None, vec![step])
-                }
+            let (decision, owed, steps) = match self.decided(id, &origin, &decide)? {
+                Ok(decided) => decided,
+                Err(outcome) => return Ok(outcome),
             };
             let before = self.state.version();
             let state = std::mem::replace(&mut self.state, ThreadStream::new(self.id));
@@ -142,6 +184,7 @@ impl Actor {
             let batch = Batch {
                 command,
                 recorded_at,
+                origin: origin.clone(),
                 steps,
                 decision,
             };
@@ -165,7 +208,7 @@ impl Actor {
                     } else if let (Some((events, owed)), Outcome::Accepted { events: seqs }) =
                         (owed, &committed.outcome)
                     {
-                        self.publish(command, recorded_at, before, seqs.start, events);
+                        self.publish(command, recorded_at, &origin, before, seqs.start, events);
                         self.shared.wake(&owed, Some(self.id));
                         self.todo
                             .extend(owed.into_iter().filter(|e| e.target == self.id));
@@ -182,11 +225,10 @@ impl Actor {
                     tracing::warn!(thread = %self.id, %command, error = %e, "the store refused a batch");
                     if let (CommitError::CommandIdTaken { stream, .. }, Id::Client(..)) = (&e, id) {
                         self.shared.steps.record(steps::refused(
-                            self.whose(),
+                            &self.whose(&origin),
                             command,
                             id.sent(),
                             &Refusal::CommandIdTaken { stream },
-                            id.via(),
                         ));
                     }
                     self.reload().await?;
@@ -216,6 +258,20 @@ impl Actor {
         Ok(())
     }
 
+    /// The origin of a batch by `who`.
+    fn origin_of(&self, who: &Who<'_>) -> Origin {
+        let identity = &self.shared.identity;
+        match who {
+            Who::Given(origin) => (*origin).clone(),
+            Who::Daemon => identity.daemon_origin(&self.chain),
+            Who::DaemonFor(chain) => identity.daemon_origin(chain),
+            Who::Harness => match &self.author {
+                Some(bot) => identity.reply_origin(bot.clone(), &self.chain),
+                None => identity.session_origin(&self.chain),
+            },
+        }
+    }
+
     async fn reload(&mut self) -> Result<(), CommitFailure> {
         let id = self.id;
         match self.shared.store.run(move |s| s.read(|r| r.load(id))).await {
@@ -232,6 +288,11 @@ impl Actor {
     /// to the end.
     pub(super) async fn resume_pending(&mut self) -> Result<usize, CommitFailure> {
         let mine = StreamId::Thread(self.id);
+        // A row written before effects kept an origin acts for the owner.
+        let legacy = self
+            .shared
+            .identity
+            .daemon_origin(std::slice::from_ref(self.shared.identity.owner()));
         let mut after = None;
         let mut found = 0;
         loop {
@@ -248,7 +309,7 @@ impl Actor {
             after = Some(last.position);
             for pending in page.iter().filter(|p| p.target == mine) {
                 found += 1;
-                if let Some(effect) = Effect::from_pending(pending) {
+                if let Some(effect) = Effect::from_pending(pending, &legacy) {
                     self.todo.push_back(effect);
                 } else {
                     tracing::warn!(
@@ -267,6 +328,7 @@ impl Actor {
         &self,
         id: CommandId,
         recorded_at: Timestamp,
+        origin: &Origin,
         before: StreamVersion,
         first: Sequence,
         events: Vec<ThreadEvent>,
@@ -281,6 +343,7 @@ impl Actor {
                     version: StreamVersion(before.0 + n + 1),
                     command: id,
                     recorded_at,
+                    origin: Some(origin.clone()),
                     event: Event::Thread {
                         thread: self.id,
                         event,
