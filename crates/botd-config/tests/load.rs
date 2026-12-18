@@ -1061,3 +1061,53 @@ fn the_inline_limit_is_a_size_with_a_unit() {
         );
     }
 }
+
+/// `mistral-api` is known by name and exists only when its table is written.
+/// It then speaks Mistral's API at Mistral's address with nothing else set.
+#[test]
+fn mistral_api_exists_only_when_configured_and_then_has_its_defaults() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "");
+    let config = load(&paths).unwrap().config;
+    assert!(!config.providers.contains_key("mistral-api"));
+
+    write_config(
+        &paths,
+        "[providers.mistral-api]\nenv_files = { MISTRAL_API_KEY = \"~/.config/botd/keys/mistral\" }\n",
+    );
+    let config = load(&paths).unwrap().config;
+    let instance = &config.providers["mistral-api"];
+    assert_eq!(instance.driver, botd_config::value::Driver::Api);
+    assert_eq!(instance.binary, "");
+    let endpoint = instance.api.as_ref().unwrap();
+    assert_eq!(endpoint.api, botd_config::value::Api::Mistral);
+    assert_eq!(endpoint.base_url, "https://api.mistral.ai/v1");
+}
+
+/// Any other `api` instance names its wire format, and a local server
+/// names its address.
+#[test]
+fn an_api_instance_names_its_format_unless_it_is_mistral_api() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(
+        &paths,
+        "[providers.local]\ndriver = \"api\"\napi = \"openai\"\nbase_url = \"http://127.0.0.1:11434/v1/\"\n",
+    );
+    let config = load(&paths).unwrap().config;
+    let endpoint = config.providers["local"].api.as_ref().unwrap();
+    assert_eq!(endpoint.api, botd_config::value::Api::Openai);
+    assert_eq!(endpoint.base_url, "http://127.0.0.1:11434/v1");
+
+    write_config(&paths, "[providers.local]\ndriver = \"api\"\n");
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("providers.local.api"), "{error}");
+
+    write_config(
+        &paths,
+        "[providers.local]\ndriver = \"api\"\napi = \"openai\"\nbase_url = \"ftp://nope\"\n",
+    );
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("providers.local.base_url"), "{error}");
+}

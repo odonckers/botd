@@ -61,6 +61,7 @@ pub fn register(
                 Driver::Claude => claude(name, instance, ledger),
                 Driver::Codex => Err("this build has no codex adapter".to_owned()),
                 Driver::Acp => acp(name, instance, ledger),
+                Driver::Api => Err("this build has no api adapter".to_owned()),
             };
             driver
                 .inspect_err(|why| {
