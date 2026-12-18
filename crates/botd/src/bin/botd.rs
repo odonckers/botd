@@ -27,8 +27,8 @@ enum Command {
     /// Install the server as a user service.
     #[command(subcommand)]
     Service(service::Service),
-    /// Show whether botd and botmemd are installed and running, and where
-    /// their sockets and data are.
+    /// Show whether botd and botmemd are installed and running, where
+    /// their sockets and data are, and each provider instance's sessions.
     Status,
 }
 

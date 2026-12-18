@@ -127,6 +127,6 @@ botd does not yet ask you in the decision queue when an untrusted project has it
 botd service install
 ```
 
-This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are.
+This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, where its socket and data are, and, while botd runs, how many sessions each provider instance runs out of its `max_sessions`.
 
 With Claude Code installed and signed in, no config file is needed. To change a default, see [Configuration](./configuration.md).
