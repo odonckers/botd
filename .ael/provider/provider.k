@@ -256,10 +256,11 @@ ael.Operation(ref.component("provider_acp"), "run_acp_agent") {
     interface = ref.interface("provider_adapter")
     effects = ["io"]
     post = [
-        "The instance's capabilities are read from the agent once, when the instance is built, by starting it and opening one session in an empty scratch folder with no MCP server. A permission mode is declared only when the agent's profile names it and the session lists it."
+        "The instance's capabilities are read from the agent once, when the instance is built, by starting it and opening one session in an empty scratch folder with no prompt and no MCP server, and the wait for its answer ends after ten seconds, so a silent agent cannot hold the server back from opening its socket. An instance whose agent is signed out or silent is logged as degraded and declares no permission mode until the server restarts. A permission mode is declared only when the agent's profile names it and the session lists it."
         "A permission request becomes a botd request with the agent's own option ids, and is answered only with one of them. A request still open when its turn is interrupted is answered as cancelled."
         "Stop sends `session/cancel` and waits for the prompt to end, sending it again while the turn runs on, and the turn is interrupted only when the agent says it was cancelled."
-        "A thread limited to some kinds of tool runs only on an agent whose profile can limit its tools, by the agent's own allowlist in the environment of its process. For any other agent the thread fails to start, and no limit is emulated."
+        "A thread limited to some kinds of tool runs only on an agent whose profile can limit its tools, by the agent's own allowlist in the environment of its process. For any other agent the thread fails to start, and no limit is emulated. The thread also fails to start when a file of the agent's own, in its home or in the project, sets which tools the agent has, because such a file outranks the environment's allowlist."
+        "A session for a project botd does not trust fails to open when the agent's own trust store trusts that project, because the agent would load the project's configuration on its own. A project botd trusts and the agent does not is left alone."
         "A profile's fixed environment, such as the variable that turns an agent's telemetry off, replaces what the instance configures."
     ]
     preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated")]
