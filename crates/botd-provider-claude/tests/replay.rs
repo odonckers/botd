@@ -22,10 +22,9 @@ use botd_provider::domain::{
     RequestAnswer, RequestDetails, ThreadId, TurnId, TurnOutcome, UserMessage,
 };
 use botd_provider::{
-    EnsureThread, OpenSession, Probe, ProcessLedger, ProviderDriver, ProviderError, ProviderEvent,
-    ServerInstanceId, Session, ThreadDisposition, TurnInput,
+    EnsureThread, Environment, OpenSession, Probe, ProcessLedger, ProviderDriver, ProviderError,
+    ProviderEvent, ServerInstanceId, Session, ThreadDisposition, TurnInput,
 };
-use botd_provider_claude::Environment;
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::sync::mpsc;

@@ -174,6 +174,15 @@ Some work has no command line: a web app with no API, a form, a desktop program.
 - **Out in the open.** `botd status` lists each running desktop with its container, and `bot desktop list`, `stop` and `reset` manage them. Every desktop action is a step in the activity log, and `[desktop] record` keeps the screenshot of each step as an attachment, so you can see what a bot saw and did. `desktop` can go in `ask_before` like any other gated step.
 - **Your own screen, later.** Driving your real apps on your own screen is a separate, opt-in mode for later. It needs a different permission model, since a bot there acts as you on everything you have open.
 
+## Providers
+
+A thread's model comes from a provider, reached in one of two ways. See [Providers](docs/providers.md).
+
+- **An agent CLI, driven as its vendor ships it.** Claude Code and Codex through their own protocols, and any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com) through one `acp` driver. Mistral Vibe is the first ACP agent. Plan logins stay in their CLI.
+- **pi, wrapped like the others.** `driver = "pi"` drives [pi](https://github.com/badlogic/pi-mono) through its RPC mode, for its many providers.
+- **A model API, with botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. With `driver = "api"`, botd keeps the conversation in its store, calls the model with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Ollama and other local models.
+- **Mistral both ways.** `[providers.mistral]` drives `vibe-acp`. `[providers.mistral-api]` calls the Mistral API with a key file. Neither needs more than that one table.
+
 ## Milestones
 
 Each milestone has a tracking issue. Each one ends with something you can run.
@@ -307,3 +316,15 @@ You attach skills to bots, and install a bot, a team or a skill from a marketpla
 - The package and marketplace format in the published specifications, and `bot packages new`, `export` and `check`.
 - `[marketplaces]`, `bot packages fetch`, `bot packages search`, `bot install` with `--show`, `--under` and `--as`, `installed.toml`, `bot packages update`, `bot uninstall` and `bot packages list`.
 - The `odonckers/botd-marketplace` repository, made through `odonckers/infra`, with CI that runs `bot packages check` and posts the access summary, required reviews, and a first example package.
+
+### 13. Mistral, ACP agents, pi and model APIs
+
+You can run any bot or session on Mistral, through Mistral Vibe or straight against the Mistral API, and on a local model through Ollama.
+
+- The `acp` driver: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
+- Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and `[providers.mistral]` known by name.
+- The `pi` driver through `pi --mode rpc`, with sessions in a folder botd gives each instance and `full_access` only.
+- The `api` driver, modeled on pi: the agent loop, the conversation in the store, steer, rollback, fork and compact, and approvals through the decision queue.
+- botd's own tools for the `api` driver, by kind, with commands in the process ledger, and `search` scripts for `web`.
+- The `mistral` and `openai` APIs, model lists from each API, token counts in the activity log, and `[providers.mistral-api]` known by name.
+- The spec changes: the `provider_acp`, `provider_pi` and `provider_api_loop` components, `no_unsolicited_egress` widened to the model APIs of configured instances, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.

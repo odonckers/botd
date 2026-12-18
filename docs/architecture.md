@@ -113,6 +113,7 @@ flowchart LR
     cmp_engine["engine"]
     cmp_memory["memory"]
     cmp_protocol["protocol"]
+    cmp_provider_5f_acp["provider_acp"]
     cmp_provider_5f_api["provider_api"]
     cmp_provider_5f_claude["provider_claude"]
     cmp_provider_5f_codex["provider_codex"]
@@ -122,6 +123,7 @@ flowchart LR
     cmp_vcs["vcs"]
   end
   subgraph outside["outside botd"]
+    cmp_acp_5f_agent["acp_agent"]
     cmp_claude_5f_cli["claude_cli"]
     cmp_codex_5f_cli["codex_cli"]
     cmp_git_5f_cli["git_cli"]
@@ -132,6 +134,7 @@ flowchart LR
   cmp_cli --> cmp_botmemd
   cmp_cli --> cmp_client
   cmp_cli --> cmp_engine
+  cmp_cli --> cmp_provider_5f_acp
   cmp_cli --> cmp_provider_5f_claude
   cmp_cli --> cmp_provider_5f_codex
   cmp_cli --> cmp_server
@@ -143,6 +146,8 @@ flowchart LR
   cmp_engine --> cmp_store
   cmp_engine --> cmp_vcs
   cmp_memory --> cmp_memory_5f_server
+  cmp_provider_5f_acp --> cmp_acp_5f_agent
+  cmp_provider_5f_acp -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_provider_5f_claude --> cmp_claude_5f_cli
   cmp_provider_5f_claude -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_provider_5f_codex --> cmp_codex_5f_cli
