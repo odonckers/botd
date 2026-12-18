@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::id::{
-    BotId, ContentHash, ItemId, ModelId, ProjectId, ProviderInstanceId, ThreadId, TurnId,
+    BotId, ContentHash, ItemId, ModelId, ProjectId, ProviderInstanceId, TaskId, ThreadId, TurnId,
 };
 
 /// How much a provider may do without asking the user.
@@ -101,6 +101,21 @@ pub enum ThreadOrigin {
     Ask,
 }
 
+/// Where an item in a thread's inbox came from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InboxSource {
+    /// A task the bot was handed and has not yet read.
+    Task { task: TaskId },
+    /// A worker thread's turn ended, and this is what it came to.
+    WorkerResult { task: TaskId, thread: ThreadId },
+    /// Another thread of the same bot sent a message.
+    Message { from: ThreadId },
+    /// The bot's standing thread was replaced while it had work open.
+    Restart,
+}
+
 /// What a thread is for: a session of its own, or part of a bot.
 ///
 /// Fixed when the thread is created. A thread of a bot is not a session:
@@ -115,6 +130,14 @@ pub enum ThreadRole {
     Session,
     /// The bot's one standing thread, where the person talks to it.
     Standing { bot: BotId },
+    /// A thread the bot started for one of its tasks, as the child of
+    /// `parent`. It has no soul and no memory: it takes its instructions
+    /// from its prompt.
+    Worker {
+        bot: BotId,
+        task: TaskId,
+        parent: ThreadId,
+    },
 }
 
 impl ThreadRole {
@@ -122,11 +145,37 @@ impl ThreadRole {
         matches!(self, Self::Session)
     }
 
-    /// The bot the thread belongs to, if any.
+    /// The bot the thread belongs to, if any: its standing thread or one
+    /// of its workers.
     pub const fn bot(&self) -> Option<BotId> {
         match self {
             Self::Session => None,
+            Self::Standing { bot } | Self::Worker { bot, .. } => Some(*bot),
+        }
+    }
+
+    /// The bot whose standing thread this is. Only a standing thread is
+    /// shaped by its bot and remembered in its memory.
+    pub const fn standing_bot(&self) -> Option<BotId> {
+        match self {
             Self::Standing { bot } => Some(*bot),
+            Self::Session | Self::Worker { .. } => None,
+        }
+    }
+
+    /// The task a worker thread serves.
+    pub const fn task(&self) -> Option<TaskId> {
+        match self {
+            Self::Worker { task, .. } => Some(*task),
+            Self::Session | Self::Standing { .. } => None,
+        }
+    }
+
+    /// The thread that started this one, for a worker.
+    pub const fn parent(&self) -> Option<ThreadId> {
+        match self {
+            Self::Worker { parent, .. } => Some(*parent),
+            Self::Session | Self::Standing { .. } => None,
         }
     }
 }

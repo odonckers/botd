@@ -391,6 +391,7 @@ pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<EngineComm
     Some(EngineCommand::CreateForBot {
         spec: standing.spec.clone(),
         role: ThreadRole::Standing { bot: bot.id() },
+        first: None,
     })
 }
 

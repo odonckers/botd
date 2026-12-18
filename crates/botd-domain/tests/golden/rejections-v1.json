@@ -115,5 +115,56 @@
     "phase": "cancelled",
     "turn": "00000000-0000-0000-0000-000000000100",
     "type": "wrong_phase"
+  },
+  {
+    "phase": "queued",
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "task_not_open"
+  },
+  {
+    "phase": "working",
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "task_not_open"
+  },
+  {
+    "phase": "done",
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "task_not_open"
+  },
+  {
+    "phase": "failed",
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "task_not_open"
+  },
+  {
+    "phase": "cancelled",
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "task_not_open"
+  },
+  {
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "no_such_task"
+  },
+  {
+    "open": [
+      "00000000-0000-0000-0000-00000000007c"
+    ],
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "open_subtasks"
+  },
+  {
+    "type": "no_standing_thread"
+  },
+  {
+    "item": "00000000-0000-0000-0000-0000000001b0",
+    "type": "inbox_item_not_found"
+  },
+  {
+    "item": "00000000-0000-0000-0000-0000000001b0",
+    "type": "inbox_item_not_pending"
+  },
+  {
+    "item": "00000000-0000-0000-0000-0000000001b0",
+    "type": "not_next_in_inbox"
   }
 ]

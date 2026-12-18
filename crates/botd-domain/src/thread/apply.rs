@@ -1,13 +1,14 @@
 //! How an event changes a thread.
 
-use crate::id::{ItemId, RequestId, StreamVersion, Timestamp, TurnId};
+use crate::id::{InboxId, ItemId, RequestId, StreamVersion, Timestamp, TurnId};
 use crate::ignored::Ignored;
 use crate::vocab::{
-    ClosedStatus, ItemContent, ItemOutcome, ProviderContent, RequestDetails, RequestResolution,
-    TurnCheckpoint, TurnOutcome, UserMessage,
+    ClosedStatus, InboxSource, ItemContent, ItemOutcome, ProviderContent, RequestDetails,
+    RequestResolution, TurnCheckpoint, TurnOutcome, UserMessage,
 };
 
 use super::decide::accepts_provider_output;
+use super::inbox::InboxEntry;
 use super::state::{Indexed, Item, NativeBinding, Request, Turn, TurnSettings, TurnState};
 use super::{Thread, ThreadEvent, ThreadStream, TurnPhase};
 
@@ -48,6 +49,7 @@ impl ThreadStream {
                 turns: Indexed::new(),
                 queue_head: 0,
                 last_started: None,
+                inbox: Vec::new(),
                 items: Indexed::new(),
                 requests: Indexed::new(),
             });
@@ -82,11 +84,15 @@ fn apply_to_thread(
                 native: native.clone(),
             });
         }
+        ThreadEvent::InboxQueued { item, source, text } => {
+            queue_inbox(thread, *item, *source, text)?;
+        }
         ThreadEvent::TurnQueued {
             turn,
             item,
             message,
-        } => queue_turn(thread, *turn, *item, message, v)?,
+            carries,
+        } => queue_turn(thread, *turn, *item, message, *carries, v)?,
         ThreadEvent::TurnCancelled { turn } => cancel_turn(thread, *turn, v)?,
         ThreadEvent::TurnStarting {
             turn,
@@ -197,11 +203,31 @@ fn settle_turn(
     Ok(())
 }
 
+fn queue_inbox(
+    thread: &mut Thread,
+    item: InboxId,
+    source: InboxSource,
+    text: &str,
+) -> Result<(), Ignored> {
+    if thread.inbox_entry(item).is_some() {
+        return Err(Ignored::InboxItemExists(item));
+    }
+    thread.inbox.push(InboxEntry {
+        id: item,
+        source,
+        text: text.to_owned(),
+        carried_by: None,
+        attempts: 0,
+    });
+    Ok(())
+}
+
 fn queue_turn(
     thread: &mut Thread,
     turn: TurnId,
     item: ItemId,
     message: &UserMessage,
+    carries: Option<InboxId>,
     v: StreamVersion,
 ) -> Result<(), Ignored> {
     if thread.turns.contains(turn) {
@@ -209,6 +235,11 @@ fn queue_turn(
     }
     if thread.items.contains(item) {
         return Err(Ignored::ItemExists(item));
+    }
+    if let Some(id) = carries
+        && thread.inbox_entry(id).is_none()
+    {
+        return Err(Ignored::InboxItemNotFound(id));
     }
     // From the last turn, not the count: a stream read from a snapshot
     // window holds only the latest turns.
@@ -227,6 +258,7 @@ fn queue_turn(
             settings: None,
             interrupt_requested: false,
             ran: false,
+            carries,
             prompt_dropped: false,
             usage: None,
             priming: None,
@@ -235,6 +267,12 @@ fn queue_turn(
         },
         v,
     );
+    if let Some(id) = carries
+        && let Some(entry) = thread.inbox.iter_mut().rev().find(|e| e.id == id)
+    {
+        entry.carried_by = Some(turn);
+        entry.attempts = entry.attempts.saturating_add(1);
+    }
     thread.items.push(
         item,
         Item {

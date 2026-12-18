@@ -1,15 +1,20 @@
-//! The bot stream: a bot, its name and its one standing thread.
+//! The bot stream: a bot, its name, its one standing thread and its tasks.
 //!
 //! What a bot is (its instructions, its soul, its model) lives in its file
 //! and is not an event. The stream keeps what the file cannot: the bot's
-//! identity across renames and the standing thread the person talks to it in.
+//! identity across renames, the standing thread the person talks to it in,
+//! and the tasks it was handed with the threads it started for them.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{BotId, ProviderInstanceId, StreamVersion, ThreadId, Timestamp};
+use crate::id::{BotId, ProjectId, ProviderInstanceId, StreamVersion, TaskId, ThreadId, Timestamp};
 use crate::ignored::Ignored;
 use crate::memory::BotName;
 use crate::rejection::Rejection;
+use crate::task::{JournalLine, Task, TaskOutcome, TaskPhase, TaskReport, Worker};
+use crate::thread::FirstTurn;
 use crate::vocab::ThreadSpec;
 
 /// What the engine records on a bot.
@@ -35,8 +40,46 @@ pub enum BotEngineCommand {
         standing: ThreadId,
         spec: ThreadSpec,
     },
-    /// The bot's file is gone.
+    /// The bot's file is gone. Its open tasks fail.
     Remove,
+    /// Files a task for the bot. The caller mints `task`, so asking again
+    /// files no second task.
+    SubmitTask {
+        task: TaskId,
+        title: String,
+        brief: String,
+        project: Option<ProjectId>,
+    },
+    /// The bot's standing thread started reading the task. A task that is no
+    /// longer queued is left as it is.
+    StartTask { task: TaskId },
+    /// The bot reports on a task.
+    ReportTask { task: TaskId, report: TaskReport },
+    /// The bot splits `parent` and files a part of it, which it starts on.
+    CreateSubtask {
+        task: TaskId,
+        parent: TaskId,
+        title: String,
+        brief: String,
+    },
+    /// The bot starts the thread `thread` for `task`, to be made as `spec`
+    /// says and to start from `first`. The caller mints every id.
+    StartWorker {
+        task: TaskId,
+        thread: ThreadId,
+        parent: ThreadId,
+        spec: ThreadSpec,
+        first: FirstTurn,
+    },
+}
+
+/// What a client asks of a bot.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum BotCommand {
+    /// Cancels a task and every open task under it.
+    CancelTask { task: TaskId },
 }
 
 /// What happened to a bot. Stored forever.
@@ -64,6 +107,50 @@ pub enum BotEvent {
         #[serde(flatten)]
         spec: ThreadSpec,
     },
+    /// A task was filed, and waits for the bot's standing thread to read it.
+    TaskSubmitted {
+        task: TaskId,
+        title: String,
+        brief: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
+    },
+    /// The bot's standing thread started reading the task.
+    TaskStarted {
+        task: TaskId,
+    },
+    /// The bot reported a line of progress.
+    TaskReported {
+        task: TaskId,
+        line: String,
+    },
+    /// The bot reported the task done or failed.
+    TaskFinished {
+        task: TaskId,
+        outcome: TaskOutcome,
+    },
+    /// The task was cancelled: by a client, or because a task above it
+    /// failed or was cancelled.
+    TaskCancelled {
+        task: TaskId,
+    },
+    /// The bot filed a part of `parent`. It starts working at once, in the
+    /// project its parent has.
+    SubtaskCreated {
+        task: TaskId,
+        parent: TaskId,
+        title: String,
+        brief: String,
+    },
+    /// The bot started `thread` for `task`, to be made as `spec` says.
+    WorkerStarted {
+        task: TaskId,
+        thread: ThreadId,
+        parent: ThreadId,
+        #[serde(flatten)]
+        spec: ThreadSpec,
+        first: FirstTurn,
+    },
 }
 
 /// A bot's standing thread and what it was made as.
@@ -88,6 +175,7 @@ pub struct Bot {
     description: String,
     standing: Option<Standing>,
     removed: bool,
+    tasks: BTreeMap<TaskId, Task>,
     created_at: Timestamp,
 }
 
@@ -114,6 +202,264 @@ impl Bot {
 
     pub const fn created_at(&self) -> Timestamp {
         self.created_at
+    }
+
+    /// Every task, finished ones included.
+    pub const fn tasks(&self) -> &BTreeMap<TaskId, Task> {
+        &self.tasks
+    }
+
+    pub fn task(&self, id: TaskId) -> Option<&Task> {
+        self.tasks.get(&id)
+    }
+
+    /// The tasks that are queued or being worked on.
+    pub fn open_tasks(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.values().filter(|t| t.phase.is_open())
+    }
+
+    /// The task a worker thread was started for, and the worker.
+    pub fn worker(&self, thread: ThreadId) -> Option<(&Task, &Worker)> {
+        self.tasks.values().find_map(|task| {
+            task.workers
+                .iter()
+                .find(|w| w.thread == thread)
+                .map(|w| (task, w))
+        })
+    }
+
+    /// The tasks under `task`, at any depth, that are open, oldest first.
+    fn open_below(&self, task: TaskId) -> Vec<TaskId> {
+        let mut found = Vec::new();
+        let mut frontier = vec![task];
+        while let Some(parent) = frontier.pop() {
+            for child in self.tasks.values().filter(|t| t.parent == Some(parent)) {
+                if child.phase.is_open() {
+                    found.push(child.id);
+                }
+                frontier.push(child.id);
+            }
+        }
+        found.sort_by_key(|id| self.tasks.get(id).map(|t| (t.created_at, *id)));
+        found
+    }
+}
+
+impl Bot {
+    /// The task, which an event may change only while it is open.
+    fn open_in(&self, id: TaskId) -> Result<&Task, Ignored> {
+        let task = self.tasks.get(&id).ok_or(Ignored::TaskNotFound(id))?;
+        if task.phase.is_open() {
+            Ok(task)
+        } else {
+            Err(Ignored::TaskNotOpen(id))
+        }
+    }
+
+    fn edit_task(&mut self, id: TaskId, at: Timestamp) -> Result<&mut Task, Ignored> {
+        let task = self.tasks.get_mut(&id).ok_or(Ignored::TaskNotFound(id))?;
+        task.updated_at = at;
+        Ok(task)
+    }
+
+    fn add_task(&mut self, task: Task, _at: Timestamp) -> Result<(), Ignored> {
+        if self.tasks.contains_key(&task.id) {
+            return Err(Ignored::TaskExists(task.id));
+        }
+        self.tasks.insert(task.id, task);
+        Ok(())
+    }
+
+    fn known_task(&self, id: TaskId) -> Result<&Task, Rejection> {
+        self.tasks
+            .get(&id)
+            .ok_or(Rejection::NoSuchTask { task: id })
+    }
+
+    /// The task, which must be open.
+    fn open_task(&self, id: TaskId) -> Result<&Task, Rejection> {
+        let task = self.known_task(id)?;
+        if task.phase.is_open() {
+            Ok(task)
+        } else {
+            Err(Rejection::TaskNotOpen {
+                task: id,
+                phase: task.phase,
+            })
+        }
+    }
+
+    /// The events that end `task` as the bot reported, and cancel each open
+    /// task below it: a task cannot outlive its parent.
+    fn end(&self, task: TaskId, outcome: TaskOutcome) -> Vec<BotEvent> {
+        let mut events = vec![BotEvent::TaskFinished { task, outcome }];
+        events.extend(
+            self.open_below(task)
+                .into_iter()
+                .map(|task| BotEvent::TaskCancelled { task }),
+        );
+        events
+    }
+
+    /// The events that cancel `task` and each open task below it.
+    fn cancel(&self, task: TaskId) -> Vec<BotEvent> {
+        let mut events = vec![BotEvent::TaskCancelled { task }];
+        events.extend(
+            self.open_below(task)
+                .into_iter()
+                .map(|task| BotEvent::TaskCancelled { task }),
+        );
+        events
+    }
+
+    fn submit(
+        &self,
+        task: TaskId,
+        title: &str,
+        brief: &str,
+        project: Option<ProjectId>,
+    ) -> Result<Vec<BotEvent>, Rejection> {
+        if let Some(existing) = self.tasks.get(&task) {
+            let same = existing.parent.is_none()
+                && existing.title == title
+                && existing.brief == brief
+                && existing.project == project;
+            return if same {
+                Ok(vec![])
+            } else {
+                Err(Rejection::AlreadyExists)
+            };
+        }
+        if self.removed {
+            return Err(Rejection::Removed);
+        }
+        if self.standing.is_none() {
+            return Err(Rejection::NoStandingThread);
+        }
+        if brief.trim().is_empty() {
+            return Err(Rejection::EmptyMessage);
+        }
+        Ok(vec![BotEvent::TaskSubmitted {
+            task,
+            title: title.to_owned(),
+            brief: brief.to_owned(),
+            project,
+        }])
+    }
+
+    fn report(&self, task: TaskId, report: &TaskReport) -> Result<Vec<BotEvent>, Rejection> {
+        let found = self.known_task(task)?;
+        match report {
+            TaskReport::Status { line } => {
+                self.open_task(task)?;
+                if line.trim().is_empty() {
+                    return Err(Rejection::EmptyMessage);
+                }
+                Ok(vec![BotEvent::TaskReported {
+                    task,
+                    line: line.clone(),
+                }])
+            }
+            TaskReport::Done { summary } => {
+                if found.outcome
+                    == Some(TaskOutcome::Done {
+                        summary: summary.clone(),
+                    })
+                {
+                    return Ok(vec![]);
+                }
+                self.open_task(task)?;
+                let open: Vec<TaskId> = self
+                    .tasks
+                    .values()
+                    .filter(|t| t.parent == Some(task) && t.phase.is_open())
+                    .map(|t| t.id)
+                    .collect();
+                if !open.is_empty() {
+                    return Err(Rejection::OpenSubtasks { task, open });
+                }
+                Ok(vec![BotEvent::TaskFinished {
+                    task,
+                    outcome: TaskOutcome::Done {
+                        summary: summary.clone(),
+                    },
+                }])
+            }
+            TaskReport::Failed { reason } => {
+                if found.outcome
+                    == Some(TaskOutcome::Failed {
+                        reason: reason.clone(),
+                    })
+                {
+                    return Ok(vec![]);
+                }
+                self.open_task(task)?;
+                Ok(self.end(
+                    task,
+                    TaskOutcome::Failed {
+                        reason: reason.clone(),
+                    },
+                ))
+            }
+        }
+    }
+
+    fn subtask(
+        &self,
+        task: TaskId,
+        parent: TaskId,
+        title: &str,
+        brief: &str,
+    ) -> Result<Vec<BotEvent>, Rejection> {
+        if let Some(existing) = self.tasks.get(&task) {
+            let same = existing.parent == Some(parent)
+                && existing.title == title
+                && existing.brief == brief;
+            return if same {
+                Ok(vec![])
+            } else {
+                Err(Rejection::AlreadyExists)
+            };
+        }
+        self.open_task(parent)?;
+        if brief.trim().is_empty() {
+            return Err(Rejection::EmptyMessage);
+        }
+        Ok(vec![BotEvent::SubtaskCreated {
+            task,
+            parent,
+            title: title.to_owned(),
+            brief: brief.to_owned(),
+        }])
+    }
+
+    fn start_worker(
+        &self,
+        task: TaskId,
+        thread: ThreadId,
+        parent: ThreadId,
+        spec: &ThreadSpec,
+        first: &FirstTurn,
+    ) -> Result<Vec<BotEvent>, Rejection> {
+        if let Some((found, worker)) = self.worker(thread) {
+            let same = found.id == task
+                && worker.parent == parent
+                && &worker.spec == spec
+                && &worker.first == first;
+            return if same {
+                Ok(vec![])
+            } else {
+                Err(Rejection::AlreadyExists)
+            };
+        }
+        self.open_task(task)?;
+        Ok(vec![BotEvent::WorkerStarted {
+            task,
+            thread,
+            parent,
+            spec: spec.clone(),
+            first: first.clone(),
+        }])
     }
 }
 
@@ -188,7 +534,74 @@ impl BotStream {
             }
             (_, None) => Err(Rejection::NotCreated),
             (BotEngineCommand::Remove, Some(bot)) if bot.removed => Ok(vec![]),
-            (BotEngineCommand::Remove, Some(_)) => Ok(vec![BotEvent::BotRemoved]),
+            (BotEngineCommand::Remove, Some(bot)) => {
+                let mut events = Vec::new();
+                let roots = bot.open_tasks().filter(|t| t.parent.is_none());
+                for root in roots {
+                    events.extend(bot.end(
+                        root.id,
+                        TaskOutcome::Failed {
+                            reason: "the bot was removed".to_owned(),
+                        },
+                    ));
+                }
+                events.push(BotEvent::BotRemoved);
+                Ok(events)
+            }
+            (
+                BotEngineCommand::SubmitTask {
+                    task,
+                    title,
+                    brief,
+                    project,
+                },
+                Some(bot),
+            ) => bot.submit(*task, title, brief, *project),
+            (BotEngineCommand::StartTask { task }, Some(bot)) => {
+                Ok(if bot.known_task(*task)?.phase == TaskPhase::Queued {
+                    vec![BotEvent::TaskStarted { task: *task }]
+                } else {
+                    vec![]
+                })
+            }
+            (BotEngineCommand::ReportTask { task, report }, Some(bot)) => bot.report(*task, report),
+            (
+                BotEngineCommand::CreateSubtask {
+                    task,
+                    parent,
+                    title,
+                    brief,
+                },
+                Some(bot),
+            ) => bot.subtask(*task, *parent, title, brief),
+            (
+                BotEngineCommand::StartWorker {
+                    task,
+                    thread,
+                    parent,
+                    spec,
+                    first,
+                },
+                Some(bot),
+            ) => bot.start_worker(*task, *thread, *parent, spec, first),
+        }
+    }
+
+    /// Decides the events for what a client asks of the bot.
+    pub fn decide_client(&self, command: &BotCommand) -> Result<Vec<BotEvent>, Rejection> {
+        let bot = self.bot.as_ref().ok_or(Rejection::NotCreated)?;
+        match command {
+            BotCommand::CancelTask { task } => {
+                let found = bot.known_task(*task)?;
+                match found.phase {
+                    TaskPhase::Cancelled => Ok(vec![]),
+                    TaskPhase::Done | TaskPhase::Failed => Err(Rejection::TaskNotOpen {
+                        task: *task,
+                        phase: found.phase,
+                    }),
+                    TaskPhase::Queued | TaskPhase::Working => Ok(bot.cancel(*task)),
+                }
+            }
         }
     }
 
@@ -205,6 +618,7 @@ impl BotStream {
                     description: String::new(),
                     standing: None,
                     removed: false,
+                    tasks: BTreeMap::new(),
                     created_at: at,
                 });
             }
@@ -220,6 +634,89 @@ impl BotStream {
                 bot.standing = Some(Standing {
                     thread: *thread,
                     spec: spec.clone(),
+                });
+            }
+            (
+                BotEvent::TaskSubmitted {
+                    task,
+                    title,
+                    brief,
+                    project,
+                },
+                Some(bot),
+            ) => bot.add_task(
+                Task::new(*task, None, title, brief, *project, TaskPhase::Queued, at),
+                at,
+            )?,
+            (
+                BotEvent::SubtaskCreated {
+                    task,
+                    parent,
+                    title,
+                    brief,
+                },
+                Some(bot),
+            ) => {
+                let project = bot.open_in(*parent)?.project;
+                bot.add_task(
+                    Task::new(
+                        *task,
+                        Some(*parent),
+                        title,
+                        brief,
+                        project,
+                        TaskPhase::Working,
+                        at,
+                    ),
+                    at,
+                )?;
+            }
+            (BotEvent::TaskStarted { task }, Some(bot)) => {
+                let found = bot.edit_task(*task, at)?;
+                if found.phase != TaskPhase::Queued {
+                    return Err(Ignored::TaskNotOpen(*task));
+                }
+                found.phase = TaskPhase::Working;
+            }
+            (BotEvent::TaskReported { task, line }, Some(bot)) => {
+                bot.open_in(*task)?;
+                bot.edit_task(*task, at)?.journal.push(JournalLine {
+                    at,
+                    line: line.clone(),
+                });
+            }
+            (BotEvent::TaskFinished { task, outcome }, Some(bot)) => {
+                bot.open_in(*task)?;
+                let found = bot.edit_task(*task, at)?;
+                found.phase = match outcome {
+                    TaskOutcome::Done { .. } => TaskPhase::Done,
+                    TaskOutcome::Failed { .. } => TaskPhase::Failed,
+                };
+                found.outcome = Some(outcome.clone());
+            }
+            (BotEvent::TaskCancelled { task }, Some(bot)) => {
+                bot.open_in(*task)?;
+                bot.edit_task(*task, at)?.phase = TaskPhase::Cancelled;
+            }
+            (
+                BotEvent::WorkerStarted {
+                    task,
+                    thread,
+                    parent,
+                    spec,
+                    first,
+                },
+                Some(bot),
+            ) => {
+                if bot.worker(*thread).is_some() {
+                    return Err(Ignored::WorkerExists(*thread));
+                }
+                bot.open_in(*task)?;
+                bot.edit_task(*task, at)?.workers.push(Worker {
+                    thread: *thread,
+                    parent: *parent,
+                    spec: spec.clone(),
+                    first: first.clone(),
                 });
             }
         }

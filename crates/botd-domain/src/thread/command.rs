@@ -2,10 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId};
+use crate::id::{InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId};
 use crate::vocab::{
-    ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent, RequestAnswer,
-    RequestDetails, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent,
+    RequestAnswer, RequestDetails, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
+    UserMessage,
 };
 
 /// What a client asks of a thread.
@@ -52,6 +53,15 @@ pub enum ThreadCommand {
     },
 }
 
+/// The message a worker thread starts from, and the turn it queues.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FirstTurn {
+    pub turn: TurnId,
+    pub item: ItemId,
+    pub message: UserMessage,
+}
+
 /// What the engine records on a thread: provider facts, settling and recovery.
 ///
 /// No variant answers a request. Only [`ThreadCommand::AnswerRequest`] does.
@@ -61,10 +71,30 @@ pub enum ThreadCommand {
 pub enum EngineCommand {
     /// Creates a thread that belongs to a bot. A client creates only
     /// sessions, with [`ThreadCommand::Create`].
+    ///
+    /// A worker is made with the message it starts from, `first`, queued in
+    /// the same batch, so a worker never exists without its work.
     CreateForBot {
         #[serde(flatten)]
         spec: ThreadSpec,
         role: ThreadRole,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first: Option<FirstTurn>,
+    },
+    /// Adds an item to the inbox. Queueing one that is there holds.
+    QueueInbox {
+        item: InboxId,
+        source: InboxSource,
+        text: String,
+    },
+    /// Queues a turn that delivers the oldest inbox item no turn has
+    /// delivered, with the item's text as its message. The caller mints both
+    /// ids, and mints them from the item's attempt, so asking again queues
+    /// no second turn.
+    DeliverInbox {
+        item: InboxId,
+        turn: TurnId,
+        prompt: ItemId,
     },
     /// Archives a thread the engine replaced, as a bot's standing thread
     /// that a newer one took the place of. A client archives with

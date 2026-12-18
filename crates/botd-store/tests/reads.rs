@@ -190,6 +190,7 @@ fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
     let created = ThreadStream::new(standing).decide_engine(&EngineCommand::CreateForBot {
         spec,
         role: ThreadRole::Standing { bot },
+        first: None,
     });
     commit(
         &mut store,

@@ -87,6 +87,17 @@ uuid_id!(
     BotId
 );
 
+uuid_id!(
+    /// A task: a described chunk of work that one bot owns. It lives on the
+    /// bot's stream.
+    TaskId
+);
+uuid_id!(
+    /// One item in a thread's inbox: something the thread is to read, held
+    /// in order until the thread is free to.
+    InboxId
+);
+
 /// The single-writer event stream an event belongs to.
 ///
 /// Serialized as `<kind>:<uuid>`, for example `thread:0190…`.

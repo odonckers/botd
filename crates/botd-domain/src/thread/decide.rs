@@ -1,14 +1,17 @@
 //! How a thread decides events for a command.
 
-use crate::id::{ItemId, RequestId, TurnId};
+use crate::id::{InboxId, ItemId, RequestId, TurnId};
 use crate::rejection::Rejection;
 use crate::vocab::{
-    ClosedStatus, ItemContent, ItemOutcome, Priming, ProviderContent, RequestAnswer,
+    ClosedStatus, InboxSource, ItemContent, ItemOutcome, Priming, ProviderContent, RequestAnswer,
     RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome,
     UserMessage,
 };
 
-use super::{EngineCommand, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase};
+use super::{
+    EngineCommand, FirstTurn, InboxState, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn,
+    TurnPhase,
+};
 
 impl ThreadStream {
     /// Decides the events for a client command.
@@ -18,12 +21,12 @@ impl ThreadStream {
     pub fn decide(&self, command: &ThreadCommand) -> Result<Vec<ThreadEvent>, Rejection> {
         let Some(thread) = &self.thread else {
             return match command {
-                ThreadCommand::Create { spec } => Ok(created(spec, ThreadRole::Session)),
+                ThreadCommand::Create { spec } => Ok(created(spec, ThreadRole::Session, None)),
                 _ => Err(Rejection::NotCreated),
             };
         };
         match command {
-            ThreadCommand::Create { spec } => thread.recreated(spec, ThreadRole::Session),
+            ThreadCommand::Create { spec } => thread.recreated(spec, ThreadRole::Session, None),
             ThreadCommand::Rename { title } => Ok(unless(&thread.title == title, || {
                 ThreadEvent::ThreadRenamed {
                     title: title.clone(),
@@ -71,12 +74,22 @@ impl ThreadStream {
     pub fn decide_engine(&self, command: &EngineCommand) -> Result<Vec<ThreadEvent>, Rejection> {
         let Some(thread) = self.thread.as_ref() else {
             return match command {
-                EngineCommand::CreateForBot { spec, role } => Ok(created(spec, *role)),
+                EngineCommand::CreateForBot { spec, role, first } => {
+                    Ok(created(spec, *role, first.as_ref()))
+                }
                 _ => Err(Rejection::NotCreated),
             };
         };
         match command {
-            EngineCommand::CreateForBot { spec, role } => thread.recreated(spec, *role),
+            EngineCommand::CreateForBot { spec, role, first } => {
+                thread.recreated(spec, *role, first.as_ref())
+            }
+            EngineCommand::QueueInbox { item, source, text } => {
+                queue_inbox(thread, *item, *source, text)
+            }
+            EngineCommand::DeliverInbox { item, turn, prompt } => {
+                deliver_inbox(thread, *item, *turn, *prompt)
+            }
             EngineCommand::ArchiveReplaced => {
                 Ok(unless(thread.archived, || ThreadEvent::ThreadArchived))
             }
@@ -183,12 +196,75 @@ fn record_priming(
     }
 }
 
-/// The events that create a thread.
-fn created(spec: &ThreadSpec, role: ThreadRole) -> Vec<ThreadEvent> {
-    vec![ThreadEvent::ThreadCreated {
+/// The events that create a thread, and queue the message it starts from.
+fn created(spec: &ThreadSpec, role: ThreadRole, first: Option<&FirstTurn>) -> Vec<ThreadEvent> {
+    let mut events = vec![ThreadEvent::ThreadCreated {
         spec: spec.clone(),
         role,
-    }]
+    }];
+    events.extend(first.map(|first| ThreadEvent::TurnQueued {
+        turn: first.turn,
+        item: first.item,
+        message: first.message.clone(),
+        carries: None,
+    }));
+    events
+}
+
+/// Adds an item to the inbox. An item that is there with the same source
+/// and text holds; one with another is refused.
+fn queue_inbox(
+    thread: &Thread,
+    item: InboxId,
+    source: InboxSource,
+    text: &str,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    if text.trim().is_empty() {
+        return Err(Rejection::EmptyMessage);
+    }
+    match thread.inbox_entry(item) {
+        None => Ok(vec![ThreadEvent::InboxQueued {
+            item,
+            source,
+            text: text.to_owned(),
+        }]),
+        Some(e) if e.source == source && e.text == text => Ok(vec![]),
+        Some(_) => Err(Rejection::AlreadyExists),
+    }
+}
+
+/// Queues the turn that delivers the oldest undelivered inbox item. The
+/// turn that already carries the item, under these ids, holds.
+fn deliver_inbox(
+    thread: &Thread,
+    item: InboxId,
+    turn: TurnId,
+    prompt: ItemId,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let entry = thread
+        .inbox_entry(item)
+        .ok_or(Rejection::InboxItemNotFound { item })?;
+    if thread.turn(turn).is_some_and(|t| t.carries == Some(item)) {
+        return Ok(vec![]);
+    }
+    if thread.inbox_state(entry) != InboxState::Pending {
+        return Err(Rejection::InboxItemNotPending { item });
+    }
+    if thread.next_inbox().map(super::InboxEntry::id) != Some(item) {
+        return Err(Rejection::NotNextInInbox { item });
+    }
+    if thread.item(prompt).is_some() {
+        return Err(Rejection::ItemConflict { item: prompt });
+    }
+    Ok(vec![ThreadEvent::TurnQueued {
+        turn,
+        item: prompt,
+        message: UserMessage {
+            text: entry.text.clone(),
+            attachments: Vec::new(),
+        },
+        carries: Some(item),
+    }])
 }
 
 impl Thread {
@@ -198,8 +274,13 @@ impl Thread {
         &self,
         spec: &ThreadSpec,
         role: ThreadRole,
+        first: Option<&FirstTurn>,
     ) -> Result<Vec<ThreadEvent>, Rejection> {
-        if self.role == role && &self.spec() == spec {
+        let first_holds = first.is_none_or(|first| {
+            self.turn(first.turn)
+                .is_some_and(|t| t.prompt == first.item)
+        });
+        if self.role == role && &self.spec() == spec && first_holds {
             Ok(vec![])
         } else {
             Err(Rejection::AlreadyExists)
@@ -270,6 +351,7 @@ fn send_message(
         turn,
         item,
         message: message.clone(),
+        carries: None,
     }])
 }
 

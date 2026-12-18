@@ -258,6 +258,7 @@ fn running(prompt: &str) -> Vec<ThreadEvent> {
                 text: prompt.to_owned(),
                 attachments: Vec::new(),
             },
+            carries: None,
         },
         ThreadEvent::TurnStarting {
             turn: TURN,
