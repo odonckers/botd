@@ -16,7 +16,7 @@ use botd_provider::{
 };
 use tokio::io::AsyncReadExt as _;
 
-use crate::cli::{self, Version};
+use crate::cli::Version;
 use crate::session::{ClaudeSession, Launch};
 
 /// How long each probe command may take.
@@ -37,7 +37,7 @@ impl ClaudeDriver {
     pub fn new(
         instance: ProviderInstanceId,
         program: PathBuf,
-        env: &crate::Environment,
+        env: &botd_provider::Environment,
         ledger: Arc<ProcessLedger>,
     ) -> Self {
         let bypass = !rustix::process::geteuid().is_root();
@@ -45,7 +45,7 @@ impl ClaudeDriver {
             instance,
             capabilities: capabilities(bypass),
             program,
-            env: cli::child_env(env),
+            env: env.child_env(),
             ledger,
             bypass,
         }

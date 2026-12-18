@@ -10,7 +10,7 @@ use std::sync::Arc;
 use botd_client::domain::ProviderInstanceId;
 use botd_config::value::{CredentialPath, Driver};
 use botd_config::{Config, Effective, Location, ProviderInstance, XdgPaths};
-use botd_engine::{ProcessLedger, ProviderDriver};
+use botd_engine::{Environment, ProcessLedger, ProviderDriver};
 use botd_server::{ServeError, Server};
 
 use crate::exit;
@@ -137,7 +137,7 @@ fn executable(binary: &str) -> Result<PathBuf, String> {
 /// its configuration sets, in rising precedence: `inherit_env`, `env`,
 /// `env_files`, and `home` as `CLAUDE_CONFIG_DIR`. Each file in `env_files`
 /// is read now and refused when other users can read it.
-fn environment(instance: &ProviderInstance) -> Result<botd_provider_claude::Environment, String> {
+fn environment(instance: &ProviderInstance) -> Result<Environment, String> {
     let settings = &instance.settings;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let resolve = |path: &CredentialPath| {
@@ -159,7 +159,7 @@ fn environment(instance: &ProviderInstance) -> Result<botd_provider_claude::Envi
     if let Some(dir) = settings.home.get() {
         configured.insert("CLAUDE_CONFIG_DIR".into(), resolve(dir)?.into_os_string());
     }
-    Ok(botd_provider_claude::Environment {
+    Ok(Environment {
         inherited: BASICS
             .iter()
             .filter_map(|name| std::env::var_os(name).map(|v| ((*name).into(), v)))
