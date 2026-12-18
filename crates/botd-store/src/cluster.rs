@@ -1168,19 +1168,33 @@ mod tests {
         assert_eq!(command_of(pid).unwrap(), None);
     }
 
+    /// Writes a program `sh` can run. `sh` writes it, not this process: a
+    /// file this process has open for writing is open as well in every child
+    /// another test thread forks meanwhile, and running it then fails with
+    /// "Text file busy".
+    fn write_program(path: &Path, text: &str) {
+        let mut sh = Command::new("sh")
+            .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = sh.stdin.take().unwrap();
+        stdin.write_all(text.as_bytes()).unwrap();
+        drop(stdin);
+        assert!(sh.wait().unwrap().success(), "sh wrote {}", path.display());
+    }
+
     /// A directory with `postgres`, `initdb` and `pg_ctl` programs, of which
     /// only `postgres` does anything: it prints `major` as its version.
     fn fake_installation(root: &Path, major: u32) -> PathBuf {
         let dir = root.join(major.to_string());
         fs::create_dir_all(&dir).unwrap();
         for name in ["postgres", "initdb", "pg_ctl"] {
-            let program = dir.join(name);
-            fs::write(
-                &program,
-                format!("#!/bin/sh\necho 'postgres (PostgreSQL) {major}.1'\n"),
-            )
-            .unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(
+                &dir.join(name),
+                &format!("#!/bin/sh\necho 'postgres (PostgreSQL) {major}.1'\n"),
+            );
         }
         dir
     }

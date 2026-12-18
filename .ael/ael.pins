@@ -1818,7 +1818,7 @@
         "crates::botd-engine::tests::tasks::a_message_queued_before_a_task_is_cancelled_is_never_read": {
           "file": "crates/botd-engine/tests/tasks.rs",
           "signature_hash": "070673a92c3c71f5d44340139a5d9be57c32c68b13bb5605e3b2deb96c7cfcc3",
-          "body_hash": "553712eed2913c9f6a55b61e03d090ea2ab71da47103e205a79b1e7286401ff3"
+          "body_hash": "b42f38ad5cd8f63214b627227f22b1eaeccb2bfaf7b812e75580b50ac4b36ae6"
         },
         "crates::botd-engine::tests::tasks::a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_backs_off": {
           "file": "crates/botd-engine/tests/tasks.rs",
@@ -2511,7 +2511,7 @@
         "crates::botd-engine::tests::tasks::a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session": {
           "file": "crates/botd-engine/tests/tasks.rs",
           "signature_hash": "83069438abe6a4d5ac76ec11456c427dadfb8486a346f0fc6ee654a5bd387ee9",
-          "body_hash": "7f2f00fb97b61db745106dffb335acba0946308b5dda65de8572c7dffa48dc41"
+          "body_hash": "0c6ed11ef5bab6c97314c16da0bf7b6f935b9998503c36ebbe043a7cdf7af6f4"
         },
         "crates::botd-engine::tests::tasks::a_worker_is_started_for_a_named_open_task_within_its_parents_mode": {
           "file": "crates/botd-engine/tests/tasks.rs",
