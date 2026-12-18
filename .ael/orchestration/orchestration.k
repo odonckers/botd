@@ -971,7 +971,7 @@ ael.Requirement("approval_gates") {
 
 ael.Invariant("bot_reach_is_checked") {
     title = "A bot reaches another bot only as its file allows"
-    statement = "Every message, hand-off, escalation, session action and bot creation an agent asks for is checked against the access of the bot it acts for, as the files say when the request is committed. A refused request changes nothing but its own refusal event, and the refusal names the key that would allow it. A worker thread acts with its bot's access and never more. A bot may always answer a message it received, whatever its `talk_to` says. Nothing in a bot file limits the daemon's owners, who can message any bot."
+    statement = "Every message, hand-off, escalation, session action and bot creation an agent asks for is checked against the access of the bot it acts for, as the files say when the request is committed. A refused request changes nothing but its own refusal event, and the refusal names the key that would allow it. A worker thread reaches no bot at all: the bot-reaching tools are its bot's standing thread's alone. A bot may always answer a message it received, whatever its `talk_to` says. Nothing in a bot file limits the daemon's owners, who can message any bot."
     rationale = "A permission checked anywhere but at the moment of the request could be stale, and an agent that can ask for anything must not be the one to decide what it may have."
     category = "security"
     scope = [ref.component("engine"), ref.interface("agent_tools")]
@@ -987,7 +987,7 @@ ael.Invariant("bot_tree_has_no_loops") {
 
 ael.Invariant("bot_chains_are_bounded") {
     title = "Chains between bots are bounded"
-    statement = "Every message, hand-off and escalation carries a hop count: zero when the turn that sent it was started by the user, a routine or a schedule, and one more than the item that started the turn otherwise. A step whose count would pass `bots.max_hops` is refused and raised as an attention item. A task cannot be handed to a bot that coordinates any task it was handed off from."
+    statement = "Every message, hand-off and escalation carries a step count: one when the turn that sent it was started by the user, a routine or a schedule, and one more than the item that started the turn otherwise. The count rides on the inbox item, the worker and the task, so a bot cannot reset it. A step whose count would pass `bots.max_hops` is refused and raised as an attention item. A task cannot be handed to a bot that an open task of the caller came through, nor back to the caller's own bot."
     rationale = "Two bots allowed to talk could otherwise answer each other forever and spend the user's tokens with nobody watching."
     category = "liveness"
     scope = [ref.component("engine")]
@@ -995,7 +995,7 @@ ael.Invariant("bot_chains_are_bounded") {
 
 ael.Invariant("created_bots_never_exceed_their_maker") {
     title = "A bot never creates a bot with more access than its own"
-    statement = "A bot file written by `create_bot` reports to its maker or to a bot below it, names only bots and groups its maker may reach, has a permission mode no higher than its maker's, and allows no session, oversight, bot creation or step free of approval that its maker lacks. Its `create_bots` is never more than its maker's."
+    statement = "A bot file written by `create_bot` reports to its maker or to a bot below it, names only bots its maker may reach (never groups), has a permission mode no higher than its maker's, and allows no oversight, bot creation or step free of approval that its maker lacks, and no session at all. Its `create_bots` is never more than its maker's."
     rationale = "Without this rule, one bot allowed to create bots could grant itself, through a bot it made, any power the user withheld."
     category = "security"
     scope = [ref.component("engine")]
@@ -1003,7 +1003,7 @@ ael.Invariant("created_bots_never_exceed_their_maker") {
 
 ael.Invariant("handed_off_work_returns") {
     title = "Handed-off work comes back"
-    statement = "A task handed off from another task records the task it came from, and the task it came from lists it. When the handed-off task finishes, its outcome becomes an inbox item for the bot that handed it off. A task cannot be reported done while a task handed off from it is open, and cancelling or failing it cancels them."
+    statement = "A task handed off from another task records the task it came from, and the task it came from lists it. When the handed-off task finishes, its outcome becomes an inbox item for the bot that handed it off. A task cannot be reported done while a task handed off from it is open."
     rationale = "Delegation the delegator never hears back from leaves work half done with nobody responsible for it."
     category = "consistency"
     scope = [ref.component("engine"), ref.component("domain")]
@@ -1024,7 +1024,7 @@ ael.Config(ref.component("engine"), "max_hops") {
 
 ael.Operation(ref.component("engine"), "list_bots") {
     title = "List the bots an agent may reach"
-    statement = "Answers the `list_bots` tool with the bots the caller's bot may message, hand tasks to, escalate to or oversee, each with its description and which of those it may do, and with the caller's own access."
+    statement = "Answers the `list_bots` tool with the bots the caller's bot may message, hand tasks to, escalate to or oversee, each with its description and which of those it may do, and with the caller's own name and manager."
     interface = ref.interface("agent_tools")
     calls = [ref.component("store").operation("read")]
     reads = [ref.component("engine").state("bot")]
@@ -1055,7 +1055,7 @@ ael.Operation(ref.component("engine"), "message_bot") {
 
 ael.Operation(ref.component("engine"), "hand_off_task") {
     title = "Hand a task to another bot"
-    statement = "Creates a task on another bot's stream, through the `hand_off_task` tool, with its own title and brief, recording the task it was handed off from. The receiving bot coordinates it like any task. Its outcome returns to the bot that handed it off."
+    statement = "Creates a task on another bot's stream, through the `hand_off_task` tool, with its own title and brief, recording the task it was handed off from when one is named. The receiving bot coordinates it like any task. Its outcome returns to the bot that handed it off."
     interface = ref.interface("agent_tools")
     calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
     writes = [ref.component("engine").state("task"), ref.component("engine").state("bot"), ref.component("engine").state("inbox")]
@@ -1077,7 +1077,7 @@ ael.Operation(ref.component("engine"), "hand_off_task") {
 
 ael.Operation(ref.component("engine"), "escalate") {
     title = "Escalate to the bot above"
-    statement = "Takes a question, a blocker or a result up the tree, through the `escalate` tool, as an inbox item for the bot the caller's bot reports to, tied to a task. The manager answers with `message_bot`, escalates further, or raises a decision. A bot that reports to the user escalates as a decision in the user's queue."
+    statement = "Takes a question, a blocker or a result up the tree, through the `escalate` tool, as an inbox item for the bot the caller's bot reports to, tied to a task when one is named. The manager answers with `message_bot`, escalates further, or raises a decision. A bot that reports to the user escalates as a decision in the user's queue."
     interface = ref.interface("agent_tools")
     calls = [ref.component("store").operation("commit"), ref.component("engine").operation("raise_decision")]
     writes = [ref.component("engine").state("inbox"), ref.component("engine").state("bot")]
