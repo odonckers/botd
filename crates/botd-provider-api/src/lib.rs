@@ -16,6 +16,7 @@ mod conversation;
 mod driver;
 mod fetch;
 mod files;
+mod guard;
 mod mcp;
 mod models;
 mod run;
@@ -70,6 +71,9 @@ pub struct Settings {
     /// Hosts `fetch` may reach although they are local, besides the host
     /// of `base_url`, which it always may.
     pub fetch_allow: Vec<String>,
+    /// The credential files of every configured instance, which the file
+    /// tools never read or change.
+    pub protected_files: Vec<PathBuf>,
     /// botd's data folder, under which conversations are kept.
     pub data_dir: PathBuf,
 }

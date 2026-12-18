@@ -632,14 +632,9 @@ impl TurnCtx {
             "read" | "grep" | "find" | "ls" | "edit" | "write" => {
                 let input = input.clone();
                 let name = name.to_owned();
-                let work = tokio::task::spawn_blocking(move || match name.as_str() {
-                    "read" => files::read(&cwd, &input),
-                    "grep" => files::grep(&cwd, &input),
-                    "find" => files::find(&cwd, &input),
-                    "ls" => files::ls(&cwd, &input),
-                    "edit" => files::edit(&cwd, &input),
-                    _ => files::write(&cwd, &input),
-                });
+                let guard = self.config().guard.clone();
+                let work =
+                    tokio::task::spawn_blocking(move || files::call(&cwd, &guard, &name, &input));
                 tokio::select! {
                     biased;
                     () = self.active.cancel.cancelled() => ("Interrupted.".to_owned(), true, None, true),

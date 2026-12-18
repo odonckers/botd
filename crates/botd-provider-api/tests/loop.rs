@@ -233,6 +233,7 @@ fn rig_with(api: Api, base_url: String, key: Option<(&str, &str)>, search: Optio
             },
             search,
             fetch_allow: vec![],
+            protected_files: vec![],
             data_dir: dir.path().join("data"),
         },
         ledger,
@@ -1287,6 +1288,7 @@ fn settings_for(api: Api, fake: &Fake, key: Option<&str>, data: &Path) -> Settin
         },
         search: None,
         fetch_allow: vec![],
+        protected_files: vec![],
         data_dir: data.to_owned(),
     }
 }
@@ -1398,6 +1400,7 @@ async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() 
             },
             search: None,
             fetch_allow: vec![],
+            protected_files: vec![],
             data_dir: dir.path().join("data"),
         },
         ledger_in(&dir),
@@ -1736,4 +1739,91 @@ async fn fetch_allow_adds_a_host_fetch_may_reach() {
     })
     .await;
     assert!(allowed.contains("the page text"), "{allowed}");
+}
+
+/// A model that makes one tool call. What the call came back with is in
+/// the request the loop sends next.
+async fn one_call(
+    protected: Vec<PathBuf>,
+    rig_dir: &TempDir,
+    cwd: &Path,
+    name: &str,
+    args: Value,
+) -> String {
+    let fake = Fake::start(scripted(vec![call("call00001", name, &args), say("done")])).await;
+    let mut settings = settings_for(Api::Openai, &fake, None, &rig_dir.path().join("data"));
+    settings.protected_files = protected;
+    let driver = botd_provider_api::driver(
+        ProviderInstanceId("api".to_owned()),
+        settings,
+        ledger_in(rig_dir),
+    )
+    .unwrap();
+    let mut session = driver
+        .open_session(OpenSession {
+            cwd: cwd.to_owned(),
+            thread: THREAD,
+            trusted: false,
+            tools: None,
+        })
+        .await
+        .unwrap();
+    let mode = PermissionMode::FullAccess;
+    ensure(&session, THREAD, mode, Tools::all(), None).await;
+    turn(&session, THREAD, 1, mode, "go").await;
+    let events = until_end(&mut session.events).await;
+    assert_eq!(outcome(&events), TurnOutcome::Completed, "{events:#?}");
+    history_text(&fake.chats()[1])
+}
+
+#[tokio::test]
+async fn the_file_tools_refuse_another_instances_key_file_however_it_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    let key = dir.path().join("other-key");
+    std::fs::write(&key, "sk-other-instance-key\n").unwrap();
+    std::os::unix::fs::symlink(&key, cwd.join("innocent.txt")).unwrap();
+    let cases = [
+        ("read", json!({"path": key})),
+        ("read", json!({"path": "innocent.txt"})),
+        ("read", json!({"path": "../other-key"})),
+        ("grep", json!({"pattern": "sk-", "path": key})),
+        ("grep", json!({"pattern": "sk-", "path": dir.path()})),
+        ("write", json!({"path": key, "content": "x"})),
+        (
+            "edit",
+            json!({"path": key, "edits": [{"old_text": "sk", "new_text": "x"}]}),
+        ),
+    ];
+    for (name, args) in cases {
+        let seen = one_call(vec![key.clone()], &dir, &cwd, name, args.clone()).await;
+        assert!(
+            !seen.contains("sk-other-instance-key"),
+            "{name} {args}: {seen}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(&key).unwrap(),
+        "sk-other-instance-key\n"
+    );
+    // A file the guard does not close still reads.
+    std::fs::write(cwd.join("fine.txt"), "all good\n").unwrap();
+    let seen = one_call(vec![key], &dir, &cwd, "read", json!({"path": "fine.txt"})).await;
+    assert!(seen.contains("all good"), "{seen}");
+}
+
+#[tokio::test]
+async fn the_file_tools_refuse_the_memory_of_the_daemon_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    for path in [
+        "/proc/self/environ".to_owned(),
+        format!("/proc/{}/environ", std::process::id()),
+        "/proc/self/cmdline".to_owned(),
+    ] {
+        let seen = one_call(vec![], &dir, &cwd, "read", json!({"path": path})).await;
+        assert!(seen.contains("out of reach"), "{path}: {seen}");
+    }
 }

@@ -53,6 +53,7 @@ pub fn register(
     ledger: &Arc<ProcessLedger>,
     data_dir: &Path,
 ) -> Vec<Arc<dyn ProviderDriver>> {
+    let protected = credential_files(config);
     let drivers: Vec<_> = config
         .providers
         .iter()
@@ -62,7 +63,7 @@ pub fn register(
                 Driver::Claude => claude(name, instance, ledger),
                 Driver::Codex => Err("this build has no codex adapter".to_owned()),
                 Driver::Acp => acp(name, instance, ledger),
-                Driver::Api => api(name, instance, ledger, data_dir),
+                Driver::Api => api(name, instance, ledger, data_dir, &protected),
             };
             driver
                 .inspect_err(|why| {
@@ -151,6 +152,7 @@ fn api(
     instance: &ProviderInstance,
     ledger: &Arc<ProcessLedger>,
     data_dir: &Path,
+    protected: &[PathBuf],
 ) -> Result<Arc<dyn ProviderDriver>, String> {
     let endpoint = instance
         .api
@@ -175,6 +177,7 @@ fn api(
         env: environment(instance)?,
         search,
         fetch_allow: instance.settings.fetch_allow.clone(),
+        protected_files: protected.to_owned(),
         data_dir: data_dir.to_owned(),
     };
     botd_provider_api::driver(
@@ -182,6 +185,19 @@ fn api(
         settings,
         Arc::clone(ledger),
     )
+}
+
+/// The credential files of every configured instance, enabled or not. An
+/// `api` instance's file tools refuse them: a page the model reads must
+/// not be able to send it to another instance's key.
+fn credential_files(config: &Config) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    config
+        .providers
+        .values()
+        .flat_map(|instance| instance.settings.env_files.values())
+        .filter_map(|path| path.resolve(home.as_deref()))
+        .collect()
 }
 
 /// `binary` as an absolute path to an executable file: a path as given,
@@ -387,4 +403,39 @@ pub fn load(program: &str, flags: &[String]) -> Result<(XdgPaths, Effective), Ex
     let paths = paths(program)?;
     let effective = load_in(program, &paths, flags)?;
     Ok((paths, effective))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_instances_credential_files_are_handed_to_the_api_driver() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
+        let file = paths.path(Location::ConfigFile);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "[providers.mistral-api]\nenv_files = { MISTRAL_API_KEY = \"/keys/mistral\" }\n\
+             [providers.other]\ndriver = \"claude\"\nenabled = false\n\
+             env_files = { ANTHROPIC_API_KEY = \"/keys/other\" }\n",
+        )
+        .unwrap();
+        let effective = botd_config::load(&botd_config::Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[],
+            key_names: None,
+        })
+        .unwrap();
+        let mut files = credential_files(&effective.config);
+        files.sort();
+        // The disabled instance's key counts too.
+        assert_eq!(
+            files,
+            [PathBuf::from("/keys/mistral"), PathBuf::from("/keys/other")]
+        );
+    }
 }

@@ -14,6 +14,8 @@ use regex::RegexBuilder;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::guard::Guard;
+
 pub const MAX_LINES: usize = 2000;
 pub const MAX_BYTES: usize = 50 * 1024;
 const GREP_LIMIT: usize = 100;
@@ -104,6 +106,25 @@ pub fn tail(text: &str) -> (String, bool) {
     (out, true)
 }
 
+/// Runs the file tool `name`, once the path it names is known to be one the
+/// model may touch.
+pub fn call(cwd: &Path, guard: &Guard, name: &str, input: &Value) -> ToolResult {
+    let default = matches!(name, "grep" | "find" | "ls").then_some(".");
+    let path = input.get("path").and_then(Value::as_str).or(default);
+    if let Some(path) = path {
+        guard.check(&resolve(cwd, path))?;
+    }
+    match name {
+        "read" => read(cwd, input),
+        "grep" => grep(cwd, guard, input),
+        "find" => find(cwd, guard, input),
+        "ls" => ls(cwd, input),
+        "edit" => edit(cwd, input),
+        "write" => write(cwd, input),
+        other => Err(format!("There is no file tool called `{other}`.")),
+    }
+}
+
 #[derive(Deserialize)]
 struct ReadArgs {
     path: String,
@@ -163,16 +184,19 @@ struct GrepArgs {
     limit: Option<usize>,
 }
 
-fn walker(root: &Path) -> WalkBuilder {
+fn walker(root: &Path, guard: &Guard) -> WalkBuilder {
+    let guard = guard.clone();
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)
         .require_git(false)
-        .filter_entry(|e| e.file_name() != ".git");
+        .filter_entry(move |e| {
+            e.file_name() != ".git" && guard.allows_entry(e.path(), e.metadata().ok().as_ref())
+        });
     builder
 }
 
-pub fn grep(cwd: &Path, input: &Value) -> ToolResult {
+pub fn grep(cwd: &Path, guard: &Guard, input: &Value) -> ToolResult {
     let a: GrepArgs = args(input)?;
     let root = resolve(cwd, a.path.as_deref().unwrap_or("."));
     let pattern = if a.literal {
@@ -196,7 +220,7 @@ pub fn grep(cwd: &Path, input: &Value) -> ToolResult {
     let mut matches = 0;
     let mut more = false;
     let single = root.is_file();
-    'files: for entry in walker(&root).build().filter_map(Result::ok) {
+    'files: for entry in walker(&root, guard).build().filter_map(Result::ok) {
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
@@ -276,7 +300,7 @@ struct FindArgs {
     limit: Option<usize>,
 }
 
-pub fn find(cwd: &Path, input: &Value) -> ToolResult {
+pub fn find(cwd: &Path, guard: &Guard, input: &Value) -> ToolResult {
     let a: FindArgs = args(input)?;
     let root = resolve(cwd, a.path.as_deref().unwrap_or("."));
     let by_path = a.pattern.contains('/');
@@ -288,7 +312,7 @@ pub fn find(cwd: &Path, input: &Value) -> ToolResult {
     let limit = a.limit.unwrap_or(FIND_LIMIT).max(1);
     let mut found = Vec::new();
     let mut more = false;
-    for entry in walker(&root).build().filter_map(Result::ok) {
+    for entry in walker(&root, guard).build().filter_map(Result::ok) {
         let Ok(rel) = entry.path().strip_prefix(&root) else {
             continue;
         };
@@ -537,19 +561,19 @@ mod tests {
     #[test]
     fn grep_finds_lines_and_respects_gitignore() {
         let dir = tree();
-        let out = grep(dir.path(), &json!({"pattern": "needle"})).unwrap();
+        let out = grep(dir.path(), &Guard::default(), &json!({"pattern": "needle"})).unwrap();
         assert!(out.contains("src/a.rs:2: fn needle() {}"), "{out}");
         assert!(!out.contains("ignored.txt"), "{out}");
-        let none = grep(dir.path(), &json!({"pattern": "zzz"})).unwrap();
+        let none = grep(dir.path(), &Guard::default(), &json!({"pattern": "zzz"})).unwrap();
         assert_eq!(none, "No matches found");
     }
 
     #[test]
     fn find_matches_names_and_paths_and_ls_lists_a_folder() {
         let dir = tree();
-        let found = find(dir.path(), &json!({"pattern": "*.rs"})).unwrap();
+        let found = find(dir.path(), &Guard::default(), &json!({"pattern": "*.rs"})).unwrap();
         assert_eq!(found, "src/a.rs");
-        let found = find(dir.path(), &json!({"pattern": "src/*"})).unwrap();
+        let found = find(dir.path(), &Guard::default(), &json!({"pattern": "src/*"})).unwrap();
         assert_eq!(found, "src/a.rs");
         let listing = ls(dir.path(), &json!({})).unwrap();
         assert!(

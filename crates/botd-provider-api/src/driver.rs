@@ -19,6 +19,7 @@ use reqwest::header::{AUTHORIZATION, HeaderValue};
 use tokio::sync::mpsc;
 
 use crate::fetch::{self, Allow, Fetcher};
+use crate::guard::Guard;
 use crate::models::{self, Model};
 use crate::session::ApiSession;
 use crate::{Api, Settings};
@@ -59,6 +60,8 @@ pub struct Config {
     /// `fetch`'s own client, which reaches the internet and not this
     /// machine.
     pub fetcher: Fetcher,
+    /// What the file tools may not touch.
+    pub guard: Guard,
     /// What `bash` and `search` get: the instance's environment, less the key.
     pub tool_env: Vec<(OsString, OsString)>,
     pub search: Option<PathBuf>,
@@ -188,6 +191,7 @@ impl ApiDriver {
                 key,
                 client,
                 fetcher,
+                guard: Guard::new(&settings.protected_files),
                 mcp_client,
                 tool_env,
                 search: settings.search,
