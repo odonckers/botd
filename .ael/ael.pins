@@ -905,6 +905,11 @@
           "file": "crates/botd/tests/tasks.rs",
           "signature_hash": "41b09c2514126f2b436d165f128dca85e34114afd16eab9710a36cc92521f521",
           "body_hash": "171168199b78acb33cdf83411265d9e94d386b78f20390d456732f9b7362c840"
+        },
+        "crates::botd::tests::tasks::tasks_made_together_are_shown_with_enough_digits_to_name_each": {
+          "file": "crates/botd/tests/tasks.rs",
+          "signature_hash": "175fd8acac0e7ba4201af93072214a880e8a6e4d98e90218bddecce5eef2a363",
+          "body_hash": "be49cc7300eed4ba38f4bd43c896d1462e9f7fa41d7ff0a49ad0588050628ee7"
         }
       }
     },
