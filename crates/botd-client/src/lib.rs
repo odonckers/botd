@@ -485,23 +485,34 @@ async fn hello(
     autostart: Option<&AutoStart>,
     name: &str,
 ) -> Result<(Box<dyn Stream>, ServerHello), Failed> {
-    let route::Opened { mut stream, stderr } = route
+    let route::Opened { stream, stderr } = route
         .open(autostart)
         .await
         .map_err(|e| Failed::Unreachable(e.to_string()))?;
-    // What a bridge command said, which is often why it failed.
-    let unreachable = |reason: String| {
-        let said = stderr.as_ref().map(|kept| {
-            kept.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .trim()
-                .to_owned()
-        });
-        match said {
-            Some(said) if !said.is_empty() => Failed::Unreachable(format!("{reason} ({said})")),
-            _ => Failed::Unreachable(reason),
+    match say_hello(stream, name).await {
+        Err(Failed::Unreachable(reason)) => {
+            // What a bridge command said is often why it failed. The stream
+            // is gone by now, so the command was killed and its standard
+            // error ends.
+            let said = match stderr {
+                Some(stderr) => stderr.said().await,
+                None => String::new(),
+            };
+            Err(Failed::Unreachable(if said.is_empty() {
+                reason
+            } else {
+                format!("{reason} ({said})")
+            }))
         }
-    };
+        other => other,
+    }
+}
+
+async fn say_hello(
+    mut stream: Box<dyn Stream>,
+    name: &str,
+) -> Result<(Box<dyn Stream>, ServerHello), Failed> {
+    let unreachable = Failed::Unreachable;
     let hello = ClientFrame::Hello(ClientHello {
         protocol: PROTOCOL_VERSION,
         client: name.to_owned(),

@@ -80,7 +80,20 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    session::choose_host(cli.host);
+    session::choose_host(cli.host, &cli.config);
+    let local_only = match &cli.command {
+        Some(Command::Config(_)) => Some("config"),
+        Some(Command::Soul(_)) => Some("soul"),
+        Some(Command::Backup(_)) => Some("backup"),
+        Some(Command::Restore(_)) => Some("restore"),
+        Some(Command::Bridge(_)) => Some("bridge"),
+        _ => None,
+    };
+    if let Some(command) = local_only
+        && let Err(code) = session::this_machine_only(command)
+    {
+        return code;
+    }
     match cli.command {
         None => session::tui(&cli.config),
         Some(Command::Bridge(args)) => bridge::bridge(&args, &cli.config),

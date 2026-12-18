@@ -875,6 +875,24 @@ autostart = false
         text(&broken).1
     );
 
+    // A folder here means nothing there, and some commands act here only.
+    let new = home.bot(&["--host", "far", "new", "hello"]);
+    assert!(!new.status.success());
+    assert!(
+        text(&new)
+            .1
+            .contains("name the project by its full path there"),
+        "{}",
+        text(&new).1
+    );
+    let config = home.bot(&["--host", "far", "config", "check"]);
+    assert!(!config.status.success());
+    assert!(
+        text(&config).1.contains("works on this machine only"),
+        "{}",
+        text(&config).1
+    );
+
     let unknown = home.bot(&["--host", "moon", "bots"]);
     assert!(!unknown.status.success());
     assert!(

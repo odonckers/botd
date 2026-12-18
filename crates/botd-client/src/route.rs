@@ -13,7 +13,8 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, ReadBuf};
 use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::time::{Instant, sleep};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::AutoStart;
 
@@ -55,7 +56,27 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 /// bridge whose hello then failed.
 pub(crate) struct Opened {
     pub stream: Box<dyn Stream>,
-    pub stderr: Option<Arc<Mutex<String>>>,
+    pub stderr: Option<Stderr>,
+}
+
+/// The end of a bridge command's standard error, as it is read.
+pub(crate) struct Stderr {
+    kept: Arc<Mutex<String>>,
+    reading: JoinHandle<()>,
+}
+
+impl Stderr {
+    /// What the command wrote, once it closed its standard error or a
+    /// moment passed: a command often writes why it failed just after its
+    /// output closes.
+    pub(crate) async fn said(self) -> String {
+        let _ = timeout(Duration::from_millis(250), self.reading).await;
+        self.kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .trim()
+            .to_owned()
+    }
 }
 
 impl Route {
@@ -125,7 +146,7 @@ struct Bridge {
 }
 
 impl Bridge {
-    fn spawn(command: &[OsString]) -> io::Result<(Self, Arc<Mutex<String>>)> {
+    fn spawn(command: &[OsString]) -> io::Result<(Self, Stderr)> {
         let (program, args) = command.split_first().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "the bridge command is empty")
         })?;
@@ -135,6 +156,11 @@ impl Bridge {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
+            // Out of the terminal's foreground, so a command that asks for
+            // a password or a passphrase stops instead of writing over a
+            // full-screen client and taking its keys. It fails its hello
+            // and says why; a bridge needs a key or an agent.
+            .process_group(0)
             .spawn()?;
         let (Some(stdin), Some(stdout), Some(mut err)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -145,7 +171,7 @@ impl Bridge {
         // and its messages matter only when the connection fails.
         let stderr = Arc::new(Mutex::new(String::new()));
         let kept = Arc::clone(&stderr);
-        tokio::spawn(async move {
+        let reading = tokio::spawn(async move {
             let mut buf = [0u8; 512];
             while let Ok(n) = err.read(&mut buf).await {
                 if n == 0 {
@@ -170,7 +196,10 @@ impl Bridge {
                 stdout,
                 stdin,
             },
-            stderr,
+            Stderr {
+                kept: stderr,
+                reading,
+            },
         ))
     }
 }

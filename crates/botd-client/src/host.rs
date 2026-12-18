@@ -19,7 +19,8 @@ pub struct Host {
     pub name: String,
     /// Its routes, in the order they are tried.
     pub routes: Vec<Route>,
-    /// Whether a socket route that finds no server starts one.
+    /// Whether a socket route that finds no server starts this machine's
+    /// daemon. Only `local` does.
     pub autostart: bool,
 }
 
@@ -102,9 +103,11 @@ impl Host {
             return Err(HostError::NoUsableRoute { name });
         }
         Ok(Self {
+            // Auto-start starts this machine's own daemon, so only the
+            // local host may ask for it.
+            autostart: name == LOCAL && entry.settings.autostart,
             name,
             routes,
-            autostart: entry.settings.autostart,
         })
     }
 }

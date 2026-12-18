@@ -4,7 +4,7 @@
 
 use std::process::ExitCode;
 
-use botd_client::{Host, LOCAL, open_socket};
+use botd_client::{Host, LOCAL, Route, open_socket};
 use botd_config::Location;
 use clap::Args;
 
@@ -21,7 +21,18 @@ pub fn bridge(_args: &Bridge, flags: &[String]) -> ExitCode {
         Ok((paths, effective)) => (paths, effective.config),
         Err(code) => return code,
     };
-    let starts = Host::pick(&config, &paths, Some(LOCAL)).is_ok_and(|host| host.autostart);
+    // The `local` host's first socket route, which may name its own path.
+    let local = Host::pick(&config, &paths, Some(LOCAL)).ok();
+    let socket = local
+        .as_ref()
+        .and_then(|host| {
+            host.routes.iter().find_map(|route| match route {
+                Route::Socket(path) => Some(path.clone()),
+                Route::Bridge(_) => None,
+            })
+        })
+        .unwrap_or_else(|| paths.path(Location::Socket));
+    let starts = local.is_some_and(|host| host.autostart);
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -30,7 +41,6 @@ pub fn bridge(_args: &Bridge, flags: &[String]) -> ExitCode {
         Err(e) => return fail(format!("starting the async runtime: {e}")).0,
     };
     let code = runtime.block_on(async {
-        let socket = paths.path(Location::Socket);
         let started = if starts { autostart(&paths) } else { None };
         let stream = match open_socket(&socket, started.as_ref()).await {
             Ok(stream) => stream,
@@ -43,11 +53,14 @@ pub fn bridge(_args: &Bridge, flags: &[String]) -> ExitCode {
         let mut stdout = tokio::io::stdout();
         // Either direction ending ends the bridge: the client hung up, or
         // the server closed the connection.
-        tokio::select! {
-            _ = tokio::io::copy(&mut stdin, &mut to_server) => {}
-            _ = tokio::io::copy(&mut from_server, &mut stdout) => {}
+        let ended = tokio::select! {
+            ended = tokio::io::copy(&mut stdin, &mut to_server) => ended,
+            ended = tokio::io::copy(&mut from_server, &mut stdout) => ended,
+        };
+        match ended {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(e) => fail(format!("the bridge broke: {e}")).0,
         }
-        ExitCode::SUCCESS
     });
     // A read of standard input may still be blocked on its thread, when the
     // server closed first. It must not keep the bridge running.
