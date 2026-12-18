@@ -1,5 +1,5 @@
--- meta event_schema_version 2
--- meta read_model_version 3
+-- meta event_schema_version 3
+-- meta read_model_version 4
 -- meta schema_version 2
 
 column activity.id uuid
@@ -43,6 +43,13 @@ column pending_effects.created_at bigint not null
 column pending_effects.attempts integer not null default 0
 column pending_effects.last_attempt_at bigint
 column pending_effects.last_error text
+column rm_bots.bot_id text not null collate C
+column rm_bots.name text not null
+column rm_bots.standing_thread text
+column rm_bots.standing_provider text
+column rm_bots.generation integer not null
+column rm_bots.removed boolean not null
+column rm_bots.created_at bigint not null
 column rm_item_results.thread_id text not null
 column rm_item_results.item_id text not null
 column rm_item_results.result text not null
@@ -82,6 +89,7 @@ column rm_threads.active_turn text
 column rm_threads.active_phase text
 column rm_threads.tools text not null
 column rm_threads.origin text not null
+column rm_threads.bot_id text
 column rm_turns.thread_id text not null
 column rm_turns.ordinal integer not null
 column rm_turns.turn_id text not null
@@ -136,6 +144,7 @@ constraint events events_stream_version_key UNIQUE (stream, version)
 constraint meta meta_pkey PRIMARY KEY (key)
 constraint pending_effects pending_effects_command_id_key UNIQUE (command_id)
 constraint pending_effects pending_effects_pkey PRIMARY KEY ("position")
+constraint rm_bots rm_bots_pkey PRIMARY KEY (bot_id)
 constraint rm_item_results rm_item_results_pkey PRIMARY KEY (thread_id, item_id)
 constraint rm_items rm_items_pkey PRIMARY KEY (thread_id, "position")
 constraint rm_items rm_items_thread_id_item_id_key UNIQUE (thread_id, item_id)
@@ -171,6 +180,7 @@ index CREATE UNIQUE INDEX events_stream_version_key ON public.events USING btree
 index CREATE UNIQUE INDEX meta_pkey ON public.meta USING btree (key)
 index CREATE UNIQUE INDEX pending_effects_command_id_key ON public.pending_effects USING btree (command_id)
 index CREATE UNIQUE INDEX pending_effects_pkey ON public.pending_effects USING btree ("position")
+index CREATE UNIQUE INDEX rm_bots_pkey ON public.rm_bots USING btree (bot_id)
 index CREATE UNIQUE INDEX rm_item_results_pkey ON public.rm_item_results USING btree (thread_id, item_id)
 index CREATE UNIQUE INDEX rm_items_pkey ON public.rm_items USING btree (thread_id, "position")
 index CREATE UNIQUE INDEX rm_items_thread_id_item_id_key ON public.rm_items USING btree (thread_id, item_id)

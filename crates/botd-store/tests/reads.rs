@@ -159,3 +159,53 @@ fn the_thread_reads_use_their_indexes() {
         assert!(!plan.contains("Sort"), "{sql}\n{plan}");
     }
 }
+
+#[test]
+fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
+    use botd_domain::{BotEngineCommand, BotId, BotStream, ThreadRole};
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let bot = BotId::from_u128(0xb0);
+    let standing = thread_id(9);
+    let at = |n: u128| CommandId::from_u128(0xb000 + n);
+
+    let register = BotStream::new(bot).decide(&BotEngineCommand::Register {
+        name: "chief".parse().unwrap(),
+    });
+    let (state, _) = commit(&mut store, BotStream::new(bot), batch(at(1), 5, register));
+    let created = ThreadStream::new(standing).decide_engine(&EngineCommand::CreateWithRole {
+        project: P1,
+        title: "chief".to_owned(),
+        provider: ProviderInstanceId("claude".to_owned()),
+        model: model("opus"),
+        permission_mode: PermissionMode::Auto,
+        tools: botd_domain::Tools::all(),
+        role: ThreadRole::Standing { bot },
+    });
+    commit(
+        &mut store,
+        ThreadStream::new(standing),
+        batch(at(2), 6, created),
+    );
+    let opened = state.decide(&BotEngineCommand::OpenStanding {
+        thread: standing,
+        provider: ProviderInstanceId("claude".to_owned()),
+    });
+    commit(&mut store, state, batch(at(3), 7, opened));
+    thread(&mut store, 1, P1, 8, false);
+
+    let (bots, threads) = store
+        .read(|r| Ok((r.bots()?, r.threads_by_activity(None, 10)?)))
+        .unwrap();
+    assert_eq!(bots.len(), 1);
+    assert_eq!(bots[0].name, "chief");
+    assert_eq!(bots[0].standing.as_ref().map(|(t, _)| *t), Some(standing));
+    assert_eq!(bots[0].generation, 1);
+    let owned: Vec<_> = threads
+        .iter()
+        .filter_map(|t| t.bot.map(|b| (t.id, b)))
+        .collect();
+    assert_eq!(owned, [(standing, bot)]);
+
+    support::assert_rebuild_equal(&db);
+}
