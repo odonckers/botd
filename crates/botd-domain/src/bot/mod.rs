@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hops::Hops;
 use crate::id::{
     BotId, InboxId, ProjectId, ProviderInstanceId, StreamVersion, TaskId, ThreadId, Timestamp,
 };
@@ -24,7 +25,7 @@ use crate::thread::FirstTurn;
 use crate::vocab::ThreadSpec;
 
 pub use captures::{Capture, FileAs, Filed};
-pub use handoff::{HandOff, Handed, Origin};
+pub use handoff::{HandOffSpec, Handed, Origin};
 
 /// What the engine records on a bot.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -75,9 +76,6 @@ pub enum BotEngineCommand {
         parent: ThreadId,
         spec: ThreadSpec,
         first: FirstTurn,
-        /// How many bot-to-bot steps led to the turn that starts it.
-        #[serde(default)]
-        hops: u32,
     },
     /// The person hands the bot a thought. The caller mints `capture`, so
     /// handing it over again stores no second one.
@@ -94,12 +92,8 @@ pub enum BotEngineCommand {
     /// it is part of, which is not done until this one ends.
     HandOffTask {
         handed: TaskId,
-        to: BotId,
-        task: Option<TaskId>,
-        title: String,
-        brief: String,
-        hops: u32,
-        chain: Vec<BotId>,
+        #[serde(flatten)]
+        spec: HandOffSpec,
     },
     /// The bot receives a task another bot handed it. The id is the one
     /// the other bot minted.
@@ -108,7 +102,8 @@ pub enum BotEngineCommand {
         origin: Origin,
         title: String,
         brief: String,
-        hops: u32,
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
     },
     /// The bot that took a task it handed off says how it ended.
     EndHandedOff { handed: TaskId, outcome: String },
@@ -191,21 +186,12 @@ pub enum BotEvent {
         #[serde(flatten)]
         spec: ThreadSpec,
         first: FirstTurn,
-        /// How many bot-to-bot steps led to the turn that started it.
-        #[serde(default, skip_serializing_if = "hops_zero")]
-        hops: u32,
     },
     /// The bot handed a task to another bot.
     TaskHandedOff {
         handed: TaskId,
-        to: BotId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        task: Option<TaskId>,
-        title: String,
-        brief: String,
-        #[serde(default, skip_serializing_if = "hops_zero")]
-        hops: u32,
-        chain: Vec<BotId>,
+        #[serde(flatten)]
+        spec: HandOffSpec,
     },
     /// Another bot handed the bot a task, which waits for the standing
     /// thread to read it.
@@ -214,8 +200,8 @@ pub enum BotEvent {
         origin: Origin,
         title: String,
         brief: String,
-        #[serde(default, skip_serializing_if = "hops_zero")]
-        hops: u32,
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
     },
     /// The bot that took the task it handed off ended it, and says how.
     HandedOffEnded {
@@ -249,11 +235,6 @@ pub enum BotEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<ProjectId>,
     },
-}
-
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
-const fn hops_zero(n: &u32) -> bool {
-    *n == 0
 }
 
 /// A bot's standing thread and what it was made as.
@@ -470,10 +451,9 @@ impl BotStream {
                     parent,
                     spec,
                     first,
-                    hops,
                 },
                 Some(bot),
-            ) => bot.start_worker(*task, *thread, *parent, spec, first, *hops),
+            ) => bot.start_worker(*task, *thread, *parent, spec, first),
             (
                 BotEngineCommand::StoreCapture {
                     capture,
@@ -485,12 +465,22 @@ impl BotStream {
             (BotEngineCommand::FileCapture { capture, filing }, Some(bot)) => {
                 bot.file_capture(*capture, filing)
             }
+            (BotEngineCommand::HandOffTask { handed, spec }, Some(bot)) => {
+                bot.hand_off(*handed, spec)
+            }
             (
-                BotEngineCommand::HandOffTask { .. }
-                | BotEngineCommand::ReceiveTask { .. }
-                | BotEngineCommand::EndHandedOff { .. },
+                BotEngineCommand::ReceiveTask {
+                    task,
+                    origin,
+                    title,
+                    brief,
+                    hops,
+                },
                 Some(bot),
-            ) => bot.decide_handoff(command),
+            ) => bot.receive(*task, origin, title, brief, *hops),
+            (BotEngineCommand::EndHandedOff { handed, outcome }, Some(bot)) => {
+                bot.end_handed(*handed, outcome)
+            }
         }
     }
 

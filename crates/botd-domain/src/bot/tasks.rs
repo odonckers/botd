@@ -156,14 +156,12 @@ impl Bot {
                 parent,
                 spec,
                 first,
-                hops,
             } => {
                 let worker = Worker {
                     thread: *thread,
                     parent: *parent,
                     spec: spec.clone(),
                     first: Some(first.clone()),
-                    hops: *hops,
                 };
                 self.add_worker(*task, worker, at)?;
             }
@@ -353,7 +351,6 @@ impl Bot {
         parent: ThreadId,
         spec: &ThreadSpec,
         first: &FirstTurn,
-        hops: u32,
     ) -> Result<Vec<BotEvent>, Rejection> {
         if let Some((found, worker)) = self.worker(thread) {
             // A task that ended let go of the message the worker started
@@ -384,7 +381,6 @@ impl Bot {
             parent,
             spec: spec.clone(),
             first: first.clone(),
-            hops,
         }])
     }
 

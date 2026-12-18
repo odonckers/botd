@@ -8,11 +8,11 @@ mod support;
 use std::collections::BTreeMap;
 
 use botd_domain::{
-    ApplyOutcome, ClosedStatus, CommandId, EVENT_SCHEMA_VERSION, EngineCommand, Event, ItemContent,
-    ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, Priming, ProviderContent,
-    ProviderInstanceId, ReadModel, RecordedEvent, RequestResolution, Sequence, StreamVersion,
-    Thread, ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint, TurnId,
-    TurnOutcome, TurnPhase, Usage,
+    ApplyOutcome, ClosedStatus, CommandId, EVENT_SCHEMA_VERSION, EngineCommand, Event, Hops,
+    ItemContent, ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, Priming,
+    ProviderContent, ProviderInstanceId, ReadModel, RecordedEvent, RequestResolution, Sequence,
+    StreamVersion, Thread, ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint,
+    TurnId, TurnOutcome, TurnPhase, Usage,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -220,6 +220,7 @@ fn arb_event() -> impl Strategy<Value = ThreadEvent> {
             item,
             message: message("m"),
             carries: None,
+            hops: Hops::ZERO,
         }),
         arb_turn().prop_map(|turn| ThreadEvent::TurnStarting {
             turn,

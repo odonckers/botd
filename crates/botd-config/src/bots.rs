@@ -8,6 +8,7 @@
 //! A soul is read at each turn, not here, so that an edit applies from the
 //! next turn: [`SoulSource`] says where it is and [`SoulSource::read`] reads it.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -19,7 +20,7 @@ use crate::error::Diagnostic;
 use crate::paths::{Location, XdgPaths};
 use crate::read::{Links, read_text};
 use crate::schema::{Access, BotFile};
-use crate::value::Name;
+use crate::value::{Group, Name};
 
 /// The most characters a soul may hold. A longer one is never cut.
 pub const MAX_SOUL_CHARS: usize = 16_000;
@@ -47,13 +48,82 @@ pub struct BotDeclaration {
 impl BotDeclaration {
     /// The bot this one reports to, or `None` when it reports to the person.
     pub fn manager(&self) -> Option<&str> {
-        Some(self.access.reports_to.as_str()).filter(|m| !m.is_empty())
+        self.access.reports_to.bot().map(Name::as_str)
     }
 }
 
-/// The names `talk_to`, `delegate_to`, `oversee` and `configure` read as
-/// groups of bots, so no bot may have one.
-pub const GROUPS: [&str; 6] = ["manager", "reports", "team", "peers", "all", "self"];
+/// Who reports to whom, by bot name: the one place that reads the reporting
+/// lines of the bot files, for the loader and for the engine alike.
+#[derive(Debug, Clone, Default)]
+pub struct Tree {
+    /// Each bot, and the bot above it, or `None` when it reports to the
+    /// person.
+    manager: BTreeMap<String, Option<String>>,
+}
+
+impl Tree {
+    pub fn new<'a>(lines: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> Self {
+        Self {
+            manager: lines
+                .into_iter()
+                .map(|(bot, manager)| (bot.to_owned(), manager.map(str::to_owned)))
+                .collect(),
+        }
+    }
+
+    /// The bot `bot` reports to, when it reports to a bot.
+    pub fn manager_of(&self, bot: &str) -> Option<&str> {
+        self.manager.get(bot)?.as_deref()
+    }
+
+    /// The bots that report to `bot`.
+    pub fn reports_of<'a>(&'a self, bot: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.manager
+            .iter()
+            .filter(move |(_, manager)| manager.as_deref() == Some(bot))
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// The bots with the same manager as `bot`, or that report to the person
+    /// as it does. Never `bot` itself.
+    pub fn peers_of<'a>(&'a self, bot: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        let own = self.manager.get(bot);
+        self.manager
+            .iter()
+            .filter(move |(name, manager)| name.as_str() != bot && Some(*manager) == own)
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Every bot below `bot`, at any depth. A loop is cut where it returns,
+    /// so a bad file never makes this run for ever.
+    pub fn below<'a>(&'a self, bot: &'a str) -> BTreeSet<&'a str> {
+        let mut found = BTreeSet::new();
+        let mut frontier = vec![bot];
+        while let Some(at) = frontier.pop() {
+            for report in self.reports_of(at) {
+                if report != bot && found.insert(report) {
+                    frontier.push(report);
+                }
+            }
+        }
+        found
+    }
+
+    /// The bots in the loop of reporting lines `bot` is part of, `bot`
+    /// first, or `None` when it is in none.
+    pub fn loop_of<'a>(&'a self, bot: &'a str) -> Option<Vec<&'a str>> {
+        let mut chain = vec![bot];
+        let mut at = self.manager_of(bot);
+        while let Some(next) = at {
+            if let Some(start) = chain.iter().position(|n| *n == next) {
+                return (start == 0).then_some(chain);
+            }
+            chain.push(next);
+            at = self.manager_of(next);
+        }
+        None
+    }
+}
 
 /// A bot file that could not be used, and why.
 #[derive(Debug, Clone, PartialEq)]
@@ -160,12 +230,12 @@ pub fn load(paths: &XdgPaths) -> Result<Bots, BotProblem> {
             });
             continue;
         };
-        if GROUPS.contains(&name.as_str()) {
+        if Group::reserves(name.as_str()) {
             found.problems.push(BotProblem {
                 path,
                 name: None,
-                reason: "is a name the access keys read as a group of bots: name the bot \
-                         something else"
+                reason: "is a name the access keys read as a group of bots, or `self`: name the \
+                         bot something else"
                     .to_owned(),
             });
             continue;
@@ -237,36 +307,21 @@ fn reject_broken_tree(dir: &Path, found: &mut Bots) {
             ));
         }
     }
-    let manager_of = |name: &str| {
-        found
-            .bots
-            .iter()
-            .find(|b| b.name.as_str() == name)
-            .and_then(BotDeclaration::manager)
-    };
+    let tree = Tree::new(found.bots.iter().map(|b| (b.name.as_str(), b.manager())));
     for bot in &found.bots {
-        let mut chain = vec![bot.name.as_str()];
-        let mut at = manager_of(bot.name.as_str());
-        while let Some(next) = at {
-            if let Some(start) = chain.iter().position(|n| *n == next) {
-                if start == 0 {
-                    let loop_names = chain
-                        .iter()
-                        .chain(chain.first())
-                        .map(|n| format!("`{n}`"))
-                        .collect::<Vec<_>>();
-                    rejected.push((
-                        bot.name.clone(),
-                        format!(
-                            "is in a loop of reporting lines: {}",
-                            loop_names.join(" reports to ")
-                        ),
-                    ));
-                }
-                break;
-            }
-            chain.push(next);
-            at = manager_of(next);
+        if let Some(chain) = tree.loop_of(bot.name.as_str()) {
+            let names = chain
+                .iter()
+                .chain(chain.first())
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>();
+            rejected.push((
+                bot.name.clone(),
+                format!(
+                    "is in a loop of reporting lines: {}",
+                    names.join(" reports to ")
+                ),
+            ));
         }
     }
     for (name, reason) in rejected {

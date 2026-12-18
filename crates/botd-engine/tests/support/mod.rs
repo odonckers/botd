@@ -7,6 +7,7 @@
 #![allow(dead_code, reason = "each test binary uses part of the support")]
 
 pub mod standing;
+pub mod team;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -137,7 +138,7 @@ pub struct Setup {
     /// The memory server, if the test has one.
     pub memory: Option<botd_engine::MemoryClient>,
     /// The bots the engine starts with.
-    pub bots: botd_engine::Bots,
+    pub bots: botd_engine::BotsConfig,
     /// Values the activity log and the event log must never hold.
     pub secrets: Vec<String>,
     /// The URL the engine gives the sessions of bot threads as the agent
@@ -156,7 +157,7 @@ impl Setup {
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
             memory: None,
-            bots: botd_engine::Bots::default(),
+            bots: botd_engine::BotsConfig::default(),
             secrets: Vec::new(),
             tool_endpoint: None,
         }

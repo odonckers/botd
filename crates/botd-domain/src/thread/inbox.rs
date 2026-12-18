@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::hops::Hops;
 use crate::id::{InboxId, TurnId};
 use crate::vocab::InboxSource;
 
@@ -36,6 +37,9 @@ pub struct InboxEntry {
     pub(super) id: InboxId,
     pub(super) source: InboxSource,
     pub(super) text: String,
+    /// How many steps between bots led to the item.
+    #[serde(default, skip_serializing_if = "Hops::is_zero")]
+    pub(super) hops: Hops,
     /// The turn that last carried the item, if one did. An earlier turn that
     /// carried it did not deliver it, or this one would not exist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,6 +68,11 @@ impl InboxEntry {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// How many steps between bots led to the item.
+    pub const fn hops(&self) -> Hops {
+        self.hops
     }
 
     /// How many turns have carried the item. The next one is the attempt

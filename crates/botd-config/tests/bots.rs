@@ -347,12 +347,9 @@ fn a_bot_with_no_access_table_reaches_no_other_bot() {
     assert_eq!(access.reports_to.as_str(), "");
     assert_eq!(access.talk_to, []);
     assert_eq!(
-        access
-            .delegate_to
-            .iter()
-            .map(botd_config::value::Target::as_str)
-            .collect::<Vec<_>>(),
-        ["reports"]
+        access.delegate_to,
+        [],
+        "a bot hands a task to no one until its file says so"
     );
     assert!(access.escalate);
     assert_eq!(access.oversee.as_str(), "none");
@@ -468,10 +465,95 @@ fn a_manager_whose_file_does_not_load_is_still_a_manager() {
 fn a_group_name_is_not_a_bot_name() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
-    for group in bots::GROUPS {
+    let reserved = ["manager", "reports", "team", "peers", "all", "self"];
+    for group in reserved {
         write(&paths, &format!("{group}.toml"), "instructions = \"x\"\n");
     }
     let loaded = bots::load(&paths).unwrap();
     assert!(loaded.bots.is_empty(), "{loaded:?}");
-    assert_eq!(loaded.problems.len(), bots::GROUPS.len());
+    assert_eq!(loaded.problems.len(), reserved.len());
+}
+
+#[test]
+fn keys_nothing_enforces_yet_are_refused_rather_than_read_and_ignored() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    for (name, table) in [
+        ("sessions", "sessions = \"manage\"\n"),
+        ("configure", "configure = [\"self\"]\n"),
+        ("soul", "soul = \"locked\"\n"),
+        ("skills", "skills = \"locked\"\n"),
+        ("send", "ask_before = [\"send\"]\n"),
+        ("run_script", "ask_before = [\"run_script\"]\n"),
+    ] {
+        write(
+            &paths,
+            &format!("{name}.toml"),
+            &format!("instructions = \"x\"\n[access]\n{table}"),
+        );
+    }
+    write(
+        &paths,
+        "profiled.toml",
+        "instructions = \"x\"\n[access]\nask_before = [\"message_bot\"]\n",
+    );
+    let loaded = bots::load(&paths).unwrap();
+    let usable: Vec<_> = loaded.bots.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(usable, ["profiled"], "{loaded:?}");
+    assert_eq!(loaded.problems.len(), 6, "{loaded:?}");
+}
+
+#[test]
+fn a_target_is_a_group_or_a_name_and_never_self() {
+    use botd_config::value::{Group, Scalar, Target};
+    assert_eq!(Target::parse_str("team"), Ok(Target::Group(Group::Team)));
+    assert!(matches!(Target::parse_str("scout"), Ok(Target::Bot(n)) if n.as_str() == "scout"));
+    assert!(Target::parse_str("self").unwrap_err().contains("itself"));
+    assert!(Target::parse_str("Scout").is_err());
+    assert!(Target::parse_str("support@acme").is_err());
+}
+
+#[test]
+fn the_tree_answers_who_reports_to_whom_and_cuts_loops() {
+    let tree = bots::Tree::new([
+        ("root", None),
+        ("a", Some("root")),
+        ("b", Some("root")),
+        ("a1", Some("a")),
+        ("x", Some("y")),
+        ("y", Some("x")),
+        ("lone", None),
+    ]);
+    assert_eq!(tree.manager_of("a1"), Some("a"));
+    assert_eq!(tree.manager_of("root"), None);
+    assert_eq!(tree.reports_of("root").collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(
+        tree.below("root").into_iter().collect::<Vec<_>>(),
+        ["a", "a1", "b"]
+    );
+    assert_eq!(tree.peers_of("a").collect::<Vec<_>>(), ["b"]);
+    assert_eq!(tree.peers_of("root").collect::<Vec<_>>(), ["lone"]);
+    assert_eq!(tree.loop_of("x"), Some(vec!["x", "y"]));
+    assert_eq!(tree.loop_of("a1"), None);
+    // A loop is cut where it returns, so `below` ends.
+    assert_eq!(tree.below("x").into_iter().collect::<Vec<_>>(), ["y"]);
+}
+
+#[test]
+fn a_written_bot_file_reads_back_as_the_document_it_was_made_from() {
+    use botd_config::BotDocument;
+    use std::path::Path;
+    let text = "id = \"0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7\"\ndescription = \"d \\\"q\\\"\"\n\
+                instructions = \"line one\\nsays \\\"hi\\\" \\\\ \\u0001\"\nmodel = \"claude/opus\"\n\
+                permission_mode = \"auto\"\nmodel_options = { effort = \"high\", fast = true }\n\
+                [access]\nreports_to = \"boss\"\ntalk_to = [\"peers\", \"ed\"]\ndelegate_to = []\n\
+                escalate = false\noversee = \"team\"\ncreate_bots = \"ask\"\nask_before = [\"message_bot\"]\n";
+    let path = Path::new("/c/botd/bots/x.toml");
+    let document = BotDocument::parse(path, text).unwrap();
+    let written = document.to_toml("Written by a test.\nTwo lines.");
+    assert!(
+        written.starts_with("# Written by a test.\n# Two lines.\n"),
+        "{written}"
+    );
+    assert_eq!(BotDocument::parse(path, &written).unwrap(), document);
 }

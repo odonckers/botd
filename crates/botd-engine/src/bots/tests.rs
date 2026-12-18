@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 
 fn priming(refs: &[&str]) -> Priming {
@@ -45,7 +47,7 @@ fn restart_notice(tasks: u128) -> (String, usize) {
             state.apply(&event, botd_domain::Timestamp(1)).unwrap();
         }
     }
-    let commands = creation(&state, standing).unwrap();
+    let commands = creation(&state, standing, &Directory::empty()).unwrap();
     let text = commands
         .into_iter()
         .find_map(|c| match c {

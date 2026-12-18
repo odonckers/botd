@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Audience, Caller, NAMESPACE, ToolError, call_source, open_tasks, refuse};
+use super::caller::open_tasks;
+use super::{Audience, Caller, NAMESPACE, ToolError, refuse};
 use crate::{Engine, effects};
 
 /// What `raise_decision` is asked.
@@ -101,17 +102,13 @@ impl Engine {
         let task_part = task.map(|t| t.to_string()).unwrap_or_default();
         let mut parts = vec![question.as_bytes(), task_part.as_bytes()];
         parts.extend(options.iter().map(String::as_bytes));
-        let source = call_source(caller, &parts);
+        let source = caller.source(&parts);
         let decision =
             DecisionId::from_uuid(effects::derived("decision", caller.thread, source).as_uuid());
         let command = EngineCommand::RaiseDecision {
             decision,
             question,
-            raise: Raise::Question {
-                task,
-                options,
-                gate: None,
-            },
+            raise: Raise::Question { task, options },
         };
         let id = effects::derived("raise", caller.thread, source);
         self.thread_fact(caller, caller.thread, id, command).await?;

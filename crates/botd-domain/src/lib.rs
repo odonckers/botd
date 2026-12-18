@@ -14,6 +14,7 @@ mod activity;
 mod bot;
 mod capability;
 mod event;
+mod hops;
 mod id;
 mod ignored;
 mod memory;
@@ -31,13 +32,14 @@ pub use activity::{
     DEFAULT_ROWS, MAX_ROWS, SpanRow, StepKind,
 };
 pub use bot::{
-    Bot, BotCommand, BotEngineCommand, BotEvent, BotStream, Capture, FileAs, Filed, HandOff,
+    Bot, BotCommand, BotEngineCommand, BotEvent, BotStream, Capture, FileAs, Filed, HandOffSpec,
     Handed, Origin, Standing,
 };
 pub use capability::{
     Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,
 };
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
+pub use hops::Hops;
 pub use id::{
     BotId, CommandId, ContentHash, DecisionId, InboxId, ItemId, LogId, MemoryId, ModelId,
     NativeThreadRef, ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId,
@@ -57,14 +59,14 @@ pub use task::{
     TaskPhase, TaskReport, Worker,
 };
 pub use text::{
-    INBOX_LIMIT, LINE_LIMIT, OPTION_LIMIT, QUESTION_LIMIT, TEXT_LIMIT, TITLE_LIMIT, TextField,
-    title_of,
+    APPROVAL_LIMIT, INBOX_LIMIT, LINE_LIMIT, OPTION_LIMIT, QUESTION_LIMIT, TEXT_LIMIT, TITLE_LIMIT,
+    TextField, title_of,
 };
 pub use thread::{
     APPROVE, Attention, DENY, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState,
-    EngineCommand, FirstTurn, Gate, InboxEntry, InboxState, Item, MAX_OPEN_DECISIONS, MAX_OPTIONS,
-    NativeBinding, Raise, Request, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn,
-    TurnPhase, TurnSettings, Withdraw,
+    EngineCommand, FirstTurn, Gate, GatedTool, InboxEntry, InboxState, Item, MAX_OPEN_DECISIONS,
+    MAX_OPTIONS, NativeBinding, Raise, Request, Thread, ThreadCommand, ThreadEvent, ThreadStream,
+    Turn, TurnPhase, TurnSettings, Withdraw,
 };
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,

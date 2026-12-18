@@ -465,8 +465,10 @@ impl ConfigValue for u16 {
     }
 }
 
+mod access;
 mod bounded;
-pub use bounded::{Hops, Percent};
+pub use access::{Group, ReportsTo, Target};
+pub use bounded::{MaxHops, Percent};
 
 /// Where the memory server is. See `memory.server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -604,6 +606,13 @@ impl Name {
     }
 }
 
+impl Scalar for Name {
+    const RULE: StrRule = StrRule::Name;
+    fn parse_str(s: &str) -> Result<Self, String> {
+        Self::new(s)
+    }
+}
+
 macro_rules! string_newtype {
     ($($(#[$meta:meta])* $name:ident => $rule:expr;)*) => {$(
         $(#[$meta])*
@@ -665,8 +674,6 @@ string_newtype! {
     CredentialPath => StrRule::CredentialPath;
     /// The name of a bot, or empty.
     NameRef => StrRule::NameOrEmpty;
-    /// A bot's name or the name of a group of bots, such as `team`.
-    Target => StrRule::Name;
     /// A UUID, such as a bot's id.
     Uuid => StrRule::Uuid;
 }
@@ -755,7 +762,7 @@ impl Scalar for ModelRef {
 macro_rules! choice {
     ($($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? })*) => {$(
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         pub enum $name { $($variant),+ }
 
         impl $name {
@@ -818,19 +825,14 @@ choice! {
     ToolClass { Web = "web", Read = "read", Edit = "edit", Shell = "shell" }
     AskMode { Once = "once", Continue = "continue", Tui = "tui" }
     AskIn { Scratch = "scratch", Here = "here" }
+    // The two below run from the narrowest to the widest, so `>` says one is wider than another.
     Oversee { None = "none", Reports = "reports", Team = "team" }
-    SessionAccess { None = "none", Start = "start", Manage = "manage" }
     CreateBots { No = "no", Ask = "ask", Yes = "yes" }
-    ChangePolicy { Ask = "ask", Tell = "tell", Locked = "locked" }
     AskStep {
         MessageBot = "message_bot",
         HandOffTask = "hand_off_task",
         StartWorker = "start_worker",
-        StartSession = "start_session",
         CreateBot = "create_bot",
-        RunScript = "run_script",
-        Send = "send",
-        Configure = "configure",
     }
 }
 

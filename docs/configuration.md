@@ -156,15 +156,15 @@ Read by the server. Applies to new threads, including worker threads, unless a p
 
 <!-- generated from the schema: config.threads -->
 
-| Key                     | Type             | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                                                                 |
-| ----------------------- | ---------------- | ------------- | ------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default_model`         | string           | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                                                                     |
-| `default_model_options` | table            | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.                                                       |
-| `permission_mode`       | string           | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                                                                |
-| `ask_before`            | array of strings | `[]`          | live    | no             | Steps that wait for your approval in every thread of every bot, on top of the bot's own `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`. |
-| `run_in`                | string           | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                                                                  |
-| `follow_up`             | string           | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued.                                                |
-| `idle_compaction`       | string           | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                                                                     |
+| Key                     | Type             | Default       | Applies | Project-scoped | Meaning                                                                                                                                                                  |
+| ----------------------- | ---------------- | ------------- | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `default_model`         | string           | `""`          | live    | yes            | `instance/model`, such as `claude/opus`. Empty means the first enabled provider instance and its own default model.                                                      |
+| `default_model_options` | table            | `{}`          | live    | yes            | Model options by id, such as `effort = "high"`. Each provider lists its options in the model picker and in `bot providers`. An option the model lacks is ignored.        |
+| `permission_mode`       | string           | `"auto"`      | live    | no             | `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider lacks is shown as unavailable and never emulated.                                 |
+| `ask_before`            | array of strings | `[]`          | live    | no             | Steps that wait for your approval in every thread of every bot, on top of the bot's own `ask_before`: `message_bot`, `hand_off_task`, `start_worker` and `create_bot`.   |
+| `run_in`                | string           | `"project"`   | live    | yes            | Where a new thread runs: `project` (the project folder) or `worktree` (a new git worktree and branch).                                                                   |
+| `follow_up`             | string           | `"steer"`     | live    | yes            | A message sent while a turn runs: `steer` sends it into the running turn, `queue` holds it for the next turn. When the provider declines a steer, the message is queued. |
+| `idle_compaction`       | string           | `"on_return"` | live    | no             | When to compact a long idle thread: `on_return` (when you send the next message), `before_cache_expires`, or `off`.                                                      |
 
 <!-- end of generated table -->
 
@@ -187,7 +187,7 @@ permission_mode = "auto"
 run_in = "worktree"
 ```
 
-`ask_before` lists steps that wait for your approval in every thread of a bot, on top of the bot's own `[access] ask_before`. [Access](#access) says which steps there are and how a gated step waits. A plain session has no agent tools yet, so nothing in it can be gated until the steps that reach outside it exist.
+`ask_before` lists steps that wait for your approval in every thread of every bot, on top of the bot's own `[access] ask_before`. [Access](#access) says which steps there are and how a gated step waits. A plain session has no agent tools, so it has no steps to gate.
 
 ### `[worktrees]`
 
@@ -584,7 +584,7 @@ oversee = "team"
 create_bots = "ask"
 ```
 
-The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. Its `[access]` lets it message and hand tasks to every bot, read the bots below it, and write new bots, which you see whole in the decision queue first. It has no `configure` or `sessions` yet, because those keys act only when the commands they govern arrive. They will let chief change any setting through `bot` and manage sessions, but never its own access or another bot's without you. See [Set up botd](./setup.md).
+The file names no model, so chief runs on `threads.default_model`: by default the first enabled provider, Claude Code or Codex. Its `[access]` lets it message and hand tasks to every bot, read the bots below it, and write new bots, which you see whole in the decision queue first. It has no `configure` or `sessions` yet, because botd does not accept those keys until the commands they govern exist. They will let chief change any setting through `bot` and manage sessions, but never its own access or another bot's without you. See [Set up botd](./setup.md).
 
 ### Access
 
@@ -592,19 +592,15 @@ The `[access]` table of a bot file says what the bot may do beyond its own tasks
 
 <!-- generated from the schema: bot.access -->
 
-| Key           | Type             | Default       | Meaning                                                                                                                                                                                    |
-| ------------- | ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `reports_to`  | string           | `""`          | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, makes the file unusable and names the bots involved.                                       |
-| `talk_to`     | array of strings | `[]`          | Bots it may message on its own: names, and the groups `manager`, `reports`, `team`, `peers` and `all`. A bot may always answer a message it received.                                      |
-| `delegate_to` | array of strings | `["reports"]` | Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its own task waits for it.                                                                             |
-| `escalate`    | boolean          | `true`        | Whether it may take a question or blocker to the bot it reports to. A bot that reports to you escalates as a decision in your queue.                                                       |
-| `oversee`     | string           | `"none"`      | Whose steps in `bot log` it may read: `none`, `reports` or `team`.                                                                                                                         |
-| `sessions`    | string           | `"none"`      | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open).                                                                 |
-| `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker.                |
-| `configure`   | array of strings | `[]`          | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
-| `soul`        | string           | `"ask"`       | What happens when the bot changes its own soul: `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it).                  |
-| `skills`      | string           | `"ask"`       | What happens when the bot writes or changes a skill: `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`.         |
-| `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                                       |
+| Key           | Type             | Default  | Meaning                                                                                                                                                                               |
+| ------------- | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reports_to`  | string           | `""`     | The bot this one reports to. Empty means it reports to you. A loop, or a name with no bot file, makes the file unusable and names the bots involved.                                  |
+| `talk_to`     | array of strings | `[]`     | Bots it may message on its own: names, and the groups `manager`, `reports`, `team`, `peers` and `all`. A bot may always answer a message it received.                                 |
+| `delegate_to` | array of strings | `[]`     | Bots it may hand tasks to, named as in `talk_to`. The outcome comes back to it, and its own task waits for it. Empty by default: a bot hands a task to no bot until its file says so. |
+| `escalate`    | boolean          | `true`   | Whether it may take a question or blocker to the bot it reports to, and so message that bot about a task they share. A bot that reports to you escalates as a decision in your queue. |
+| `oversee`     | string           | `"none"` | Whose steps in `bot log` it may read: `none`, `reports` or `team`. A bot that oversees a bot may also message it about a task they share.                                             |
+| `create_bots` | string           | `"no"`   | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker.           |
+| `ask_before`  | array of strings | `[]`     | Steps that wait for your approval: `message_bot` (which also holds an escalation to a bot), `hand_off_task`, `start_worker` and `create_bot`.                                         |
 
 <!-- end of generated table -->
 
@@ -621,25 +617,37 @@ delegate_to = []
 ask_before = ["hand_off_task"]
 ```
 
-**Checked when the request arrives.** An agent's request to message, hand off to, escalate to or create a bot is checked against the files as they are at that moment, so an edit applies to the bot's next request. A refusal changes nothing, says which key would allow the request, and is a step in [`bot log`](./log.md). An agent cannot change any of these keys: a bot never gives itself or another bot more access.
+**Checked when the request arrives.** An agent's request to message, hand off to, escalate to or create a bot is checked against the files as they are at that moment, so an edit applies to the bot's next request. A refusal changes nothing, says which key would allow the request, and is a step in [`bot log`](./log.md). A refusal never says whether a bot you may not reach exists: it answers that no bot you can reach has that name. An agent cannot change any of these keys through botd's tools: a bot never gives itself or another bot more access.
 
-**The tree.** `reports_to` names the bot above this one. A file whose `reports_to` names a bot with no file, or that is part of a loop, is not used, and the server log names the bots involved. Such a bot keeps the access its last valid file gave it.
+**What the table binds.** Access binds the tools botd gives an agent. It does not bind an agent that can write the folder the bot files are in: an agent that may run commands or edit files where it likes, as the permission modes `auto` and `full_access` allow, can edit a bot file, and botd reads the edit as yours. Keep every bot's project and home out of `$XDG_CONFIG_HOME/botd/`, run a bot that must not widen itself in a mode that holds edits and commands for your approval, and watch `bot log` for edits you did not make.
 
-**Which keys act today.** `reports_to`, `talk_to`, `delegate_to`, `escalate`, `oversee`, `create_bots` and `ask_before` act, through the tools on the [agent tool endpoint](./protocol/agent-tools.md) and `bot log`. `sessions`, `configure`, `soul` and `skills` are read and checked, and act when the commands they govern arrive: opening sessions, `bot config` and the other `bot` commands an agent runs, and writing a soul or a skill.
+**The tree.** `reports_to` names the bot above this one. A file whose `reports_to` names a bot with no file, or that is part of a loop, is not used, and the server log names the bots involved. A bot whose file stops loading keeps its place in the tree, its soul and its instructions, and reaches no bot until the file loads again: `talk_to` and `delegate_to` read as empty, `oversee` as `none`, `create_bots` as `no` and `escalate` as off, and its `ask_before` holds as it did. So an edit that was meant to narrow a bot's access and has a typo narrows it all the way, and the log says which file is broken.
+
+**Which keys act.** Every key of the table acts, through the tools on the [agent tool endpoint](./protocol/agent-tools.md) and `bot log`. `oversee` and `escalate` also give reach: a bot may message the bot it reports to, if `escalate` is on, and every bot it oversees, about a task they share, whatever its `talk_to` says.
+
+**Not built yet.** The table is specified with four more keys, which the server rejects as unknown keys until the commands they govern exist, so that no file says more than botd does:
+
+| Key | What it will do |
+| --- | --- |
+| `sessions` | `none`, `start` (open plain sessions on your projects) or `manage` (also read, message and stop sessions it did not open). |
+| `configure` | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
+| `soul` | What happens when the bot changes its own [soul](./souls.md): `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it). |
+| `skills` | What happens when the bot writes or changes a [skill](./skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
+
+The steps `start_session`, `run_script`, `send` and `configure` of `ask_before`, and `ask_before` in a profile file, wait for the same reason.
 
 **Approvals.** `ask_before` lists the steps that wait for your yes:
 
 | Step | What waits |
 | --- | --- |
-| `message_bot` | A message to another bot. |
+| `message_bot` | A message to another bot, and an escalation to the bot above. |
 | `hand_off_task` | Handing a task to another bot. |
 | `start_worker` | Starting a worker thread. |
 | `create_bot` | Writing a new bot file. |
-| `start_session`, `run_script`, `send`, `configure` | Accepted, and they act when the step exists. |
 
-A gated step is an approval in the [decision queue](./tasks.md#decisions), showing everything the step would do. The agent that asked is told so and goes on with other work. When you approve, botd does the step, checking access again, and tells the agent what came of it. When you deny, the agent is told that, with your words. A step in `[threads] ask_before` or in the bot's file is gated, and one list cannot lift what the other asks for. A profile's `ask_before` is read and checked, and is used once a thread can start from a profile with agent tools. `create_bots = "ask"` gates `create_bot` too.
+A gated step is an approval in the [decision queue](./tasks.md#decisions), showing everything the step would do, whole. The agent that asked is told so and goes on with other work. When you approve, botd does the step, checking access again, and tells the agent what came of it. When you deny, the agent is told that, with your words. A step in `[threads] ask_before` or in the bot's file is gated, and one list cannot lift what the other asks for. `create_bots = "ask"` gates `create_bot` too. An escalation by a bot that reports to you is not gated, because it is already a decision in your queue.
 
-**New bots never outrank their maker.** A bot file written by `create_bot` reports to its maker or to a bot below it. Its `talk_to` and `delegate_to` reach no bot its maker may not reach in the same way. `create_bot` takes bot names for those two lists, and no group, because a group would mean other bots for the new bot than for its maker. Its `escalate`, `oversee`, `sessions` and `create_bots` are no more than its maker's, its `ask_before` holds every step its maker's does, its permission mode is no higher than its maker's, and it has no `configure`, so it takes the defaults for `soul` and `skills`.
+**New bots never outrank their maker.** A bot file written by `create_bot` reports to its maker or to a bot below it. Its `talk_to` and `delegate_to` reach no bot its maker may not reach in the same way. `create_bot` takes bot names for those two lists, and no group, because a group would mean other bots for the new bot than for its maker. Its `escalate`, `oversee` and `create_bots` are no more than its maker's, its `ask_before` holds every step its maker's does, and its permission mode is no higher than its maker's. It never takes the name of a bot that was removed, or of a file that does not load, and never a name that has a soul file, so a new bot cannot inherit the history, memory or soul of another.
 
 ## Profile files
 
@@ -647,17 +655,16 @@ A gated step is an approval in the [decision queue](./tasks.md#decisions), showi
 
 <!-- generated from the schema: profile -->
 
-| Key               | Type             | Default                            | Meaning                                                                                                                                                                                                                                                                                                      |
-| ----------------- | ---------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `description`     | string           | `""`                               | Shown in the profile picker and to bots choosing a profile.                                                                                                                                                                                                                                                  |
-| `instructions`    | string           | required                           | Given to the agent ahead of the prompt.                                                                                                                                                                                                                                                                      |
-| `model`           | string           | `threads.default_model`            | `instance/model`.                                                                                                                                                                                                                                                                                            |
-| `model_options`   | table            | `threads.default_model_options`    | Model options by id.                                                                                                                                                                                                                                                                                         |
-| `permission_mode` | string           | `threads.permission_mode`          | As in `[threads]`.                                                                                                                                                                                                                                                                                           |
-| `plan`            | boolean          | `false`                            | Start in plan mode, where the agent proposes a plan before it edits. Needs a provider with plan mode.                                                                                                                                                                                                        |
-| `run_in`          | string           | `threads.run_in`                   | `project` or `worktree`.                                                                                                                                                                                                                                                                                     |
-| `tools`           | array of strings | `["read", "edit", "shell", "web"]` | The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read files), `edit` (change files) and `shell` (run commands). botd never emulates a limit: a thread whose provider cannot hold the agent to this list does not start.                                                          |
-| `ask_before`      | array of strings | `[]`                               | Steps that wait for your approval in the threads this profile starts, on top of `threads.ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`. Read and checked now, and used once a thread with agent tools starts from a profile. |
+| Key               | Type             | Default                            | Meaning                                                                                                                                                                                                                                             |
+| ----------------- | ---------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`     | string           | `""`                               | Shown in the profile picker and to bots choosing a profile.                                                                                                                                                                                         |
+| `instructions`    | string           | required                           | Given to the agent ahead of the prompt.                                                                                                                                                                                                             |
+| `model`           | string           | `threads.default_model`            | `instance/model`.                                                                                                                                                                                                                                   |
+| `model_options`   | table            | `threads.default_model_options`    | Model options by id.                                                                                                                                                                                                                                |
+| `permission_mode` | string           | `threads.permission_mode`          | As in `[threads]`.                                                                                                                                                                                                                                  |
+| `plan`            | boolean          | `false`                            | Start in plan mode, where the agent proposes a plan before it edits. Needs a provider with plan mode.                                                                                                                                               |
+| `run_in`          | string           | `threads.run_in`                   | `project` or `worktree`.                                                                                                                                                                                                                            |
+| `tools`           | array of strings | `["read", "edit", "shell", "web"]` | The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read files), `edit` (change files) and `shell` (run commands). botd never emulates a limit: a thread whose provider cannot hold the agent to this list does not start. |
 
 <!-- end of generated table -->
 

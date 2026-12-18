@@ -13,7 +13,6 @@ fn raised(n: u128, kind: DecisionKind) -> AgentDecision {
         kind,
         question: "Ship it?".to_owned(),
         options: vec!["yes".to_owned(), "no".to_owned()],
-        gate: None,
         raised_at: Timestamp(1_500),
     }
 }

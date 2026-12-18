@@ -9,13 +9,14 @@
 use std::time::Duration;
 
 use botd_domain::{
-    BotEngineCommand, DecisionId, EngineCommand, Gate, InboxSource, Origin, TaskId, TaskOutcome,
-    TaskPhase,
+    BotEngineCommand, DecisionId, EngineCommand, Gate, Hops, InboxSource, Origin, TaskId,
+    TaskOutcome, TaskPhase,
 };
+use botd_store::Outcome;
 
 use super::{Actor, Fatal, Handout, Msg};
-use crate::Engine;
 use crate::effects::{self, Effect};
+use crate::{Engine, EngineError, bots, stream};
 
 /// The wait before a step the person approved is tried again, when botd
 /// could not try it.
@@ -28,9 +29,10 @@ pub(super) struct ReleaseJob {
 }
 
 impl Actor {
-    /// The fact that gives the bot a task was handed to it: the bot that
-    /// receives it records it as its own. When that bot is gone, the hand-off
-    /// ends here, as failed.
+    /// Gives the bot a task was handed to it: the bot that receives it
+    /// records it as its own. When that bot is gone, or its stream refuses
+    /// the task, the hand-off ends here, as failed, and the bot that handed
+    /// it over is told how.
     pub(super) async fn handing_off(&self, handed: TaskId) -> Result<Option<Handout>, Fatal> {
         let Some(bot) = self.role().standing_bot() else {
             return Ok(None);
@@ -43,29 +45,39 @@ impl Actor {
         else {
             return Ok(None);
         };
-        let receiver = self.bot_stream(record.to).await?;
-        if receiver.bot().is_none_or(botd_domain::Bot::is_removed) {
-            return Ok(Some(Handout::BotFact(
+        let failed = |why: String| {
+            Ok(Some(Handout::BotFact(
                 bot,
                 BotEngineCommand::EndHandedOff {
                     handed,
-                    outcome: "failed: the bot it was handed to no longer exists".to_owned(),
+                    outcome: format!("failed: {why}"),
                 },
-            )));
+            )))
+        };
+        let spec = &record.spec;
+        let receiver = self.bot_stream(spec.to).await?;
+        if receiver.bot().is_none_or(botd_domain::Bot::is_removed) {
+            return failed("the bot it was handed to no longer exists".to_owned());
         }
-        Ok(Some(Handout::BotFact(
-            record.to,
-            BotEngineCommand::ReceiveTask {
-                task: handed,
-                origin: Origin {
-                    bot,
-                    chain: record.chain.clone(),
-                },
-                title: record.title.clone(),
-                brief: record.brief.clone(),
-                hops: record.hops,
+        let command = BotEngineCommand::ReceiveTask {
+            task: handed,
+            origin: Origin {
+                bot,
+                chain: spec.chain.clone(),
             },
-        )))
+            title: spec.title.clone(),
+            brief: spec.brief.clone(),
+            hops: spec.hops,
+        };
+        let id = effects::derived("receive", self.id, handed.as_uuid());
+        match stream::bot_fact(&self.shared, spec.to, id, move |s| s.decide(&command)).await {
+            Ok(Outcome::Accepted { .. }) => Ok(None),
+            Ok(Outcome::Rejected(rejection)) => failed(format!(
+                "the bot it was handed to could not take it: {rejection}"
+            )),
+            Err(EngineError::Unavailable) => Err(Fatal::Storage),
+            Err(error) => Err(Fatal::Refused(error.to_string())),
+        }
     }
 
     /// The fact that tells the bot a task was handed from how it ended.
@@ -115,21 +127,15 @@ impl Actor {
         let Some(outcome) = &record.ended else {
             return Ok(None);
         };
-        let to = self
-            .shared
-            .bots
-            .decl(record.to)
-            .map_or_else(|| "another bot".to_owned(), |d| format!("bot {}", d.name));
+        let to = bots::named_bot(&self.shared.bots.directory(), record.spec.to);
         Ok(Some(EngineCommand::QueueInbox {
             item: effects::inbox_id(self.id, "handed", effect.id.as_uuid()),
-            source: InboxSource::HandedOff {
-                handed,
-                hops: record.hops,
-            },
+            source: InboxSource::HandedOff { handed },
             text: format!(
                 "The task you handed to {to} ({}) ended, {outcome}",
-                record.title
+                record.spec.title
             ),
+            hops: record.spec.hops,
         }))
     }
 
@@ -180,6 +186,7 @@ impl Actor {
             item: decision.answer_item(),
             source: InboxSource::Answer { decision },
             text: format!("The person approved your step (decision {decision}). {said}"),
+            hops: Hops::ZERO,
         };
         self.record_done(effect, &[command]).await
     }

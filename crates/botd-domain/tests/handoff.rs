@@ -5,8 +5,9 @@
 mod support;
 
 use botd_domain::{
-    BotEngineCommand, BotEvent, BotId, BotStream, Origin, PermissionMode, ProviderInstanceId,
-    Rejection, TaskId, TaskPhase, TaskReport, ThreadId, ThreadOrigin, ThreadSpec, Timestamp, Tools,
+    BotEngineCommand, BotEvent, BotId, BotStream, HandOffSpec, Hops, Origin, PermissionMode,
+    ProviderInstanceId, Rejection, TaskId, TaskPhase, TaskReport, ThreadId, ThreadOrigin,
+    ThreadSpec, Timestamp, Tools,
 };
 use support::{PROJECT, model};
 
@@ -78,12 +79,14 @@ fn hand_off(
         stream,
         &BotEngineCommand::HandOffTask {
             handed: task(handed),
-            to: BOB,
-            task: under.map(task),
-            title: "port the lexer".to_owned(),
-            brief: brief.to_owned(),
-            hops: 1,
-            chain: vec![ALICE],
+            spec: HandOffSpec {
+                to: BOB,
+                task: under.map(task),
+                title: "port the lexer".to_owned(),
+                brief: brief.to_owned(),
+                hops: Hops::new(1),
+                chain: vec![ALICE],
+            },
         },
     )
 }
@@ -111,7 +114,7 @@ fn receive(stream: &mut BotStream, n: u128, brief: &str) -> Result<Vec<BotEvent>
             },
             title: "port the lexer".to_owned(),
             brief: brief.to_owned(),
-            hops: 1,
+            hops: Hops::new(1),
         },
     )
 }
@@ -200,7 +203,7 @@ fn a_received_task_knows_where_it_came_from_and_is_received_once() {
     let found = bob.bot().unwrap().task(task(5)).unwrap();
     assert_eq!(found.phase(), TaskPhase::Queued);
     assert_eq!(found.origin().map(|o| o.bot), Some(ALICE));
-    assert_eq!(found.hops(), 1);
+    assert_eq!(found.hops(), Hops::new(1));
     assert_eq!(receive(&mut bob, 5, "Port it."), Ok(vec![]));
     assert_eq!(
         receive(&mut bob, 5, "Port something else."),

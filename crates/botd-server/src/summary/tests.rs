@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use botd_domain::{
     ApprovalAction, Attention, BotEngineCommand, BotName, BotStream, CommandId, DecisionAnswer,
-    DecisionId, DecisionKind, EngineCommand, FirstTurn, InboxId, InboxSource, ItemId, JournalKind,
-    ModelId, ModelSelection, PermissionMode, ProviderInstanceId, Raise, RecordedEvent,
+    DecisionId, DecisionKind, EngineCommand, FirstTurn, Hops, InboxId, InboxSource, ItemId,
+    JournalKind, ModelId, ModelSelection, PermissionMode, ProviderInstanceId, Raise, RecordedEvent,
     RequestDetails, RequestId, Sequence, TaskReport, ThreadCommand, ThreadEvent, ThreadOrigin,
     ThreadRole, ThreadSpec, ThreadStream, Tools, Usage, UserMessage, Withdraw,
 };
@@ -213,6 +213,7 @@ fn a_workers_decisions_and_activity_reach_its_tasks_summary() {
             text: "Work.".to_owned(),
             attachments: Vec::new(),
         },
+        hops: Hops::ZERO,
     };
     log.bot(&BotEngineCommand::StartWorker {
         task: TASK,
@@ -220,7 +221,6 @@ fn a_workers_decisions_and_activity_reach_its_tasks_summary() {
         parent: STANDING,
         spec: spec(),
         first: first.clone(),
-        hops: 0,
     });
     // The worker is not a thread of the task until it exists.
     assert!(log.tasks().iter().all(|t| t.threads.is_empty()));
@@ -273,6 +273,7 @@ fn working() -> (Log, TurnId) {
             text: "Work.".to_owned(),
             attachments: Vec::new(),
         },
+        hops: Hops::ZERO,
     };
     log.bot(&BotEngineCommand::StartWorker {
         task: TASK,
@@ -280,7 +281,6 @@ fn working() -> (Log, TurnId) {
         parent: STANDING,
         spec: spec(),
         first: first.clone(),
-        hops: 0,
     });
     log.worker(&EngineCommand::CreateForBot {
         spec: spec(),
@@ -352,6 +352,7 @@ fn the_standing_threads_decisions_count_while_it_works_the_task() {
         item,
         source: InboxSource::Task { task: TASK },
         text: "A task.".to_owned(),
+        hops: Hops::ZERO,
     });
     log.standing(&EngineCommand::DeliverInbox {
         item,
@@ -435,7 +436,6 @@ fn ask(log: &mut Log, thread: ThreadId, task: Option<TaskId>) {
             raise: Raise::Question {
                 task,
                 options: vec!["yes".to_owned(), "no".to_owned()],
-                gate: None,
             },
         },
     );

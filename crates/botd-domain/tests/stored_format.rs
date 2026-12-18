@@ -19,12 +19,12 @@ use std::path::PathBuf;
 use botd_domain::{
     ApprovalAction, Attachment, Attention, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
     DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecodeError, EVENT_SCHEMA_VERSION,
-    Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, Gate, InboxId, InboxSource,
-    ItemOutcome, ItemResult, NativeThreadRef, Origin, PermissionMode, Priming, ProjectEvent,
-    ProviderContent, ProviderInstanceId, Question, QuestionAnswer, Rejection, RequestAnswer,
-    RequestDetails, RequestOption, RequestResolution, StreamId, TaskId, TaskOutcome, TaskPhase,
-    TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools, TurnCheckpoint,
-    TurnOutcome, TurnPhase, Usage, UserMessage,
+    Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, Gate, GatedTool, HandOffSpec,
+    Hops, InboxId, InboxSource, ItemOutcome, ItemResult, NativeThreadRef, Origin, PermissionMode,
+    Priming, ProjectEvent, ProviderContent, ProviderInstanceId, Question, QuestionAnswer,
+    Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId,
+    TaskOutcome, TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind,
+    Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -301,39 +301,45 @@ impl Vocab {
                 self.field("ModelSelection.options", !model.options.is_empty());
             }
             ThreadEvent::TurnQueued {
-                message, carries, ..
+                message,
+                carries,
+                hops,
+                ..
             } => {
                 self.field("UserMessage.attachments", !message.attachments.is_empty());
                 self.field("TurnQueued.carries", carries.is_some());
+                self.field("TurnQueued.hops", !hops.is_zero());
             }
-            ThreadEvent::InboxQueued { source, .. } => tag!(
-                self,
-                source,
-                InboxSource {
-                    Task,
-                    WorkerResult,
-                    Message,
-                    BotMessage,
-                    Escalation,
-                    HandedOff,
-                    Capture,
-                    Answer,
-                    Restart
-                }
-            ),
+            ThreadEvent::InboxQueued { source, hops, .. } => {
+                self.field("InboxQueued.hops", !hops.is_zero());
+                tag!(
+                    self,
+                    source,
+                    InboxSource {
+                        Task,
+                        WorkerResult,
+                        Message,
+                        BotMessage,
+                        Escalation,
+                        HandedOff,
+                        Capture,
+                        Answer,
+                        Restart
+                    }
+                );
+            }
             ThreadEvent::DecisionRaised {
                 kind,
                 task,
                 options,
-                gate,
                 ..
             } => {
-                self.field("DecisionRaised.gate", gate.is_some());
                 tag!(
                     self,
                     kind,
                     DecisionKind {
                         Question,
+                        Approval,
                         Attention
                     }
                 );
@@ -866,12 +872,14 @@ fn samples() -> Vec<Event> {
                 }],
             },
             carries: None,
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::TurnQueued {
             turn: turn(1),
             item: item(2),
             message: message("and then commit"),
             carries: None,
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::TurnCancelled { turn: turn(1) }),
         thread(ThreadEvent::TurnStarting {
@@ -1173,6 +1181,7 @@ fn samples() -> Vec<Event> {
             item: INBOX,
             source: InboxSource::Task { task: TASK },
             text: "New task: port the lexer".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b1),
@@ -1181,43 +1190,43 @@ fn samples() -> Vec<Event> {
                 thread: WORKER,
             },
             text: "The worker finished.".to_owned(),
+            hops: Hops::new(1),
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b2),
-            source: InboxSource::Message {
-                from: WORKER,
-                hops: 2,
-            },
+            source: InboxSource::Message { from: WORKER },
             text: "Which branch?".to_owned(),
+            hops: Hops::new(2),
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b5),
             source: InboxSource::BotMessage {
                 from: BotId::from_u128(0xb2),
-                hops: 1,
             },
             text: "Message from bot writer.".to_owned(),
+            hops: Hops::new(1),
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b6),
             source: InboxSource::Escalation {
                 from: BotId::from_u128(0xb2),
-                hops: 2,
             },
             text: "Escalation from bot writer.".to_owned(),
+            hops: Hops::new(2),
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b7),
             source: InboxSource::HandedOff {
                 handed: TaskId::from_u128(0x7e),
-                hops: 1,
             },
             text: "The task you handed over ended.".to_owned(),
+            hops: Hops::new(1),
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b3),
             source: InboxSource::Restart,
             text: "You were restarted.".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b4),
@@ -1225,11 +1234,13 @@ fn samples() -> Vec<Event> {
                 capture: InboxId::from_u128(0xca),
             },
             text: "The person handed you a thought.".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxQueued {
             item: DECISION.answer_item(),
             source: InboxSource::Answer { decision: DECISION },
             text: "The person answered your decision.".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxDropped {
             item: InboxId::from_u128(0x1b2),
@@ -1240,19 +1251,19 @@ fn samples() -> Vec<Event> {
             task: Some(TASK),
             question: "Which branch?".to_owned(),
             options: vec!["main".to_owned(), "dev".to_owned()],
-            gate: None,
         }),
         thread(ThreadEvent::DecisionRaised {
             decision: DecisionId::from_u128(0xd5),
-            kind: DecisionKind::Question,
+            kind: DecisionKind::Approval {
+                gate: Gate {
+                    tool: GatedTool::MessageBot,
+                    arguments: serde_json::json!({"bot": "writer", "text": "Please draft it."}),
+                    hops: Hops::new(2),
+                },
+            },
             task: Some(TASK),
             question: "Message to bot `writer`:\n\nPlease draft it.".to_owned(),
-            options: vec!["approve".to_owned(), "deny".to_owned()],
-            gate: Some(Gate {
-                tool: "message_bot".to_owned(),
-                arguments: serde_json::json!({"bot": "writer", "text": "Please draft it."}),
-                hops: 2,
-            }),
+            options: vec![],
         }),
         thread(ThreadEvent::DecisionRaised {
             decision: DecisionId::from_u128(0xd2),
@@ -1260,7 +1271,6 @@ fn samples() -> Vec<Event> {
             task: None,
             question: "Why is the build red?".to_owned(),
             options: vec![],
-            gate: None,
         }),
         thread(ThreadEvent::DecisionRaised {
             decision: DecisionId::from_u128(0xd3),
@@ -1270,7 +1280,6 @@ fn samples() -> Vec<Event> {
             task: None,
             question: "The memory server could not be reached.".to_owned(),
             options: vec![],
-            gate: None,
         }),
         thread(ThreadEvent::DecisionRaised {
             decision: DecisionId::from_u128(0xd6),
@@ -1280,7 +1289,6 @@ fn samples() -> Vec<Event> {
             task: None,
             question: "A chain of steps between bots reached the limit.".to_owned(),
             options: vec!["ok".to_owned()],
-            gate: None,
         }),
         thread(ThreadEvent::DecisionRaised {
             decision: DecisionId::from_u128(0xd4),
@@ -1292,7 +1300,6 @@ fn samples() -> Vec<Event> {
             task: None,
             question: "A thought you handed the bot is not filed.".to_owned(),
             options: vec![],
-            gate: None,
         }),
         thread(ThreadEvent::DecisionAnswered {
             decision: DECISION,
@@ -1314,6 +1321,7 @@ fn samples() -> Vec<Event> {
             item: item(3),
             message: message("New task: port the lexer"),
             carries: Some(INBOX),
+            hops: Hops::new(1),
         }),
         bot(BotEvent::TaskSubmitted {
             task: TASK,
@@ -1355,17 +1363,19 @@ fn samples() -> Vec<Event> {
                 turn: turn(0),
                 item: item(0),
                 message: message("Port the lexer."),
+                hops: Hops::new(1),
             },
-            hops: 1,
         }),
         bot(BotEvent::TaskHandedOff {
             handed: TaskId::from_u128(0x7e),
-            to: BotId::from_u128(0xb2),
-            task: Some(TASK),
-            title: "check the facts".to_owned(),
-            brief: "Check the facts in the post.".to_owned(),
-            hops: 1,
-            chain: vec![BOT],
+            spec: HandOffSpec {
+                to: BotId::from_u128(0xb2),
+                task: Some(TASK),
+                title: "check the facts".to_owned(),
+                brief: "Check the facts in the post.".to_owned(),
+                hops: Hops::new(1),
+                chain: vec![BOT],
+            },
         }),
         bot(BotEvent::TaskReceived {
             task: TaskId::from_u128(0x7e),
@@ -1375,7 +1385,7 @@ fn samples() -> Vec<Event> {
             },
             title: "check the facts".to_owned(),
             brief: "Check the facts in the post.".to_owned(),
-            hops: 1,
+            hops: Hops::new(1),
         }),
         bot(BotEvent::HandedOffEnded {
             handed: TaskId::from_u128(0x7e),

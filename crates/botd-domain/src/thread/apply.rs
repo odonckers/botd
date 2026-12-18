@@ -1,5 +1,6 @@
 //! How an event changes a thread.
 
+use crate::hops::Hops;
 use crate::id::{InboxId, ItemId, RequestId, StreamVersion, Timestamp, TurnId};
 use crate::ignored::Ignored;
 use crate::vocab::{
@@ -87,10 +88,9 @@ fn apply_to_thread(
                 native: native.clone(),
             });
         }
-        ThreadEvent::InboxQueued { item, source, text } => {
-            queue_inbox(thread, *item, *source, text)?;
+        ThreadEvent::InboxQueued { .. } | ThreadEvent::InboxDropped { .. } => {
+            fold_inbox(thread, event)?;
         }
-        ThreadEvent::InboxDropped { item } => drop_inbox(thread, *item)?,
         ThreadEvent::DecisionRaised { .. }
         | ThreadEvent::DecisionAnswered { .. }
         | ThreadEvent::DecisionWithdrawn { .. } => decision::fold(thread, event, at)?,
@@ -99,7 +99,8 @@ fn apply_to_thread(
             item,
             message,
             carries,
-        } => queue_turn(thread, *turn, *item, message, *carries, v)?,
+            hops,
+        } => queue_turn(thread, *turn, *item, message, *carries, *hops, v)?,
         ThreadEvent::TurnCancelled { turn } => cancel_turn(thread, *turn, v)?,
         ThreadEvent::TurnStarting {
             turn,
@@ -210,11 +211,27 @@ fn settle_turn(
     Ok(())
 }
 
+/// Folds an event about the inbox. An event about anything else changes
+/// nothing.
+fn fold_inbox(thread: &mut Thread, event: &ThreadEvent) -> Result<(), Ignored> {
+    match event {
+        ThreadEvent::InboxQueued {
+            item,
+            source,
+            text,
+            hops,
+        } => queue_inbox(thread, *item, *source, text, *hops),
+        ThreadEvent::InboxDropped { item } => drop_inbox(thread, *item),
+        _ => Ok(()),
+    }
+}
+
 fn queue_inbox(
     thread: &mut Thread,
     item: InboxId,
     source: InboxSource,
     text: &str,
+    hops: Hops,
 ) -> Result<(), Ignored> {
     if thread.inbox_entry(item).is_some() {
         return Err(Ignored::InboxItemExists(item));
@@ -223,6 +240,7 @@ fn queue_inbox(
         id: item,
         source,
         text: text.to_owned(),
+        hops,
         carried_by: None,
         attempts: 0,
         dropped: false,
@@ -249,6 +267,7 @@ fn queue_turn(
     item: ItemId,
     message: &UserMessage,
     carries: Option<InboxId>,
+    hops: Hops,
     v: StreamVersion,
 ) -> Result<(), Ignored> {
     if thread.turns.contains(turn) {
@@ -280,6 +299,7 @@ fn queue_turn(
             interrupt_requested: false,
             ran: false,
             carries,
+            hops,
             prompt_dropped: false,
             usage: None,
             priming: None,
