@@ -15,7 +15,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use botd_os::job::{self, Job};
+use botd_os::process::{self as os, Job};
 use tokio::process::{Child, Command};
 
 use super::{LedgerEntry, OwnedProcess, ProcessLedger, ProgramSpec, StartTime, Stderr};
@@ -50,7 +50,7 @@ pub(super) fn spawn_held(spec: &ProgramSpec) -> io::Result<(Child, Tree)> {
         .env_clear()
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&spec.cwd)
-        .creation_flags(job::SUSPENDED)
+        .creation_flags(os::SUSPENDED)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(match spec.stderr {
@@ -70,7 +70,7 @@ pub(super) fn spawn_held(spec: &ProgramSpec) -> io::Result<(Child, Tree)> {
 /// Lets the held program run: resumes its threads.
 pub(super) async fn release(owned: &mut OwnedProcess) -> io::Result<()> {
     let pid = u32::try_from(owned.pgid).map_err(io::Error::other)?;
-    tokio::task::spawn_blocking(move || job::resume(pid))
+    tokio::task::spawn_blocking(move || os::resume(pid))
         .await
         .map_err(io::Error::other)?
 }
@@ -130,7 +130,7 @@ pub(super) fn reap(entry: &LedgerEntry, wait: Duration) -> Reap {
 /// When `pid` started, or `None` if it is not running: its creation time
 /// in 100-nanosecond ticks, which does not depend on the time zone.
 pub fn start_time(pid: i32) -> Option<StartTime> {
-    let ticks = job::start_time(u32::try_from(pid).ok()?)?;
+    let ticks = os::start_time(u32::try_from(pid).ok()?)?;
     Some(StartTime(format!("windows:{ticks}")))
 }
 

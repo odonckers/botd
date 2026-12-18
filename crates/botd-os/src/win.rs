@@ -217,3 +217,52 @@ pub(crate) fn file_index(file: &std::fs::File) -> io::Result<u64> {
     }
     Ok(u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow))
 }
+
+/// The environment a new logon of this user gets: the system's and the
+/// user's variables from the registry, and none of this process's.
+pub(crate) fn login_environment() -> io::Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    use std::os::windows::ffi::OsStringExt as _;
+    use windows_sys::Win32::System::Environment::{
+        CreateEnvironmentBlock, DestroyEnvironmentBlock,
+    };
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: as in `UserSid::current`.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let token = Owned(token);
+    let mut block: *mut c_void = ptr::null_mut();
+    // SAFETY: the token is live; `block` receives memory that
+    // DestroyEnvironmentBlock frees below.
+    if unsafe { CreateEnvironmentBlock(&raw mut block, token.0, 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut vars = Vec::new();
+    let mut at = block.cast::<u16>().cast_const();
+    loop {
+        let mut len = 0;
+        // SAFETY: the block is a run of zero-terminated strings ended by an
+        // empty one, so every read up to that end is inside it.
+        while unsafe { *at.add(len) } != 0 {
+            len += 1;
+        }
+        if len == 0 {
+            break;
+        }
+        // SAFETY: `len` units are initialized.
+        let entry = unsafe { std::slice::from_raw_parts(at, len) };
+        // A name may start with `=`, as the per-drive folders do.
+        if let Some(eq) = entry.iter().skip(1).position(|&u| u == u16::from(b'=')) {
+            let eq = eq + 1;
+            vars.push((
+                std::ffi::OsString::from_wide(&entry[..eq]),
+                std::ffi::OsString::from_wide(&entry[eq + 1..]),
+            ));
+        }
+        // SAFETY: the terminator of this entry is inside the block.
+        at = unsafe { at.add(len + 1) };
+    }
+    // SAFETY: the block came from CreateEnvironmentBlock and is freed once.
+    unsafe { DestroyEnvironmentBlock(block) };
+    Ok(vars)
+}

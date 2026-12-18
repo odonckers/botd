@@ -1,4 +1,4 @@
-//! Job objects and the process calls that go with them, on Windows.
+//! Processes on Windows: job objects and the calls that go with them.
 //!
 //! A [`Job`] is the Windows counterpart of a process group a server owns.
 //! A process assigned to it brings every process it starts later, and none
@@ -207,4 +207,11 @@ fn runs_handle(process: HANDLE) -> bool {
     #[allow(clippy::cast_sign_loss)]
     let still = STILL_ACTIVE as u32;
     ok != 0 && code == still
+}
+
+/// The environment a new logon of this user gets, from the registry, with
+/// nothing of this process's. A server started in the background takes it,
+/// as one started at logon would.
+pub fn login_environment() -> io::Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    crate::win::login_environment()
 }

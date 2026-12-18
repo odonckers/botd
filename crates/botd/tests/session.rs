@@ -476,7 +476,7 @@ fn botd_status_shows_botmemd_running_on_its_socket() {
         .spawn()
         .unwrap();
     let deadline = std::time::Instant::now() + PATIENCE;
-    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+    while !botd_os::endpoint::answers(&socket) {
         assert!(
             std::time::Instant::now() < deadline,
             "botmemd did not start"

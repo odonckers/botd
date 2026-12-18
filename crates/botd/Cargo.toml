@@ -31,9 +31,6 @@ pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-arm64.tar.gz"
 pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-x64.tar.gz"
 
 [dependencies]
-# setsid for a server started in the background, opening and checking
-# credential files, and reading a token with echo off, without `unsafe`.
-rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
 botd-server.workspace = true
 botd-engine.workspace = true
 botd-provider-claude.workspace = true
@@ -42,6 +39,7 @@ botd-store.workspace = true
 botd-tui.workspace = true
 botd-client.workspace = true
 botd-config.workspace = true
+botd-os.workspace = true
 botmemd.workspace = true
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "signal", "time"] }
 # v7 ids for the projects, threads, turns and items a command creates.
@@ -49,6 +47,11 @@ uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] 
 # `bot sessions --json`.
 serde_json = "1.0.157"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+
+[target.'cfg(unix)'.dependencies]
+# Opening and checking credential files and refusing symlinks, and the
+# user id launchd wants, without `unsafe`.
+rustix = { version = "1.1.6", features = ["fs", "process"] }
 
 [lints]
 workspace = true

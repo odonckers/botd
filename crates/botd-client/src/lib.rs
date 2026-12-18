@@ -29,13 +29,13 @@ use botd_domain::{
     BotName, CommandId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ProjectCommand,
     ProjectId, Sequence, ThreadCommand, ThreadId,
 };
+use botd_os::endpoint::{self, Stream};
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,
     EventBody, EventFrame, PROTOCOL_VERSION, RequestBody, RequestFrame, ResponseBody, Role,
     ServerFrame, ServerHello, ServerInfo, SnapshotBody, SnapshotFrame, SubscriptionId, Target,
 };
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -412,12 +412,12 @@ struct Sub {
 async fn open(
     options: &ConnectOptions,
     may_start: bool,
-) -> Result<(UnixStream, ServerHello), ConnectError> {
+) -> Result<(Stream, ServerHello), ConnectError> {
     let unreachable = |reason: String| ConnectError::Unreachable {
         socket: options.socket.clone(),
         reason,
     };
-    let mut stream = match UnixStream::connect(&options.socket).await {
+    let mut stream = match endpoint::connect(&options.socket).await {
         Ok(stream) => stream,
         Err(e) if may_start && options.autostart.is_some() && absent(&e) => {
             let autostart = options.autostart.as_ref().expect("checked above");
@@ -427,7 +427,7 @@ async fn open(
             let until = Instant::now() + STARTUP;
             loop {
                 sleep(Duration::from_millis(50)).await;
-                match UnixStream::connect(&options.socket).await {
+                match endpoint::connect(&options.socket).await {
                     Ok(stream) => break stream,
                     Err(e) if Instant::now() > until => {
                         return Err(unreachable(format!(
@@ -489,7 +489,7 @@ enum Pending {
 
 async fn run(
     options: ConnectOptions,
-    stream: UnixStream,
+    stream: Stream,
     hello: ServerHello,
     status: watch::Sender<Status>,
     mut inbox: mpsc::UnboundedReceiver<Cmd>,
@@ -612,7 +612,7 @@ impl Conn {
 
     async fn serve(
         &mut self,
-        stream: UnixStream,
+        stream: Stream,
         hello: &ServerHello,
         inbox: &mut mpsc::UnboundedReceiver<Cmd>,
     ) -> Ended {
@@ -631,7 +631,7 @@ impl Conn {
         }
         let heartbeat = heartbeat(hello);
         let silence = heartbeat * 3;
-        let (mut reader, mut writer) = stream.into_split();
+        let (mut reader, mut writer) = tokio::io::split(stream);
         let (frames_tx, mut frames) = mpsc::channel(64);
         let reading = tokio::spawn(async move {
             loop {

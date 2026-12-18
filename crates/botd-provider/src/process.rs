@@ -153,7 +153,7 @@ pub struct ProcessLedger {
     /// The jobs of the provider processes still open, to tell an agent's
     /// connection from the user's.
     #[cfg(windows)]
-    jobs: std::sync::Mutex<Vec<std::sync::Weak<botd_os::job::Job>>>,
+    jobs: std::sync::Mutex<Vec<std::sync::Weak<botd_os::process::Job>>>,
 }
 
 /// What [`ProcessLedger::reap`] did with each entry another server left.

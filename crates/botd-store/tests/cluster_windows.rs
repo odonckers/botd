@@ -60,7 +60,7 @@ fn a_cluster_is_made_once_listens_on_loopback_only_and_keeps_its_data() {
     let pid = postmaster_pid(&spec);
     cluster.stop().unwrap();
     assert!(
-        !botd_os::job::runs(pid),
+        !botd_os::process::runs(pid),
         "stop waits until the server is gone"
     );
 
@@ -107,7 +107,7 @@ fn a_dropped_cluster_stops_its_server() {
     let cluster = Cluster::start(&spec).unwrap();
     let pid = postmaster_pid(&spec);
     drop(cluster);
-    wait_for("the server to stop", || !botd_os::job::runs(pid));
+    wait_for("the server to stop", || !botd_os::process::runs(pid));
 }
 
 /// The child of the next test: starts a cluster and waits to be killed.
@@ -144,9 +144,11 @@ fn a_killed_server_takes_its_postgres_down_with_it() {
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     while !lines.next().unwrap().unwrap().ends_with("ready") {}
     let pid = postmaster_pid(&ClusterSpec::throwaway(root.path()));
-    assert!(botd_os::job::runs(pid));
+    assert!(botd_os::process::runs(pid));
 
     child.kill().unwrap();
     child.wait().unwrap();
-    wait_for("the orphaned postgres to stop", || !botd_os::job::runs(pid));
+    wait_for("the orphaned postgres to stop", || {
+        !botd_os::process::runs(pid)
+    });
 }

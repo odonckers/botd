@@ -5,6 +5,7 @@ use std::time::Duration;
 use botd_config::{Location, Sources, XdgPaths};
 use botd_domain::{CommandId, ProjectCommand, ProjectId};
 use botd_engine::testing::TestDatabase;
+use botd_os::endpoint::{self, Stream};
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     CallId, ClientFrame, ClientHello, CommandOutcome, ErrorCode, PROTOCOL_VERSION, RequestBody,
@@ -12,7 +13,6 @@ use botd_protocol::{
     SubscriptionId, Target,
 };
 use botd_server::Server;
-use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -54,14 +54,14 @@ impl Running {
         self.task.take().unwrap().await.unwrap();
     }
 
-    async fn raw(&self) -> UnixStream {
-        UnixStream::connect(self.paths.path(Location::Socket))
+    async fn raw(&self) -> Stream {
+        endpoint::connect(&self.paths.path(Location::Socket))
             .await
             .unwrap()
     }
 
     /// A connection past the hello exchange.
-    async fn connect(&self) -> UnixStream {
+    async fn connect(&self) -> Stream {
         let mut stream = self.raw().await;
         send(&mut stream, &hello(PROTOCOL_VERSION)).await;
         match recv(&mut stream).await {
@@ -114,7 +114,7 @@ fn request(id: u64, body: RequestBody) -> ClientFrame {
     })
 }
 
-async fn send(stream: &mut UnixStream, frame: &ClientFrame) {
+async fn send(stream: &mut Stream, frame: &ClientFrame) {
     codec::write(stream, frame).await.unwrap();
 }
 
@@ -294,7 +294,7 @@ async fn a_subscriber_that_stops_reading_is_told_to_resync() {
     let pad = "x".repeat(2000);
     // `slow` keeps the connection alive with heartbeats while it reads
     // nothing; what else it sends goes through `to_slow`.
-    let (mut slow_reader, mut slow_writer) = slow.into_split();
+    let (mut slow_reader, mut slow_writer) = tokio::io::split(slow);
     let (to_slow, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<ClientFrame>();
     tokio::spawn(async move {
         loop {
@@ -341,7 +341,7 @@ async fn a_subscriber_that_stops_reading_is_told_to_resync() {
                 .unwrap(),
             );
         }
-        let (mut reader, mut writer) = fast.into_split();
+        let (mut reader, mut writer) = tokio::io::split(fast);
         let writing = tokio::spawn(async move {
             tokio::io::AsyncWriteExt::write_all(&mut writer, &frames)
                 .await
@@ -619,6 +619,9 @@ async fn memory_is_curated_through_the_server_as_the_bot() {
 
 /// With no `store.database` the server runs a PostgreSQL of its own on a
 /// socket in its runtime directory, and stops it with the server.
+/// Unix only: on Windows the cluster listens on loopback TCP, which
+/// botd-store's `cluster_windows` tests cover.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_default_database_is_a_postgres_the_server_runs_and_stops() {
     if !botd_engine::testing::require_postgres() {
@@ -685,6 +688,8 @@ async fn a_server_that_cannot_find_postgresql_names_the_setting() {
 
 /// Whatever fails after the PostgreSQL started stops it again: here the
 /// socket cannot be bound because a directory is in its place.
+/// Unix only: a pipe name cannot be blocked by a directory.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_fails_to_start_stops_the_postgres_it_started() {
     if !botd_engine::testing::require_postgres() {

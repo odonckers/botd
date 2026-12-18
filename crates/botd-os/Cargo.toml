@@ -13,19 +13,22 @@ homepage.workspace = true
 tokio = { version = "1.54.1", features = ["io-util", "net", "time"] }
 
 [target.'cfg(unix)'.dependencies]
-# The effective user, to check a file's owner, without `unsafe`.
-rustix = { version = "1.1.6", features = ["process"] }
+# The effective user, to check a file's owner, the session a background
+# server leaves and a terminal's echo, without `unsafe`.
+rustix = { version = "1.1.6", features = ["process", "termios"] }
 
 [target.'cfg(windows)'.dependencies]
 # Named pipe access lists, the client's process id, job objects, suspended
-# starts and process start times. Every call is in this crate, the one the
+# starts, process start times and the console. Every call is in this crate, the one the
 # workspace lets use `unsafe`.
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Environment",
     "Win32_System_JobObjects",
     "Win32_System_Pipes",
     "Win32_System_Threading",

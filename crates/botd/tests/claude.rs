@@ -5,6 +5,9 @@
 //! [`standin`] plays the script the wrapper names. The wrapper records the
 //! arguments and the environment the server gave it, and answers
 //! `--version` and `auth status` itself.
+//!
+//! Unix only: the wrapper is a shell script.
+#![cfg(unix)]
 
 use std::io::{BufRead as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;

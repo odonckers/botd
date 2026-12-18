@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -19,7 +18,7 @@ use crate::exit;
 /// the instance naming it: the login basics, and the machine's proxy and
 /// certificate settings, without which a provider behind a proxy cannot
 /// reach its API.
-const BASICS: [&str; 15] = [
+const BASICS: &[&str] = &[
     "PATH",
     "HOME",
     "USER",
@@ -35,6 +34,31 @@ const BASICS: [&str; 15] = [
     "no_proxy",
     "SSL_CERT_FILE",
     "NODE_EXTRA_CA_CERTS",
+    // What a Windows program cannot start or find its folders without.
+    #[cfg(windows)]
+    "SystemRoot",
+    #[cfg(windows)]
+    "SystemDrive",
+    #[cfg(windows)]
+    "USERPROFILE",
+    #[cfg(windows)]
+    "USERNAME",
+    #[cfg(windows)]
+    "APPDATA",
+    #[cfg(windows)]
+    "LOCALAPPDATA",
+    #[cfg(windows)]
+    "ProgramData",
+    #[cfg(windows)]
+    "ProgramFiles",
+    #[cfg(windows)]
+    "TEMP",
+    #[cfg(windows)]
+    "TMP",
+    #[cfg(windows)]
+    "PATHEXT",
+    #[cfg(windows)]
+    "ComSpec",
 ];
 
 /// Builds a driver for every enabled provider instance this build has an
@@ -112,11 +136,8 @@ fn claude(
 /// `binary` as an absolute path to an executable file: a path as given,
 /// or a name looked up on the server's `PATH`.
 fn executable(binary: &str) -> Result<PathBuf, String> {
-    let runnable = |path: &Path| {
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
-    if binary.contains('/') {
+    let runnable = |path: &Path| botd_os::private::is_executable_file(path);
+    if binary.contains(['/', std::path::MAIN_SEPARATOR]) {
         let path = std::path::absolute(binary).map_err(|e| format!("{binary}: {e}"))?;
         return if runnable(&path) {
             Ok(path)
@@ -128,9 +149,21 @@ fn executable(binary: &str) -> Result<PathBuf, String> {
         .iter()
         .flat_map(std::env::split_paths)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(binary))
+        .flat_map(|dir| candidates(binary).map(move |name| dir.join(name)))
         .find(|path| runnable(path))
         .ok_or_else(|| format!("`{binary}` is not on PATH"))
+}
+
+/// The file names `binary` may have on `PATH`: itself, and on Windows,
+/// with no extension given, itself with each program extension, as `claude`
+/// is `claude.exe` and an npm install's `claude.cmd`.
+fn candidates(binary: &str) -> impl Iterator<Item = String> + '_ {
+    let extensions: &[&str] = if cfg!(windows) && Path::new(binary).extension().is_none() {
+        &[".exe", ".cmd", ".bat", ".com"]
+    } else {
+        &[""]
+    };
+    extensions.iter().map(move |ext| format!("{binary}{ext}"))
 }
 
 /// The instance's environment: the basics from the server's own, then what
@@ -172,6 +205,7 @@ fn environment(instance: &ProviderInstance) -> Result<botd_provider_claude::Envi
 /// regular file owned by this user that no other user can read or write,
 /// as ssh requires of a key. The checks are made on the open file, and the
 /// text is read from it, so the file cannot be swapped between the two.
+#[cfg(unix)]
 fn secret_file(path: &Path) -> Result<String, String> {
     use rustix::fs::{Mode, OFlags};
     use std::io::Read as _;
@@ -202,15 +236,28 @@ fn secret_file(path: &Path) -> Result<String, String> {
     Ok(text.trim_end_matches(['\n', '\r']).to_owned())
 }
 
+/// A credential file's text, less its line ending. Refused unless it is a
+/// regular file. On Windows a file under the user's profile is the user's
+/// alone through the access list it inherits.
+#[cfg(windows)]
+fn secret_file(path: &Path) -> Result<String, String> {
+    use std::io::Read as _;
+    let shown = path.display();
+    let failed = |e: &dyn std::fmt::Display| format!("{shown}: {e}");
+    let mut file = std::fs::File::open(path).map_err(|e| failed(&e))?;
+    if !file.metadata().map_err(|e| failed(&e))?.is_file() {
+        return Err(format!("{shown} is not a regular file"));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(|e| failed(&e))?;
+    Ok(text.trim_end_matches(['\n', '\r']).to_owned())
+}
+
 /// Runs the server in the foreground until SIGINT or SIGTERM.
 pub fn serve(flags: &[String]) -> ExitCode {
-    // Started in the background, as auto-start does with no standard
-    // input, the server leaves the session of the terminal it came from,
-    // so closing that terminal does not end it. Under a service manager it
-    // already leads its own session, and this fails harmlessly.
-    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        let _ = rustix::process::setsid();
-    }
+    // Started in the background, the server leaves the terminal it came
+    // from, so closing that terminal does not end it.
+    botd_os::console::leave_terminal();
     let (paths, effective) = match load("botd", flags) {
         Ok(loaded) => loaded,
         Err(code) => return code,
@@ -240,13 +287,17 @@ pub fn serve(flags: &[String]) -> ExitCode {
                 return ExitCode::from(exit::FAILURE);
             }
         };
-        eprintln!("botd: serving on {}", server.socket().display());
+        eprintln!(
+            "botd: serving on {}",
+            botd_os::endpoint::name(server.socket())
+        );
         server.run(shutdown()).await;
         ExitCode::SUCCESS
     })
 }
 
 /// Completes on SIGINT or SIGTERM.
+#[cfg(unix)]
 pub async fn shutdown() {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut term), Ok(mut int)) = (
@@ -272,4 +323,27 @@ pub fn load(program: &str, flags: &[String]) -> Result<(XdgPaths, Effective), Ex
         ExitCode::from(exit::INVALID_CONFIG)
     })?;
     Ok((paths, effective))
+}
+
+/// Completes on Ctrl-C or Ctrl-Break, or when the console closes or the
+/// user logs off or the machine shuts down.
+#[cfg(windows)]
+pub async fn shutdown() {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
+    let (Ok(mut c), Ok(mut brk), Ok(mut close), Ok(mut logoff), Ok(mut down)) = (
+        ctrl_c(),
+        ctrl_break(),
+        ctrl_close(),
+        ctrl_logoff(),
+        ctrl_shutdown(),
+    ) else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = c.recv() => {}
+        _ = brk.recv() => {}
+        _ = close.recv() => {}
+        _ = logoff.recv() => {}
+        _ = down.recv() => {}
+    }
 }

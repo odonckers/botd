@@ -8,6 +8,9 @@
 //!
 //! [`the_real_cli_reports_it_is_signed_out`] runs the real CLI when
 //! `BOTD_REAL_CLAUDE` names it, with an empty home, so it has no credential.
+//!
+//! Unix only: the wrapper is a shell script.
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

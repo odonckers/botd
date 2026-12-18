@@ -6,6 +6,9 @@
 //! The killed server is this test binary run again as `engine_server`, so
 //! the kill is a real SIGKILL of a real process holding the database and
 //! the provider children.
+//!
+//! Unix only: it kills with SIGKILL and process groups.
+#![cfg(unix)]
 
 mod support;
 

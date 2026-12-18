@@ -126,6 +126,7 @@ dependencies = [
  "botd-client",
  "botd-config",
  "botd-engine",
+ "botd-os",
  "botd-provider-claude",
  "botd-provider-codex",
  "botd-server",
@@ -146,6 +147,7 @@ version = "0.1.0"
 dependencies = [
  "botd-config",
  "botd-domain",
+ "botd-os",
  "botd-protocol",
  "tokio",
  "uuid",
@@ -269,6 +271,7 @@ dependencies = [
  "botd-config",
  "botd-domain",
  "botd-engine",
+ "botd-os",
  "botd-protocol",
  "rustix",
  "serde",

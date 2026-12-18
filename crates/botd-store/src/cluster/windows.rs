@@ -20,7 +20,7 @@ use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use botd_os::job::{self, Job};
+use botd_os::process::{self as os, Job};
 
 use super::{
     Binaries, ClusterError, ClusterSpec, DATABASE, ROLE, START_TIMEOUT, STOP_TIMEOUT,
@@ -77,7 +77,7 @@ pub(super) fn launch(
         .arg(options.join(" "))
         .arg("--wait")
         .arg(format!("--timeout={}", START_TIMEOUT.as_secs()))
-        .creation_flags(job::SUSPENDED)
+        .creation_flags(os::SUSPENDED)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -94,7 +94,7 @@ pub(super) fn launch(
         .as_ref()
         .expect("just made")
         .assign(pg_ctl.as_raw_handle())
-        .and_then(|()| job::resume(pg_ctl.id()));
+        .and_then(|()| os::resume(pg_ctl.id()));
     if let Err(e) = held {
         let _ = pg_ctl.kill();
         return Err(io_error("starting pg_ctl in botd's job")(e));

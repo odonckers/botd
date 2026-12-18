@@ -19,7 +19,7 @@ fn sleeper(flags: u32) -> std::process::Child {
 
 fn gone_within(pid: u32, limit: Duration) -> bool {
     let until = Instant::now() + limit;
-    while botd_os::job::runs(pid) {
+    while botd_os::process::runs(pid) {
         if Instant::now() > until {
             return false;
         }
@@ -30,27 +30,27 @@ fn gone_within(pid: u32, limit: Duration) -> bool {
 
 #[test]
 fn a_suspended_process_runs_once_assigned_and_resumed_and_ends_with_its_job() {
-    let job = botd_os::job::Job::new().unwrap();
-    let mut child = sleeper(botd_os::job::SUSPENDED);
+    let job = botd_os::process::Job::new().unwrap();
+    let mut child = sleeper(botd_os::process::SUSPENDED);
     let pid = child.id();
     job.assign(child.as_raw_handle()).unwrap();
-    botd_os::job::resume(pid).unwrap();
+    botd_os::process::resume(pid).unwrap();
     assert!(job.contains(pid));
     assert!(!job.contains(std::process::id()));
     assert_eq!(job.active().unwrap(), 1);
-    assert!(botd_os::job::start_time(pid).is_some());
+    assert!(botd_os::process::start_time(pid).is_some());
     drop(job);
     assert!(
         gone_within(pid, Duration::from_secs(10)),
         "the job's process outlived it"
     );
     let _ = child.wait();
-    assert!(botd_os::job::start_time(pid).is_none());
+    assert!(botd_os::process::start_time(pid).is_none());
 }
 
 #[test]
 fn terminate_ends_the_processes_and_keeps_the_job() {
-    let job = botd_os::job::Job::new().unwrap();
+    let job = botd_os::process::Job::new().unwrap();
     let mut child = sleeper(0);
     job.assign(child.as_raw_handle()).unwrap();
     job.terminate().unwrap();

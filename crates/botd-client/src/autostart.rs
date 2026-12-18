@@ -1,11 +1,16 @@
 //! Starting a local server when none answers on the socket.
 
-use std::ffi::{OsStr, OsString};
-use std::io::{self, Read};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::ffi::OsString;
+use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+#[cfg(unix)]
+use std::{
+    ffi::OsStr,
+    io::Read,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    time::Duration,
+};
 
 /// How to start a local server in the background.
 #[derive(Clone, Debug)]
@@ -22,12 +27,15 @@ pub struct AutoStart {
 }
 
 /// The variables a login shell needs to find the user's profile.
+#[cfg(unix)]
 const BASICS: &[&str] = &["HOME", "USER", "LOGNAME", "SHELL"];
 
 /// How long a login shell has to print its environment.
+#[cfg(unix)]
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Printed before the environment, so what a profile prints is skipped.
+#[cfg(unix)]
 const MARKER: &str = "--botd-environment--";
 
 impl AutoStart {
@@ -37,6 +45,10 @@ impl AutoStart {
     /// shell is run only to print its environment, so any shell works. The
     /// server leaves this terminal's session itself when its standard input
     /// is not a terminal. It is not waited for.
+    ///
+    /// On Windows the environment is the one a new logon gets, from the
+    /// registry, the working folder is the user's home, and the server
+    /// starts with no console of its own and outside this console's group.
     pub(crate) fn spawn(&self) -> io::Result<()> {
         let mut command = Command::new(&self.program);
         command
@@ -44,9 +56,17 @@ impl AutoStart {
             .env_clear()
             .envs(login_environment())
             .envs(self.env.iter().map(|(k, v)| (k, v)))
-            .current_dir("/")
             .stdin(Stdio::null())
             .stdout(Stdio::null());
+        #[cfg(unix)]
+        command.current_dir("/");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            command
+                .current_dir(botd_config::home_dir().unwrap_or_else(std::env::temp_dir))
+                .creation_flags(botd_os::process::DETACHED);
+        }
         match &self.log {
             Some(log) => {
                 if let Some(dir) = log.parent() {
@@ -69,8 +89,24 @@ impl AutoStart {
     }
 }
 
+/// The environment a new logon of the user gets. When the system cannot
+/// say, this process's own, without any `BOTD_*` variable.
+#[cfg(windows)]
+fn login_environment() -> Vec<(OsString, OsString)> {
+    botd_os::process::login_environment().unwrap_or_else(|_| {
+        std::env::vars_os()
+            .filter(|(k, _)| {
+                !k.to_string_lossy()
+                    .to_ascii_uppercase()
+                    .starts_with("BOTD_")
+            })
+            .collect()
+    })
+}
+
 /// The environment of the user's login shell, from `$SHELL` or else
 /// `/bin/sh`. When neither prints one, only [`BASICS`] from this process.
+#[cfg(unix)]
 fn login_environment() -> Vec<(OsString, OsString)> {
     let basics: Vec<(OsString, OsString)> = BASICS
         .iter()
@@ -87,6 +123,7 @@ fn login_environment() -> Vec<(OsString, OsString)> {
 
 /// Runs `shell` as a login shell that prints its environment, NUL
 /// separated where `env -0` works and one per line where it does not.
+#[cfg(unix)]
 fn capture(shell: &OsStr, basics: &[(OsString, OsString)]) -> Option<Vec<(OsString, OsString)>> {
     let print = |nul: bool| {
         let env = if nul { "env -0" } else { "env" };
@@ -121,6 +158,7 @@ fn capture(shell: &OsStr, basics: &[(OsString, OsString)]) -> Option<Vec<(OsStri
 }
 
 /// The variables after [`MARKER`] in a shell's output.
+#[cfg(unix)]
 fn parse(out: &[u8], nul: bool) -> Option<Vec<(OsString, OsString)>> {
     let marker = format!("{MARKER}\n");
     let at = out
@@ -153,7 +191,7 @@ fn parse(out: &[u8], nul: bool) -> Option<Vec<(OsString, OsString)>> {
     (!vars.is_empty()).then_some(vars)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

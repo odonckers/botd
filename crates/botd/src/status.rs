@@ -2,8 +2,7 @@
 //! running, and where their sockets and data are.
 
 use std::fmt::Write as _;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use botd_config::value::MemoryServer;
@@ -51,7 +50,7 @@ pub fn status(flags: &[String]) -> ExitCode {
 /// Whether a daemon runs on `socket`: it takes a connection. botmemd
 /// refuses to start on a socket that does.
 fn running(socket: &Path) -> bool {
-    UnixStream::connect(socket).is_ok()
+    botd_os::endpoint::answers(socket)
 }
 
 fn section(
@@ -72,7 +71,7 @@ fn section(
         out,
         "{}\n  service  {service}\n  running  {running}\n  socket   {}\n  data     {}\n",
         unit.name(),
-        socket.display(),
+        botd_os::endpoint::name(socket),
         data.display(),
     );
 }
