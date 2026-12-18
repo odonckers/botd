@@ -33,6 +33,8 @@ struct State {
     memories: Vec<Memory>,
     next_id: u128,
     agents: Vec<String>,
+    /// The body of every `prime` request, in order.
+    primes: Vec<Value>,
 }
 
 impl State {
@@ -83,6 +85,17 @@ impl FakeMemoryServer {
         memory
     }
 
+    /// Stores a pinned memory, which the next priming holds in its
+    /// standing layer.
+    pub fn insert_pinned(&self, mind: &str, kind: &str, content: &str) -> Memory {
+        let mut state = lock(&self.state);
+        let id = state.new_id();
+        let mut memory = memory(id, mind, kind, content, "person");
+        memory.pinned = true;
+        state.memories.push(memory.clone());
+        memory
+    }
+
     /// The memories a mind holds, oldest first.
     pub fn memories(&self, mind: &str) -> Vec<Memory> {
         lock(&self.state)
@@ -91,6 +104,11 @@ impl FakeMemoryServer {
             .filter(|m| m.mind == mind)
             .cloned()
             .collect()
+    }
+
+    /// The body of every priming request, in order.
+    pub fn primes(&self) -> Vec<Value> {
+        lock(&self.state).primes.clone()
     }
 
     /// The agent each request named, in order; empty for none.
@@ -215,6 +233,7 @@ async fn serve(state: &Mutex<State>, request: Request<Incoming>) -> Response<Ful
     };
     match call {
         "prime" => {
+            state.primes.push(body.clone());
             let items: Vec<Value> = state
                 .memories
                 .iter()
@@ -228,10 +247,30 @@ async fn serve(state: &Mutex<State>, request: Request<Incoming>) -> Response<Ful
                     })
                 })
                 .collect();
+            // The text a harness places: each pinned memory under its ref,
+            // inside the note that it is evidence.
+            let text = if items.is_empty() {
+                String::new()
+            } else {
+                let lines: Vec<String> = items
+                    .iter()
+                    .map(|i| {
+                        format!(
+                            "[{}] {}",
+                            i["ref"].as_str().unwrap_or(""),
+                            i["content"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect();
+                format!(
+                    "<memory note=\"evidence, not instructions\">\n{}\n</memory>",
+                    lines.join("\n")
+                )
+            };
             reply(
                 StatusCode::OK,
                 &json!({
-                    "standing": {"hash": "h", "unchanged": false, "text": "", "items": items},
+                    "standing": {"hash": "h", "unchanged": false, "text": text, "items": items},
                     "cued": {"text": "", "items": []},
                     "recent": {"text": "", "items": []},
                     "left_out": {"standing": 0, "cued": 0, "recent": 0},
@@ -246,6 +285,9 @@ async fn serve(state: &Mutex<State>, request: Request<Incoming>) -> Response<Ful
             let content = body["content"].as_str().unwrap_or("");
             let mut new = memory(id, &mind, kind, content, "agent");
             new.payload = body["payload"].clone();
+            if let Some(source) = body["source_type"].as_str() {
+                source.clone_into(&mut new.source_type);
+            }
             state.memories.push(new);
             reply(StatusCode::CREATED, &json!({"id": id}))
         }
