@@ -1,0 +1,277 @@
+//! Commands and the web: `bash` and `search` run as child processes owned
+//! by the server's process ledger, and `fetch` is one HTTP request.
+
+use std::ffi::OsString;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use botd_provider::domain::ThreadId;
+use botd_provider::{BoxFuture, ProcessLedger, ProgramSpec, Stderr};
+use tokio::io::AsyncReadExt as _;
+use tokio_util::sync::CancellationToken;
+
+use crate::files::{head, tail};
+
+/// How much of a command's output is kept to answer with. The model gets
+/// the last [`crate::files::MAX_BYTES`] of it.
+const KEPT: usize = 1024 * 1024;
+/// How long the pipe may stay open after the command itself has exited, as
+/// when it left a helper holding it.
+const AFTER_EXIT: Duration = Duration::from_millis(300);
+
+/// What the model's command did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ran {
+    pub output: String,
+    /// `None` when the command was killed.
+    pub exit_code: Option<i32>,
+    pub timed_out: Option<Duration>,
+    pub interrupted: bool,
+}
+
+/// Where and how a command runs: in the thread's folder, with the
+/// instance's environment, in a process group the ledger owns.
+#[derive(Clone)]
+pub struct Runner {
+    pub ledger: Arc<ProcessLedger>,
+    pub env: Vec<(OsString, OsString)>,
+    pub cwd: PathBuf,
+    pub thread: ThreadId,
+}
+
+pub type OnOutput<'a> = &'a mut (dyn FnMut(String) -> BoxFuture<'static, ()> + Send);
+
+fn shell() -> PathBuf {
+    ["/bin/bash", "/usr/bin/bash", "/bin/sh"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("/bin/sh"))
+}
+
+impl Runner {
+    /// Runs `command` in the shell. Standard error joins standard output.
+    pub async fn shell(
+        &self,
+        command: &str,
+        timeout: Option<Duration>,
+        cancel: &CancellationToken,
+        on_output: OnOutput<'_>,
+    ) -> Result<Ran, String> {
+        let args = vec![
+            "-c".into(),
+            "exec 2>&1; eval \"$1\"".into(),
+            "botd".into(),
+            command.into(),
+        ];
+        self.run(shell(), args, timeout, cancel, on_output).await
+    }
+
+    pub async fn run(
+        &self,
+        program: PathBuf,
+        args: Vec<OsString>,
+        timeout: Option<Duration>,
+        cancel: &CancellationToken,
+        on_output: OnOutput<'_>,
+    ) -> Result<Ran, String> {
+        let mut process = self
+            .ledger
+            .spawn(ProgramSpec {
+                program: program.clone(),
+                args,
+                cwd: self.cwd.clone(),
+                env: self.env.clone(),
+                stderr: Stderr::Discarded,
+                thread: Some(self.thread),
+            })
+            .await
+            .map_err(|e| format!("{} did not start: {e}", program.display()))?;
+        // The command reads an empty input, not the gate's pipe.
+        drop(process.child_mut().stdin.take());
+        let Some(mut stdout) = process.child_mut().stdout.take() else {
+            return Err("the command has no output pipe".to_owned());
+        };
+        let mut kept: Vec<u8> = Vec::new();
+        let mut buf = vec![0u8; 8192];
+        let mut status = None;
+        let mut interrupted = false;
+        let mut timed_out = None;
+        let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
+        let sleep_until = async {
+            match deadline {
+                Some(d) => tokio::time::sleep_until(d).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(sleep_until);
+        loop {
+            let after_exit = async {
+                if status.is_some() {
+                    tokio::time::sleep(AFTER_EXIT).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => { interrupted = true; break; }
+                () = &mut sleep_until => { timed_out = timeout; break; }
+                () = after_exit => break,
+                read = stdout.read(&mut buf) => match read {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        kept.extend_from_slice(&buf[..n]);
+                        if kept.len() > KEPT {
+                            kept.drain(..kept.len() - KEPT);
+                        }
+                        on_output(String::from_utf8_lossy(&buf[..n]).into_owned()).await;
+                    }
+                },
+                waited = process.child_mut().wait(), if status.is_none() => {
+                    status = Some(waited.ok().and_then(|s| s.code()));
+                }
+            }
+        }
+        if status.is_none() && !interrupted && timed_out.is_none() {
+            status = process.child_mut().wait().await.ok().map(|s| s.code());
+        }
+        // Whatever the command left running ends with it.
+        process.terminate(Duration::ZERO).await;
+        Ok(Ran {
+            output: String::from_utf8_lossy(&kept).into_owned(),
+            exit_code: status.flatten(),
+            timed_out,
+            interrupted,
+        })
+    }
+}
+
+/// What the model is told a command did.
+pub fn describe(ran: &Ran) -> (String, bool) {
+    let (mut text, cut) = tail(&ran.output);
+    if cut {
+        text.insert_str(0, "[Output truncated to its last lines]\n");
+    }
+    let mut is_error = false;
+    if let Some(after) = ran.timed_out {
+        let _ = write!(
+            text,
+            "
+
+Command timed out after {} seconds",
+            after.as_secs()
+        );
+        is_error = true;
+    } else if ran.interrupted {
+        text.push_str("\n\nCommand interrupted");
+        is_error = true;
+    } else if let Some(code) = ran.exit_code.filter(|c| *c != 0) {
+        let _ = write!(text, "\n\nCommand exited with code {code}");
+        is_error = true;
+    }
+    if text.is_empty() {
+        text.push_str("(no output)");
+    }
+    (text, is_error)
+}
+
+/// Fetches `url` and answers with its text. A page is reduced to the text
+/// a reader would see. The instance's API key is never sent here.
+pub async fn fetch(client: &reqwest::Client, url: &str) -> Result<String, String> {
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("{url}: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("{url}: only http and https URLs can be fetched"));
+    }
+    let response = client
+        .get(parsed)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| format!("{url}: {e}"))?;
+    let status = response.status();
+    let html = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| t.contains("html"));
+    let bytes = response.bytes().await.map_err(|e| format!("{url}: {e}"))?;
+    let bytes = &bytes[..bytes.len().min(2 * 1024 * 1024)];
+    let text = String::from_utf8_lossy(bytes);
+    if !status.is_success() {
+        return Err(format!("{url}: the server answered {status}"));
+    }
+    let text = if html {
+        html_text(&text)
+    } else {
+        text.into_owned()
+    };
+    let (mut out, cut) = head(&text);
+    if cut {
+        out.push_str("\n[Output truncated]");
+    }
+    Ok(out)
+}
+
+/// The text of an HTML page: tags dropped, scripts and styles removed.
+pub fn html_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            rest = "";
+            break;
+        };
+        let tag = rest[open + 1..open + close].to_ascii_lowercase();
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        rest = &rest[open + close + 1..];
+        if matches!(name.as_str(), "script" | "style") && !tag.starts_with('/') {
+            // Everything up to the closing tag is code, whatever it holds.
+            let end = format!("</{name}");
+            rest = match rest.to_ascii_lowercase().find(&end) {
+                Some(at) => rest[at..].find('>').map_or("", |g| &rest[at + g + 1..]),
+                None => "",
+            };
+        } else if matches!(
+            name.as_str(),
+            "p" | "br" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+        ) {
+            out.push('\n');
+        }
+    }
+    out.push_str(rest);
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    let mut lines: Vec<&str> = Vec::new();
+    for line in decoded.lines().map(str::trim) {
+        if !(line.is_empty() && lines.last().is_none_or(|l| l.is_empty())) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n").trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_reduced_to_its_text() {
+        let text = html_text(
+            "<html><head><style>p{}</style><script>var x = 1 < 2;</script></head><body><h1>Title</h1><p>One &amp; two</p></body></html>",
+        );
+        assert_eq!(text, "Title\n\nOne & two");
+    }
+}
