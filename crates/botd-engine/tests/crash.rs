@@ -1,11 +1,11 @@
 //! A server killed with SIGKILL while a turn is in each phase, then started
-//! again: the turn settles, nothing it opened stays open, the provider
+//! again: the turn settles, nothing it opened stays open, the harness
 //! processes the dead server left are gone, and no approval was answered
 //! but by the user, once.
 //!
 //! The killed server is this test binary run again as `engine_server`, so
 //! the kill is a real SIGKILL of a real process holding the database and
-//! the provider children.
+//! the harness children.
 
 mod support;
 
@@ -29,24 +29,24 @@ const DATABASE_ENV: &str = "BOTD_TEST_ENGINE_DATABASE";
 const AFTER: &str = "started\nsay again\ncomplete\n";
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Crash {
     /// A second turn waits in the queue behind a running one.
     Queued,
-    /// The provider took the turn and has not said it started.
+    /// The harness took the turn and has not said it started.
     Starting,
-    /// A command item is open and the provider has a grandchild running.
+    /// A command item is open and the harness has a grandchild running.
     Running,
     /// An approval is open.
     WaitingOnUser,
-    /// The user answered an approval and the provider has not taken the
+    /// The user answered an approval and the harness has not taken the
     /// answer: the answer effect is still pending.
     Answering,
-    /// The provider ended the turn; the turn-end checkpoint never finishes.
+    /// The harness ended the turn; the turn-end checkpoint never finishes.
     Finishing,
 }
 
@@ -210,7 +210,7 @@ async fn crash_at(crash: Crash, env: &Env) {
         }
     });
     let ready = tokio::time::timeout(Duration::from_secs(30), ready).await;
-    // Only the server's own pid: its provider children are in their own
+    // Only the server's own pid: its harness children are in their own
     // groups, as they are when a real server dies.
     server.kill().unwrap();
     server.wait().unwrap();
@@ -268,7 +268,7 @@ async fn crash_and_recover(crash: Crash) {
     let state = support::state(&engine).await;
     assert_nothing_open(&state);
     if matches!(crash, Crash::Answering) {
-        // The user's answer stands, and the provider that never took it
+        // The user's answer stands, and the harness that never took it
         // is not handed it again: its turn is over.
         let request = &state.thread().unwrap().requests()[0];
         assert!(

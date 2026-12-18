@@ -1,5 +1,5 @@
 ---
-title: Install
+title: Install botd
 description: Install botd with one command, Homebrew or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
 ---
 
@@ -30,7 +30,7 @@ Run it again to upgrade. To uninstall, delete the three commands. Read the scrip
 
 ## Install with Homebrew
 
-botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Using your Claude plan](./claude-plan.md) says how botd uses your sign-in.
+botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Harnesses](./harnesses.md#claude) says how botd uses your sign-in.
 
 ```sh
 brew install odonckers/tap/botd
@@ -68,7 +68,7 @@ Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`.
 cargo +1.99.1 install --locked --git https://github.com/odonckers/botd botd
 ```
 
-The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./memory/botmemd.md) bots remember with.
+The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./botmemd.md) bots remember with.
 
 When another installed package already has a `bot` command, `cargo install` stops and names it. Remove that package with `cargo uninstall`, or add `--force` to replace its command.
 
@@ -82,42 +82,19 @@ cd botd
 cargo install --locked --path crates/botd
 ```
 
-## Start a session
+## Start
 
 ```sh
 bot
 ```
 
-`bot` with no command opens the TUI. Pick **New session** in the picker, write a message and press enter. Press `?` for every key.
-
-> **Coming in milestone 3.** The first start also writes your first bot, `chief`, and plain `bot` opens it instead of a session. See [Set up botd](./setup.md).
-
-To start a session from a script:
+`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. [Hand a bot its first task](./first-task.md) walks you through a first run. To start a plain session from a script instead:
 
 ```sh
 bot new "explain this repository"
 ```
 
-## Trust a project
-
-A session runs Claude Code with only your own Claude Code settings until you trust the project, so a cloned repository cannot run code as you before you have read it. Until then botd passes `--setting-sources user`, and Claude Code skips everything the project supplies:
-
-- `.claude/settings.json` and `.claude/settings.local.json`, with their hooks, `env` and helpers;
-- the MCP servers in `.mcp.json`;
-- `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`;
-- the project's skills, commands and subagents.
-
-Your own settings in `~/.claude` still load. Every project starts untrusted, including projects you used before this release, so trust the ones you rely on.
-
-After you read the project's settings, trust it from its folder:
-
-```sh
-bot project trust
-```
-
-`bot project trust PATH` trusts the project at `PATH` instead. The project must already exist on the server, so start a session in it first. A change applies from each session's next turn: a session that loaded the project's settings does not take another turn once you take trust back. To take trust back, run `bot project untrust`.
-
-botd does not yet ask you in the decision queue when an untrusted project has its own settings. Trust a project with `bot project trust`.
+Before botd runs an agent with a project's own settings, hooks and MCP servers, you trust the project. See [`bot project`](./commands.md#bot-project).
 
 ## Run the daemon
 
@@ -127,6 +104,6 @@ botd does not yet ask you in the decision queue when an untrusted project has it
 botd service install
 ```
 
-This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, where its socket and data are, and, while botd runs, how many sessions each provider instance runs out of its `max_sessions`.
+This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big. While botd runs, it also shows how many sessions each profile runs out of its `max_sessions`.
 
 With Claude Code installed and signed in, no config file is needed. To change a default, see [Configuration](./configuration.md).

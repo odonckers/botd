@@ -1,5 +1,5 @@
 //! The orchestration engine: accepts commands, decides events, persists
-//! them, and supervises provider sessions.
+//! them, and supervises harness sessions.
 //!
 //! Each active thread is owned by one actor task, the only writer of its
 //! stream ([`actor`]). The store runs on its own thread and commits what
@@ -11,22 +11,37 @@
 //!
 //! An actor that starts does for its thread what boot does: it settles a
 //! turn left in flight, whose session cannot have survived, and picks up
-//! the thread's pending effects. [`Engine::start`] kills the provider
+//! the thread's pending effects. [`Engine::start`] kills the harness
 //! processes the last server left, then starts an actor for every thread
 //! that needs one and returns once each has recovered or failed to. An
 //! actor that stops closes its session and starts again after a pause; a
 //! thread whose batch the store refuses again after that stops until the
 //! server restarts.
 //!
-//! The engine knows providers only through `botd-provider`'s traits and
+//! What the engine does is also recorded as steps in the activity log
+//! ([`steps`]). A step that belongs to a command, a turn's start and end, a
+//! reply, a tool call, a decision, a refusal, commits with the command. The
+//! rest, the prompt sent, the waits for the model, sessions opening and
+//! closing, memory calls, go through a bounded queue that never makes a turn
+//! wait.
+//!
+//! The engine knows harnesses only through `botd-harness`'s traits and
 //! their declared capabilities.
 
+mod access;
+mod activity;
 mod actor;
+mod bots;
+mod captures;
 mod effects;
-mod project;
+mod projects;
 mod runner;
 mod sessions;
+mod steps;
 mod store;
+mod stream;
+mod tasks;
+mod tools;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -36,33 +51,41 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
-    BotName, CommandId, Delta, LogId, MemoryAnswer, MemoryCall, Mind, ProjectCommand, ProjectId,
-    ProviderInstanceId, RecordedEvent, StreamId, ThreadCommand, ThreadId, Timestamp,
-    TurnCheckpoint, TurnId,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
+    MemoryCall, Mind, ProfileId, ProjectCommand, ProjectId, RecordedEvent, StepKind, StreamId,
+    ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
-use botd_provider::{BoxFuture, Reaped};
-use botd_store::{MAX_PAGE, OpenError, Reader, StoreError};
+use botd_harness::{BoxFuture, Reaped};
+use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
 // engine and reads its answers without naming the crates below it.
+#[cfg(feature = "fake")]
+pub use botd_harness::fake;
+pub use botd_harness::{Environment, HarnessDriver, ProcessLedger, ServerInstanceId};
 #[cfg(feature = "fake")]
 pub use botd_memory::fake as fake_memory;
 pub use botd_memory::{
     Client as MemoryClient, Deadlines as MemoryDeadlines, Target as MemoryTarget,
     Tokens as MemoryTokens,
 };
-#[cfg(feature = "fake")]
-pub use botd_provider::fake;
-pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
 #[cfg(feature = "testing")]
 pub use botd_store::testing;
 // What the server needs of the store without depending on it: the managed
 // cluster and the database it opens, and what a commit answers.
 pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
+// Who asks the activity log, and why it may refuse.
+pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
+pub use crate::bots::{BotDecl, BotFailure, BotsConfig};
+pub use crate::captures::{CaptureRequest, Captured};
 pub use crate::sessions::SessionCount;
+pub use crate::steps::ActivityConfig;
+pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};
+pub use crate::tools::{AgentTool, Audience, ToolError};
 
+use crate::activity::ActivityLog;
 use crate::actor::Msg;
 use crate::sessions::Sessions;
 use crate::store::StoreHandle;
@@ -87,28 +110,41 @@ pub struct EngineConfig {
     /// This server's process ledger. Entries other servers left are reaped
     /// at start.
     pub ledger: Arc<ProcessLedger>,
-    pub drivers: Vec<Arc<dyn ProviderDriver>>,
+    pub drivers: Vec<Arc<dyn HarnessDriver>>,
     pub checkpoints: Arc<dyn Checkpointer>,
-    /// The folder provider sessions run in.
+    /// The folder harness sessions run in.
     pub workdir: PathBuf,
     /// The root of the `asks` project. A thread in the project with this
     /// root runs in a folder of its own under it, named for the thread.
     pub asks: PathBuf,
     /// How long an interrupt may take before the session is closed.
     pub interrupt_timeout: Duration,
-    /// The deadline of every other provider call: opening a session,
+    /// The deadline of every other harness call: opening a session,
     /// ensuring its thread, starting a turn, answering a request and
     /// closing. A call past it is abandoned and its session closed.
     pub call_timeout: Duration,
     /// How long a session may go with no turn in flight before it is
     /// closed. The thread's next turn opens a new one.
     pub session_idle_timeout: Duration,
-    /// How many sessions each provider instance runs at once. An instance
-    /// this leaves out has no cap; the server gives every instance its
-    /// `providers.<instance>.max_sessions`.
-    pub max_sessions: BTreeMap<ProviderInstanceId, NonZeroUsize>,
+    /// How many sessions each profile runs at once. A profile this leaves
+    /// out has no cap; the server gives every profile its
+    /// `profiles.<profile>.max_sessions`.
+    pub max_sessions: BTreeMap<ProfileId, NonZeroUsize>,
     /// The memory server bots remember through, or why there is none.
     pub memory: Result<MemoryClient, String>,
+    /// The bots the server loaded, or `None` when the bot files could not be
+    /// read at all, in which case every bot stays as it is. They are known
+    /// before any thread recovers, so a turn a bot has queued is started
+    /// with its soul at boot. [`Engine::start`] sets them up once the
+    /// threads have recovered, and [`Engine::set_bots`] replaces them when
+    /// the files change.
+    pub bots: Option<BotsConfig>,
+    /// How the activity log is kept.
+    pub activity: ActivityConfig,
+    /// The URL of the agent tool endpoint, on a loopback address, which the
+    /// server serves. A session of a bot's thread is told it and given a
+    /// token for it. `None` gives the agents no endpoint.
+    pub tool_endpoint: Option<String>,
 }
 
 /// Captures turn-end checkpoints. The seam for `botd-vcs`: until it is
@@ -141,6 +177,9 @@ pub struct Boot {
     /// stops, and answers [`EngineError::ThreadStopped`] until the server
     /// restarts.
     pub unrecovered: Vec<Unrecovered>,
+    /// The bots that could not be set up, which the engine has logged. The
+    /// others were.
+    pub bots: Vec<BotFailure>,
 }
 
 /// A thread [`Engine::start`] could not recover, and why.
@@ -163,8 +202,9 @@ pub enum EngineError {
     /// starting again, or the engine is stopping. Retry with the same
     /// command id.
     Unavailable,
-    /// The store refused a batch the engine decided: a bug in the engine.
-    /// The thread's actor starts again.
+    /// The store, or the domain, refused what the engine decided on its own:
+    /// a bug in the engine, or in what it was given. A thread's actor starts
+    /// again after the store refuses its batch.
     Refused(String),
     /// The command id was already used on another stream. Nothing was
     /// written. Send the command again under a new id.
@@ -229,7 +269,7 @@ impl fmt::Display for MemoryError {
 
 impl std::error::Error for MemoryError {}
 
-/// The provider call deadlines, from [`EngineConfig`].
+/// The harness call deadlines, from [`EngineConfig`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Timeouts {
     pub(crate) interrupt: Duration,
@@ -239,7 +279,7 @@ pub(crate) struct Timeouts {
 
 pub(crate) struct Shared {
     store: StoreHandle,
-    drivers: BTreeMap<ProviderInstanceId, Arc<dyn ProviderDriver>>,
+    drivers: BTreeMap<ProfileId, Arc<dyn HarnessDriver>>,
     checkpoints: Arc<dyn Checkpointer>,
     workdir: PathBuf,
     asks: PathBuf,
@@ -250,6 +290,15 @@ pub(crate) struct Shared {
     deltas: broadcast::Sender<Delta>,
     actors: Mutex<Actors>,
     memory: Result<MemoryClient, String>,
+    /// The bots the server declared.
+    bots: Arc<bots::Registry>,
+    /// Where the engine's steps go.
+    steps: Recorder,
+    log: Arc<ActivityLog>,
+    /// The agent tool endpoint's URL, and the tokens of the sessions that
+    /// may call it.
+    tool_endpoint: Option<String>,
+    tokens: Arc<tools::Tokens>,
 }
 
 /// The thread actors, by thread.
@@ -342,6 +391,22 @@ impl Shared {
     fn stopping(&self) -> bool {
         self.actors().stopping
     }
+
+    /// Has the actor of each thread an effect is owed to, other than
+    /// `except`, carry it out now. The effect is already pending in the
+    /// store, so an actor that is not reached picks it up when it starts.
+    /// Does not wait for them.
+    fn wake(self: &Arc<Self>, owed: &[effects::Effect], except: Option<ThreadId>) {
+        let targets: BTreeSet<ThreadId> = owed
+            .iter()
+            .map(|e| e.target)
+            .filter(|target| Some(*target) != except)
+            .collect();
+        for target in targets {
+            let (done, _) = oneshot::channel();
+            self.send(target, Msg::Resume { done });
+        }
+    }
 }
 
 /// The engine. Cloning shares it.
@@ -368,12 +433,22 @@ impl Engine {
         }
         let (database, durability) = (config.database.clone(), config.durability);
         let legacy = config.legacy_database.clone();
-        let store = tokio::task::spawn_blocking(move || {
-            StoreHandle::open(&database, durability, legacy.as_deref())
-        })
-        .await
-        .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
-        .map_err(EngineError::Open)?;
+        let (sink, attachments) = steps::open_sink(&config.activity).map_err(EngineError::Store)?;
+        let store = {
+            let (database, sink) = (database.clone(), sink.clone());
+            tokio::task::spawn_blocking(move || {
+                StoreHandle::open(&database, durability, legacy.as_deref(), sink)
+            })
+            .await
+            .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
+            .map_err(EngineError::Open)?
+        };
+        let steps = steps::start(&database, durability, sink, &config.activity)
+            .map_err(EngineError::Store)?;
+        let bots = Arc::new(bots::Registry::new(config.bots.as_ref()));
+        let memory = config
+            .memory
+            .map(|client| client.observed(steps::memory_observer(&steps, Arc::clone(&bots))));
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -384,7 +459,7 @@ impl Engine {
                 drivers: config
                     .drivers
                     .into_iter()
-                    .map(|d| (d.instance().clone(), d))
+                    .map(|d| (d.profile().clone(), d))
                     .collect(),
                 checkpoints: config.checkpoints,
                 workdir: config.workdir,
@@ -402,11 +477,21 @@ impl Engine {
                     stopping: false,
                     slots: HashMap::new(),
                 }),
-                memory: config.memory,
+                memory,
+                bots,
+                steps,
+                log: Arc::new(ActivityLog::new(database, attachments)),
+                tool_endpoint: config.tool_endpoint,
+                tokens: Arc::default(),
             }),
         };
         match engine.recover(reaped).await {
-            Ok(boot) => Ok((engine, boot)),
+            Ok(mut boot) => {
+                if let Some(bots) = config.bots {
+                    boot.bots = engine.set_bots(bots).await;
+                }
+                Ok((engine, boot))
+            }
             Err(e) => {
                 engine.shutdown().await;
                 Err(e)
@@ -444,7 +529,7 @@ impl Engine {
             after = Some(last.position);
             threads.extend(page.iter().filter_map(|e| match e.target {
                 StreamId::Thread(thread) => Some(thread),
-                StreamId::Project(_) => None,
+                StreamId::Project(_) | StreamId::Bot(_) => None,
             }));
         }
         let mut ready = Vec::with_capacity(threads.len());
@@ -459,6 +544,7 @@ impl Engine {
             recovered: 0,
             effects: 0,
             unrecovered: Vec::new(),
+            bots: Vec::new(),
         };
         for (thread, rx) in ready {
             match rx.await.unwrap_or(Err(EngineError::Unavailable)) {
@@ -498,7 +584,7 @@ impl Engine {
 
     /// Dispatches a client command to its thread. A command id seen before
     /// returns its first outcome and changes nothing. A command the
-    /// thread's provider instance does not allow is rejected. While the
+    /// thread's profile does not allow is rejected. While the
     /// engine shuts down, every command is [`EngineError::Unavailable`].
     /// A version 5 command id is [`EngineError::ReservedCommandId`], before
     /// anything is decided.
@@ -509,6 +595,13 @@ impl Engine {
         command: ThreadCommand,
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
+            self.shared.steps.record(steps::refused(
+                steps::Whose::of_thread(thread),
+                id,
+                Some(&command),
+                &steps::Refusal::ReservedId,
+                Via::User,
+            ));
             return Err(EngineError::ReservedCommandId(id));
         }
         let (reply, rx) = oneshot::channel();
@@ -535,7 +628,7 @@ impl Engine {
         if self.shared.stopping() {
             return Err(EngineError::Unavailable);
         }
-        project::dispatch(&self.shared, project, id, command).await
+        self.project_fact(project, id, command).await
     }
 
     /// Passes a curation call to the memory server as `bot`'s agent and
@@ -560,9 +653,67 @@ impl Engine {
         })
     }
 
-    /// How many sessions `instance` runs now, and its cap.
-    pub fn sessions(&self, instance: &ProviderInstanceId) -> SessionCount {
-        self.shared.sessions.count(instance)
+    /// Answers a request for the activity log as `viewer`: the user reads
+    /// everything, and an agent only the rows of its own role. Who may ask
+    /// as whom is the caller's to enforce.
+    pub async fn read_activity(
+        &self,
+        viewer: ActivityViewer,
+        query: ActivityQuery,
+    ) -> Result<ActivityAnswer, ActivityError> {
+        Arc::clone(&self.shared.log).ask(viewer, query).await
+    }
+
+    /// Deletes the steps recorded before `before`, a duration ago, a date
+    /// or an RFC 3339 instant, and the body files no step left links, and
+    /// records that it did. Returns how many steps. Never deletes an event.
+    /// Only an operator may ask.
+    pub async fn prune_activity(&self, before: ActivityBound) -> Result<u64, ActivityError> {
+        let log = Arc::clone(&self.shared.log);
+        let asked = match &before {
+            ActivityBound::Ago(_) => format!("more than {before} ago"),
+            ActivityBound::At(_) => format!("before {before}"),
+        };
+        let pruned = tokio::task::spawn_blocking(move || log.prune(&before))
+            .await
+            .map_err(|e| ActivityError::Unavailable(format!("the prune did not finish: {e}")))??;
+        self.shared.steps.record(
+            NewStep::point(
+                StepKind::LogPruned,
+                format!(
+                    "pruned {} steps and {} body files recorded {asked}{}",
+                    pruned.steps,
+                    pruned.bodies,
+                    match pruned.left {
+                        0 => String::new(),
+                        left => format!("; {left} could not be removed and stay queued"),
+                    }
+                ),
+            )
+            .via(Via::User),
+        );
+        Ok(pruned.steps)
+    }
+
+    /// Sets `store.inline_limit`: the largest step body kept in its row.
+    /// It applies to bodies written after this returns.
+    pub fn set_inline_limit(&self, bytes: usize) {
+        self.shared.steps.sink().set_inline_limit(bytes);
+    }
+
+    /// Waits until every step recorded so far is in the database, for at
+    /// most `limit`, and says whether it is. For a test, or a status that
+    /// must not lag.
+    pub async fn flush_steps(&self, limit: Duration) -> bool {
+        let steps = self.shared.steps.clone();
+        tokio::task::spawn_blocking(move || steps.flush(limit))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// How many sessions `profile` runs now, and its cap.
+    pub fn sessions(&self, profile: &ProfileId) -> SessionCount {
+        self.shared.sessions.count(profile)
     }
 
     /// The id of the log this engine writes. A new database has a new one.
@@ -602,10 +753,10 @@ impl Engine {
             .map_err(EngineError::Store)
     }
 
-    /// Stops taking commands and closes every provider session, which
-    /// terminates their process groups. Every provider call in flight is
+    /// Stops taking commands and closes every harness session, which
+    /// terminates their process groups. Every harness call in flight is
     /// cut short, and each close is bounded by the call deadline, so a
-    /// stuck provider or checkpointer cannot hold it up. A provider start
+    /// stuck harness or checkpointer cannot hold it up. A harness start
     /// cut short while its ledger entry was being written never runs its
     /// program; its process is killed when that write returns, which can be
     /// just after this does.
@@ -632,6 +783,12 @@ impl Engine {
         for rx in stopped {
             let _ = rx.await;
         }
+        // The steps the actors and runners just recorded, so a caller that
+        // stops the database next loses none.
+        self.flush_steps(steps::FLUSH_AT_SHUTDOWN).await;
+        // The log's connections, which hold the database's roles in use.
+        let log = Arc::clone(&self.shared.log);
+        let _ = tokio::task::spawn_blocking(move || log.close()).await;
     }
 }
 

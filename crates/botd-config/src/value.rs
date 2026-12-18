@@ -45,9 +45,15 @@ pub enum StrRule {
         min: u64,
         max: u64,
     },
+    /// A whole number and a unit, `512B`, `64KiB`, `8MiB` or `1GiB`, from
+    /// `min` to `max` bytes.
+    Size {
+        min: u64,
+        max: u64,
+    },
     /// `host:port`.
     HostPort,
-    /// `instance/model`, or `""` for none.
+    /// `profile/model`, or `""` for none.
     ModelRef,
     /// An environment variable name.
     EnvName,
@@ -55,14 +61,20 @@ pub enum StrRule {
     CredentialPath,
     /// An absolute path or one under `~/`, or `""` for none.
     PathOrEmpty,
+    /// An `http://` or `https://` URL with a host.
+    HttpUrl,
     /// `botmemd`, `off`, an absolute path or a path under `~/` to a Unix
     /// socket, or an `http://` or `https://` URL.
     MemoryServer,
     /// `managed`, or a `postgres://` or `postgresql://` URL that names a user
     /// and holds no password. See `database_url`.
     DatabaseUrl,
-    /// A preset name (lowercase letters, digits and `-`), or `""` for none.
+    /// A name (lowercase letters, digits and `-`), or `""` for none.
     NameOrEmpty,
+    /// A name: lowercase letters, digits and `-`.
+    Name,
+    /// A UUID in lowercase hexadecimal, `8-4-4-4-12`.
+    Uuid,
     /// Any string, and a secret: shown only as [`REDACTED`]. See [`SecretString`].
     Secret,
 }
@@ -74,6 +86,7 @@ impl Kind {
             Self::Bool => "boolean",
             Self::Integer { .. } => "integer",
             Self::Str(StrRule::Duration { .. } | StrRule::DurationOrEmpty { .. }) => "duration",
+            Self::Str(StrRule::Size { .. }) => "size",
             Self::Str(_) => "string",
             Self::List(_) => "array of strings",
             Self::Map(StrRule::Secret) => "table of secret strings",
@@ -217,6 +230,7 @@ impl StrRule {
                     parse_duration(s, min, max).map(drop)
                 };
             }
+            Self::Size { min, max } => return parse_size(s, min, max).map(drop),
             Self::HostPort => s
                 .rsplit_once(':')
                 .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok()),
@@ -248,7 +262,12 @@ impl StrRule {
                         .map_err(|reason| format!("is not {}: {reason}", self.describe()))
                 };
             }
+            Self::HttpUrl => ["http://", "https://"]
+                .iter()
+                .any(|scheme| s.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty())),
             Self::NameOrEmpty => s.is_empty() || Name::new(s).is_ok(),
+            Self::Name => Name::new(s).is_ok(),
+            Self::Uuid => is_uuid(s),
         };
         if ok {
             Ok(())
@@ -265,11 +284,13 @@ impl StrRule {
             Self::OneOf(_) => "an allowed value",
             Self::Duration { .. } => "a duration such as `30s`, `5m`, `2h` or `14d`",
             Self::DurationOrEmpty { .. } => "a duration such as `5m`, or empty",
+            Self::Size { .. } => "a size such as `512B`, `64KiB`, `8MiB` or `1GiB`",
             Self::HostPort => "`host:port`",
-            Self::ModelRef => "`instance/model` or empty",
+            Self::ModelRef => "`profile/model` or empty",
             Self::EnvName => "an environment variable name",
             Self::CredentialPath => "an absolute path or a path under `~/`",
             Self::PathOrEmpty => "an absolute path, a path under `~/`, or empty",
+            Self::HttpUrl => "an `http://` or `https://` URL",
             Self::MemoryServer => {
                 "`botmemd`, `off`, a socket path, or an `http://` or `https://` URL"
             }
@@ -277,8 +298,21 @@ impl StrRule {
                 "`managed`, or a `postgres://user@host/database` URL with no password"
             }
             Self::NameOrEmpty => "a name of lowercase letters, digits and `-`, or empty",
+            Self::Name => "a name of lowercase letters, digits and `-`",
+            Self::Uuid => {
+                "a UUID in lowercase hexadecimal, such as `0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7`"
+            }
         }
     }
+}
+
+/// Whether `s` is `8-4-4-4-12` lowercase hexadecimal digits.
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
 }
 
 fn expected(what: &str) -> String {
@@ -322,6 +356,48 @@ fn parse_duration(s: &str, min: u64, max: u64) -> Result<StdDuration, String> {
             format_duration(max)
         )),
     }
+}
+
+pub const KIB: u64 = 1024;
+pub const MIB: u64 = 1024 * KIB;
+pub const GIB: u64 = 1024 * MIB;
+
+const SIZE_UNITS: [(&str, u64); 4] = [("GiB", GIB), ("MiB", MIB), ("KiB", KIB), ("B", 1)];
+
+/// Parses a size of `min` to `max` bytes. A number too large for any unit is
+/// outside the bounds, never a wrapped value.
+fn parse_size(s: &str, min: u64, max: u64) -> Result<u64, String> {
+    let shape = || format!("`{s}` is not a size such as `512B`, `64KiB`, `8MiB` or `1GiB`");
+    let unit_at = s.find(|c: char| !c.is_ascii_digit()).ok_or_else(shape)?;
+    let (_, unit) = SIZE_UNITS
+        .iter()
+        .find(|(name, _)| *name == &s[unit_at..])
+        .filter(|_| unit_at > 0)
+        .ok_or_else(shape)?;
+    let bytes = s[..unit_at]
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(*unit));
+    match bytes {
+        Some(bytes) if (min..=max).contains(&bytes) => Ok(bytes),
+        _ => Err(format!(
+            "`{s}` is outside `{}` to `{}`",
+            format_size(min),
+            format_size(max)
+        )),
+    }
+}
+
+/// Bytes written in the largest unit that divides them, such as `64KiB`.
+pub(crate) fn format_size(bytes: u64) -> String {
+    if bytes == 0 {
+        return "0B".to_owned();
+    }
+    let (name, unit) = SIZE_UNITS
+        .iter()
+        .find(|(_, unit)| bytes.is_multiple_of(*unit))
+        .unwrap_or(&("B", 1));
+    format!("{}{name}", bytes / unit)
 }
 
 /// Seconds written in the largest unit that divides them, such as `7d`.
@@ -395,45 +471,10 @@ impl ConfigValue for u16 {
     }
 }
 
-/// A whole percentage from 0 to 1000.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Percent(u16);
-
-impl Percent {
-    pub fn get(self) -> u16 {
-        self.0
-    }
-}
-
-impl ConfigValue for Percent {
-    const KIND: Kind = Kind::Integer { min: 0, max: 1000 };
-    fn parse(value: &Value) -> Result<Self, String> {
-        Self::KIND.check(value)?;
-        let n = value.as_integer().ok_or_else(|| expected("an integer"))?;
-        u16::try_from(n).map(Self).map_err(|e| e.to_string())
-    }
-}
-
-/// How many sessions a provider instance runs at once, from 1 to 64.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MaxSessions(std::num::NonZeroU8);
-
-impl MaxSessions {
-    pub fn get(self) -> std::num::NonZeroUsize {
-        self.0.into()
-    }
-}
-
-impl ConfigValue for MaxSessions {
-    const KIND: Kind = Kind::Integer { min: 1, max: 64 };
-    fn parse(value: &Value) -> Result<Self, String> {
-        Self::KIND.check(value)?;
-        let n = value.as_integer().ok_or_else(|| expected("an integer"))?;
-        std::num::NonZeroU8::try_from(u8::try_from(n).map_err(|e| e.to_string())?)
-            .map(Self)
-            .map_err(|e| e.to_string())
-    }
-}
+mod access;
+mod bounded;
+pub use access::{Group, ReportsTo, Target};
+pub use bounded::{MaxHops, MaxSessions, Percent};
 
 /// Where the memory server is. See `memory.server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -508,6 +549,24 @@ impl<const MIN: u64, const MAX: u64> Scalar for Duration<MIN, MAX> {
     }
 }
 
+/// A number of bytes from `MIN` to `MAX`, written as a whole number and a
+/// unit: `512B`, `64KiB`, `8MiB`, `1GiB`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size<const MIN: u64, const MAX: u64>(u64);
+
+impl<const MIN: u64, const MAX: u64> Size<MIN, MAX> {
+    pub fn bytes(self) -> u64 {
+        self.0
+    }
+}
+
+impl<const MIN: u64, const MAX: u64> Scalar for Size<MIN, MAX> {
+    const RULE: StrRule = StrRule::Size { min: MIN, max: MAX };
+    fn parse_str(s: &str) -> Result<Self, String> {
+        parse_size(s, MIN, MAX).map(Self)
+    }
+}
+
 /// A duration as [`Duration`], or `""` meaning never or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaybeDuration<const MIN: u64, const MAX: u64>(Option<StdDuration>);
@@ -530,7 +589,7 @@ impl<const MIN: u64, const MAX: u64> Scalar for MaybeDuration<MIN, MAX> {
 }
 
 /// A preset name: lowercase ASCII letters, digits and `-`. Names bots,
-/// profiles, workflows and project scripts, and is safe to use as a file name.
+/// presets, workflows and project scripts, and is safe to use as a file name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Name(String);
 
@@ -550,6 +609,13 @@ impl Name {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl Scalar for Name {
+    const RULE: StrRule = StrRule::Name;
+    fn parse_str(s: &str) -> Result<Self, String> {
+        Self::new(s)
     }
 }
 
@@ -612,15 +678,19 @@ string_newtype! {
     EnvName => StrRule::EnvName;
     /// A path to a file that holds a credential. Never the credential itself.
     CredentialPath => StrRule::CredentialPath;
+    /// An `http://` or `https://` URL.
+    HttpUrl => StrRule::HttpUrl;
     /// The name of a bot, or empty.
     NameRef => StrRule::NameOrEmpty;
+    /// A UUID, such as a bot's id.
+    Uuid => StrRule::Uuid;
 }
 
 /// How a secret prints.
 pub const REDACTED: &str = "<redacted>";
 
 /// A value the schema marks secret, such as the value of a variable in
-/// `providers.<instance>.env`. `Debug` and `Display` print [`REDACTED`]; only
+/// `profiles.<profile>.env`. `Debug` and `Display` print [`REDACTED`]; only
 /// [`expose_secret`](Self::expose_secret) returns the text.
 ///
 /// ```
@@ -647,7 +717,7 @@ pub const REDACTED: &str = "<redacted>";
 pub struct SecretString(String);
 
 impl SecretString {
-    /// The secret itself. Only the provider adapter, which sets a child
+    /// The secret itself. Only the harness adapter, which sets a child
     /// process's environment, reads it.
     pub fn expose_secret(&self) -> &str {
         &self.0
@@ -673,7 +743,7 @@ impl Scalar for SecretString {
     }
 }
 
-/// `instance/model`, or empty for none.
+/// `profile/model`, or empty for none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRef(String);
 
@@ -682,7 +752,7 @@ impl ModelRef {
         &self.0
     }
 
-    /// The provider instance and the model id, or `None` when empty.
+    /// The profile and the model id, or `None` when empty.
     pub fn parts(&self) -> Option<(&str, &str)> {
         self.0.split_once('/')
     }
@@ -700,7 +770,7 @@ impl Scalar for ModelRef {
 macro_rules! choice {
     ($($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? })*) => {$(
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         pub enum $name { $($variant),+ }
 
         impl $name {
@@ -743,7 +813,10 @@ choice! {
         ConventionalCommits = "conventional_commits",
         Custom = "custom",
     }
-    Driver { Claude = "claude", Codex = "codex" }
+    /// The agent program a profile runs: a vendor's harness, or botd's own.
+    HarnessKind { Claude = "claude", Codex = "codex", Pi = "pi", Acp = "acp", Botd = "botd" }
+    /// The wire format a provider's API speaks.
+    Api { Mistral = "mistral", Openai = "openai" }
     Rex { Auto = "auto", Off = "off" }
     Border { Rounded = "rounded", Plain = "plain", Thick = "thick", Double = "double", None = "none" }
     Panes { Relaxed = "relaxed", Boxed = "boxed", Compact = "compact" }
@@ -763,6 +836,15 @@ choice! {
     ToolClass { Web = "web", Read = "read", Edit = "edit", Shell = "shell" }
     AskMode { Once = "once", Continue = "continue", Tui = "tui" }
     AskIn { Scratch = "scratch", Here = "here" }
+    // The two below run from the narrowest to the widest, so `>` says one is wider than another.
+    Oversee { None = "none", Reports = "reports", Team = "team" }
+    CreateBots { No = "no", Ask = "ask", Yes = "yes" }
+    AskStep {
+        MessageBot = "message_bot",
+        HandOffTask = "hand_off_task",
+        StartWorker = "start_worker",
+        CreateBot = "create_bot",
+    }
 }
 
 /// One model option's value.

@@ -1,5 +1,5 @@
-//! A provider instance runs at most its cap of sessions: a turn past the
-//! cap closes the instance's longest-idle session, or waits until one
+//! A profile runs at most its cap of sessions: a turn past the
+//! cap closes the profile's longest-idle session, or waits until one
 //! closes.
 
 mod support;
@@ -7,18 +7,18 @@ mod support;
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use botd_domain::{ProviderInstanceId, ThreadId, TurnPhase};
+use botd_domain::{ProfileId, ThreadId, TurnPhase};
 use botd_engine::{Engine, SessionCount};
 use support::{
-    Env, PROVIDER, Setup, answer, command, count_lines, create_other, create_thread, phase, send,
+    Env, HARNESS, Setup, answer, command, count_lines, create_other, create_thread, phase, send,
     send_on, turn, wait_phase, wait_until_on,
 };
 
 const OTHER: ThreadId = ThreadId::from_u128(0x8);
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 fn capped_at_one(script: &str) -> Setup {
@@ -29,7 +29,7 @@ fn capped_at_one(script: &str) -> Setup {
 }
 
 fn running(engine: &Engine) -> usize {
-    let SessionCount { running, max } = engine.sessions(&ProviderInstanceId(PROVIDER.to_owned()));
+    let SessionCount { running, max } = engine.sessions(&ProfileId(HARNESS.to_owned()));
     assert_eq!(max, NonZeroUsize::new(1));
     running
 }

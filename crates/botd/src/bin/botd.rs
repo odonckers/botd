@@ -28,7 +28,7 @@ enum Command {
     #[command(subcommand)]
     Service(service::Service),
     /// Show whether botd and botmemd are installed and running, where
-    /// their sockets and data are, and each provider instance's sessions.
+    /// their sockets and data are, and each profile's sessions.
     Status,
 }
 

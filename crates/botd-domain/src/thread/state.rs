@@ -4,14 +4,18 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hops::Hops;
 use crate::id::{
-    ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, StreamVersion, ThreadId,
+    InboxId, ItemId, NativeThreadRef, ProfileId, ProjectId, RequestId, StreamVersion, ThreadId,
     Timestamp, TurnId,
 };
 use crate::rejection::Rejection;
+
+use super::{Decision, InboxEntry};
 use crate::vocab::{
-    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    RequestDetails, RequestResolution, ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage,
+    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode, Priming,
+    RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnCheckpoint,
+    TurnOutcome, Usage,
 };
 
 /// The phases of `state.engine::thread_run`.
@@ -55,7 +59,7 @@ impl TurnPhase {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TurnSettings {
-    pub provider: ProviderInstanceId,
+    pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
 }
@@ -87,11 +91,21 @@ pub struct Turn {
     pub(super) state: TurnState,
     pub(super) settings: Option<TurnSettings>,
     pub(super) interrupt_requested: bool,
-    /// The provider confirmed it started the turn.
+    /// The harness confirmed it started the turn.
     pub(super) ran: bool,
-    /// The provider dropped the prompt without acting on it.
+    /// The inbox item this turn delivers, if it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) carries: Option<InboxId>,
+    /// How many steps between bots led to this turn. A person's message is
+    /// none, and an item's is carried on to the turn that delivers it.
+    #[serde(default, skip_serializing_if = "Hops::is_zero")]
+    pub(super) hops: Hops,
+    /// The harness dropped the prompt without acting on it.
     pub(super) prompt_dropped: bool,
     pub(super) usage: Option<Usage>,
+    /// What the memory server offered the turn, when the turn's bot has memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) priming: Option<Priming>,
     /// Items of this turn still in progress, in the order they opened.
     #[serde(skip)]
     pub(super) open_items: Vec<ItemId>,
@@ -151,30 +165,45 @@ impl Turn {
     }
 
     /// Whether a client asked to interrupt the turn. While the turn has not
-    /// finished, the engine owes the provider an interrupt.
+    /// finished, the engine owes the harness an interrupt.
     pub const fn interrupt_requested(&self) -> bool {
         self.interrupt_requested
     }
 
-    /// Whether the provider confirmed it started the turn, so it received
+    /// Whether the harness confirmed it started the turn, so it received
     /// the prompt. A turn that ended before that, or that recovery settled
-    /// first, may never have reached the provider.
+    /// first, may never have reached the harness.
     pub const fn reached_running(&self) -> bool {
         self.ran
     }
 
-    /// Whether the provider said it dropped the prompt without acting on it.
+    /// The inbox item this turn delivers, when its message is one.
+    pub const fn carries(&self) -> Option<InboxId> {
+        self.carries
+    }
+
+    /// How many steps between bots led to this turn.
+    pub const fn hops(&self) -> Hops {
+        self.hops
+    }
+
+    /// Whether the harness said it dropped the prompt without acting on it.
     pub const fn prompt_dropped(&self) -> bool {
         self.prompt_dropped
     }
 
-    /// The prompt reached the agent: the turn ran and the provider did not
+    /// The prompt reached the agent: the turn ran and the harness did not
     /// drop it.
     pub const fn prompt_delivered(&self) -> bool {
         self.ran && !self.prompt_dropped
     }
 
-    /// The latest running total the provider reported.
+    /// The latest running total the harness reported.
+    /// What the memory server offered this turn, when it was primed.
+    pub const fn priming(&self) -> Option<&Priming> {
+        self.priming.as_ref()
+    }
+
     pub const fn usage(&self) -> Option<Usage> {
         self.usage
     }
@@ -221,7 +250,7 @@ impl Item {
     }
 }
 
-/// Read model of one provider approval or question.
+/// Read model of one harness approval or question.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Request {
@@ -360,12 +389,12 @@ impl<K: Ord + Copy, V> Indexed<K, V> {
     }
 }
 
-/// A thread's native conversation and the provider instance that issued
+/// A thread's native conversation and the profile that issued
 /// its reference.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NativeBinding {
-    pub provider: ProviderInstanceId,
+    pub profile: ProfileId,
     pub native: NativeThreadRef,
 }
 
@@ -379,11 +408,12 @@ pub struct Thread {
     pub(super) id: ThreadId,
     pub(super) project: ProjectId,
     pub(super) title: String,
-    pub(super) provider: ProviderInstanceId,
+    pub(super) profile: ProfileId,
     pub(super) model: ModelSelection,
     pub(super) permission_mode: PermissionMode,
     pub(super) tools: Tools,
     pub(super) origin: ThreadOrigin,
+    pub(super) role: ThreadRole,
     pub(super) native: Option<NativeBinding>,
     pub(super) archived: bool,
     pub(super) created_at: Timestamp,
@@ -395,6 +425,10 @@ pub struct Thread {
     /// The position of the turn that started last. Turns start in queue
     /// order, so it is the only one that can be in flight.
     pub(super) last_started: Option<usize>,
+    /// What the thread has been given to read, oldest first.
+    pub(super) inbox: Vec<InboxEntry>,
+    /// What the thread asked the person, oldest first.
+    pub(super) decisions: Vec<Decision>,
     pub(super) items: Indexed<ItemId, Item>,
     pub(super) requests: Indexed<RequestId, Request>,
 }
@@ -412,8 +446,8 @@ impl Thread {
         &self.title
     }
 
-    pub const fn provider(&self) -> &ProviderInstanceId {
-        &self.provider
+    pub const fn profile(&self) -> &ProfileId {
+        &self.profile
     }
 
     /// The model the next turn starts with.
@@ -435,19 +469,38 @@ impl Thread {
         self.origin
     }
 
-    /// The provider's name for the thread's conversation, once a provider
-    /// named one, with the instance that named it.
+    /// What the thread is for: a session, or part of a bot.
+    pub const fn role(&self) -> ThreadRole {
+        self.role
+    }
+
+    /// What the thread was made of, as it stands: the title, the model and
+    /// the permission mode are the ones it has now.
+    pub fn spec(&self) -> ThreadSpec {
+        ThreadSpec {
+            project: self.project,
+            title: self.title.clone(),
+            profile: self.profile.clone(),
+            model: self.model.clone(),
+            permission_mode: self.permission_mode,
+            tools: self.tools.clone(),
+            origin: self.origin,
+        }
+    }
+
+    /// The harness's name for the thread's conversation, once a harness
+    /// named one, with the profile that named it.
     pub const fn native_thread(&self) -> Option<&NativeBinding> {
         self.native.as_ref()
     }
 
-    /// The conversation a new process of `provider` resumes: the bound
-    /// reference if that instance issued it. Another instance's reference
+    /// The conversation a new process of `harness` resumes: the bound
+    /// reference if that profile issued it. Another profile's reference
     /// means nothing to this one and is never offered to it.
-    pub fn resumable_by(&self, provider: &ProviderInstanceId) -> Option<&NativeThreadRef> {
+    pub fn resumable_by(&self, profile: &ProfileId) -> Option<&NativeThreadRef> {
         self.native
             .as_ref()
-            .filter(|b| &b.provider == provider)
+            .filter(|b| &b.profile == profile)
             .map(|b| &b.native)
     }
 

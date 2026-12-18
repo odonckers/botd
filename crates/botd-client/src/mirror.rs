@@ -183,8 +183,8 @@ impl ThreadMirror {
 #[cfg(test)]
 mod tests {
     use botd_domain::{
-        CommandId, ModelId, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId,
-        StreamVersion, Timestamp,
+        CommandId, ModelId, ModelSelection, PermissionMode, ProfileId, ProjectId, StreamVersion,
+        Timestamp,
     };
 
     use super::*;
@@ -208,16 +208,19 @@ mod tests {
         let mut mirror = ThreadMirror::from_snapshot(None, &snapshot);
         mirror.apply(Sequence(1), &record(1, None)).unwrap();
         let created = ThreadEvent::ThreadCreated {
-            project: ProjectId::from_u128(2),
-            title: "t".to_owned(),
-            provider: ProviderInstanceId("fake".to_owned()),
-            model: ModelSelection {
-                model: ModelId("m".to_owned()),
-                options: std::collections::BTreeMap::default(),
+            spec: botd_domain::ThreadSpec {
+                project: ProjectId::from_u128(2),
+                title: "t".to_owned(),
+                profile: ProfileId("fake".to_owned()),
+                model: ModelSelection {
+                    model: ModelId("m".to_owned()),
+                    options: std::collections::BTreeMap::default(),
+                },
+                permission_mode: PermissionMode::ApprovalRequired,
+                tools: botd_domain::Tools::all(),
+                origin: botd_domain::ThreadOrigin::Session,
             },
-            permission_mode: PermissionMode::ApprovalRequired,
-            tools: botd_domain::Tools::all(),
-            origin: botd_domain::ThreadOrigin::Session,
+            role: botd_domain::ThreadRole::Session,
         };
         mirror
             .apply(Sequence(2), &record(2, Some(created)))

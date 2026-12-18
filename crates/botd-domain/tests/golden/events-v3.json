@@ -1,0 +1,1473 @@
+[
+  {
+    "payload": {
+      "root": "/home/me/botd",
+      "title": "botd",
+      "type": "project_created"
+    },
+    "schema_version": 3,
+    "stream": "project:00000000-0000-0000-0000-000000000009"
+  },
+  {
+    "payload": {
+      "title": "botd rust",
+      "type": "project_renamed"
+    },
+    "schema_version": 3,
+    "stream": "project:00000000-0000-0000-0000-000000000009"
+  },
+  {
+    "payload": {
+      "type": "project_trusted"
+    },
+    "schema_version": 3,
+    "stream": "project:00000000-0000-0000-0000-000000000009"
+  },
+  {
+    "payload": {
+      "type": "project_untrusted"
+    },
+    "schema_version": 3,
+    "stream": "project:00000000-0000-0000-0000-000000000009"
+  },
+  {
+    "payload": {
+      "type": "project_removed"
+    },
+    "schema_version": 3,
+    "stream": "project:00000000-0000-0000-0000-000000000009"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "approval_required",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "title": "fix the parser",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "thread_created"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "role": {
+        "bot": "00000000-0000-0000-0000-0000000000b0",
+        "type": "standing"
+      },
+      "title": "chief",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "thread_created"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-0000000000b1"
+  },
+  {
+    "payload": {
+      "name": "chief",
+      "type": "bot_registered"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "name": "boss",
+      "type": "bot_renamed"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "description": "Your first bot.",
+      "type": "bot_described"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "thread": "00000000-0000-0000-0000-0000000000b1",
+      "title": "chief",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "standing_thread_opened"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "type": "bot_removed"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "type": "bot_revived"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "ask",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "title": "what does git rerere do",
+      "tools": [
+        "web",
+        "read"
+      ],
+      "type": "thread_created"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-0000000000a5"
+  },
+  {
+    "payload": {
+      "title": "parser",
+      "type": "thread_renamed"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "type": "thread_archived"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "type": "thread_unarchived"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "mode": "auto_accept_edits",
+      "type": "permission_mode_set"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "mode": "auto",
+      "type": "permission_mode_set"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "mode": "full_access",
+      "type": "permission_mode_set"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "sonnet"
+      },
+      "type": "model_set"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-000000000200",
+      "message": {
+        "attachments": [
+          {
+            "hash": "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+            "media_type": "text/plain",
+            "name": "log.txt"
+          }
+        ],
+        "text": "make the tests pass"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-000000000202",
+      "message": {
+        "text": "and then commit"
+      },
+      "turn": "00000000-0000-0000-0000-000000000101",
+      "type": "turn_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "turn": "00000000-0000-0000-0000-000000000101",
+      "type": "turn_cancelled"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "permission_mode": "approval_required",
+      "provider": "claude",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_starting"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "priming": {
+        "decision_id": "01934f6a-0000-7000-8000-000000000000",
+        "refs": [
+          "0193a1b2"
+        ]
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_primed"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_running"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "interrupt_requested"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "kind": "assistant_message",
+        "text": "Done."
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "status": "completed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "kind": "reasoning",
+        "text": "Look at the lexer."
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "status": "completed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "command": "cargo test",
+        "kind": "command"
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "command": "cargo fmt --check",
+        "kind": "command"
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "result": {
+          "exit_code": 0,
+          "kind": "command",
+          "output": ""
+        },
+        "status": "completed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "command": "cargo build",
+        "kind": "command"
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "result": {
+          "exit_code": 101,
+          "kind": "command",
+          "output": "error[E0425]: cannot find value `x`"
+        },
+        "status": "failed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "command": "rm -rf target",
+        "kind": "command"
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "status": "failed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "files": [
+          {
+            "change": "modify",
+            "path": "src/lexer.rs"
+          },
+          {
+            "change": "add",
+            "path": "src/new.rs"
+          },
+          {
+            "change": "delete",
+            "path": "src/old.rs"
+          }
+        ],
+        "kind": "file_change"
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "input": {
+          "query": "lexer"
+        },
+        "kind": "tool",
+        "name": "mcp__search"
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "status": "interrupted"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "content": {
+        "kind": "plan",
+        "text": "1. read\n2. fix"
+      },
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "status": "completed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_recorded"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "status": "interrupted"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_closed"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "result": {
+          "exit_code": 0,
+          "kind": "command",
+          "output": "test result: ok"
+        },
+        "status": "completed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_closed"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "result": {
+          "kind": "command",
+          "output": "Killed"
+        },
+        "status": "failed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_closed"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "status": "failed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_closed"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "result": {
+          "is_error": false,
+          "kind": "tool",
+          "output": [
+            "src/lexer.rs"
+          ]
+        },
+        "status": "completed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_closed"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-000000000201",
+      "outcome": {
+        "result": {
+          "is_error": true,
+          "kind": "tool",
+          "output": "search index unavailable"
+        },
+        "status": "failed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "item_closed"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "details": {
+        "action": "command",
+        "kind": "approval",
+        "options": [
+          {
+            "id": "allow",
+            "label": "ALLOW"
+          },
+          {
+            "id": "deny",
+            "label": "DENY"
+          }
+        ],
+        "summary": "run cargo test"
+      },
+      "request": "00000000-0000-0000-0000-000000000300",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_opened"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "details": {
+        "action": "file_change",
+        "kind": "approval",
+        "options": [
+          {
+            "description": "Apply this edit",
+            "id": "allow",
+            "label": "ALLOW"
+          },
+          {
+            "description": "Apply edits like this without asking",
+            "id": "always",
+            "label": "ALWAYS"
+          }
+        ],
+        "summary": "edit src/lexer.rs"
+      },
+      "request": "00000000-0000-0000-0000-000000000302",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_opened"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "details": {
+        "action": "file_read",
+        "kind": "approval",
+        "options": [
+          {
+            "id": "allow",
+            "label": "ALLOW"
+          },
+          {
+            "id": "deny",
+            "label": "DENY"
+          }
+        ],
+        "summary": "read ../secrets.env"
+      },
+      "request": "00000000-0000-0000-0000-000000000303",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_opened"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "details": {
+        "action": "tool",
+        "kind": "approval",
+        "options": [
+          {
+            "id": "allow",
+            "label": "ALLOW"
+          },
+          {
+            "id": "deny",
+            "label": "DENY"
+          }
+        ],
+        "summary": "call mcp__search"
+      },
+      "request": "00000000-0000-0000-0000-000000000304",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_opened"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "details": {
+        "action": "other",
+        "kind": "approval",
+        "options": [
+          {
+            "id": "allow",
+            "label": "ALLOW"
+          },
+          {
+            "id": "deny",
+            "label": "DENY"
+          }
+        ],
+        "summary": "fetch https://docs.rs"
+      },
+      "request": "00000000-0000-0000-0000-000000000305",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_opened"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "details": {
+        "kind": "question",
+        "questions": [
+          {
+            "free_text": true,
+            "id": "branch",
+            "multi_select": false,
+            "options": [
+              {
+                "description": "the default",
+                "id": "main",
+                "label": "MAIN"
+              },
+              {
+                "id": "dev",
+                "label": "DEV"
+              }
+            ],
+            "prompt": "Which branch?"
+          },
+          {
+            "free_text": false,
+            "id": "checks",
+            "multi_select": true,
+            "options": [
+              {
+                "id": "fmt",
+                "label": "FMT"
+              },
+              {
+                "id": "clippy",
+                "label": "CLIPPY"
+              }
+            ],
+            "prompt": "Which checks?"
+          },
+          {
+            "free_text": true,
+            "id": "why",
+            "multi_select": false,
+            "prompt": "Why?"
+          }
+        ]
+      },
+      "request": "00000000-0000-0000-0000-000000000301",
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_opened"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "request": "00000000-0000-0000-0000-000000000300",
+      "resolution": {
+        "answer": {
+          "kind": "choose",
+          "option": "allow"
+        },
+        "kind": "answered"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_resolved"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "request": "00000000-0000-0000-0000-000000000301",
+      "resolution": {
+        "answer": {
+          "answers": {
+            "branch": {
+              "selected": [
+                "main"
+              ]
+            },
+            "checks": {
+              "selected": [
+                "fmt",
+                "clippy"
+              ]
+            },
+            "why": {
+              "text": "release"
+            }
+          },
+          "kind": "answers"
+        },
+        "kind": "answered"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_resolved"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "request": "00000000-0000-0000-0000-000000000301",
+      "resolution": {
+        "kind": "withdrawn"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_resolved"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "request": "00000000-0000-0000-0000-000000000301",
+      "resolution": {
+        "kind": "expired"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "request_resolved"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "usage_recorded",
+      "usage": {
+        "cache_read_tokens": 900,
+        "cache_write_tokens": 200,
+        "input_tokens": 1200,
+        "output_tokens": 340
+      }
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "outcome": {
+        "kind": "completed"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_finishing"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "outcome": {
+        "kind": "interrupted"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_finishing"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "outcome": {
+        "kind": "failed",
+        "message": "rate limited"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_finishing"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "checkpoint": {
+        "commit": "9fceb02d0ae598e95dc970b74767f19372d61af8",
+        "kind": "captured"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_settled"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "checkpoint": {
+        "kind": "failed",
+        "reason": "timeout"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_settled"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "checkpoint": {
+        "kind": "not_captured"
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_settled"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "native": "9b2c4d1e-session",
+      "provider": "claude-work",
+      "type": "native_thread_bound"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "prompt_dropped"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "role": {
+        "bot": "00000000-0000-0000-0000-0000000000b0",
+        "parent": "00000000-0000-0000-0000-0000000000b1",
+        "task": "00000000-0000-0000-0000-00000000007a",
+        "type": "worker"
+      },
+      "title": "port the lexer",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "thread_created"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-0000000000b2"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "role": {
+        "type": "unknown"
+      },
+      "title": "from a newer botd",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "thread_created"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-0000000000b3"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b0",
+      "source": {
+        "task": "00000000-0000-0000-0000-00000000007a",
+        "type": "task"
+      },
+      "text": "New task: port the lexer",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "hops": 1,
+      "item": "00000000-0000-0000-0000-0000000001b1",
+      "source": {
+        "task": "00000000-0000-0000-0000-00000000007a",
+        "thread": "00000000-0000-0000-0000-0000000000b2",
+        "type": "worker_result"
+      },
+      "text": "The worker finished.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "hops": 2,
+      "item": "00000000-0000-0000-0000-0000000001b2",
+      "source": {
+        "from": "00000000-0000-0000-0000-0000000000b2",
+        "type": "message"
+      },
+      "text": "Which branch?",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "hops": 1,
+      "item": "00000000-0000-0000-0000-0000000001b5",
+      "source": {
+        "from": "00000000-0000-0000-0000-0000000000b2",
+        "type": "bot_message"
+      },
+      "text": "Message from bot writer.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "hops": 2,
+      "item": "00000000-0000-0000-0000-0000000001b6",
+      "source": {
+        "from": "00000000-0000-0000-0000-0000000000b2",
+        "type": "escalation"
+      },
+      "text": "Escalation from bot writer.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "hops": 1,
+      "item": "00000000-0000-0000-0000-0000000001b7",
+      "source": {
+        "handed": "00000000-0000-0000-0000-00000000007e",
+        "type": "handed_off"
+      },
+      "text": "The task you handed over ended.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b3",
+      "source": {
+        "type": "restart"
+      },
+      "text": "You were restarted.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b4",
+      "source": {
+        "capture": "00000000-0000-0000-0000-0000000000ca",
+        "type": "capture"
+      },
+      "text": "The person handed you a thought.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000000d1",
+      "source": {
+        "decision": "00000000-0000-0000-0000-0000000000d1",
+        "type": "answer"
+      },
+      "text": "The person answered your decision.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b2",
+      "type": "inbox_dropped"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "decision": "00000000-0000-0000-0000-0000000000d1",
+      "kind": "question",
+      "options": [
+        "main",
+        "dev"
+      ],
+      "question": "Which branch?",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "decision": "00000000-0000-0000-0000-0000000000d5",
+      "gate": {
+        "arguments": {
+          "bot": "writer",
+          "text": "Please draft it."
+        },
+        "hops": 2,
+        "tool": "message_bot"
+      },
+      "kind": "approval",
+      "question": "Message to bot `writer`:\n\nPlease draft it.",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "decision": "00000000-0000-0000-0000-0000000000d2",
+      "kind": "question",
+      "question": "Why is the build red?",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "cause": "memory_unreachable",
+      "decision": "00000000-0000-0000-0000-0000000000d3",
+      "kind": "attention",
+      "question": "The memory server could not be reached.",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "bot": "00000000-0000-0000-0000-0000000000b0",
+      "cause": "hop_limit",
+      "decision": "00000000-0000-0000-0000-0000000000d6",
+      "kind": "attention",
+      "options": [
+        "ok"
+      ],
+      "question": "A chain of steps between bots reached the limit.",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000ca",
+      "cause": "capture_unfiled",
+      "decision": "00000000-0000-0000-0000-0000000000d4",
+      "kind": "attention",
+      "question": "A thought you handed the bot is not filed.",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "answer": {
+        "kind": "choose",
+        "option": "main"
+      },
+      "decision": "00000000-0000-0000-0000-0000000000d1",
+      "type": "decision_answered"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "answer": {
+        "kind": "text",
+        "text": "A flaky test."
+      },
+      "decision": "00000000-0000-0000-0000-0000000000d2",
+      "type": "decision_answered"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "decision": "00000000-0000-0000-0000-0000000000d3",
+      "type": "decision_withdrawn"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "carries": "00000000-0000-0000-0000-0000000001b0",
+      "hops": 1,
+      "item": "00000000-0000-0000-0000-000000000203",
+      "message": {
+        "text": "New task: port the lexer"
+      },
+      "turn": "00000000-0000-0000-0000-000000000102",
+      "type": "turn_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "brief": "Port the lexer to the new token type.",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "title": "port the lexer",
+      "type": "task_submitted"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Tidy up.",
+      "task": "00000000-0000-0000-0000-00000000007b",
+      "title": "tidy",
+      "type": "task_submitted"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_started"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "line": "reading the lexer",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_reported"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Port the lexer's tests.",
+      "parent": "00000000-0000-0000-0000-00000000007a",
+      "task": "00000000-0000-0000-0000-00000000007c",
+      "title": "tests",
+      "type": "subtask_created"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "first": {
+        "hops": 1,
+        "item": "00000000-0000-0000-0000-000000000200",
+        "message": {
+          "text": "Port the lexer."
+        },
+        "turn": "00000000-0000-0000-0000-000000000100"
+      },
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "parent": "00000000-0000-0000-0000-0000000000b1",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "thread": "00000000-0000-0000-0000-0000000000b2",
+      "title": "port the lexer",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "worker_started"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Check the facts in the post.",
+      "chain": [
+        "00000000-0000-0000-0000-0000000000b0"
+      ],
+      "handed": "00000000-0000-0000-0000-00000000007e",
+      "hops": 1,
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "title": "check the facts",
+      "to": "00000000-0000-0000-0000-0000000000b2",
+      "type": "task_handed_off"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Check the facts in the post.",
+      "hops": 1,
+      "origin": {
+        "bot": "00000000-0000-0000-0000-0000000000b1",
+        "chain": [
+          "00000000-0000-0000-0000-0000000000b1"
+        ]
+      },
+      "task": "00000000-0000-0000-0000-00000000007e",
+      "title": "check the facts",
+      "type": "task_received"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "handed": "00000000-0000-0000-0000-00000000007e",
+      "outcome": "done: all true",
+      "type": "handed_off_ended"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "outcome": {
+        "result": "done",
+        "summary": "ported"
+      },
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_finished"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "outcome": {
+        "reason": "the lexer is gone",
+        "result": "failed"
+      },
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_finished"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_cancelled"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000ca",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "text": "remember to port the lexer's tests",
+      "type": "capture_stored"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000cb",
+      "text": "buy milk",
+      "type": "capture_stored"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000ca",
+      "filing": "note",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "capture_filed"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000cb",
+      "filing": "subtask",
+      "task": "00000000-0000-0000-0000-00000000007c",
+      "type": "capture_filed"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000cc",
+      "filing": "task",
+      "task": "00000000-0000-0000-0000-00000000007d",
+      "type": "capture_filed"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "note": "the person wants the tests ported too",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_noted"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Buy milk.",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "task": "00000000-0000-0000-0000-00000000007d",
+      "title": "buy milk",
+      "type": "task_created"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Tidy the desk.",
+      "task": "00000000-0000-0000-0000-00000000007e",
+      "title": "tidy the desk",
+      "type": "task_created"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  }
+]

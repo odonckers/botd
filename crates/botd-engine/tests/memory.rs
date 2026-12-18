@@ -36,7 +36,10 @@ async fn start(
         call_timeout: Duration::from_secs(10),
         session_idle_timeout: Duration::from_secs(600),
         max_sessions: std::collections::BTreeMap::new(),
+        bots: Some(botd_engine::BotsConfig::default()),
         memory,
+        activity: botd_engine::ActivityConfig::new(dir.join("attachments")),
+        tool_endpoint: None,
     })
     .await
     .unwrap();

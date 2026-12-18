@@ -1,15 +1,16 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    BotName, CommandId, Delta, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind,
-    ModelSelection, PermissionMode, ProjectCommand, ProjectId, ProviderCapabilities,
-    ProviderInstanceId, Rejection, Sequence, StreamVersion, ThreadCommand, ThreadEvent, ThreadId,
-    ThreadStream, Timestamp,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId, Delta,
+    HarnessCapabilities, InboxId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind,
+    ModelSelection, PermissionMode, ProfileId, ProjectCommand, ProjectId, ProjectSelector,
+    Rejection, Sequence, StreamVersion, TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream,
+    Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::shell::{ShellEvent, ShellSnapshot};
+use crate::shell::{ShellEvent, ShellSnapshot, TaskDetail};
 
 /// The id a request and its response or error share. The client picks it
 /// and must not reuse one on a connection while its request is open.
@@ -97,6 +98,45 @@ pub enum RequestBody {
         command_id: CommandId,
         command: ProjectCommand,
     },
+    /// Sends a command to a bot, with the same retry rule.
+    BotCommand {
+        bot: BotId,
+        command_id: CommandId,
+        command: BotCommand,
+    },
+    /// Hands a bot work, which the bot files as a task. The task's id comes
+    /// from `command_id`, so a retry under the same id files no second task.
+    SubmitTask {
+        command_id: CommandId,
+        /// The work, in the person's words.
+        prompt: String,
+        /// The bot's name. Absent means the server's default bot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<BotName>,
+        /// Where the work happens. Absent means the bot's home.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectSelector>,
+        /// A line to show for the task. Absent means the prompt's first line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    /// Reads one task in full.
+    ReadTask { task: TaskId },
+    /// Hands a bot a loose thought, which the bot files as a note, a subtask
+    /// or a task. The capture's id comes from `command_id`, so a retry under
+    /// the same id stores no second thought.
+    Capture {
+        command_id: CommandId,
+        /// The thought, in the person's words.
+        text: String,
+        /// The bot's name. Absent means the server's default bot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<BotName>,
+        /// Where a task made from the thought runs. Absent means the bot's
+        /// home.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectSelector>,
+    },
     /// Fetches the output body of a command or tool item, which a thread
     /// snapshot leaves out.
     ItemOutput { thread: ThreadId, item: ItemId },
@@ -108,6 +148,13 @@ pub enum RequestBody {
         mind: Mind,
         call: MemoryCall,
     },
+    /// Reads the activity log as the connection's role: an operator reads
+    /// everything, an agent the rows of its own session or bot.
+    QueryActivity { query: ActivityQuery },
+    /// Deletes the steps recorded before an instant, which is a duration
+    /// ago, a date or an RFC 3339 instant. Never deletes an event. An
+    /// operator only.
+    PruneActivity { before: ActivityBound },
 }
 
 /// What a subscription follows.
@@ -180,7 +227,7 @@ pub enum Role {
     /// Read and subscribe. Every request that would change state is
     /// refused with `forbidden`.
     Observer,
-    /// A provider agent the server started, connected on the local socket.
+    /// A harness agent the server started, connected on the local socket.
     /// Reads like an observer and can never answer a decision.
     Agent,
     /// A role this build does not know, from a newer server. Treat it as
@@ -220,6 +267,28 @@ pub enum ResponseBody {
     Memory {
         answer: MemoryAnswer,
     },
+    /// What the activity log holds for a `query_activity` request.
+    Activity {
+        answer: ActivityAnswer,
+    },
+    /// How many steps a `prune_activity` request deleted.
+    Pruned {
+        steps: u64,
+    },
+    /// The task a `submit_task` request filed, and the bot that took it.
+    TaskSubmitted {
+        task: TaskId,
+        bot: BotId,
+    },
+    /// What a `read_task` request found.
+    Task {
+        task: Box<TaskDetail>,
+    },
+    /// The capture a `capture` request stored, and the bot that took it.
+    CaptureStored {
+        capture: InboxId,
+        bot: BotId,
+    },
 }
 
 /// What a command did.
@@ -244,38 +313,43 @@ pub enum CommandOutcome {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ServerInfo {
     pub name: String,
-    pub providers: Vec<ProviderInfo>,
+    pub profiles: Vec<ProfileInfo>,
     pub defaults: ThreadDefaults,
     /// The root of the `asks` project on the server's machine. A thread in
     /// a project with this root runs in a folder of its own under it.
     pub asks: String,
+    /// The name of the bot a client attaches to when the person names none,
+    /// which is the server's `[bots] default`. The server may have no bot of
+    /// that name. Absent when the server names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_bot: Option<String>,
 }
 
-/// One provider instance the server can run threads on.
+/// One profile the server can run threads on.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ProviderInfo {
-    pub instance: ProviderInstanceId,
-    pub capabilities: ProviderCapabilities,
+pub struct ProfileInfo {
+    pub profile: ProfileId,
+    pub capabilities: HarnessCapabilities,
     /// Absent from a server that does not report them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sessions: Option<ProviderSessions>,
+    pub sessions: Option<ProfileSessions>,
 }
 
-/// How many sessions a provider instance runs, and its cap.
+/// How many sessions a profile runs, and its cap.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ProviderSessions {
-    /// How many sessions the instance runs now.
+pub struct ProfileSessions {
+    /// How many sessions the profile runs now.
     pub running: u32,
-    /// How many it may run at once: `providers.<instance>.max_sessions`.
+    /// How many it may run at once: `profiles.<profile>.max_sessions`.
     pub max: u32,
 }
 
 /// The settings a new thread takes when the client names none.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadDefaults {
-    /// Absent when the server has no provider instance.
+    /// Absent when the server has no profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<ProviderInstanceId>,
+    pub profile: Option<ProfileId>,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
 }
@@ -333,6 +407,28 @@ pub enum ErrorCode {
     /// No memory server is configured, or it cannot be reached or did not
     /// answer in time.
     MemoryUnavailable,
+    /// An activity filter or statement is not valid. The message says
+    /// which, and where.
+    InvalidQuery,
+    /// The SQL tried to write or to change its role. Nothing ran.
+    NotReadOnly,
+    /// The query ran past its statement timeout and was cancelled.
+    TimedOut,
+    /// `submit_task`, `capture` or `bot_command` names a bot the server does
+    /// not have. The message lists the bots it has.
+    NoSuchBot,
+    /// `submit_task` or `capture` named no bot, and the server has no
+    /// default bot.
+    NoDefaultBot,
+    /// `submit_task` or `capture` named a project the server does not know,
+    /// or a path that is not a directory on the server's machine.
+    ProjectNotFound,
+    /// `read_task` named a task the server does not have.
+    NoSuchTask,
+    /// The activity log cannot be read as the connection's role now: the
+    /// database does not let botd make the role's login, or eight
+    /// questions from agents are already waiting.
+    LogUnavailable,
     /// A code this build does not know, from a newer peer. The message
     /// still says what went wrong.
     #[serde(other)]
@@ -422,7 +518,7 @@ pub struct EventFrame {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventBody {
     Shell(ShellEvent),
-    Thread(ThreadRecord),
+    Thread(Box<ThreadRecord>),
 }
 
 /// Streaming output for a thread subscription. Best effort: sent only

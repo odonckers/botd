@@ -8,18 +8,22 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use botd_client::domain::{
-    ItemContent, ItemId, ModelId, ModelSelection, PermissionMode, ProviderContent,
-    ProviderInstanceId, RequestAnswer, RequestDetails, RequestId, ThreadCommand, ThreadId,
-    ThreadOrigin, ToolKind, Tools, TurnId, TurnOutcome, UserMessage,
+    HarnessContent, ItemContent, ItemId, ModelId, ModelSelection, PermissionMode, ProfileId,
+    RequestAnswer, RequestDetails, RequestId, ThreadCommand, ThreadId, ThreadOrigin, ToolKind,
+    Tools, TurnId, TurnOutcome, UserMessage,
 };
-use botd_client::protocol::{ServerInfo, ShellSnapshot, ThreadSummary};
+use botd_client::protocol::{
+    ActivityAnswer, ActivityFilter, ActivityQuery, ServerInfo, ShellSnapshot, ThreadSummary,
+};
 use botd_client::{Client, SyncState, command_id};
 use botd_config::value::{self as cv, AskIn, AskMode, Name, ToolClass};
-use botd_config::{Config, XdgPaths, schema::ProfileFile};
+use botd_config::{Config, XdgPaths, schema::PresetFile};
 use clap::{Args, ValueEnum};
 
+use crate::decisions::answer;
+use crate::log::plain;
 use crate::session::{
-    Failed, accepted, answer, ensure_project, fail, find, new_id, project_folder, prompt,
+    Failed, Scope, accepted, ensure_project, fail, find, new_id, project_folder, prompt,
     run_configured, shell,
 };
 
@@ -69,9 +73,9 @@ impl Ask {
     }
 }
 
-/// The settings a new ask starts with, from `[ask]` or its profile.
+/// The settings a new ask starts with, from `[ask]` or its preset.
 struct Settings {
-    provider: ProviderInstanceId,
+    profile: ProfileId,
     model: ModelSelection,
     permission_mode: PermissionMode,
     tools: Tools,
@@ -93,7 +97,7 @@ pub fn ask(args: Ask, flags: &[String]) -> ExitCode {
         }
         let shell = shell(&client).await?;
         let resumed = if let Some(wanted) = &args.resume {
-            Some(find(&shell, wanted)?)
+            Some(find(&shell, wanted, Scope::Sessions)?)
         } else if args.last {
             Some(newest_ask(&shell)?)
         } else {
@@ -164,13 +168,15 @@ async fn start(
     let project = ensure_project(client, shell, &root).await?;
     let thread = ThreadId::from_uuid(new_id());
     let create = ThreadCommand::Create {
-        project,
-        title: botd_tui::title_from(question),
-        provider: settings.provider,
-        model: settings.model,
-        permission_mode: settings.permission_mode,
-        tools: settings.tools,
-        origin: ThreadOrigin::Ask,
+        spec: botd_client::domain::ThreadSpec {
+            project,
+            title: botd_tui::title_from(question),
+            profile: settings.profile,
+            model: settings.model,
+            permission_mode: settings.permission_mode,
+            tools: settings.tools,
+            origin: ThreadOrigin::Ask,
+        },
     };
     accepted(
         "starting the session",
@@ -186,21 +192,21 @@ async fn start(
 
 fn settings(config: &Config, paths: &XdgPaths, info: &ServerInfo) -> Result<Settings, String> {
     let ask = &config.ask;
-    let profile = match ask.profile.as_str() {
+    let preset = match ask.preset.as_str() {
         "" => None,
         name => {
             let name = Name::new(name)?;
-            let path = paths.profile_file(&name);
+            let path = paths.preset_file(&name);
             let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("reading the profile {}: {e}", path.display()))?;
-            let profile = ProfileFile::parse(&path, &text).map_err(|problems| {
+                .map_err(|e| format!("reading the preset {}: {e}", path.display()))?;
+            let preset = PresetFile::parse(&path, &text).map_err(|problems| {
                 let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
                 problems.join("\n")
             })?;
-            Some(profile)
+            Some(preset)
         }
     };
-    let (model_ref, options, tools, instructions) = match &profile {
+    let (model_ref, options, tools, instructions) = match &preset {
         Some(p) => (&p.model, &p.model_options, &p.tools, &p.instructions),
         None => (
             &ask.model,
@@ -209,16 +215,13 @@ fn settings(config: &Config, paths: &XdgPaths, info: &ServerInfo) -> Result<Sett
             &ask.instructions,
         ),
     };
-    let (provider, model) = match model_ref.as_ref().and_then(cv::ModelRef::parts) {
-        Some((instance, model)) => (
-            ProviderInstanceId(instance.to_owned()),
-            ModelId(model.to_owned()),
-        ),
+    let (profile, model) = match model_ref.as_ref().and_then(cv::ModelRef::parts) {
+        Some((instance, model)) => (ProfileId(instance.to_owned()), ModelId(model.to_owned())),
         None => (
             info.defaults
-                .provider
+                .profile
                 .clone()
-                .ok_or("the server has no provider instance to run a session on")?,
+                .ok_or("the server has no profile to run a session on")?,
             info.defaults.model.model.clone(),
         ),
     };
@@ -226,12 +229,12 @@ fn settings(config: &Config, paths: &XdgPaths, info: &ServerInfo) -> Result<Sett
         || info.defaults.model.options.clone(),
         |o| o.0.iter().map(|(k, v)| (k.clone(), option(v))).collect(),
     );
-    let permission_mode = profile
+    let permission_mode = preset
         .as_ref()
         .and_then(|p| p.permission_mode)
         .map_or(info.defaults.permission_mode, permission_mode);
     Ok(Settings {
-        provider,
+        profile,
         model: ModelSelection { model, options },
         permission_mode,
         tools: tools.iter().map(|t| tool_kind(*t)).collect(),
@@ -293,7 +296,7 @@ async fn send(client: &Client, thread: ThreadId, text: String) -> Result<TurnId,
     Ok(turn)
 }
 
-/// What to do with a provider's approval or question.
+/// What to do with a harness's approval or question.
 #[derive(Clone, Copy)]
 enum Requests {
     /// Decline it, as nobody is there to answer.
@@ -334,16 +337,16 @@ async fn follow(
                 (view.mirror.as_ref(), t, t.and_then(|t| t.turn(turn)))
             {
                 for item in t.items().iter().filter(|i| i.turn() == turn) {
-                    let ItemContent::Provider(content) = item.content() else {
+                    let ItemContent::Harness(content) = item.content() else {
                         continue;
                     };
                     match content {
-                        ProviderContent::AssistantMessage { text } if streaming => {
+                        HarnessContent::AssistantMessage { text } if streaming => {
                             out.show(item.id(), text);
                         }
-                        ProviderContent::AssistantMessage { .. }
-                        | ProviderContent::Reasoning { .. }
-                        | ProviderContent::Plan { .. } => {}
+                        HarnessContent::AssistantMessage { .. }
+                        | HarnessContent::Reasoning { .. }
+                        | HarnessContent::Plan { .. } => {}
                         other => {
                             if tools_shown.insert(item.id()) {
                                 eprintln!("· {}", tool_line(other));
@@ -367,9 +370,8 @@ async fn follow(
                 if this.phase().is_terminal() {
                     if !streaming {
                         for item in t.items().iter().filter(|i| i.turn() == turn) {
-                            if let ItemContent::Provider(ProviderContent::AssistantMessage {
-                                text,
-                            }) = item.content()
+                            if let ItemContent::Harness(HarnessContent::AssistantMessage { text }) =
+                                item.content()
                             {
                                 out.show(item.id(), text);
                             }
@@ -462,17 +464,17 @@ fn summary(details: &RequestDetails) -> String {
     }
 }
 
-fn tool_line(content: &ProviderContent) -> String {
+fn tool_line(content: &HarnessContent) -> String {
     match content {
-        ProviderContent::Command { command } => format!("$ {command}"),
-        ProviderContent::FileChange { files } => {
+        HarnessContent::Command { command } => format!("$ {command}"),
+        HarnessContent::FileChange { files } => {
             let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
             format!("changed {}", paths.join(", "))
         }
-        ProviderContent::Tool { name, .. } => name.clone(),
-        ProviderContent::AssistantMessage { .. }
-        | ProviderContent::Reasoning { .. }
-        | ProviderContent::Plan { .. } => String::new(),
+        HarnessContent::Tool { name, .. } => name.clone(),
+        HarnessContent::AssistantMessage { .. }
+        | HarnessContent::Reasoning { .. }
+        | HarnessContent::Plan { .. } => String::new(),
     }
 }
 
@@ -535,6 +537,10 @@ pub struct Sessions {
     /// Only sessions in this project folder.
     #[arg(long, value_name = "DIR")]
     project: Option<PathBuf>,
+    /// Only sessions where this text was said, in a prompt or a reply,
+    /// ignoring case. Searches the activity log.
+    #[arg(long, value_name = "TEXT")]
+    grep: Option<String>,
     /// Include archived sessions.
     #[arg(long)]
     archived: bool,
@@ -562,9 +568,15 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
                     .ok_or_else(|| fail(format!("no session is in {}", root.display())))?,
             ),
         };
+        let said = match &args.grep {
+            Some(text) => Some(sessions_saying(&client, text).await?),
+            None => None,
+        };
         let mut threads: Vec<&ThreadSummary> = shell
             .threads
             .iter()
+            .filter(|t| t.bot.is_none())
+            .filter(|t| said.as_ref().is_none_or(|s| s.contains(&t.id.to_string())))
             .filter(|t| args.archived || !t.archived)
             .filter(|t| !args.asks || t.origin == ThreadOrigin::Ask)
             .filter(|t| project.is_none_or(|p| t.project == p))
@@ -583,7 +595,7 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
         for t in threads {
-            let project = shell.project(t.project).map_or("?", |p| p.title.as_str());
+            let project = plain(shell.project(t.project).map_or("?", |p| p.title.as_str()));
             let origin = match t.origin {
                 ThreadOrigin::Session => "session",
                 ThreadOrigin::Ask => "ask",
@@ -591,21 +603,36 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
             println!(
                 "{}  {:>4}  {origin:<7}  {project}  {}",
                 t.id,
-                age(now - t.last_activity_at.0),
-                t.title
+                crate::time::age(now - t.last_activity_at.0),
+                plain(&t.title)
             );
         }
         Ok(())
     })
 }
 
-/// A duration in milliseconds as its largest whole unit, such as `3h`.
-fn age(ms: i64) -> String {
-    let s = ms.max(0) / 1000;
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m", s / 60),
-        3600..86_400 => format!("{}h", s / 3600),
-        _ => format!("{}d", s / 86_400),
+/// The sessions with a prompt or a reply in the activity log whose summary
+/// or body holds `text`, read a page at a time to the end.
+async fn sessions_saying(client: &Client, text: &str) -> Result<BTreeSet<String>, Failed> {
+    let mut found = BTreeSet::new();
+    let mut after = None;
+    loop {
+        let filter = ActivityFilter {
+            grep: Some(text.to_owned()),
+            kind: vec!["prompt.*".to_owned(), "reply.*".to_owned()],
+            limit: Some(1000),
+            after,
+            ..ActivityFilter::default()
+        };
+        match crate::log::ask(client, ActivityQuery::Filter(Box::new(filter))).await? {
+            ActivityAnswer::Rows { rows, next } => {
+                found.extend(rows.into_iter().filter_map(|row| row.session));
+                match next {
+                    Some(cursor) => after = Some(cursor),
+                    None => return Ok(found),
+                }
+            }
+            other => return Err(fail(format!("the server answered with {other:?}"))),
+        }
     }
 }

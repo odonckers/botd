@@ -10,6 +10,17 @@ use uuid::Uuid;
 
 const TEMP_PREFIX: &str = ".tmp-";
 
+/// What [`Attachments::import_from`] copied.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Copied {
+    /// Files now in this folder that the source holds, copied or already there.
+    pub files: u64,
+    pub bytes: u64,
+    /// Names in the source that are not a hash, which are not attachments
+    /// and were left alone.
+    pub skipped: Vec<String>,
+}
+
 /// The attachment folder. A file is named by the 64 lowercase hex digits of
 /// its bytes' SHA-256, which is its [`ContentHash`] without the `sha256:`
 /// prefix. Files are immutable once written.
@@ -64,11 +75,69 @@ impl Attachments {
         result
     }
 
+    /// Copies every attachment of the folder `from` into this one, and says
+    /// how many files and bytes are there now. `from` may be the folder of a
+    /// running server: nothing in it is changed, and it is not opened with
+    /// [`open`](Self::open), which removes the temporary files of a `put` in
+    /// progress. A file `from` loses while this runs, because the activity
+    /// log was pruned, is skipped. A folder that does not exist holds
+    /// nothing.
+    ///
+    /// A file whose name is not a hash is no attachment: it is left out and
+    /// named in [`Copied::skipped`]. A file this folder has already is not
+    /// written again: files are immutable, and a reader checks one against
+    /// its name. Any other is stored by what its bytes hash to, and one whose
+    /// name is not that hash is corrupt, so the copy fails with
+    /// [`io::ErrorKind::InvalidData`] naming it, and a backup never keeps
+    /// bytes that its restore would refuse.
+    pub fn import_from(&self, from: &Path) -> io::Result<Copied> {
+        let entries = match fs::read_dir(from) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Copied::default()),
+            Err(e) => return Err(e),
+        };
+        let mut copied = Copied::default();
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(TEMP_PREFIX) {
+                continue;
+            }
+            if !is_hash_name(&name) {
+                copied.skipped.push(name);
+                continue;
+            }
+            let file = match File::open(entry.path()) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            let bytes = file.metadata()?.len();
+            let present = self
+                .dir
+                .join(&name)
+                .metadata()
+                .is_ok_and(|m| m.len() == bytes);
+            if !present && self.put(file)?.hex() != name {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "attachment {} does not match its name",
+                        entry.path().display()
+                    ),
+                ));
+            }
+            copied.files += 1;
+            copied.bytes += bytes;
+        }
+        Ok(copied)
+    }
+
     /// Opens a stored file for reading, at its start, once its bytes are
     /// known to match `hash`.
     ///
     /// The whole file is read and hashed first, so a caller streaming it to a
-    /// provider never sends bytes that turn out to be wrong. A file that does
+    /// harness never sends bytes that turn out to be wrong. A file that does
     /// not match fails with [`io::ErrorKind::InvalidData`]. Files are
     /// content-addressed and never rewritten, so the check holds for the
     /// read that follows. A [`ContentHash`] is always a SHA-256 digest, so a
@@ -87,9 +156,25 @@ impl Attachments {
         Ok(file)
     }
 
+    /// Removes the file, and says whether there was one. The caller makes
+    /// sure nothing refers to it: a file is shared by every body and every
+    /// attachment whose bytes are the same.
+    pub fn remove(&self, hash: &ContentHash) -> io::Result<bool> {
+        match fs::remove_file(self.path(hash)) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     fn path(&self, hash: &ContentHash) -> PathBuf {
         self.dir.join(hash.hex())
     }
+}
+
+/// Whether `name` is the 64 lowercase hex digits of a SHA-256 digest.
+fn is_hash_name(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[cfg(unix)]

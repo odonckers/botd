@@ -5,7 +5,8 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use botd_config::schema::{BotFile, ProfileFile, Scope};
+use botd_config::BotDocument;
+use botd_config::schema::{PresetFile, Scope};
 use botd_config::value::{PermissionMode, RunIn};
 use botd_config::{
     Diagnostic, Error, FileKind, LiveConfig, Location, Origin, Pos, Problem, Shown, Sources,
@@ -131,10 +132,10 @@ fn an_empty_or_missing_file_gives_the_documented_defaults() {
     assert_eq!(config.tui.rex, botd_config::value::Rex::Auto);
     assert_eq!(config.server.listen, []);
     assert_eq!(
-        config.providers.keys().collect::<Vec<_>>(),
+        config.profiles.keys().collect::<Vec<_>>(),
         ["claude", "codex"]
     );
-    assert_eq!(config.providers["codex"].binary, "codex");
+    assert_eq!(config.profiles["codex"].binary, "codex");
     assert_eq!(
         config.hosts["local"].routes,
         [botd_config::value::Route::Socket { path: None }]
@@ -148,7 +149,7 @@ fn every_default_in_the_schema_is_valid() {
         FileKind::Config,
         FileKind::Project,
         FileKind::Bot,
-        FileKind::Profile,
+        FileKind::Preset,
     ] {
         for (path, def) in kind.schema().keys() {
             let botd_config::schema::DefaultValue::Toml(toml) = def.default else {
@@ -163,8 +164,8 @@ fn every_default_in_the_schema_is_valid() {
             } else {
                 line
             };
-            if matches!(kind, FileKind::Bot | FileKind::Profile) {
-                text.push_str("instructions = \"x\"\n");
+            if matches!(kind, FileKind::Bot | FileKind::Preset) {
+                text.insert_str(0, "instructions = \"x\"\n");
             }
             if path.starts_with("scripts.") {
                 text.push_str("command = \"x\"\n");
@@ -369,7 +370,7 @@ fn environment_variables_are_typed_and_unknown_ones_are_errors() {
     for (var, value) in [
         ("BOTD_TUI_MOUSEE", "true"),
         ("BOTD_TUI_NARROW_BELOW", "wide"),
-        ("BOTD_PROVIDERS_WORK_BINARY", "x"),
+        ("BOTD_PROFILES_WORK_BINARY", "x"),
     ] {
         let diagnostics = invalid(load_with(&paths, repo.path(), &[(var, value)], &[]));
         assert_eq!(diagnostics[0].origin, Origin::Env(var.into()), "{var}");
@@ -381,22 +382,19 @@ fn cross_key_rules_are_enforced() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     let cases = [
-        (
-            "[providers.work]\nenabled = true\n",
-            "providers.work.driver",
-        ),
+        ("[profiles.work]\nenabled = true\n", "profiles.work.harness"),
         ("[hosts.home]\nautostart = false\n", "hosts.home.routes"),
         (
-            "[providers.claude]\nenv = { CLAUDE_CODE_OAUTH_TOKEN = \"t\" }\n",
-            "providers.claude.env",
+            "[profiles.claude]\nenv = { CLAUDE_CODE_OAUTH_TOKEN = \"t\" }\n",
+            "profiles.claude.env",
         ),
         (
-            "[providers.claude]\ninherit_env = [\"CLAUDE_CODE_OAUTH_REFRESH_TOKEN\"]\n",
-            "providers.claude.inherit_env",
+            "[profiles.claude]\ninherit_env = [\"CLAUDE_CODE_OAUTH_REFRESH_TOKEN\"]\n",
+            "profiles.claude.inherit_env",
         ),
         (
-            "[providers.claude]\nenv_files = { CLAUDE_CODE_OAUTH_TOKEN = \"~/t\" }\n",
-            "providers.claude.env_files",
+            "[profiles.claude]\nenv_files = { CLAUDE_CODE_OAUTH_TOKEN = \"~/t\" }\n",
+            "profiles.claude.env_files",
         ),
         (
             "[hosts.a]\ndefault = true\nroutes = [{ kind = \"tcp\", address = \"a:1\" }]\n[hosts.local]\ndefault = true\n",
@@ -466,15 +464,16 @@ fn credential_keys_hold_references_not_secrets() {
     assert_eq!(
         credential_keys,
         [
-            "providers.<instance>.inherit_env",
-            "providers.<instance>.env_files"
+            "profiles.<profile>.inherit_env",
+            "profiles.<profile>.env_files",
+            "providers.<provider>.key_file"
         ]
     );
     for bad in [
         "env_files = { ANTHROPIC_API_KEY = \"sk-ant-123\" }",
         "inherit_env = [\"sk-ant-123\"]",
     ] {
-        write_config(&paths, &format!("[providers.claude]\n{bad}\n"));
+        write_config(&paths, &format!("[profiles.claude]\n{bad}\n"));
         assert!(
             matches!(invalid(load(&paths))[0].problem, Problem::Invalid(_)),
             "{bad}"
@@ -485,21 +484,23 @@ fn credential_keys_hold_references_not_secrets() {
 #[test]
 fn bot_and_bot_files_are_checked() {
     let path = Path::new("/c/botd/bots/chief.toml");
-    let missing = BotFile::parse(path, "description = \"x\"\n").unwrap_err();
+    let missing = BotDocument::parse(path, "description = \"x\"\n").unwrap_err();
     assert_eq!(missing[0].problem, Problem::Missing);
     assert_eq!(missing[0].key.as_deref(), Some("instructions"));
-    let chief = BotFile::parse(path, "instructions = \"plan\"\nmodel = \"claude/opus\"\n").unwrap();
+    let chief = BotDocument::parse(path, "instructions = \"plan\"\nmodel = \"claude/opus\"\n")
+        .unwrap()
+        .file;
     assert_eq!(chief.model.unwrap().parts(), Some(("claude", "opus")));
     assert!(chief.permission_mode.is_none());
 
-    let profile = ProfileFile::parse(
-        Path::new("/c/botd/profiles/r.toml"),
+    let preset = PresetFile::parse(
+        Path::new("/c/botd/presets/r.toml"),
         "instructions = \"x\"\nplan = true\nrun_in = \"worktree\"\n",
     )
     .unwrap();
-    assert!(profile.plan);
-    let unknown = ProfileFile::parse(Path::new("r.toml"), "instructions = \"x\"\nplann = true\n")
-        .unwrap_err();
+    assert!(preset.plan);
+    let unknown =
+        PresetFile::parse(Path::new("r.toml"), "instructions = \"x\"\nplann = true\n").unwrap_err();
     assert_eq!(
         unknown[0].problem,
         Problem::UnknownKey {
@@ -542,7 +543,7 @@ fn file_kind_is_guessed_from_the_path() {
     for (path, kind) in [
         ("/r/.botd.toml", Some(FileKind::Project)),
         ("/c/botd/bots/chief.toml", Some(FileKind::Bot)),
-        ("/c/botd/profiles/reviewer.toml", Some(FileKind::Profile)),
+        ("/c/botd/presets/reviewer.toml", Some(FileKind::Preset)),
         ("/c/botd/config.toml", Some(FileKind::Config)),
         ("/c/botd/workflows/deploy.toml", None),
     ] {
@@ -558,39 +559,39 @@ fn file_kind_is_guessed_from_the_path() {
 fn a_reload_reports_boot_keys_of_map_entries_added_changed_and_removed() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
-    let start = "[providers.old]\ndriver = \"codex\"\nbinary = \"old\"\n";
+    let start = "[profiles.old]\nharness = \"codex\"\nbinary = \"old\"\n";
     write_config(&paths, start);
     let live = LiveConfig::new(load(&paths).unwrap());
 
-    let added = format!("{start}[providers.work]\ndriver = \"claude\"\nbinary = \"claude\"\n");
+    let added = format!("{start}[profiles.work]\nharness = \"claude\"\nbinary = \"claude\"\n");
     write_config(&paths, &added);
     assert!(load(&paths).is_ok());
     assert_eq!(
         live.reload(load(&paths)).unwrap(),
-        ["providers.work.driver"]
+        ["profiles.work.harness"]
     );
     assert_eq!(
-        live.for_live_keys().config.providers["work"].binary,
+        live.for_live_keys().config.profiles["work"].binary,
         "claude"
     );
 
-    let changed = format!("{start}[providers.work]\ndriver = \"codex\"\nbinary = \"cx\"\n");
+    let changed = format!("{start}[profiles.work]\nharness = \"codex\"\nbinary = \"cx\"\n");
     write_config(&paths, &changed);
     assert_eq!(
         live.reload(load(&paths)).unwrap(),
-        ["providers.work.driver"]
+        ["profiles.work.harness"]
     );
-    assert_eq!(live.for_live_keys().config.providers["work"].binary, "cx");
+    assert_eq!(live.for_live_keys().config.profiles["work"].binary, "cx");
 
     write_config(
         &paths,
-        "[providers.work]\ndriver = \"codex\"\nbinary = \"cx\"\n",
+        "[profiles.work]\nharness = \"codex\"\nbinary = \"cx\"\n",
     );
     assert_eq!(
         live.reload(load(&paths)).unwrap(),
-        ["providers.old.driver", "providers.work.driver"]
+        ["profiles.old.harness", "profiles.work.harness"]
     );
-    assert!(!live.for_live_keys().config.providers.contains_key("old"));
+    assert!(!live.for_live_keys().config.profiles.contains_key("old"));
 
     write_config(&paths, start);
     assert_eq!(live.reload(load(&paths)).unwrap(), Vec::<String>::new());
@@ -639,11 +640,11 @@ fn list_text_that_starts_with_a_bracket_must_be_a_toml_array() {
         diagnostics[0].origin,
         Origin::Env("BOTD_SERVER_LISTEN".into())
     );
-    let flag = ["providers.claude.args=[--x, --y]"];
+    let flag = ["profiles.claude.args=[--x, --y]"];
     let diagnostics = invalid(load_with(&paths, repo.path(), &[], &flag));
     assert_eq!(
         diagnostics[0].origin,
-        Origin::Flag("providers.claude.args".into())
+        Origin::Flag("profiles.claude.args".into())
     );
 
     let env = [("BOTD_SERVER_LISTEN", "[\"[::]:7443\"]")];
@@ -656,10 +657,10 @@ fn durations_outside_their_bounds_are_errors() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     for bad in [
-        "[server]\nprovider_probe_interval = \"0s\"\n",
+        "[server]\nprofile_probe_interval = \"0s\"\n",
         "[server]\nlog_retention = \"213503982334601d\"\n",
         "[server]\nlog_retention = \"18446744073709551616s\"\n",
-        "[providers.claude]\nidle_timeout = \"0s\"\n",
+        "[profiles.claude]\nidle_timeout = \"0s\"\n",
         "[git]\nfetch_interval = \"0s\"\n",
         "[worktrees]\nremove_after = \"99999999d\"\n",
     ] {
@@ -670,32 +671,32 @@ fn durations_outside_their_bounds_are_errors() {
             "{bad}"
         );
     }
-    write_config(&paths, "[server]\nprovider_probe_interval = \"1m\"\n");
+    write_config(&paths, "[server]\nprofile_probe_interval = \"1m\"\n");
     assert!(load(&paths).is_ok());
 }
 
 #[test]
-fn an_instance_runs_five_sessions_unless_set_from_1_to_64() {
+fn a_profile_runs_five_sessions_unless_set_from_1_to_64() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     let max = |e: &botd_config::Effective, name: &str| {
-        e.config.providers[name].settings.max_sessions.get().get()
+        e.config.profiles[name].settings.max_sessions.get().get()
     };
-    write_config(&paths, "[providers.work]\ndriver = \"claude\"\n");
+    write_config(&paths, "[profiles.work]\nharness = \"claude\"\n");
     let e = load(&paths).unwrap();
     assert_eq!(max(&e, "claude"), 5);
     assert_eq!(max(&e, "work"), 5);
     for (text, n) in [("1", 1), ("64", 64)] {
         write_config(
             &paths,
-            &format!("[providers.claude]\nmax_sessions = {text}\n"),
+            &format!("[profiles.claude]\nmax_sessions = {text}\n"),
         );
         assert_eq!(max(&load(&paths).unwrap(), "claude"), n);
     }
     for bad in ["0", "65", "-1", "\"3\""] {
         write_config(
             &paths,
-            &format!("[providers.claude]\nmax_sessions = {bad}\n"),
+            &format!("[profiles.claude]\nmax_sessions = {bad}\n"),
         );
         let diagnostics = invalid(load(&paths));
         assert!(
@@ -712,7 +713,7 @@ fn settings_lists_every_set_key_with_its_layer_including_map_entries() {
     let paths = paths_in(home.path());
     let file = write_config(
         &paths,
-        "[tui]\nmouse = false\n[providers.work]\ndriver = \"claude\"\n[keys.global]\nhelp = \"?\"\n",
+        "[tui]\nmouse = false\n[profiles.work]\nharness = \"claude\"\n[keys.global]\nhelp = \"?\"\n",
     );
     let e = load_with(&paths, repo.path(), &[], &["tui.mouse=true"]).unwrap();
     let found: Vec<(String, Origin)> = e.settings().map(|s| (s.key, s.origin)).collect();
@@ -720,13 +721,13 @@ fn settings_lists_every_set_key_with_its_layer_including_map_entries() {
         found,
         [
             ("keys.global.help".to_owned(), at(&file, 6, 1)),
-            ("providers.work.driver".to_owned(), at(&file, 4, 1)),
+            ("profiles.work.harness".to_owned(), at(&file, 4, 1)),
             ("tui.mouse".to_owned(), Origin::Flag("tui.mouse".into())),
         ]
     );
     let driver = e.settings().nth(1).unwrap();
     assert_eq!(driver.value, Shown::Toml("\"claude\"".into()));
-    assert_eq!(driver.def.name, "driver");
+    assert_eq!(driver.def.name, "harness");
 }
 
 #[test]
@@ -735,10 +736,10 @@ fn a_secret_path_resolves_against_the_home_it_is_given() {
     let paths = paths_in(home.path());
     write_config(
         &paths,
-        "[providers.claude]\nenv_files = { A = \"~/keys/a\", B = \"/run/secrets/b\" }\n",
+        "[profiles.claude]\nenv_files = { A = \"~/keys/a\", B = \"/run/secrets/b\" }\n",
     );
     let config = load(&paths).unwrap().config;
-    let files = &config.providers["claude"].settings.env_files;
+    let files = &config.profiles["claude"].settings.env_files;
     let user = Some(Path::new("/home/u"));
     assert_eq!(
         files["A"].resolve(user).unwrap(),
@@ -772,7 +773,7 @@ fn every_duration_key_is_bounded_and_the_schema_says_so() {
         assert!(0 < min && min <= max && max <= 3650 * DAY, "{path}");
     }
     assert_eq!(durations, 8);
-    let probe = schema.find("\"provider_probe_interval\"").unwrap();
+    let probe = schema.find("\"profile_probe_interval\"").unwrap();
     let probe = &schema[probe..schema[probe..].find('}').unwrap() + probe];
     assert!(probe.contains("\"x-botd-minimum\": \"10s\""), "{probe}");
     assert!(probe.contains("\"x-botd-maximum\": \"1d\""), "{probe}");
@@ -902,7 +903,7 @@ fn an_unreadable_config_file_fails_the_load_promptly() {
 #[test]
 fn check_file_refuses_a_device_promptly() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("profiles/reviewer.toml");
+    let file = dir.path().join("presets/reviewer.toml");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink("/dev/zero", &file).unwrap();
     let result = promptly(move || botd_config::check_file(&file).map_err(|e| e.to_string()));
@@ -921,16 +922,79 @@ fn a_boot_key_written_at_its_effective_value_is_not_pending() {
     write_config(
         &paths,
         "[store]\ndurability = \"full\"\n\
-         [providers.claude]\ndriver = \"claude\"\n\
+         [profiles.claude]\nharness = \"claude\"\n\
          [hosts.local]\nautostart = true\nroutes = [{ kind = \"socket\" }]\n\
          [server]\nlisten = []\n",
     );
     assert_eq!(live.reload(load(&paths)).unwrap(), Vec::<String>::new());
-    write_config(&paths, "[providers.claude]\ndriver = \"codex\"\n");
+    write_config(&paths, "[profiles.claude]\nharness = \"codex\"\n");
     assert_eq!(
         live.reload(load(&paths)).unwrap(),
-        ["providers.claude.driver"]
+        ["profiles.claude.harness"]
     );
+}
+
+/// `mistral` is known by name but not built in: it exists only when its table
+/// is written, and then needs nothing else. A table with no key in it names
+/// nothing, so one key, such as `enabled`, is what brings it in.
+#[test]
+fn mistral_exists_only_when_configured_and_then_has_its_defaults() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "");
+    let config = load(&paths).unwrap().config;
+    assert!(!config.profiles.contains_key("mistral"));
+
+    write_config(&paths, "[profiles.mistral]\nenabled = true\n");
+    let config = load(&paths).unwrap().config;
+    assert_eq!(
+        config.profiles["mistral"].harness,
+        botd_config::value::HarnessKind::Acp
+    );
+    assert_eq!(config.profiles["mistral"].binary, "vibe-acp");
+}
+
+/// `pi` is known by name and exists only when its table is written.
+#[test]
+fn pi_exists_only_when_configured_and_then_has_its_defaults() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "");
+    let config = load(&paths).unwrap().config;
+    assert!(!config.profiles.contains_key("pi"));
+
+    write_config(&paths, "[profiles.pi]\nenabled = true\n");
+    let config = load(&paths).unwrap().config;
+    assert_eq!(
+        config.profiles["pi"].harness,
+        botd_config::value::HarnessKind::Pi
+    );
+    assert_eq!(config.profiles["pi"].binary, "pi");
+
+    write_config(&paths, "[profiles.work]\nharness = \"pi\"\n");
+    let config = load(&paths).unwrap().config;
+    assert_eq!(config.profiles["work"].binary, "pi");
+}
+
+/// An `acp` profile runs any agent, so botd needs to be told which one,
+/// except for the one it knows by name.
+#[test]
+fn an_acp_instance_names_its_agent_unless_it_is_mistral() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(
+        &paths,
+        "[profiles.goose]\nharness = \"acp\"\nbinary = \"goose\"\nargs = [\"acp\"]\n\
+         [profiles.mistral]\nbinary = \"/opt/vibe/vibe-acp\"\n",
+    );
+    let config = load(&paths).unwrap().config;
+    assert_eq!(config.profiles["goose"].binary, "goose");
+    assert_eq!(config.profiles["goose"].settings.args, ["acp"]);
+    assert_eq!(config.profiles["mistral"].binary, "/opt/vibe/vibe-acp");
+
+    write_config(&paths, "[profiles.goose]\nharness = \"acp\"\n");
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("profiles.goose.binary"), "{error}");
 }
 
 /// A boot key is read from the configuration the process started with; the
@@ -1018,4 +1082,140 @@ fn the_store_database_is_managed_or_a_url_with_no_password() {
     );
     write_config(&paths, "[store]\npostgres_bin = \"bin\"\n");
     invalid(load(&paths));
+}
+
+#[test]
+fn the_inline_limit_is_a_size_with_a_unit() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    assert_eq!(
+        load(&paths).unwrap().config.store.inline_limit.bytes(),
+        64 * 1024
+    );
+
+    for (written, bytes) in [
+        ("0B", 0),
+        ("512B", 512),
+        ("8KiB", 8 * 1024),
+        ("2MiB", 2 * 1024 * 1024),
+        ("1GiB", 1024 * 1024 * 1024),
+    ] {
+        write_config(&paths, &format!("[store]\ninline_limit = \"{written}\"\n"));
+        let store = load(&paths).unwrap().config.store;
+        assert_eq!(store.inline_limit.bytes(), bytes, "{written}");
+    }
+
+    // A bare number is ambiguous, a unit is spelled exactly, and 2GiB is past the bound.
+    for bad in ["64", "64kb", "64 KiB", "-1KiB", "1.5MiB", "2GiB", "", "KiB"] {
+        write_config(&paths, &format!("[store]\ninline_limit = \"{bad}\"\n"));
+        let diagnostics = invalid(load(&paths));
+        assert!(
+            matches!(diagnostics[0].problem, Problem::Invalid(_)),
+            "{bad}"
+        );
+    }
+}
+
+/// A provider exists only when its table is written. `mistral` and `openai`
+/// are known by name and need nothing else; a `botd` profile names one.
+#[test]
+fn a_botd_profile_sends_its_model_calls_to_the_provider_it_names() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "");
+    let config = load(&paths).unwrap().config;
+    assert!(config.providers.is_empty());
+
+    write_config(
+        &paths,
+        "[providers.mistral]\nkey_file = \"~/.config/botd/keys/mistral\"\n\n\
+         [profiles.mistral-api]\nharness = \"botd\"\nprovider = \"mistral\"\n",
+    );
+    let config = load(&paths).unwrap().config;
+    let profile = &config.profiles["mistral-api"];
+    assert_eq!(profile.harness, botd_config::value::HarnessKind::Botd);
+    assert_eq!(profile.binary, "");
+    let provider = profile.provider.as_ref().unwrap();
+    assert_eq!(provider.name, "mistral");
+    assert_eq!(provider.api, botd_config::value::Api::Mistral);
+    assert_eq!(provider.base_url, "https://api.mistral.ai/v1");
+    assert_eq!(config.providers["mistral"], *provider);
+}
+
+/// Any other provider names its wire format, and a local server names its
+/// address. A `botd` profile needs a provider that exists, and no other
+/// harness takes one.
+#[test]
+fn a_provider_names_its_format_unless_botd_knows_it() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(
+        &paths,
+        "[providers.local]\napi = \"openai\"\nbase_url = \"http://127.0.0.1:11434/v1/\"\n",
+    );
+    let config = load(&paths).unwrap().config;
+    let provider = &config.providers["local"];
+    assert_eq!(provider.api, botd_config::value::Api::Openai);
+    assert_eq!(provider.base_url, "http://127.0.0.1:11434/v1");
+    assert_eq!(provider.settings.key_file, None);
+
+    write_config(
+        &paths,
+        "[providers.local]\nbase_url = \"http://127.0.0.1/v1\"\n",
+    );
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("providers.local.api"), "{error}");
+
+    write_config(
+        &paths,
+        "[providers.local]\napi = \"openai\"\nbase_url = \"ftp://nope\"\n",
+    );
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("providers.local.base_url"), "{error}");
+
+    for (table, key) in [
+        (
+            "[profiles.local]\nharness = \"botd\"\n",
+            "profiles.local.provider",
+        ),
+        (
+            "[profiles.local]\nharness = \"botd\"\nprovider = \"nowhere\"\n",
+            "profiles.local.provider",
+        ),
+        (
+            "[providers.openai]\napi = \"openai\"\n\n[profiles.claude]\nprovider = \"openai\"\n",
+            "profiles.claude.provider",
+        ),
+    ] {
+        write_config(&paths, table);
+        let error = load(&paths).unwrap_err().to_string();
+        assert!(error.contains(key), "{table}: {error}");
+    }
+}
+
+/// `fetch_allow` names the hosts a `botd` profile's `fetch` may reach
+/// although they are on this machine's network, and is empty by default.
+#[test]
+fn fetch_allow_lists_hosts_and_is_empty_by_default() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(
+        &paths,
+        "[providers.local]\napi = \"openai\"\n[profiles.local]\nharness = \"botd\"\nprovider = \"local\"\n",
+    );
+    let config = load(&paths).unwrap().config;
+    assert_eq!(
+        config.profiles["local"].settings.fetch_allow,
+        Vec::<String>::new()
+    );
+
+    write_config(
+        &paths,
+        "[providers.local]\napi = \"openai\"\n[profiles.local]\nharness = \"botd\"\nprovider = \"local\"\nfetch_allow = [\"docs.internal\", \"10.0.0.7\"]\n",
+    );
+    let config = load(&paths).unwrap().config;
+    assert_eq!(
+        config.profiles["local"].settings.fetch_allow,
+        ["docs.internal", "10.0.0.7"]
+    );
 }

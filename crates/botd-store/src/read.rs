@@ -1,10 +1,10 @@
 //! Reads, all inside one read transaction, all bounded.
 
 use botd_domain::{
-    CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    ProjectId, ProviderInstanceId, RecordedEvent, RequestDetails, RequestId, RequestResolution,
-    Sequence, StreamId, StreamVersion, ThreadId, ThreadOrigin, Timestamp, Tools, TurnCheckpoint,
-    TurnId, TurnOutcome, TurnPhase, TurnSettings, Usage,
+    BotId, CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection,
+    PermissionMode, ProfileId, ProjectId, RecordedEvent, RequestDetails, RequestId,
+    RequestResolution, Sequence, StreamId, StreamVersion, ThreadId, ThreadOrigin, Timestamp, Tools,
+    TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, TurnSettings, Usage,
 };
 use postgres::{Row, Transaction};
 
@@ -29,6 +29,18 @@ fn limit(n: usize) -> i64 {
     i64::try_from(n.min(MAX_PAGE)).unwrap_or(0)
 }
 
+/// A bot's row.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BotView {
+    pub id: BotId,
+    pub name: String,
+    pub description: String,
+    /// The standing thread and the harness it was started on.
+    pub standing: Option<(ThreadId, ProfileId)>,
+    pub removed: bool,
+    pub created_at: Timestamp,
+}
+
 /// A project's row.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ProjectView {
@@ -45,11 +57,13 @@ pub struct ThreadView {
     pub id: ThreadId,
     pub project: ProjectId,
     pub title: String,
-    pub provider: ProviderInstanceId,
+    pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
     pub tools: Tools,
     pub origin: ThreadOrigin,
+    /// The bot the thread belongs to, if it is not a session.
+    pub bot: Option<BotId>,
     pub archived: bool,
     pub created_at: Timestamp,
     pub last_activity_at: Timestamp,
@@ -198,6 +212,34 @@ impl Reader<'_> {
                 root: row.try_get(2)?,
                 removed: row.try_get(3)?,
                 created_at: Timestamp(row.try_get(4)?),
+            })
+        })
+    }
+
+    /// Every bot ever registered, in id order.
+    pub fn bots(&mut self) -> Result<Vec<BotView>, StoreError> {
+        let rows = self.tx.query(
+            "SELECT bot_id, name, description, standing_thread, standing_profile, removed,
+                 created_at
+             FROM rm_bots ORDER BY bot_id",
+            &[],
+        )?;
+        collect(&rows, |row| {
+            // The table holds the thread and its harness together or neither.
+            let standing = match (
+                row.try_get::<_, Option<String>>(3)?,
+                row.try_get::<_, Option<String>>(4)?,
+            ) {
+                (Some(_), Some(profile)) => Some((parse(row, 3)?, ProfileId(profile))),
+                _ => None,
+            };
+            Ok(BotView {
+                id: parse(row, 0)?,
+                name: row.try_get(1)?,
+                description: row.try_get(2)?,
+                standing,
+                removed: row.try_get(5)?,
+                created_at: Timestamp(row.try_get(6)?),
             })
         })
     }
@@ -402,9 +444,9 @@ impl Reader<'_> {
     }
 }
 
-const THREAD_COLUMNS: &str = "thread_id, project_id, title, provider, model, permission_mode,
+const THREAD_COLUMNS: &str = "thread_id, project_id, title, profile, model, permission_mode,
     archived, created_at, last_activity_at, turn_count, queued_turns, item_count, active_turn,
-    active_phase, tools, origin";
+    active_phase, tools, origin, bot_id";
 
 /// The SQL values of an activity cursor. `None` sorts after every thread:
 /// ids are lowercase hex, which sorts before `~`.
@@ -423,11 +465,15 @@ fn thread_view(row: &Row) -> Result<ThreadView, StoreError> {
         id: parse(row, 0)?,
         project: parse(row, 1)?,
         title: row.try_get(2)?,
-        provider: ProviderInstanceId(row.try_get(3)?),
+        profile: ProfileId(row.try_get(3)?),
         model: from_json(row, 4)?,
         permission_mode: untag(row, 5)?,
         tools: from_json(row, 14)?,
         origin: untag(row, 15)?,
+        bot: row
+            .try_get::<_, Option<String>>(16)?
+            .map(|_| parse(row, 16))
+            .transpose()?,
         archived: row.try_get(6)?,
         created_at: Timestamp(row.try_get(7)?),
         last_activity_at: Timestamp(row.try_get(8)?),

@@ -13,13 +13,13 @@ use std::sync::{Arc, Mutex};
 
 use botd_domain::{
     ApplyOutcome, Delta, Event, ItemId, ItemResult, ReadModel, RecordedEvent, Sequence, StreamId,
-    StreamVersion, ThreadEvent, ThreadId, ThreadStream,
+    StreamVersion, TaskId, ThreadEvent, ThreadId, ThreadStream,
 };
 use botd_engine::{Engine, EngineError};
 use botd_protocol::{
     DeltaFrame, ErrorCode, EventBody, EventFrame, MAX_FRAME, ResponseBody, ResyncReason,
-    ServerFrame, ShellEvent, SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadRecord,
-    ThreadSnapshot,
+    ServerFrame, ShellEvent, SnapshotBody, SnapshotFrame, SubscriptionId, Target, TaskDetail,
+    ThreadRecord, ThreadSnapshot,
 };
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -155,6 +155,11 @@ pub(crate) enum Msg {
         item: ItemId,
         reply: oneshot::Sender<Option<ItemResult>>,
     },
+    /// One task in full, as the hub's fold has it.
+    ReadTask {
+        task: TaskId,
+        reply: oneshot::Sender<Option<TaskDetail>>,
+    },
     Credit {
         conn: ConnId,
         subscription: SubscriptionId,
@@ -286,11 +291,13 @@ impl Hub {
                 return false;
             }
         }
-        let changes = self.shell.update(&self.model, &event.event);
+        let changes = self
+            .shell
+            .update(&self.model, &event.event, event.recorded_at);
         let shell = (!changes.is_empty()).then_some(ShellEvent { changes });
         let thread = match &event.event {
             Event::Thread { thread, event: e } => Some((*thread, e)),
-            Event::Project { .. } => None,
+            Event::Project { .. } | Event::Bot { .. } => None,
         };
         // Built and measured once, for the first subscriber that wants it.
         let mut shell_body = None;
@@ -305,7 +312,9 @@ impl Hub {
                     })
                     .clone(),
                 (Target::Thread { thread: want }, Some((id, e))) if *want == id => thread_body
-                    .get_or_insert_with(|| thread_record(event, e).map(EventBody::Thread))
+                    .get_or_insert_with(|| {
+                        thread_record(event, e).map(|r| EventBody::Thread(Box::new(r)))
+                    })
                     .clone(),
                 _ => continue,
             };
@@ -400,6 +409,9 @@ impl Hub {
                     .cloned();
                 let _ = reply.send(result);
             }
+            Msg::ReadTask { task, reply } => {
+                let _ = reply.send(self.shell.task_detail(&self.model, task));
+            }
             Msg::Credit {
                 conn,
                 subscription,
@@ -466,7 +478,7 @@ impl Hub {
                     .await
                     .map_err(|e| (ErrorCode::Unavailable, e.to_string()))?;
                 for (sequence, record) in events {
-                    let Some(body) = record.map(EventBody::Thread) else {
+                    let Some(body) = record.map(|r| EventBody::Thread(Box::new(r))) else {
                         outbox.lose(subscription, ResyncReason::TooLarge);
                         return Ok(ResponseBody::Subscribed { resumed: true });
                     };

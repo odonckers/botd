@@ -1,37 +1,79 @@
-//! An engine over a real on-disk store, with the fake provider as a real
+//! An engine over a real on-disk store, with the fake harness as a real
 //! child process.
 //!
-//! Each test binary runs itself again as the fake provider: it must have a
-//! test named `fake_provider` that calls [`fake_provider`].
+//! Each test binary runs itself again as the fake harness: it must have a
+//! test named `fake_harness` that calls [`fake_harness`].
 
 #![allow(dead_code, reason = "each test binary uses part of the support")]
+
+pub mod standing;
+pub mod team;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    CommandId, ItemId, ModelId, ModelSelection, PermissionMode, ProjectId, ProviderCapabilities,
-    ProviderInstanceId, ThreadCommand, ThreadId, ThreadStream, TurnCheckpoint, TurnId, TurnPhase,
-    UserMessage,
+    BotId, BotName, CommandId, HarnessCapabilities, ItemId, ModelId, ModelSelection,
+    PermissionMode, ProfileId, ProjectId, ThreadCommand, ThreadId, ThreadStream, TurnCheckpoint,
+    TurnId, TurnPhase, UserMessage,
 };
-use botd_engine::{Boot, Checkpointer, Engine, EngineConfig, NoCheckpoints};
-use botd_provider::fake::{FakeDriver, FakeProgram};
-use botd_provider::{BoxFuture, ProcessLedger, ServerInstanceId};
+use botd_engine::{
+    ActivityConfig, Boot, BotDecl, Checkpointer, Engine, EngineConfig, NoCheckpoints,
+};
+use botd_harness::fake::{FakeDriver, FakeProgram};
+use botd_harness::{BoxFuture, ProcessLedger, ServerInstanceId};
 use botd_store::testing::{Session, TestDatabase};
 use botd_store::{Durability, Outcome, Target};
 
+/// A bot named `name`, with the id `id`, whose soul file holds `soul`, or is
+/// missing. Its home is under `root`.
+pub fn bot(root: &Path, name: &str, id: BotId, soul: Option<&str>) -> BotDecl {
+    let config = root.join("config");
+    let paths = botd_config::XdgPaths::resolve(root, |var| {
+        (var == "XDG_CONFIG_HOME").then(|| config.clone().into())
+    })
+    .unwrap();
+    let dir = paths.path(botd_config::Location::Bots);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{name}.toml")), "instructions = \"x\"\n").unwrap();
+    if let Some(soul) = soul {
+        std::fs::write(dir.join(format!("{name}.soul.md")), soul).unwrap();
+    }
+    let loaded = botd_config::bots::load(&paths).unwrap();
+    let declaration = loaded
+        .bots
+        .into_iter()
+        .find(|b| b.name.as_str() == name)
+        .unwrap();
+    BotDecl {
+        id,
+        name: BotName::new(name).unwrap(),
+        description: format!("The bot {name}."),
+        instructions: format!("You are {name}."),
+        profile: ProfileId(HARNESS.to_owned()),
+        model: ModelSelection {
+            model: ModelId("fake-model".to_owned()),
+            options: std::collections::BTreeMap::new(),
+        },
+        permission_mode: PermissionMode::Auto,
+        soul: declaration.soul,
+        home: root.join("bots").join(name),
+        access: botd_config::schema::Access::none(),
+    }
+}
+
 pub const THREAD: ThreadId = ThreadId::from_u128(0x7);
 pub const PROJECT: ProjectId = ProjectId::from_u128(0x1);
-pub const PROVIDER: &str = "fake";
+pub const HARNESS: &str = "fake";
 
 /// How long a test waits for the engine to reach a state.
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
-/// Runs this process as the fake provider when it was started as one.
-pub fn fake_provider() {
-    if botd_provider::fake::is_child() {
-        botd_provider::fake::run_child();
+/// Runs this process as the fake harness when it was started as one.
+pub fn fake_harness() {
+    if botd_harness::fake::is_child() {
+        botd_harness::fake::run_child();
     }
 }
 
@@ -48,7 +90,7 @@ pub fn command(n: u128) -> CommandId {
 }
 
 /// The folders of one server's data: the database, the process ledger,
-/// the fake's log and the folder the provider works in.
+/// the fake's log and the folder the harness works in.
 ///
 /// Dropping it kills every process group still in its ledger, so a test
 /// that fails leaves no fake running, whatever state the engine was in.
@@ -65,7 +107,7 @@ impl Drop for Env {
         for entry in ProcessLedger::read_entries(&self.ledger_dir()).unwrap_or_default() {
             // A leader whose pid now names another process is not ours.
             let ours =
-                botd_provider::start_time(entry.pid).is_none_or(|now| now == entry.start_time);
+                botd_harness::start_time(entry.pid).is_none_or(|now| now == entry.start_time);
             if ours && entry.pgid > 0 {
                 kill_group(entry.pgid);
             }
@@ -81,20 +123,29 @@ pub fn kill_group(pgid: i32) {
         .status();
 }
 
-/// How a test's engine and its fake provider are set up.
+/// How a test's engine and its fake harness are set up.
 pub struct Setup {
     /// What every fake session plays.
     pub script: String,
     pub checkpoints: Arc<dyn Checkpointer>,
-    /// What runs as the provider, if not the fake.
+    /// What runs as the harness, if not the fake.
     pub program: Option<FakeProgram>,
-    /// What the provider declares, if not what the fake really does.
-    pub capabilities: Option<ProviderCapabilities>,
+    /// What the harness declares, if not what the fake really does.
+    pub capabilities: Option<HarnessCapabilities>,
     pub interrupt_timeout: Duration,
     pub call_timeout: Duration,
     pub session_idle_timeout: Duration,
-    /// The fake instance's cap on sessions. None leaves it uncapped.
+    /// The fake profile's cap on sessions. None leaves it uncapped.
     pub max_sessions: Option<std::num::NonZeroUsize>,
+    /// The memory server, if the test has one.
+    pub memory: Option<botd_engine::MemoryClient>,
+    /// The bots the engine starts with.
+    pub bots: botd_engine::BotsConfig,
+    /// Values the activity log and the event log must never hold.
+    pub secrets: Vec<String>,
+    /// The URL the engine gives the sessions of bot threads as the agent
+    /// tool endpoint.
+    pub tool_endpoint: Option<String>,
 }
 
 impl Setup {
@@ -108,6 +159,10 @@ impl Setup {
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
             max_sessions: None,
+            memory: None,
+            bots: botd_engine::BotsConfig::default(),
+            secrets: Vec::new(),
+            tool_endpoint: None,
         }
     }
 }
@@ -186,17 +241,12 @@ impl Env {
         let ledger = ProcessLedger::open(&self.ledger_dir(), ServerInstanceId::random()).unwrap();
         let program = setup.program.unwrap_or_else(|| FakeProgram {
             program: std::env::current_exe().unwrap(),
-            args: [
-                "fake_provider",
-                "--exact",
-                "--nocapture",
-                "--test-threads=1",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            args: ["fake_harness", "--exact", "--nocapture", "--test-threads=1"]
+                .map(str::to_owned)
+                .to_vec(),
         });
         let mut driver = FakeDriver::new(
-            ProviderInstanceId(PROVIDER.to_owned()),
+            ProfileId(HARNESS.to_owned()),
             program,
             &setup.script,
             Some(self.log()),
@@ -219,10 +269,18 @@ impl Env {
             session_idle_timeout: setup.session_idle_timeout,
             max_sessions: setup
                 .max_sessions
-                .map(|max| (ProviderInstanceId(PROVIDER.to_owned()), max))
+                .map(|max| (ProfileId(HARNESS.to_owned()), max))
                 .into_iter()
                 .collect(),
-            memory: Err("no memory in these tests".to_owned()),
+            bots: Some(setup.bots),
+            memory: setup
+                .memory
+                .ok_or_else(|| "no memory in these tests".to_owned()),
+            activity: ActivityConfig {
+                secrets: setup.secrets,
+                ..ActivityConfig::new(self.root.join("attachments"))
+            },
+            tool_endpoint: setup.tool_endpoint,
         })
         .await
         .unwrap()
@@ -289,37 +347,39 @@ pub fn still_alive(pids: &[i32]) -> Vec<i32> {
 }
 
 pub async fn create_thread(engine: &Engine) {
-    let outcome = create_thread_on(engine, 0, PROVIDER).await;
+    let outcome = create_thread_on(engine, 0, HARNESS).await;
     assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
 }
 
 /// Creates another thread, under command id `id`.
 pub async fn create_other(engine: &Engine, thread: ThreadId, id: CommandId) {
-    let outcome = create(engine, thread, id, PROVIDER).await;
+    let outcome = create(engine, thread, id, HARNESS).await;
     assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
 }
 
-/// Creates the thread on `provider`, under command `n`.
-pub async fn create_thread_on(engine: &Engine, n: u128, provider: &str) -> Outcome {
-    create(engine, THREAD, command(n), provider).await
+/// Creates the thread on `harness`, under command `n`.
+pub async fn create_thread_on(engine: &Engine, n: u128, profile: &str) -> Outcome {
+    create(engine, THREAD, command(n), profile).await
 }
 
-async fn create(engine: &Engine, thread: ThreadId, id: CommandId, provider: &str) -> Outcome {
+pub async fn create(engine: &Engine, thread: ThreadId, id: CommandId, profile: &str) -> Outcome {
     engine
         .dispatch(
             thread,
             id,
             ThreadCommand::Create {
-                project: PROJECT,
-                title: "test".to_owned(),
-                provider: ProviderInstanceId(provider.to_owned()),
-                model: ModelSelection {
-                    model: ModelId("fake-model".to_owned()),
-                    options: std::collections::BTreeMap::default(),
+                spec: botd_domain::ThreadSpec {
+                    project: PROJECT,
+                    title: "test".to_owned(),
+                    profile: ProfileId(profile.to_owned()),
+                    model: ModelSelection {
+                        model: ModelId("fake-model".to_owned()),
+                        options: std::collections::BTreeMap::default(),
+                    },
+                    permission_mode: PermissionMode::ApprovalRequired,
+                    tools: botd_domain::Tools::all(),
+                    origin: botd_domain::ThreadOrigin::Session,
                 },
-                permission_mode: PermissionMode::ApprovalRequired,
-                tools: botd_domain::Tools::all(),
-                origin: botd_domain::ThreadOrigin::Session,
             },
         )
         .await
@@ -421,6 +481,19 @@ pub async fn wait_until_on(
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Waits until the turn of `thread` is in `want`.
+pub async fn wait_phase_on(
+    engine: &Engine,
+    thread: ThreadId,
+    t: TurnId,
+    want: TurnPhase,
+) -> ThreadStream {
+    wait_until_on(engine, thread, &format!("{t} to be {want:?}"), |s| {
+        phase(s, t) == Some(want)
+    })
+    .await
 }
 
 /// Waits until the turn is in `want`.

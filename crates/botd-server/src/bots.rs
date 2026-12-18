@@ -1,0 +1,194 @@
+//! The bots of this server: their files, and what the engine is told of them.
+//!
+//! The files are the user's, so the server reads them at start and again
+//! when one changes, or when the configuration they take their defaults from
+//! does. A file that cannot be used is reported and its bot keeps what it
+//! had, so a typo never removes a bot. A directory that cannot be listed
+//! changes nothing at all.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use botd_config::bots::{self, BotDeclaration};
+use botd_config::value::{AskStep, Name};
+use botd_config::{Config, Location, XdgPaths};
+use botd_domain::{BotId, Hops};
+use botd_engine::{BotDecl, BotsConfig, Engine};
+use uuid::Uuid;
+
+use crate::info::{Choice, Info, resolve_model};
+use crate::watch::{self, Stamp};
+
+/// The bot's name as the engine has it.
+fn bot_name(name: &Name) -> Result<botd_domain::BotName, String> {
+    botd_domain::BotName::new(name.as_str())
+}
+
+/// Writes chief if no `bots/` directory exists, which only a first start
+/// finds. A failure is reported and the server goes on: the bots the user
+/// already has do not wait on it.
+pub(crate) fn write_chief(paths: &XdgPaths) {
+    match bots::write_chief(paths, &Uuid::now_v7().to_string()) {
+        Ok(true) => tracing::info!("the first start wrote chief"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "chief could not be written"),
+    }
+}
+
+/// What the bot files hold now, for [`crate::watch::follow`].
+pub(crate) fn stamp(paths: &XdgPaths) -> Stamp {
+    Stamp::of_dir(&paths.path(Location::Bots), "toml")
+}
+
+/// What holds for every bot, whatever its file says: keys of the
+/// configuration, which a reload can change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Settings {
+    /// `[bots] max_hops`.
+    max_hops: Hops,
+    /// `[threads] ask_before`.
+    held: Vec<AskStep>,
+}
+
+impl Settings {
+    pub(crate) fn of(config: &Config) -> Self {
+        Self {
+            max_hops: Hops::new(config.bots.max_hops.get()),
+            held: config.threads.ask_before.clone(),
+        }
+    }
+}
+
+/// Reads every bot file and says what each declares, or `None` when the
+/// directory cannot be listed, which says nothing about any bot.
+pub(crate) fn read(paths: &XdgPaths, info: &Info, settings: &Settings) -> Option<BotsConfig> {
+    let info = info.get();
+    let loaded = match bots::load(paths) {
+        Ok(loaded) => loaded,
+        Err(problem) => {
+            tracing::warn!(
+                path = %problem.path.display(),
+                reason = %problem.reason,
+                "the bot files cannot be read, so every bot stays as it is"
+            );
+            return None;
+        }
+    };
+    let mut declared = Vec::new();
+    let mut broken = Vec::new();
+    for problem in loaded.problems {
+        tracing::warn!(file = %problem.path.display(), reason = %problem.reason, "a bot file is not used");
+        broken.extend(problem.name.as_ref().and_then(|name| bot_name(name).ok()));
+    }
+    for declaration in &loaded.bots {
+        match declare(paths, &info, declaration) {
+            Ok(decl) => declared.push(decl),
+            Err(reason) => {
+                tracing::warn!(bot = %declaration.name.as_str(), %reason, "a bot is not used");
+                broken.extend(bot_name(&declaration.name).ok());
+            }
+        }
+    }
+    Some(BotsConfig {
+        declared,
+        broken,
+        max_hops: settings.max_hops,
+        held: settings.held.clone(),
+        dir: Some(paths.path(Location::Bots)),
+    })
+}
+
+/// A bot with every default filled in, or why it cannot run.
+fn declare(
+    paths: &XdgPaths,
+    info: &botd_protocol::ServerInfo,
+    declaration: &BotDeclaration,
+) -> Result<BotDecl, String> {
+    let name = bot_name(&declaration.name)?;
+    let file = &declaration.file;
+    let chosen = resolve_model(
+        &Choice {
+            model: file.model.as_ref(),
+            options: file.model_options.as_ref(),
+            permission_mode: file.permission_mode.as_ref(),
+        },
+        &info.defaults,
+    );
+    let profile = chosen.profile.ok_or("no profile is configured")?;
+    if !info.profiles.iter().any(|p| p.profile == profile) {
+        return Err(format!("its profile `{}` is not configured", profile.0));
+    }
+    Ok(BotDecl {
+        id: BotId::from_uuid(declaration.id),
+        name,
+        description: file.description.clone(),
+        instructions: file.instructions.clone(),
+        profile,
+        model: chosen.model,
+        permission_mode: chosen.permission_mode,
+        soul: declaration.soul.clone(),
+        home: paths.bot_home(&declaration.name),
+        access: declaration.access.clone(),
+    })
+}
+
+/// Tells the engine what the bot files say, whenever either the files or the
+/// defaults they take from the configuration change.
+pub(crate) struct BotFiles {
+    paths: XdgPaths,
+    info: Info,
+    engine: Engine,
+    /// What holds for every bot, as the configuration last said.
+    settings: std::sync::Mutex<Settings>,
+    /// A change of the files and a change of the configuration may come
+    /// together; the engine is told of one at a time.
+    one_at_a_time: tokio::sync::Mutex<()>,
+}
+
+impl BotFiles {
+    pub(crate) fn new(
+        paths: &XdgPaths,
+        info: &Info,
+        engine: &Engine,
+        settings: Settings,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            paths: paths.clone(),
+            info: info.clone(),
+            engine: engine.clone(),
+            settings: std::sync::Mutex::new(settings),
+            one_at_a_time: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    /// Looks at the files every `every`, and tells the engine when one was
+    /// added, changed or removed since `seen`. Runs until the task is
+    /// aborted.
+    pub(crate) async fn follow(self: Arc<Self>, every: Duration, seen: Stamp) {
+        watch::follow(every, seen, || stamp(&self.paths), || self.apply()).await;
+    }
+
+    /// Reads the files and tells the engine, which reports a bot it cannot
+    /// set up.
+    pub(crate) async fn apply(&self) {
+        let _turn = self.one_at_a_time.lock().await;
+        let settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(bots) = read(&self.paths, &self.info, &settings) {
+            self.engine.set_bots(bots).await;
+        }
+    }
+
+    /// Takes what the configuration says holds for every bot, and tells the
+    /// engine the bots again with it.
+    pub(crate) async fn reload(&self, config: &Config) {
+        *self
+            .settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Settings::of(config);
+        self.apply().await;
+    }
+}

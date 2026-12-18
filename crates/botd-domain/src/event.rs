@@ -9,12 +9,15 @@
 
 use std::fmt;
 
-use crate::id::{CommandId, ProjectId, Sequence, StreamId, StreamVersion, ThreadId, Timestamp};
+use crate::bot::BotEvent;
+use crate::id::{
+    BotId, CommandId, ProjectId, Sequence, StreamId, StreamVersion, ThreadId, Timestamp,
+};
 use crate::project::ProjectEvent;
 use crate::thread::ThreadEvent;
 
 /// The payload schema version this build writes.
-pub const EVENT_SCHEMA_VERSION: u32 = 2;
+pub const EVENT_SCHEMA_VERSION: u32 = 4;
 
 /// One domain event and the stream it belongs to.
 ///
@@ -30,6 +33,10 @@ pub enum Event {
         thread: ThreadId,
         event: ThreadEvent,
     },
+    Bot {
+        bot: BotId,
+        event: BotEvent,
+    },
 }
 
 impl Event {
@@ -37,6 +44,7 @@ impl Event {
         match self {
             Self::Project { project, .. } => StreamId::Project(*project),
             Self::Thread { thread, .. } => StreamId::Thread(*thread),
+            Self::Bot { bot, .. } => StreamId::Bot(*bot),
         }
     }
 
@@ -46,6 +54,7 @@ impl Event {
         match self {
             Self::Project { event, .. } => serde_json::to_value(event),
             Self::Thread { event, .. } => serde_json::to_value(event),
+            Self::Bot { event, .. } => serde_json::to_value(event),
         }
     }
 
@@ -53,14 +62,17 @@ impl Event {
     pub fn decode(
         stream: StreamId,
         schema_version: u32,
-        payload: serde_json::Value,
+        mut payload: serde_json::Value,
     ) -> Result<Self, DecodeError> {
         if schema_version == 0 || schema_version > EVENT_SCHEMA_VERSION {
             return Err(DecodeError::UnknownVersion(schema_version));
         }
-        // Upcasting steps go here, one per version: `if schema_version < 3 { payload = v2_to_v3(stream, payload); }`.
-        // Version 2 added `tools` and `origin` to `thread_created`. Their serde
-        // defaults are the step from version 1.
+        // Version 2 added `tools` and `origin` to `thread_created`, and version 3
+        // added `role` and the bot stream. Their serde defaults are the steps
+        // from the version before. Version 4 renamed `provider` to `profile`.
+        if schema_version < 4 {
+            payload = v3_to_v4(payload);
+        }
         match stream {
             StreamId::Project(project) => Ok(Self::Project {
                 project,
@@ -70,8 +82,23 @@ impl Event {
                 thread,
                 event: serde_json::from_value(payload).map_err(DecodeError::Malformed)?,
             }),
+            StreamId::Bot(bot) => Ok(Self::Bot {
+                bot,
+                event: serde_json::from_value(payload).map_err(DecodeError::Malformed)?,
+            }),
         }
     }
+}
+
+/// Version 3 named a thread's or a bot's profile `provider`, at the top of
+/// the payload. That is the only place the word was stored.
+fn v3_to_v4(mut payload: serde_json::Value) -> serde_json::Value {
+    if let Some(fields) = payload.as_object_mut()
+        && let Some(profile) = fields.remove("provider")
+    {
+        fields.insert("profile".to_owned(), profile);
+    }
+    payload
 }
 
 /// A stored payload this build cannot read.

@@ -1,5 +1,5 @@
 ---
-title: How botd fits together
+title: Layers and protocols
 description: "The layers of botd, from the front ends you attach with down to the agents, memory and storage it drives, and the open protocols that join them."
 ---
 
@@ -24,14 +24,16 @@ flowchart TB
   end
 
   subgraph below["What botd drives"]
-    agents["Claude Code and Codex"]
+    agents["harnesses: Claude Code, Codex, Mistral Vibe"]
+    providers["providers: model APIs, for botd's own harness"]
     memory["botmemd, or any memory server"]
     pg["PostgreSQL"]
     git["Git"]
   end
 
   front -- "wire protocol" --> server
-  engine -- "provider adapters" --> agents
+  engine -- "harness adapters" --> agents
+  engine -- "botd harness" --> providers
   agents -- "agent tool endpoint" --> engine
   engine -- "Priming and the memory protocol" --> memory
   store --> pg
@@ -40,41 +42,21 @@ flowchart TB
 
 - **Front ends** show what the daemon holds and send it your requests. The TUI and the command line are both `bot`. Several can attach at once, from this machine or another. None of them keeps state of its own: close one and nothing stops.
 - **The daemon** owns every bot, task, thread and session. Its server takes connections and sends each front end the events it follows. Its engine runs the work. Its store keeps the event log that everything else is rebuilt from.
-- **Below the daemon** are the programs it drives and never replaces: the agents you are signed in to, the memory server, the database and Git. Git is used only where a project has it.
+- **Below the daemon** are the programs it drives and never replaces: the harnesses you are signed in to, the model APIs botd's own harness calls, the memory server, the database and Git. Git is used only where a project has it.
 
 ## Bots, tasks, threads and sessions
 
-```mermaid
-flowchart LR
-  botd(["botd"])
-  botd --> chief["bot: chief"]
-  botd --> writer["bot: writer"]
-  botd --> session["plain session"]
-  chief --> standing["standing thread: where you talk to it"]
-  chief --> task["task: a brief and an outcome"]
-  task --> subtask["subtask"]
-  task --> t1["thread"]
-  subtask --> t2["thread"]
-  t1 --> t3["thread it started"]
-  writer --> wtask["task"]
-  wtask --> t4["thread"]
-```
-
-- A **bot** is a named agent with a soul and a memory. You talk to it in its standing thread.
-- A **task** is a described chunk of work handed to one bot. The bot splits it into subtasks and starts as many **threads** as it needs. A thread can start threads of its own.
-- A **session** is one agent on one project, with no bot, task or memory. `bot new` and `bot ask` start one.
-
-Every thread, whoever started it, runs one agent turn at a time and records each step in the event log.
+The engine runs bots, the tasks handed to them, the threads that do the work, and plain sessions. [Architecture](./concepts.md) draws how they relate and defines each one.
 
 ## The protocols
 
 | Between | Protocol | What it carries | Specification |
 | --- | --- | --- | --- |
-| Front end and daemon | Wire protocol | Requests, snapshots, events and streamed output, as length-prefixed JSON over a socket, TLS or any byte stream | [Wire protocol](./protocol/index.md) |
-| Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, raise a decision, report a task, file a capture. MCP over HTTP on loopback, one token per thread | Planned for milestone 7 |
-| Daemon and memory server | Priming | What a bot reads before each turn, and the record of the turn after it | [Priming](./memory/priming.md) |
-| Anyone and memory server | Memory protocol | Priming over HTTP, plus the calls to list, read, edit, pin and forget memories | [Memory protocol](./memory/protocol.md) |
-| Daemon and agent | Provider adapters | Each agent's own stdio protocol: `claude` stream-json, `codex app-server` JSON-RPC | In the code, behind one Rust interface |
+| Front end and daemon | Wire protocol | Requests, snapshots, events and streamed output, as length-prefixed JSON over a socket, TLS or any byte stream | [Wire protocol](./specs/wire/index.md) |
+| Agent and daemon | Agent tool endpoint | An agent's calls back to botd: start a thread, message a thread, raise a decision, file a capture, create a subtask and report a task. MCP over HTTP on loopback, one token per thread | [Agent tool endpoint](./specs/agent-tools.md) |
+| Daemon and memory server | Priming | What a bot reads before each turn, and the record of the turn after it | [Priming](./specs/priming.md) |
+| Anyone and memory server | Memory protocol | Priming over HTTP, plus the calls to list, read, edit, pin and forget memories | [Memory protocol](./specs/memory.md) |
+| Daemon and harness | Harness adapters | Each harness's own protocol: `claude` stream-json, `codex app-server` JSON-RPC, the Agent Client Protocol, or a provider's chat completions API for botd's own harness | In the code, behind one Rust interface |
 | Daemon and daemon | Daemon links | Messages and hand-offs between bots on linked daemons | Planned for milestone 10 |
 
 One turn of a bot's thread uses most of them:
@@ -111,42 +93,57 @@ flowchart LR
     cmp_config["config"]
     cmp_domain["domain"]
     cmp_engine["engine"]
+    cmp_harness_5f_acp["harness_acp"]
+    cmp_harness_5f_api["harness_api"]
+    cmp_harness_5f_botd["harness_botd"]
+    cmp_harness_5f_claude["harness_claude"]
+    cmp_harness_5f_codex["harness_codex"]
+    cmp_harness_5f_pi["harness_pi"]
     cmp_memory["memory"]
     cmp_protocol["protocol"]
-    cmp_provider_5f_api["provider_api"]
-    cmp_provider_5f_claude["provider_claude"]
-    cmp_provider_5f_codex["provider_codex"]
     cmp_server["server"]
     cmp_store["store"]
     cmp_tui["tui"]
     cmp_vcs["vcs"]
   end
   subgraph outside["outside botd"]
+    cmp_acp_5f_agent["acp_agent"]
     cmp_claude_5f_cli["claude_cli"]
     cmp_codex_5f_cli["codex_cli"]
     cmp_git_5f_cli["git_cli"]
     cmp_memory_5f_server["memory_server"]
+    cmp_model_5f_api["model_api"]
+    cmp_pi_5f_cli["pi_cli"]
     cmp_postgres["postgres"]
     cmp_rex["rex"]
   end
   cmp_cli --> cmp_botmemd
   cmp_cli --> cmp_client
   cmp_cli --> cmp_engine
-  cmp_cli --> cmp_provider_5f_claude
-  cmp_cli --> cmp_provider_5f_codex
+  cmp_cli --> cmp_harness_5f_acp
+  cmp_cli --> cmp_harness_5f_botd
+  cmp_cli --> cmp_harness_5f_claude
+  cmp_cli --> cmp_harness_5f_codex
+  cmp_cli --> cmp_harness_5f_pi
   cmp_cli --> cmp_server
   cmp_cli --> cmp_store
   cmp_cli --> cmp_tui
   cmp_client -->|"via wire_protocol"| cmp_protocol
+  cmp_engine -->|"via harness_adapter"| cmp_harness_5f_api
   cmp_engine --> cmp_memory
-  cmp_engine -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_engine --> cmp_store
   cmp_engine --> cmp_vcs
+  cmp_harness_5f_acp --> cmp_acp_5f_agent
+  cmp_harness_5f_acp -->|"via harness_adapter"| cmp_harness_5f_api
+  cmp_harness_5f_botd -->|"via harness_adapter"| cmp_harness_5f_api
+  cmp_harness_5f_botd --> cmp_model_5f_api
+  cmp_harness_5f_claude --> cmp_claude_5f_cli
+  cmp_harness_5f_claude -->|"via harness_adapter"| cmp_harness_5f_api
+  cmp_harness_5f_codex --> cmp_codex_5f_cli
+  cmp_harness_5f_codex -->|"via harness_adapter"| cmp_harness_5f_api
+  cmp_harness_5f_pi -->|"via harness_adapter"| cmp_harness_5f_api
+  cmp_harness_5f_pi --> cmp_pi_5f_cli
   cmp_memory --> cmp_memory_5f_server
-  cmp_provider_5f_claude --> cmp_claude_5f_cli
-  cmp_provider_5f_claude -->|"via provider_adapter"| cmp_provider_5f_api
-  cmp_provider_5f_codex --> cmp_codex_5f_cli
-  cmp_provider_5f_codex -->|"via provider_adapter"| cmp_provider_5f_api
   cmp_server --> cmp_engine
   cmp_server -->|"via wire_protocol"| cmp_protocol
   cmp_store --> cmp_postgres
@@ -159,7 +156,7 @@ flowchart LR
 
 - **domain** holds the shared types: ids, events and the reducers that fold events into state. Every other crate depends on it, and it depends on nothing.
 - **protocol** is the wire protocol's frames and their JSON Schema. **server** speaks it to front ends, and **client** speaks it for `bot`.
-- **engine** runs bots, tasks and turns. It reaches agents only through **provider_api**, the interface that **provider_claude** and **provider_codex** implement.
+- **engine** runs bots, tasks and turns. It reaches agents only through **harness_api**, the interface that every harness adapter implements: **harness_claude**, **harness_codex**, **harness_acp** and **harness_botd**, botd's own harness.
 - **store** keeps the event log, **memory** is the client for the memory server, **vcs** runs Git for checkpoints and worktrees, and **config** reads and checks the TOML files.
 - **cli** builds the `botd` and `bot` binaries and is the one place that wires adapters into the engine. **botmemd** is the memory daemon, a separate binary that shares only the config crate.
 

@@ -1,5 +1,5 @@
 //! The server, the client runtime and `bot new`, `bot decide` and
-//! `botd` together, on a temporary XDG tree, with the fake provider
+//! `botd` together, on a temporary XDG tree, with the fake harness
 //! as a real child process.
 
 use std::path::Path;
@@ -8,13 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_client::domain::{
-    ItemContent, ItemId, ItemResult, ProviderContent, ProviderInstanceId, ThreadCommand, ThreadId,
-    TurnId, TurnPhase, UserMessage,
+    HarnessContent, ItemContent, ItemId, ItemResult, ProfileId, ThreadCommand, ThreadId, TurnId,
+    TurnPhase, UserMessage,
 };
 use botd_client::protocol::{CommandOutcome, ThreadStatus};
 use botd_client::{Client, ConnectOptions, Status, SyncState, ThreadMirror, View};
 use botd_config::{Location, Sources};
-use botd_engine::ProviderDriver;
+use botd_engine::HarnessDriver;
 use botd_engine::fake::{FakeDriver, FakeProgram};
 use botd_server::Server;
 use support::Home;
@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 mod support;
 
 #[test]
-fn fake_provider() {
+fn fake_harness() {
     if botd_engine::fake::is_child() {
         botd_engine::fake::run_child();
     }
@@ -60,7 +60,7 @@ impl Home {
     }
 }
 
-/// Starts a server in this process with the fake as its only provider.
+/// Starts a server in this process with the fake as its only harness.
 async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     serve_beating(home, botd_server::HEARTBEAT).await
 }
@@ -91,18 +91,13 @@ async fn serve_with(
     .config;
     let log = home.path().join("fake.log");
     let server = Server::start(&paths, &config, |ledger| {
-        let driver: Arc<dyn ProviderDriver> = Arc::new(FakeDriver::new(
-            ProviderInstanceId("fake".to_owned()),
+        let driver: Arc<dyn HarnessDriver> = Arc::new(FakeDriver::new(
+            ProfileId("fake".to_owned()),
             FakeProgram {
                 program: std::env::current_exe().unwrap(),
-                args: [
-                    "fake_provider",
-                    "--exact",
-                    "--nocapture",
-                    "--test-threads=1",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                args: ["fake_harness", "--exact", "--nocapture", "--test-threads=1"]
+                    .map(str::to_owned)
+                    .to_vec(),
             },
             script,
             Some(log),
@@ -146,7 +141,7 @@ fn said(view: &View<ThreadMirror>) -> Vec<String> {
         .items()
         .iter()
         .filter_map(|i| match i.content() {
-            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => Some(text.clone()),
+            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => Some(text.clone()),
             _ => None,
         })
         .collect()
@@ -203,8 +198,14 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
     .unwrap();
     let mirror = view.mirror.as_ref().unwrap();
     let canonical = project.canonicalize().unwrap();
-    assert_eq!(mirror.shell.projects.len(), 1);
-    assert_eq!(Path::new(&mirror.shell.projects[0].root), canonical);
+    // Beside the project of the session is the home of chief.
+    assert!(
+        mirror
+            .shell
+            .projects
+            .iter()
+            .any(|p| Path::new(&p.root) == canonical)
+    );
     let summary = mirror.shell.thread(thread).expect("the thread's summary");
     assert_eq!(summary.title, "list the files");
     assert_eq!(summary.status, ThreadStatus::Waiting);
@@ -273,13 +274,17 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
         shell.wait_for(|v| {
             v.mirror
                 .as_ref()
-                .is_some_and(|m| m.shell.threads.len() == 2)
+                .is_some_and(|m| m.shell.threads.iter().filter(|t| t.bot.is_none()).count() == 2)
         }),
     )
     .await
     .expect("the second thread appears")
     .unwrap();
-    assert_eq!(view.mirror.as_ref().unwrap().shell.projects.len(), 1);
+    let shell = &view.mirror.as_ref().unwrap().shell;
+    assert_eq!(
+        shell.projects.iter().filter(|p| p.title != "chief").count(),
+        1
+    );
     drop(view);
 
     // The server restarts: the client reconnects, resumes and stays live.
@@ -375,10 +380,64 @@ async fn attach_finds_a_session_by_a_prefix_of_its_id() {
     served.await.unwrap();
 }
 
+/// The first start gives the person chief, `bot bots` lists it, and chief's
+/// standing thread is no session: `bot sessions` leaves it out and
+/// `bot attach` opens it by the bot's name.
 #[tokio::test(flavor = "multi_thread")]
-async fn botd_status_shows_each_instances_sessions_and_its_cap() {
+async fn bots_lists_chief_and_attach_finds_its_standing_thread() {
     let home = Home::new();
-    home.write_config("[providers.fake]\ndriver = \"claude\"\nmax_sessions = 2\n");
+    let (stop, served) = serve(&home).await;
+
+    let bots = home.bot(&["bots"]);
+    let (out, err) = text(&bots);
+    assert!(bots.status.success(), "{err}");
+    assert!(out.starts_with("chief  idle  "), "{out}");
+    assert!(out.contains("(default)"), "{out}");
+
+    let json = home.bot(&["bots", "--json"]);
+    let listed: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(listed.len(), 1);
+    let thread = listed[0]["standing_thread"].as_str().unwrap().to_owned();
+    assert!(out.contains(&thread), "{out}");
+
+    let sessions = home.bot(&["sessions"]);
+    assert!(
+        text(&sessions).1.contains("no sessions"),
+        "{}",
+        text(&sessions).1
+    );
+    assert_eq!(text(&sessions).0, "");
+
+    let unknown = home.bot(&["attach", "scout"]);
+    assert!(!unknown.status.success());
+    let (_, err) = text(&unknown);
+    assert!(
+        err.contains("no bot is called scout; the bots are chief"),
+        "{err}"
+    );
+
+    // Found by the bot's name, then refused only because a test has no
+    // terminal. The command it points a script to takes the same id.
+    let found = home.bot(&["attach", "chief"]);
+    assert!(!found.status.success());
+    let (_, err) = text(&found);
+    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
+    let by_id = home.bot(&["attach", "--session", &thread]);
+    assert!(!by_id.status.success());
+    let (_, err) = text(&by_id);
+    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
+
+    let clash = home.bot(&["attach", "chief", "--thread", "b"]);
+    assert_eq!(clash.status.code(), Some(2), "{}", text(&clash).1);
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn botd_status_shows_each_profiles_sessions_and_its_cap() {
+    let home = Home::new();
+    home.write_config("[profiles.fake]\nharness = \"claude\"\nmax_sessions = 2\n");
     let project = home.path().join("demo");
     std::fs::create_dir(&project).unwrap();
     let (stop, served) = serve(&home).await;
@@ -545,7 +604,7 @@ fn command_result(view: &View<ThreadMirror>, turn: usize) -> Option<(ItemId, Ite
     let thread = view.mirror.as_ref()?.stream.thread()?;
     let turn = thread.turns().get(turn)?.id();
     thread.items().iter().find_map(|i| match i.content() {
-        ItemContent::Provider(ProviderContent::Command { .. }) if i.turn() == turn => {
+        ItemContent::Harness(HarnessContent::Command { .. }) if i.turn() == turn => {
             Some((i.id(), i.result()?.clone()))
         }
         _ => None,
@@ -785,6 +844,35 @@ async fn a_project_runs_with_its_own_agent_config_only_once_trusted() {
         opened(&home, 3).await,
         ["untrusted", "trusted", "untrusted"]
     );
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+/// A title and a project title are the person's or an agent's words, so
+/// `bot sessions` prints them without the controls that move a cursor.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_lists_a_title_with_no_control_characters() {
+    let home = Home::new();
+    let project = home.path().join("demo");
+    std::fs::create_dir(&project).unwrap();
+    let (stop, served) = serve(&home).await;
+
+    let hostile = "fix\u{1b}]0;owned\u{7} it\rnow";
+    let new = home.bot(&[
+        "new",
+        "--project",
+        project.to_str().unwrap(),
+        "--title",
+        hostile,
+        "hello",
+    ]);
+    assert!(new.status.success(), "{}", text(&new).1);
+    let listed = home.bot(&["sessions"]);
+    let (out, err) = text(&listed);
+    assert!(listed.status.success(), "{err}");
+    assert!(out.contains("fix ]0;owned  it now"), "{out:?}");
+    assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
 
     stop.send(()).unwrap();
     served.await.unwrap();

@@ -6,13 +6,13 @@ mod support;
 use std::time::Duration;
 
 use botd_domain::{
-    Capability, CommandId, PermissionMode, ProviderInstanceId, Rejection, StreamId, ThreadCommand,
-    ThreadId, TurnOutcome, TurnPhase,
+    Capability, CommandId, PermissionMode, ProfileId, Rejection, StreamId, ThreadCommand, ThreadId,
+    TurnOutcome, TurnPhase,
 };
 use botd_engine::{Engine, EngineError};
-use botd_provider::fake::{FakeDriver, FakeProgram};
+use botd_harness::fake::{FakeDriver, FakeProgram};
 use botd_store::testing::Session;
-use botd_store::{Outcome, WRITE_LOCK};
+use botd_store::{Outcome, WRITE_LOCK_TABLE};
 use support::{
     Env, PATIENCE, Setup, THREAD, command, create_other, create_thread, create_thread_on, outcome,
     send, send_on, settled, still_alive, turn, wait_logged, wait_phase, wait_until, wait_until_on,
@@ -21,8 +21,8 @@ use support::{
 const OTHER: ThreadId = ThreadId::from_u128(0x8);
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -65,11 +65,11 @@ async fn commands_after_shutdown_are_unavailable() {
         .unwrap()
         .len();
     assert_eq!(types, 1, "only the thread's creation is stored");
-    assert!(env.log_lines().is_empty(), "a provider started");
+    assert!(env.log_lines().is_empty(), "a harness started");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_command_the_provider_instance_does_not_allow_is_rejected() {
+async fn a_command_the_profile_does_not_allow_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let mut capabilities = FakeDriver::capabilities();
@@ -86,12 +86,12 @@ async fn a_command_the_provider_instance_does_not_allow_is_rejected() {
     let missing = create_thread_on(&engine, 1, "not-configured").await;
     assert_eq!(
         missing,
-        Outcome::Rejected(Rejection::ProviderNotConfigured {
-            provider: ProviderInstanceId("not-configured".to_owned()),
+        Outcome::Rejected(Rejection::ProfileNotConfigured {
+            profile: ProfileId("not-configured".to_owned()),
         })
     );
     create_thread(&engine).await;
-    let fake = ProviderInstanceId(support::PROVIDER.to_owned());
+    let fake = ProfileId(support::HARNESS.to_owned());
 
     let mode = ThreadCommand::SetPermissionMode {
         mode: PermissionMode::AutoAcceptEdits,
@@ -102,8 +102,8 @@ async fn a_command_the_provider_instance_does_not_allow_is_rejected() {
         .unwrap();
     assert_eq!(
         refused,
-        Outcome::Rejected(Rejection::ProviderLacks {
-            provider: fake.clone(),
+        Outcome::Rejected(Rejection::HarnessLacks {
+            profile: fake.clone(),
             capability: Capability::PermissionMode {
                 mode: PermissionMode::AutoAcceptEdits,
             },
@@ -237,7 +237,7 @@ async fn a_turn_id_used_on_two_threads_runs_on_both_and_after_a_restart() {
 
 /// A command id the client already used on another thread is refused to
 /// the client. Nothing else changes: the thread's running turn and its
-/// provider go on.
+/// harness go on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on() {
     let dir = tempfile::tempdir().unwrap();
@@ -305,14 +305,14 @@ fn late_fake() -> FakeProgram {
         program: "/bin/sh".into(),
         args: vec![
             "-c".to_owned(),
-            "/bin/sleep 1; exec \"$0\" fake_provider --exact --nocapture --test-threads=1"
+            "/bin/sleep 1; exec \"$0\" fake_harness --exact --nocapture --test-threads=1"
                 .to_owned(),
             exe.to_string_lossy().into_owned(),
         ],
     }
 }
 
-/// Starts a turn and leaves the provider's binding of the thread unread
+/// Starts a turn and leaves the harness's binding of the thread unread
 /// in the actor's mailbox: the actor sits in a rename's commit, which
 /// `lock` holds up, while the runner waits for the binding to be recorded.
 /// Returns the rename.
@@ -325,7 +325,7 @@ async fn bind_while_committing(
     send(engine, 0, "go").await;
     wait_logged(env, "sent ensure_thread").await;
     lock.execute(&format!(
-        "BEGIN; SELECT pg_advisory_xact_lock({WRITE_LOCK})"
+        "BEGIN; LOCK TABLE {WRITE_LOCK_TABLE} IN EXCLUSIVE MODE"
     ));
     let renaming = tokio::spawn({
         let engine = engine.clone();
@@ -454,7 +454,7 @@ fn engine_id(purpose: &str, source: uuid::Uuid) -> CommandId {
 
 /// A client that sends an interrupt under the id the engine derives for
 /// the interrupt's effect is refused, and nothing else happens: the thread
-/// takes the next command, the turn and its provider run on, and doing it
+/// takes the next command, the turn and its harness run on, and doing it
 /// again on the next turn does not stop the thread.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_under_an_id_the_engine_derives_is_refused_and_the_turn_runs_on() {
@@ -465,7 +465,7 @@ async fn a_command_under_an_id_the_engine_derives_is_refused_and_the_turn_runs_o
     for n in [0, 1] {
         send(&engine, n, "go").await;
         wait_phase(&engine, turn(n), TurnPhase::Running).await;
-        let forged = engine_id("provider.interrupt", turn(n).as_uuid());
+        let forged = engine_id("harness.interrupt", turn(n).as_uuid());
         let refused = engine
             .dispatch(THREAD, forged, ThreadCommand::Interrupt { turn: turn(n) })
             .await;
@@ -485,7 +485,7 @@ async fn a_command_under_an_id_the_engine_derives_is_refused_and_the_turn_runs_o
         let state = support::state(&engine).await;
         assert_eq!(support::phase(&state, turn(n)), Some(TurnPhase::Running));
         let pids = env.logged_pids();
-        assert_eq!(pids.len(), 1, "the provider was restarted");
+        assert_eq!(pids.len(), 1, "the harness was restarted");
         assert!(support::alive(pids[0]));
 
         let asked = engine

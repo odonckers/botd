@@ -97,7 +97,7 @@ fn usage_errors_and_invalid_config_exit_differently() {
         Some(2)
     );
     assert_eq!(bot(home, &["config", "frobnicate"]).status.code(), Some(2));
-    let bad = home.join("profiles/r.toml");
+    let bad = home.join("presets/r.toml");
     fs::create_dir_all(bad.parent().unwrap()).unwrap();
     fs::write(&bad, "description = \"no instructions\"\n").unwrap();
     assert_eq!(
@@ -155,7 +155,7 @@ fn a_bad_flag_is_a_usage_error() {
         "nokv",
         "tui.mose=true",
         "tui.mouse=maybe",
-        "providers.claude.args=[--x, --y]",
+        "profiles.claude.args=[--x, --y]",
     ] {
         let out = bot(home, &["-c", flag, "config", "get", "tui.mouse"]);
         assert_eq!(out.status.code(), Some(2), "{flag}: {}", stderr(&out));
@@ -271,12 +271,7 @@ fn set_of_a_secret_says_it_made_the_file_owner_only() {
 
     let secret = bot(
         home,
-        &[
-            "config",
-            "set",
-            "providers.claude.env",
-            "{ KEY = \"sk-1\" }",
-        ],
+        &["config", "set", "profiles.claude.env", "{ KEY = \"sk-1\" }"],
     );
     assert!(secret.status.success(), "{}", stderr(&secret));
     assert_eq!(

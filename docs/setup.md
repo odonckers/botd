@@ -1,11 +1,11 @@
 ---
-title: Set up botd
+title: Set up your bots
 description: "Three ways to set botd up: talk to chief, its default bot; have your own coding agent run bot commands; or edit the TOML files by hand."
 ---
 
-> **Draft.** chief and bots arrive in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **Partly built.** Talking to chief works, but chief cannot change settings until the `bot` commands that do it, and `bot help --agent`, are built later in milestone 3. Until then, edit the files, as the last section says. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
-botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
+botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Mistral Vibe, and model APIs through botd's own harness, local models included, work too; see [Harnesses](./harnesses.md). Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
 
 ## Talk to chief
 
@@ -38,7 +38,7 @@ An agent outside botd runs `bot` as you, with your rights, so no access check ap
 
 ## Edit the files
 
-Every setting is a TOML file under `~/.config/botd/`: `config.toml`, one file per bot in `bots/`, and one per profile, routine and workflow. Open them in your editor. [Layering and reload](./configuration.md#layering-and-reload) says when each change applies. An invalid edit is reported with its file and line, and botd keeps the last valid file. `bot paths` prints where each file lives, and [Configuration](./configuration.md) lists every key.
+Every setting is a TOML file under `~/.config/botd/`: `config.toml`, one file per bot in `bots/`, and one per preset, routine and workflow. Open them in your editor. [Layering and reload](./configuration.md#layering-and-reload) says when each change applies. An invalid edit is reported with its file and line, and botd keeps the last valid file. `bot paths` prints where each file lives, and [Configuration](./configuration.md) lists every key.
 
 To change one key from the shell:
 

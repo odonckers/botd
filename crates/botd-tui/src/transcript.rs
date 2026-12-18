@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use botd_client::ThreadMirror;
 use botd_client::domain::{
-    DeltaChannel, FileChangeKind, Item, ItemContent, ItemResult, ItemStatus, ProviderContent,
+    DeltaChannel, FileChangeKind, HarnessContent, Item, ItemContent, ItemResult, ItemStatus,
     Request, RequestAnswer, RequestDetails, RequestResolution, Thread, TurnId, TurnOutcome,
     TurnPhase,
 };
@@ -248,7 +248,7 @@ pub fn lines(mirror: &ThreadMirror, width: u16) -> Vec<Line<'static>> {
         while at < turn_items.len() {
             let run = turn_items[at..]
                 .iter()
-                .take_while(|i| crate::tasks::agent_input(i).is_some())
+                .take_while(|i| crate::tasks::reach(i).is_some())
                 .count();
             if run > 0 {
                 thread_tree(&mut out, &turn_items[at..at + run]);
@@ -323,20 +323,20 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
             out.blank();
             out.text_styled("› ", theme::user(), &message.text, bold());
         }
-        ItemContent::Provider(content) => match content {
-            ProviderContent::AssistantMessage { text } => {
+        ItemContent::Harness(content) => match content {
+            HarnessContent::AssistantMessage { text } => {
                 out.blank();
                 out.text("", text, Style::new());
             }
-            ProviderContent::Reasoning { text } => {
+            HarnessContent::Reasoning { text } => {
                 out.blank();
                 out.clipped("  ", text, REASONING_LINES, false);
             }
-            ProviderContent::Plan { text } => {
+            HarnessContent::Plan { text } => {
                 out.blank();
                 out.text_styled("plan ", theme::tool(), text, Style::new());
             }
-            ProviderContent::Command { command } => {
+            HarnessContent::Command { command } => {
                 out.blank();
                 out.marked(status, "$ ", command, bold());
                 match item.result() {
@@ -353,7 +353,7 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
                     }
                 }
             }
-            ProviderContent::Tool { name, input } => {
+            HarnessContent::Tool { name, input } => {
                 out.blank();
                 let summary = input_summary(input);
                 out.marked(status, &format!("{name} "), &summary, Style::new());
@@ -363,7 +363,7 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
                     out.clipped(first, &text, OUTPUT_LINES, false);
                 }
             }
-            ProviderContent::FileChange { files } => {
+            HarnessContent::FileChange { files } => {
                 out.blank();
                 for file in files {
                     let verb = match file.change {
@@ -378,38 +378,57 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
     }
 }
 
-/// Threads the agent started, side by side, as a tree under one heading,
-/// each with its state and the first line of what it reported.
-fn thread_tree(out: &mut Out, agents: &[&Item]) {
+/// The threads and tasks the agent reached in a row, as a tree under one
+/// heading: subagents and workers it started, subtasks it filed and
+/// threads it messaged, each with its state, and a subagent with the first
+/// line of what it reported.
+fn thread_tree(out: &mut Out, items: &[&Item]) {
+    use crate::tasks::Reach;
+    let reached: Vec<(&Item, Reach, String)> = items
+        .iter()
+        .filter_map(|i| crate::tasks::reach(i).map(|(r, t)| (*i, r, t)))
+        .collect();
+    let Some(last) = reached.len().checked_sub(1) else {
+        return;
+    };
     out.blank();
-    let heading = if agents.len() == 1 {
-        "started a thread".to_owned()
-    } else {
-        format!("started {} threads", agents.len())
+    let starts = reached
+        .iter()
+        .all(|(_, r, _)| matches!(r, Reach::Agent | Reach::Started));
+    let heading = match (starts, reached.len()) {
+        (true, 1) => "started a thread".to_owned(),
+        (true, n) => format!("started {n} threads"),
+        (false, 1) => "reached a thread".to_owned(),
+        (false, n) => format!("reached {n} threads and tasks"),
     };
     out.text_styled("⑂ ", theme::tool(), &heading, theme::tool());
-    let last = agents.len() - 1;
-    for (n, item) in agents.iter().enumerate() {
-        let input = crate::tasks::agent_input(item).cloned().unwrap_or_default();
+    for (n, (item, reach, title)) in reached.iter().enumerate() {
         let (branch, under) = if n == last {
             ("└ ", "  ")
         } else {
             ("├ ", "│ ")
         };
         let (mark, mark_style) = mark(item.status());
-        let kind = input
-            .get("subagent_type")
+        let kind = crate::tasks::agent_input(item)
+            .and_then(|i| i.get("subagent_type"))
             .and_then(|v| v.as_str())
             .map_or_else(String::new, |k| format!("  {k}"));
         out.lines.push(Line::from(vec![
             Span::styled(format!("  {branch}"), dim()),
             Span::styled(format!("{mark} "), mark_style),
-            Span::raw(crate::tasks::agent_title(&input)),
+            Span::styled(reach.verb(), dim()),
+            Span::raw(title.clone()),
             Span::styled(kind, dim()),
         ]));
-        if let Some(ItemResult::Tool { output, is_error }) = item.result() {
+        let shown = match item.result() {
+            Some(ItemResult::Tool { output, is_error }) if *is_error || *reach == Reach::Agent => {
+                Some((output, *is_error))
+            }
+            _ => None,
+        };
+        if let Some((output, is_error)) = shown {
             let text = first_line(&output_text(output));
-            let first = format!("  {under}  ⎿ {}", if *is_error { "error: " } else { "" });
+            let first = format!("  {under}  ⎿ {}", if is_error { "error: " } else { "" });
             let room = out.width.saturating_sub(first.chars().count()).max(1);
             let text = wrap(&text, room).into_iter().next().unwrap_or_default();
             out.lines.push(Line::from(vec![

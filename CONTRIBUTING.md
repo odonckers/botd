@@ -26,7 +26,7 @@ Commits follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/
   | `ci` | Workflows and the scripts under `.github/`. |
   | `chore` | Anything else that does not change behavior, such as relocking the spec. |
 
-- **Scope** is optional. Use the component the change belongs to, which is the crate name without the `botd-` prefix: `domain`, `config`, `store`, `provider`, `engine`, `protocol`, `server`, `client`, `tui`, `cli`. Use `spec` for `.ael/`.
+- **Scope** is optional. Use the component the change belongs to, which is the crate name without the `botd-` prefix: `domain`, `config`, `store`, `harness`, `engine`, `protocol`, `server`, `client`, `tui`, `cli`. Use `spec` for `.ael/`.
 - **Summary** is in the imperative mood, starts in lower case and has no period at the end.
 - **Body** says why the change was made. Leave it out when the summary says everything.
 - **Breaking changes** put `!` before the colon and add a `BREAKING CHANGE:` footer that says what breaks. A change to the stored event format or the wire protocol is breaking.

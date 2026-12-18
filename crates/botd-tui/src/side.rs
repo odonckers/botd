@@ -2,7 +2,8 @@
 //! waiting at the top, then a card for each task with its thread tree.
 //! The update function hit-tests taps against the same rows.
 
-use botd_client::protocol::ShellSnapshot;
+use botd_client::domain::{Attention, DecisionKind, ThreadId, Timestamp};
+use botd_client::protocol::{AgentDecision, Decision, ShellSnapshot};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -39,15 +40,84 @@ pub enum MenuPick {
     Open(Target),
 }
 
+/// One item of the decision queue: a harness's request, or a decision
+/// an agent or botd raised.
+#[derive(Clone, Copy, Debug)]
+pub enum Queued<'a> {
+    Request(&'a Decision),
+    Agent(&'a AgentDecision),
+}
+
+impl Queued<'_> {
+    pub const fn thread(self) -> ThreadId {
+        match self {
+            Self::Request(d) => d.thread,
+            Self::Agent(d) => d.thread,
+        }
+    }
+
+    const fn raised_at(self) -> Timestamp {
+        match self {
+            Self::Request(d) => d.raised_at,
+            Self::Agent(d) => d.raised_at,
+        }
+    }
+
+    /// The row's mark and words: `!` for what needs an action, `?` for
+    /// a question to answer.
+    fn label(self, shell: &ShellSnapshot) -> String {
+        let thread = || {
+            shell
+                .thread(self.thread())
+                .map_or("?", |t| t.title.as_str())
+                .to_owned()
+        };
+        match self {
+            Self::Request(_) => format!("! {}", thread()),
+            Self::Agent(d) => match d.kind {
+                DecisionKind::Question => format!("? {}", d.question),
+                // The composer answers questions only: an approval of a
+                // held step is answered with `bot decide`.
+                DecisionKind::Approval { .. } => format!("! {}", d.question),
+                DecisionKind::Attention { cause } => format!("! {}", attention(cause)),
+            },
+        }
+    }
+}
+
+/// What an attention item asks of the person, in a few words.
+const fn attention(cause: Attention) -> &'static str {
+    match cause {
+        Attention::MemoryUnreachable => "memory unreachable",
+        Attention::CaptureUnfiled { .. } => "a capture was not filed",
+        Attention::HopLimit { .. } => "a chain of bots passed max_hops",
+    }
+}
+
+/// The decision queue, oldest first: harness requests and agent
+/// decisions in one list.
+pub fn queue(shell: Option<&ShellSnapshot>) -> Vec<Queued<'_>> {
+    let Some(shell) = shell else {
+        return Vec::new();
+    };
+    let mut queue: Vec<Queued> = shell
+        .decisions
+        .iter()
+        .map(Queued::Request)
+        .chain(shell.agent_decisions.iter().map(Queued::Agent))
+        .collect();
+    queue.sort_by_key(|q| q.raised_at());
+    queue
+}
+
 /// How many rows of the pane can be selected: decisions, then tasks.
 pub fn choices(model: &Model, data: &Data) -> usize {
-    data.shell().map_or(0, |s| s.decisions.len()) + tasks::cards(model, data).len()
+    queue(data.shell()).len() + tasks::cards(model, data).len()
 }
 
 /// The task selected in the pane, if the selection is on a task.
 pub fn selected_card(model: &Model, data: &Data) -> Option<Card> {
-    let decisions = data.shell().map_or(0, |s| s.decisions.len());
-    let n = model.side_selected.checked_sub(decisions)?;
+    let n = model.side_selected.checked_sub(queue(data.shell()).len())?;
     tasks::cards(model, data).into_iter().nth(n)
 }
 
@@ -62,13 +132,11 @@ pub fn rows(model: &Model, data: &Data, width: u16) -> (Vec<Row>, (usize, usize)
         hit: None,
     }];
     let mut span = (0, 0);
-    if shell.decisions.is_empty() {
+    let queue = queue(Some(shell));
+    if queue.is_empty() {
         rows.push(plain(Line::styled("  none waiting", dim())));
     }
-    for (n, decision) in shell.decisions.iter().enumerate() {
-        let thread = shell
-            .thread(decision.thread)
-            .map_or("?", |t| t.title.as_str());
+    for (n, decision) in queue.iter().enumerate() {
         let chosen = n == model.side_selected;
         let style = if focus && chosen {
             theme::chosen()
@@ -79,7 +147,7 @@ pub fn rows(model: &Model, data: &Data, width: u16) -> (Vec<Row>, (usize, usize)
             span = (rows.len(), rows.len());
         }
         rows.push(Row {
-            line: Line::styled(clip(&format!("! {thread}"), width), style),
+            line: Line::styled(clip(&decision.label(shell), width), style),
             hit: Some(Hit::Decision(n)),
         });
     }
@@ -90,7 +158,7 @@ pub fn rows(model: &Model, data: &Data, width: u16) -> (Vec<Row>, (usize, usize)
     }
     for (n, card) in cards.iter().enumerate() {
         rows.push(plain(Line::default()));
-        let chosen = shell.decisions.len() + n == model.side_selected;
+        let chosen = queue.len() + n == model.side_selected;
         let start = rows.len();
         card_rows(&mut rows, model, card, n, width, (focus, chosen));
         if chosen {
@@ -155,7 +223,7 @@ fn card_rows(
         line: side(vec![Span::styled(clip(&card.doing, inner), dim())]),
         hit: Some(Hit::Card(n)),
     });
-    let nodes = card.root.walk();
+    let nodes = card.nodes();
     if model.folded.contains(&card.id) {
         let text = format!("▸ {} threads", nodes.len());
         rows.push(Row {
@@ -250,7 +318,7 @@ pub fn menu(model: &Model, card: &Card, width: u16) -> Vec<(Line<'static>, MenuP
             MenuPick::Chat,
         ),
     ];
-    for (path, node) in card.root.walk() {
+    for (path, node) in card.nodes() {
         let (mark, style) = node.state.mark(model.spin);
         let branch = tasks::branch(&path);
         let room = width.saturating_sub(text_width(&branch) + 6);

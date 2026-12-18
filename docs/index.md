@@ -10,14 +10,23 @@ mode: custom
 
 Agents as a part of your operating system, not an app. botd runs your agents as a service that any front end, program or other agent can reach through open protocols, with memory that belongs to you.
 
-[Install](./install.md) [Why a daemon](./why.md)
+[Install botd](./install.md) [Why a daemon](./why.md)
 
 </div>
 
-We think AI agents should be as basic to a computer as files and networks: shared by every program, open to anyone through published protocols, and remembering in a place the people who own the data control. botd is that service. [Why botd is a daemon](./why.md) makes the case.
+botd runs in the background on your machine and drives the coding agents you already have, starting with Claude Code. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. `bot` attaches from any terminal, and anything else can attach through the published protocols.
 
-botd runs in the background on your machine and drives the coding agents you already have, starting with Claude Code. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work.
+## Where to start
 
-`bot` attaches from any terminal, on that machine or another. Or write your own front end: the protocols between the daemon, its front ends and its agents are published here as specifications. [About botd](./about.md) covers its goals and its parts, [A day with botd](./workflows/index.md) shows how you work with it, and [How botd fits together](./architecture.md) draws the layers and protocols.
+The docs have four sections, in the order most readers need them:
 
-> **Status: early.** The daemon runs Claude Code sessions, which you start and work in from the TUI or with `bot new`. Bots and tasks come next. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+- **[Basics](./basics.md)**: install botd, hand a bot its first task, set up your bots, and work with them day to day.
+- **[Architecture](./concepts.md)**: the parts botd is made of, [why it is a daemon](./why.md), and its layers and protocols.
+- **[Reference](./reference.md)**: every command, setting, harness and file, and the glossary, for looking something up.
+- **[Protocols](./protocols/index.md)**: build your own front end, daemon or memory server, and the specifications each one follows.
+
+Contributing? [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
+
+> **Status: early.** Sessions, bots, tasks and memory work today. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works and what comes next.
+
+botd is under the MIT license. See [LICENSE](https://github.com/odonckers/botd/blob/main/LICENSE). The [brand page](https://github.com/odonckers/botd/blob/main/BRAND.md) has the botd mark and how to use it.

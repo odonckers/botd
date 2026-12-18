@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use botd_domain::{
-    ApprovalAction, EngineCommand, ItemId, ModelId, ModelSelection, PermissionMode, ProjectId,
-    ProviderInstanceId, Question, QuestionAnswer, Rejection, RequestAnswer, RequestDetails,
-    RequestId, RequestOption, StreamVersion, ThreadCommand, ThreadEvent, ThreadId, ThreadStream,
-    Timestamp, TurnId, UserMessage,
+    ApprovalAction, EngineCommand, ItemId, ModelId, ModelSelection, PermissionMode, ProfileId,
+    ProjectId, Question, QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestId,
+    RequestOption, StreamVersion, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    TurnId, UserMessage,
 };
 
 pub const THREAD: ThreadId = ThreadId::from_u128(0x7);
@@ -33,13 +33,15 @@ pub fn model(name: &str) -> ModelSelection {
 
 pub fn create() -> ThreadCommand {
     ThreadCommand::Create {
-        project: PROJECT,
-        title: "fix the parser".to_owned(),
-        provider: ProviderInstanceId("claude".to_owned()),
-        model: model("opus"),
-        permission_mode: PermissionMode::ApprovalRequired,
-        tools: botd_domain::Tools::all(),
-        origin: botd_domain::ThreadOrigin::Session,
+        spec: botd_domain::ThreadSpec {
+            project: PROJECT,
+            title: "fix the parser".to_owned(),
+            profile: ProfileId("claude".to_owned()),
+            model: model("opus"),
+            permission_mode: PermissionMode::ApprovalRequired,
+            tools: botd_domain::Tools::all(),
+            origin: botd_domain::ThreadOrigin::Session,
+        },
     }
 }
 

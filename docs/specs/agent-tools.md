@@ -1,0 +1,235 @@
+---
+title: Agent tool endpoint
+description: How an agent in a bot's thread calls back into botd over MCP on loopback, to start workers, raise decisions, report, and reach other bots as its file allows.
+---
+
+> **Draft specification.** The tools in this page are the first of the endpoint. Tool names and input schemas are only added to, so a client written against this page keeps working. The reference implementation is the `botd-server` crate.
+
+The agent tool endpoint is how an agent calls back into the daemon. It is an [MCP](https://modelcontextprotocol.io) server, served over HTTP on a loopback address. An agent in one of a bot's threads sees it as an MCP server named `botd`, and its tools as `mcp__botd__start_worker` and so on. It is separate from the [wire protocol](./wire/index.md), which connects front ends. [Layers and protocols](../architecture.md) shows where it sits.
+
+## Which threads get it
+
+A bot's standing thread and the worker threads under its tasks get the endpoint. A plain session does not, because a session has no bot and no task for a tool to act on.
+
+## Reaching it
+
+The server listens on `127.0.0.1` on a port the operating system picks when the server starts. It never listens on another address. A request that comes in on any other interface cannot reach it.
+
+Each thread has its own bearer token. botd makes the token when the thread's harness session opens, and the token stops working when the session closes. A token acts only as its thread. The server finds the thread from the token and never from anything the request says.
+
+botd gives the endpoint to the harness in the way the harness takes it, and never puts the token on a command line, where another user could read it with `ps`:
+
+- **Claude Code.** An `--mcp-config` argument holds the endpoint's URL and an `Authorization` header that names an environment variable, `Bearer ${BOTD_TOOL_TOKEN}`. The token is in the environment of the harness process.
+
+A request without a token, or with a token that is unknown or void, fails with HTTP status 401, and nothing runs. The refusal does not fail the agent's turn: an agent that cannot reach the endpoint goes on with its other tools, and a turn never waits on one.
+
+## The protocol
+
+The endpoint speaks the MCP streamable HTTP transport in its plainest form: each request is a `POST` to `/mcp` with a JSON-RPC 2.0 message as its body and `Content-Type: application/json`, and each answer is a JSON body. It never answers with a stream. A `GET` fails with HTTP status 405. A body of more than 1 MiB fails with 413.
+
+| Method | What it does |
+| --- | --- |
+| `initialize` | Answers with the protocol version `2025-03-26`, the server's name `botd` and its capabilities, which are `tools` only. |
+| `notifications/initialized` | Answers with HTTP status 202 and no body. Every other notification does the same. |
+| `ping` | Answers with an empty result. |
+| `tools/list` | Lists the tools the thread's token may call, each with its `name`, `description` and `inputSchema`. |
+| `tools/call` | Calls a tool by `name` with its `arguments`. |
+
+The endpoint checks a request in this order: the token (401), the path, which must be `/mcp` (404), the method (405), the size of the body (413), and then the message. The message is one JSON-RPC 2.0 object, never a batch. A body that is not JSON fails with the JSON-RPC error `-32700`, and one that is JSON but not a request, notification or response with `-32600`, both with HTTP status 400. A method the endpoint does not know fails with `-32601`, and a `tools/call` that names a tool the endpoint does not have with `-32602`, both with HTTP status 200. A message with no `id`, and any response, is a notification: it answers 202 with no body, and nothing runs.
+
+The endpoint serves at most 64 connections at once and closes a new one at once while it is full. It closes a connection whose request headers take more than 10 seconds to arrive, an idle one included, and answers HTTP status 408 when a body takes more than 10 seconds. An agent's client reconnects and carries on.
+
+If the server cannot bind the loopback address when it starts, it starts without the endpoint and says so in its log. Threads then run without the tools.
+
+A tool call answers with a `result` of the MCP tool-result form: `content` holds one `text` item, and `isError` is true when the tool refused. A tool that succeeds puts a JSON object in the text. A tool that refuses puts a sentence for the agent in it, which says what is wrong and what the agent can do. Arguments that are missing, of the wrong type or not an id are refused the same way, with a sentence that says what is wrong, as far as it can, and lists the tool's arguments and which are required. A refusal is never a JSON-RPC error, so it never ends the agent's turn. When botd cannot do a call now, because the store or a thread is unavailable, the sentence says only that and that the agent may try again. It never repeats the server's own error text, which the server writes to its log.
+
+Every text an agent gives a tool has a limit, counted in characters, so that what an agent writes cannot grow what a front end loads. A title is at most 120 characters, a status line at most 500, a decision's question at most 1,000 and each of its options at most 120, and a brief, a prompt, a summary, a reason, a note or a message at most 20,000. A call over a limit is refused with a sentence that names the argument and its limit, and nothing is recorded.
+
+`tools/list` leaves out the tools the thread may not call: a worker's list has `start_worker`, `message_thread`, `raise_decision` and `withdraw_decision` only. A call to one it left out is refused all the same, by the same check.
+
+The tools that reach other bots, `list_bots`, `message_bot`, `hand_off_task`, `escalate` and `create_bot`, are a bot's own thread's to call, and a worker's list leaves them out. A worker reports to its bot by its last message, and the bot speaks for itself.
+
+## The tools
+
+Every id is a UUID in its usual text form. A tool acts as the thread the token belongs to, in that thread's project, and for a bot's standing thread also in the projects of its open tasks.
+
+### start_worker
+
+Starts a worker thread for a task, and gives it a prompt to work on.
+
+| Argument | Meaning |
+| --- | --- |
+| `prompt` | What the worker should do. It reads this and nothing else of the conversation, so it holds the whole assignment. |
+| `task` | The id of the task the worker serves. A standing thread must name one of its bot's open tasks. A worker may name its own task, and leaves it out. |
+| `title` | A line to show for the thread. Optional. It defaults to the first line of the prompt. |
+| `permission_mode` | The worker's permission mode: `approval_required`, `auto_accept_edits`, `auto` or `full_access`. Optional. It defaults to the caller's, and may not be wider than it. |
+
+The worker runs on the caller's profile, with the caller's model and tools, in the task's project, or in the caller's project when the task has none. It has no soul and no priming: a worker takes its instructions from its prompt. The thread is the caller's child, which the shell shows as its `parent`. It answers with `thread`, the new thread's id, and `task`.
+
+When the worker's turn ends, botd tells the thread that started it, in a message of its own: what the worker said last, or why it did not finish. The caller does not poll for it.
+
+A task has at most 32 worker threads in all, and a worker is at most 3 levels below the bot's standing thread: a worker the standing thread starts is at level 1, one that worker starts is at level 2. It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, when the task already has 32 workers or the new worker would be a fourth level down, and when `permission_mode` is wider than the caller's. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says.
+
+### message_thread
+
+Sends a message to a thread of the same bot.
+
+| Argument | Meaning |
+| --- | --- |
+| `thread` | The id of the thread. The bot's standing thread may message a worker thread of one of its open tasks. A worker may message the thread that started it and the bot's standing thread, and no other. |
+| `text` | The message. |
+
+The message is not read as the person's own words. The receiving thread reads it framed, as `Message from worker thread <id> (task <id>):` or `Message from the bot's standing thread <id>:` and then the text, so that an agent that reads it knows who sent it. It waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own, as the next message the thread reads. It answers with `queued: true`. A call sent again within the same turn of the caller with the same thread and text queues no second message. It refuses when the thread is not one the caller may reach, or is the caller's own. A worker whose task has ended has stopped: its waiting messages are dropped, and a message does not start it again.
+
+### raise_decision
+
+Asks the person to decide something, and goes on.
+
+| Argument | Meaning |
+| --- | --- |
+| `question` | What the person is asked, of at most 1,000 characters. The person reads this and the options, not the conversation, so it says what is needed to decide. |
+| `options` | The choices, as strings. Optional. At most 8, each at most 120 characters. The person picks one or answers in their own words. |
+| `task` | The id of the task the decision is about. Optional. A standing thread may name one of its bot's open tasks, or leave it out for a decision that belongs to none. A worker's decision belongs to its own task, and it leaves `task` out. |
+
+The call returns at once with `decision`, the decision's id, and `task`. The decision is stored before the call returns. It stays open across restarts of the server and of the harness, and is in the decision queue for the person, who answers it with `bot decide`. A front end that lists the queue's `agent_decisions` answers it there too. The agent is not blocked: it may carry on with other work or end its turn.
+
+The answer arrives later as a message in the thread's inbox, as the next message the thread reads, in the form `The person answered your decision <id> ("<question>"): <answer>`. It arrives whether or not the turn that raised the decision is still running. A decision that is open when its task ends is withdrawn, and one raised for a task that has ended is refused. When a bot's standing thread is replaced, because its profile changed, the questions the old thread had open are asked again on the new one, which reads each answer with the question's words in it.
+
+A call sent again within the same turn of the caller with the same question, options and task raises no second decision and answers the first one's id. A thread may have at most 16 open decisions. It refuses when the question is empty or the options are too many, too long or empty, when the thread already has 16 open, and when the task is not one of the bot's or is finished or the caller is a worker naming another task.
+
+### withdraw_decision
+
+Takes back a decision the agent no longer needs answered.
+
+| Argument | Meaning |
+| --- | --- |
+| `decision` | The id of a decision this thread raised. |
+
+It answers with `withdrawn: true`, and the decision leaves the decision queue. Withdrawing one that is already withdrawn changes nothing. It refuses a decision the thread did not raise, one the person already answered, and an attention item, which botd raised and clears itself.
+
+### file_capture
+
+Files a thought the person handed over as a note, a subtask or a task. Only a bot's standing thread may call it, and only for its own bot's captures.
+
+| Argument | Meaning |
+| --- | --- |
+| `capture` | The id of the capture, as the message that carried it says. |
+| `filing` | `note` to add the thought to an open task's journal, `subtask` to file it as a part of an open task, or `task` to file it as a task of its own. |
+| `task` | The id of the open task a `note` is added to or a `subtask` is a part of. For `task`, leave it out. |
+| `text` | The note, or the brief of the subtask or task. Optional: it defaults to the capture's own words. |
+| `title` | A line to show for the subtask or task. Optional: it defaults to the first line of `text`. |
+
+It answers with `filed`, which is the `filing`, and `task`, the task the capture went to: the one the note is on, or the subtask or task it made. A subtask or a task made from a capture starts in the `working` phase, since the bot has already taken it, and a task made from a capture runs in the project the capture named, if it named one. The capture records where it went, and leaves its bot's unfiled captures. A note is kept in the task's journal, where `read_task` shows it as a note, and it is never the line the task is `doing`.
+
+A capture can be filed once. Calling it again to file the same capture the same way answers the same `task` and changes nothing. It refuses a capture filed another way, and says where it went, a capture that is not the bot's, a task that is not one of the bot's open tasks (and lists them), and a `filing` that needs a `task` and has none. The message that carries a capture lists the bot's open tasks, so the bot can choose. A capture a bot reads and does not file is raised as an attention item in the decision queue when the bot goes idle, and the item clears when the capture is filed.
+
+### create_subtask
+
+Files a part of a task as a task of its own.
+
+| Argument | Meaning |
+| --- | --- |
+| `parent` | The id of the task this one is a part of. It must be open. |
+| `title` | A line to show for the subtask. |
+| `brief` | What the subtask is. |
+
+It answers with `task`, the subtask's id. A subtask starts in the `working` phase, in the parent's project. A task is done only when every subtask is. Only a bot's standing thread may call it, and only on its own bot's tasks.
+
+### report_task
+
+Reports a task's progress or end.
+
+| Argument | Meaning |
+| --- | --- |
+| `task` | The id of the task. |
+| `report` | `status` for a line of progress, `done` when the work is complete or `failed` when it cannot be. |
+| `text` | The status line, the summary of what was done, or the reason it failed. |
+
+A `status` report is kept in the task's journal, and the latest one is the `doing` line the shell shows. A `done` report refuses while a subtask is open, and its message lists them. A report on a finished task refuses. Failing a task cancels every open subtask under it. Only a bot's standing thread may call it, and only on its own bot's tasks. It answers with the task's `phase` after the report.
+
+### list_bots
+
+Lists the bots this bot may reach, and the bot's own access.
+
+It takes no arguments. It answers with `you`, an object that holds the bot's `name` and its `reports_to` (null when it reports to the person), and with `bots`, one entry for each bot the caller may reach in any way. An entry has the bot's `name`, its `description` and `may`, a list of what the caller may do with it: `message` (it is in `talk_to`), `message_about_task` (it is the bot the caller reports to, with `escalate` on, or a bot the caller oversees: the caller may message it about a task they share, and no other time), `hand_off` (it is in `delegate_to`), `escalate` (it is the bot the caller reports to, and `escalate` is on) and `oversee`. A bot the caller may not reach in any way is not listed, and the list is not a way to learn which bots exist.
+
+### message_bot
+
+Sends a message to another bot's standing thread.
+
+| Argument | Meaning |
+| --- | --- |
+| `bot` | The name of the bot to message. |
+| `text` | The message. |
+| `task` | The id of the task the message is about. Optional. |
+| `reply_to` | The id of the message this answers, as the message that carried it says. Optional. |
+
+The message goes through only in one of three ways: the receiver is in the sender's `talk_to`; or it answers a message the sender received from the receiver, named by `reply_to`; or the receiver is the bot the sender reports to, or one the sender oversees, and `task` names a task they share. A task is shared when it was handed off from one of the two bots to the other, and, for the bot the sender reports to or oversees, when it is an open task of either bot. Nothing else reaches another bot, and the person can message any bot whatever its file says.
+
+The receiving thread reads it framed, as `Message from bot <name> (message <id>, step <n> of <max_hops>):` and then the text, with `about task <id>` after the name when `task` is given, so that it knows who sent it, how to answer it, and that it is not the person's own words. It waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own. The call answers with `queued: true`. A call sent again within the same turn of the caller with the same arguments queues no second message. The `text` is at most 20,000 characters, so that it fits the receiver's inbox once framed, and the approval of the step once described, whether or not the step is gated.
+
+It refuses when the caller's access does not reach the receiver, and says which key would allow it, when no bot the caller can reach has that name, or the bot has no standing thread yet, when the receiver is the sender, when `task` is not a task they share, when `reply_to` is not a message the caller received from the receiver, and when the step would pass `max_hops`. A refusal does not say whether a bot exists that the caller may not reach in any way: it answers that no bot the caller can reach has that name, as it does for a name no bot has. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says, and its approval shows the text, the `task` and the `reply_to` the person is asked about.
+
+### hand_off_task
+
+Hands a task to another bot, which coordinates it, and gets the outcome back.
+
+| Argument | Meaning |
+| --- | --- |
+| `bot` | The name of the bot to hand the task to. |
+| `brief` | What the task is. |
+| `title` | A line to show for the task. Optional. It defaults to the first line of the brief. |
+| `task` | The id of an open task of the caller's bot that this one is a part of. Optional. |
+
+The new task is the receiving bot's, in the `queued` phase, with no project, and it waits in the receiving bot's inbox like a task the person filed, framed as `Handed to you by bot <name> (step <n> of <max_hops>). It reads how this ends.` and then the task as any task is shown. It belongs to the receiving bot, which coordinates it from its own thread and reports on it as on any task of its own. The call answers with `task`, the new task's id, and `bot`.
+
+When the new task is done, failed or cancelled, the bot that handed it off reads what came of it in its inbox, as `The task you handed to bot <name> (<title>) ended, done: <summary>`, `failed: <reason>` or `cancelled`. A task that `task` names cannot be reported done while a task handed off from it is open. Failing or cancelling a task does not end the tasks it handed off: they go on, and the person or the receiving bot ends them as it ends any task. A task cannot be handed to a bot that any open task of the caller came through, so a task never goes round in a loop, and not to the caller itself.
+
+It refuses when `delegate_to` does not include the receiver, and says so, when `task` is not one of the caller's open tasks, when the receiver is a bot an open task of the caller came through, when no bot the caller can reach has that name or the bot has no standing thread yet, and when the step would pass `max_hops`. A hand-off that the receiving bot cannot take, because the bot was removed before it took the task or its stream refuses it, ends there: the task the caller handed off is closed, and the caller reads the outcome as `failed: the bot it was handed to no longer exists` or `failed: the bot it was handed to could not take it: <why>`, so its own task is not left waiting for ever. A step that `ask_before` gates answers `waiting: true` and the `decision`.
+
+### escalate
+
+Takes a question, a blocker or a result to the bot this one reports to.
+
+| Argument | Meaning |
+| --- | --- |
+| `task` | The id of an open task of the caller's bot that the escalation is about. Optional. |
+| `text` | What is being taken up. |
+| `kind` | `question`, `blocker` or `result`. Optional, `question` by default. |
+
+A bot that reports to a bot has the escalation in the inbox of that bot's standing thread, as `Escalation (<kind>) from bot <name> about task <id> (message <id>, step <n> of <max_hops>):` and then the text, where `about task <id>` appears when `task` is given. The manager answers with `message_bot`, escalates further, or raises a decision. A bot that reports to the person escalates as a decision in the person's queue, which the bot reads the answer of as it does any decision it raised, and which is not a bot-to-bot step. The call answers with `queued: true` and `to`, the manager's name, or, for a bot that reports to the person, with the `decision` as `raise_decision` does.
+
+It refuses when the caller's `escalate` is `false`, when the task is not one of its open tasks, when its manager has no standing thread, and when the step would pass `max_hops`. An escalation to a bot is a message to a bot, so the step `message_bot` of `ask_before` holds it, and its approval is a decision whose `gate` names the tool `escalate`. An escalation of a bot that reports to the person is a decision already, and no step holds it.
+
+### create_bot
+
+Writes a new bot file, which loads like any bot file.
+
+| Argument | Meaning |
+| --- | --- |
+| `name` | The new bot's name: lowercase letters, digits and `-`, and not a group name. |
+| `instructions` | The new bot's standing instructions. |
+| `description` | What the bot is for. Optional. |
+| `model` | `profile/model`. Optional. |
+| `permission_mode` | The bot's permission mode. Optional. It defaults to the caller's own, and may not be wider than it. |
+| `access` | The new bot's `[access]` table, as an object. Optional. It takes `reports_to`, `talk_to`, `delegate_to`, `escalate`, `oversee`, `create_bots` and `ask_before`. `talk_to` and `delegate_to` take bot names, not groups, since a group would mean other bots for the new bot than for its maker. A key left out is the narrowest there is: the new bot reaches no bot, and opens no session. |
+
+botd writes the file from these arguments and checks it as it checks any bot file, so an agent never writes a path or a line of the file itself. The file goes in `bots/` as `<name>.toml`, never over a file that exists, with a comment that says which bot made it. The new bot reports to its maker unless `reports_to` names a bot below it, and it has no `configure`. Its `[access]` follows the rule that [a new bot never outranks its maker](../configuration.md#access), and the call refuses with the key that breaks it. The file is written whole or not at all, and never over a file that exists, even one written between the check and the write. It is at most 20,000 characters. The call answers with the `bot`'s name and the `file`'s path once the file is written, and the bot starts within a few seconds, when the server next reads its files. The same call again, which writes the same file, answers the same way and writes nothing.
+
+With `create_bots = "ask"`, or `create_bot` in `ask_before`, the call answers `waiting: true` and the `decision`, and the whole file waits in the person's decision queue, and is written only when the person approves. It refuses when `create_bots` is `no`, when the name is one a bot may not have, and when the arguments do not make a valid bot file. It never gives a bot the identity of one that was: it refuses when a bot of that name exists, is removed, or has a file that does not load, when the id the name gives is any bot's, whatever name that bot has, and when a soul file `<name>.soul.md` is in the folder, since the new bot would take it as its own. It refuses when a file of that name exists that is not the file this call would write. A bot cannot edit or remove a bot file.
+
+## Steps that wait for the person
+
+A step the caller's bot gates with `ask_before` does not happen when the agent asks. The call answers `waiting: true` and `decision`, the id of an approval that is in the decision queue and shows the person everything the step would do, whole: the message, the brief, the file. The agent goes on with other work. The approval is a decision of the kind `approval`, which holds the `gate` that says which tool is held, as [the frames](./wire/frames.md#decisions-agents-raise) say, and has the two options `approve` and `deny`. The person may also answer in words, which deny it and say why. A question an agent raises with `raise_decision` is never an approval, whatever options it offers. A call sent again within the same turn with the same arguments raises no second approval.
+
+When the person approves, botd does the step as the caller's bot, with the checks the call would have met, including its access as the files say now, and only if the step still reads as the person read it: the text is worked out again from the files as they are, and a step whose text is not the one that was approved, because a file changed in the meantime, is not done. The same limits and the same refusals apply, and a step that is refused then, because a file changed or a task ended in the meantime, is not done either. What the step makes, such as a worker thread, is made under ids that come from the approval, so a step that botd tries again after a failure is done once. In every case the thread reads what came of it in its inbox, as the next message, whether or not the turn that asked is still running and across restarts. When the person denies it, the thread reads that, and the words. An approval that belongs to a task is withdrawn when the task ends, and a thread may have at most 16 questions and approvals open. A step keeps its place in the chain of bot-to-bot steps: it counts as the step it was when the agent asked.
+
+## Hops
+
+Every message, hand-off and escalation from one bot to another is a step, and carries a count of how many steps came before it since the person, a routine or a schedule last acted. A turn that reads something the person did, a message, a task, a thought or the answer to a decision, follows no step, so the first step it takes is step 1. A turn that reads a step with count `n` takes steps of count `n + 1`. The count is that of what the turn read, and it is counted once, when the item enters the inbox or the turn starts: a worker's first turn takes the count of the turn that started it, a worker's result carries the count of the worker's own turn that ended, so a chain that goes through workers is not started over, a task handed off, and its outcome, carry the count of the hand-off, and the notice a restarted thread reads of work under way carries the highest count of that work. A step whose count would pass `[bots] max_hops` is refused, and an item in the decision queue says which bot's chain it stopped. The person dismisses it with `ok`.
+
+The count is read from the turn the call is made in, so a call made when the thread has no turn in progress is refused, and a worker's result whose turn is no longer on record carries `max_hops`: neither starts a chain over.
+
+## Not yet
+
+The endpoint will also carry tools to attach a file, search and read tasks, run scripts, read, message and stop the threads of the bots a bot oversees, and open sessions. They arrive with the milestones that build what they act on, and the page gains a section for each.

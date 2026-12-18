@@ -85,7 +85,7 @@ fn values_a_newer_server_adds_inside_a_frame_decode() {
     let frames = [
         r#"{"type":"error","id":1,"code":"rate_limited","message":"x"}"#,
         r#"{"type":"resync","subscription":1,"reason":"log_compacted"}"#,
-        r#"{"type":"event","subscription":1,"sequence":2,"previous":1,"body":{"kind":"shell","changes":[{"kind":"bot_upserted","bot":{}}]}}"#,
+        r#"{"type":"event","subscription":1,"sequence":2,"previous":1,"body":{"kind":"shell","changes":[{"kind":"notice_posted","notice":{}}]}}"#,
         r#"{"type":"hello","protocol":1,"server":"s","log_id":"0190a000-0000-7000-8000-000000000000","role":"device_admin","heartbeat_ms":10000}"#,
     ];
     for json in frames {
@@ -188,4 +188,197 @@ fn a_curate_memory_request_reads_as_the_frames_page_writes_it() {
             ..
         }
     ));
+}
+
+#[test]
+fn the_activity_requests_read_as_the_frames_page_writes_them() {
+    use botd_protocol::{ActivityBound, ActivityFilter, ActivityOrder, ActivityQuery};
+    let request = |text: &str| match codec::decode::<ClientFrame>(text.as_bytes()).unwrap() {
+        Decoded::Frame(ClientFrame::Request(RequestFrame { body, .. })) => body,
+        other => panic!("not a request: {other:?}"),
+    };
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":9,"body":{"method":"query_activity","query":{"by":"filter","kind":["tool.*"],"since":"2h","grep":"cargo","limit":50}}}"#
+        ),
+        RequestBody::QueryActivity {
+            query: ActivityQuery::Filter(Box::new(ActivityFilter {
+                kind: vec!["tool.*".to_owned()],
+                since: Some(ActivityBound::Ago(7200)),
+                grep: Some("cargo".to_owned()),
+                limit: Some(50),
+                order: ActivityOrder::Asc,
+                ..ActivityFilter::default()
+            }))
+        }
+    );
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":10,"body":{"method":"query_activity","query":{"by":"show","id":"3f2a9c01"}}}"#
+        ),
+        RequestBody::QueryActivity {
+            query: ActivityQuery::Show {
+                id: "3f2a9c01".to_owned()
+            }
+        }
+    );
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":11,"body":{"method":"query_activity","query":{"by":"sql","statement":"select 1"}}}"#
+        ),
+        RequestBody::QueryActivity {
+            query: ActivityQuery::Sql {
+                statement: "select 1".to_owned(),
+                limit: None
+            }
+        }
+    );
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":12,"body":{"method":"prune_activity","before":"2026-01-01"}}"#
+        ),
+        RequestBody::PruneActivity {
+            before: "2026-01-01".parse().unwrap()
+        }
+    );
+    // A time that is none, and a query of a form this build does not know, are
+    // bad requests, not a crash.
+    let yesterday = br#"{"type":"request","id":14,"body":{"method":"query_activity","query":{"by":"filter","since":"yesterday"}}}"#;
+    assert!(matches!(
+        codec::decode::<ClientFrame>(yesterday).unwrap(),
+        Decoded::BadRequest {
+            code: ErrorCode::Malformed,
+            ..
+        }
+    ));
+    let odd =
+        br#"{"type":"request","id":13,"body":{"method":"query_activity","query":{"by":"tail"}}}"#;
+    assert!(matches!(
+        codec::decode::<ClientFrame>(odd).unwrap(),
+        Decoded::BadRequest {
+            code: ErrorCode::Malformed,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn the_task_requests_read_as_the_frames_page_writes_them() {
+    use botd_domain::{BotCommand, BotId, BotName, CommandId, TaskId};
+    use botd_protocol::ProjectSelector;
+    let request = |text: &str| match codec::decode::<ClientFrame>(text.as_bytes()).unwrap() {
+        Decoded::Frame(ClientFrame::Request(RequestFrame { body, .. })) => body,
+        other => panic!("not a request: {other:?}"),
+    };
+    let command = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
+        .parse::<CommandId>()
+        .unwrap();
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":13,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","bot":"chief","project":{"kind":"path","path":"/home/me/botd"},"prompt":"Add a --json flag to bot bots."}}"#
+        ),
+        RequestBody::SubmitTask {
+            command_id: command,
+            prompt: "Add a --json flag to bot bots.".to_owned(),
+            bot: Some(BotName::new("chief").unwrap()),
+            project: Some(ProjectSelector::Path {
+                path: "/home/me/botd".to_owned()
+            }),
+            title: None,
+        }
+    );
+    // Everything but the prompt is optional.
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":1,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","prompt":"x","project":{"kind":"name","name":"botd"},"title":"X"}}"#
+        ),
+        RequestBody::SubmitTask {
+            command_id: command,
+            prompt: "x".to_owned(),
+            bot: None,
+            project: Some(ProjectSelector::Name {
+                name: "botd".to_owned()
+            }),
+            title: Some("X".to_owned()),
+        }
+    );
+    let task = "0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"
+        .parse::<TaskId>()
+        .unwrap();
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":14,"body":{"method":"read_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}"#
+        ),
+        RequestBody::ReadTask { task }
+    );
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":15,"body":{"method":"bot_command","bot":"0193a1c0-0d44-5b2e-9f10-4a5b6c7d8e9f","command_id":"01938a6e-8d3c-7a4e-8f52-3b6c7d8e9f01","command":{"command":"cancel_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}}"#
+        ),
+        RequestBody::BotCommand {
+            bot: "0193a1c0-0d44-5b2e-9f10-4a5b6c7d8e9f"
+                .parse::<BotId>()
+                .unwrap(),
+            command_id: "01938a6e-8d3c-7a4e-8f52-3b6c7d8e9f01".parse().unwrap(),
+            command: BotCommand::CancelTask { task },
+        }
+    );
+}
+
+#[test]
+fn the_capture_and_answer_requests_read_as_the_frames_page_writes_them() {
+    use botd_domain::{BotName, CommandId, DecisionAnswer, DecisionId, ThreadCommand, ThreadId};
+    use botd_protocol::ProjectSelector;
+    let request = |text: &str| match codec::decode::<ClientFrame>(text.as_bytes()).unwrap() {
+        Decoded::Frame(ClientFrame::Request(RequestFrame { body, .. })) => body,
+        other => panic!("not a request: {other:?}"),
+    };
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":16,"body":{"method":"capture","command_id":"01938a6e-9e4d-7b5f-a063-4c7d8e9f0a12","text":"the export button does nothing on Safari","bot":"chief","project":{"kind":"name","name":"botd"}}}"#
+        ),
+        RequestBody::Capture {
+            command_id: "01938a6e-9e4d-7b5f-a063-4c7d8e9f0a12"
+                .parse::<CommandId>()
+                .unwrap(),
+            text: "the export button does nothing on Safari".to_owned(),
+            bot: Some(BotName::new("chief").unwrap()),
+            project: Some(ProjectSelector::Name {
+                name: "botd".to_owned()
+            }),
+        }
+    );
+    // Only the thought is required.
+    assert!(matches!(
+        request(
+            r#"{"type":"request","id":1,"body":{"method":"capture","command_id":"01938a6e-9e4d-7b5f-a063-4c7d8e9f0a12","text":"x"}}"#
+        ),
+        RequestBody::Capture {
+            bot: None,
+            project: None,
+            ..
+        }
+    ));
+    let thread = "0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01"
+        .parse::<ThreadId>()
+        .unwrap();
+    let decision = "0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01"
+        .parse::<DecisionId>()
+        .unwrap();
+    // The person answers a decision as a command of the thread that raised it.
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":18,"body":{"method":"thread_command","thread":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01","command_id":"01938a6e-aa1e-7c60-b174-5d8e9f0a1b23","command":{"type":"answer_decision","decision":"0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01","answer":{"kind":"text","text":"ship it"}}}}"#
+        ),
+        RequestBody::ThreadCommand {
+            thread,
+            command_id: "01938a6e-aa1e-7c60-b174-5d8e9f0a1b23".parse().unwrap(),
+            command: ThreadCommand::AnswerDecision {
+                decision,
+                answer: DecisionAnswer::Text {
+                    text: "ship it".to_owned()
+                },
+            },
+        }
+    );
 }

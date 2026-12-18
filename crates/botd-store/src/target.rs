@@ -13,6 +13,8 @@ use std::time::Duration;
 use postgres::config::Host;
 use postgres::{Client, Config, NoTls};
 
+use crate::error::StoreError;
+
 /// How long a connection attempt may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -24,6 +26,17 @@ const DEFAULT_PORT: u16 = 5432;
 #[derive(Clone, Debug)]
 pub struct Target {
     config: Config,
+}
+
+/// What a server says about a database, from [`Target::inspect`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatabaseInfo {
+    /// The server's version, as `16.4` or `17.0 (Debian 17.0-1)`.
+    pub version: String,
+    /// The server's major version, `16` for `16.4`.
+    pub major: u32,
+    /// The database's size in bytes.
+    pub size: u64,
 }
 
 /// Why a URL is not a [`Target`].
@@ -73,11 +86,26 @@ impl Target {
         Self { config }
     }
 
+    /// Whether this reaches its server over a Unix socket, as the managed
+    /// cluster is reached.
+    pub(crate) fn is_socket(&self) -> bool {
+        matches!(self.config.get_hosts().first(), Some(Host::Unix(_)))
+    }
+
     /// The same server and role, another database.
     #[must_use]
     pub fn with_database(&self, database: &str) -> Self {
         let mut config = self.config.clone();
         config.dbname(database);
+        Self { config }
+    }
+
+    /// The same server and database, logged in as another role with its
+    /// password.
+    #[must_use]
+    pub(crate) fn with_login(&self, user: &str, password: &str) -> Self {
+        let mut config = self.config.clone();
+        config.user(user).password(password);
         Self { config }
     }
 
@@ -121,14 +149,40 @@ impl Target {
     /// connects, on `spawn_blocking` or a thread of its own.
     pub fn connect(&self) -> Result<Client, postgres::Error> {
         let mut config = self.config.clone();
-        if let (None, Some(password)) = (config.get_password(), self.password()) {
+        if let (None, Some(password)) = (config.get_password(), self.password_from_environment()) {
             config.password(password);
         }
         config.connect(NoTls)
     }
 
+    /// What the server says about the database: its version and its size.
+    /// Blocks: see [`connect`](Self::connect).
+    pub fn inspect(&self) -> Result<DatabaseInfo, StoreError> {
+        let row = self.connect()?.query_one(
+            "SELECT current_setting('server_version'),
+                    current_setting('server_version_num')::integer / 10000,
+                    pg_database_size(current_database())",
+            &[],
+        )?;
+        Ok(DatabaseInfo {
+            version: row.get(0),
+            major: u32::try_from(row.get::<_, i32>(1)).unwrap_or_default(),
+            size: u64::try_from(row.get::<_, i64>(2)).unwrap_or_default(),
+        })
+    }
+
+    /// The password a connection to this target logs in with, if there is
+    /// one. It is for keeping the password out of the activity log and for
+    /// nothing else.
+    pub fn password(&self) -> Option<String> {
+        match self.config.get_password() {
+            Some(bytes) => String::from_utf8(bytes.to_vec()).ok(),
+            None => self.password_from_environment(),
+        }
+    }
+
     /// The password for this target from the environment, if any.
-    fn password(&self) -> Option<String> {
+    fn password_from_environment(&self) -> Option<String> {
         if let Some(password) = std::env::var_os("PGPASSWORD").filter(|p| !p.is_empty()) {
             return password.into_string().ok();
         }

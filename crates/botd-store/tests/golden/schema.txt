@@ -1,7 +1,27 @@
--- meta event_schema_version 2
--- meta read_model_version 3
--- meta schema_version 1
+-- meta event_schema_version 4
+-- meta read_model_version 5
+-- meta schema_version 3
 
+column activity.id uuid
+column activity.at timestamp with time zone
+column activity.bot text collate C
+column activity.session text collate C
+column activity.thread text collate C
+column activity.task text collate C
+column activity.turn text collate C
+column activity.kind text
+column activity.phase text
+column activity.span uuid
+column activity.origin jsonb
+column activity.summary text
+column activity.body jsonb
+column activity.body_attachment text
+column activity.written timestamp with time zone
+column botd_body_files.hash text not null
+column botd_reach.reader name not null
+column botd_reach.kind text not null
+column botd_reach.id text not null collate C
+column botd_write_lock.locked boolean
 column command_receipts.command_id text not null
 column command_receipts.stream text not null
 column command_receipts.recorded_at bigint not null
@@ -16,6 +36,7 @@ column events.recorded_at bigint not null
 column events.schema_version integer not null
 column events.type text not null
 column events.payload text not null
+column events.written_at timestamp with time zone default clock_timestamp()
 column meta.key text not null
 column meta.value text not null
 column pending_effects.position bigint not null identity a
@@ -29,6 +50,13 @@ column pending_effects.created_at bigint not null
 column pending_effects.attempts integer not null default 0
 column pending_effects.last_attempt_at bigint
 column pending_effects.last_error text
+column rm_bots.bot_id text not null collate C
+column rm_bots.name text not null
+column rm_bots.description text not null
+column rm_bots.standing_thread text
+column rm_bots.standing_profile text
+column rm_bots.removed boolean not null
+column rm_bots.created_at bigint not null
 column rm_item_results.thread_id text not null
 column rm_item_results.item_id text not null
 column rm_item_results.result text not null
@@ -55,7 +83,7 @@ column rm_requests.resolution text
 column rm_threads.thread_id text not null collate C
 column rm_threads.project_id text not null
 column rm_threads.title text not null
-column rm_threads.provider text not null
+column rm_threads.profile text not null
 column rm_threads.model text not null
 column rm_threads.permission_mode text not null
 column rm_threads.archived boolean not null
@@ -68,6 +96,7 @@ column rm_threads.active_turn text
 column rm_threads.active_phase text
 column rm_threads.tools text not null
 column rm_threads.origin text not null
+column rm_threads.bot_id text
 column rm_turns.thread_id text not null
 column rm_turns.ordinal integer not null
 column rm_turns.turn_id text not null
@@ -78,7 +107,47 @@ column rm_turns.interrupt_requested boolean not null
 column rm_turns.usage text
 column rm_turns.outcome text
 column rm_turns.checkpoint text
+column spans.span uuid
+column spans.kind text
+column spans.bot text collate C
+column spans.session text collate C
+column spans.thread text collate C
+column spans.task text collate C
+column spans.turn text collate C
+column spans.origin jsonb
+column spans.summary text
+column spans.started timestamp with time zone
+column spans.ended timestamp with time zone
+column spans.duration interval
+column spans.open boolean
+column spans.start_id uuid
+column spans.end_id uuid
+column spans.start_body jsonb
+column spans.end_body jsonb
+column spans.start_attachment text
+column spans.end_attachment text
+column steps.id uuid not null
+column steps.at timestamp with time zone not null
+column steps.bot text collate C
+column steps.session text collate C
+column steps.thread text collate C
+column steps.task text collate C
+column steps.turn text collate C
+column steps.kind text not null
+column steps.phase text not null default 'point'::text
+column steps.span uuid
+column steps.origin jsonb not null
+column steps.summary text not null
+column steps.body jsonb
+column steps.body_attachment text
+column steps.written_at timestamp with time zone default clock_timestamp()
 
+view activity {security_invoker=true}
+view spans {security_invoker=true}
+
+constraint botd_body_files botd_body_files_pkey PRIMARY KEY (hash)
+constraint botd_reach botd_reach_kind_check CHECK ((kind = ANY (ARRAY['s'::text, 'b'::text])))
+constraint botd_reach botd_reach_pkey PRIMARY KEY (reader, kind, id)
 constraint command_receipts command_receipts_check CHECK (((rejection IS NULL) = ((first_sequence IS NOT NULL) AND (end_sequence IS NOT NULL))))
 constraint command_receipts command_receipts_pkey PRIMARY KEY (command_id)
 constraint events events_pkey PRIMARY KEY (sequence)
@@ -86,6 +155,8 @@ constraint events events_stream_version_key UNIQUE (stream, version)
 constraint meta meta_pkey PRIMARY KEY (key)
 constraint pending_effects pending_effects_command_id_key UNIQUE (command_id)
 constraint pending_effects pending_effects_pkey PRIMARY KEY ("position")
+constraint rm_bots rm_bots_check CHECK (((standing_thread IS NULL) = (standing_profile IS NULL)))
+constraint rm_bots rm_bots_pkey PRIMARY KEY (bot_id)
 constraint rm_item_results rm_item_results_pkey PRIMARY KEY (thread_id, item_id)
 constraint rm_items rm_items_pkey PRIMARY KEY (thread_id, "position")
 constraint rm_items rm_items_thread_id_item_id_key UNIQUE (thread_id, item_id)
@@ -95,16 +166,35 @@ constraint rm_requests rm_requests_thread_id_request_id_key UNIQUE (thread_id, r
 constraint rm_threads rm_threads_pkey PRIMARY KEY (thread_id)
 constraint rm_turns rm_turns_pkey PRIMARY KEY (thread_id, ordinal)
 constraint rm_turns rm_turns_thread_id_turn_id_key UNIQUE (thread_id, turn_id)
+constraint steps steps_body CHECK (((body IS NULL) OR (body_attachment IS NULL)))
+constraint steps steps_id_is_v7 CHECK (((get_byte(uuid_send(id), 6) >> 4) = 7))
+constraint steps steps_phase CHECK ((phase = ANY (ARRAY['point'::text, 'start'::text, 'end'::text])))
+constraint steps steps_pkey PRIMARY KEY (id)
+constraint steps steps_span CHECK (((phase = 'point'::text) = (span IS NULL)))
 
+index CREATE INDEX events_recorded_at ON public.events USING btree (to_timestamp((((recorded_at)::numeric / 1000.0))::double precision))
+index CREATE INDEX events_thread ON public.events USING btree (botd_stream_thread(stream))
+index CREATE INDEX events_written ON public.events USING btree (COALESCE(written_at, to_timestamp((((recorded_at)::numeric / 1000.0))::double precision)), botd_event_uuid(sequence))
 index CREATE INDEX rm_threads_active ON public.rm_threads USING btree (thread_id) WHERE (active_turn IS NOT NULL)
 index CREATE INDEX rm_threads_activity ON public.rm_threads USING btree (last_activity_at, thread_id)
 index CREATE INDEX rm_threads_project ON public.rm_threads USING btree (project_id, last_activity_at, thread_id)
+index CREATE INDEX steps_at ON public.steps USING btree (at, id)
+index CREATE INDEX steps_attachment ON public.steps USING btree (body_attachment) WHERE (body_attachment IS NOT NULL)
+index CREATE INDEX steps_bot ON public.steps USING btree (bot, at) WHERE (bot IS NOT NULL)
+index CREATE INDEX steps_kind ON public.steps USING btree (kind, at)
+index CREATE INDEX steps_session ON public.steps USING btree (session, at) WHERE (session IS NOT NULL)
+index CREATE INDEX steps_span ON public.steps USING btree (span) WHERE (span IS NOT NULL)
+index CREATE INDEX steps_thread ON public.steps USING btree (thread, at) WHERE (thread IS NOT NULL)
+index CREATE INDEX steps_written ON public.steps USING btree (COALESCE(written_at, at), id)
+index CREATE UNIQUE INDEX botd_body_files_pkey ON public.botd_body_files USING btree (hash)
+index CREATE UNIQUE INDEX botd_reach_pkey ON public.botd_reach USING btree (reader, kind, id)
 index CREATE UNIQUE INDEX command_receipts_pkey ON public.command_receipts USING btree (command_id)
 index CREATE UNIQUE INDEX events_pkey ON public.events USING btree (sequence)
 index CREATE UNIQUE INDEX events_stream_version_key ON public.events USING btree (stream, version)
 index CREATE UNIQUE INDEX meta_pkey ON public.meta USING btree (key)
 index CREATE UNIQUE INDEX pending_effects_command_id_key ON public.pending_effects USING btree (command_id)
 index CREATE UNIQUE INDEX pending_effects_pkey ON public.pending_effects USING btree ("position")
+index CREATE UNIQUE INDEX rm_bots_pkey ON public.rm_bots USING btree (bot_id)
 index CREATE UNIQUE INDEX rm_item_results_pkey ON public.rm_item_results USING btree (thread_id, item_id)
 index CREATE UNIQUE INDEX rm_items_pkey ON public.rm_items USING btree (thread_id, "position")
 index CREATE UNIQUE INDEX rm_items_thread_id_item_id_key ON public.rm_items USING btree (thread_id, item_id)
@@ -114,11 +204,119 @@ index CREATE UNIQUE INDEX rm_requests_thread_id_request_id_key ON public.rm_requ
 index CREATE UNIQUE INDEX rm_threads_pkey ON public.rm_threads USING btree (thread_id)
 index CREATE UNIQUE INDEX rm_turns_pkey ON public.rm_turns USING btree (thread_id, ordinal)
 index CREATE UNIQUE INDEX rm_turns_thread_id_turn_id_key ON public.rm_turns USING btree (thread_id, turn_id)
+index CREATE UNIQUE INDEX steps_pkey ON public.steps USING btree (id)
 
 trigger CREATE TRIGGER command_receipts_no_truncate BEFORE TRUNCATE ON public.command_receipts FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('command receipts are permanent')
 trigger CREATE TRIGGER command_receipts_permanent BEFORE DELETE OR UPDATE ON public.command_receipts FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('command receipts are permanent')
 trigger CREATE TRIGGER events_append_only BEFORE DELETE OR UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('the event log is append-only')
 trigger CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON public.events FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('the event log is append-only')
+trigger CREATE TRIGGER steps_append_only BEFORE DELETE OR UPDATE ON public.steps FOR EACH ROW EXECUTE FUNCTION botd_steps_guard()
+trigger CREATE TRIGGER steps_no_truncate BEFORE TRUNCATE ON public.steps FOR EACH STATEMENT EXECUTE FUNCTION botd_refuse_change('the activity log is append-only')
+
+function CREATE OR REPLACE FUNCTION public.botd_ensure_bot_role(bot text, oversees text[])
+ RETURNS text
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    me text := botd_make_reader('b', bot);
+BEGIN
+    DELETE FROM botd_reach r
+    WHERE r.reader = me AND NOT (r.kind = 'b' AND r.id = ANY (array_append(oversees, bot)));
+    INSERT INTO botd_reach (reader, kind, id)
+    SELECT me, 'b', o FROM unnest(oversees) AS o
+    ON CONFLICT DO NOTHING;
+    RETURN me;
+END
+$function$
+
+function CREATE OR REPLACE FUNCTION public.botd_ensure_log_roles(verifier text)
+ RETURNS text
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    tag text := botd_role_tag();
+    base text := tag || '_reader';
+    login text := tag || '_log';
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = base) THEN
+        EXECUTE format('CREATE ROLE %I NOLOGIN', base);
+    END IF;
+    EXECUTE format('GRANT SELECT ON events, steps, activity, spans, botd_reach TO %I', base);
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = login) THEN
+        EXECUTE format(
+            'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT',
+            login);
+    END IF;
+    EXECUTE format('ALTER ROLE %I PASSWORD %L', login, verifier);
+    RETURN login;
+END
+$function$
+
+function CREATE OR REPLACE FUNCTION public.botd_ensure_session_role(session text)
+ RETURNS text
+ LANGUAGE sql
+AS $function$ SELECT botd_make_reader('s', session) $function$
+
+function CREATE OR REPLACE FUNCTION public.botd_event_sequence(id uuid)
+ RETURNS bigint
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+AS $function$ SELECT CASE WHEN id::text LIKE '00000000-0000-8000-8000-%'
+                      THEN ('x' || right(id::text, 12))::bit(48)::bigint END $function$
+
+function CREATE OR REPLACE FUNCTION public.botd_event_uuid(sequence bigint)
+ RETURNS uuid
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+AS $function$ SELECT ('00000000-0000-8000-8000-' || lpad(to_hex(sequence), 12, '0'))::uuid $function$
+
+function CREATE OR REPLACE FUNCTION public.botd_make_reader(kind text, name text)
+ RETURNS text
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    tag text := botd_role_tag();
+    reader text := tag || '_' || kind || '_' || botd_reader_hash(name);
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = reader) THEN
+        EXECUTE format('CREATE ROLE %I NOLOGIN IN ROLE %I', reader, tag || '_reader');
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_auth_members
+        WHERE roleid = reader::regrole AND member = (tag || '_log')::regrole AND admin_option
+    ) THEN
+        EXECUTE format('GRANT %I TO %I WITH ADMIN TRUE, INHERIT FALSE, SET FALSE',
+                       reader, tag || '_log');
+    END IF;
+    INSERT INTO botd_reach (reader, kind, id) VALUES (reader, kind, name) ON CONFLICT DO NOTHING;
+    RETURN reader;
+END
+$function$
+
+function CREATE OR REPLACE FUNCTION public.botd_prune_steps(cutoff timestamp with time zone)
+ RETURNS bigint
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    removed bigint;
+BEGIN
+    PERFORM set_config('botd.pruning', 'on', true);
+    WITH gone AS (DELETE FROM steps WHERE at < cutoff RETURNING body_attachment),
+         queued AS (
+             INSERT INTO botd_body_files (hash)
+             SELECT DISTINCT body_attachment FROM gone WHERE body_attachment IS NOT NULL
+             ON CONFLICT DO NOTHING)
+    SELECT count(*) INTO removed FROM gone;
+    PERFORM set_config('botd.pruning', 'off', true);
+    RETURN removed;
+END
+$function$
+
+function CREATE OR REPLACE FUNCTION public.botd_reader_hash(name text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+AS $function$ SELECT encode(substr(sha256(convert_to(name, 'UTF8')), 1, 10), 'hex') $function$
 
 function CREATE OR REPLACE FUNCTION public.botd_refuse_change()
  RETURNS trigger
@@ -128,5 +326,36 @@ BEGIN
     RAISE EXCEPTION '%', TG_ARGV[0] USING ERRCODE = 'restrict_violation';
 END
 $function$
+
+function CREATE OR REPLACE FUNCTION public.botd_role_tag()
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+AS $function$ SELECT 'botd_' || left(replace(value, '-', ''), 12) FROM meta WHERE key = 'log_id' $function$
+
+function CREATE OR REPLACE FUNCTION public.botd_steps_guard()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+BEGIN
+    IF TG_OP = 'DELETE' AND current_setting('botd.pruning', true) = 'on' THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'the activity log is append-only' USING ERRCODE = 'restrict_violation';
+END
+$function$
+
+function CREATE OR REPLACE FUNCTION public.botd_stream_thread(stream text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+AS $function$ SELECT CASE WHEN stream LIKE 'thread:%' THEN substr(stream, 8) END $function$
+
+function CREATE OR REPLACE FUNCTION public.botd_visible(of_kind text)
+ RETURNS text[]
+ LANGUAGE sql
+ STABLE
+AS $function$ SELECT coalesce(array_agg(r.id), '{}') FROM botd_reach r
+          WHERE r.reader = current_user AND r.kind = of_kind $function$
 
 

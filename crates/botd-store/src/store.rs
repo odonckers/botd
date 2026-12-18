@@ -3,22 +3,23 @@
 use std::path::Path;
 
 use botd_domain::{
-    CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence, StreamId,
-    StreamVersion, ThreadStream, Timestamp,
+    BotStream, CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence,
+    StreamId, StreamVersion, ThreadStream, Timestamp,
 };
 use postgres::{Client, Transaction};
 use uuid::Uuid;
 
+use crate::activity::{self, StepSink};
 use crate::batch::{Batch, Committed, Decision, NewEffect, Outcome};
 use crate::codec::{int, int4, json, params};
-use crate::connection::{self, Connection, Durability, begin_write};
+use crate::connection::{self, Connection, Durability, begin_migration, begin_write};
 use crate::error::{CommitError, OpenError, StoreError};
 use crate::import::{self, Imported};
 use crate::meta::{check_not_newer, meta_version, read_log_id, schema_version, set_meta};
 use crate::read::{self, Reader, fold_stream};
 use crate::schema::{
-    META_EVENT_SCHEMA_VERSION, META_LOG_ID, META_READ_MODEL_VERSION, META_SCHEMA_VERSION,
-    MIGRATIONS, READ_MODEL_TABLES, READ_MODEL_VERSION, SCHEMA_VERSION,
+    HARDENING, META_EVENT_SCHEMA_VERSION, META_LOG_ID, META_READ_MODEL_VERSION,
+    META_SCHEMA_VERSION, MIGRATIONS, READ_MODEL_TABLES, READ_MODEL_VERSION, SCHEMA_VERSION,
 };
 use crate::stream::sealed::StreamState as _;
 use crate::stream::{self, Stream};
@@ -49,13 +50,15 @@ pub struct RebuildReport {
 /// The event store: one PostgreSQL connection to the database.
 ///
 /// Every method blocks. The engine calls it from one dedicated thread. A
-/// second `Store` on the same database is safe: every write takes the same
-/// advisory lock first, so writers take turns, and a commit checks the
+/// second `Store` on the same database is safe: every write locks the same
+/// table first, so writers take turns, and a commit checks the
 /// stream version inside its write transaction, so two writers of one
 /// stream cannot both succeed. Nothing is cached between transactions.
 pub struct Store {
     conn: Connection,
     imported: Option<Imported>,
+    /// Where the steps of a batch go: [`Batch::steps`].
+    sink: StepSink,
 }
 
 impl Store {
@@ -109,7 +112,14 @@ impl Store {
         Ok(Self {
             conn: Connection::new(client, target.clone(), Some(durability), log_id),
             imported,
+            sink: StepSink::inline_only(),
         })
+    }
+
+    /// Sets where a batch's steps go and when a body is too large to keep in
+    /// its row. Until it is called every body stays in its row.
+    pub fn set_step_sink(&mut self, sink: StepSink) {
+        self.sink = sink;
     }
 
     /// What [`open_importing`](Self::open_importing) copied from `botd.db`
@@ -163,7 +173,7 @@ impl Store {
         batch: Batch<S::Event>,
     ) -> Result<Committed<S>, CommitError> {
         let mut tx = self.conn.begin_write()?;
-        let committed = commit_batch(&mut tx, state, batch)?;
+        let committed = commit_batch(&mut tx, &self.sink, state, batch)?;
         tx.commit()?;
         Ok(committed)
     }
@@ -188,7 +198,7 @@ impl Store {
         for (state, batch) in batches {
             // Dropping a savepoint rolls back what the batch wrote.
             let mut savepoint = tx.transaction()?;
-            match commit_batch(&mut savepoint, state, batch) {
+            match commit_batch(&mut savepoint, &self.sink, state, batch) {
                 Ok(committed) => {
                     savepoint.commit()?;
                     results.push(Ok(committed));
@@ -330,6 +340,11 @@ fn rebuild_in(tx: &mut Transaction<'_>) -> Result<RebuildReport, StoreError> {
                     s.write_all(tx)?;
                     s.version()
                 }
+                StreamId::Bot(b) => {
+                    let s = fold_stream(tx, BotStream::new(b), &mut on_ignored)?;
+                    s.write_all(tx)?;
+                    s.version()
+                }
             };
             report.streams += 1;
             report.events += version.0;
@@ -343,6 +358,7 @@ fn rebuild_in(tx: &mut Transaction<'_>) -> Result<RebuildReport, StoreError> {
 /// On an error the caller rolls back what it wrote.
 fn commit_batch<S: Stream>(
     db: &mut Transaction<'_>,
+    sink: &StepSink,
     mut state: S,
     batch: Batch<S::Event>,
 ) -> Result<Committed<S>, CommitError> {
@@ -416,11 +432,36 @@ fn commit_batch<S: Stream>(
         "DELETE FROM pending_effects WHERE command_id = $1",
         params![command],
     )?;
+    write_steps(db, sink, &batch.steps)?;
     Ok(Committed {
         state,
         outcome,
         duplicate: false,
     })
+}
+
+/// Writes the steps that belong to a command, in the command's transaction.
+/// A step the database refuses for what it holds is left out: the record
+/// never fails the work. A connection that broke fails the commit, as
+/// anything would.
+fn write_steps(
+    db: &mut Transaction<'_>,
+    sink: &StepSink,
+    steps: &[activity::PreparedStep],
+) -> Result<(), StoreError> {
+    if steps.is_empty() {
+        return Ok(());
+    }
+    // A refused statement aborts its transaction, so it runs in a savepoint
+    // that rolls back alone.
+    let mut savepoint = db.transaction()?;
+    match activity::insert(&mut savepoint, sink, steps) {
+        Ok(_) => savepoint.commit()?,
+        Err(e) if e.is_transient() => return Err(e),
+        // Dropping the savepoint rolls the steps back.
+        Err(_) => {}
+    }
+    Ok(())
 }
 
 /// An event's `type` and payload text, or why it cannot be stored.
@@ -543,10 +584,10 @@ fn add_effects(
 }
 
 /// Applies the pending migrations in one transaction, stamping the log id
-/// with the first. Refuses a database any of whose versions is newer than
+/// with the first, and then [`HARDENING`]. Refuses a database any of whose versions is newer than
 /// this build's before it changes anything.
 fn migrate(client: &mut Client) -> Result<(), OpenError> {
-    let mut tx = begin_write(client)?;
+    let mut tx = begin_migration(client)?;
     check_not_newer(&mut tx)?;
     let from = schema_version(&mut tx)?;
     let pending = MIGRATIONS
@@ -555,6 +596,8 @@ fn migrate(client: &mut Client) -> Result<(), OpenError> {
     for sql in pending {
         tx.batch_execute(sql).map_err(StoreError::from)?;
     }
+    // Every open, not only the one that migrates: see `HARDENING`.
+    tx.batch_execute(HARDENING).map_err(StoreError::from)?;
     if from == 0 {
         set_meta(&mut tx, META_LOG_ID, &Uuid::new_v4().to_string())?;
         set_meta(&mut tx, META_READ_MODEL_VERSION, "0")?;

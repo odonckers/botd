@@ -3,10 +3,9 @@
 mod support;
 
 use botd_domain::{
-    ClosedStatus, EngineCommand, Ignored, ItemContent, ItemOutcome, ItemResult, ItemStatus,
-    PermissionMode, ProviderContent, ProviderInstanceId, Rejection, RequestResolution,
-    ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint, TurnOutcome, TurnPhase,
-    Usage,
+    ClosedStatus, EngineCommand, HarnessContent, Ignored, ItemContent, ItemOutcome, ItemResult,
+    ItemStatus, PermissionMode, Priming, ProfileId, Rejection, RequestResolution, ThreadCommand,
+    ThreadEvent, ThreadStream, Timestamp, TurnCheckpoint, TurnOutcome, TurnPhase, Usage,
 };
 use serde_json::json;
 use support::{
@@ -55,7 +54,7 @@ fn a_turn_runs_from_message_to_completed() {
         EngineCommand::RecordItem {
             turn: turn(0),
             item: item(1),
-            content: ProviderContent::AssistantMessage {
+            content: HarnessContent::AssistantMessage {
                 text: "done".to_owned(),
             },
             outcome: Some(ended(ClosedStatus::Completed, None)),
@@ -91,7 +90,7 @@ fn a_turn_runs_from_message_to_completed() {
         texts,
         vec![
             ItemContent::UserMessage(message("message 0")),
-            ItemContent::Provider(ProviderContent::AssistantMessage {
+            ItemContent::Harness(HarnessContent::AssistantMessage {
                 text: "done".to_owned()
             }),
         ]
@@ -223,7 +222,7 @@ fn interrupting_a_waiting_turn_finishes_it_and_expires_its_requests() {
                 outcome: TurnOutcome::Interrupted
             },
         ],
-        "the provider is still owed an interrupt"
+        "the harness is still owed an interrupt"
     );
     assert_eq!(phase(&stream, 0), TurnPhase::Finishing);
     let thread = stream.thread().unwrap();
@@ -248,7 +247,7 @@ fn interrupting_a_waiting_turn_finishes_it_and_expires_its_requests() {
 }
 
 #[test]
-fn interrupting_a_running_turn_is_recorded_and_the_provider_ends_it() {
+fn interrupting_a_running_turn_is_recorded_and_the_harness_ends_it() {
     let mut stream = running();
     client(&mut stream, ThreadCommand::Interrupt { turn: turn(0) }).unwrap();
     assert_eq!(phase(&stream, 0), TurnPhase::Running);
@@ -349,7 +348,7 @@ fn resending_a_cancelled_message_is_refused_and_its_prompt_reads_interrupted() {
 }
 
 #[test]
-fn only_a_queued_turn_can_be_cancelled_and_a_cancelled_turn_takes_no_provider_output() {
+fn only_a_queued_turn_can_be_cancelled_and_a_cancelled_turn_takes_no_harness_output() {
     let mut stream = running();
     assert_eq!(
         stream.decide(&cancel(0)),
@@ -533,7 +532,7 @@ fn settling_closes_items_still_in_progress() {
         EngineCommand::RecordItem {
             turn: turn(0),
             item: item(1),
-            content: ProviderContent::Command {
+            content: HarnessContent::Command {
                 command: "cargo test".to_owned(),
             },
             outcome: None,
@@ -588,7 +587,7 @@ fn recovery_settles_an_unfinished_turn_as_interrupted_without_a_checkpoint() {
 }
 
 #[test]
-fn recovery_keeps_the_status_the_provider_already_reported() {
+fn recovery_keeps_the_status_the_harness_already_reported() {
     let mut stream = running();
     engine(
         &mut stream,
@@ -607,7 +606,7 @@ fn recovery_keeps_the_status_the_provider_already_reported() {
 #[test]
 fn an_item_cannot_change_turn_kind_or_reopen() {
     let mut stream = running();
-    let message = ProviderContent::AssistantMessage {
+    let message = HarnessContent::AssistantMessage {
         text: "hi".to_owned(),
     };
     engine(
@@ -623,7 +622,7 @@ fn an_item_cannot_change_turn_kind_or_reopen() {
     let reopened = stream.decide_engine(&EngineCommand::RecordItem {
         turn: turn(0),
         item: item(1),
-        content: ProviderContent::AssistantMessage {
+        content: HarnessContent::AssistantMessage {
             text: "hi again".to_owned(),
         },
         outcome: None,
@@ -653,21 +652,21 @@ fn commands_on_a_thread_that_does_not_exist_are_rejected() {
     );
 }
 
-fn command() -> ProviderContent {
-    ProviderContent::Command {
+fn command() -> HarnessContent {
+    HarnessContent::Command {
         command: "cat big.log".to_owned(),
     }
 }
 
 /// A tool call whose input holds `content`, as Claude's Write tool does.
-fn write_tool(content: &str) -> ProviderContent {
-    ProviderContent::Tool {
+fn write_tool(content: &str) -> HarnessContent {
+    HarnessContent::Tool {
         name: "Write".to_owned(),
         input: json!({"file_path": "big.txt", "content": content}),
     }
 }
 
-fn record(item_n: u8, content: ProviderContent, outcome: Option<ItemOutcome>) -> EngineCommand {
+fn record(item_n: u8, content: HarnessContent, outcome: Option<ItemOutcome>) -> EngineCommand {
     EngineCommand::RecordItem {
         turn: turn(0),
         item: item(item_n),
@@ -731,7 +730,7 @@ fn closing_an_item_with_a_result_stores_the_result_and_not_the_input_again() {
         stored_bytes(&closed)
     );
     let item = stream.thread().unwrap().item(item(1)).unwrap();
-    assert_eq!(item.content(), &ItemContent::Provider(write_tool(&big)));
+    assert_eq!(item.content(), &ItemContent::Harness(write_tool(&big)));
     assert_eq!(item.status(), ItemStatus::Completed);
     assert_eq!(item.result(), Some(&result));
 }
@@ -797,7 +796,7 @@ fn recovery_closes_open_items_by_status_only() {
 fn an_open_items_input_is_final_and_it_closes_only_through_close_item() {
     let mut stream = running();
     engine(&mut stream, record(1, command(), None)).unwrap();
-    let edited = ProviderContent::Command {
+    let edited = HarnessContent::Command {
         command: "cat big.log | head".to_owned(),
     };
     let done = Some(ended(ClosedStatus::Completed, Some(exited("ok", 0))));
@@ -872,7 +871,7 @@ fn a_close_must_name_a_recorded_item_and_fit_its_kind() {
     );
     engine(
         &mut stream,
-        record(2, ProviderContent::FileChange { files: vec![] }, None),
+        record(2, HarnessContent::FileChange { files: vec![] }, None),
     )
     .unwrap();
     assert_eq!(
@@ -958,7 +957,7 @@ fn a_completed_command_or_tool_must_carry_its_result() {
         &mut stream,
         record(
             4,
-            ProviderContent::Plan {
+            HarnessContent::Plan {
                 text: "1. fix".to_owned(),
             },
             completed.clone(),
@@ -968,7 +967,7 @@ fn a_completed_command_or_tool_must_carry_its_result() {
     assert_eq!(
         stream.decide_engine(&record(
             5,
-            ProviderContent::Plan {
+            HarnessContent::Plan {
                 text: "2. test".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, Some(exited("", 0)))),
@@ -1046,13 +1045,13 @@ fn apply_ignores_a_second_record_of_an_item() {
     let before = stream.thread().unwrap().clone();
     for (content, outcome) in [
         (
-            ProviderContent::AssistantMessage {
+            HarnessContent::AssistantMessage {
                 text: "hi".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, None)),
         ),
         (
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "ls".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, Some(exited("", 0)))),
@@ -1148,11 +1147,11 @@ fn a_resolved_request_names_its_turn() {
 }
 
 #[test]
-fn provider_output_for_a_starting_turn_moves_it_to_running_first() {
+fn harness_output_for_a_starting_turn_moves_it_to_running_first() {
     let outputs = [
         record(
             1,
-            ProviderContent::AssistantMessage {
+            HarnessContent::AssistantMessage {
                 text: "hi".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, None)),
@@ -1258,7 +1257,7 @@ fn the_engine_cannot_overwrite_a_user_message() {
     let stream = running();
     let forged = stream.decide_engine(&record(
         0,
-        ProviderContent::AssistantMessage {
+        HarnessContent::AssistantMessage {
             text: "forged".to_owned(),
         },
         Some(ended(ClosedStatus::Completed, None)),
@@ -1267,7 +1266,7 @@ fn the_engine_cannot_overwrite_a_user_message() {
 }
 
 #[test]
-fn a_turn_the_provider_confirmed_has_its_prompt_delivered() {
+fn a_turn_the_harness_confirmed_has_its_prompt_delivered() {
     let mut stream = queued();
     engine(&mut stream, EngineCommand::StartTurn { turn: turn(0) }).unwrap();
     let starting = stream.thread().unwrap().turn(turn(0)).unwrap();
@@ -1322,8 +1321,8 @@ fn a_queued_turn_cannot_have_its_prompt_dropped() {
 #[test]
 fn binding_a_native_thread_replaces_the_previous_one() {
     let mut stream = queued();
-    let bind = |provider: &str, n: &str| EngineCommand::BindNativeThread {
-        provider: ProviderInstanceId(provider.to_owned()),
+    let bind = |profile: &str, n: &str| EngineCommand::BindNativeThread {
+        profile: ProfileId(profile.to_owned()),
         native: botd_domain::NativeThreadRef(n.to_owned()),
     };
     assert_eq!(stream.thread().unwrap().native_thread(), None);
@@ -1337,7 +1336,7 @@ fn binding_a_native_thread_replaces_the_previous_one() {
     );
     assert_eq!(
         thread
-            .resumable_by(&ProviderInstanceId("fake".to_owned()))
+            .resumable_by(&ProfileId("fake".to_owned()))
             .map(|n| n.0.as_str()),
         Some("b")
     );
@@ -1346,16 +1345,102 @@ fn binding_a_native_thread_replaces_the_previous_one() {
 #[test]
 fn a_native_thread_is_resumable_only_by_the_instance_that_bound_it() {
     let mut stream = queued();
-    let bind = |provider: &str| EngineCommand::BindNativeThread {
-        provider: ProviderInstanceId(provider.to_owned()),
+    let bind = |profile: &str| EngineCommand::BindNativeThread {
+        profile: ProfileId(profile.to_owned()),
         native: botd_domain::NativeThreadRef("same".to_owned()),
     };
     engine(&mut stream, bind("work")).unwrap();
     let thread = stream.thread().unwrap();
-    assert_eq!(
-        thread.resumable_by(&ProviderInstanceId("personal".to_owned())),
-        None
-    );
-    // The same reference from another instance is a new binding.
+    assert_eq!(thread.resumable_by(&ProfileId("personal".to_owned())), None);
+    // The same reference from another profile is a new binding.
     assert_eq!(stream.decide_engine(&bind("personal")).unwrap().len(), 1);
+}
+
+fn priming(decision: &str) -> Priming {
+    Priming {
+        decision_id: decision.to_owned(),
+        refs: vec!["0193a1b2".to_owned()],
+    }
+}
+
+#[test]
+fn a_starting_turn_records_what_it_was_primed_with_once() {
+    let mut stream = queued();
+    engine(&mut stream, EngineCommand::StartTurn { turn: turn(0) }).unwrap();
+    let record = EngineCommand::RecordPriming {
+        turn: turn(0),
+        priming: priming("d1"),
+    };
+    assert_eq!(
+        stream.decide_engine(&record),
+        Ok(vec![ThreadEvent::TurnPrimed {
+            turn: turn(0),
+            priming: priming("d1"),
+        }])
+    );
+    engine(&mut stream, record.clone()).unwrap();
+    assert_eq!(stream.decide_engine(&record), Ok(vec![]));
+    let t = stream.thread().unwrap().turn(turn(0)).unwrap();
+    assert_eq!(t.priming(), Some(&priming("d1")));
+}
+
+#[test]
+fn a_turn_keeps_the_priming_it_was_first_recorded_with() {
+    let mut stream = queued();
+    engine(&mut stream, EngineCommand::StartTurn { turn: turn(0) }).unwrap();
+    engine(
+        &mut stream,
+        EngineCommand::RecordPriming {
+            turn: turn(0),
+            priming: priming("d1"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        stream.decide_engine(&EngineCommand::RecordPriming {
+            turn: turn(0),
+            priming: priming("d2"),
+        }),
+        Err(Rejection::WrongPhase {
+            turn: turn(0),
+            phase: TurnPhase::Starting
+        })
+    );
+}
+
+#[test]
+fn a_turn_is_primed_only_while_it_starts() {
+    let record = EngineCommand::RecordPriming {
+        turn: turn(0),
+        priming: priming("d1"),
+    };
+    assert_eq!(
+        queued().decide_engine(&record),
+        Err(Rejection::WrongPhase {
+            turn: turn(0),
+            phase: TurnPhase::Queued
+        })
+    );
+    assert_eq!(
+        running().decide_engine(&record),
+        Err(Rejection::WrongPhase {
+            turn: turn(0),
+            phase: TurnPhase::Running
+        })
+    );
+}
+
+#[test]
+fn a_replaced_thread_is_archived_once() {
+    let mut stream = queued();
+    assert_eq!(
+        stream.decide_engine(&EngineCommand::ArchiveReplaced),
+        Ok(vec![ThreadEvent::ThreadArchived])
+    );
+    engine(&mut stream, EngineCommand::ArchiveReplaced).unwrap();
+    assert_eq!(
+        stream.decide_engine(&EngineCommand::ArchiveReplaced),
+        Ok(vec![])
+    );
+    assert!(stream.thread().unwrap().is_archived());
 }

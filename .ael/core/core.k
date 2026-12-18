@@ -83,7 +83,7 @@ ael.State(ref.component("store"), "command_receipts") {
 
 ael.State(ref.component("store"), "pending_effects") {
     title = "Pending effects"
-    statement = "Work that committed events still owe: a follow-up command for another stream, a delivery into a thread's inbox, a provider call or a checkpoint capture. Each row is written in the same transaction as the events that caused it, carries a command id derived from its source event, and is removed when that command's receipt exists."
+    statement = "Work that committed events still owe: a follow-up command for another stream, a delivery into a thread's inbox, a harness call or a checkpoint capture. Each row is written in the same transaction as the events that caused it, carries a command id derived from its source event, and is removed when that command's receipt exists."
     form = "store"
     persistence = "disk"
     access = "owner_only"
@@ -123,7 +123,8 @@ ael.Operation(ref.component("store"), "commit") {
         VersionConflict = "The stream version moved since the caller read it. Nothing is written. The caller must reload and decide again."
         IgnoredEvent = "The reducer did not apply one of the batch's events to the state the caller decided against. Nothing is written. This is a bug in the caller, not a retryable condition."
         CommandIdTaken = "The command id already has a receipt on another stream. Nothing is written. A client reused an id, and telling it the command was accepted would be false."
-        Unencodable = "An event of the batch has no stored form, for example a payload with no type. Nothing is written. This is a bug in the caller."
+        Unencodable = "An event of the batch has no stored form, for example a payload with no type, or text that PostgreSQL cannot keep in a column, which is a NUL. Nothing is written. This is a bug in the caller."
+        UnencodableEffect = "A pending effect of the batch holds text that PostgreSQL cannot keep in a column, which is a NUL. Nothing is written. This is a bug in the caller."
         EffectIdTaken = "A pending effect in the batch uses a command id that is already pending, already has a receipt, or is the batch's own command. Nothing is written."
         StorageFailure = "PostgreSQL reported an error or could not be reached. The outcome is unknown, because a commit that fails late can still be found committed after a restart. The caller retries with the same command id, which returns the stored outcome if the batch did commit, and never decides the command again under a new id."
     }
@@ -205,7 +206,7 @@ ael.Tradeoff("full_log_versus_disk_use") {
 ael.Invariant("single_writer_per_stream") {
     title = "One writer per stream"
     statement = "At most one task decides and commits events for a given stream (a project, a thread, a bot or a routine) at a time, and it decides against that stream's latest committed state."
-    rationale = "Client commands, provider events and scheduled work all change a thread. Serializing them per stream removes lost updates without a global lock. State that several streams feed, such as a task's open decisions, is a read model folded from the log in sequence order and is never decided by two writers."
+    rationale = "Client commands, harness events and scheduled work all change a thread. Serializing them per stream removes lost updates without a global lock. State that several streams feed, such as a task's open decisions, is a read model folded from the log in sequence order and is never decided by two writers."
     category = "consistency"
     scope = [ref.component("engine")]
 }
@@ -220,15 +221,15 @@ ael.Invariant("commands_are_idempotent") {
 
 ael.Invariant("every_turn_settles") {
     title = "Every turn settles"
-    statement = "Every started turn reaches a settled state, and its open tool calls, requests and subagents reach a terminal state with it, including when the provider process dies, an interrupt times out or the server restarts. The one exception is a thread whose commands the store refuses, and refuses again within a minute of the thread starting again, which is a defect in the engine. That thread stops, is reported, and takes no commands until the server restarts. Its log is left untouched, so a corrected engine settles it."
+    statement = "Every started turn reaches a settled state, and its open tool calls, requests and subagents reach a terminal state with it, including when the harness process dies, an interrupt times out or the server restarts. The one exception is a thread whose commands the store refuses, and refuses again within a minute of the thread starting again, which is a defect in the engine. That thread stops, is reported, and takes no commands until the server restarts. Its log is left untouched, so a corrected engine settles it."
     rationale = "A turn stuck in running blocks the thread forever and shows a spinner that never ends."
     category = "liveness"
-    scope = [ref.component("engine"), ref.component("provider_api")]
+    scope = [ref.component("engine"), ref.component("harness_api")]
 }
 
 ael.State(ref.component("engine"), "thread_run") {
     title = "Turn lifecycle"
-    statement = "The lifecycle of one turn of a thread. A turn is settled only after the provider has finished and the turn-end checkpoint is recorded. A turn ends when it settles or is cancelled, and anything that waits on a turn waits for it to end, not to settle."
+    statement = "The lifecycle of one turn of a thread. A turn is settled only after the harness has finished and the turn-end checkpoint is recorded. A turn ends when it settles or is cancelled, and anything that waits on a turn waits for it to end, not to settle."
     form = "model"
     persistence = "disk"
     access = "owner_only"
@@ -246,47 +247,47 @@ ael.State(ref.component("engine"), "thread_run") {
             from = "queued"
             to = "cancelled"
             via = [ref.component("engine").operation("dispatch")]
-            condition = "A client cancelled the queued message before the turn started. The provider never saw it, so there is nothing to settle. A queued turn that delivers an inbox item cannot be cancelled, because the item would have no way back to pending. It can be interrupted once it runs."
+            condition = "A client cancelled the queued message before the turn started. The harness never saw it, so there is nothing to settle. A queued turn that delivers an inbox item cannot be cancelled, because the item would have no way back to pending. It can be interrupted once it runs."
         }
         ael.Transition {
             from = "starting"
             to = "running"
-            via = [ref.component("engine").operation("ingest_provider_event")]
-            condition = "The provider confirmed it started the turn."
+            via = [ref.component("engine").operation("ingest_harness_event")]
+            condition = "The harness confirmed it started the turn."
         }
         ael.Transition {
             from = "running"
             to = "waiting_on_user"
-            via = [ref.component("engine").operation("ingest_provider_event")]
-            condition = "The provider raised an approval or a question."
+            via = [ref.component("engine").operation("ingest_harness_event")]
+            condition = "The harness raised an approval or a question."
         }
         ael.Transition {
             from = "waiting_on_user"
             to = "running"
-            via = [ref.component("engine").operation("dispatch"), ref.component("engine").operation("ingest_provider_event")]
-            condition = "No request of the turn is open any more, because a client answered or the provider withdrew it."
+            via = [ref.component("engine").operation("dispatch"), ref.component("engine").operation("ingest_harness_event")]
+            condition = "No request of the turn is open any more, because a client answered or the harness withdrew it."
         }
         ael.Transition {
             from = "running"
             to = "finishing"
-            via = [ref.component("engine").operation("ingest_provider_event"), ref.component("engine").operation("recover")]
-            condition = "The provider reported the turn's terminal status, or the server restarted and the turn is recorded as interrupted."
+            via = [ref.component("engine").operation("ingest_harness_event"), ref.component("engine").operation("recover")]
+            condition = "The harness reported the turn's terminal status, or the server restarted and the turn is recorded as interrupted."
         }
         ael.Transition {
             from = "waiting_on_user"
             to = "finishing"
             via = [
-                ref.component("engine").operation("ingest_provider_event")
+                ref.component("engine").operation("ingest_harness_event")
                 ref.component("engine").operation("dispatch")
                 ref.component("engine").operation("recover")
             ]
-            condition = "The turn was interrupted, the provider ended it, or the server restarted. Open requests expire."
+            condition = "The turn was interrupted, the harness ended it, or the server restarted. Open requests expire."
         }
         ael.Transition {
             from = "starting"
             to = "finishing"
-            via = [ref.component("engine").operation("ingest_provider_event"), ref.component("engine").operation("recover")]
-            condition = "The provider failed to start the turn or the session died."
+            via = [ref.component("engine").operation("ingest_harness_event"), ref.component("engine").operation("recover")]
+            condition = "The harness failed to start the turn or the session died."
         }
         ael.Transition {
             from = "finishing"
@@ -308,8 +309,8 @@ ael.State(ref.component("engine"), "thread_run") {
 }
 
 ael.State(ref.component("engine"), "live_sessions") {
-    title = "Live provider sessions"
-    statement = "The provider sessions currently open, keyed by provider instance, with the threads each one hosts and its idle deadline."
+    title = "Live harness sessions"
+    statement = "The harness sessions currently open, keyed by profile, with the threads each one hosts and its idle deadline."
     form = "pool"
     persistence = "memory"
     access = "owner_only"
@@ -328,17 +329,17 @@ ael.State(ref.component("engine"), "ephemeral_streams") {
 
 ael.Operation(ref.component("engine"), "dispatch") {
     title = "Dispatch a command"
-    statement = "Validates a command against the stream's current state and declared provider capabilities, decides events, commits them, and starts any side effects they call for."
-    calls = [ref.component("store").operation("commit"), ref.component("provider_api").operation("drive_session")]
+    statement = "Validates a command against the stream's current state and declared harness capabilities, decides events, commits them, and starts any side effects they call for."
+    calls = [ref.component("store").operation("commit"), ref.component("harness_api").operation("drive_session")]
     writes = [ref.component("engine").state("thread_run"), ref.component("engine").state("live_sessions")]
     pre = ["The command carries a unique command id."]
     post = [
         "On success the events are durable and published, and the outcome is recorded against the command id."
-        "A command the current state or the provider's capabilities do not allow is rejected with a reason and changes nothing."
-        "An interrupt is never rejected for a missing capability. When the provider cannot stop a turn on request, the engine closes its session, which ends the turn as interrupted."
+        "A command the current state or the harness's capabilities do not allow is rejected with a reason and changes nothing."
+        "An interrupt is never rejected for a missing capability. When the harness cannot stop a turn on request, the engine closes its session, which ends the turn as interrupted."
     ]
     errors = {
-        Rejected = "The command is not valid in the current state, or needs a capability the provider does not declare. No events are written."
+        Rejected = "The command is not valid in the current state, or needs a capability the harness does not declare. No events are written."
         NotFound = "The target project, thread or request does not exist."
         Unavailable = "The server is starting or shutting down, the thread is starting again after a failure, or storage failed and the outcome is unknown. The caller may retry with the same command id."
         CommandIdTaken = "The command id was already used on another thread. Nothing is written. The caller sends the command again under a new id."
@@ -349,15 +350,15 @@ ael.Operation(ref.component("engine"), "dispatch") {
     preserves = [
         ref.invariant("single_writer_per_stream")
         ref.invariant("commands_are_idempotent")
-        ref.invariant("engine_is_provider_blind")
+        ref.invariant("engine_is_harness_blind")
         ref.invariant("requests_are_never_auto_answered")
         ref.invariant("project_commands_need_approval")
     ]
 }
 
-ael.Operation(ref.component("engine"), "ingest_provider_event") {
-    title = "Ingest a provider event"
-    statement = "Turns one normalized provider event into domain events on the owning thread, or into an ephemeral stream update when it is streaming text or command output."
+ael.Operation(ref.component("engine"), "ingest_harness_event") {
+    title = "Ingest a harness event"
+    statement = "Turns one normalized harness event into domain events on the owning thread, or into an ephemeral stream update when it is streaming text or command output."
     calls = [ref.component("store").operation("commit")]
     writes = [ref.component("engine").state("thread_run"), ref.component("engine").state("ephemeral_streams")]
     post = [
@@ -369,7 +370,7 @@ ael.Operation(ref.component("engine"), "ingest_provider_event") {
 
 ael.Operation(ref.component("engine"), "settle_turn") {
     title = "Settle a turn"
-    statement = "After the provider ends a turn, closes its open items, captures the turn-end checkpoint and commits the turn's settled status, then starts the next queued message if there is one."
+    statement = "After the harness ends a turn, closes its open items, captures the turn-end checkpoint and commits the turn's settled status, then starts the next queued message if there is one."
     calls = [ref.component("vcs").operation("capture_checkpoint"), ref.component("store").operation("commit")]
     writes = [ref.component("engine").state("thread_run")]
     post = [
@@ -381,13 +382,13 @@ ael.Operation(ref.component("engine"), "settle_turn") {
 
 ael.Operation(ref.component("engine"), "recover") {
     title = "Recover after restart"
-    statement = "At boot, settles every turn that was not settled when the server stopped, expires its open provider requests, marks its provider session closed, and then carries out every pending effect that still applies. A thread whose actor stops on a failure is recovered in the same way when its next actor starts."
+    statement = "At boot, settles every turn that was not settled when the server stopped, expires its open harness requests, marks its harness session closed, and then carries out every pending effect that still applies. A thread whose actor stops on a failure is recovered in the same way when its next actor starts."
     calls = [ref.component("store").operation("read"), ref.component("store").operation("commit")]
     writes = [ref.component("engine").state("thread_run")]
-    pre = ["Provider processes left by the previous server have been terminated."]
+    pre = ["Harness processes left by the previous server have been terminated."]
     post = [
         "No turn is in a non-settled phase before the server accepts client connections, except on a thread whose recovery failed. Such a thread is reported at boot, answers Unavailable, and is recovered again in the background. After a storage failure that repeats until storage works. After a refusal it is tried once more, and a second refusal within a minute of that try stops the thread."
-        "A turn the provider had already ended keeps the status the provider reported and is recorded as having no turn-end checkpoint. Every other unsettled turn settles as interrupted. A turn whose prompt may not have reached the provider is recorded as prompt not delivered and is never sent again on its own. The user resends it."
+        "A turn the harness had already ended keeps the status the harness reported and is recorded as having no turn-end checkpoint. Every other unsettled turn settles as interrupted. A turn whose prompt may not have reached the harness is recorded as prompt not delivered and is never sent again on its own. The user resends it."
         "Each forced settle of a worker is reported to the thread that started it, and each bot with open tasks gets an inbox item saying the server restarted and its turn was interrupted."
         "Queued turns stay queued and start normally."
     ]
@@ -413,9 +414,9 @@ ael.Flow("turn_pipeline") {
     trigger = ref.component("engine").operation("dispatch")
     steps = [
         ael.Step(ref.component("engine").operation("dispatch")) { action = "Commit the user message and the queued turn." }
-        ael.Step(ref.component("vcs").operation("capture_checkpoint")) { action = "Capture the baseline checkpoint before the provider runs, within a short time budget. A failure is recorded and the turn proceeds." }
-        ael.Step(ref.component("provider_api").operation("drive_session")) { action = "Open or reuse the provider session, ensure the native thread and start the turn." }
-        ael.Step(ref.component("engine").operation("ingest_provider_event")) { action = "Fold provider events into the thread until the provider reports a terminal status." }
+        ael.Step(ref.component("vcs").operation("capture_checkpoint")) { action = "Capture the baseline checkpoint before the harness runs, within a short time budget. A failure is recorded and the turn proceeds." }
+        ael.Step(ref.component("harness_api").operation("drive_session")) { action = "Open or reuse the harness session, ensure the native thread and start the turn." }
+        ael.Step(ref.component("engine").operation("ingest_harness_event")) { action = "Fold harness events into the thread until the harness reports a terminal status." }
         ael.Step(ref.component("engine").operation("settle_turn")) { action = "Capture the turn-end checkpoint and settle." }
     ]
     satisfies = [
@@ -435,7 +436,7 @@ ael.Flow("boot_recovery") {
     steps = [
         "Take the exclusive server lock beside the database, or exit with a distinct code if another server holds it."
         ael.Step(ref.component("store").operation("migrate_and_rebuild")) { action = "Migrate the schema and rebuild read models if they are behind." }
-        "Terminate provider process groups left by the previous server, taken from its process ledger and checked by process id and start time, so no orphan still edits files or holds a native thread."
+        "Terminate harness process groups left by the previous server, taken from its process ledger and checked by process id and start time, so no orphan still edits files or holds a native thread."
         ael.Step(ref.component("engine").operation("recover")) { action = "Settle every turn left unsettled and carry out pending effects." }
         ael.Step(ref.component("engine").operation("run_schedule")) { action = "Resume the schedule." }
         "Open the listeners."
@@ -449,11 +450,11 @@ ael.Flow("boot_recovery") {
 
 ael.Decision("thread_actor_model") {
     title = "One task per active thread"
-    statement = "Each active thread is owned by one asynchronous task that receives commands and provider events on a queue and is the only writer of that thread's stream."
+    statement = "Each active thread is owned by one asynchronous task that receives commands and harness events on a queue and is the only writer of that thread's stream."
     rationale = "A queue per thread gives the single-writer guarantee by construction and lets unrelated threads make progress in parallel."
     rejected_alternatives = {
         global_write_lock = "One slow checkpoint capture would stall every other thread."
-        optimistic_retry_only = "Provider events arrive in a fixed order and cannot be re-decided after a version conflict without reordering them."
+        optimistic_retry_only = "Harness events arrive in a fixed order and cannot be re-decided after a version conflict without reordering them."
     }
     motivated_by = [ref.invariant("single_writer_per_stream")]
     governs = [ref.component("engine")]
@@ -534,17 +535,17 @@ ael.Operation(ref.component("vcs"), "restore_checkpoint") {
 
 ael.Operation(ref.component("engine"), "revert_turn") {
     title = "Revert to a turn"
-    statement = "Rewinds a thread to the end of an earlier turn: rolls the provider's conversation back, restores the files to that turn's checkpoint, and records the rewind."
+    statement = "Rewinds a thread to the end of an earlier turn: rolls the harness's conversation back, restores the files to that turn's checkpoint, and records the rewind."
     calls = [
-        ref.component("provider_api").operation("drive_session")
+        ref.component("harness_api").operation("drive_session")
         ref.component("vcs").operation("restore_checkpoint")
         ref.component("store").operation("commit")
     ]
     writes = [ref.component("engine").state("thread_run")]
     pre = ["No turn of the thread is unsettled."]
     post = [
-        "Every check (provider rollback capability, worktree not shared, checkpoint present) passes before any file or conversation changes."
-        "The user may ask for the conversation only, which touches no files, or the files only, which is offered when the provider cannot roll back."
+        "Every check (harness rollback capability, worktree not shared, checkpoint present) passes before any file or conversation changes."
+        "The user may ask for the conversation only, which touches no files, or the files only, which is offered when the harness cannot roll back."
         "If the file restore fails after the conversation rolled back, the thread is marked as needing attention and the safety ref is kept."
     ]
     errors = {
@@ -602,7 +603,7 @@ ael.State(ref.component("store"), "steps") {
 ael.Invariant("activity_reads_are_scoped") {
     title = "A bot reads only its own record"
     statement = "A query from a bot's agent runs on a connection logged in as that bot's own database role, in a read-only transaction with a statement timeout and a row limit, and row-level security on the event and step tables shows it only rows of its own bot and of the bots its `oversee` reaches. A plain session's agent sees only its own session's rows. Only the user reads everything."
-    rationale = "Bots must not stumble into each other's history. Enforcing it in the database, rather than in botd's query code, keeps it true for any query, including raw SQL. It is protection against mistakes and the `bot` path; an agent with unrestricted file access runs as the user and needs the provider's sandbox to keep it out of botd's data directory."
+    rationale = "Bots must not stumble into each other's history. Enforcing it in the database, rather than in botd's query code, keeps it true for any query, including raw SQL. It is protection against mistakes and the `bot` path; an agent with unrestricted file access runs as the user and needs the harness's sandbox to keep it out of botd's data directory."
     category = "security"
     scope = [ref.component("store"), ref.component("server")]
 }
@@ -620,12 +621,12 @@ ael.Invariant("secrets_stay_out_of_the_record") {
     statement = "No thread token, device token, database password or value of a config key marked secret is written to a step or an event. Adapters redact them from prompts, tool input and tool output before recording."
     rationale = "The record is kept forever and bots can read it. A secret in it would leak to every reader for good."
     category = "security"
-    scope = [ref.component("store"), ref.component("engine"), ref.component("provider_claude"), ref.component("provider_codex")]
+    scope = [ref.component("store"), ref.component("engine"), ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp"), ref.component("harness_pi"), ref.component("harness_botd")]
 }
 
 ael.Operation(ref.component("store"), "record_step") {
     title = "Record a step"
-    statement = "Queues one step for the writer, minting its id and time. Called by the engine, the server, the provider adapters through the engine, and the memory client."
+    statement = "Queues one step for the writer, minting its id and time. Called by the engine, the server, the harness adapters through the engine, and the memory client."
     writes = [ref.component("store").state("steps")]
     effects = ["io"]
     post = ["The call returns before the step is written.", "Writing the same step twice leaves one row."]
@@ -647,6 +648,28 @@ ael.Operation(ref.component("store"), "query_activity") {
     satisfies = [ref.requirement("everything_is_on_the_record")]
 }
 
+ael.Operation(ref.component("engine"), "read_activity") {
+    title = "Read the activity log for a caller"
+    statement = "Passes a `query_activity` request to the store as the role of the caller the server names: the admin role for an operator, the role of the session or bot an agent runs in. The server never reads the store itself."
+    interface = ref.interface("wire_protocol")
+    effects = ["io", "blocking"]
+    errors = {
+        NotReadOnly = "The SQL tried to write or to change its role. Nothing ran."
+        TimedOut = "The query ran past its statement timeout and was cancelled."
+    }
+    preserves = [ref.invariant("activity_reads_are_scoped")]
+    satisfies = [ref.requirement("everything_is_on_the_record")]
+}
+
+ael.Operation(ref.component("engine"), "prune_activity") {
+    title = "Prune old steps"
+    statement = "Deletes the steps recorded before an instant, through the store's prune function, which is the only way a step is deleted. Domain events are never deleted. Only an operator may ask."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = ["No domain event is deleted."]
+    satisfies = [ref.requirement("everything_is_on_the_record")]
+}
+
 ael.Config(ref.component("store"), "database") {
     title = "store.database"
     statement = "`managed`, where botd runs its own PostgreSQL cluster in `$XDG_DATA_HOME/botd/postgres/` on a Unix socket only, or a `postgres://` URL of the user's own server, whose password comes from a file or an environment variable, never from the config. With a URL, botd needs a role that can create roles, or the user runs the SQL `botd store setup --print` writes."
@@ -656,7 +679,7 @@ ael.Config(ref.component("store"), "database") {
 
 ael.Config(ref.component("store"), "postgres_bin") {
     title = "store.postgres_bin"
-    statement = "The directory holding `initdb` and `postgres` for the managed cluster. Empty means the first found on `PATH`."
+    statement = "The directory holding `initdb`, `postgres` and `pg_ctl` for the managed cluster, which must be PostgreSQL 16 or newer. Empty means the first directory with all three whose `postgres` is that new, looking on `PATH`, then where `pg_config --bindir` points, then in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`, the newest version first."
     set_at = "boot"
 }
 

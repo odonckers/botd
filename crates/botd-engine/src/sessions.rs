@@ -1,9 +1,9 @@
-//! How many sessions each provider instance runs, held to its cap.
+//! How many sessions each profile runs, held to its cap.
 //!
 //! A runner takes a [`Slot`] before it opens a session and keeps it in the
 //! session until the session is dropped, so every way a session ends (a
-//! close, the idle timeout, a provider that died, shutdown, a runner that
-//! stopped) gives the slot back. An instance at its cap that a runner needs
+//! close, the idle timeout, a harness that died, shutdown, a runner that
+//! stopped) gives the slot back. A profile at its cap that a runner needs
 //! a slot of asks its longest-idle session to close, and the runner waits
 //! until a slot is free. A session asked to close takes no further turn.
 
@@ -11,21 +11,21 @@ use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use botd_domain::ProviderInstanceId;
+use botd_domain::ProfileId;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-/// An instance's running sessions and its cap, as the engine reports them.
+/// A profile's running sessions and its cap, as the engine reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionCount {
     pub running: usize,
-    /// Absent for an instance the engine was given no cap for.
+    /// Absent for a profile the engine was given no cap for.
     pub max: Option<NonZeroUsize>,
 }
 
 pub(crate) struct Sessions {
-    caps: BTreeMap<ProviderInstanceId, NonZeroUsize>,
-    pools: Mutex<HashMap<ProviderInstanceId, Pool>>,
+    caps: BTreeMap<ProfileId, NonZeroUsize>,
+    pools: Mutex<HashMap<ProfileId, Pool>>,
     /// Wakes the runners waiting for a slot: a slot was given back, or a
     /// session went idle and can be asked to close.
     changed: Notify,
@@ -46,7 +46,7 @@ struct Entry {
 }
 
 impl Sessions {
-    pub(crate) fn new(caps: BTreeMap<ProviderInstanceId, NonZeroUsize>) -> Self {
+    pub(crate) fn new(caps: BTreeMap<ProfileId, NonZeroUsize>) -> Self {
         Self {
             caps,
             pools: Mutex::new(HashMap::new()),
@@ -54,22 +54,22 @@ impl Sessions {
         }
     }
 
-    fn pools(&self) -> MutexGuard<'_, HashMap<ProviderInstanceId, Pool>> {
+    fn pools(&self) -> MutexGuard<'_, HashMap<ProfileId, Pool>> {
         // Nothing panics while holding the lock.
         self.pools.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn count(&self, instance: &ProviderInstanceId) -> SessionCount {
+    pub(crate) fn count(&self, profile: &ProfileId) -> SessionCount {
         SessionCount {
-            running: self.pools().get(instance).map_or(0, |p| p.slots.len()),
-            max: self.caps.get(instance).copied(),
+            running: self.pools().get(profile).map_or(0, |p| p.slots.len()),
+            max: self.caps.get(profile).copied(),
         }
     }
 
-    /// A slot for a new session of `instance`, its turn running. At the
+    /// A slot for a new session of `profile`, its turn running. At the
     /// cap, asks the longest-idle session to close and waits until a slot
     /// is free. Dropping the future gives up the wait.
-    pub(crate) async fn acquire(self: &Arc<Self>, instance: &ProviderInstanceId) -> Slot {
+    pub(crate) async fn acquire(self: &Arc<Self>, profile: &ProfileId) -> Slot {
         let mut waited = false;
         loop {
             let changed = self.changed.notified();
@@ -77,22 +77,22 @@ impl Sessions {
             changed.as_mut().enable();
             {
                 let mut pools = self.pools();
-                let pool = pools.entry(instance.clone()).or_default();
-                let cap = self.caps.get(instance).map(|c| c.get());
+                let pool = pools.entry(profile.clone()).or_default();
+                let cap = self.caps.get(profile).map(|c| c.get());
                 if cap.is_none_or(|cap| pool.slots.len() < cap) {
-                    return self.insert(instance, pool);
+                    return self.insert(profile, pool);
                 }
                 pool.ask_one_to_close();
             }
             if !waited {
                 waited = true;
-                tracing::info!(instance = %instance.0, "waiting for a session");
+                tracing::info!(profile = %profile.0, "waiting for a session");
             }
             changed.await;
         }
     }
 
-    fn insert(self: &Arc<Self>, instance: &ProviderInstanceId, pool: &mut Pool) -> Slot {
+    fn insert(self: &Arc<Self>, profile: &ProfileId, pool: &mut Pool) -> Slot {
         let id = pool.next;
         pool.next += 1;
         let close = Arc::new(Notify::new());
@@ -106,7 +106,7 @@ impl Sessions {
         );
         Slot {
             sessions: Arc::clone(self),
-            instance: instance.clone(),
+            profile: profile.clone(),
             id,
             close,
         }
@@ -114,7 +114,7 @@ impl Sessions {
 
     fn with_entry<T>(&self, slot: &Slot, f: impl FnOnce(&mut Entry) -> T) -> Option<T> {
         self.pools()
-            .get_mut(&slot.instance)
+            .get_mut(&slot.profile)
             .and_then(|pool| pool.slots.get_mut(&slot.id))
             .map(f)
     }
@@ -139,10 +139,10 @@ impl Pool {
     }
 }
 
-/// A session's place under its instance's cap, given back when dropped.
+/// A session's place under its profile's cap, given back when dropped.
 pub(crate) struct Slot {
     sessions: Arc<Sessions>,
-    instance: ProviderInstanceId,
+    profile: ProfileId,
     id: u64,
     close: Arc<Notify>,
 }
@@ -178,7 +178,7 @@ impl Slot {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        if let Some(pool) = self.sessions.pools().get_mut(&self.instance) {
+        if let Some(pool) = self.sessions.pools().get_mut(&self.profile) {
             pool.slots.remove(&self.id);
         }
         self.sessions.changed.notify_waiters();

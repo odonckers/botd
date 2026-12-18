@@ -209,12 +209,96 @@ impl ClusterSpec {
         &self.data_dir
     }
 
+    /// The directory `with_bin_dir` named, if one was.
+    pub fn bin_dir(&self) -> Option<&Path> {
+        self.bin_dir.as_deref()
+    }
+
+    /// The socket a running cluster listens on.
+    pub fn socket(&self) -> PathBuf {
+        self.socket_dir.join(SOCKET_FILE)
+    }
+
+    /// The major version of the cluster in the data directory, or `None`
+    /// while `initdb` has not made one.
+    pub fn major(&self) -> Result<Option<u32>, ClusterError> {
+        cluster_major(&self.data_dir)
+    }
+
+    /// The `botd` database of the cluster, as [`Cluster::target`] names it,
+    /// for a cluster this process did not start, such as the server's.
+    /// Nothing is started or connected: the password is read from its file,
+    /// and a connection that fails says whether anything is running.
+    pub fn attach(&self) -> Result<Target, ClusterError> {
+        let password = read_password(self)?;
+        Ok(Target::socket(
+            &self.socket_dir,
+            ROLE,
+            DATABASE,
+            password.as_deref(),
+        ))
+    }
+
+    /// Claims the paths for a cluster that does not exist yet, such as the
+    /// one a restore makes, or says what is in the way: a data directory that
+    /// holds anything, whether it is a cluster or not, or a password file.
+    /// Nothing is changed. The caller, which holds the server lock, starts
+    /// the cluster and keeps what it made, or takes it back with
+    /// [`NewCluster::remove`].
+    pub fn claim_new(&self) -> Result<NewCluster<'_>, ClusterError> {
+        let in_the_way = |path: &Path, what: &str| {
+            ClusterError::Failed(format!(
+                "{} {what}, and a new cluster never replaces anything. Move it aside to make a \
+                 new one",
+                path.display()
+            ))
+        };
+        match fs::read_dir(&self.data_dir) {
+            Ok(mut entries) => {
+                if entries.next().is_some() {
+                    return Err(in_the_way(&self.data_dir, "is not empty"));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(io_error(format!("looking in {}", self.data_dir.display()))(
+                    e,
+                ));
+            }
+        }
+        if let Some(file) = &self.password_file
+            && file.symlink_metadata().is_ok()
+        {
+            return Err(in_the_way(file, "exists"));
+        }
+        Ok(NewCluster(self))
+    }
+
     pub fn socket_dir(&self) -> &Path {
         &self.socket_dir
     }
 
     pub fn log(&self) -> &Path {
         &self.log
+    }
+}
+
+/// A claim on the paths of a cluster that does not exist yet, from
+/// [`ClusterSpec::claim_new`].
+#[derive(Debug)]
+pub struct NewCluster<'a>(&'a ClusterSpec);
+
+impl NewCluster<'_> {
+    /// Removes what making the cluster left: the data directory, the
+    /// directory `initdb` works in beside it, and the password file. The
+    /// claim found none of them, so all of it is from this run.
+    pub fn remove(self) {
+        let spec = self.0;
+        let _ = fs::remove_dir_all(&spec.data_dir);
+        let _ = fs::remove_dir_all(staging_dir(&spec.data_dir));
+        if let Some(file) = &spec.password_file {
+            let _ = fs::remove_file(file);
+        }
     }
 }
 
@@ -441,6 +525,16 @@ impl Drop for Running {
     }
 }
 
+/// The directory [`Cluster::start`] would run the cluster in `data_dir` from,
+/// for programs beside `postgres` that must match its version, such as
+/// `pg_dump`. `data_dir` may not hold a cluster yet.
+pub(crate) fn cluster_bin_dir(
+    bin_dir: Option<&Path>,
+    data_dir: &Path,
+) -> Result<PathBuf, ClusterError> {
+    Binaries::find(bin_dir, Some(data_dir)).map(|bins| bins.dir)
+}
+
 impl Binaries {
     /// `postgres`, `initdb` and `pg_ctl` from one directory, so their
     /// versions agree: `bin_dir` if given, else the first directory the
@@ -521,7 +615,7 @@ fn too_old(bins: &Binaries) -> String {
 }
 
 /// The directories that may hold a PostgreSQL, in the order they are tried.
-fn search_dirs() -> Vec<PathBuf> {
+pub(crate) fn search_dirs() -> Vec<PathBuf> {
     let path: Vec<PathBuf> = std::env::var_os("PATH")
         .into_iter()
         .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
@@ -590,7 +684,7 @@ fn major_version(postgres: &Path) -> Option<u32> {
 /// The major version in `postgres (PostgreSQL) 16.4 (Debian 16.4-1)`, which
 /// is also what a release candidate or a development build, `17beta1` or
 /// `18devel`, starts with.
-fn parse_major(version: &str) -> Option<u32> {
+pub(crate) fn parse_major(version: &str) -> Option<u32> {
     let number = version.split_once("(PostgreSQL) ")?.1;
     let digits = number.len()
         - number
@@ -599,7 +693,7 @@ fn parse_major(version: &str) -> Option<u32> {
     number[..digits].parse().ok()
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
@@ -663,7 +757,7 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
         ClusterError::Failed(format!("{} has no parent directory", data.display()))
     })?;
     private_dir(parent)?;
-    let staging = data.with_extension("initdb");
+    let staging = staging_dir(data);
     if staging.exists() {
         fs::remove_dir_all(&staging)
             .map_err(io_error(format!("removing {}", staging.display())))?;
@@ -714,6 +808,12 @@ fn initialize(bins: &Binaries, spec: &ClusterSpec) -> Result<(), ClusterError> {
     File::open(parent)
         .and_then(|dir| dir.sync_all())
         .map_err(io_error(format!("syncing {}", parent.display())))
+}
+
+/// The directory `initdb` makes the cluster in, beside `data`, before it is
+/// moved into place.
+fn staging_dir(data: &Path) -> PathBuf {
+    data.with_extension("initdb")
 }
 
 /// The major version of the cluster in `data`, or `None` when it holds no
@@ -1068,19 +1168,33 @@ mod tests {
         assert_eq!(command_of(pid).unwrap(), None);
     }
 
+    /// Writes a program `sh` can run. `sh` writes it, not this process: a
+    /// file this process has open for writing is open as well in every child
+    /// another test thread forks meanwhile, and running it then fails with
+    /// "Text file busy".
+    fn write_program(path: &Path, text: &str) {
+        let mut sh = Command::new("sh")
+            .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = sh.stdin.take().unwrap();
+        stdin.write_all(text.as_bytes()).unwrap();
+        drop(stdin);
+        assert!(sh.wait().unwrap().success(), "sh wrote {}", path.display());
+    }
+
     /// A directory with `postgres`, `initdb` and `pg_ctl` programs, of which
     /// only `postgres` does anything: it prints `major` as its version.
     fn fake_installation(root: &Path, major: u32) -> PathBuf {
         let dir = root.join(major.to_string());
         fs::create_dir_all(&dir).unwrap();
         for name in ["postgres", "initdb", "pg_ctl"] {
-            let program = dir.join(name);
-            fs::write(
-                &program,
-                format!("#!/bin/sh\necho 'postgres (PostgreSQL) {major}.1'\n"),
-            )
-            .unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(
+                &dir.join(name),
+                &format!("#!/bin/sh\necho 'postgres (PostgreSQL) {major}.1'\n"),
+            );
         }
         dir
     }

@@ -1,4 +1,4 @@
-//! `botd` and the one place provider adapters are named.
+//! `botd` and the one place harness adapters are named.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -7,17 +7,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use botd_client::domain::ProviderInstanceId;
-use botd_config::value::{CredentialPath, Driver};
-use botd_config::{Config, Effective, ProviderInstance, XdgPaths};
-use botd_engine::{ProcessLedger, ProviderDriver};
+use botd_client::domain::ProfileId;
+use botd_config::value::{Api, CredentialPath, HarnessKind};
+use botd_config::{Config, Dir, Effective, Location, Profile, XdgPaths};
+use botd_engine::{Environment, HarnessDriver, ProcessLedger};
 use botd_server::{ServeError, Server};
 
 use crate::exit;
 
-/// What a provider process gets from the server's own environment without
-/// the instance naming it: the login basics, and the machine's proxy and
-/// certificate settings, without which a provider behind a proxy cannot
+/// What a harness process gets from the server's own environment without
+/// the profile naming it: the login basics, and the machine's proxy and
+/// certificate settings, without which a harness behind a proxy cannot
 /// reach its API.
 const BASICS: [&str; 15] = [
     "PATH",
@@ -37,32 +37,40 @@ const BASICS: [&str; 15] = [
     "NODE_EXTRA_CA_CERTS",
 ];
 
-/// Builds a driver for every enabled provider instance this build has an
+/// Builds a driver for every enabled profile this build has an
 /// adapter for. This is the only place adapters are named.
 ///
-/// The built-in `claude` and `codex` instances exist with no configuration.
+/// The built-in `claude` and `codex` profiles exist with no configuration.
+/// `pi` exists only when its table is written.
+/// `mistral` is known by name but exists only when its table is written, so
+/// no ACP agent is started for a user who never configured one.
 /// One that `configured` does not name registers only when it can, and is
 /// skipped quietly otherwise, so a first run with `claude` on `PATH` and no
-/// config file has a provider. A configured instance that cannot register
+/// config file has a harness. A configured profile that cannot register
 /// says why.
 pub fn register(
     config: &Config,
     configured: &BTreeSet<String>,
     ledger: &Arc<ProcessLedger>,
-) -> Vec<Arc<dyn ProviderDriver>> {
+    data_dir: &Path,
+) -> Vec<Arc<dyn HarnessDriver>> {
+    let credentials = credentials(config);
     let drivers: Vec<_> = config
-        .providers
+        .profiles
         .iter()
-        .filter(|(_, instance)| instance.settings.enabled)
-        .filter_map(|(name, instance)| {
-            let driver = match instance.driver {
-                Driver::Claude => claude(name, instance, ledger),
-                Driver::Codex => Err("this build has no codex adapter".to_owned()),
+        .filter(|(_, profile)| profile.settings.enabled)
+        .filter_map(|(name, profile)| {
+            let driver = match profile.harness {
+                HarnessKind::Claude => claude(name, profile, ledger),
+                HarnessKind::Codex => Err("this build has no codex adapter".to_owned()),
+                HarnessKind::Pi => pi(name, profile, ledger, data_dir),
+                HarnessKind::Acp => acp(name, profile, ledger),
+                HarnessKind::Botd => botd(name, profile, ledger, data_dir, &credentials),
             };
             driver
                 .inspect_err(|why| {
                     if configured.contains(name) {
-                        eprintln!("botd: provider instance `{name}` is not available: {why}");
+                        eprintln!("botd: profile `{name}` is not available: {why}");
                     }
                 })
                 .ok()
@@ -70,19 +78,19 @@ pub fn register(
         .collect();
     if drivers.is_empty() {
         eprintln!(
-            "botd: no provider instance can run sessions: install Claude Code so `claude` is on \
-             PATH, or configure one under [providers.<instance>]"
+            "botd: no profile can run sessions: install Claude Code so `claude` is on \
+             PATH, or configure one under [profiles.<profile>]"
         );
     }
     drivers
 }
 
-/// The instances some configuration layer names, enabled or not.
+/// The profiles some configuration layer names, enabled or not.
 fn configured_instances(effective: &Effective) -> BTreeSet<String> {
     effective
         .settings()
         .filter_map(|s| {
-            let rest = s.key.strip_prefix("providers.")?;
+            let rest = s.key.strip_prefix("profiles.")?;
             Some(rest.split('.').next()?.to_owned())
         })
         .collect()
@@ -90,23 +98,177 @@ fn configured_instances(effective: &Effective) -> BTreeSet<String> {
 
 fn claude(
     name: &str,
-    instance: &ProviderInstance,
+    profile: &Profile,
     ledger: &Arc<ProcessLedger>,
-) -> Result<Arc<dyn ProviderDriver>, String> {
-    let program = executable(&instance.binary)?;
-    let env = environment(instance)?;
-    if !instance.settings.args.is_empty() {
+) -> Result<Arc<dyn HarnessDriver>, String> {
+    let program = executable(&profile.binary)?;
+    let mut env = environment(profile)?;
+    if let Some(dir) = home(profile)? {
+        env.configured
+            .retain(|(name, _)| name != "CLAUDE_CONFIG_DIR");
+        env.configured
+            .push(("CLAUDE_CONFIG_DIR".into(), dir.into_os_string()));
+    }
+    if !profile.settings.args.is_empty() {
         eprintln!(
-            "botd: provider instance `{name}`: `args` is ignored: the Claude Code adapter \
+            "botd: profile `{name}`: `args` is ignored: the Claude Code adapter \
              builds the command line itself"
         );
     }
-    Ok(botd_provider_claude::driver(
-        ProviderInstanceId(name.to_owned()),
+    Ok(botd_harness_claude::driver(
+        ProfileId(name.to_owned()),
         program,
         &env,
         Arc::clone(ledger),
     ))
+}
+
+/// The driver of a pi instance, which keeps its session files under
+/// `data_dir`. It starts no process until a probe or a session needs one.
+fn pi(
+    name: &str,
+    profile: &Profile,
+    ledger: &Arc<ProcessLedger>,
+    data_dir: &Path,
+) -> Result<Arc<dyn HarnessDriver>, String> {
+    let settings = botd_harness_pi::Settings {
+        program: executable(&profile.binary)?,
+        env: environment(profile)?,
+        home: home(profile)?,
+        data_dir: data_dir.to_owned(),
+    };
+    if !profile.settings.args.is_empty() {
+        eprintln!(
+            "botd: profile `{name}`: `args` is ignored: the pi adapter builds the \
+             command line itself"
+        );
+    }
+    Ok(botd_harness_pi::driver(
+        ProfileId(name.to_owned()),
+        settings,
+        Arc::clone(ledger),
+    ))
+}
+
+/// The driver of an ACP agent. It asks the agent what it can do once, so
+/// the server waits for the agent here, for at most the adapter's deadline.
+/// The server runs on a multi-threaded runtime, so blocking this thread
+/// leaves the others running.
+fn acp(
+    name: &str,
+    profile: &Profile,
+    ledger: &Arc<ProcessLedger>,
+) -> Result<Arc<dyn HarnessDriver>, String> {
+    let settings = botd_harness_acp::Settings {
+        program: executable(&profile.binary)?,
+        args: profile.settings.args.iter().map(OsString::from).collect(),
+        env: environment(profile)?,
+        home: home(profile)?,
+    };
+    let driver = botd_harness_acp::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger));
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(driver))
+}
+
+/// The driver of a `botd` profile, which keeps its conversations under
+/// `data_dir`. It reads its provider's key now and sends nothing until a
+/// turn runs.
+fn botd(
+    name: &str,
+    profile: &Profile,
+    ledger: &Arc<ProcessLedger>,
+    data_dir: &Path,
+    credentials: &Credentials,
+) -> Result<Arc<dyn HarnessDriver>, String> {
+    let provider = profile
+        .provider
+        .as_ref()
+        .ok_or_else(|| "the profile has no `provider`".to_owned())?;
+    let key = match provider.settings.key_file.as_ref() {
+        Some(path) => {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let path = path
+                .resolve(home.as_deref())
+                .ok_or_else(|| format!("{}: HOME is not set", path.as_str()))?;
+            Some(secret_file(&path).map_err(|e| format!("provider `{}`: {e}", provider.name))?)
+        }
+        None => None,
+    };
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let search = profile
+        .settings
+        .search
+        .get()
+        .map(|path| {
+            path.resolve(home.as_deref())
+                .ok_or_else(|| format!("{}: HOME is not set", path.as_str()))
+        })
+        .transpose()?;
+    let settings = botd_harness_botd::Settings {
+        api: match provider.api {
+            Api::Mistral => botd_harness_botd::Api::Mistral,
+            Api::Openai => botd_harness_botd::Api::Openai,
+        },
+        base_url: provider.base_url.clone(),
+        key,
+        env: environment(profile)?,
+        search,
+        fetch_allow: profile.settings.fetch_allow.clone(),
+        protected_files: credentials.files.clone(),
+        secrets: credentials.secrets.clone(),
+        data_dir: data_dir.to_owned(),
+    };
+    botd_harness_botd::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger))
+}
+
+/// What every `botd` profile keeps from its model: the credential files of
+/// all configured profiles and providers, enabled or not, and the secret
+/// values in them. A page the model reads must not be able to send it to
+/// another profile's key, so its file tools refuse the files, and whatever a tool
+/// brings back is stripped of the values.
+struct Credentials {
+    files: Vec<PathBuf>,
+    secrets: Vec<String>,
+}
+
+fn credentials(config: &Config) -> Credentials {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut found = Credentials {
+        files: Vec::new(),
+        secrets: Vec::new(),
+    };
+    for settings in config.profiles.values().map(|i| &i.settings) {
+        for path in settings
+            .env_files
+            .values()
+            .filter_map(|p| p.resolve(home.as_deref()))
+        {
+            // A file that cannot be read is still closed to the file tools.
+            if let Ok(text) = secret_file(&path) {
+                found.secrets.push(text);
+            }
+            found.files.push(path);
+        }
+        found
+            .secrets
+            .extend(settings.env.values().map(|v| v.expose_secret().to_owned()));
+        found.secrets.extend(
+            settings
+                .inherit_env
+                .iter()
+                .filter_map(|name| std::env::var(name.as_str()).ok()),
+        );
+    }
+    for path in config
+        .providers
+        .values()
+        .filter_map(|p| p.settings.key_file.as_ref()?.resolve(home.as_deref()))
+    {
+        if let Ok(text) = secret_file(&path) {
+            found.secrets.push(text);
+        }
+        found.files.push(path);
+    }
+    found
 }
 
 /// `binary` as an absolute path to an executable file: a path as given,
@@ -133,12 +295,24 @@ fn executable(binary: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("`{binary}` is not on PATH"))
 }
 
-/// The instance's environment: the basics from the server's own, then what
+/// The profile's `home`, resolved: the folder its CLI keeps its config and
+/// sign-in in.
+fn home(profile: &Profile) -> Result<Option<PathBuf>, String> {
+    let Some(dir) = profile.settings.home.get() else {
+        return Ok(None);
+    };
+    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    dir.resolve(user_home.as_deref())
+        .map(Some)
+        .ok_or_else(|| format!("{}: HOME is not set", dir.as_str()))
+}
+
+/// The profile's environment: the basics from the server's own, then what
 /// its configuration sets, in rising precedence: `inherit_env`, `env`,
-/// `env_files`, and `home` as `CLAUDE_CONFIG_DIR`. Each file in `env_files`
-/// is read now and refused when other users can read it.
-fn environment(instance: &ProviderInstance) -> Result<botd_provider_claude::Environment, String> {
-    let settings = &instance.settings;
+/// and `env_files`. Each file in `env_files` is read now and refused when
+/// other users can read it.
+fn environment(profile: &Profile) -> Result<Environment, String> {
+    let settings = &profile.settings;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let resolve = |path: &CredentialPath| {
         path.resolve(home.as_deref())
@@ -156,10 +330,7 @@ fn environment(instance: &ProviderInstance) -> Result<botd_provider_claude::Envi
     for (name, path) in &settings.env_files {
         configured.insert(name.into(), secret_file(&resolve(path)?)?.into());
     }
-    if let Some(dir) = settings.home.get() {
-        configured.insert("CLAUDE_CONFIG_DIR".into(), resolve(dir)?.into_os_string());
-    }
-    Ok(botd_provider_claude::Environment {
+    Ok(Environment {
         inherited: BASICS
             .iter()
             .filter_map(|name| std::env::var_os(name).map(|v| ((*name).into(), v)))
@@ -211,12 +382,21 @@ pub fn serve(flags: &[String]) -> ExitCode {
     if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         let _ = rustix::process::setsid();
     }
-    let (paths, effective) = match load("botd", flags) {
-        Ok(loaded) => loaded,
+    let paths = match paths("botd") {
+        Ok(paths) => paths,
+        Err(code) => return code,
+    };
+    // The file as it is when the server loads it, for the watch to compare
+    // with. Taken first, so a change that comes after is never missed, and
+    // at worst one that came between is applied again.
+    let loaded = botd_server::watch::Stamp::of_file(&paths.path(Location::ConfigFile));
+    let effective = match load_in("botd", &paths, flags) {
+        Ok(effective) => effective,
         Err(code) => return code,
     };
     let configured = configured_instances(&effective);
     let config = effective.config;
+    let data_dir = paths.dir(Dir::Data).to_owned();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(e) => {
@@ -226,7 +406,7 @@ pub fn serve(flags: &[String]) -> ExitCode {
     };
     runtime.block_on(async {
         let server = match Server::start(&paths, &config, |ledger| {
-            register(&config, &configured, ledger)
+            register(&config, &configured, ledger, &data_dir)
         })
         .await
         {
@@ -241,7 +421,19 @@ pub fn serve(flags: &[String]) -> ExitCode {
             }
         };
         eprintln!("botd: serving on {}", server.socket().display());
+        let live = server.live_keys();
+        let watch = tokio::spawn(crate::reload::follow(
+            paths,
+            flags.to_vec(),
+            crate::reload::EVERY,
+            loaded,
+            move |config| {
+                let live = live.clone();
+                async move { live.apply(&config).await }
+            },
+        ));
         server.run(shutdown()).await;
+        watch.abort();
         ExitCode::SUCCESS
     })
 }
@@ -261,15 +453,95 @@ pub async fn shutdown() {
     }
 }
 
-/// Loads the configuration, reporting a failure as `program`.
-pub fn load(program: &str, flags: &[String]) -> Result<(XdgPaths, Effective), ExitCode> {
-    let paths = XdgPaths::from_env().map_err(|e| {
+/// Finds the directories, reporting a failure as `program`.
+pub fn paths(program: &str) -> Result<XdgPaths, ExitCode> {
+    XdgPaths::from_env().map_err(|e| {
         eprintln!("{program}: {e}");
         ExitCode::from(exit::FAILURE)
-    })?;
-    let effective = crate::config::load(&paths, flags).map_err(|e| {
+    })
+}
+
+/// Loads the configuration from `paths`, reporting a failure as `program`.
+pub fn load_in(program: &str, paths: &XdgPaths, flags: &[String]) -> Result<Effective, ExitCode> {
+    crate::config::load(paths, flags).map_err(|e| {
         eprintln!("{program}: {e}");
         ExitCode::from(exit::INVALID_CONFIG)
-    })?;
+    })
+}
+
+/// Loads the configuration, reporting a failure as `program`.
+pub fn load(program: &str, flags: &[String]) -> Result<(XdgPaths, Effective), ExitCode> {
+    let paths = paths(program)?;
+    let effective = load_in(program, &paths, flags)?;
     Ok((paths, effective))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_credential_file_is_handed_to_the_botd_harness() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
+        let file = paths.path(Location::ConfigFile);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "[providers.mistral]\nkey_file = \"/keys/mistral\"\n\
+             [profiles.other]\nharness = \"claude\"\nenabled = false\n\
+             env_files = { ANTHROPIC_API_KEY = \"/keys/other\" }\n",
+        )
+        .unwrap();
+        let effective = botd_config::load(&botd_config::Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[],
+            key_names: None,
+        })
+        .unwrap();
+        let mut files = credentials(&effective.config).files;
+        files.sort();
+        // A provider's key counts, and so does a disabled profile's.
+        assert_eq!(
+            files,
+            [PathBuf::from("/keys/mistral"), PathBuf::from("/keys/other")]
+        );
+    }
+
+    #[test]
+    fn every_secret_value_is_handed_to_the_botd_harness_to_redact() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
+        let key = home.path().join("key");
+        std::fs::write(&key, "sk-from-a-file\n").unwrap();
+        std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let file = paths.path(Location::ConfigFile);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            format!(
+                "[profiles.a]\nharness = \"claude\"\nenv_files = {{ A_KEY = \"{}\" }}\n\
+                 [profiles.b]\nharness = \"claude\"\nenv = {{ B_KEY = \"sk-in-the-config\" }}\n",
+                key.display()
+            ),
+        )
+        .unwrap();
+        let effective = botd_config::load(&botd_config::Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[],
+            key_names: None,
+        })
+        .unwrap();
+        let secrets = credentials(&effective.config).secrets;
+        assert!(
+            secrets.contains(&"sk-from-a-file".to_owned()),
+            "{secrets:?}"
+        );
+        assert!(secrets.contains(&"sk-in-the-config".to_owned()));
+    }
 }

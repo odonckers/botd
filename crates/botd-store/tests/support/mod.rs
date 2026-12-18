@@ -9,10 +9,10 @@
 use std::collections::BTreeMap;
 
 use botd_domain::{
-    ClosedStatus, CommandId, EngineCommand, ItemId, ItemOutcome, ModelId, ModelSelection,
-    PermissionMode, ProjectCommand, ProjectId, ProjectStream, ProviderContent, ProviderInstanceId,
-    StreamId, ThreadCommand, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId,
-    TurnOutcome, TurnPhase, UserMessage,
+    ClosedStatus, CommandId, EngineCommand, HarnessContent, ItemId, ItemOutcome, ModelId,
+    ModelSelection, PermissionMode, ProfileId, ProjectCommand, ProjectId, ProjectStream, StreamId,
+    ThreadCommand, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome,
+    TurnPhase, UserMessage,
 };
 use botd_store::{
     Batch, Committed, Decision, Durability, EffectKind, NewEffect, Outcome, Store, Stream,
@@ -39,13 +39,15 @@ pub fn model(name: &str) -> ModelSelection {
 
 pub fn create_thread() -> ThreadCommand {
     ThreadCommand::Create {
-        project: PROJECT,
-        title: "fix the parser".to_owned(),
-        provider: ProviderInstanceId("claude".to_owned()),
-        model: model("opus"),
-        permission_mode: PermissionMode::ApprovalRequired,
-        tools: botd_domain::Tools::all(),
-        origin: botd_domain::ThreadOrigin::Session,
+        spec: botd_domain::ThreadSpec {
+            project: PROJECT,
+            title: "fix the parser".to_owned(),
+            profile: ProfileId("claude".to_owned()),
+            model: model("opus"),
+            permission_mode: PermissionMode::ApprovalRequired,
+            tools: botd_domain::Tools::all(),
+            origin: botd_domain::ThreadOrigin::Session,
+        },
     }
 }
 
@@ -72,6 +74,7 @@ pub fn batch<E>(
     Batch {
         command,
         recorded_at: Timestamp(at),
+        steps: vec![],
         decision: match decided {
             Ok(events) => Decision::Accept {
                 events,
@@ -235,7 +238,7 @@ pub fn next_turn_step(
                 EngineCommand::RecordItem {
                     turn: id,
                     item: ItemId::from_u128(n),
-                    content: ProviderContent::AssistantMessage {
+                    content: HarnessContent::AssistantMessage {
                         text: format!("reply {n}"),
                     },
                     outcome: Some(ItemOutcome {
@@ -264,3 +267,62 @@ pub fn next_turn_step(
         message: message(&format!("message {n}")),
     })
 }
+
+/// Takes a database at the current schema back to what version 2 left, so a
+/// test can migrate it forward again.
+pub const UNDO_READERS: &str = r"
+    DROP POLICY events_scoped ON events;
+    ALTER TABLE events DISABLE ROW LEVEL SECURITY;
+    DROP POLICY steps_scoped ON steps;
+    ALTER TABLE steps DISABLE ROW LEVEL SECURITY;
+    DROP TRIGGER steps_append_only ON steps;
+    CREATE TRIGGER steps_append_only BEFORE UPDATE OR DELETE ON steps
+        FOR EACH ROW EXECUTE FUNCTION botd_refuse_change('the activity log is append-only');
+    DROP FUNCTION botd_steps_guard, botd_prune_steps(timestamptz),
+        botd_ensure_bot_role(text, text[]), botd_ensure_session_role(text),
+        botd_make_reader(text, text), botd_ensure_log_roles(text), botd_role_tag,
+        botd_visible(text), botd_reader_hash(text);
+    DROP TABLE botd_reach, botd_body_files;
+    DROP INDEX steps_session;
+    DROP INDEX steps_attachment;
+    DROP INDEX steps_written;
+    DROP INDEX events_written;
+    -- The index and the views as version 2 made them, in terms of the stream.
+    DROP VIEW spans;
+    DROP VIEW activity;
+    ALTER TABLE steps DROP COLUMN written_at;
+    ALTER TABLE events DROP COLUMN written_at;
+    DROP INDEX events_thread;
+    DROP FUNCTION botd_stream_thread;
+    CREATE INDEX events_thread ON events ((CASE WHEN stream LIKE 'thread:%' THEN substr(stream, 8) END));
+    CREATE VIEW activity WITH (security_invoker = true) AS
+    SELECT id, at, bot, session, thread, task, turn, kind, phase, span, origin, summary,
+           body, body_attachment
+    FROM steps
+    UNION ALL
+    SELECT botd_event_uuid(e.sequence),
+           to_timestamp(e.recorded_at / 1000.0),
+           NULL::text,
+           CASE WHEN e.stream LIKE 'thread:%' THEN substr(e.stream, 8) END,
+           CASE WHEN e.stream LIKE 'thread:%' THEN substr(e.stream, 8) END,
+           NULL::text,
+           e.doc->>'turn',
+           'event.' || e.type,
+           'point',
+           NULL::uuid,
+           '{}'::jsonb,
+           left(e.payload, 200),
+           e.doc,
+           NULL::text
+    FROM (SELECT events.*,
+                 CASE WHEN position('\u0000' IN payload) > 0 THEN NULL ELSE payload::jsonb END AS doc
+          FROM events) e;
+    CREATE VIEW spans WITH (security_invoker = true) AS
+    SELECT s.span, s.kind, s.bot, s.session, s.thread, s.task, s.turn, s.origin, s.summary,
+           s.at AS started, e.at AS ended, e.at - s.at AS duration, e.id IS NULL AS open,
+           s.id AS start_id, e.id AS end_id, s.body AS start_body, e.body AS end_body,
+           s.body_attachment AS start_attachment, e.body_attachment AS end_attachment
+    FROM steps s
+    LEFT JOIN steps e ON e.span = s.span AND e.phase = 'end'
+    WHERE s.phase = 'start';
+    UPDATE meta SET value = '2' WHERE key = 'schema_version'";

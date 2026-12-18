@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, config, memory, project, session};
+use botd::{ask, backup, bots, capture, config, decisions, log, memory, project, session, tasks};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -16,7 +16,7 @@ struct Cli {
     #[arg(short = 'c', value_name = "KEY=VALUE", global = true)]
     config: Vec<String>,
 
-    /// With no command, open the TUI.
+    /// With no command, open the TUI on the default bot.
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -28,16 +28,34 @@ enum Command {
     Config(config::Command),
     /// Start a session on a project and print its id.
     New(session::New),
-    /// Open the TUI on a session or thread.
+    /// Open the TUI on a bot, a session or a thread.
     Attach(session::Attach),
     /// Ask a quick question, as a session of its own.
     Ask(ask::Ask),
     /// List sessions, newest first.
     Sessions(ask::Sessions),
+    /// List the bots and what each is doing.
+    Bots(bots::Bots),
+    /// Hand a bot work. It files the work as a task and starts threads for it.
+    Run(tasks::Run),
+    /// Hand a bot a thought. It files the thought as a note, a subtask or a
+    /// task.
+    Capture(capture::Capture),
+    /// List the tasks, as a tree.
+    Tasks(tasks::Tasks),
+    /// Read one task in full, or cancel it.
+    Task(tasks::Task),
     /// List the decisions waiting on you, or answer one.
-    Decide(session::Decide),
+    Decide(decisions::Decide),
     /// See and fix what a bot remembers.
     Memory(memory::MemoryArgs),
+    /// Read what botd did, step by step: prompts, replies, tool calls,
+    /// waits for the model, decisions and refusals.
+    Log(log::LogArgs),
+    /// Copy the database and its attachments into a new folder.
+    Backup(backup::Backup),
+    /// Restore a backup into an empty database.
+    Restore(backup::Restore),
     /// Trust a project, or take trust back.
     #[command(subcommand)]
     Project(project::Command),
@@ -52,8 +70,16 @@ fn main() -> ExitCode {
         Some(Command::Attach(args)) => session::attach(args, &cli.config),
         Some(Command::Ask(args)) => ask::ask(args, &cli.config),
         Some(Command::Sessions(args)) => ask::sessions(&args, &cli.config),
-        Some(Command::Decide(args)) => session::decide(args, &cli.config),
+        Some(Command::Bots(args)) => bots::list(&args, &cli.config),
+        Some(Command::Run(args)) => tasks::hand_over(args, &cli.config),
+        Some(Command::Capture(args)) => capture::capture(&args, &cli.config),
+        Some(Command::Tasks(args)) => tasks::list(&args, &cli.config),
+        Some(Command::Task(args)) => tasks::show(args, &cli.config),
+        Some(Command::Decide(args)) => decisions::decide(args, &cli.config),
         Some(Command::Memory(args)) => memory::memory(args, &cli.config),
+        Some(Command::Log(args)) => log::log(args, &cli.config),
+        Some(Command::Backup(args)) => backup::backup(&args, &cli.config),
+        Some(Command::Restore(args)) => backup::restore(&args, &cli.config),
         Some(Command::Project(command)) => project::run_command(command, &cli.config),
     }
 }

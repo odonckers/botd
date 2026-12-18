@@ -17,15 +17,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use botd_domain::{
-    ApprovalAction, Attachment, Capability, ClosedStatus, ContentHash, DecodeError,
-    EVENT_SCHEMA_VERSION, Event, Feature, FileChange, FileChangeKind, ItemOutcome, ItemResult,
-    NativeThreadRef, PermissionMode, ProjectEvent, ProviderContent, ProviderInstanceId, Question,
-    QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution,
-    StreamId, ThreadEvent, ThreadOrigin, ToolKind, Tools, TurnCheckpoint, TurnOutcome, TurnPhase,
-    Usage, UserMessage,
+    ApprovalAction, Attachment, Attention, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
+    DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecodeError, EVENT_SCHEMA_VERSION,
+    Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, Gate, GatedTool, HandOffSpec,
+    HarnessContent, Hops, InboxId, InboxSource, ItemOutcome, ItemResult, NativeThreadRef, Origin,
+    PermissionMode, Priming, ProfileId, ProjectEvent, Question, QuestionAnswer, Rejection,
+    RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId, TaskOutcome,
+    TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools,
+    TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
+
+/// A bot, sampled from version 3 on.
+const BOT: BotId = BotId::from_u128(0xb0);
 
 /// The name each payload's `type` field carries. No wildcard, so a new
 /// variant does not compile until it is named here.
@@ -38,6 +43,28 @@ fn variant(event: &Event) -> &'static str {
             ProjectEvent::ProjectUntrusted => "project_untrusted",
             ProjectEvent::ProjectRemoved => "project_removed",
         },
+        Event::Bot { event, .. } => match event {
+            BotEvent::BotRegistered { .. } => "bot_registered",
+            BotEvent::BotRenamed { .. } => "bot_renamed",
+            BotEvent::BotDescribed { .. } => "bot_described",
+            BotEvent::BotRevived => "bot_revived",
+            BotEvent::BotRemoved => "bot_removed",
+            BotEvent::StandingThreadOpened { .. } => "standing_thread_opened",
+            BotEvent::TaskSubmitted { .. } => "task_submitted",
+            BotEvent::TaskStarted { .. } => "task_started",
+            BotEvent::TaskReported { .. } => "task_reported",
+            BotEvent::TaskFinished { .. } => "task_finished",
+            BotEvent::TaskCancelled { .. } => "task_cancelled",
+            BotEvent::SubtaskCreated { .. } => "subtask_created",
+            BotEvent::WorkerStarted { .. } => "worker_started",
+            BotEvent::CaptureStored { .. } => "capture_stored",
+            BotEvent::CaptureFiled { .. } => "capture_filed",
+            BotEvent::TaskNoted { .. } => "task_noted",
+            BotEvent::TaskCreated { .. } => "task_created",
+            BotEvent::TaskHandedOff { .. } => "task_handed_off",
+            BotEvent::TaskReceived { .. } => "task_received",
+            BotEvent::HandedOffEnded { .. } => "handed_off_ended",
+        },
         Event::Thread { event, .. } => match event {
             ThreadEvent::ThreadCreated { .. } => "thread_created",
             ThreadEvent::ThreadRenamed { .. } => "thread_renamed",
@@ -46,9 +73,15 @@ fn variant(event: &Event) -> &'static str {
             ThreadEvent::PermissionModeSet { .. } => "permission_mode_set",
             ThreadEvent::ModelSet { .. } => "model_set",
             ThreadEvent::NativeThreadBound { .. } => "native_thread_bound",
+            ThreadEvent::InboxQueued { .. } => "inbox_queued",
+            ThreadEvent::InboxDropped { .. } => "inbox_dropped",
+            ThreadEvent::DecisionRaised { .. } => "decision_raised",
+            ThreadEvent::DecisionAnswered { .. } => "decision_answered",
+            ThreadEvent::DecisionWithdrawn { .. } => "decision_withdrawn",
             ThreadEvent::TurnQueued { .. } => "turn_queued",
             ThreadEvent::TurnCancelled { .. } => "turn_cancelled",
             ThreadEvent::TurnStarting { .. } => "turn_starting",
+            ThreadEvent::TurnPrimed { .. } => "turn_primed",
             ThreadEvent::TurnRunning { .. } => "turn_running",
             ThreadEvent::InterruptRequested { .. } => "interrupt_requested",
             ThreadEvent::ItemRecorded { .. } => "item_recorded",
@@ -93,7 +126,15 @@ impl Vocab {
     }
 
     fn event(&mut self, event: &Event) {
-        tag!(self, event, Event { Project, Thread });
+        tag!(
+            self,
+            event,
+            Event {
+                Project,
+                Thread,
+                Bot
+            }
+        );
         match event {
             Event::Project { event, .. } => tag!(
                 self,
@@ -107,11 +148,82 @@ impl Vocab {
                 }
             ),
             Event::Thread { event, .. } => self.thread_event(event),
+            Event::Bot { event, .. } => tag!(
+                self,
+                event,
+                BotEvent {
+                    BotRegistered,
+                    BotRenamed,
+                    BotDescribed,
+                    BotRevived,
+                    BotRemoved,
+                    StandingThreadOpened,
+                    TaskSubmitted,
+                    TaskStarted,
+                    TaskReported,
+                    TaskFinished,
+                    TaskCancelled,
+                    SubtaskCreated,
+                    WorkerStarted,
+                    CaptureStored,
+                    CaptureFiled,
+                    TaskNoted,
+                    TaskCreated,
+                    TaskHandedOff,
+                    TaskReceived,
+                    HandedOffEnded
+                }
+            ),
+        }
+        match event {
+            Event::Bot {
+                event: BotEvent::TaskSubmitted { project, .. },
+                ..
+            } => self.field("TaskSubmitted.project", project.is_some()),
+            Event::Bot {
+                event: BotEvent::TaskCreated { project, .. },
+                ..
+            } => self.field("TaskCreated.project", project.is_some()),
+            Event::Bot {
+                event: BotEvent::CaptureStored { project, .. },
+                ..
+            } => self.field("CaptureStored.project", project.is_some()),
+            Event::Bot {
+                event: BotEvent::CaptureFiled { filed, .. },
+                ..
+            } => tag!(
+                self,
+                filed,
+                Filed {
+                    Note,
+                    Subtask,
+                    Task
+                }
+            ),
+            Event::Bot {
+                event: BotEvent::TaskFinished { outcome, .. },
+                ..
+            } => tag!(self, outcome, TaskOutcome { Done, Failed }),
+            Event::Bot {
+                event: BotEvent::WorkerStarted { spec, .. },
+                ..
+            } => self.created(&spec.tools, spec.origin, ThreadRole::Session),
+            _ => {}
         }
     }
 
-    fn created(&mut self, tools: &Tools, origin: ThreadOrigin) {
+    fn created(&mut self, tools: &Tools, origin: ThreadOrigin, role: ThreadRole) {
         tag!(self, origin, ThreadOrigin { Session, Ask });
+        tag!(
+            self,
+            role,
+            ThreadRole {
+                Session,
+                Standing,
+                Worker,
+                Unknown
+            }
+        );
         for kind in tools.iter() {
             tag!(
                 self,
@@ -126,6 +238,10 @@ impl Vocab {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each variant, so that a new one fails to compile here"
+    )]
     fn thread_event(&mut self, event: &ThreadEvent) {
         tag!(
             self,
@@ -138,9 +254,15 @@ impl Vocab {
                 PermissionModeSet,
                 ModelSet,
                 NativeThreadBound,
+                InboxQueued,
+                InboxDropped,
+                DecisionRaised,
+                DecisionAnswered,
+                DecisionWithdrawn,
                 TurnQueued,
                 TurnCancelled,
                 TurnStarting,
+                TurnPrimed,
                 TurnRunning,
                 InterruptRequested,
                 ItemRecorded,
@@ -153,13 +275,17 @@ impl Vocab {
                 TurnSettled,
             }
         );
-        if let ThreadEvent::ThreadCreated { tools, origin, .. } = event {
-            self.created(tools, *origin);
+        if let ThreadEvent::ThreadCreated { spec, role } = event {
+            self.created(&spec.tools, spec.origin, *role);
         }
         match event {
             ThreadEvent::ThreadCreated {
-                model,
-                permission_mode,
+                spec:
+                    ThreadSpec {
+                        model,
+                        permission_mode,
+                        ..
+                    },
                 ..
             }
             | ThreadEvent::TurnStarting {
@@ -174,8 +300,65 @@ impl Vocab {
             ThreadEvent::ModelSet { model } => {
                 self.field("ModelSelection.options", !model.options.is_empty());
             }
-            ThreadEvent::TurnQueued { message, .. } => {
+            ThreadEvent::TurnQueued {
+                message,
+                carries,
+                hops,
+                ..
+            } => {
                 self.field("UserMessage.attachments", !message.attachments.is_empty());
+                self.field("TurnQueued.carries", carries.is_some());
+                self.field("TurnQueued.hops", !hops.is_zero());
+            }
+            ThreadEvent::InboxQueued { source, hops, .. } => {
+                self.field("InboxQueued.hops", !hops.is_zero());
+                tag!(
+                    self,
+                    source,
+                    InboxSource {
+                        Task,
+                        WorkerResult,
+                        Message,
+                        BotMessage,
+                        Escalation,
+                        HandedOff,
+                        Capture,
+                        Answer,
+                        Restart
+                    }
+                );
+            }
+            ThreadEvent::DecisionRaised {
+                kind,
+                task,
+                options,
+                ..
+            } => {
+                tag!(
+                    self,
+                    kind,
+                    DecisionKind {
+                        Question,
+                        Approval,
+                        Attention
+                    }
+                );
+                if let Some(cause) = kind.attention() {
+                    tag!(
+                        self,
+                        cause,
+                        Attention {
+                            MemoryUnreachable,
+                            CaptureUnfiled,
+                            HopLimit
+                        }
+                    );
+                }
+                self.field("DecisionRaised.task", task.is_some());
+                self.field("DecisionRaised.options", !options.is_empty());
+            }
+            ThreadEvent::DecisionAnswered { answer, .. } => {
+                tag!(self, answer, DecisionAnswer { Choose, Text });
             }
             ThreadEvent::ItemRecorded {
                 content, outcome, ..
@@ -212,6 +395,9 @@ impl Vocab {
             | ThreadEvent::ThreadArchived
             | ThreadEvent::ThreadUnarchived
             | ThreadEvent::TurnCancelled { .. }
+            | ThreadEvent::InboxDropped { .. }
+            | ThreadEvent::DecisionWithdrawn { .. }
+            | ThreadEvent::TurnPrimed { .. }
             | ThreadEvent::TurnRunning { .. }
             | ThreadEvent::InterruptRequested { .. }
             | ThreadEvent::UsageRecorded { .. }
@@ -250,11 +436,11 @@ impl Vocab {
         }
     }
 
-    fn content(&mut self, content: &ProviderContent) {
+    fn content(&mut self, content: &HarnessContent) {
         tag!(
             self,
             content,
-            ProviderContent {
+            HarnessContent {
                 AssistantMessage,
                 Reasoning,
                 Command,
@@ -263,7 +449,7 @@ impl Vocab {
                 Plan
             }
         );
-        if let ProviderContent::FileChange { files } = content {
+        if let HarnessContent::FileChange { files } = content {
             for file in files {
                 tag!(
                     self,
@@ -348,6 +534,10 @@ impl Vocab {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each variant, so that a new one fails to compile here"
+    )]
     fn rejection(&mut self, rejection: &Rejection) {
         tag!(
             self,
@@ -368,11 +558,85 @@ impl Vocab {
                 ResultMissing,
                 ProgressNotStored,
                 EmptyMessage,
-                ProviderNotConfigured,
-                ProviderLacks,
+                ProfileNotConfigured,
+                HarnessLacks,
+                NoSuchTask,
+                TaskNotOpen,
+                OpenSubtasks,
+                HandedOffOpen,
+                TooLong,
+                TooManyWorkers,
+                WorkersTooDeep,
+                NoStandingThread,
+                InboxItemNotFound,
+                InboxItemNotPending,
+                NotNextInInbox,
+                NoSuchDecision,
+                DecisionNotOpen,
+                DecisionNotAnswerable,
+                OptionNotOffered,
+                TooManyOptions,
+                TooManyDecisions,
+                NoSuchCapture,
+                CaptureFiled,
             }
         );
-        if let Rejection::ProviderLacks { capability, .. } = rejection {
+        if let Rejection::DecisionNotOpen { ended, .. } = rejection {
+            tag!(
+                self,
+                ended,
+                DecisionEnd {
+                    Answered,
+                    Withdrawn
+                }
+            );
+        }
+        if let Rejection::CaptureFiled { filed, .. } = rejection {
+            tag!(
+                self,
+                filed,
+                Filed {
+                    Note,
+                    Subtask,
+                    Task
+                }
+            );
+        }
+        if let Rejection::TooLong { field, .. } = rejection {
+            tag!(
+                self,
+                field,
+                TextField {
+                    Title,
+                    StatusLine,
+                    Brief,
+                    Prompt,
+                    Summary,
+                    Reason,
+                    Message,
+                    Question,
+                    Approval,
+                    Option,
+                    Answer,
+                    Capture,
+                    Note
+                }
+            );
+        }
+        if let Rejection::TaskNotOpen { phase, .. } = rejection {
+            tag!(
+                self,
+                phase,
+                TaskPhase {
+                    Queued,
+                    Working,
+                    Done,
+                    Failed,
+                    Cancelled
+                }
+            );
+        }
+        if let Rejection::HarnessLacks { capability, .. } = rejection {
             tag!(
                 self,
                 capability,
@@ -412,6 +676,23 @@ fn project(event: ProjectEvent) -> Event {
 /// A thread started by `bot ask`, sampled from version 2 on.
 const ASK: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xa5);
 
+/// A bot's standing thread, sampled from version 3 on.
+const STANDING: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb1);
+
+/// A bot's worker thread, and the task it serves, sampled from version 3 on.
+const WORKER: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb2);
+
+/// A thread whose role this build does not know.
+const FUTURE: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb3);
+const TASK: TaskId = TaskId::from_u128(0x7a);
+const INBOX: InboxId = InboxId::from_u128(0x1b0);
+const CAPTURE: InboxId = InboxId::from_u128(0xca);
+const DECISION: DecisionId = DecisionId::from_u128(0xd1);
+
+fn bot(event: BotEvent) -> Event {
+    Event::Bot { bot: BOT, event }
+}
+
 fn thread(event: ThreadEvent) -> Event {
     Event::Thread {
         thread: THREAD,
@@ -419,7 +700,7 @@ fn thread(event: ThreadEvent) -> Event {
     }
 }
 
-fn item_recorded(content: ProviderContent, outcome: Option<ItemOutcome>) -> Event {
+fn item_recorded(content: HarnessContent, outcome: Option<ItemOutcome>) -> Event {
     thread(ThreadEvent::ItemRecorded {
         turn: turn(0),
         item: item(1),
@@ -484,7 +765,7 @@ fn answered(n: u8, answer: RequestAnswer) -> Event {
 fn samples() -> Vec<Event> {
     let mut opus = model("opus");
     opus.options = BTreeMap::from([("effort".to_owned(), "high".to_owned())]);
-    let claude = ProviderInstanceId("claude".to_owned());
+    let claude = ProfileId("claude".to_owned());
     let allow_deny = || vec![option("allow", None), option("deny", None)];
     vec![
         project(ProjectEvent::ProjectCreated {
@@ -498,24 +779,68 @@ fn samples() -> Vec<Event> {
         project(ProjectEvent::ProjectUntrusted),
         project(ProjectEvent::ProjectRemoved),
         thread(ThreadEvent::ThreadCreated {
-            project: PROJECT,
-            title: "fix the parser".to_owned(),
-            provider: claude.clone(),
-            model: opus.clone(),
-            permission_mode: PermissionMode::ApprovalRequired,
-            tools: Tools::all(),
-            origin: ThreadOrigin::Session,
+            spec: ThreadSpec {
+                project: PROJECT,
+                title: "fix the parser".to_owned(),
+                profile: claude.clone(),
+                model: opus.clone(),
+                permission_mode: PermissionMode::ApprovalRequired,
+                tools: Tools::all(),
+                origin: ThreadOrigin::Session,
+            },
+            role: ThreadRole::Session,
         }),
+        Event::Thread {
+            thread: STANDING,
+            event: ThreadEvent::ThreadCreated {
+                spec: ThreadSpec {
+                    project: PROJECT,
+                    title: "chief".to_owned(),
+                    profile: claude.clone(),
+                    model: opus.clone(),
+                    permission_mode: PermissionMode::Auto,
+                    tools: Tools::all(),
+                    origin: ThreadOrigin::Session,
+                },
+                role: ThreadRole::Standing { bot: BOT },
+            },
+        },
+        bot(BotEvent::BotRegistered {
+            name: "chief".parse().unwrap(),
+        }),
+        bot(BotEvent::BotRenamed {
+            name: "boss".parse().unwrap(),
+        }),
+        bot(BotEvent::BotDescribed {
+            description: "Your first bot.".to_owned(),
+        }),
+        bot(BotEvent::StandingThreadOpened {
+            thread: STANDING,
+            spec: ThreadSpec {
+                project: PROJECT,
+                title: "chief".to_owned(),
+                profile: claude.clone(),
+                model: opus.clone(),
+                permission_mode: PermissionMode::Auto,
+                tools: Tools::all(),
+                origin: ThreadOrigin::Session,
+            },
+        }),
+        bot(BotEvent::BotRemoved),
+        bot(BotEvent::BotRevived),
         Event::Thread {
             thread: ASK,
             event: ThreadEvent::ThreadCreated {
-                project: PROJECT,
-                title: "what does git rerere do".to_owned(),
-                provider: claude.clone(),
-                model: opus.clone(),
-                permission_mode: PermissionMode::Auto,
-                tools: [ToolKind::Web, ToolKind::Read].into_iter().collect(),
-                origin: ThreadOrigin::Ask,
+                spec: ThreadSpec {
+                    project: PROJECT,
+                    title: "what does git rerere do".to_owned(),
+                    profile: claude.clone(),
+                    model: opus.clone(),
+                    permission_mode: PermissionMode::Auto,
+                    tools: [ToolKind::Web, ToolKind::Read].into_iter().collect(),
+                    origin: ThreadOrigin::Ask,
+                },
+                role: ThreadRole::Session,
             },
         },
         thread(ThreadEvent::ThreadRenamed {
@@ -546,41 +871,52 @@ fn samples() -> Vec<Event> {
                     media_type: "text/plain".to_owned(),
                 }],
             },
+            carries: None,
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::TurnQueued {
             turn: turn(1),
             item: item(2),
             message: message("and then commit"),
+            carries: None,
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::TurnCancelled { turn: turn(1) }),
         thread(ThreadEvent::TurnStarting {
             turn: turn(0),
-            provider: claude,
-            model: opus,
+            profile: claude.clone(),
+            model: opus.clone(),
             permission_mode: PermissionMode::ApprovalRequired,
+        }),
+        thread(ThreadEvent::TurnPrimed {
+            turn: turn(0),
+            priming: Priming {
+                decision_id: "01934f6a-0000-7000-8000-000000000000".to_owned(),
+                refs: vec!["0193a1b2".to_owned()],
+            },
         }),
         thread(ThreadEvent::TurnRunning { turn: turn(0) }),
         thread(ThreadEvent::InterruptRequested { turn: turn(0) }),
         item_recorded(
-            ProviderContent::AssistantMessage {
+            HarnessContent::AssistantMessage {
                 text: "Done.".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, None)),
         ),
         item_recorded(
-            ProviderContent::Reasoning {
+            HarnessContent::Reasoning {
                 text: "Look at the lexer.".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, None)),
         ),
         item_recorded(
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "cargo test".to_owned(),
             },
             None,
         ),
         item_recorded(
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "cargo fmt --check".to_owned(),
             },
             Some(ended(
@@ -592,7 +928,7 @@ fn samples() -> Vec<Event> {
             )),
         ),
         item_recorded(
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "cargo build".to_owned(),
             },
             Some(ended(
@@ -604,13 +940,13 @@ fn samples() -> Vec<Event> {
             )),
         ),
         item_recorded(
-            ProviderContent::Command {
+            HarnessContent::Command {
                 command: "rm -rf target".to_owned(),
             },
             Some(ended(ClosedStatus::Failed, None)),
         ),
         item_recorded(
-            ProviderContent::FileChange {
+            HarnessContent::FileChange {
                 files: vec![
                     FileChange {
                         path: "src/lexer.rs".to_owned(),
@@ -629,14 +965,14 @@ fn samples() -> Vec<Event> {
             None,
         ),
         item_recorded(
-            ProviderContent::Tool {
+            HarnessContent::Tool {
                 name: "mcp__search".to_owned(),
                 input: json!({"query": "lexer"}),
             },
             Some(ended(ClosedStatus::Interrupted, None)),
         ),
         item_recorded(
-            ProviderContent::Plan {
+            HarnessContent::Plan {
                 text: "1. read\n2. fix".to_owned(),
             },
             Some(ended(ClosedStatus::Completed, None)),
@@ -802,13 +1138,321 @@ fn samples() -> Vec<Event> {
             checkpoint: TurnCheckpoint::NotCaptured,
         }),
         thread(ThreadEvent::NativeThreadBound {
-            provider: ProviderInstanceId("claude-work".to_owned()),
+            profile: ProfileId("claude-work".to_owned()),
             native: NativeThreadRef("9b2c4d1e-session".to_owned()),
         }),
         thread(ThreadEvent::PromptDropped { turn: turn(0) }),
+        // Tasks, workers and the inbox: version 3 too, before its release.
+        Event::Thread {
+            thread: WORKER,
+            event: ThreadEvent::ThreadCreated {
+                spec: ThreadSpec {
+                    project: PROJECT,
+                    title: "port the lexer".to_owned(),
+                    profile: claude.clone(),
+                    model: opus.clone(),
+                    permission_mode: PermissionMode::Auto,
+                    tools: Tools::all(),
+                    origin: ThreadOrigin::Session,
+                },
+                role: ThreadRole::Worker {
+                    bot: BOT,
+                    task: TASK,
+                    parent: STANDING,
+                },
+            },
+        },
+        Event::Thread {
+            thread: FUTURE,
+            event: ThreadEvent::ThreadCreated {
+                spec: ThreadSpec {
+                    project: PROJECT,
+                    title: "from a newer botd".to_owned(),
+                    profile: claude.clone(),
+                    model: opus.clone(),
+                    permission_mode: PermissionMode::Auto,
+                    tools: Tools::all(),
+                    origin: ThreadOrigin::Session,
+                },
+                role: ThreadRole::Unknown,
+            },
+        },
+        thread(ThreadEvent::InboxQueued {
+            item: INBOX,
+            source: InboxSource::Task { task: TASK },
+            text: "New task: port the lexer".to_owned(),
+            hops: Hops::ZERO,
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b1),
+            source: InboxSource::WorkerResult {
+                task: TASK,
+                thread: WORKER,
+            },
+            text: "The worker finished.".to_owned(),
+            hops: Hops::new(1),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b2),
+            source: InboxSource::Message { from: WORKER },
+            text: "Which branch?".to_owned(),
+            hops: Hops::new(2),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b5),
+            source: InboxSource::BotMessage {
+                from: BotId::from_u128(0xb2),
+            },
+            text: "Message from bot writer.".to_owned(),
+            hops: Hops::new(1),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b6),
+            source: InboxSource::Escalation {
+                from: BotId::from_u128(0xb2),
+            },
+            text: "Escalation from bot writer.".to_owned(),
+            hops: Hops::new(2),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b7),
+            source: InboxSource::HandedOff {
+                handed: TaskId::from_u128(0x7e),
+            },
+            text: "The task you handed over ended.".to_owned(),
+            hops: Hops::new(1),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b3),
+            source: InboxSource::Restart,
+            text: "You were restarted.".to_owned(),
+            hops: Hops::ZERO,
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b4),
+            source: InboxSource::Capture {
+                capture: InboxId::from_u128(0xca),
+            },
+            text: "The person handed you a thought.".to_owned(),
+            hops: Hops::ZERO,
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: DECISION.answer_item(),
+            source: InboxSource::Answer { decision: DECISION },
+            text: "The person answered your decision.".to_owned(),
+            hops: Hops::ZERO,
+        }),
+        thread(ThreadEvent::InboxDropped {
+            item: InboxId::from_u128(0x1b2),
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DECISION,
+            kind: DecisionKind::Question,
+            task: Some(TASK),
+            question: "Which branch?".to_owned(),
+            options: vec!["main".to_owned(), "dev".to_owned()],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd5),
+            kind: DecisionKind::Approval {
+                gate: Gate {
+                    tool: GatedTool::MessageBot,
+                    arguments: serde_json::json!({"bot": "writer", "text": "Please draft it."}),
+                    hops: Hops::new(2),
+                },
+            },
+            task: Some(TASK),
+            question: "Message to bot `writer`:\n\nPlease draft it.".to_owned(),
+            options: vec![],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd2),
+            kind: DecisionKind::Question,
+            task: None,
+            question: "Why is the build red?".to_owned(),
+            options: vec![],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd3),
+            kind: DecisionKind::Attention {
+                cause: Attention::MemoryUnreachable,
+            },
+            task: None,
+            question: "The memory server could not be reached.".to_owned(),
+            options: vec![],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd6),
+            kind: DecisionKind::Attention {
+                cause: Attention::HopLimit { bot: BOT },
+            },
+            task: None,
+            question: "A chain of steps between bots reached the limit.".to_owned(),
+            options: vec!["ok".to_owned()],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd4),
+            kind: DecisionKind::Attention {
+                cause: Attention::CaptureUnfiled {
+                    capture: InboxId::from_u128(0xca),
+                },
+            },
+            task: None,
+            question: "A thought you handed the bot is not filed.".to_owned(),
+            options: vec![],
+        }),
+        thread(ThreadEvent::DecisionAnswered {
+            decision: DECISION,
+            answer: DecisionAnswer::Choose {
+                option: "main".to_owned(),
+            },
+        }),
+        thread(ThreadEvent::DecisionAnswered {
+            decision: DecisionId::from_u128(0xd2),
+            answer: DecisionAnswer::Text {
+                text: "A flaky test.".to_owned(),
+            },
+        }),
+        thread(ThreadEvent::DecisionWithdrawn {
+            decision: DecisionId::from_u128(0xd3),
+        }),
+        thread(ThreadEvent::TurnQueued {
+            turn: turn(2),
+            item: item(3),
+            message: message("New task: port the lexer"),
+            carries: Some(INBOX),
+            hops: Hops::new(1),
+        }),
+        bot(BotEvent::TaskSubmitted {
+            task: TASK,
+            title: "port the lexer".to_owned(),
+            brief: "Port the lexer to the new token type.".to_owned(),
+            project: Some(PROJECT),
+        }),
+        bot(BotEvent::TaskSubmitted {
+            task: TaskId::from_u128(0x7b),
+            title: "tidy".to_owned(),
+            brief: "Tidy up.".to_owned(),
+            project: None,
+        }),
+        bot(BotEvent::TaskStarted { task: TASK }),
+        bot(BotEvent::TaskReported {
+            task: TASK,
+            line: "reading the lexer".to_owned(),
+        }),
+        bot(BotEvent::SubtaskCreated {
+            task: TaskId::from_u128(0x7c),
+            parent: TASK,
+            title: "tests".to_owned(),
+            brief: "Port the lexer's tests.".to_owned(),
+        }),
+        bot(BotEvent::WorkerStarted {
+            task: TASK,
+            thread: WORKER,
+            parent: STANDING,
+            spec: ThreadSpec {
+                project: PROJECT,
+                title: "port the lexer".to_owned(),
+                profile: claude.clone(),
+                model: opus.clone(),
+                permission_mode: PermissionMode::Auto,
+                tools: Tools::all(),
+                origin: ThreadOrigin::Session,
+            },
+            first: FirstTurn {
+                turn: turn(0),
+                item: item(0),
+                message: message("Port the lexer."),
+                hops: Hops::new(1),
+            },
+        }),
+        bot(BotEvent::TaskHandedOff {
+            handed: TaskId::from_u128(0x7e),
+            spec: HandOffSpec {
+                to: BotId::from_u128(0xb2),
+                task: Some(TASK),
+                title: "check the facts".to_owned(),
+                brief: "Check the facts in the post.".to_owned(),
+                hops: Hops::new(1),
+                chain: vec![BOT],
+            },
+        }),
+        bot(BotEvent::TaskReceived {
+            task: TaskId::from_u128(0x7e),
+            origin: Origin {
+                bot: BotId::from_u128(0xb1),
+                chain: vec![BotId::from_u128(0xb1)],
+            },
+            title: "check the facts".to_owned(),
+            brief: "Check the facts in the post.".to_owned(),
+            hops: Hops::new(1),
+        }),
+        bot(BotEvent::HandedOffEnded {
+            handed: TaskId::from_u128(0x7e),
+            outcome: "done: all true".to_owned(),
+        }),
+        bot(BotEvent::TaskFinished {
+            task: TASK,
+            outcome: TaskOutcome::Done {
+                summary: "ported".to_owned(),
+            },
+        }),
+        bot(BotEvent::TaskFinished {
+            task: TASK,
+            outcome: TaskOutcome::Failed {
+                reason: "the lexer is gone".to_owned(),
+            },
+        }),
+        bot(BotEvent::TaskCancelled { task: TASK }),
+        bot(BotEvent::CaptureStored {
+            capture: CAPTURE,
+            text: "remember to port the lexer's tests".to_owned(),
+            project: Some(PROJECT),
+        }),
+        bot(BotEvent::CaptureStored {
+            capture: InboxId::from_u128(0xcb),
+            text: "buy milk".to_owned(),
+            project: None,
+        }),
+        bot(BotEvent::CaptureFiled {
+            capture: CAPTURE,
+            filed: Filed::Note { task: TASK },
+        }),
+        bot(BotEvent::CaptureFiled {
+            capture: InboxId::from_u128(0xcb),
+            filed: Filed::Subtask {
+                task: TaskId::from_u128(0x7c),
+            },
+        }),
+        bot(BotEvent::CaptureFiled {
+            capture: InboxId::from_u128(0xcc),
+            filed: Filed::Task {
+                task: TaskId::from_u128(0x7d),
+            },
+        }),
+        bot(BotEvent::TaskNoted {
+            task: TASK,
+            note: "the person wants the tests ported too".to_owned(),
+        }),
+        bot(BotEvent::TaskCreated {
+            task: TaskId::from_u128(0x7d),
+            title: "buy milk".to_owned(),
+            brief: "Buy milk.".to_owned(),
+            project: Some(PROJECT),
+        }),
+        bot(BotEvent::TaskCreated {
+            task: TaskId::from_u128(0x7e),
+            title: "tidy the desk".to_owned(),
+            brief: "Tidy the desk.".to_owned(),
+            project: None,
+        }),
     ]
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "a data table with one sample per variant"
+)]
 fn rejection_samples() -> Vec<Rejection> {
     let phases = [
         TurnPhase::Queued,
@@ -842,17 +1486,17 @@ fn rejection_samples() -> Vec<Rejection> {
         Rejection::ResultMissing { item: item(1) },
         Rejection::ProgressNotStored { item: item(1) },
         Rejection::EmptyMessage,
-        Rejection::ProviderNotConfigured {
-            provider: ProviderInstanceId("claude-personal".to_owned()),
+        Rejection::ProfileNotConfigured {
+            profile: ProfileId("claude-personal".to_owned()),
         },
-        Rejection::ProviderLacks {
-            provider: ProviderInstanceId("codex".to_owned()),
+        Rejection::HarnessLacks {
+            profile: ProfileId("codex".to_owned()),
             capability: Capability::Feature {
                 feature: Feature::Interrupt,
             },
         },
-        Rejection::ProviderLacks {
-            provider: ProviderInstanceId("codex".to_owned()),
+        Rejection::HarnessLacks {
+            profile: ProfileId("codex".to_owned()),
             capability: Capability::PermissionMode {
                 mode: PermissionMode::AutoAcceptEdits,
             },
@@ -862,6 +1506,89 @@ fn rejection_samples() -> Vec<Rejection> {
         turn: turn(0),
         phase,
     }));
+    samples.extend(
+        [
+            TaskPhase::Queued,
+            TaskPhase::Working,
+            TaskPhase::Done,
+            TaskPhase::Failed,
+            TaskPhase::Cancelled,
+        ]
+        .into_iter()
+        .map(|phase| Rejection::TaskNotOpen { task: TASK, phase }),
+    );
+    samples.extend(
+        [
+            (TextField::Title, 120),
+            (TextField::StatusLine, 500),
+            (TextField::Brief, 20_000),
+            (TextField::Prompt, 20_000),
+            (TextField::Summary, 20_000),
+            (TextField::Reason, 20_000),
+            (TextField::Message, 22_000),
+            (TextField::Question, 1_000),
+            (TextField::Approval, 22_000),
+            (TextField::Option, 120),
+            (TextField::Answer, 20_000),
+            (TextField::Capture, 20_000),
+            (TextField::Note, 20_000),
+        ]
+        .into_iter()
+        .map(|(field, limit)| Rejection::TooLong { field, limit }),
+    );
+    samples.extend([
+        Rejection::NoSuchTask { task: TASK },
+        Rejection::OpenSubtasks {
+            task: TASK,
+            open: vec![TaskId::from_u128(0x7c)],
+        },
+        Rejection::HandedOffOpen {
+            task: TASK,
+            open: vec![TaskId::from_u128(0x7e)],
+        },
+        Rejection::TooManyWorkers {
+            task: TASK,
+            limit: 32,
+        },
+        Rejection::WorkersTooDeep { limit: 3 },
+        Rejection::NoStandingThread,
+        Rejection::InboxItemNotFound { item: INBOX },
+        Rejection::InboxItemNotPending { item: INBOX },
+        Rejection::NotNextInInbox { item: INBOX },
+        Rejection::NoSuchDecision { decision: DECISION },
+        Rejection::DecisionNotOpen {
+            decision: DECISION,
+            ended: DecisionEnd::Answered,
+        },
+        Rejection::DecisionNotOpen {
+            decision: DECISION,
+            ended: DecisionEnd::Withdrawn,
+        },
+        Rejection::DecisionNotAnswerable { decision: DECISION },
+        Rejection::OptionNotOffered {
+            decision: DECISION,
+            option: "stable".to_owned(),
+        },
+        Rejection::TooManyOptions { limit: 8 },
+        Rejection::TooManyDecisions { limit: 16 },
+        Rejection::NoSuchCapture { capture: CAPTURE },
+        Rejection::CaptureFiled {
+            capture: CAPTURE,
+            filed: Filed::Note { task: TASK },
+        },
+        Rejection::CaptureFiled {
+            capture: CAPTURE,
+            filed: Filed::Subtask {
+                task: TaskId::from_u128(0x7c),
+            },
+        },
+        Rejection::CaptureFiled {
+            capture: CAPTURE,
+            filed: Filed::Task {
+                task: TaskId::from_u128(0x7d),
+            },
+        },
+    ]);
     samples
 }
 
@@ -926,7 +1653,7 @@ fn every_payload_names_its_type() {
 
 #[test]
 fn the_stored_form_matches_the_golden_file() {
-    assert_golden("events-v2.json", &stored(&samples()));
+    assert_golden("events-v4.json", &stored(&samples()));
 }
 
 fn decode_golden(name: &str) -> Vec<Event> {
@@ -945,7 +1672,35 @@ fn decode_golden(name: &str) -> Vec<Event> {
 
 #[test]
 fn the_golden_file_decodes_to_the_samples() {
-    assert_eq!(decode_golden("events-v2.json"), samples());
+    assert_eq!(decode_golden("events-v4.json"), samples());
+}
+
+/// Version 4 named the harness and the profile where version 3 said
+/// provider. Nothing else changed, so every sample reads back the same.
+#[test]
+fn version_3_events_decode_with_profiles_and_harnesses() {
+    assert_eq!(decode_golden("events-v3.json"), samples());
+}
+
+/// Version 3 added the priming of a turn, the inbox, the turn that
+/// delivers an item of it and the decisions a thread raises.
+fn not_primed(event: &Event) -> bool {
+    !matches!(
+        event,
+        Event::Thread {
+            event: ThreadEvent::TurnPrimed { .. }
+                | ThreadEvent::InboxQueued { .. }
+                | ThreadEvent::InboxDropped { .. }
+                | ThreadEvent::DecisionRaised { .. }
+                | ThreadEvent::DecisionAnswered { .. }
+                | ThreadEvent::DecisionWithdrawn { .. }
+                | ThreadEvent::TurnQueued {
+                    carries: Some(_),
+                    ..
+                },
+            ..
+        }
+    )
 }
 
 /// Version 1 had no tool kinds or origin on a new thread. Its threads
@@ -955,6 +1710,11 @@ fn version_1_events_decode_as_sessions_with_every_tool() {
     let as_v1 = samples()
         .into_iter()
         .filter(|e| e.stream() != StreamId::Thread(ASK))
+        .filter(|e| e.stream() != StreamId::Thread(STANDING))
+        .filter(|e| e.stream() != StreamId::Thread(WORKER))
+        .filter(|e| e.stream() != StreamId::Thread(FUTURE))
+        .filter(|e| !matches!(e, Event::Bot { .. }))
+        .filter(not_primed)
         .filter(|e| {
             !matches!(
                 e,
@@ -966,30 +1726,47 @@ fn version_1_events_decode_as_sessions_with_every_tool() {
         })
         .map(|mut event| {
             if let Event::Thread {
-                event: ThreadEvent::ThreadCreated { tools, origin, .. },
+                event: ThreadEvent::ThreadCreated { spec, .. },
                 ..
             } = &mut event
             {
-                *tools = Tools::all();
-                *origin = ThreadOrigin::Session;
+                spec.tools = Tools::all();
+                spec.origin = ThreadOrigin::Session;
             }
             event
         });
     assert_eq!(decode_golden("events-v1.json"), as_v1.collect::<Vec<_>>());
 }
 
+/// Version 2 had no bots. Its threads read as sessions.
+#[test]
+fn version_2_events_decode_as_sessions() {
+    let as_v2 = samples()
+        .into_iter()
+        .filter(|e| e.stream() != StreamId::Thread(STANDING))
+        .filter(|e| e.stream() != StreamId::Thread(WORKER))
+        .filter(|e| e.stream() != StreamId::Thread(FUTURE))
+        .filter(|e| !matches!(e, Event::Bot { .. }))
+        .filter(not_primed);
+    assert_eq!(decode_golden("events-v2.json"), as_v2.collect::<Vec<_>>());
+}
+
 #[test]
 fn the_stored_form_of_rejections_matches_its_golden_file() {
     let rejections = rejection_samples();
     assert_golden(
-        "rejections-v1.json",
+        "rejections-v2.json",
         &serde_json::to_value(&rejections).unwrap(),
     );
-    let decoded: Vec<Rejection> = read_golden("rejections-v1.json")
-        .into_iter()
-        .map(|row| serde_json::from_value(row).unwrap())
-        .collect();
-    assert_eq!(decoded, rejections);
+    // Receipts are kept forever and carry no version, so a rejection
+    // written before harnesses were named reads back the same.
+    for name in ["rejections-v1.json", "rejections-v2.json"] {
+        let decoded: Vec<Rejection> = read_golden(name)
+            .into_iter()
+            .map(|row| serde_json::from_value(row).unwrap())
+            .collect();
+        assert_eq!(decoded, rejections, "{name}");
+    }
 }
 
 #[test]
@@ -1118,7 +1895,11 @@ fn a_payload_on_the_wrong_stream_kind_is_refused() {
 
 #[test]
 fn stream_ids_round_trip_through_their_string_form() {
-    for stream in [StreamId::Project(PROJECT), StreamId::Thread(THREAD)] {
+    for stream in [
+        StreamId::Project(PROJECT),
+        StreamId::Thread(THREAD),
+        StreamId::Bot(BOT),
+    ] {
         let text = stream.to_string();
         assert_eq!(text.parse::<StreamId>().unwrap(), stream);
         let json = serde_json::to_string(&stream).unwrap();
@@ -1128,8 +1909,12 @@ fn stream_ids_round_trip_through_their_string_form() {
         StreamId::Thread(THREAD).to_string(),
         "thread:00000000-0000-0000-0000-000000000007"
     );
+    assert_eq!(
+        StreamId::Bot(BOT).to_string(),
+        "bot:00000000-0000-0000-0000-0000000000b0"
+    );
     assert!(
-        "bot:00000000-0000-0000-0000-000000000007"
+        "task:00000000-0000-0000-0000-000000000007"
             .parse::<StreamId>()
             .is_err()
     );
@@ -1149,14 +1934,14 @@ fn log_ids_and_turn_settings_have_a_plain_json_form() {
     assert_eq!(id.to_string().parse::<botd_domain::LogId>().unwrap(), id);
 
     let settings = botd_domain::TurnSettings {
-        provider: ProviderInstanceId("claude".to_owned()),
+        profile: ProfileId("claude".to_owned()),
         model: model("opus"),
         permission_mode: PermissionMode::Auto,
     };
     let json = serde_json::to_value(&settings).unwrap();
     assert_eq!(
         json,
-        json!({"provider": "claude", "model": {"model": "opus"}, "permission_mode": "auto"})
+        json!({"profile": "claude", "model": {"model": "opus"}, "permission_mode": "auto"})
     );
     assert_eq!(
         serde_json::from_value::<botd_domain::TurnSettings>(json).unwrap(),

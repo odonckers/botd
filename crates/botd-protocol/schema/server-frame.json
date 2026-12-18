@@ -109,6 +109,310 @@
     }
   ],
   "$defs": {
+    "ActivityAnswer": {
+      "description": "What the activity log holds for a query. Its `answer` names the shape.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "rows"
+            },
+            "next": {
+              "description": "The cursor of the page after this one, absent on the last.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ActivityCursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ActivityRow"
+              }
+            }
+          },
+          "required": [
+            "answer",
+            "rows"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "spans"
+            },
+            "next": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ActivityCursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "spans": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SpanRow"
+              }
+            }
+          },
+          "required": [
+            "answer",
+            "spans"
+          ]
+        },
+        {
+          "description": "One row in full.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "row"
+            },
+            "row": {
+              "$ref": "#/$defs/ActivityRow"
+            }
+          },
+          "required": [
+            "answer",
+            "row"
+          ]
+        },
+        {
+          "description": "One span in full.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "span"
+            },
+            "span": {
+              "$ref": "#/$defs/SpanRow"
+            }
+          },
+          "required": [
+            "answer",
+            "span"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string",
+              "const": "sql"
+            },
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rows": {
+              "description": "Each row is an array of values in column order.",
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": true
+              }
+            },
+            "truncated": {
+              "description": "The statement had more rows than the limit.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "answer",
+            "columns",
+            "rows"
+          ]
+        }
+      ]
+    },
+    "ActivityCursor": {
+      "description": "Where the page after this one starts: the time and the id of the last row\nof a page, or of any row, going by the same time. On the wire and the\ncommand line it is the two joined by `|`.",
+      "type": "string"
+    },
+    "ActivityPhase": {
+      "description": "Whether a row is a whole step or one end of a span.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "point",
+            "start",
+            "end"
+          ]
+        }
+      ]
+    },
+    "ActivityRow": {
+      "description": "One row of the `activity` view: a step, or a domain event whose kind is\n`event.` and its type.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "RFC 3339, in UTC.",
+          "$ref": "#/$defs/ActivityTime"
+        },
+        "body": true,
+        "body_attachment": {
+          "description": "The content hash of the file that holds a body too large for its row.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentHash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "body_unreadable": {
+          "description": "Why a body kept in an attachment could not be read back.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "has_body": {
+          "description": "The row has a body. A listing leaves the body out; `show` has it.",
+          "type": "boolean",
+          "default": false
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "origin": {
+          "description": "Who or what caused the step."
+        },
+        "phase": {
+          "$ref": "#/$defs/ActivityPhase"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "summary": {
+          "description": "One line.",
+          "type": "string"
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "written": {
+          "description": "When the row was written, as `at`. The cursor that continues after a\nrow, going by `written`, is this and the `id`.",
+          "$ref": "#/$defs/ActivityTime"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "written",
+        "kind",
+        "phase",
+        "origin",
+        "summary"
+      ]
+    },
+    "ActivityTime": {
+      "description": "An instant: a date, or a date and a time with an offset, as RFC 3339 has\nit. Whether the date exists is the database's to say.",
+      "type": "string"
+    },
+    "AgentDecision": {
+      "description": "One item of the decision queue that is not a harness request: a decision\nan agent raised with its `raise_decision` tool, or an attention item botd\nraised to say something needs the person.",
+      "type": "object",
+      "properties": {
+        "decision": {
+          "description": "Answered with the thread's `answer_decision` command, on `thread`.",
+          "$ref": "#/$defs/DecisionId"
+        },
+        "kind": {
+          "$ref": "#/$defs/DecisionKind"
+        },
+        "options": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "question": {
+          "type": "string"
+        },
+        "raised_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "task": {
+          "description": "The task it is about. Absent when it belongs to none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thread": {
+          "description": "The thread that raised it.",
+          "$ref": "#/$defs/ThreadId"
+        }
+      },
+      "required": [
+        "decision",
+        "thread",
+        "project",
+        "kind",
+        "question",
+        "raised_at"
+      ]
+    },
     "ApprovalAction": {
       "type": "string",
       "enum": [
@@ -139,6 +443,44 @@
         "media_type"
       ]
     },
+    "BotId": {
+      "description": "A bot: a named agent with a stream, a standing thread and a memory.\nIt comes from the bot's file, so renaming the file keeps it.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "BotSummary": {
+      "description": "A bot as the shell shows it.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What its file says the bot is for. Empty when it says nothing.",
+          "type": "string",
+          "default": ""
+        },
+        "id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "name": {
+          "description": "The name its file has, such as `chief`.",
+          "type": "string"
+        },
+        "standing_thread": {
+          "description": "The bot's one current standing thread. Absent until the server has\nmade it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
     "CallId": {
       "description": "The id a request and its response or error share. The client picks it\nand must not reuse one on a connection while its request is open.",
       "type": "integer",
@@ -146,7 +488,7 @@
       "minimum": 0
     },
     "Capability": {
-      "description": "One thing a provider instance may declare, as a command needs it.",
+      "description": "One thing a profile may declare, as a command needs it.",
       "oneOf": [
         {
           "type": "object",
@@ -262,7 +604,7 @@
       "pattern": "^sha256:[0-9a-f]{64}$"
     },
     "Decision": {
-      "description": "One item of the decision queue: a provider request waiting on the user.",
+      "description": "One item of the decision queue: a harness request waiting on the user.",
       "type": "object",
       "properties": {
         "details": {
@@ -271,9 +613,25 @@
         "project": {
           "$ref": "#/$defs/ProjectId"
         },
+        "raised_at": {
+          "description": "When the request opened. A server that does not say leaves the time\nzero, which sorts it first.",
+          "$ref": "#/$defs/Timestamp",
+          "default": 0
+        },
         "request": {
           "description": "Answered with the thread's `answer_request` command.",
           "$ref": "#/$defs/RequestId"
+        },
+        "task": {
+          "description": "The task it waits for: the one a worker thread serves, or the one the\nstanding thread was working when it asked. Absent when it belongs to\nnone.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "thread": {
           "$ref": "#/$defs/ThreadId"
@@ -288,6 +646,238 @@
         "project",
         "turn",
         "details"
+      ]
+    },
+    "Decision2": {
+      "description": "Read model of one decision.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "kind": {
+          "$ref": "#/$defs/DecisionKind"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "question": {
+          "type": "string"
+        },
+        "raised_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "task": {
+          "description": "The task the decision is about.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "open"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/DecisionAnswer"
+            },
+            "state": {
+              "type": "string",
+              "const": "answered"
+            }
+          },
+          "required": [
+            "state",
+            "answer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "withdrawn"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ],
+      "required": [
+        "id",
+        "kind",
+        "question",
+        "raised_at"
+      ]
+    },
+    "DecisionAnswer": {
+      "description": "How a person answers a decision.",
+      "oneOf": [
+        {
+          "description": "One of the decision's options.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "choose"
+            },
+            "option": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "option"
+          ]
+        },
+        {
+          "description": "Words of the person's own, which a decision with options takes too.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        }
+      ]
+    },
+    "DecisionEnd": {
+      "description": "How a decision ended.",
+      "type": "string",
+      "enum": [
+        "answered",
+        "withdrawn"
+      ]
+    },
+    "DecisionId": {
+      "description": "One decision an agent raised, or one attention item botd raised: a\nthing that waits on the person. It lives on the stream of the thread\nthat raised it.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "DecisionKind": {
+      "description": "What kind of item waits on the person.",
+      "oneOf": [
+        {
+          "description": "An agent asked, and the person answers.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "question"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A step an agent asked for that botd holds. The person answers with\n[`APPROVE`] or [`DENY`], and a yes makes botd do the step.",
+          "type": "object",
+          "properties": {
+            "gate": {
+              "$ref": "#/$defs/Gate"
+            },
+            "kind": {
+              "type": "string",
+              "const": "approval"
+            }
+          },
+          "required": [
+            "kind",
+            "gate"
+          ]
+        },
+        {
+          "description": "botd says something needs an action. It leaves the queue when its\ncause is gone, and has an answer only when the person must say they\nsaw it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "attention"
+            }
+          },
+          "oneOf": [
+            {
+              "description": "The memory server could not be reached for a turn of a bot, which\nran without its memory.",
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "type": "string",
+                  "const": "memory_unreachable"
+                }
+              },
+              "required": [
+                "cause"
+              ]
+            },
+            {
+              "description": "The bot read a thought the person handed it and went idle without\nfiling it.",
+              "type": "object",
+              "properties": {
+                "capture": {
+                  "$ref": "#/$defs/InboxId"
+                },
+                "cause": {
+                  "type": "string",
+                  "const": "capture_unfiled"
+                }
+              },
+              "required": [
+                "cause",
+                "capture"
+              ]
+            },
+            {
+              "description": "A chain of steps between bots passed `max_hops`, and `bot`, the bot\nwhose thread this is, refused the step that would have gone on. The\ncause is over by itself, so the person only dismisses the item.",
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/BotId"
+                },
+                "cause": {
+                  "type": "string",
+                  "const": "hop_limit"
+                }
+              },
+              "required": [
+                "cause",
+                "bot"
+              ]
+            }
+          ],
+          "required": [
+            "kind"
+          ]
+        }
       ]
     },
     "Delta": {
@@ -347,12 +937,12 @@
       "description": "Who enforces a thread's permission mode.",
       "oneOf": [
         {
-          "description": "The provider enforces it in its own sandbox and approval policy.",
+          "description": "The harness enforces it in its own sandbox and approval policy.",
           "type": "string",
           "const": "native"
         },
         {
-          "description": "The provider asks botd before each action, as ACP agents do. botd\nstill never answers for the user.",
+          "description": "The harness asks botd before each action, as ACP agents do. botd\nstill never answers for the user.",
           "type": "string",
           "const": "client_boundary"
         }
@@ -440,6 +1030,46 @@
           "description": "No memory server is configured, or it cannot be reached or did not\nanswer in time.",
           "type": "string",
           "const": "memory_unavailable"
+        },
+        {
+          "description": "An activity filter or statement is not valid. The message says\nwhich, and where.",
+          "type": "string",
+          "const": "invalid_query"
+        },
+        {
+          "description": "The SQL tried to write or to change its role. Nothing ran.",
+          "type": "string",
+          "const": "not_read_only"
+        },
+        {
+          "description": "The query ran past its statement timeout and was cancelled.",
+          "type": "string",
+          "const": "timed_out"
+        },
+        {
+          "description": "`submit_task`, `capture` or `bot_command` names a bot the server does\nnot have. The message lists the bots it has.",
+          "type": "string",
+          "const": "no_such_bot"
+        },
+        {
+          "description": "`submit_task` or `capture` named no bot, and the server has no\ndefault bot.",
+          "type": "string",
+          "const": "no_default_bot"
+        },
+        {
+          "description": "`submit_task` or `capture` named a project the server does not know,\nor a path that is not a directory on the server's machine.",
+          "type": "string",
+          "const": "project_not_found"
+        },
+        {
+          "description": "`read_task` named a task the server does not have.",
+          "type": "string",
+          "const": "no_such_task"
+        },
+        {
+          "description": "The activity log cannot be read as the connection's role now: the\ndatabase does not let botd make the role's login, or eight\nquestions from agents are already waiting.",
+          "type": "string",
+          "const": "log_unavailable"
         }
       ]
     },
@@ -553,7 +1183,7 @@
           "const": "live_permission_mode_switch"
         },
         {
-          "description": "The provider stops a running turn on request.",
+          "description": "The harness stops a running turn on request.",
           "type": "string",
           "const": "interrupt"
         },
@@ -568,32 +1198,32 @@
           "const": "fork"
         },
         {
-          "description": "The provider compacts the conversation on request.",
+          "description": "The harness compacts the conversation on request.",
           "type": "string",
           "const": "compact"
         },
         {
-          "description": "The provider asks before it runs a command.",
+          "description": "The harness asks before it runs a command.",
           "type": "string",
           "const": "command_approval"
         },
         {
-          "description": "The provider asks structured questions with options.",
+          "description": "The harness asks structured questions with options.",
           "type": "string",
           "const": "structured_questions"
         },
         {
-          "description": "The provider has a plan mode that yields a proposed plan.",
+          "description": "The harness has a plan mode that yields a proposed plan.",
           "type": "string",
           "const": "proposed_plan"
         },
         {
-          "description": "The provider runs subagents and reports them.",
+          "description": "The harness runs subagents and reports them.",
           "type": "string",
           "const": "subagents"
         },
         {
-          "description": "The provider calls MCP tools botd configures for it.",
+          "description": "The harness calls MCP tools botd configures for it.",
           "type": "string",
           "const": "mcp_tools"
         }
@@ -621,6 +1251,452 @@
         "add",
         "modify",
         "delete"
+      ]
+    },
+    "Filed": {
+      "description": "Where a filed capture went.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "filing": {
+              "type": "string",
+              "const": "note"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "filing",
+            "task"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "filing": {
+              "type": "string",
+              "const": "subtask"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "filing",
+            "task"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "filing": {
+              "type": "string",
+              "const": "task"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "filing",
+            "task"
+          ]
+        }
+      ]
+    },
+    "Gate": {
+      "description": "A step an agent asked for that waits for the person's yes: the tool that\ndoes it and the arguments to call it with once the person says yes. What\nthe step is, shown whole, is the decision's question.",
+      "type": "object",
+      "properties": {
+        "arguments": true,
+        "hops": {
+          "description": "How many steps between bots led to the turn that asked, which the\nstep carries on when it is done.",
+          "$ref": "#/$defs/Hops"
+        },
+        "tool": {
+          "$ref": "#/$defs/GatedTool"
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ]
+    },
+    "GatedTool": {
+      "description": "The tools an agent calls whose step botd can hold for the person's yes.\nEach is the tool's name on the agent tool endpoint.",
+      "type": "string",
+      "enum": [
+        "start_worker",
+        "message_bot",
+        "hand_off_task",
+        "escalate",
+        "create_bot"
+      ]
+    },
+    "HarnessCapabilities": {
+      "description": "The capabilities of one profile.\n\nThe calls every harness has (open a session, start a turn, answer a\nrequest, close) need no flag. Each [`Feature`] is a call or a kind of\noutput that some harnesses lack.",
+      "type": "object",
+      "properties": {
+        "enforcement": {
+          "description": "Who enforces the permission mode.",
+          "$ref": "#/$defs/Enforcement"
+        },
+        "features": {
+          "description": "The optional calls and outputs the harness has.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Feature"
+          },
+          "uniqueItems": true
+        },
+        "permission_modes": {
+          "description": "The permission modes the harness enforces itself. A thread may only\nrun in one of these.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionMode"
+          },
+          "uniqueItems": true
+        },
+        "steering": {
+          "description": "How the harness takes a message while a turn runs.",
+          "$ref": "#/$defs/Steering"
+        },
+        "threads_per_session": {
+          "description": "Whether one harness process can host several threads.",
+          "$ref": "#/$defs/ThreadsPerSession"
+        }
+      },
+      "required": [
+        "permission_modes",
+        "enforcement",
+        "threads_per_session",
+        "steering",
+        "features"
+      ]
+    },
+    "HarnessContent": {
+      "description": "What a harness reports a transcript item says or asks for, as known when\nthe item opens. Stored once, when the item is recorded.\n\nWhat only the end of an item reveals, such as a command's output, is an\n[`ItemResult`] stored when the item ends.\n\nIt has no user-message kind, so the engine cannot record one:\n\n```compile_fail\nlet _ = botd_domain::HarnessContent::UserMessage(botd_domain::UserMessage {\n    text: \"forged\".to_owned(),\n    attachments: vec![],\n});\n```",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "assistant_message"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reasoning"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "description": "A shell command the agent ran. It ends with [`ItemResult::Command`].",
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "command"
+            }
+          },
+          "required": [
+            "kind",
+            "command"
+          ]
+        },
+        {
+          "description": "Files the agent changed, named when the change opens. The diff lives in\nthe turn's checkpoints, so the item ends with no result.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FileChange"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "file_change"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ]
+        },
+        {
+          "description": "Any other tool call, including MCP tools, with the harness's own\ninput. It ends with [`ItemResult::Tool`].",
+          "type": "object",
+          "properties": {
+            "input": true,
+            "kind": {
+              "type": "string",
+              "const": "tool"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "input"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plan"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        }
+      ]
+    },
+    "Hops": {
+      "description": "A count of steps between bots.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "InboxEntry": {
+      "description": "One item in a thread's inbox.",
+      "type": "object",
+      "properties": {
+        "attempts": {
+          "description": "How many turns have carried the item.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "carried_by": {
+          "description": "The turn that last carried the item, if one did. An earlier turn that\ncarried it did not deliver it, or this one would not exist.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dropped": {
+          "description": "The thread gave up on the item.",
+          "type": "boolean"
+        },
+        "hops": {
+          "description": "How many steps between bots led to the item.",
+          "$ref": "#/$defs/Hops"
+        },
+        "id": {
+          "$ref": "#/$defs/InboxId"
+        },
+        "source": {
+          "$ref": "#/$defs/InboxSource"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "text"
+      ]
+    },
+    "InboxId": {
+      "description": "One item in a thread's inbox: something the thread is to read, held\nin order until the thread is free to.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "InboxSource": {
+      "description": "Where an item in a thread's inbox came from.",
+      "oneOf": [
+        {
+          "description": "A task the bot was handed and has not yet read.",
+          "type": "object",
+          "properties": {
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "task"
+            }
+          },
+          "required": [
+            "type",
+            "task"
+          ]
+        },
+        {
+          "description": "A worker thread's turn ended, and this is what it came to.",
+          "type": "object",
+          "properties": {
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "thread": {
+              "$ref": "#/$defs/ThreadId"
+            },
+            "type": {
+              "type": "string",
+              "const": "worker_result"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "thread"
+          ]
+        },
+        {
+          "description": "Another thread of the same bot sent a message.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/ThreadId"
+            },
+            "type": {
+              "type": "string",
+              "const": "message"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "description": "Another bot sent a message.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/BotId"
+            },
+            "type": {
+              "type": "string",
+              "const": "bot_message"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "description": "Another bot took a question, a blocker or a result to its manager,\nwhich is this one.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/BotId"
+            },
+            "type": {
+              "type": "string",
+              "const": "escalation"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "description": "A task this bot handed to another bot ended.",
+          "type": "object",
+          "properties": {
+            "handed": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "handed_off"
+            }
+          },
+          "required": [
+            "type",
+            "handed"
+          ]
+        },
+        {
+          "description": "A thought the person handed to the bot, which the bot is to file.\n`capture` names it on the bot's stream.",
+          "type": "object",
+          "properties": {
+            "capture": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "capture"
+            }
+          },
+          "required": [
+            "type",
+            "capture"
+          ]
+        },
+        {
+          "description": "The person's answer to a decision this thread raised.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "answer"
+            }
+          },
+          "required": [
+            "type",
+            "decision"
+          ]
+        },
+        {
+          "description": "The bot's standing thread was replaced while it had work open.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "restart"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
       ]
     },
     "Item": {
@@ -655,7 +1731,7 @@
       ]
     },
     "ItemContent": {
-      "description": "What a transcript item says or did.\n\nUser messages enter only through a client's `SendMessage`, so the engine,\nwhich records [`ProviderContent`], cannot write one.",
+      "description": "What a transcript item says or did.\n\nUser messages enter only through a client's `SendMessage`, so the engine,\nwhich records [`HarnessContent`], cannot write one.",
       "oneOf": [
         {
           "type": "object",
@@ -672,13 +1748,13 @@
         {
           "type": "object",
           "properties": {
-            "provider": {
-              "$ref": "#/$defs/ProviderContent"
+            "harness": {
+              "$ref": "#/$defs/HarnessContent"
             }
           },
           "additionalProperties": false,
           "required": [
-            "provider"
+            "harness"
           ]
         }
       ]
@@ -689,7 +1765,7 @@
       "format": "uuid"
     },
     "ItemOutcome": {
-      "description": "How an item ended and what it produced. An item recorded already over\ncarries it in [`ItemRecorded`](crate::ThreadEvent::ItemRecorded); one\nrecorded in progress gets it from\n[`ItemClosed`](crate::ThreadEvent::ItemClosed).\n\nA command or tool that completed always has a result, so its output\ncannot be dropped by omission. One that failed or was interrupted may\nhave none, which says the provider reported no output: it was declined,\nnever ran, or its turn ended first. Other kinds never have a result.",
+      "description": "How an item ended and what it produced. An item recorded already over\ncarries it in [`ItemRecorded`](crate::ThreadEvent::ItemRecorded); one\nrecorded in progress gets it from\n[`ItemClosed`](crate::ThreadEvent::ItemClosed).\n\nA command or tool that completed always has a result, so its output\ncannot be dropped by omission. One that failed or was interrupted may\nhave none, which says the harness reported no output: it was declined,\nnever ran, or its turn ended first. Other kinds never have a result.",
       "type": "object",
       "properties": {
         "result": {
@@ -711,14 +1787,14 @@
       ]
     },
     "ItemResult": {
-      "description": "What an item produced, known only when it closes. Stored with the close,\nso the item's input is never stored twice.\n\nHow a failure looks depends on the kind. A tool says so itself: Claude's\n`tool_result` carries `is_error`, an MCP result `isError`, and a Codex MCP\ncall that failed carries an `error` in place of its result; each maps to\n[`Tool`](Self::Tool) with `is_error` set and the provider's error body as\n`output`. A command has no such flag: its exit code says how it ended, and\na killed command has none. The item's [`ClosedStatus`] is the provider's\nown verdict, so a command that exited non-zero is `failed` when the\nprovider says so.",
+      "description": "What an item produced, known only when it closes. Stored with the close,\nso the item's input is never stored twice.\n\nHow a failure looks depends on the kind. A tool says so itself: Claude's\n`tool_result` carries `is_error`, an MCP result `isError`, and a Codex MCP\ncall that failed carries an `error` in place of its result; each maps to\n[`Tool`](Self::Tool) with `is_error` set and the harness's error body as\n`output`. A command has no such flag: its exit code says how it ended, and\na killed command has none. The item's [`ClosedStatus`] is the harness's\nown verdict, so a command that exited non-zero is `failed` when the\nharness says so.",
       "oneOf": [
         {
-          "description": "The settled output of a [`ProviderContent::Command`]. Live output is\nstreamed, not stored.",
+          "description": "The settled output of a [`HarnessContent::Command`]. Live output is\nstreamed, not stored.",
           "type": "object",
           "properties": {
             "exit_code": {
-              "description": "`None` when the provider reports no exit code, as when the command\nwas killed.",
+              "description": "`None` when the harness reports no exit code, as when the command\nwas killed.",
               "type": [
                 "integer",
                 "null"
@@ -739,11 +1815,11 @@
           ]
         },
         {
-          "description": "The provider's own output of a [`ProviderContent::Tool`], passed\nthrough unchanged.",
+          "description": "The harness's own output of a [`HarnessContent::Tool`], passed\nthrough unchanged.",
           "type": "object",
           "properties": {
             "is_error": {
-              "description": "The provider reported `output` as the tool's error, not its result.",
+              "description": "The harness reported `output` as the tool's error, not its result.",
               "type": "boolean"
             },
             "kind": {
@@ -757,6 +1833,41 @@
             "output",
             "is_error"
           ]
+        }
+      ]
+    },
+    "JournalEntry": {
+      "description": "A line the bot reported or noted on a task.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "kind": {
+          "description": "Absent for a status line.",
+          "$ref": "#/$defs/JournalKind"
+        },
+        "line": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "line"
+      ]
+    },
+    "JournalKind": {
+      "description": "What a journal line is.",
+      "oneOf": [
+        {
+          "description": "The bot reported progress.",
+          "type": "string",
+          "const": "status"
+        },
+        {
+          "description": "The bot added what the person handed it, which is not progress.",
+          "type": "string",
+          "const": "note"
         }
       ]
     },
@@ -1103,11 +2214,11 @@
       ]
     },
     "ModelId": {
-      "description": "A model name as the provider reports it.",
+      "description": "A model name as the harness reports it.",
       "type": "string"
     },
     "ModelSelection": {
-      "description": "A model and its per-model options, such as reasoning effort.\n\nOptions are an open list of the descriptors the provider advertises, so a\nnew provider option needs no new field.",
+      "description": "A model and its per-model options, such as reasoning effort.\n\nOptions are an open list of the descriptors the harness advertises, so a\nnew harness option needs no new field.",
       "type": "object",
       "properties": {
         "model": {
@@ -1125,27 +2236,27 @@
       ]
     },
     "NativeBinding": {
-      "description": "A thread's native conversation and the provider instance that issued\nits reference.",
+      "description": "A thread's native conversation and the profile that issued\nits reference.",
       "type": "object",
       "properties": {
         "native": {
           "$ref": "#/$defs/NativeThreadRef"
         },
-        "provider": {
-          "$ref": "#/$defs/ProviderInstanceId"
+        "profile": {
+          "$ref": "#/$defs/ProfileId"
         }
       },
       "required": [
-        "provider",
+        "profile",
         "native"
       ]
     },
     "NativeThreadRef": {
-      "description": "The provider's own name for a thread's conversation, which the adapter\nneeds to resume it in a new process: a session id, a thread id, or for\nsome providers a file path. Opaque outside the adapter that issued it.",
+      "description": "The harness's own name for a thread's conversation, which the adapter\nneeds to resume it in a new process: a session id, a thread id, or for\nsome harnesses a file path. Opaque outside the adapter that issued it.",
       "type": "string"
     },
     "PermissionMode": {
-      "description": "How much a provider may do without asking the user.\n\nA provider that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
+      "description": "How much a harness may do without asking the user.\n\nA harness that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
       "oneOf": [
         {
           "description": "Every edit and command needs approval.",
@@ -1158,7 +2269,7 @@
           "const": "auto_accept_edits"
         },
         {
-          "description": "The provider's own automatic mode decides what to ask.",
+          "description": "The harness's own automatic mode decides what to ask.",
           "type": "string",
           "const": "auto"
         },
@@ -1167,6 +2278,79 @@
           "type": "string",
           "const": "full_access"
         }
+      ]
+    },
+    "Priming": {
+      "description": "What the memory server offered a bot for one turn, which the turn's\n`Remember` call reports back so the server can tell which items the reply\nused.",
+      "type": "object",
+      "properties": {
+        "decision_id": {
+          "description": "The memory server's id for the decision to prime.",
+          "type": "string"
+        },
+        "refs": {
+          "description": "The refs of the items the priming offered, in the order offered.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "decision_id"
+      ]
+    },
+    "ProfileId": {
+      "description": "A configured profile, named by its `[profiles.<profile>]` table.",
+      "type": "string"
+    },
+    "ProfileInfo": {
+      "description": "One profile the server can run threads on.",
+      "type": "object",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/HarnessCapabilities"
+        },
+        "profile": {
+          "$ref": "#/$defs/ProfileId"
+        },
+        "sessions": {
+          "description": "Absent from a server that does not report them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileSessions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "profile",
+        "capabilities"
+      ]
+    },
+    "ProfileSessions": {
+      "description": "How many sessions a profile runs, and its cap.",
+      "type": "object",
+      "properties": {
+        "max": {
+          "description": "How many it may run at once: `profiles.<profile>.max_sessions`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "running": {
+          "description": "How many sessions the profile runs now.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "running",
+        "max"
       ]
     },
     "ProjectId": {
@@ -1197,209 +2381,6 @@
         "title",
         "root",
         "created_at"
-      ]
-    },
-    "ProviderCapabilities": {
-      "description": "The capabilities of one provider instance.\n\nThe calls every provider has (open a session, start a turn, answer a\nrequest, close) need no flag. Each [`Feature`] is a call or a kind of\noutput that some providers lack.",
-      "type": "object",
-      "properties": {
-        "enforcement": {
-          "description": "Who enforces the permission mode.",
-          "$ref": "#/$defs/Enforcement"
-        },
-        "features": {
-          "description": "The optional calls and outputs the provider has.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Feature"
-          },
-          "uniqueItems": true
-        },
-        "permission_modes": {
-          "description": "The permission modes the provider enforces itself. A thread may only\nrun in one of these.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PermissionMode"
-          },
-          "uniqueItems": true
-        },
-        "steering": {
-          "description": "How the provider takes a message while a turn runs.",
-          "$ref": "#/$defs/Steering"
-        },
-        "threads_per_session": {
-          "description": "Whether one provider process can host several threads.",
-          "$ref": "#/$defs/ThreadsPerSession"
-        }
-      },
-      "required": [
-        "permission_modes",
-        "enforcement",
-        "threads_per_session",
-        "steering",
-        "features"
-      ]
-    },
-    "ProviderContent": {
-      "description": "What a provider reports a transcript item says or asks for, as known when\nthe item opens. Stored once, when the item is recorded.\n\nWhat only the end of an item reveals, such as a command's output, is an\n[`ItemResult`] stored when the item ends.\n\nIt has no user-message kind, so the engine cannot record one:\n\n```compile_fail\nlet _ = botd_domain::ProviderContent::UserMessage(botd_domain::UserMessage {\n    text: \"forged\".to_owned(),\n    attachments: vec![],\n});\n```",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "assistant_message"
-            },
-            "text": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "text"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "reasoning"
-            },
-            "text": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "text"
-          ]
-        },
-        {
-          "description": "A shell command the agent ran. It ends with [`ItemResult::Command`].",
-          "type": "object",
-          "properties": {
-            "command": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "command"
-            }
-          },
-          "required": [
-            "kind",
-            "command"
-          ]
-        },
-        {
-          "description": "Files the agent changed, named when the change opens. The diff lives in\nthe turn's checkpoints, so the item ends with no result.",
-          "type": "object",
-          "properties": {
-            "files": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/FileChange"
-              }
-            },
-            "kind": {
-              "type": "string",
-              "const": "file_change"
-            }
-          },
-          "required": [
-            "kind",
-            "files"
-          ]
-        },
-        {
-          "description": "Any other tool call, including MCP tools, with the provider's own\ninput. It ends with [`ItemResult::Tool`].",
-          "type": "object",
-          "properties": {
-            "input": true,
-            "kind": {
-              "type": "string",
-              "const": "tool"
-            },
-            "name": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "name",
-            "input"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "plan"
-            },
-            "text": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "text"
-          ]
-        }
-      ]
-    },
-    "ProviderInfo": {
-      "description": "One provider instance the server can run threads on.",
-      "type": "object",
-      "properties": {
-        "capabilities": {
-          "$ref": "#/$defs/ProviderCapabilities"
-        },
-        "instance": {
-          "$ref": "#/$defs/ProviderInstanceId"
-        },
-        "sessions": {
-          "description": "Absent from a server that does not report them.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProviderSessions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "instance",
-        "capabilities"
-      ]
-    },
-    "ProviderInstanceId": {
-      "description": "A configured provider instance, named by its `[providers.<instance>]` table.",
-      "type": "string"
-    },
-    "ProviderSessions": {
-      "description": "How many sessions a provider instance runs, and its cap.",
-      "type": "object",
-      "properties": {
-        "max": {
-          "description": "How many it may run at once: `providers.<instance>.max_sessions`.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "running": {
-          "description": "How many sessions the instance runs now.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "running",
-        "max"
       ]
     },
     "Question": {
@@ -1661,7 +2642,7 @@
           ]
         },
         {
-          "description": "A completed command or tool must carry its result. Record or close it\nwith the output the provider reported, or with the status that says\nwhy there is none.",
+          "description": "A completed command or tool must carry its result. Record or close it\nwith the output the harness reported, or with the status that says\nwhy there is none.",
           "type": "object",
           "properties": {
             "item": {
@@ -1708,47 +2689,413 @@
           ]
         },
         {
-          "description": "No provider instance of this name is configured.",
+          "description": "The bot has no task with this id.",
           "type": "object",
           "properties": {
-            "provider": {
-              "$ref": "#/$defs/ProviderInstanceId"
+            "task": {
+              "$ref": "#/$defs/TaskId"
             },
             "type": {
               "type": "string",
-              "const": "provider_not_configured"
+              "const": "no_such_task"
             }
           },
           "required": [
             "type",
-            "provider"
+            "task"
           ]
         },
         {
-          "description": "The thread's provider instance does not declare what the command\nneeds.",
+          "description": "The task finished or was cancelled, and takes no more changes.",
+          "type": "object",
+          "properties": {
+            "phase": {
+              "$ref": "#/$defs/TaskPhase"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "task_not_open"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "phase"
+          ]
+        },
+        {
+          "description": "A task is done only when every subtask under it is.",
+          "type": "object",
+          "properties": {
+            "open": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TaskId"
+              }
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "open_subtasks"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "open"
+          ]
+        },
+        {
+          "description": "A task is done only when every task it handed to another bot is.",
+          "type": "object",
+          "properties": {
+            "open": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TaskId"
+              }
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "handed_off_open"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "open"
+          ]
+        },
+        {
+          "description": "A text is longer than its field allows.",
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/TextField"
+            },
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "too_long"
+            }
+          },
+          "required": [
+            "type",
+            "field",
+            "limit"
+          ]
+        },
+        {
+          "description": "The task already has as many worker threads as it may.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "too_many_workers"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "limit"
+          ]
+        },
+        {
+          "description": "The worker would be further below the bot's standing thread than a\nworker may be.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "workers_too_deep"
+            }
+          },
+          "required": [
+            "type",
+            "limit"
+          ]
+        },
+        {
+          "description": "The bot has no standing thread yet to read a task.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "no_standing_thread"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "inbox_item_not_found"
+            }
+          },
+          "required": [
+            "type",
+            "item"
+          ]
+        },
+        {
+          "description": "A turn carries the item or delivered it.",
+          "type": "object",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "inbox_item_not_pending"
+            }
+          },
+          "required": [
+            "type",
+            "item"
+          ]
+        },
+        {
+          "description": "Inbox items are delivered in order, and this one is not first.",
+          "type": "object",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "not_next_in_inbox"
+            }
+          },
+          "required": [
+            "type",
+            "item"
+          ]
+        },
+        {
+          "description": "The thread has no decision with this id.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "no_such_decision"
+            }
+          },
+          "required": [
+            "type",
+            "decision"
+          ]
+        },
+        {
+          "description": "The decision was answered or withdrawn, and `ended` says which.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "ended": {
+              "$ref": "#/$defs/DecisionEnd"
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_not_open"
+            }
+          },
+          "required": [
+            "type",
+            "decision",
+            "ended"
+          ]
+        },
+        {
+          "description": "An attention item has no answer, and an agent cannot take it back:\nbotd clears it when its cause is gone.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_not_answerable"
+            }
+          },
+          "required": [
+            "type",
+            "decision"
+          ]
+        },
+        {
+          "description": "The choice is not one of the decision's options.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "option": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "option_not_offered"
+            }
+          },
+          "required": [
+            "type",
+            "decision",
+            "option"
+          ]
+        },
+        {
+          "description": "A decision offers only so many options.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "too_many_options"
+            }
+          },
+          "required": [
+            "type",
+            "limit"
+          ]
+        },
+        {
+          "description": "A thread may have only so many decisions open at once.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "too_many_decisions"
+            }
+          },
+          "required": [
+            "type",
+            "limit"
+          ]
+        },
+        {
+          "description": "The bot has no capture with this id.",
+          "type": "object",
+          "properties": {
+            "capture": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "no_such_capture"
+            }
+          },
+          "required": [
+            "type",
+            "capture"
+          ]
+        },
+        {
+          "description": "The capture was filed, and `filed` says where it went.",
+          "type": "object",
+          "properties": {
+            "capture": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "filed": {
+              "$ref": "#/$defs/Filed"
+            },
+            "type": {
+              "type": "string",
+              "const": "capture_filed"
+            }
+          },
+          "required": [
+            "type",
+            "capture",
+            "filed"
+          ]
+        },
+        {
+          "description": "No profile of this name is configured. Receipts written before\nharnesses were named say `provider_not_configured` and `provider`.",
+          "type": "object",
+          "properties": {
+            "profile": {
+              "$ref": "#/$defs/ProfileId"
+            },
+            "type": {
+              "type": "string",
+              "const": "profile_not_configured"
+            }
+          },
+          "required": [
+            "type",
+            "profile"
+          ]
+        },
+        {
+          "description": "The thread's harness does not declare what the command needs.\nReceipts written before harnesses were named say `provider_lacks`\nand `provider`.",
           "type": "object",
           "properties": {
             "capability": {
               "$ref": "#/$defs/Capability"
             },
-            "provider": {
-              "$ref": "#/$defs/ProviderInstanceId"
+            "profile": {
+              "$ref": "#/$defs/ProfileId"
             },
             "type": {
               "type": "string",
-              "const": "provider_lacks"
+              "const": "harness_lacks"
             }
           },
           "required": [
             "type",
-            "provider",
+            "profile",
             "capability"
           ]
         }
       ]
     },
     "Request": {
-      "description": "Read model of one provider approval or question.",
+      "description": "Read model of one harness approval or question.",
       "type": "object",
       "properties": {
         "details": {
@@ -1820,10 +3167,10 @@
       ]
     },
     "RequestDetails": {
-      "description": "What a provider approval or question asks.",
+      "description": "What a harness approval or question asks.",
       "oneOf": [
         {
-          "description": "The provider wants permission. `options` are the provider's own answers,\npassed through unchanged.",
+          "description": "The harness wants permission. `options` are the harness's own answers,\npassed through unchanged.",
           "type": "object",
           "properties": {
             "action": {
@@ -1851,7 +3198,7 @@
           ]
         },
         {
-          "description": "The provider asks the user one or more questions.",
+          "description": "The harness asks the user one or more questions.",
           "type": "object",
           "properties": {
             "kind": {
@@ -1873,7 +3220,7 @@
       ]
     },
     "RequestId": {
-      "description": "One provider approval or question.",
+      "description": "One harness approval or question.",
       "type": "string",
       "format": "uuid"
     },
@@ -1918,7 +3265,7 @@
           ]
         },
         {
-          "description": "The provider took the request back.",
+          "description": "The harness took the request back.",
           "type": "object",
           "properties": {
             "kind": {
@@ -2043,6 +3390,101 @@
             "kind",
             "answer"
           ]
+        },
+        {
+          "description": "What the activity log holds for a `query_activity` request.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/ActivityAnswer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "activity"
+            }
+          },
+          "required": [
+            "kind",
+            "answer"
+          ]
+        },
+        {
+          "description": "How many steps a `prune_activity` request deleted.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pruned"
+            },
+            "steps": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "steps"
+          ]
+        },
+        {
+          "description": "The task a `submit_task` request filed, and the bot that took it.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "task_submitted"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "kind",
+            "task",
+            "bot"
+          ]
+        },
+        {
+          "description": "What a `read_task` request found.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "task"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskDetail"
+            }
+          },
+          "required": [
+            "kind",
+            "task"
+          ]
+        },
+        {
+          "description": "The capture a `capture` request stored, and the bot that took it.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "capture": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "capture_stored"
+            }
+          },
+          "required": [
+            "kind",
+            "capture",
+            "bot"
+          ]
         }
       ]
     },
@@ -2107,7 +3549,7 @@
           "const": "observer"
         },
         {
-          "description": "A provider agent the server started, connected on the local socket.\nReads like an observer and can never answer a decision.",
+          "description": "A harness agent the server started, connected on the local socket.\nReads like an observer and can never answer a decision.",
           "type": "string",
           "const": "agent"
         }
@@ -2175,22 +3617,29 @@
           "description": "The root of the `asks` project on the server's machine. A thread in\na project with this root runs in a folder of its own under it.",
           "type": "string"
         },
+        "default_bot": {
+          "description": "The name of the bot a client attaches to when the person names none,\nwhich is the server's `[bots] default`. The server may have no bot of\nthat name. Absent when the server names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "defaults": {
           "$ref": "#/$defs/ThreadDefaults"
         },
         "name": {
           "type": "string"
         },
-        "providers": {
+        "profiles": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ProviderInfo"
+            "$ref": "#/$defs/ProfileInfo"
           }
         }
       },
       "required": [
         "name",
-        "providers",
+        "profiles",
         "defaults",
         "asks"
       ]
@@ -2249,6 +3698,74 @@
           ]
         },
         {
+          "description": "A bot was configured or changed. Replaces any entry with its id.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotSummary"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bot_upserted"
+            }
+          },
+          "required": [
+            "kind",
+            "bot"
+          ]
+        },
+        {
+          "description": "A bot's file is gone. Its threads stay.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bot_removed"
+            }
+          },
+          "required": [
+            "kind",
+            "bot"
+          ]
+        },
+        {
+          "description": "A task was filed or changed. Replaces any summary with its id.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "task_upserted"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskSummary"
+            }
+          },
+          "required": [
+            "kind",
+            "task"
+          ]
+        },
+        {
+          "description": "A task was archived. No server sends this yet; a client folds it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "task_removed"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "kind",
+            "task"
+          ]
+        },
+        {
           "description": "A decision entered the queue. It joins the end.",
           "type": "object",
           "properties": {
@@ -2281,6 +3798,40 @@
             "kind",
             "request"
           ]
+        },
+        {
+          "description": "A decision an agent raised, or an attention item, entered the queue.\nIt joins the end.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/AgentDecision"
+            },
+            "kind": {
+              "type": "string",
+              "const": "agent_decision_opened"
+            }
+          },
+          "required": [
+            "kind",
+            "decision"
+          ]
+        },
+        {
+          "description": "A decision of an agent, or an attention item, left the queue:\nanswered, withdrawn or its cause gone.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "agent_decision_closed"
+            }
+          },
+          "required": [
+            "kind",
+            "decision"
+          ]
         }
       ]
     },
@@ -2303,8 +3854,24 @@
       "description": "Everything the shell subscription shows, at a sequence.",
       "type": "object",
       "properties": {
+        "agent_decisions": {
+          "description": "Every open decision an agent raised and every open attention item\nbotd raised, oldest first. With `decisions` it is the decision queue.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AgentDecision"
+          }
+        },
+        "bots": {
+          "description": "Every configured bot, by id.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BotSummary"
+          }
+        },
         "decisions": {
-          "description": "Every open decision, oldest first.",
+          "description": "Every open harness request, oldest first.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Decision"
@@ -2315,6 +3882,14 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ProjectSummary"
+          }
+        },
+        "tasks": {
+          "description": "Every task, finished ones included, by id.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TaskSummary"
           }
         },
         "threads": {
@@ -2389,8 +3964,133 @@
         "body"
       ]
     },
+    "SpanRow": {
+      "description": "One span: a `start` row paired with its `end` row, if it has one.",
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "description": "How long the span ran, in milliseconds. Absent while it is open.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "end_attachment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentHash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end_body": true,
+        "end_body_unreadable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivityTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "origin": true,
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "start_attachment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentHash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start_body": true,
+        "start_body_unreadable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "started": {
+          "$ref": "#/$defs/ActivityTime"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "span",
+        "kind",
+        "origin",
+        "summary",
+        "started",
+        "open",
+        "start_id"
+      ]
+    },
     "Steering": {
-      "description": "How a provider takes a message while a turn runs.",
+      "description": "How a harness takes a message while a turn runs.",
       "oneOf": [
         {
           "description": "Not at all. A message sent while a turn runs waits for the next turn.",
@@ -2403,7 +4103,7 @@
           "const": "text_only"
         },
         {
-          "description": "Text and attachments. The provider may still decline one message,\nwhich then waits for the next turn.",
+          "description": "Text and attachments. The harness may still decline one message,\nwhich then waits for the next turn.",
           "type": "string",
           "const": "with_attachments"
         }
@@ -2421,6 +4121,276 @@
       "format": "uint64",
       "minimum": 0
     },
+    "TaskDetail": {
+      "description": "One task in full, as `read_task` answers.",
+      "type": "object",
+      "properties": {
+        "brief": {
+          "description": "The prompt the task was filed with.",
+          "type": "string"
+        },
+        "journal": {
+          "description": "Each status line the bot reported, oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JournalEntry"
+          }
+        },
+        "outcome": {
+          "description": "How the task ended. Absent while it is open.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subtasks": {
+          "description": "The ids of the task's direct subtasks.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskId"
+          }
+        },
+        "summary": {
+          "$ref": "#/$defs/TaskSummary"
+        }
+      },
+      "required": [
+        "summary",
+        "brief",
+        "journal",
+        "subtasks"
+      ]
+    },
+    "TaskId": {
+      "description": "A task: a described chunk of work that one bot owns. It lives on the\nbot's stream.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "TaskPhase": {
+      "description": "Where a task is in its life.\n\n```text\nqueued --the bot reads it--> working --reported done--> done\nqueued | working --reported failed, or the bot is removed--> failed\nqueued | working --cancelled, or a parent failed or was cancelled--> cancelled\n```",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "working",
+            "done",
+            "failed",
+            "cancelled"
+          ]
+        },
+        {
+          "description": "Filed, and waiting for the bot to read it.",
+          "type": "string",
+          "const": "queued"
+        }
+      ]
+    },
+    "TaskResult": {
+      "description": "How a task ended, as `read_task` tells it.",
+      "oneOf": [
+        {
+          "description": "The bot reported it done.",
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string",
+              "const": "done"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "result",
+            "summary"
+          ]
+        },
+        {
+          "description": "The bot reported it failed, or the bot was removed.",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "result": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "result",
+            "reason"
+          ]
+        },
+        {
+          "description": "A client cancelled it, or the task it is a part of ended.",
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string",
+              "const": "cancelled"
+            }
+          },
+          "required": [
+            "result"
+          ]
+        }
+      ]
+    },
+    "TaskSummary": {
+      "description": "A task as the shell shows it. The server derives it from the bot's\nevents and the events of the task's threads; no command writes it.",
+      "type": "object",
+      "properties": {
+        "bot": {
+          "description": "The bot that owns the task.",
+          "$ref": "#/$defs/BotId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "doing": {
+          "description": "The latest line the bot reported while the task is open. Absent\nbefore the first and once the task is finished.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "needs_user": {
+          "description": "Whether anything of the task waits on the user.",
+          "type": "boolean"
+        },
+        "open_decisions": {
+          "description": "The sum of `open_decisions` over the task's threads.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "parent": {
+          "description": "The task this one is a subtask of.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "$ref": "#/$defs/TaskPhase"
+        },
+        "project": {
+          "description": "The project the task's worker threads run in. Absent when the task\nhas none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "threads": {
+          "description": "The threads whose `task` this is, in the order they were created.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ThreadId"
+          }
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "description": "The time of the task's latest event or of the latest event of one of\nits threads, to the millisecond. A thread's event that changes nothing\nelse of the summary is not sent as a change.",
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "bot",
+        "title",
+        "phase",
+        "open_decisions",
+        "needs_user",
+        "threads",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "TextField": {
+      "description": "Which text a limit is on.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "title",
+            "status_line"
+          ]
+        },
+        {
+          "description": "What a task is.",
+          "type": "string",
+          "const": "brief"
+        },
+        {
+          "description": "What a worker is asked to do.",
+          "type": "string",
+          "const": "prompt"
+        },
+        {
+          "description": "How a task ended well.",
+          "type": "string",
+          "const": "summary"
+        },
+        {
+          "description": "Why a task ended badly.",
+          "type": "string",
+          "const": "reason"
+        },
+        {
+          "description": "What waits in a thread's inbox.",
+          "type": "string",
+          "const": "message"
+        },
+        {
+          "description": "What a decision asks.",
+          "type": "string",
+          "const": "question"
+        },
+        {
+          "description": "What an approval waits for: the whole step, so the person sees all of it.",
+          "type": "string",
+          "const": "approval"
+        },
+        {
+          "description": "One choice a decision offers.",
+          "type": "string",
+          "const": "option"
+        },
+        {
+          "description": "What the person answers a decision.",
+          "type": "string",
+          "const": "answer"
+        },
+        {
+          "description": "A thought handed to a bot.",
+          "type": "string",
+          "const": "capture"
+        },
+        {
+          "description": "A line a bot adds to a task's journal from a thought handed to it.",
+          "type": "string",
+          "const": "note"
+        }
+      ]
+    },
     "Thread": {
       "description": "A thread's records on the wire.",
       "type": "object",
@@ -2431,8 +4401,22 @@
         "created_at": {
           "$ref": "#/$defs/Timestamp"
         },
+        "decisions": {
+          "description": "The decisions the thread raised, oldest first. A snapshot may leave\nout those that are over.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Decision2"
+          }
+        },
         "id": {
           "$ref": "#/$defs/ThreadId"
+        },
+        "inbox": {
+          "description": "What the thread was given to read, oldest first. A snapshot may leave\nout the items it delivered long ago.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxEntry"
+          }
         },
         "items": {
           "description": "The items of those turns, in the order they were first recorded.",
@@ -2464,11 +4448,11 @@
         "permission_mode": {
           "$ref": "#/$defs/PermissionMode"
         },
+        "profile": {
+          "$ref": "#/$defs/ProfileId"
+        },
         "project": {
           "$ref": "#/$defs/ProjectId"
-        },
-        "provider": {
-          "$ref": "#/$defs/ProviderInstanceId"
         },
         "requests": {
           "description": "The requests of those turns, in the order they were opened.",
@@ -2476,6 +4460,9 @@
           "items": {
             "$ref": "#/$defs/Request"
           }
+        },
+        "role": {
+          "$ref": "#/$defs/ThreadRole"
         },
         "title": {
           "type": "string"
@@ -2501,7 +4488,7 @@
         "id",
         "project",
         "title",
-        "provider",
+        "profile",
         "model",
         "permission_mode",
         "archived",
@@ -2522,11 +4509,11 @@
         "permission_mode": {
           "$ref": "#/$defs/PermissionMode"
         },
-        "provider": {
-          "description": "Absent when the server has no provider instance.",
+        "profile": {
+          "description": "Absent when the server has no profile.",
           "anyOf": [
             {
-              "$ref": "#/$defs/ProviderInstanceId"
+              "$ref": "#/$defs/ProfileId"
             },
             {
               "type": "null"
@@ -2543,6 +4530,7 @@
       "description": "What happened to a thread. Stored forever.",
       "oneOf": [
         {
+          "description": "What a thread is made of: where it runs, which agent runs it, and how.\nFixed at creation, apart from the model and the permission mode, which\nlater commands change.",
           "type": "object",
           "properties": {
             "model": {
@@ -2555,17 +4543,21 @@
             "permission_mode": {
               "$ref": "#/$defs/PermissionMode"
             },
+            "profile": {
+              "$ref": "#/$defs/ProfileId"
+            },
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "provider": {
-              "$ref": "#/$defs/ProviderInstanceId"
+            "role": {
+              "description": "Absent in events recorded before bots existed, whose threads\nwere all sessions.",
+              "$ref": "#/$defs/ThreadRole"
             },
             "title": {
               "type": "string"
             },
             "tools": {
-              "description": "Absent in events recorded before tool kinds existed, which\nallowed every kind.",
+              "description": "The kinds of tool the agent may use. Fixed for the thread's life.\nAbsent in events recorded before tool kinds existed, which allowed\nevery kind.",
               "$ref": "#/$defs/Tools",
               "default": [
                 "web",
@@ -2583,7 +4575,7 @@
             "type",
             "project",
             "title",
-            "provider",
+            "profile",
             "model",
             "permission_mode"
           ]
@@ -2661,14 +4653,14 @@
           ]
         },
         {
-          "description": "The provider's name for the thread's conversation, and the provider\ninstance that issued it. A later one replaces it, as when a broken\nnative thread is replaced by a new one. A reference is meaningful\nonly to the instance that issued it.",
+          "description": "The harness's name for the thread's conversation, and the profile\nthat issued it. A later one replaces it, as when a broken\nnative thread is replaced by a new one. A reference is meaningful\nonly to the profile that issued it.",
           "type": "object",
           "properties": {
             "native": {
               "$ref": "#/$defs/NativeThreadRef"
             },
-            "provider": {
-              "$ref": "#/$defs/ProviderInstanceId"
+            "profile": {
+              "$ref": "#/$defs/ProfileId"
             },
             "type": {
               "type": "string",
@@ -2677,14 +4669,244 @@
           },
           "required": [
             "type",
-            "provider",
+            "profile",
             "native"
           ]
         },
         {
-          "description": "A user message and the turn it queues.",
+          "description": "Something for the thread to read, held in its inbox until the thread\nis free to. A turn that carries it delivers it.",
           "type": "object",
           "properties": {
+            "hops": {
+              "description": "How many steps between bots led to the item, which the turn that\ndelivers it carries on.",
+              "$ref": "#/$defs/Hops"
+            },
+            "item": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "source": {
+              "$ref": "#/$defs/InboxSource"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "inbox_queued"
+            }
+          },
+          "required": [
+            "type",
+            "item",
+            "source",
+            "text"
+          ]
+        },
+        {
+          "description": "The thread gave up on an item before any turn delivered it: its\nturn was cancelled, or what it is about ended. It is never read.",
+          "type": "object",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/InboxId"
+            },
+            "type": {
+              "type": "string",
+              "const": "inbox_dropped"
+            }
+          },
+          "required": [
+            "type",
+            "item"
+          ]
+        },
+        {
+          "description": "A question for the person, or an item that needs them to act. It is\nopen until [`ThreadEvent::DecisionAnswered`] or\n[`ThreadEvent::DecisionWithdrawn`].",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "question": {
+              "type": "string"
+            },
+            "task": {
+              "description": "The task the decision is about.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_raised"
+            }
+          },
+          "oneOf": [
+            {
+              "description": "An agent asked, and the person answers.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "question"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "description": "A step an agent asked for that botd holds. The person answers with\n[`APPROVE`] or [`DENY`], and a yes makes botd do the step.",
+              "type": "object",
+              "properties": {
+                "gate": {
+                  "$ref": "#/$defs/Gate"
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "approval"
+                }
+              },
+              "required": [
+                "kind",
+                "gate"
+              ]
+            },
+            {
+              "description": "botd says something needs an action. It leaves the queue when its\ncause is gone, and has an answer only when the person must say they\nsaw it.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "attention"
+                }
+              },
+              "oneOf": [
+                {
+                  "description": "The memory server could not be reached for a turn of a bot, which\nran without its memory.",
+                  "type": "object",
+                  "properties": {
+                    "cause": {
+                      "type": "string",
+                      "const": "memory_unreachable"
+                    }
+                  },
+                  "required": [
+                    "cause"
+                  ]
+                },
+                {
+                  "description": "The bot read a thought the person handed it and went idle without\nfiling it.",
+                  "type": "object",
+                  "properties": {
+                    "capture": {
+                      "$ref": "#/$defs/InboxId"
+                    },
+                    "cause": {
+                      "type": "string",
+                      "const": "capture_unfiled"
+                    }
+                  },
+                  "required": [
+                    "cause",
+                    "capture"
+                  ]
+                },
+                {
+                  "description": "A chain of steps between bots passed `max_hops`, and `bot`, the bot\nwhose thread this is, refused the step that would have gone on. The\ncause is over by itself, so the person only dismisses the item.",
+                  "type": "object",
+                  "properties": {
+                    "bot": {
+                      "$ref": "#/$defs/BotId"
+                    },
+                    "cause": {
+                      "type": "string",
+                      "const": "hop_limit"
+                    }
+                  },
+                  "required": [
+                    "cause",
+                    "bot"
+                  ]
+                }
+              ],
+              "required": [
+                "kind"
+              ]
+            }
+          ],
+          "required": [
+            "type",
+            "decision",
+            "question"
+          ]
+        },
+        {
+          "description": "The person answered. The `InboxQueued` that carries the answer to the\nthread follows in the same batch.",
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/DecisionAnswer"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_answered"
+            }
+          },
+          "required": [
+            "type",
+            "decision",
+            "answer"
+          ]
+        },
+        {
+          "description": "The decision is no longer needed: its agent took it back, its task\nended, or the cause of an attention item is gone.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "type": {
+              "type": "string",
+              "const": "decision_withdrawn"
+            }
+          },
+          "required": [
+            "type",
+            "decision"
+          ]
+        },
+        {
+          "description": "A user message and the turn it queues. A turn that delivers an inbox\nitem `carries` it, and its message is the item's text.",
+          "type": "object",
+          "properties": {
+            "carries": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InboxId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hops": {
+              "description": "How many steps between bots led to the turn: a person's message\nis none, and a turn that delivers an item has the item's.",
+              "$ref": "#/$defs/Hops"
+            },
             "item": {
               "$ref": "#/$defs/ItemId"
             },
@@ -2733,8 +4955,8 @@
             "permission_mode": {
               "$ref": "#/$defs/PermissionMode"
             },
-            "provider": {
-              "$ref": "#/$defs/ProviderInstanceId"
+            "profile": {
+              "$ref": "#/$defs/ProfileId"
             },
             "turn": {
               "$ref": "#/$defs/TurnId"
@@ -2747,9 +4969,30 @@
           "required": [
             "type",
             "turn",
-            "provider",
+            "profile",
             "model",
             "permission_mode"
+          ]
+        },
+        {
+          "description": "The memory server primed the turn, so the turn's reply can be\nreported back against what it was offered. Recorded while the turn\nstarts, before the agent sees the message.",
+          "type": "object",
+          "properties": {
+            "priming": {
+              "$ref": "#/$defs/Priming"
+            },
+            "turn": {
+              "$ref": "#/$defs/TurnId"
+            },
+            "type": {
+              "type": "string",
+              "const": "turn_primed"
+            }
+          },
+          "required": [
+            "type",
+            "turn",
+            "priming"
           ]
         },
         {
@@ -2769,7 +5012,7 @@
           ]
         },
         {
-          "description": "A client asked to interrupt the turn. Until the turn finishes, the\nengine owes the provider an interrupt.",
+          "description": "A client asked to interrupt the turn. Until the turn finishes, the\nengine owes the harness an interrupt.",
           "type": "object",
           "properties": {
             "turn": {
@@ -2786,11 +5029,11 @@
           ]
         },
         {
-          "description": "A provider item, recorded once with its input. An item already over\nwhen it is recorded carries its outcome here, result included. One\nwith no outcome is in progress and later closes with\n[`ThreadEvent::ItemClosed`].",
+          "description": "A harness item, recorded once with its input. An item already over\nwhen it is recorded carries its outcome here, result included. One\nwith no outcome is in progress and later closes with\n[`ThreadEvent::ItemClosed`].",
           "type": "object",
           "properties": {
             "content": {
-              "$ref": "#/$defs/ProviderContent"
+              "$ref": "#/$defs/HarnessContent"
             },
             "item": {
               "$ref": "#/$defs/ItemId"
@@ -2915,7 +5158,7 @@
           ]
         },
         {
-          "description": "The provider dropped the turn's prompt without acting on it.",
+          "description": "The harness dropped the turn's prompt without acting on it.",
           "type": "object",
           "properties": {
             "turn": {
@@ -2974,7 +5217,7 @@
       ]
     },
     "ThreadId": {
-      "description": "A thread: one durable conversation with one provider instance.",
+      "description": "A thread: one durable conversation with one profile.",
       "type": "string",
       "format": "uuid"
     },
@@ -3022,6 +5265,79 @@
         "version",
         "command",
         "recorded_at"
+      ]
+    },
+    "ThreadRole": {
+      "description": "What a thread is for: a session of its own, or part of a bot.\n\nFixed when the thread is created. A thread of a bot is not a session:\nlistings of sessions leave it out, and its turns carry what the bot's\ndeclaration adds to them.",
+      "oneOf": [
+        {
+          "description": "One agent on one project, with no bot or task.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "session"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The bot's one standing thread, where the person talks to it.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "type": {
+              "type": "string",
+              "const": "standing"
+            }
+          },
+          "required": [
+            "type",
+            "bot"
+          ]
+        },
+        {
+          "description": "A thread the bot started for one of its tasks, as the child of\n`parent`. It has no soul and no memory: it takes its instructions\nfrom its prompt.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotId"
+            },
+            "parent": {
+              "$ref": "#/$defs/ThreadId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "worker"
+            }
+          },
+          "required": [
+            "type",
+            "bot",
+            "task",
+            "parent"
+          ]
+        },
+        {
+          "description": "A role a newer botd wrote, which this one does not know. It is\nlisted as no session and acted on as no bot's thread.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
       ]
     },
     "ThreadSnapshot": {
@@ -3092,6 +5408,17 @@
         "archived": {
           "type": "boolean"
         },
+        "bot": {
+          "description": "The bot the thread belongs to. Absent for a plain session.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "created_at": {
           "$ref": "#/$defs/Timestamp"
         },
@@ -3105,7 +5432,7 @@
           "$ref": "#/$defs/ModelSelection"
         },
         "open_decisions": {
-          "description": "Requests of this thread waiting on the user.",
+          "description": "Harness requests, decisions and attention items of this thread\nwaiting on the user.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -3114,14 +5441,25 @@
           "description": "How the thread was started: `session` or `ask`.",
           "$ref": "#/$defs/ThreadOrigin"
         },
+        "parent": {
+          "description": "The thread that started this one, for a worker thread.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "permission_mode": {
           "$ref": "#/$defs/PermissionMode"
         },
+        "profile": {
+          "$ref": "#/$defs/ProfileId"
+        },
         "project": {
           "$ref": "#/$defs/ProjectId"
-        },
-        "provider": {
-          "$ref": "#/$defs/ProviderInstanceId"
         },
         "queued_turns": {
           "description": "Turns waiting for the one in flight.",
@@ -3131,6 +5469,17 @@
         },
         "status": {
           "$ref": "#/$defs/ThreadStatus"
+        },
+        "task": {
+          "description": "The task a worker thread serves. Absent for a session and for a\nbot's standing thread.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "type": "string"
@@ -3150,7 +5499,7 @@
         "id",
         "project",
         "title",
-        "provider",
+        "profile",
         "model",
         "permission_mode",
         "tools",
@@ -3165,7 +5514,7 @@
       ]
     },
     "ThreadsPerSession": {
-      "description": "Whether one provider process can host several threads.",
+      "description": "Whether one harness process can host several threads.",
       "oneOf": [
         {
           "description": "One process per thread, as Claude Code runs.",
@@ -3173,7 +5522,7 @@
           "const": "one"
         },
         {
-          "description": "One process serves many threads of an instance, as the Codex\napp-server does.",
+          "description": "One process serves many threads of a profile, as the Codex\napp-server does.",
           "type": "string",
           "const": "many"
         }
@@ -3185,7 +5534,7 @@
       "format": "int64"
     },
     "ToolKind": {
-      "description": "A kind of tool an agent may use, in botd's own terms. Each provider\nadapter maps a set of kinds to its CLI's own controls.",
+      "description": "A kind of tool an agent may use, in botd's own terms. Each harness\nadapter maps a set of kinds to its CLI's own controls.",
       "oneOf": [
         {
           "description": "Searching the web and fetching pages.",
@@ -3221,6 +5570,21 @@
       "description": "Read model of one turn.",
       "type": "object",
       "properties": {
+        "carries": {
+          "description": "The inbox item this turn delivers, if it is one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hops": {
+          "description": "How many steps between bots led to this turn. A person's message is\nnone, and an item's is carried on to the turn that delivers it.",
+          "$ref": "#/$defs/Hops"
+        },
         "id": {
           "$ref": "#/$defs/TurnId"
         },
@@ -3232,15 +5596,26 @@
           "format": "uint32",
           "minimum": 0
         },
+        "priming": {
+          "description": "What the memory server offered the turn, when the turn's bot has memory.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Priming"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "prompt": {
           "$ref": "#/$defs/ItemId"
         },
         "prompt_dropped": {
-          "description": "The provider dropped the prompt without acting on it.",
+          "description": "The harness dropped the prompt without acting on it.",
           "type": "boolean"
         },
         "ran": {
-          "description": "The provider confirmed it started the turn.",
+          "description": "The harness confirmed it started the turn.",
           "type": "boolean"
         },
         "settings": {
@@ -3335,7 +5710,7 @@
       "format": "uuid"
     },
     "TurnOutcome": {
-      "description": "How a turn ended, as the provider reported it or as recovery decided.",
+      "description": "How a turn ended, as the harness reported it or as recovery decided.",
       "oneOf": [
         {
           "type": "object",
@@ -3412,12 +5787,12 @@
         "permission_mode": {
           "$ref": "#/$defs/PermissionMode"
         },
-        "provider": {
-          "$ref": "#/$defs/ProviderInstanceId"
+        "profile": {
+          "$ref": "#/$defs/ProfileId"
         }
       },
       "required": [
-        "provider",
+        "profile",
         "model",
         "permission_mode"
       ]
@@ -3512,18 +5887,18 @@
       ]
     },
     "Usage": {
-      "description": "Token counts for a turn, as a running total over every model call the\nturn made.\n\nEach report replaces the previous one, so an adapter whose provider\nreports per-call counts or a thread-wide total turns them into the turn's\ntotal before reporting.\n\nThe cache counts are parts of `input_tokens`, never added to it. Mapping:\n\n- Claude Code reports `input_tokens`, `cache_read_input_tokens` and\n  `cache_creation_input_tokens` as disjoint counts. `input_tokens` here is\n  their sum, `cache_read_tokens` is `cache_read_input_tokens` and\n  `cache_write_tokens` is `cache_creation_input_tokens`.\n- Codex reports `inputTokens` with `cachedInputTokens` and\n  `cacheWriteInputTokens` already inside it. They map one to one; a missing\n  `cacheWriteInputTokens` is 0.\n- Both providers count reasoning inside their output tokens, which map one\n  to one to `output_tokens`.",
+      "description": "Token counts for a turn, as a running total over every model call the\nturn made.\n\nEach report replaces the previous one, so an adapter whose harness\nreports per-call counts or a thread-wide total turns them into the turn's\ntotal before reporting.\n\nThe cache counts are parts of `input_tokens`, never added to it. Mapping:\n\n- Claude Code reports `input_tokens`, `cache_read_input_tokens` and\n  `cache_creation_input_tokens` as disjoint counts. `input_tokens` here is\n  their sum, `cache_read_tokens` is `cache_read_input_tokens` and\n  `cache_write_tokens` is `cache_creation_input_tokens`.\n- Codex reports `inputTokens` with `cachedInputTokens` and\n  `cacheWriteInputTokens` already inside it. They map one to one; a missing\n  `cacheWriteInputTokens` is 0.\n- Both harnesses count reasoning inside their output tokens, which map one\n  to one to `output_tokens`.",
       "type": "object",
       "properties": {
         "cache_read_tokens": {
-          "description": "The part of `input_tokens` read from the provider's prompt cache.",
+          "description": "The part of `input_tokens` read from the harness's prompt cache.",
           "type": "integer",
           "format": "uint64",
           "default": 0,
           "minimum": 0
         },
         "cache_write_tokens": {
-          "description": "The part of `input_tokens` written to the provider's prompt cache.",
+          "description": "The part of `input_tokens` written to the harness's prompt cache.",
           "type": "integer",
           "format": "uint64",
           "default": 0,

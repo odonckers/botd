@@ -2,8 +2,12 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bot::Filed;
 use crate::capability::Capability;
-use crate::id::{ItemId, ProviderInstanceId, RequestId, TurnId};
+use crate::id::{DecisionId, InboxId, ItemId, ProfileId, RequestId, TaskId, TurnId};
+use crate::task::TaskPhase;
+use crate::text::TextField;
+use crate::thread::DecisionEnd;
 use crate::thread::TurnPhase;
 
 /// Why `decide` refused a command. A rejected command writes no events.
@@ -57,7 +61,7 @@ pub enum Rejection {
         item: ItemId,
     },
     /// A completed command or tool must carry its result. Record or close it
-    /// with the output the provider reported, or with the status that says
+    /// with the output the harness reported, or with the status that says
     /// why there is none.
     ResultMissing {
         item: ItemId,
@@ -70,14 +74,103 @@ pub enum Rejection {
     },
     /// A message must have text or an attachment.
     EmptyMessage,
-    /// No provider instance of this name is configured.
-    ProviderNotConfigured {
-        provider: ProviderInstanceId,
+    /// The bot has no task with this id.
+    NoSuchTask {
+        task: TaskId,
     },
-    /// The thread's provider instance does not declare what the command
-    /// needs.
-    ProviderLacks {
-        provider: ProviderInstanceId,
+    /// The task finished or was cancelled, and takes no more changes.
+    TaskNotOpen {
+        task: TaskId,
+        phase: TaskPhase,
+    },
+    /// A task is done only when every subtask under it is.
+    OpenSubtasks {
+        task: TaskId,
+        open: Vec<TaskId>,
+    },
+    /// A task is done only when every task it handed to another bot is.
+    HandedOffOpen {
+        task: TaskId,
+        open: Vec<TaskId>,
+    },
+    /// A text is longer than its field allows.
+    TooLong {
+        field: TextField,
+        limit: usize,
+    },
+    /// The task already has as many worker threads as it may.
+    TooManyWorkers {
+        task: TaskId,
+        limit: usize,
+    },
+    /// The worker would be further below the bot's standing thread than a
+    /// worker may be.
+    WorkersTooDeep {
+        limit: usize,
+    },
+    /// The bot has no standing thread yet to read a task.
+    NoStandingThread,
+    InboxItemNotFound {
+        item: InboxId,
+    },
+    /// A turn carries the item or delivered it.
+    InboxItemNotPending {
+        item: InboxId,
+    },
+    /// Inbox items are delivered in order, and this one is not first.
+    NotNextInInbox {
+        item: InboxId,
+    },
+    /// The thread has no decision with this id.
+    NoSuchDecision {
+        decision: DecisionId,
+    },
+    /// The decision was answered or withdrawn, and `ended` says which.
+    DecisionNotOpen {
+        decision: DecisionId,
+        ended: DecisionEnd,
+    },
+    /// An attention item has no answer, and an agent cannot take it back:
+    /// botd clears it when its cause is gone.
+    DecisionNotAnswerable {
+        decision: DecisionId,
+    },
+    /// The choice is not one of the decision's options.
+    OptionNotOffered {
+        decision: DecisionId,
+        option: String,
+    },
+    /// A decision offers only so many options.
+    TooManyOptions {
+        limit: usize,
+    },
+    /// A thread may have only so many decisions open at once.
+    TooManyDecisions {
+        limit: usize,
+    },
+    /// The bot has no capture with this id.
+    NoSuchCapture {
+        capture: InboxId,
+    },
+    /// The capture was filed, and `filed` says where it went.
+    CaptureFiled {
+        capture: InboxId,
+        filed: Filed,
+    },
+    /// No profile of this name is configured. Receipts written before
+    /// harnesses were named say `provider_not_configured` and `provider`.
+    #[serde(alias = "provider_not_configured")]
+    ProfileNotConfigured {
+        #[serde(alias = "provider")]
+        profile: ProfileId,
+    },
+    /// The thread's harness does not declare what the command needs.
+    /// Receipts written before harnesses were named say `provider_lacks`
+    /// and `provider`.
+    #[serde(alias = "provider_lacks")]
+    HarnessLacks {
+        #[serde(alias = "provider")]
+        profile: ProfileId,
         capability: Capability,
     },
 }
@@ -108,21 +201,75 @@ impl fmt::Display for Rejection {
                 write!(f, "item {item} is still open; its progress is not stored")
             }
             Self::EmptyMessage => f.write_str("message is empty"),
-            Self::ProviderNotConfigured { provider } => {
-                write!(f, "provider instance `{}` is not configured", provider.0)
+            Self::NoSuchTask { task } => write!(f, "task {task} not found"),
+            Self::TaskNotOpen { task, phase } => write!(f, "task {task} is {phase}"),
+            Self::OpenSubtasks { task, open } => {
+                write!(f, "task {task} still has open subtasks:")?;
+                open.iter().try_for_each(|sub| write!(f, " {sub}"))
             }
-            Self::ProviderLacks {
-                provider,
+            Self::HandedOffOpen { task, open } => {
+                write!(f, "task {task} still waits for tasks it handed off:")?;
+                open.iter().try_for_each(|handed| write!(f, " {handed}"))
+            }
+            Self::TooLong { field, limit } => {
+                write!(f, "the {} is longer than {limit} characters", field.name())
+            }
+            Self::TooManyWorkers { task, limit } => {
+                write!(
+                    f,
+                    "task {task} already has {limit} worker threads, the most it may have"
+                )
+            }
+            Self::WorkersTooDeep { limit } => write!(
+                f,
+                "a worker may be at most {limit} levels below the bot's standing thread"
+            ),
+            Self::NoStandingThread => f.write_str("the bot has no standing thread yet"),
+            Self::InboxItemNotFound { item } => write!(f, "inbox item {item} not found"),
+            Self::InboxItemNotPending { item } => {
+                write!(f, "inbox item {item} is already in a turn or delivered")
+            }
+            Self::NotNextInInbox { item } => {
+                write!(f, "inbox item {item} is not next in the inbox")
+            }
+            Self::NoSuchDecision { decision } => write!(f, "decision {decision} not found"),
+            Self::DecisionNotOpen { decision, ended } => {
+                write!(f, "decision {decision} was already {ended}")
+            }
+            Self::DecisionNotAnswerable { decision } => write!(
+                f,
+                "decision {decision} is an attention item: it has no answer, and botd clears it \
+                 when its cause is gone"
+            ),
+            Self::OptionNotOffered { decision, option } => {
+                write!(f, "`{option}` is not one of decision {decision}'s options")
+            }
+            Self::TooManyOptions { limit } => {
+                write!(f, "a decision offers at most {limit} options")
+            }
+            Self::TooManyDecisions { limit } => write!(
+                f,
+                "the thread already has {limit} decisions open, the most it may have"
+            ),
+            Self::NoSuchCapture { capture } => write!(f, "capture {capture} not found"),
+            Self::CaptureFiled { capture, filed } => {
+                write!(f, "capture {capture} was already filed {filed}")
+            }
+            Self::ProfileNotConfigured { profile } => {
+                write!(f, "profile `{}` is not configured", profile.0)
+            }
+            Self::HarnessLacks {
+                profile,
                 capability,
             } => {
-                let provider = &provider.0;
+                let profile = &profile.0;
                 match capability {
                     Capability::Feature { feature } => {
-                        write!(f, "provider instance `{provider}` lacks {feature:?}")
+                        write!(f, "profile `{profile}` lacks {feature:?}")
                     }
                     Capability::PermissionMode { mode } => write!(
                         f,
-                        "provider instance `{provider}` does not enforce permission mode {mode:?}"
+                        "profile `{profile}` does not enforce permission mode {mode:?}"
                     ),
                 }
             }

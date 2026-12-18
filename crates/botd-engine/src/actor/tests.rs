@@ -1,19 +1,22 @@
-//! The actor's decisions that no provider can show from outside: what an
+//! The actor's decisions that no harness can show from outside: what an
 //! effect still owes, which refusals a receipt keeps, and a thread whose
 //! batch the store refuses every time.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    ModelId, ModelSelection, PermissionMode, ProjectId, RequestAnswer, RequestDetails, UserMessage,
+    ModelId, ModelSelection, PermissionMode, ProfileId, ProjectId, RequestAnswer, RequestDetails,
+    StreamId, StreamVersion, UserMessage,
 };
-use botd_provider::fake::{FakeDriver, FakeProgram};
-use botd_provider::{ProcessLedger, ServerInstanceId};
+use botd_harness::fake::{FakeDriver, FakeProgram};
+use botd_harness::{HarnessDriver, ProcessLedger, ServerInstanceId};
 use botd_store::testing::TestDatabase;
-use botd_store::{Durability, Store};
+use botd_store::{Batch, Decision, Durability, Store};
 
 use super::*;
+use crate::bots::MemoryFault;
 use crate::{Engine, EngineConfig, NoCheckpoints};
 
 const THREAD: ThreadId = ThreadId::from_u128(0x7);
@@ -22,16 +25,18 @@ const TURN: TurnId = TurnId::from_u128(0x100);
 
 fn create() -> ThreadCommand {
     ThreadCommand::Create {
-        project: ProjectId::from_u128(0x1),
-        title: "test".to_owned(),
-        provider: ProviderInstanceId("fake".to_owned()),
-        model: ModelSelection {
-            model: ModelId("m".to_owned()),
-            options: BTreeMap::default(),
+        spec: botd_domain::ThreadSpec {
+            project: ProjectId::from_u128(0x1),
+            title: "test".to_owned(),
+            profile: ProfileId("fake".to_owned()),
+            model: ModelSelection {
+                model: ModelId("m".to_owned()),
+                options: BTreeMap::default(),
+            },
+            permission_mode: PermissionMode::ApprovalRequired,
+            tools: botd_domain::Tools::all(),
+            origin: botd_domain::ThreadOrigin::Session,
         },
-        permission_mode: PermissionMode::ApprovalRequired,
-        tools: botd_domain::Tools::all(),
-        origin: botd_domain::ThreadOrigin::Session,
     }
 }
 
@@ -93,7 +98,7 @@ fn answered() -> (ThreadStream, Effect) {
         },
     };
     let events = state.decide(&answer).unwrap();
-    let effect = effects::owed(THREAD, &events)[0];
+    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &state, &events)[0];
     for event in events {
         state.apply(&event, now()).unwrap();
     }
@@ -109,7 +114,7 @@ fn an_answer_is_handed_out_only_while_its_turn_runs() {
         Some(Handout::Job(Job::Answer { turn: TURN, .. }))
     ));
 
-    // A restart settles the turn: the provider that asked is gone.
+    // A restart settles the turn: the harness that asked is gone.
     engine_fact(&mut state, &EngineCommand::RecoverTurn { turn: TURN });
     assert!(handout(THREAD, &state, &drivers, effect).is_none());
 }
@@ -136,7 +141,7 @@ impl Harness {
     /// An engine with the drivers `drivers` makes from the process ledger.
     async fn start_with(
         dir: tempfile::TempDir,
-        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn HarnessDriver>>,
     ) -> (Self, crate::Boot) {
         Self::start_on(dir, TestDatabase::new(), drivers).await
     }
@@ -145,7 +150,7 @@ impl Harness {
     async fn start_on(
         dir: tempfile::TempDir,
         db: TestDatabase,
-        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        drivers: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn HarnessDriver>>,
     ) -> (Self, crate::Boot) {
         let ledger =
             ProcessLedger::open(&dir.path().join("processes"), ServerInstanceId::random()).unwrap();
@@ -163,7 +168,10 @@ impl Harness {
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
             max_sessions: std::collections::BTreeMap::new(),
+            bots: Some(crate::BotsConfig::default()),
             memory: Err("no memory in these tests".to_owned()),
+            activity: crate::ActivityConfig::new(dir.path().join("attachments")),
+            tool_endpoint: None,
         })
         .await
         .unwrap();
@@ -196,6 +204,7 @@ impl Harness {
             todo: VecDeque::new(),
             running: BTreeSet::new(),
             settling: Vec::new(),
+            redelivery: super::Redelivery::default(),
         };
         (actor, reports)
     }
@@ -217,7 +226,8 @@ async fn a_refusal_under_a_derived_id_is_not_kept_and_a_clients_is() {
     let again = actor.commit(derived, accept).await.unwrap();
     assert!(matches!(again, Outcome::Accepted { .. }), "{again:?}");
 
-    let id = Id::Client(CommandId::from_u128(0xC1));
+    let sent = send();
+    let id = Id::Client(CommandId::from_u128(0xC1), &sent);
     actor.commit(id, refuse).await.unwrap();
     let again = actor.commit(id, accept).await.unwrap();
     assert_eq!(again, Outcome::Rejected(Rejection::EmptyMessage));
@@ -246,6 +256,7 @@ async fn a_thread_the_store_refuses_every_time_stops_and_the_rest_boot() {
                         Batch {
                             command,
                             recorded_at: now(),
+                            steps: vec![],
                             decision: Decision::Accept {
                                 events,
                                 effects: vec![],
@@ -351,7 +362,7 @@ async fn a_session_end_ends_only_the_turn_it_names() {
     assert_eq!(
         turn.outcome(),
         Some(&botd_domain::TurnOutcome::Failed {
-            message: "the provider session ended".to_owned()
+            message: "the harness session ended".to_owned()
         })
     );
     actor.wind_down(&mut reports).await;
@@ -461,16 +472,16 @@ async fn a_thread_waiting_to_restart_answers_unavailable() {
     harness.engine.shutdown().await;
 }
 
-/// Runs this test binary as the fake provider when it was started as one.
+/// Runs this test binary as the fake harness when it was started as one.
 #[test]
-fn fake_provider() {
-    if botd_provider::fake::is_child() {
-        botd_provider::fake::run_child();
+fn fake_harness() {
+    if botd_harness::fake::is_child() {
+        botd_harness::fake::run_child();
     }
 }
 
 /// Reads the runner's reports, recording each binding, until it said how
-/// `effect` went and the provider ended the effect's turn, in either order.
+/// `effect` went and the harness ended the effect's turn, in either order.
 async fn until_ended(reports: &mut mpsc::Receiver<Report>, effect: Effect) {
     let Subject::Turn(turn) = effect.subject else {
         panic!("{effect:?}");
@@ -483,7 +494,7 @@ async fn until_ended(reports: &mut mpsc::Receiver<Report>, effect: Effect) {
                     let _ = recorded.send(());
                 }
                 Report::Done { effect: d, .. } if d == effect => done = true,
-                Report::Event(ProviderEvent::TurnEnded { turn: t, .. }) if t == turn => {
+                Report::Event(HarnessEvent::TurnEnded { turn: t, .. }) if t == turn => {
                     ended = true;
                 }
                 _ => {}
@@ -495,8 +506,8 @@ async fn until_ended(reports: &mut mpsc::Receiver<Report>, effect: Effect) {
         .expect("the turn never ended");
 }
 
-/// A turn for another provider instance does not run on the session the
-/// last turn left open: that session is closed and the instance opens its
+/// A turn for another profile does not run on the session the
+/// last turn left open: that session is closed and the profile opens its
 /// own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
@@ -507,7 +518,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
         let program = FakeProgram {
             program: std::env::current_exe().unwrap(),
             args: [
-                "actor::tests::fake_provider",
+                "actor::tests::fake_harness",
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",
@@ -519,28 +530,30 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
             .into_iter()
             .map(|(name, log)| {
                 Arc::new(FakeDriver::new(
-                    ProviderInstanceId(name.to_owned()),
+                    ProfileId(name.to_owned()),
                     program.clone(),
                     "started\nsay hi\n",
                     Some(log.clone()),
                     Arc::clone(ledger),
-                )) as Arc<dyn ProviderDriver>
+                )) as Arc<dyn HarnessDriver>
             })
             .collect()
     })
     .await;
     let (reports_tx, mut reports) = mpsc::channel(REPORT_MAILBOX);
     let runner = Runner::spawn(THREAD, Arc::clone(&harness.engine.shared), reports_tx);
-    let start = |n: u128, provider: &str| {
+    let start = |n: u128, profile: &str| {
         let turn = TurnId::from_u128(0x100 + n);
         let effect = Effect {
             id: effects::derived("test", THREAD, turn.as_uuid()),
+            target: THREAD,
             kind: Kind::StartTurn,
             subject: Subject::Turn(turn),
         };
         let job = Job::StartTurn {
+            role: botd_domain::ThreadRole::Session,
             effect,
-            provider: ProviderInstanceId(provider.to_owned()),
+            profile: ProfileId(profile.to_owned()),
             input: TurnInput {
                 thread: THREAD,
                 turn,
@@ -561,7 +574,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
 
     let (first, job) = start(1, "a");
     runner.job(job);
-    // The provider ends the turn, which leaves the session free.
+    // The harness ends the turn, which leaves the session free.
     until_ended(&mut reports, first).await;
     let (second, job) = start(2, "b");
     runner.job(job);
@@ -576,16 +589,16 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
     harness.engine.shutdown().await;
 }
 
-/// A provider with no interrupt has its session closed to stop a turn. A
-/// turn the provider had already reported ended keeps that end: the report
+/// A harness with no interrupt has its session closed to stop a turn. A
+/// turn the harness had already reported ended keeps that end: the report
 /// is passed on, not lost to the close.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
+async fn an_interrupt_does_not_drop_an_end_the_harness_already_reported() {
     let (harness, _) = Harness::start_with(tempfile::tempdir().unwrap(), |ledger| {
         let program = FakeProgram {
             program: std::env::current_exe().unwrap(),
             args: [
-                "actor::tests::fake_provider",
+                "actor::tests::fake_harness",
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",
@@ -596,14 +609,14 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
         let mut capabilities = FakeDriver::capabilities();
         capabilities.features.remove(&Feature::Interrupt);
         let driver = FakeDriver::new(
-            ProviderInstanceId("a".to_owned()),
+            ProfileId("a".to_owned()),
             program,
             "started\nsleep 300\nsay one\nsay two\nsay three\n",
             None,
             Arc::clone(ledger),
         )
         .declaring(capabilities);
-        vec![Arc::new(driver) as Arc<dyn ProviderDriver>]
+        vec![Arc::new(driver) as Arc<dyn HarnessDriver>]
     })
     .await;
     // Room for one report, so the runner waits on this test to read.
@@ -611,12 +624,14 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
     let runner = Runner::spawn(THREAD, Arc::clone(&harness.engine.shared), reports_tx);
     let effect = |kind| Effect {
         id: effects::derived("test", THREAD, TURN.as_uuid()),
+        target: THREAD,
         kind,
         subject: Subject::Turn(TURN),
     };
     runner.job(Job::StartTurn {
+        role: botd_domain::ThreadRole::Session,
         effect: effect(Kind::StartTurn),
-        provider: ProviderInstanceId("a".to_owned()),
+        profile: ProfileId("a".to_owned()),
         input: TurnInput {
             thread: THREAD,
             turn: TURN,
@@ -638,7 +653,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
                 let _ = recorded.send(());
             }
             Report::Done { .. } => break,
-            Report::Event(ProviderEvent::TurnEnded { .. }) => {
+            Report::Event(HarnessEvent::TurnEnded { .. }) => {
                 panic!("the turn ended before its start was reported")
             }
             _ => {}
@@ -655,7 +670,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
     let mut ended = None;
     loop {
         match next_report(&mut reports).await {
-            Report::Event(ProviderEvent::TurnEnded { outcome, .. }) => ended = Some(outcome),
+            Report::Event(HarnessEvent::TurnEnded { outcome, .. }) => ended = Some(outcome),
             Report::Ended { left_open } => {
                 assert_eq!(left_open, None, "the close ended a turn already ended");
             }
@@ -678,4 +693,218 @@ async fn next_report(reports: &mut mpsc::Receiver<Report>) -> Report {
         .await
         .expect("the runner reported nothing")
         .expect("the runner is gone")
+}
+
+#[test]
+fn a_memory_server_that_will_not_change_its_answer_ends_the_effect() {
+    use botd_domain::MemoryRefusal;
+    use botd_memory::Error;
+    let refused = |code| {
+        Remembered::of::<()>(&Err(Error::Refused {
+            code,
+            message: "no".to_owned(),
+        }))
+    };
+    assert!(matches!(Remembered::of(&Ok(())), Remembered::Stored));
+    assert!(matches!(
+        refused(MemoryRefusal::BadRequest),
+        Remembered::Dropped(why) if why == "no"
+    ));
+    assert!(matches!(
+        Remembered::of::<()>(&Err(Error::Unsupported {
+            call: "remember".to_owned()
+        })),
+        Remembered::Dropped(_)
+    ));
+    // A credential a person can still add, and a server that is away, may
+    // answer differently later.
+    assert!(matches!(
+        refused(MemoryRefusal::Unauthorized),
+        Remembered::Retry(MemoryFault::Credentials(_))
+    ));
+    assert!(matches!(
+        refused(MemoryRefusal::Forbidden),
+        Remembered::Retry(MemoryFault::Credentials(_))
+    ));
+    assert!(matches!(
+        Remembered::of::<()>(&Err(Error::Unavailable("down".to_owned()))),
+        Remembered::Retry(MemoryFault::Unreachable)
+    ));
+}
+
+/// The item that says the memory server failed the bot is one fact while the
+/// fault stands, however many turns run without memory, and it goes when the
+/// server answers at all, a refusal that ends the turn's remembering included.
+#[tokio::test]
+async fn the_memory_item_is_one_fact_and_goes_when_the_server_answers() {
+    let (harness, _) = Harness::start(tempfile::tempdir().unwrap()).await;
+    let (mut actor, mut reports) = harness.actor(THREAD).await;
+    let create = create();
+    let first = Id::Derived(effects::derived("test", THREAD, TURN.as_uuid()));
+    actor.commit(first, |s| s.decide(&create)).await.unwrap();
+    let open = |actor: &Actor| -> Vec<String> {
+        actor
+            .state
+            .thread()
+            .unwrap()
+            .open_decisions()
+            .map(|d| d.question().to_owned())
+            .collect()
+    };
+
+    actor
+        .memory_missing(&MemoryFault::Unreachable)
+        .await
+        .unwrap();
+    let [question] = &open(&actor)[..] else {
+        panic!("one item: {:?}", open(&actor));
+    };
+    assert!(question.contains("could not be reached"), "{question}");
+    // A turn that follows, whatever the fault, writes nothing more.
+    let version = actor.state.version();
+    actor
+        .memory_missing(&MemoryFault::Credentials("no".to_owned()))
+        .await
+        .unwrap();
+    actor
+        .memory_missing(&MemoryFault::Unreachable)
+        .await
+        .unwrap();
+    assert_eq!(actor.state.version(), version);
+
+    // The server answered, and refused the turn for good: it is there.
+    let effect = Effect::new(THREAD, Kind::Remember, Subject::Turn(TURN));
+    actor
+        .remembered(effect, Remembered::Dropped("no".to_owned()))
+        .await
+        .unwrap();
+    assert_eq!(open(&actor), Vec::<String>::new());
+
+    // A second outage is an item of its own, in the words of its fault.
+    actor
+        .memory_missing(&MemoryFault::Credentials("bad token".to_owned()))
+        .await
+        .unwrap();
+    let [again] = &open(&actor)[..] else {
+        panic!("one item: {:?}", open(&actor));
+    };
+    assert!(
+        again.contains("refused this bot's credentials") && again.contains("bad token"),
+        "{again}"
+    );
+    actor.wind_down(&mut reports).await;
+    harness.engine.shutdown().await;
+}
+
+/// The declaration of a bot commits with the effect that owes its standing
+/// thread, so a crash between the two leaves the effect for the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start() {
+    use botd_domain::{
+        BotEngineCommand, BotName, BotStream, ThreadOrigin, ThreadRole, ThreadSpec, Tools,
+    };
+
+    let bot = botd_domain::BotId::from_u128(0xB0);
+    let standing = ThreadId::from_u128(0x77);
+    let dir = tempfile::tempdir().unwrap();
+    let db = TestDatabase::new();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut store = Store::open(db.target(), Durability::Normal).unwrap();
+            let state = store.read(|r| r.load::<BotStream>(bot)).unwrap();
+            let events = state
+                .decide(&BotEngineCommand::Declare {
+                    name: BotName::new("chief").unwrap(),
+                    description: String::new(),
+                    standing,
+                    spec: ThreadSpec {
+                        project: ProjectId::from_u128(0x1),
+                        title: "chief".to_owned(),
+                        profile: ProfileId("fake".to_owned()),
+                        model: ModelSelection {
+                            model: ModelId("fake-model".to_owned()),
+                            options: BTreeMap::default(),
+                        },
+                        permission_mode: PermissionMode::Auto,
+                        tools: Tools::all(),
+                        origin: ThreadOrigin::default(),
+                    },
+                })
+                .unwrap();
+            let owed = effects::bot_owed(&state, &events);
+            assert_eq!(owed.len(), 1, "the new thread is the one effect owed");
+            store
+                .commit(
+                    state,
+                    Batch {
+                        command: CommandId::from_u128(0xC1),
+                        recorded_at: now(),
+                        steps: vec![],
+                        decision: Decision::Accept {
+                            events,
+                            effects: effects::rows(&owed),
+                        },
+                    },
+                )
+                .unwrap();
+        });
+    });
+
+    // The thread does not exist yet. The next start creates it.
+    let (harness, restart) = Harness::start_on(dir, db, |_| vec![]).await;
+    assert!(restart.unrecovered.is_empty(), "{restart:?}");
+    assert_eq!(restart.effects, 1);
+    let state: ThreadStream = harness
+        .engine
+        .read(move |r| r.load(standing))
+        .await
+        .unwrap();
+    assert_eq!(
+        state.thread().map(botd_domain::Thread::role),
+        Some(ThreadRole::Standing { bot })
+    );
+    let pending = harness
+        .engine
+        .read(|r| r.pending_effects(None, 10))
+        .await
+        .unwrap();
+    assert!(pending.is_empty(), "{pending:?}");
+    harness.engine.shutdown().await;
+}
+
+#[test]
+fn a_commit_refused_for_the_callers_mistake_answers_and_leaves_the_actor_going() {
+    let id = CommandId::from_u128(0xC0);
+    let ask = |failure: CommitFailure| {
+        let (reply, mut rx) = oneshot::channel();
+        let went_on = answer(id, Err(failure), reply).is_ok();
+        (went_on, rx.try_recv().expect("an answer"))
+    };
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::CommandIdTaken {
+        command: id,
+        stream: StreamId::Thread(OTHER),
+    }));
+    assert!(went_on);
+    assert!(
+        matches!(said, Err(EngineError::CommandIdTaken { .. })),
+        "{said:?}"
+    );
+
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::EffectIdTaken(id)));
+    assert!(went_on);
+    assert!(
+        matches!(said, Err(EngineError::ReservedCommandId(_))),
+        "{said:?}"
+    );
+
+    // Another command's effect id is not the caller's mistake, and neither is
+    // a store that failed: both stop the actor, and both say so.
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::EffectIdTaken(
+        CommandId::from_u128(0xC1),
+    )));
+    assert!(!went_on);
+    assert!(matches!(said, Err(EngineError::Refused(_))), "{said:?}");
+    let (went_on, said) = ask(CommitFailure::Storage);
+    assert!(!went_on);
+    assert!(matches!(said, Err(EngineError::Unavailable)), "{said:?}");
 }

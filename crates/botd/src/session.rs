@@ -1,7 +1,6 @@
-//! `bot new` and `bot decide`, scripted clients of a local server,
+//! `bot new`, a scripted client of a local server,
 //! and bare `bot`, the TUI.
 
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -9,11 +8,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use botd_client::domain::{
-    ItemId, ProjectCommand, ProjectId, QuestionAnswer, RequestAnswer, RequestDetails,
-    ThreadCommand, ThreadId, TurnId, UserMessage,
+    CommandId, ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
-use botd_client::protocol::{CommandOutcome, Decision, Role, ShellSnapshot};
-use botd_client::{AutoStart, Client, ConnectOptions, Status, SyncState, command_id};
+use botd_client::protocol::{CommandOutcome, ShellSnapshot, ThreadSummary};
+use botd_client::{AutoStart, Client, CommandError, ConnectOptions, SyncState, command_id};
 use botd_config::{Config, Dir, Location, XdgPaths};
 use clap::Args;
 
@@ -34,18 +32,6 @@ pub struct New {
     /// The first message. Read from standard input when it is not a
     /// terminal and no words are given.
     prompt: Vec<String>,
-}
-
-#[derive(Args)]
-pub struct Decide {
-    /// The decision to answer: its request id, or a unique prefix of it.
-    /// Lists the open decisions when absent.
-    request: Option<String>,
-    /// The answer: an option's id or label, or free text.
-    answer: Vec<String>,
-    /// For a request with several questions: `QUESTION=ANSWER`. Repeatable.
-    #[arg(short = 'a', long = "answer", value_name = "QUESTION=ANSWER")]
-    answers: Vec<String>,
 }
 
 /// A failure, already reported, as the exit code to return.
@@ -134,18 +120,24 @@ fn daemon() -> Option<PathBuf> {
 
 /// The shell, once its first snapshot arrived.
 pub(crate) async fn shell(client: &Client) -> Result<ShellSnapshot, Failed> {
+    try_shell(client).await.map_err(fail)
+}
+
+/// The shell as [`shell`] reads it, with the reason in place of a printed
+/// failure, for a caller that can do without it.
+pub(crate) async fn try_shell(client: &Client) -> Result<ShellSnapshot, String> {
     let mut shell = client.subscribe_shell();
     let view = tokio::time::timeout(
         PATIENCE,
         shell.wait_for(|v| v.sync == SyncState::Live || matches!(v.sync, SyncState::Failed(_))),
     )
     .await
-    .map_err(|_| fail("the server sent no shell snapshot"))?
-    .map_err(|_| fail("the connection closed"))?;
+    .map_err(|_| "the server sent no shell snapshot".to_owned())?
+    .map_err(|_| "the connection closed".to_owned())?;
     match (&view.sync, &view.mirror) {
-        (SyncState::Failed(e), _) => Err(fail(e)),
+        (SyncState::Failed(e), _) => Err(e.clone()),
         (_, Some(mirror)) => Ok(mirror.shell.clone()),
-        (_, None) => Err(fail("the server sent no shell snapshot")),
+        (_, None) => Err("the server sent no shell snapshot".to_owned()),
     }
 }
 
@@ -159,6 +151,39 @@ pub(crate) fn accepted(
             Err(fail(format!("{what} was refused: {rejection}")))
         }
         Err(e) => Err(fail(format!("{what}: {e}"))),
+    }
+}
+
+/// How many times a command is sent under one id before the person is told.
+const TRIES: u32 = 3;
+/// The wait before a command is sent again.
+const RETRY_PAUSE: Duration = Duration::from_millis(500);
+
+/// Sends a command under `id`, and again under the same id while the
+/// connection drops before the server answers, so a retry stores nothing
+/// twice. A command that still has no answer is reported with the id to give
+/// `--command-id`, so the person can try again the same way.
+pub(crate) async fn retried<T>(
+    what: &str,
+    id: CommandId,
+    send: impl AsyncFn() -> Result<T, CommandError>,
+) -> Result<T, Failed> {
+    let mut tried = 0;
+    loop {
+        tried += 1;
+        match send().await {
+            Ok(done) => return Ok(done),
+            Err(CommandError::OutcomeUnknown | CommandError::NotConnected) if tried < TRIES => {
+                tokio::time::sleep(RETRY_PAUSE).await;
+            }
+            Err(CommandError::OutcomeUnknown) => {
+                return Err(fail(format!(
+                    "{what}: the connection dropped before the server answered; \
+                     run it again with `--command-id {id}` and it is done once"
+                )));
+            }
+            Err(e) => return Err(fail(format!("{what}: {e}"))),
+        }
     }
 }
 
@@ -177,10 +202,10 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
     };
     run(flags, async move |client| {
         let info = client.describe_server().await.map_err(fail)?;
-        let provider = info
+        let profile = info
             .defaults
-            .provider
-            .ok_or_else(|| fail("the server has no provider instance to run a session on"))?;
+            .profile
+            .ok_or_else(|| fail("the server has no profile to run a session on"))?;
         let shell = shell(&client).await?;
         let root_text = root.to_string_lossy().into_owned();
         let project = ensure_project(&client, &shell, &root).await?;
@@ -190,13 +215,15 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
             .clone()
             .unwrap_or_else(|| botd_tui::title_from(prompt.as_deref().unwrap_or("")));
         let create = ThreadCommand::Create {
-            project,
-            title,
-            provider,
-            model: info.defaults.model.clone(),
-            permission_mode: info.defaults.permission_mode,
-            tools: botd_client::domain::Tools::all(),
-            origin: botd_client::domain::ThreadOrigin::Session,
+            spec: botd_client::domain::ThreadSpec {
+                project,
+                title,
+                profile,
+                model: info.defaults.model.clone(),
+                permission_mode: info.defaults.permission_mode,
+                tools: botd_client::domain::Tools::all(),
+                origin: botd_client::domain::ThreadOrigin::Session,
+            },
         };
         accepted(
             "starting the session",
@@ -250,6 +277,9 @@ pub(crate) async fn ensure_project(
 
 #[derive(Args)]
 pub struct Attach {
+    /// The bot to open: its standing thread.
+    #[arg(conflicts_with_all = ["session", "thread"])]
+    bot: Option<String>,
     /// The session to open: its id, or a unique prefix of it.
     #[arg(long, value_name = "ID", conflicts_with = "thread")]
     session: Option<String>,
@@ -258,24 +288,28 @@ pub struct Attach {
     thread: Option<String>,
 }
 
-/// `bot attach`: the TUI on the session or thread the command names, or
-/// with the picker open when it names none. A session opens with its own
-/// project as home, so what the instance shows never depends on the
-/// directory it ran in.
+/// `bot attach`: the TUI on the bot, session or thread the command names,
+/// or as bare `bot` opens it when it names none. A session or a bot opens
+/// with its own project as home, so what the instance shows never depends
+/// on the directory it ran in.
 pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
-    let Some(wanted) = args.session.or(args.thread) else {
-        return tui(flags);
+    let target = match (args.bot, args.session, args.thread) {
+        (Some(bot), _, _) => Target::Bot(bot),
+        (None, Some(session), _) => Target::Thread(session, Scope::Sessions),
+        (None, None, Some(thread)) => Target::Thread(thread, Scope::Threads),
+        (None, None, None) => return tui(flags),
     };
     run_configured(flags, async move |client, _, config| {
         let shell = shell(&client).await?;
-        let thread = find(&shell, &wanted)?;
-        let home = shell
-            .threads
-            .iter()
-            .find(|t| t.id == thread)
-            .and_then(|t| shell.project(t.project))
-            .map(|p| p.root.clone())
-            .ok_or_else(|| fail(format!("{thread} has no project")))?;
+        let (thread, home) = match &target {
+            Target::Bot(name) => crate::bots::standing(&shell, name)?,
+            Target::Thread(wanted, scope) => {
+                let thread = find(&shell, wanted, *scope)?;
+                let home = home_of(&shell, thread)
+                    .ok_or_else(|| fail(format!("{thread} has no project")))?;
+                (thread, home)
+            }
+        };
         // Checked after the lookup on purpose, so a script learns whether
         // the id names a session before it learns it needs a terminal.
         if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
@@ -294,24 +328,73 @@ pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
     })
 }
 
-/// The thread whose id is `wanted` or starts with it.
-pub(crate) fn find(shell: &ShellSnapshot, wanted: &str) -> Result<ThreadId, Failed> {
-    let matching: Vec<ThreadId> = shell
-        .threads
-        .iter()
-        .map(|t| t.id)
-        .filter(|id| id.to_string().starts_with(wanted))
-        .collect();
+/// What `bot attach` was asked to open.
+enum Target {
+    Bot(String),
+    Thread(String, Scope),
+}
+
+/// Which threads an id names first. A bot's standing thread is no session,
+/// and its id, made when the server started, may begin as a session's does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// The threads of no bot, then any thread when none of them matches.
+    Sessions,
+    Threads,
+}
+
+impl Scope {
+    fn admits(self, thread: &ThreadSummary) -> bool {
+        self == Self::Threads || thread.bot.is_none()
+    }
+
+    const fn noun(self) -> &'static str {
+        match self {
+            Self::Sessions => "session",
+            Self::Threads => "thread",
+        }
+    }
+}
+
+/// The root of the project the thread runs in, which the TUI takes as home.
+pub(crate) fn home_of(shell: &ShellSnapshot, thread: ThreadId) -> Option<String> {
+    shell
+        .thread(thread)
+        .and_then(|t| shell.project(t.project))
+        .map(|p| p.root.clone())
+}
+
+/// The thread whose id is `wanted` or starts with it. Within `scope` first,
+/// so a prefix a session and a standing thread share names the session, and
+/// among all threads when the scope holds none, so a bot's standing thread
+/// is still reached by its id.
+pub(crate) fn find(shell: &ShellSnapshot, wanted: &str, scope: Scope) -> Result<ThreadId, Failed> {
+    let within = |scope: Scope| -> Vec<ThreadId> {
+        shell
+            .threads
+            .iter()
+            .filter(|t| scope.admits(t))
+            .map(|t| t.id)
+            .filter(|id| id.to_string().starts_with(wanted))
+            .collect()
+    };
+    let mut matching = within(scope);
+    if matching.is_empty() {
+        matching = within(Scope::Threads);
+    }
+    let noun = scope.noun();
     match matching.as_slice() {
         [one] => Ok(*one),
-        [] => Err(fail(format!("no session has the id {wanted}"))),
+        [] => Err(fail(format!("no {noun} has the id {wanted}"))),
         _ => Err(fail(format!(
-            "{wanted} names more than one session; give more of the id"
+            "{wanted} names more than one {noun}; give more of the id"
         ))),
     }
 }
 
-/// Opens the TUI on the local server, starting one if none answers.
+/// Opens the TUI on the local server, starting one if none answers. It
+/// opens on the standing thread of `[bots] default` when that bot exists, and
+/// with the picker open otherwise.
 pub fn tui(flags: &[String]) -> ExitCode {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         return fail("the TUI needs a terminal; use `bot new` or `bot decide` in scripts").0;
@@ -321,12 +404,18 @@ pub fn tui(flags: &[String]) -> ExitCode {
         Err(e) => return fail(e).0,
     };
     run_configured(flags, async move |client, _, config| {
-        botd_tui::run(
-            client,
-            home,
-            botd_tui::Look::from_env(config.tui.border, config.tui.panes),
-        )
-        .await
+        let look = botd_tui::Look::from_env(config.tui.border, config.tui.panes);
+        let bot = match client.describe_server().await.map_err(fail)?.default_bot {
+            Some(default) => {
+                let shell = shell(&client).await?;
+                crate::bots::standing(&shell, &default).ok()
+            }
+            None => None,
+        };
+        match bot {
+            Some((thread, _)) => botd_tui::run_on(client, home, Some(thread), look).await,
+            None => botd_tui::run(client, home, look).await,
+        }
         .map_err(|e| fail(format!("the terminal failed: {e}")))
     })
 }
@@ -361,164 +450,49 @@ pub(crate) fn project_folder(given: Option<&Path>) -> Result<PathBuf, String> {
     Ok(botd_config::project_root(&start).unwrap_or(start))
 }
 
-pub fn decide(args: Decide, flags: &[String]) -> ExitCode {
-    run(flags, async move |client| {
-        let shell = shell(&client).await?;
-        let Some(wanted) = args.request.as_deref() else {
-            list(&shell);
-            return Ok(());
-        };
-        if matches!(
-            &*client.status().borrow(),
-            Status::Connected {
-                role: Role::Agent,
-                ..
-            }
-        ) {
-            return Err(fail(
-                "this runs inside a provider session, and an agent cannot answer decisions",
-            ));
-        }
-        let matching: Vec<&Decision> = shell
-            .decisions
-            .iter()
-            .filter(|d| d.request.to_string().starts_with(wanted))
-            .collect();
-        let decision = match matching.as_slice() {
-            [one] => *one,
-            [] => return Err(fail(format!("no open decision has the id {wanted}"))),
-            _ => {
-                return Err(fail(format!(
-                    "{wanted} names more than one decision; give more of the id"
-                )));
-            }
-        };
-        let answer =
-            answer(&decision.details, &args.answer.join(" "), &args.answers).map_err(fail)?;
-        let command = ThreadCommand::AnswerRequest {
-            request: decision.request,
-            answer,
-        };
-        accepted(
-            "answering",
-            client
-                .thread_command(decision.thread, command_id(), command)
-                .await,
-        )?;
-        eprintln!("answered {}", decision.request);
-        Ok(())
-    })
-}
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
 
-fn list(shell: &ShellSnapshot) {
-    if shell.decisions.is_empty() {
-        eprintln!("no decisions are waiting");
-        return;
-    }
-    for decision in &shell.decisions {
-        let thread = shell
-            .thread(decision.thread)
-            .map_or("?", |t| t.title.as_str());
-        let project = shell
-            .project(decision.project)
-            .map_or("?", |p| p.title.as_str());
-        let what = match &decision.details {
-            RequestDetails::Approval {
-                action,
-                summary,
-                options,
-            } => {
-                let options: Vec<&str> = options.iter().map(|o| o.id.as_str()).collect();
-                format!("{action:?} approval: {summary} [{}]", options.join(", ")).to_lowercase()
-            }
-            RequestDetails::Question { questions } => {
-                let prompts: Vec<String> = questions
-                    .iter()
-                    .map(|q| {
-                        let options: Vec<&str> = q.options.iter().map(|o| o.id.as_str()).collect();
-                        if options.is_empty() {
-                            format!("{}: {}", q.id, q.prompt)
-                        } else {
-                            format!("{}: {} [{}]", q.id, q.prompt, options.join(", "))
-                        }
-                    })
-                    .collect();
-                format!("question: {}", prompts.join("; "))
-            }
-        };
-        println!("{}  {project} / {thread}  {what}", decision.request);
-    }
-}
+    use super::*;
 
-/// Builds an answer from the words given, matching option ids and labels.
-pub(crate) fn answer(
-    details: &RequestDetails,
-    text: &str,
-    pairs: &[String],
-) -> Result<RequestAnswer, String> {
-    let pick = |options: &[botd_client::domain::RequestOption], value: &str| {
-        options
-            .iter()
-            .find(|o| o.id == value || o.label.eq_ignore_ascii_case(value))
-            .map(|o| o.id.clone())
-    };
-    let answer = match details {
-        RequestDetails::Approval { options, .. } => {
-            let option = pick(options, text.trim()).ok_or_else(|| {
-                let ids: Vec<&str> = options.iter().map(|o| o.id.as_str()).collect();
-                format!("answer with one of: {}", ids.join(", "))
-            })?;
-            RequestAnswer::Choose { option }
-        }
-        RequestDetails::Question { questions } => {
-            let mut given: BTreeMap<String, String> = BTreeMap::new();
-            for pair in pairs {
-                let (id, value) = pair
-                    .split_once('=')
-                    .ok_or_else(|| format!("`{pair}` is not QUESTION=ANSWER"))?;
-                given.insert(id.to_owned(), value.to_owned());
+    #[tokio::test]
+    async fn a_command_with_no_answer_is_sent_again_under_its_id_and_then_reported() {
+        let id = CommandId::from_u128(0xc1);
+        let sent = Cell::new(0);
+        let done = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            if sent.get() < 3 {
+                Err(CommandError::OutcomeUnknown)
+            } else {
+                Ok("stored")
             }
-            if let [only] = questions.as_slice()
-                && given.is_empty()
-            {
-                given.insert(only.id.clone(), text.to_owned());
-            }
-            let mut answers = BTreeMap::new();
-            for question in questions {
-                let value = given
-                    .get(&question.id)
-                    .ok_or_else(|| format!("no answer for question `{}`", question.id))?;
-                let selected: Option<Vec<String>> = value
-                    .split(',')
-                    .map(|v| pick(&question.options, v.trim()))
-                    .collect();
-                let answer = match selected {
-                    Some(selected) if !question.options.is_empty() => QuestionAnswer {
-                        selected,
-                        text: None,
-                    },
-                    _ if question.free_text || question.options.is_empty() => QuestionAnswer {
-                        selected: Vec::new(),
-                        text: Some(value.clone()),
-                    },
-                    _ => {
-                        let ids: Vec<&str> =
-                            question.options.iter().map(|o| o.id.as_str()).collect();
-                        return Err(format!(
-                            "answer `{}` with one of: {}",
-                            question.id,
-                            ids.join(", ")
-                        ));
-                    }
-                };
-                answers.insert(question.id.clone(), answer);
-            }
-            RequestAnswer::Answers { answers }
-        }
-    };
-    if details.accepts(&answer) {
-        Ok(answer)
-    } else {
-        Err("that answer does not fit the request".to_owned())
+        })
+        .await;
+        assert!(matches!(done, Ok("stored")));
+        assert_eq!(sent.get(), 3);
+
+        // Still no answer after the last try: the person is told the id.
+        let sent = Cell::new(0);
+        let lost: Result<(), Failed> = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            Err(CommandError::OutcomeUnknown)
+        })
+        .await;
+        assert!(lost.is_err());
+        assert_eq!(sent.get(), TRIES);
+
+        // An answer that says no is not sent again.
+        let sent = Cell::new(0);
+        let refused: Result<(), Failed> = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            Err(CommandError::Server {
+                code: botd_client::protocol::ErrorCode::Malformed,
+                message: "no".to_owned(),
+            })
+        })
+        .await;
+        assert!(refused.is_err());
+        assert_eq!(sent.get(), 1);
     }
 }

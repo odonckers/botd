@@ -58,7 +58,7 @@ uuid_id!(
     ProjectId
 );
 uuid_id!(
-    /// A thread: one durable conversation with one provider instance.
+    /// A thread: one durable conversation with one profile.
     ThreadId
 );
 uuid_id!(
@@ -70,7 +70,7 @@ uuid_id!(
     ItemId
 );
 uuid_id!(
-    /// One provider approval or question.
+    /// One harness approval or question.
     RequestId
 );
 uuid_id!(
@@ -81,15 +81,37 @@ uuid_id!(
     /// One memory in a memory server's mind, as the memory server named it.
     MemoryId
 );
+uuid_id!(
+    /// A bot: a named agent with a stream, a standing thread and a memory.
+    /// It comes from the bot's file, so renaming the file keeps it.
+    BotId
+);
+
+uuid_id!(
+    /// A task: a described chunk of work that one bot owns. It lives on the
+    /// bot's stream.
+    TaskId
+);
+uuid_id!(
+    /// One decision an agent raised, or one attention item botd raised: a
+    /// thing that waits on the person. It lives on the stream of the thread
+    /// that raised it.
+    DecisionId
+);
+uuid_id!(
+    /// One item in a thread's inbox: something the thread is to read, held
+    /// in order until the thread is free to.
+    InboxId
+);
 
 /// The single-writer event stream an event belongs to.
 ///
-/// Serialized as `<kind>:<uuid>`, for example `thread:0190…`. Bot
-/// streams arrive as a new variant in phase 8.
+/// Serialized as `<kind>:<uuid>`, for example `thread:0190…`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum StreamId {
     Project(ProjectId),
     Thread(ThreadId),
+    Bot(BotId),
 }
 
 impl fmt::Display for StreamId {
@@ -97,6 +119,7 @@ impl fmt::Display for StreamId {
         match self {
             Self::Project(id) => write!(f, "project:{id}"),
             Self::Thread(id) => write!(f, "thread:{id}"),
+            Self::Bot(id) => write!(f, "bot:{id}"),
         }
     }
 }
@@ -122,6 +145,7 @@ impl FromStr for StreamId {
         match kind {
             "project" => id.parse().map(Self::Project).map_err(|_| err()),
             "thread" => id.parse().map(Self::Thread).map_err(|_| err()),
+            "bot" => id.parse().map(Self::Bot).map_err(|_| err()),
             _ => Err(err()),
         }
     }
@@ -171,26 +195,28 @@ impl StreamVersion {
 }
 
 /// Milliseconds since the Unix epoch, UTC. Always supplied by the caller.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
+)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct Timestamp(pub i64);
 
-/// A configured provider instance, named by its `[providers.<instance>]` table.
+/// A configured profile, named by its `[profiles.<profile>]` table.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
-pub struct ProviderInstanceId(pub String);
+pub struct ProfileId(pub String);
 
-/// The provider's own name for a thread's conversation, which the adapter
+/// The harness's own name for a thread's conversation, which the adapter
 /// needs to resume it in a new process: a session id, a thread id, or for
-/// some providers a file path. Opaque outside the adapter that issued it.
+/// some harnesses a file path. Opaque outside the adapter that issued it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct NativeThreadRef(pub String);
 
-/// A model name as the provider reports it.
+/// A model name as the harness reports it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]

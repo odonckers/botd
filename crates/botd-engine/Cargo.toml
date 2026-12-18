@@ -1,6 +1,6 @@
 [package]
 name = "botd-engine"
-description = "botd's orchestration engine: decides and persists events and supervises provider sessions"
+description = "botd's orchestration engine: decides and persists events and supervises harness sessions"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,33 +9,39 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
-# Re-exports the scripted fake provider for the server's and the binary's
+# Re-exports the scripted fake profile for the server's and the binary's
 # tests. Nothing in a release build turns it on.
-fake = ["botd-provider/fake", "botd-memory/fake"]
+fake = ["botd-harness/fake", "botd-memory/fake"]
 # Re-exports the store's per-test databases for the server's and the
 # binary's tests.
 testing = ["botd-store/testing"]
 
 [dependencies]
-# Effect payloads are JSON in the store's pending-effect rows.
+# Effect payloads are JSON in the store's pending-effect rows, and an agent's
+# tool arguments and results are JSON.
 serde_json = "1.0.157"
+# A tool's arguments are read as the struct that describes them, and its
+# JSON Schema is derived from the same struct.
+serde = { version = "1.0.230", features = ["derive"] }
+schemars = { version = "1.2.3", default-features = false, features = ["derive", "std", "uuid1"] }
 # Thread actors, their queues and timers. The engine runs on the caller's
 # runtime and starts none of its own.
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 # Leveled diagnostics for what the engine cannot record as a fact: a dropped
-# provider event, a failed provider call, a thread actor that stopped. Free
+# harness event, a failed profile call, a thread actor that stopped. Free
 # when nothing subscribes, and the server decides where they go; nothing
 # leaves the machine. The proc-macro attributes are left out.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 botd-config.workspace = true
-botd-domain.workspace = true
+botd-domain = { workspace = true, features = ["schema"] }
 botd-memory.workspace = true
-botd-provider.workspace = true
+botd-harness.workspace = true
 botd-store.workspace = true
 botd-vcs.workspace = true
 # v5: command ids derived from a source event, so a retried effect or a
-# recovery converges on one receipt. v7: ids for provider facts.
-uuid = { version = "1.29.3", default-features = false, features = ["std", "v5", "v7"] }
+# recovery converges on one receipt. v7: ids for profile facts. v4: the
+# random part of a tool token, which no one may guess.
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v4", "v5", "v7"] }
 
 [dev-dependencies]
 botd-memory = { workspace = true, features = ["fake"] }
@@ -44,7 +50,7 @@ botd-memory = { workspace = true, features = ["fake"] }
 botd-store = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
-botd-provider = { workspace = true, features = ["fake"] }
+botd-harness = { workspace = true, features = ["fake"] }
 
 [lints]
 workspace = true

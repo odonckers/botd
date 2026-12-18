@@ -1,9 +1,9 @@
-//! Carries out a thread's provider calls, and owns its provider session.
+//! Carries out a thread's harness calls, and owns its harness session.
 //!
 //! Each thread actor has one runner. The actor decides and commits; the
-//! runner does the slow work outside the stream (opening a provider
+//! runner does the slow work outside the stream (opening a harness
 //! session, starting a turn, passing an answer, interrupting, closing) and
-//! reports back, so the actor never waits on a provider.
+//! reports back, so the actor never waits on a harness.
 //!
 //! The runner is the only owner of the session: it holds the live session,
 //! reads its events, knows which turn runs on it, and is the only one that
@@ -29,26 +29,31 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    Feature, NativeThreadRef, ProjectStream, ProviderInstanceId, RequestAnswer, RequestId,
-    ThreadId, Tools, TurnId,
+    Feature, NativeThreadRef, Priming, ProfileId, ProjectStream, RequestAnswer, RequestId,
+    ThreadId, ThreadRole, Tools, TurnId,
 };
-use botd_provider::{
-    EnsureThread, OpenSession, ProviderError, ProviderEvent, ProviderSession, ThreadDisposition,
-    TurnInput,
+use botd_harness::{
+    EnsureThread, HarnessError, HarnessEvent, HarnessSession, OpenSession, ThreadDisposition,
+    ToolEndpoint, TurnInput,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::Shared;
+use crate::bots::{self, MemoryFault};
 use crate::effects::Effect;
 use crate::sessions::Slot;
+use crate::steps::{self, ModelWait, WaitEnd, Whose};
+use crate::tools::ToolGrant;
 
-/// Provider calls carried out in order.
+/// Harness calls carried out in order.
 pub(crate) enum Job {
     StartTurn {
         effect: Effect,
-        provider: ProviderInstanceId,
+        profile: ProfileId,
+        /// What the thread is for, which decides what its turns are given.
+        role: ThreadRole,
         input: TurnInput,
         native: Option<NativeThreadRef>,
     },
@@ -60,7 +65,7 @@ pub(crate) enum Job {
     },
 }
 
-/// Asks the provider to stop a turn. Cuts through a call in flight.
+/// Asks the harness to stop a turn. Cuts through a call in flight.
 pub(crate) struct Interrupt {
     pub(crate) effect: Effect,
     pub(crate) turn: TurnId,
@@ -68,23 +73,35 @@ pub(crate) struct Interrupt {
 
 /// What the runner tells its actor, in the order it happened.
 pub(crate) enum Report {
-    /// The provider bound the thread to `native`. The runner waits for
+    /// The harness bound the thread to `native`. The runner waits for
     /// `recorded` before it starts the turn, so the binding precedes the
     /// turn's events. The wait ends without starting the turn when an
     /// interrupt arrives, when `recorded` is dropped unsent, or when the
     /// actor closes its mailbox.
     Bound {
-        provider: ProviderInstanceId,
+        profile: ProfileId,
         native: NativeThreadRef,
         recorded: oneshot::Sender<()>,
     },
-    Event(ProviderEvent),
+    /// The memory server primed the turn about to start. The runner waits
+    /// for `recorded` before it starts the turn, as it does for a binding,
+    /// so the record of what the turn was offered precedes the turn.
+    Primed {
+        turn: TurnId,
+        priming: Priming,
+        recorded: oneshot::Sender<()>,
+    },
+    /// The memory server failed the bot when asked to prime the turn about
+    /// to start, in a way a person can mend. The runner does not wait for it
+    /// to be recorded: memory never holds a turn up.
+    MemoryMissing(MemoryFault),
+    Event(HarnessEvent),
     Done {
         effect: Effect,
         done: Done,
     },
     /// The session ended. `left_open` is the turn that ran on it and that
-    /// neither its provider nor an earlier [`Done`] reported ended.
+    /// neither its harness nor an earlier [`Done`] reported ended.
     Ended {
         left_open: Option<TurnId>,
     },
@@ -93,21 +110,21 @@ pub(crate) enum Report {
 /// How an effect went, for the actor to record.
 #[derive(Debug)]
 pub(crate) enum Done {
-    /// The turn was handed to the provider, or why it was not. A failure
+    /// The turn was handed to the harness, or why it was not. A failure
     /// ends the turn.
     Started(Result<(), String>),
     Answered(Answered),
-    /// The interrupt reached the provider, its session was closed, or no
+    /// The interrupt reached the harness, its session was closed, or no
     /// session ran the turn. Each ends the turn or finds it ended.
     Interrupted,
 }
 
 #[derive(Debug)]
 pub(crate) enum Answered {
-    /// The provider took the answer.
+    /// The harness took the answer.
     Delivered,
-    /// The provider refused the answer, or the call failed or was cut. The
-    /// provider no longer waits on the answer the domain holds, so this
+    /// The harness refused the answer, or the call failed or was cut. The
+    /// harness no longer waits on the answer the domain holds, so this
     /// ends the turn.
     Refused(String),
     /// No session runs the request's turn: it ended, and that end was
@@ -152,33 +169,43 @@ struct Place {
     tools: Tools,
     /// Whether the user trusts the thread's project.
     trusted: bool,
+    /// Whether the thread belongs to a bot, and so gets the agent tool
+    /// endpoint.
+    bot: bool,
 }
 
 /// The live session and what the runner knows of it.
 struct Live {
-    instance: ProviderInstanceId,
+    profile: ProfileId,
+    /// Whose steps the session's are.
+    whose: Whose,
     /// The thread's tool kinds, read when the session opened. They never
     /// change, so they hold for every turn the session takes.
     tools: Tools,
     /// Whether the session loaded its project's own agent configuration.
     /// A session whose project's trust has changed since is not reused.
     trusted: bool,
-    runtime: Box<dyn ProviderSession>,
-    events: mpsc::Receiver<ProviderEvent>,
+    /// The token the session calls the agent tool endpoint with. Void once
+    /// this is dropped.
+    grant: Option<ToolGrant>,
+    runtime: Box<dyn HarnessSession>,
+    events: mpsc::Receiver<HarnessEvent>,
     state: SessionState,
 }
 
 struct SessionState {
-    /// The turn started on the session that its provider has not reported
+    /// The turn started on the session that its harness has not reported
     /// ended.
     turn: Option<TurnId>,
-    /// The provider said the session cannot take another turn.
+    /// The harness said the session cannot take another turn.
     broken: bool,
-    /// The session's events ended: its provider is gone.
+    /// The session's events ended: its harness is gone.
     ended: bool,
     /// Since when no turn runs on it.
     idle_since: Instant,
-    /// Its place under its instance's cap, given back when it is dropped.
+    /// When the harness is working out its next move, for the record.
+    wait: ModelWait,
+    /// Its place under its profile's cap, given back when it is dropped.
     slot: Slot,
 }
 
@@ -202,10 +229,10 @@ pub(crate) struct Runner {
     actor: mpsc::Sender<Report>,
     session: Option<Live>,
     /// The last turn interrupted while no session ran it. A start of that
-    /// turn still waiting in the queue does not reach the provider.
+    /// turn still waiting in the queue does not reach the harness.
     interrupted: Option<TurnId>,
     /// The turn whose end the runner reports itself once the session it
-    /// ran on is closed. The provider's own report of its end is dropped.
+    /// ran on is closed. The harness's own report of its end is dropped.
     ending: Option<TurnId>,
 }
 
@@ -267,8 +294,8 @@ impl Runner {
                     }
                 }
                 next = jobs.recv() => match next {
-                    Some(Job::StartTurn { effect, provider, input, native }) => {
-                        self.start_turn(effect, &provider, input, native, &mut interrupts).await;
+                    Some(Job::StartTurn { effect, profile, role, input, native }) => {
+                        self.start_turn(effect, &profile, role, input, native, &mut interrupts).await;
                     }
                     Some(Job::Answer { effect, turn, request, answer }) => {
                         self.answer(effect, turn, request, answer, &mut interrupts).await;
@@ -288,8 +315,8 @@ impl Runner {
 
     /// Closes the session `turn` ran on, before the runner reports the
     /// turn ended: the turn settles, and its checkpoint is captured, only
-    /// once its provider is gone. The report decides how the turn ended, so
-    /// neither the provider's own report of its end nor the session's end
+    /// once its harness is gone. The report decides how the turn ended, so
+    /// neither the harness's own report of its end nor the session's end
     /// ends it.
     async fn end_turn(&mut self, turn: TurnId) {
         if let Some(live) = self.session.as_mut()
@@ -311,11 +338,11 @@ impl Runner {
         limit: Duration,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
         call: impl for<'a> FnOnce(
-            &'a dyn ProviderSession,
-        ) -> botd_provider::BoxFuture<'a, Result<T, ProviderError>>,
+            &'a dyn HarnessSession,
+        ) -> botd_harness::BoxFuture<'a, Result<T, HarnessError>>,
     ) -> Step<T> {
         let Some(live) = self.session.as_mut() else {
-            return Step::Done(Err("the provider session is gone".to_owned()));
+            return Step::Done(Err("the harness session is gone".to_owned()));
         };
         let Live {
             runtime,
@@ -341,26 +368,26 @@ impl Runner {
     async fn start_turn(
         &mut self,
         effect: Effect,
-        provider: &ProviderInstanceId,
+        profile: &ProfileId,
+        role: ThreadRole,
         input: TurnInput,
         native: Option<NativeThreadRef>,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) {
         let turn = input.turn;
         let step = if self.interrupted == Some(turn) {
-            Step::Done(Err(
-                "interrupted before the provider got the turn".to_owned()
-            ))
+            Step::Done(Err("interrupted before the harness got the turn".to_owned()))
         } else {
-            self.try_start(provider, input, native, interrupts).await
+            self.try_start(profile, role, input, native, interrupts)
+                .await
         };
         let (result, next) = match step {
             Step::Done(result) => (result, None),
             Step::Cut(next) => {
                 let by = if next.is_some() {
-                    "interrupted before the provider answered"
+                    "interrupted before the harness answered"
                 } else {
-                    "the session closed before the provider answered"
+                    "the session closed before the harness answered"
                 };
                 (Err(by.to_owned()), next)
             }
@@ -376,11 +403,13 @@ impl Runner {
 
     async fn try_start(
         &mut self,
-        provider: &ProviderInstanceId,
+        profile: &ProfileId,
+        role: ThreadRole,
         input: TurnInput,
         native: Option<NativeThreadRef>,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) -> Step<()> {
+        let whose = Whose::new(self.thread, role);
         let call = self.shared.timeouts.call;
         let trusted = match &self.session {
             Some(_) => self.place().await.ok().map(|place| place.trusted),
@@ -389,7 +418,7 @@ impl Runner {
         // A session asked to close for another thread's turn takes no
         // further turn. The claim comes last: it marks the session busy.
         let reusable = self.session.as_ref().is_some_and(|live| {
-            &live.instance == provider
+            &live.profile == profile
                 && live.takes_turns()
                 && Some(live.trusted) == trusted
                 && live.state.slot.claim()
@@ -399,14 +428,14 @@ impl Runner {
             let opened = tokio::select! {
                 biased;
                 next = interrupts.recv() => return Step::Cut(next),
-                opened = self.open(provider) => opened,
+                opened = self.open(profile, whose) => opened,
             };
             if let Err(e) = opened {
                 return Step::Done(Err(e));
             }
         }
         let Some(live) = self.session.as_mut() else {
-            return Step::Done(Err("the provider session is gone".to_owned()));
+            return Step::Done(Err("the harness session is gone".to_owned()));
         };
         live.state.turn = Some(input.turn);
         let ensure = EnsureThread {
@@ -429,26 +458,77 @@ impl Runner {
         if native.as_ref() != Some(&bound) {
             let (recorded, ack) = oneshot::channel();
             let report = Report::Bound {
-                provider: provider.clone(),
+                profile: profile.clone(),
                 native: bound,
                 recorded,
             };
-            if self.actor.send(report).await.is_err() {
-                return Step::Cut(None);
-            }
-            // The actor drops the acknowledgement unsent when it cannot
-            // record the binding, and closes its mailbox when it stops.
-            tokio::select! {
-                biased;
-                next = interrupts.recv() => return Step::Cut(next),
-                acked = ack => if acked.is_err() {
-                    return Step::Cut(None);
-                },
-                () = self.actor.closed() => return Step::Cut(None),
+            if let Some(cut) = self.report_and_wait(report, ack, interrupts).await {
+                return cut;
             }
         }
-        self.on_session("start_turn", call, interrupts, |s| s.start_turn(input))
-            .await
+        // The prompt as the person wrote it is what the log keeps. What the
+        // bot adds to it is the bot's own.
+        let sent = steps::prompt_sent(whose, &input);
+        let turn = input.turn;
+        let shaped = tokio::select! {
+            biased;
+            next = interrupts.recv() => return Step::Cut(next),
+            shaped = bots::shape(&self.shared, role, whose, input) => shaped,
+        };
+        if let Some(fault) = shaped.fault {
+            let _ = self.actor.send(Report::MemoryMissing(fault)).await;
+        }
+        if let Some(priming) = shaped.priming {
+            let (recorded, ack) = oneshot::channel();
+            let report = Report::Primed {
+                turn,
+                priming,
+                recorded,
+            };
+            if let Some(cut) = self.report_and_wait(report, ack, interrupts).await {
+                return cut;
+            }
+        }
+        // The wait for the model begins as the prompt goes out, so the
+        // harness's first events, which flow while this call is in
+        // flight, end it.
+        if let Some(live) = self.session.as_mut() {
+            live.state.wait.prompted(turn);
+        }
+        let started = self
+            .on_session("start_turn", call, interrupts, |s| {
+                s.start_turn(shaped.input)
+            })
+            .await;
+        if matches!(started, Step::Done(Ok(()))) {
+            self.shared.steps.record(sent);
+        } else if let Some(live) = self.session.as_mut() {
+            live.state.wait.stop(WaitEnd::StartFailed);
+        }
+        started
+    }
+
+    /// Tells the actor a fact to record and waits until it has, so the
+    /// fact precedes what the runner does next. The actor drops the
+    /// acknowledgement unsent when it cannot record the fact, and closes its
+    /// mailbox when it stops. `Some` says the wait ended without the fact
+    /// recorded: an interrupt arrived (`Cut(Some)`), or the actor is gone
+    /// (`Cut(None)`).
+    async fn report_and_wait(
+        &self,
+        report: Report,
+        ack: oneshot::Receiver<()>,
+        interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
+    ) -> Option<Step<()>> {
+        if self.actor.send(report).await.is_err() {
+            return Some(Step::Cut(None));
+        }
+        tokio::select! {
+            biased;
+            next = interrupts.recv() => Some(Step::Cut(next)),
+            acked = ack => acked.is_err().then_some(Step::Cut(None)),
+            () = self.actor.closed() => Some(Step::Cut(None)),
+        }
     }
 
     /// Where and how the thread's sessions run. The folder is its
@@ -459,19 +539,19 @@ impl Runner {
     /// trusted is trusted: a thread with no project and an ask are not.
     async fn place(&self) -> Result<Place, String> {
         let thread = self.thread;
-        let (project, tools) = self
+        let (project, tools, bot) = self
             .shared
             .store
             .run(move |s| {
                 s.read(|r| {
                     let Some(view) = r.thread(thread)? else {
-                        return Ok((None, Tools::all()));
+                        return Ok((None, Tools::all(), false));
                     };
                     let project: ProjectStream = r.load(view.project)?;
                     let project = project
                         .project()
                         .map(|p| (PathBuf::from(p.root()), p.is_trusted()));
-                    Ok((project, view.tools))
+                    Ok((project, view.tools, view.bot.is_some()))
                 })
             })
             .await
@@ -497,29 +577,53 @@ impl Runner {
             cwd,
             tools,
             trusted,
+            bot,
         })
     }
 
-    async fn open(&mut self, provider: &ProviderInstanceId) -> Result<(), String> {
+    async fn open(&mut self, profile: &ProfileId, whose: Whose) -> Result<(), String> {
         let driver = self
             .shared
             .drivers
-            .get(provider)
-            .ok_or_else(|| format!("no provider instance `{}`", provider.0))?;
+            .get(profile)
+            .ok_or_else(|| format!("no profile `{}`", profile.0))?;
         // The place first: a turn that cannot open closes no other
         // thread's idle session for nothing.
         let Place {
             cwd,
             tools,
             trusted,
+            bot,
         } = self.place().await?;
-        let slot = self.shared.sessions.acquire(provider).await;
-        let open = driver.open_session(OpenSession { cwd, trusted });
+        let slot = self.shared.sessions.acquire(profile).await;
+        // A bot's thread may call the agent tool endpoint, with a token of
+        // its own that works for as long as this session is open.
+        let grant = (bot && self.shared.tool_endpoint.is_some())
+            .then(|| self.shared.tokens.grant(self.thread));
+        let tools_endpoint =
+            self.shared
+                .tool_endpoint
+                .clone()
+                .zip(grant.as_ref())
+                .map(|(url, grant)| ToolEndpoint {
+                    url,
+                    token: grant.token().to_owned(),
+                });
+        let started = steps::session_opened(whose, profile, &cwd);
+        let open = driver.open_session(OpenSession {
+            cwd,
+            trusted,
+            thread: self.thread,
+            tools: tools_endpoint,
+        });
         let session = within(self.shared.timeouts.call, "open_session", open).await?;
+        self.shared.steps.record(started);
         self.session = Some(Live {
-            instance: provider.clone(),
+            profile: profile.clone(),
+            whose,
             tools,
             trusted,
+            grant,
             runtime: session.runtime,
             events: session.events,
             state: SessionState {
@@ -527,6 +631,7 @@ impl Runner {
                 broken: false,
                 ended: false,
                 idle_since: Instant::now(),
+                wait: ModelWait::new(self.shared.steps.clone(), whose),
                 slot,
             },
         });
@@ -551,6 +656,12 @@ impl Runner {
             return;
         }
         let thread = self.thread;
+        // The wait for the model begins as the answer goes out, for the
+        // reason the prompt's does: the harness's next events flow while
+        // this call is in flight.
+        if let Some(live) = self.session.as_mut() {
+            live.state.wait.answered();
+        }
         let step = self
             .on_session("answer", self.shared.timeouts.call, interrupts, |s| {
                 s.answer(thread, request, answer)
@@ -561,14 +672,17 @@ impl Runner {
             Step::Done(Err(e)) => (Answered::Refused(e), None),
             Step::Cut(next) => {
                 let by = if next.is_some() {
-                    "interrupted before the provider took it"
+                    "interrupted before the harness took it"
                 } else {
-                    "the session closed before the provider took it"
+                    "the session closed before the harness took it"
                 };
                 (Answered::Refused(by.to_owned()), next)
             }
         };
         if matches!(outcome, Answered::Refused(_)) {
+            if let Some(live) = self.session.as_mut() {
+                live.state.wait.stop(WaitEnd::AnswerRefused);
+            }
             self.end_turn(turn).await;
         }
         self.report(effect, Done::Answered(outcome)).await;
@@ -577,8 +691,8 @@ impl Runner {
         }
     }
 
-    /// Asks the provider to stop the turn. Any failure, not only a timeout,
-    /// closes the session, which ends the turn. A provider that declares no
+    /// Asks the harness to stop the turn. Any failure, not only a timeout,
+    /// closes the session, which ends the turn. A harness that declares no
     /// interrupt is not asked: its session is closed. A turn no session runs has
     /// either ended or not started; one that has not is never started. A
     /// further interrupt, or the runner stopping, cuts the call short and
@@ -590,8 +704,8 @@ impl Runner {
     ) {
         let mut next = Some(first);
         while let Some(Interrupt { effect, turn }) = next.take() {
-            if !self.provider_interrupts() {
-                // Closing drops the turn's end. One the provider already
+            if !self.harness_interrupts() {
+                // Closing drops the turn's end. One the harness already
                 // reported is passed on first, so it stands.
                 self.forward_reported().await;
             }
@@ -599,8 +713,8 @@ impl Runner {
                 .session
                 .as_ref()
                 .is_some_and(|live| live.state.turn == Some(turn));
-            if runs && !self.provider_interrupts() {
-                // The provider reports a turn it was not asked to stop as
+            if runs && !self.harness_interrupts() {
+                // The harness reports a turn it was not asked to stop as
                 // failed when its process goes. The user asked for this
                 // end, so that report is dropped and the session's end
                 // settles the turn.
@@ -651,12 +765,12 @@ impl Runner {
         }
     }
 
-    /// Whether the live session's provider declares that it stops a turn on
+    /// Whether the live session's harness declares that it stops a turn on
     /// request.
-    fn provider_interrupts(&self) -> bool {
+    fn harness_interrupts(&self) -> bool {
         self.session
             .as_ref()
-            .and_then(|live| self.shared.drivers.get(&live.instance))
+            .and_then(|live| self.shared.drivers.get(&live.profile))
             .is_some_and(|driver| driver.capabilities().has(Feature::Interrupt))
     }
 
@@ -665,18 +779,24 @@ impl Runner {
     ///
     /// A turn's end reported during the close is passed on once the session
     /// is dropped, which terminates its process group: a turn settles only
-    /// once its provider is gone. The end of the turn being ended
+    /// once its harness is gone. The end of the turn being ended
     /// ([`Self::end_turn`]) is dropped.
     async fn close(&mut self) {
         let Some(live) = self.session.take() else {
             return;
         };
         let Live {
+            profile,
+            whose,
             runtime,
             mut events,
             mut state,
+            grant,
             ..
         } = live;
+        // The session is closing, so its token stops working before its
+        // process is gone.
+        drop(grant);
         let limit = self.shared.timeouts.call;
         let mut held = Vec::new();
         let mut closing = Box::pin(tokio::time::timeout(limit, runtime.close()));
@@ -695,7 +815,7 @@ impl Runner {
             tracing::warn!(
                 thread = %self.thread,
                 ?limit,
-                "the provider session did not close in time; dropping it"
+                "the harness session did not close in time; dropping it"
             );
         }
         while let Ok(event) = events.try_recv() {
@@ -706,6 +826,10 @@ impl Runner {
         for event in held {
             forward(&self.actor, &mut state, event).await;
         }
+        state.wait.stop(WaitEnd::SessionClosed);
+        self.shared
+            .steps
+            .record(steps::session_closed(whose, &profile, state.turn, closed));
         let _ = self
             .actor
             .send(Report::Ended {
@@ -719,21 +843,22 @@ impl Runner {
     async fn pass_closing(
         &self,
         state: &mut SessionState,
-        held: &mut Vec<ProviderEvent>,
-        event: ProviderEvent,
+        held: &mut Vec<HarnessEvent>,
+        event: HarnessEvent,
     ) {
         match &event {
-            ProviderEvent::TurnEnded { turn, .. } if Some(*turn) == self.ending => {}
-            ProviderEvent::TurnEnded { .. } => held.push(event),
+            HarnessEvent::TurnEnded { turn, .. } if Some(*turn) == self.ending => {}
+            HarnessEvent::TurnEnded { .. } => held.push(event),
             _ => forward(&self.actor, state, event).await,
         }
     }
 }
 
-/// Passes an event to the actor, noting a turn its provider ended. Waits
-/// for room: a busy actor slows the provider's reader.
-async fn forward(actor: &mpsc::Sender<Report>, state: &mut SessionState, event: ProviderEvent) {
-    if let ProviderEvent::TurnEnded {
+/// Passes an event to the actor, noting a turn its harness ended. Waits
+/// for room: a busy actor slows the harness's reader.
+async fn forward(actor: &mpsc::Sender<Report>, state: &mut SessionState, event: HarnessEvent) {
+    state.wait.on_event(&event);
+    if let HarnessEvent::TurnEnded {
         turn, disposition, ..
     } = &event
     {
@@ -747,7 +872,7 @@ async fn forward(actor: &mpsc::Sender<Report>, state: &mut SessionState, event: 
     let _ = actor.send(Report::Event(event)).await;
 }
 
-async fn next_event(live: Option<&mut Live>) -> Option<ProviderEvent> {
+async fn next_event(live: Option<&mut Live>) -> Option<HarnessEvent> {
     match live {
         Some(live) if !live.state.ended => live.events.recv().await,
         _ => std::future::pending().await,
@@ -768,17 +893,17 @@ async fn sleep_until(at: Option<Instant>) {
     }
 }
 
-/// Runs a provider call against its deadline.
+/// Runs a harness call against its deadline.
 async fn within<T>(
     limit: Duration,
     call: &str,
-    future: impl Future<Output = Result<T, ProviderError>>,
+    future: impl Future<Output = Result<T, HarnessError>>,
 ) -> Result<T, String> {
     match tokio::time::timeout(limit, future).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(e)) => Err(format!("{call}: {e}")),
         Err(_) => Err(format!(
-            "the provider did not answer {call} within {limit:?}"
+            "the harness did not answer {call} within {limit:?}"
         )),
     }
 }

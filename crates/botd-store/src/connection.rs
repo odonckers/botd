@@ -8,7 +8,7 @@ use crate::codec::params;
 use crate::error::StoreError;
 use crate::meta::log_is;
 use crate::read::Reader;
-use crate::schema::WRITE_LOCK;
+use crate::schema::{MAKE_WRITE_LOCK, WRITE_LOCK_DDL, WRITE_LOCK_TABLE};
 use crate::target::Target;
 
 /// The oldest PostgreSQL server the store runs on, as `server_version_num`.
@@ -17,6 +17,7 @@ const MIN_SERVER_VERSION: u32 = 160_000;
 /// How long a statement waits for a lock another connection holds, before
 /// it fails with [`ErrorKind::Busy`](crate::ErrorKind::Busy). Every write waits
 /// for the write lock, so this is how long a writer waits for another writer.
+/// Only a writer holds that lock: see [`WRITE_LOCK_TABLE`].
 pub(crate) const LOCK_TIMEOUT: &str = "5s";
 
 /// `store.durability`: when a commit is flushed to disk.
@@ -150,11 +151,51 @@ pub(crate) fn open(target: &Target, durability: Option<Durability>) -> Result<Cl
 /// came before it, so it can number the next event with `max + 1`, and
 /// sequences have no gaps and follow commit order. The lock lasts until the
 /// transaction ends, and a wait for it gives up after [`LOCK_TIMEOUT`].
+///
+/// The lock is [`WRITE_LOCK_TABLE`], which no reader role may lock, so no
+/// question an agent asks can hold a writer up.
 pub(crate) fn begin_write(client: &mut Client) -> Result<Transaction<'_>, StoreError> {
     let mut tx = client
         .build_transaction()
         .isolation_level(IsolationLevel::ReadCommitted)
         .start()?;
-    tx.execute("SELECT pg_advisory_xact_lock($1)", params![WRITE_LOCK])?;
+    lock_writes(&mut tx)?;
     Ok(tx)
+}
+
+/// Starts the write transaction a migration runs in, making the write lock
+/// first if the database has none, which a database of an earlier build and
+/// an empty one both lack.
+///
+/// Two opens of an empty database could both make the table, so the one
+/// that finds it missing makes it under an advisory lock, in its own
+/// transaction, which is the migration's: either the table and the schema
+/// both commit or neither does. Once the table exists nothing takes the
+/// advisory lock again, so a role that holds the key blocks no open of a
+/// database that has been opened before. Reader roles are made after the
+/// open that makes the table, so none can hold the key while it is missing.
+pub(crate) fn begin_migration(client: &mut Client) -> Result<Transaction<'_>, StoreError> {
+    let mut tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::ReadCommitted)
+        .start()?;
+    let made: bool = tx
+        .query_one(
+            "SELECT to_regclass($1) IS NOT NULL",
+            params![format!("public.{WRITE_LOCK_TABLE}")],
+        )?
+        .try_get(0)?;
+    if !made {
+        tx.execute("SELECT pg_advisory_xact_lock($1)", params![MAKE_WRITE_LOCK])?;
+        // The one that held the key first has committed the table by now, and
+        // `IF NOT EXISTS` leaves it be.
+        tx.batch_execute(WRITE_LOCK_DDL)?;
+    }
+    lock_writes(&mut tx)?;
+    Ok(tx)
+}
+
+fn lock_writes(tx: &mut Transaction<'_>) -> Result<(), StoreError> {
+    tx.batch_execute(&format!("LOCK TABLE {WRITE_LOCK_TABLE} IN EXCLUSIVE MODE"))?;
+    Ok(())
 }

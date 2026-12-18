@@ -11,8 +11,8 @@ mod support;
 use std::collections::BTreeMap;
 
 use botd_domain::{
-    ApprovalAction, ClosedStatus, CommandId, EngineCommand, ItemId, ItemOutcome, ItemResult,
-    PermissionMode, ProjectCommand, ProjectStream, ProviderContent, Question, QuestionAnswer,
+    ApprovalAction, ClosedStatus, CommandId, EngineCommand, HarnessContent, ItemId, ItemOutcome,
+    ItemResult, PermissionMode, ProjectCommand, ProjectStream, Question, QuestionAnswer,
     RequestAnswer, RequestDetails, RequestId, RequestOption, StreamId, ThreadCommand, ThreadStream,
     Timestamp, TurnCheckpoint, TurnId, TurnOutcome, Usage,
 };
@@ -91,7 +91,7 @@ enum Step {
     Project(ProjectCommand),
     Thread {
         thread: u8,
-        cmd: Cmd,
+        cmd: Box<Cmd>,
         owes_effect: bool,
     },
     /// Carries out the pending effect at this index (mod the count) on its thread.
@@ -104,18 +104,18 @@ fn arb_turn() -> impl Strategy<Value = TurnId> {
     (0..TURNS).prop_map(turn)
 }
 
-fn arb_content() -> impl Strategy<Value = ProviderContent> {
+fn arb_content() -> impl Strategy<Value = HarnessContent> {
     prop_oneof![
-        Just(ProviderContent::AssistantMessage {
+        Just(HarnessContent::AssistantMessage {
             text: "a".to_owned()
         }),
-        Just(ProviderContent::Reasoning {
+        Just(HarnessContent::Reasoning {
             text: "r".to_owned()
         }),
-        Just(ProviderContent::Command {
+        Just(HarnessContent::Command {
             command: "ls".to_owned(),
         }),
-        Just(ProviderContent::Tool {
+        Just(HarnessContent::Tool {
             name: "grep".to_owned(),
             input: serde_json::json!({"pattern": "fn", "paths": ["a", "b"]}),
         }),
@@ -249,7 +249,7 @@ fn arb_step() -> impl Strategy<Value = Step> {
                 2 => arb_client().prop_map(Cmd::Client),
                 3 => arb_engine().prop_map(Cmd::Engine),
             ], prop::bool::weighted(0.2))
-            .prop_map(|(thread, cmd, owes_effect)| Step::Thread { thread, cmd, owes_effect }),
+            .prop_map(|(thread, cmd, owes_effect)| Step::Thread { thread, cmd: Box::new(cmd), owes_effect }),
         1 => any::<usize>().prop_map(Step::CarryOutEffect),
         1 => any::<usize>().prop_map(Step::Retry),
     ]
@@ -259,7 +259,7 @@ fn arb_script() -> impl Strategy<Value = Vec<Step>> {
     prop::collection::vec(arb_step(), 0..250).prop_map(|steps| {
         let creates = (0..THREADS).map(|thread| Step::Thread {
             thread,
-            cmd: Cmd::Client(create_thread()),
+            cmd: Box::new(Cmd::Client(create_thread())),
             owes_effect: false,
         });
         std::iter::once(Step::Project(create_project()))
@@ -294,6 +294,7 @@ fn carry_out_effect(store: &mut Store, threads: &mut [ThreadStream], k: usize, a
     let batch = Batch {
         command: e.command,
         recorded_at: at,
+        steps: vec![],
         decision: Decision::Accept {
             events: vec![],
             effects: vec![],
@@ -325,6 +326,7 @@ fn run(store: &mut Store, script: &[Step]) {
                 let batch = Batch {
                     command: id,
                     recorded_at: at,
+                    steps: vec![],
                     decision: decision(project.decide(cmd), vec![]),
                 };
                 let c = store.commit(project, batch).expect("commit");
@@ -337,7 +339,7 @@ fn run(store: &mut Store, script: &[Step]) {
                 owes_effect,
             } => {
                 let t = usize::from(*thread);
-                let decided = match cmd {
+                let decided = match &**cmd {
                     Cmd::Client(c) => threads[t].decide(c),
                     Cmd::Engine(c) => threads[t].decide_engine(c),
                 };
@@ -350,6 +352,7 @@ fn run(store: &mut Store, script: &[Step]) {
                 let batch = Batch {
                     command: id,
                     recorded_at: at,
+                    steps: vec![],
                     decision: decision(decided, effects),
                 };
                 let state =
@@ -439,7 +442,7 @@ fn opening_with_stale_read_models_rebuilds_them() {
     let script: Vec<Step> = std::iter::once(Step::Project(create_project()))
         .chain((0..THREADS).map(|thread| Step::Thread {
             thread,
-            cmd: Cmd::Client(create_thread()),
+            cmd: Box::new(Cmd::Client(create_thread())),
             owes_effect: true,
         }))
         .collect();
