@@ -35,7 +35,8 @@ export default defineConfig({
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
   // The sidebar is sorted by kind of page, so each section can take more
   // pages without a rename: do something first, then guides by task, the
-  // ideas behind botd, lookups, the protocol specifications, and the project.
+  // ideas behind botd, lookups, building your own part of botd on its
+  // protocols, and the project.
   // The landing page routes each kind of reader to one of them.
   navigation: {
     sidebar: [
@@ -46,25 +47,34 @@ export default defineConfig({
         items: [
           "/ask",
           "/bots",
-          "/tasks",
           "/souls",
           "/memory",
-          "/log",
+          "/tasks",
           "/trust",
-          "/claude-plan",
+          "/log",
           { label: "Ways to work", root: "/workflows", items: ["/workflows/rex", "/workflows/terminal", "/tools"] },
         ],
       },
       { label: "Concepts", root: "/concepts", items: ["/why", "/architecture"] },
       { label: "Reference", root: "/reference", items: ["/configuration", "/keys", "/providers", "/botmemd"] },
       {
-        label: "Specifications",
-        root: "/specs",
+        label: "Build on botd",
+        root: "/build",
         items: [
-          { label: "Wire protocol", root: "/specs/wire", items: ["/specs/wire/framing", "/specs/wire/frames"] },
-          "/specs/agent-tools",
-          "/specs/priming",
-          "/specs/memory",
+          "/build/front-end",
+          "/build/memory-server",
+          {
+            label: "Specifications",
+            root: "/specs",
+            items: [
+              "/specs/wire",
+              "/specs/wire/framing",
+              "/specs/wire/frames",
+              "/specs/agent-tools",
+              "/specs/priming",
+              "/specs/memory",
+            ],
+          },
         ],
       },
       {
@@ -86,6 +96,7 @@ export default defineConfig({
   // Pages that moved keep their old addresses working.
   redirects: [
     { from: "/about", to: "/concepts", status: 301 },
+    { from: "/claude-plan", to: "/providers#claude", status: 301 },
     { from: "/protocol", to: "/specs/wire", status: 301 },
     { from: "/protocol/framing", to: "/specs/wire/framing", status: 301 },
     { from: "/protocol/frames", to: "/specs/wire/frames", status: 301 },
