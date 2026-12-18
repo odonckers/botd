@@ -154,7 +154,7 @@ The adapter may not reach botd's store, so it keeps each conversation as a file 
 
 Every thread operation is real, not emulated:
 
-- **Resume** reads the file. A thread whose file is gone cannot resume, and botd says so.
+- **Resume** reads the file. A thread whose file is gone cannot resume, and botd says so. A last line that a crash cut short is cut off the file, so nothing is ever glued onto it, and every line is on disk before the loop acts on it. A tool call that never got a reply, as a crash leaves it, is answered with an "interrupted" reply in the next request, so the server does not refuse it. A recorded id that is not a plain conversation id is a broken thread.
 - **Steer** adds your message before the model's next call. A message that arrives after the loop decided to stop waits for the next turn, and so does one with an attachment.
 - **Rollback** appends a line that points back at the end of a turn, or at the start. Nothing is rewritten, so the file keeps what was cut.
 - **Fork** copies the entries up to a turn into a file of its own for the new thread.
@@ -173,11 +173,17 @@ botd's own tools, one set for every model, one kind each. `tools` in a profile, 
 | `shell` | `bash` |
 | `web` | `fetch`, and `search` where a search script is configured |
 
-The agent tool endpoint's tools (`bot` commands, `message_bot`, memory and the rest) reach the model whatever the kinds. The loop is a small MCP client over HTTP for the endpoint: it lists the tools when the thread's first turn starts and offers them as `botd__<name>`. They run without asking, as they do for Claude Code. If the endpoint does not answer, the turn fails and says so. Skills are not built yet, so the loop offers none.
+The agent tool endpoint's tools (`bot` commands, `message_bot`, memory and the rest) reach the model whatever the kinds. The loop is a small MCP client over HTTP for the endpoint: it lists the tools when the thread's first turn starts and offers them as `botd__<name>`. They run without asking, as they do for Claude Code. The endpoint is on this machine, so it is reached without any proxy, and its token never passes through one. If the endpoint does not answer, the turn fails and says so. Skills are not built yet, so the loop offers none.
 
 Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any provider process. An interrupt, or closing the session, kills the group, and anything a command left running ends with the command. Its environment is the instance's, less the API key: a command never sees the key. Standard error joins standard output, and the model gets the last 2000 lines or 50 KiB. `read`, `grep` and `find` give the first 2000 lines or 50 KiB, and say how to ask for more.
 
-botd runs no sandbox of its own at first, and a path may name any file you can, so `bash` needs approval in every mode but `full_access`, and the docs say so plainly. `fetch` asks nothing in any mode: a thread you give `web` can send a URL anywhere, and the page it fetches can say what to fetch next.
+botd runs no sandbox of its own at first, and a path may name any file you can, so `bash` needs approval in every mode but `full_access`, and the docs say so plainly. A thread you give `web` can send a URL out, and the page it fetches can say what to fetch next, so three limits hold in every mode:
+
+- **Credentials stay closed.** `read`, `grep`, `find`, `ls`, `edit` and `write` refuse the files in the `env_files` of every configured instance, and `/proc/self` and the daemon's own `/proc/<pid>`, by any name: a relative path, a symlink, a hard link. Leaving the thread's folder is allowed, and `bash` is not covered, so it asks in the modes that ask.
+- **Secrets are stripped.** Every key and token botd holds is replaced with `[redacted]` in what a tool brings back, before it goes to the model or the conversation file: the key of the instance, the values of `env`, `env_files` and `inherit_env` of every configured instance, and the thread's tool token. A secret shorter than six characters is left alone, as in the activity log.
+- **`fetch` stays off this machine's network.** It refuses loopback, private (`10/8`, `172.16/12`, `192.168/16`), shared (`100.64/10`), link-local (`169.254/16`, `fe80::/10`), unique-local (`fc00::/7`), unspecified and multicast addresses, and IPv4-mapped forms of them, whether the URL writes the address, a name resolves to it, or a redirect points at it. The host of `base_url` and the hosts in `fetch_allow` are the exceptions. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names, so botd can check only an address written in the URL or a redirect. A body is read a chunk at a time and cut at 2 MiB.
+
+In `approval_required`, `fetch` asks before it runs and shows the URL. In the other modes it asks nothing.
 
 `search` needs a search backend, and botd does not pick one for you. `[providers.<instance>] search` names a script that takes a query and prints results, in the same form as the [routine scripts](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts). The script must be an executable file. botd runs it in the thread's folder with the instance's environment less the key, gives it the query as its one argument, and waits 60 seconds at most. With no script, `web` gives only `fetch`, and the model is offered no `search`.
 
@@ -187,11 +193,11 @@ The permission modes work as they do for every provider. botd asks you through t
 
 | Mode | Asks before |
 | --- | --- |
-| `approval_required` | every edit and every command |
+| `approval_required` | every edit, every command and every `fetch` |
 | `auto_accept_edits` | every command |
 | `full_access` | nothing |
 
-The ask is a request with two options, allow once and deny. A denied call is not run, and the model is told the user denied it. An interrupt withdraws a request that is open. There is no "always" option yet.
+The ask is a request with two options, allow once and deny. It names the file an edit or write would really touch, with symlinks resolved, and shows the lines an edit removes and adds or the start of what a write puts in the file, cut short. For a command it shows the command, and for `fetch` the URL. A denied call is not run, and the model is told the user denied it. An interrupt withdraws a request that is open. There is no "always" option yet.
 
 `auto` is not offered: it means the provider's own judgement of what to ask, and the API driver has none. botd does not invent one.
 
@@ -228,7 +234,7 @@ base_url = "http://127.0.0.1:11434/v1"   # Ollama
 - **Plan logins stay in their CLI.** A Claude, ChatGPT or Mistral plan is signed in to through the vendor's own CLI, by the one person who runs the server. botd drives that CLI unmodified and never touches the plan's tokens. The API driver never uses a plan login.
 - **API keys are yours to use directly.** The API driver sends your key only to the instance's `base_url`, from a key file in `env_files` or a variable in `inherit_env`. It never appears on a command line or in `bot log`.
 - **Shared bots run on keys.** A daemon with more than one member runs its bots on API keys or cloud accounts its owners hold, through any driver.
-- **Nothing else leaves the machine.** The API driver sends requests only to the configured `base_url`, to the pages a thread you gave `web` fetches, and, for `search`, through your search script. The key goes only to `base_url`. It reports nothing to anyone.
+- **Nothing else leaves the machine.** The API driver sends requests only to the configured `base_url`, to the pages a thread you gave `web` fetches, and, for `search`, through your search script. The key goes only to `base_url`, and botd's own tool endpoint, which is on this machine, is reached without any proxy so its token never passes through one. It reports nothing to anyone.
 
 ## Usage
 
