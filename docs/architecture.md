@@ -98,6 +98,7 @@ flowchart LR
     cmp_harness_5f_botd["harness_botd"]
     cmp_harness_5f_claude["harness_claude"]
     cmp_harness_5f_codex["harness_codex"]
+    cmp_harness_5f_pi["harness_pi"]
     cmp_memory["memory"]
     cmp_protocol["protocol"]
     cmp_server["server"]
@@ -112,6 +113,7 @@ flowchart LR
     cmp_git_5f_cli["git_cli"]
     cmp_memory_5f_server["memory_server"]
     cmp_model_5f_api["model_api"]
+    cmp_pi_5f_cli["pi_cli"]
     cmp_postgres["postgres"]
     cmp_rex["rex"]
   end
@@ -122,6 +124,7 @@ flowchart LR
   cmp_cli --> cmp_harness_5f_botd
   cmp_cli --> cmp_harness_5f_claude
   cmp_cli --> cmp_harness_5f_codex
+  cmp_cli --> cmp_harness_5f_pi
   cmp_cli --> cmp_server
   cmp_cli --> cmp_store
   cmp_cli --> cmp_tui
@@ -138,6 +141,8 @@ flowchart LR
   cmp_harness_5f_claude -->|"via harness_adapter"| cmp_harness_5f_api
   cmp_harness_5f_codex --> cmp_codex_5f_cli
   cmp_harness_5f_codex -->|"via harness_adapter"| cmp_harness_5f_api
+  cmp_harness_5f_pi -->|"via harness_adapter"| cmp_harness_5f_api
+  cmp_harness_5f_pi --> cmp_pi_5f_cli
   cmp_memory --> cmp_memory_5f_server
   cmp_server --> cmp_engine
   cmp_server -->|"via wire_protocol"| cmp_protocol

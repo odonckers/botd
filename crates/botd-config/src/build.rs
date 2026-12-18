@@ -168,12 +168,14 @@ fn plan_token_refused(name: &str) -> String {
 /// default binary. A `harness` of another kind on one of these names gets
 /// that harness's own default binary.
 ///
-/// `claude` and `codex` exist with no configuration. `mistral` exists only
-/// when the user writes its table, because starting its agent to ask what it
-/// can do takes time and a user who never configured it did not ask for that.
-const BUILTIN_PROFILES: [(&str, HarnessKind, &str); 3] = [
+/// `claude` and `codex` exist with no configuration. `mistral` and `pi` exist
+/// only when the user writes their table, because starting the agent to ask
+/// what it can do takes time and a user who never configured it did not ask
+/// for that.
+const BUILTIN_PROFILES: [(&str, HarnessKind, &str); 4] = [
     ("claude", HarnessKind::Claude, "claude"),
     ("codex", HarnessKind::Codex, "codex"),
+    ("pi", HarnessKind::Pi, "pi"),
     ("mistral", HarnessKind::Acp, "vibe-acp"),
 ];
 
@@ -234,7 +236,8 @@ fn build_profiles(
             .map_err(|e| vec![build_error(c.entries, &prefix, e)])?;
         let builtin = BUILTIN_PROFILES.iter().find(|(n, _, _)| *n == name);
         let Some(harness) = settings.harness.or(builtin.map(|(_, harness, _)| *harness)) else {
-            let message = "is required for a profile not named `claude`, `codex` or `mistral`";
+            let message =
+                "is required for a profile not named `claude`, `codex`, `pi` or `mistral`";
             c.report(&prefix, "harness", message.into());
             continue;
         };

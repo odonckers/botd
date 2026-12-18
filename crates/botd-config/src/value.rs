@@ -814,7 +814,7 @@ choice! {
         Custom = "custom",
     }
     /// The agent program a profile runs: a vendor's harness, or botd's own.
-    HarnessKind { Claude = "claude", Codex = "codex", Acp = "acp", Botd = "botd" }
+    HarnessKind { Claude = "claude", Codex = "codex", Pi = "pi", Acp = "acp", Botd = "botd" }
     /// The wire format a provider's API speaks.
     Api { Mistral = "mistral", Openai = "openai" }
     Rex { Auto = "auto", Off = "off" }

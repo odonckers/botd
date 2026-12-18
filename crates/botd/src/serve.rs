@@ -41,6 +41,7 @@ const BASICS: [&str; 15] = [
 /// adapter for. This is the only place adapters are named.
 ///
 /// The built-in `claude` and `codex` profiles exist with no configuration.
+/// `pi` exists only when its table is written.
 /// `mistral` is known by name but exists only when its table is written, so
 /// no ACP agent is started for a user who never configured one.
 /// One that `configured` does not name registers only when it can, and is
@@ -62,6 +63,7 @@ pub fn register(
             let driver = match profile.harness {
                 HarnessKind::Claude => claude(name, profile, ledger),
                 HarnessKind::Codex => Err("this build has no codex adapter".to_owned()),
+                HarnessKind::Pi => pi(name, profile, ledger, data_dir),
                 HarnessKind::Acp => acp(name, profile, ledger),
                 HarnessKind::Botd => botd(name, profile, ledger, data_dir, &credentials),
             };
@@ -117,6 +119,33 @@ fn claude(
         ProfileId(name.to_owned()),
         program,
         &env,
+        Arc::clone(ledger),
+    ))
+}
+
+/// The driver of a pi instance, which keeps its session files under
+/// `data_dir`. It starts no process until a probe or a session needs one.
+fn pi(
+    name: &str,
+    profile: &Profile,
+    ledger: &Arc<ProcessLedger>,
+    data_dir: &Path,
+) -> Result<Arc<dyn HarnessDriver>, String> {
+    let settings = botd_harness_pi::Settings {
+        program: executable(&profile.binary)?,
+        env: environment(profile)?,
+        home: home(profile)?,
+        data_dir: data_dir.to_owned(),
+    };
+    if !profile.settings.args.is_empty() {
+        eprintln!(
+            "botd: profile `{name}`: `args` is ignored: the pi adapter builds the \
+             command line itself"
+        );
+    }
+    Ok(botd_harness_pi::driver(
+        ProfileId(name.to_owned()),
+        settings,
         Arc::clone(ledger),
     ))
 }

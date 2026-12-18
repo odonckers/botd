@@ -170,6 +170,7 @@ dependencies = [
  "botd-harness-botd",
  "botd-harness-claude",
  "botd-harness-codex",
+ "botd-harness-pi",
  "botd-server",
  "botd-store",
  "botd-tui",
@@ -297,6 +298,18 @@ name = "botd-harness-codex"
 version = "0.1.0"
 dependencies = [
  "botd-harness",
+]
+
+[[package]]
+name = "botd-harness-pi"
+version = "0.1.0"
+dependencies = [
+ "botd-harness",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

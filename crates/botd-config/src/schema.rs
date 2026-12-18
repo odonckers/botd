@@ -257,9 +257,9 @@ table! {
     /// `[profiles.<profile>]`. Read by the server. One setup of one harness, with its own sign-in
     /// and settings.
     ProfileTable {
-        /// The harness the profile runs: `claude` (Claude Code), `codex`, `acp` (any Agent Client
-        /// Protocol agent) or `botd` (botd's own harness, which needs a `provider`). Required for
-        /// any profile not named `claude`, `codex` or `mistral`.
+        /// The harness the profile runs: `claude` (Claude Code), `codex`, `pi`, `acp` (any Agent
+        /// Client Protocol agent) or `botd` (botd's own harness, which needs a `provider`). Required for
+        /// any profile not named `claude`, `codex`, `pi` or `mistral`.
         harness: HarnessKind = (? "the profile name"), Boot, Machine;
         /// Turn the profile off without deleting its table. Threads on a disabled profile stay
         /// readable.
@@ -268,9 +268,9 @@ table! {
         display_name: String = r#""""#, Live, Machine;
         /// The harness's executable, as a path or a name looked up on `PATH`. The `botd` harness
         /// runs none.
-        binary: String = (? r#"`"claude"`, `"codex"` or `"vibe-acp"`"#), Live, Machine;
-        /// The harness's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
-        /// `VIBE_HOME`: an absolute path or one under `~/`. Empty means the harness's default. Set
+        binary: String = (? r#"`"claude"`, `"codex"`, `"pi"` or `"vibe-acp"`"#), Live, Machine;
+        /// The harness's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+        /// `PI_CODING_AGENT_DIR` or `VIBE_HOME`: an absolute path or one under `~/`. Empty means the harness's default. Set
         /// it to give a profile its own sign-in. An `acp` agent botd does not know has no such
         /// variable, so `home` is refused for it.
         home: MaybePath = r#""""#, Live, Machine;

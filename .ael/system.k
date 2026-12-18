@@ -145,10 +145,10 @@ ael.Constraint("unix_first") {
 
 ael.Constraint("harness_protocols") {
     title = "Harness CLIs set the protocol"
-    statement = "Each harness is reached through the stdio protocol its own CLI exposes, at the versions the adapter declares it supports. An ACP agent is reached through the Agent Client Protocol, at the protocol version botd speaks."
+    statement = "Each harness is reached through the stdio protocol its own CLI exposes, at the versions the adapter declares it supports. An ACP agent is reached through the Agent Client Protocol, at the protocol version botd speaks. pi is reached through its RPC mode, with commands the adapter checks pi answers, and a pi that does not is reported, never guessed at."
     rationale = "botd does not control these protocols. An adapter must detect an unsupported CLI version and report it, never guess."
     category = "compatibility"
-    scope = [ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp")]
+    scope = [ref.component("harness_claude"), ref.component("harness_codex"), ref.component("harness_acp"), ref.component("harness_pi")]
 }
 
 # ---- Cross-cutting invariants ----------------------------------------------
@@ -211,6 +211,7 @@ ael.Component("domain") {
         ael.Forbid(ref.component("harness_claude")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("harness_pi")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("harness_botd")) { per = [ref.decision("pure_domain_core")] }
     ]
 }
@@ -232,6 +233,7 @@ ael.Component("config") {
         ael.Forbid(ref.component("harness_claude")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("harness_codex")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("harness_botd")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("protocol")) { reason = "Config is a leaf below the protocol and the client runtime." }
         ael.Forbid(ref.component("client")) { reason = "Config is a leaf below the protocol and the client runtime." }
@@ -260,6 +262,7 @@ ael.Component("store") {
         ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
     ]
 }
@@ -283,6 +286,7 @@ ael.Component("harness_api") {
         ael.Forbid(ref.component("harness_claude")) { reason = "The interface is below every adapter." }
         ael.Forbid(ref.component("harness_codex")) { reason = "The interface is below every adapter." }
         ael.Forbid(ref.component("harness_acp")) { reason = "The interface is below every adapter." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "The interface is below every adapter." }
         ael.Forbid(ref.component("harness_botd")) { reason = "The interface is below every adapter." }
     ]
 }
@@ -299,6 +303,7 @@ ael.Component("harness_claude") {
     forbids = [
         ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
@@ -322,6 +327,7 @@ ael.Component("harness_codex") {
     forbids = [
         ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
@@ -344,6 +350,31 @@ ael.Component("harness_acp") {
     ]
     forbids = [
         ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
+        ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
+        ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
+        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
+    ]
+}
+
+ael.Component("harness_pi") {
+    title = "pi adapter"
+    statement = "Drives pi, a small open coding agent with many inference providers, through `pi --mode rpc` as a child process and maps its JSON-line commands, responses and events to normalized harness events. pi asks before nothing, so the adapter offers only the full_access permission mode."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
+        ael.Use(ref.component("pi_cli")) { purpose = "Spawns pi in its RPC mode and speaks JSON lines on its stdio." }
+    ]
+    forbids = [
+        ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
@@ -363,12 +394,13 @@ ael.Component("harness_botd") {
     runtime = "in_process_rust_crate"
     uses = [
         ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
-        ael.Use(ref.component("model_api")) { purpose = "Sends the conversation and reads the streamed reply, with the instance's key." }
+        ael.Use(ref.component("model_api")) { purpose = "Sends the conversation and reads the streamed reply, with the provider's key." }
     ]
     forbids = [
         ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted. The conversation file is the adapter's own record, in botd's data folder." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
@@ -397,6 +429,7 @@ ael.Component("vcs") {
         ael.Forbid(ref.component("harness_claude")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_codex")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_acp")) { reason = "vcs runs git and knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_botd")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("protocol")) { reason = "vcs has no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "vcs has no knowledge of clients." }
@@ -427,6 +460,7 @@ ael.Component("engine") {
         ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("protocol")) { per = [ref.decision("engine_is_a_library")] }
         ael.Forbid(ref.component("server")) { per = [ref.decision("engine_is_a_library")] }
@@ -454,6 +488,7 @@ ael.Component("protocol") {
         ael.Forbid(ref.component("harness_claude")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("harness_codex")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("harness_acp")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("harness_botd")) { reason = "The protocol crate is linked into clients, which must not link server code." }
     ]
 }
@@ -476,6 +511,7 @@ ael.Component("server") {
         ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("client")) { reason = "The two ends share only the protocol crate." }
         ael.Forbid(ref.component("tui")) { reason = "The two ends share only the protocol crate." }
@@ -504,6 +540,7 @@ ael.Component("client") {
         ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("clients_see_only_the_wire")] }
     ]
 }
@@ -534,6 +571,7 @@ ael.Component("tui") {
         ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("clients_see_only_the_wire")] }
     ]
 }
@@ -549,6 +587,7 @@ ael.Component("cli") {
         ael.Use(ref.component("harness_claude")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("harness_codex")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("harness_acp")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("harness_pi")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("harness_botd")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands: `bot backup` and `bot restore` dump and load it, and `botd status` asks it for its version and size." }
         ael.Use(ref.component("tui")) { purpose = "The default command." }
@@ -580,6 +619,7 @@ ael.Component("memory") {
         ael.Forbid(ref.component("harness_claude")) { reason = "Memory knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_codex")) { reason = "Memory knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Memory knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "Memory knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_botd")) { reason = "Memory knows nothing about harnesses." }
     ]
 }
@@ -609,6 +649,13 @@ ael.Component("codex_cli") {
 ael.Component("acp_agent") {
     title = "ACP agent"
     statement = "An executable that speaks the Agent Client Protocol on its stdio, installed and signed in by the user: Mistral Vibe's `vibe-acp`, or any other agent the user configures."
+    external = True
+    runtime = "subprocess_cli"
+}
+
+ael.Component("pi_cli") {
+    title = "pi"
+    statement = "The pi coding agent's executable and its RPC mode, installed by the user and signed in with pi's own flow or an API key."
     external = True
     runtime = "subprocess_cli"
 }
@@ -1071,7 +1118,7 @@ impl.Bind(ref.component("harness_api").operation("drive_session")) {
         impl.symbol("shutdown_returns_while_a_binding_waits_unread", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "Shutdown returns while the harness's binding of the thread waits unread in the actor's mailbox, and no process or ledger entry is left.")
         impl.symbol("an_interrupt_before_a_queued_start_keeps_the_turn_from_the_harness", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt that reaches a turn's start while it waits behind an idle session's close ends the turn interrupted without the harness getting it, and the thread runs the next turn.")
         impl.symbol("a_turn_that_leaves_its_thread_broken_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "A turn the harness ends with its native thread broken closes the session though the process would run on, and the next turn gets a new process.")
-        impl.symbol("a_turn_on_another_instance_gets_a_session_of_its_own", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A turn for another profile does not run on the session the last turn left open; that instance opens its own.")
+        impl.symbol("a_turn_on_another_instance_gets_a_session_of_its_own", file = "crates/botd-engine/src/actor/tests.rs", purpose = "A turn for another profile does not run on the session the last turn left open; that profile opens its own.")
     ]
 }
 
@@ -1085,6 +1132,10 @@ impl.Bind(ref.component("harness_codex")) {
 
 impl.Bind(ref.component("harness_acp")) {
     owns = [impl.glob("crates/botd-harness-acp/**")]
+}
+
+impl.Bind(ref.component("harness_pi")) {
+    owns = [impl.glob("crates/botd-harness-pi/**")]
 }
 
 impl.Bind(ref.component("harness_botd")) {
@@ -1134,9 +1185,9 @@ impl.Bind(ref.component("engine").operation("dispatch")) {
     verified_by = [
         impl.symbol("a_turn_runs_from_message_to_settled", file = "crates/botd-engine/tests/turn.rs", purpose = "A sent message runs through the real store and the fake harness as a real process to a settled turn, with the exact stored event sequence, its items, usage and the native thread recorded.")
         impl.symbol("a_message_sent_again_with_its_id_changes_nothing", file = "crates/botd-engine/tests/turn.rs", purpose = "Dispatching a message again with its command id returns the first outcome and stores nothing.")
-        impl.symbol("a_command_the_profile_does_not_allow_is_rejected", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A thread on an instance that is not configured, and a permission mode the instance does not declare are rejected with a stored rejection that a retry under the same id gets back.")
-        impl.symbol("an_interrupt_of_a_harness_that_has_none_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt on an instance that declares no interrupt is accepted and never sent; the engine closes the session, the turn ends interrupted, the process is gone and the next turn gets a new one.")
-        impl.symbol("an_interrupt_does_not_drop_an_end_the_harness_already_reported", file = "crates/botd-engine/src/actor/tests.rs", purpose = "On an instance with no interrupt, a turn end the harness reported before the interrupt arrived is passed on with its outcome, and the close that follows ends no turn.")
+        impl.symbol("a_command_the_profile_does_not_allow_is_rejected", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A thread on a profile that is not configured, and a permission mode the profile does not declare are rejected with a stored rejection that a retry under the same id gets back.")
+        impl.symbol("an_interrupt_of_a_harness_that_has_none_closes_the_session", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt on a profile that declares no interrupt is accepted and never sent; the engine closes the session, the turn ends interrupted, the process is gone and the next turn gets a new one.")
+        impl.symbol("an_interrupt_does_not_drop_an_end_the_harness_already_reported", file = "crates/botd-engine/src/actor/tests.rs", purpose = "On a profile with no interrupt, a turn end the harness reported before the interrupt arrived is passed on with its outcome, and the close that follows ends no turn.")
         impl.symbol("commands_after_shutdown_are_unavailable", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "After shutdown, commands for a known and an unknown thread are Unavailable, nothing is stored and no harness starts.")
         impl.symbol("an_interrupt_stops_the_turn_and_the_session_takes_the_next", file = "crates/botd-engine/tests/session.rs", purpose = "An interrupt of a running turn reaches the harness once and ends the turn interrupted; the same process takes the next turn.")
         impl.symbol("a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on", file = "crates/botd-engine/tests/lifecycle.rs", purpose = "A command id already used on another thread is answered CommandIdTaken naming that stream; the running turn and its process go on, and the thread takes further commands.")

@@ -143,6 +143,10 @@ locations! {
     Conversations: Data, "conversations", "conversations/<profile>/<id>.jsonl",
         "Each conversation a `botd` profile holds, as a JSONL file you can read.",
         "No. The threads that use them cannot resume.";
+    /// The folder of a `pi` profile's sessions, which it keeps and botd opens again to resume.
+    PiSessions: Data, "pi-sessions", "pi-sessions/<profile>/*.jsonl",
+        "Each session a `pi` profile holds, as pi's own JSONL file.",
+        "No. The threads that use them cannot resume.";
     Worktrees: Data, "worktrees", "worktrees/", "Git worktrees botd created for threads.", "No. Remove worktrees from botd instead.";
     /// The directory of bot homes. See [`XdgPaths::bot_home`].
     BotHomes: Data, "bots", "bots/<name>/",
