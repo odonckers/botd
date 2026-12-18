@@ -30,15 +30,17 @@ pub use activity::{
     ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, BadCursor, BadTime,
     DEFAULT_ROWS, MAX_ROWS, SpanRow, StepKind,
 };
-pub use bot::{Bot, BotCommand, BotEngineCommand, BotEvent, BotStream, Standing};
+pub use bot::{
+    Bot, BotCommand, BotEngineCommand, BotEvent, BotStream, Capture, FileAs, Filed, Standing,
+};
 pub use capability::{
     Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,
 };
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use id::{
-    BotId, CommandId, ContentHash, InboxId, ItemId, LogId, MemoryId, ModelId, NativeThreadRef,
-    ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId, RequestId, Sequence,
-    StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
+    BotId, CommandId, ContentHash, DecisionId, InboxId, ItemId, LogId, MemoryId, ModelId,
+    NativeThreadRef, ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId,
+    RequestId, Sequence, StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
 };
 pub use ignored::Ignored;
 pub use memory::{
@@ -50,13 +52,18 @@ pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;
 pub use task::{
-    JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome, TaskPhase,
-    TaskReport, Worker,
+    JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome,
+    TaskPhase, TaskReport, Worker,
 };
-pub use text::{INBOX_LIMIT, LINE_LIMIT, TEXT_LIMIT, TITLE_LIMIT, TextField, title_of};
+pub use text::{
+    INBOX_LIMIT, LINE_LIMIT, OPTION_LIMIT, QUESTION_LIMIT, TEXT_LIMIT, TITLE_LIMIT, TextField,
+    title_of,
+};
 pub use thread::{
-    EngineCommand, FirstTurn, InboxEntry, InboxState, Item, NativeBinding, Request, Thread,
-    ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase, TurnSettings,
+    Attention, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState, EngineCommand,
+    FirstTurn, InboxEntry, InboxState, Item, MAX_OPEN_DECISIONS, MAX_OPTIONS, NativeBinding,
+    Request, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase, TurnSettings,
+    Withdraw,
 };
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,

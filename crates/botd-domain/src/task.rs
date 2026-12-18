@@ -132,10 +132,21 @@ impl TaskReport {
     }
 }
 
-/// One line the bot reported on a task.
+/// What a journal line is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum JournalKind {
+    /// The bot reported progress.
+    #[default]
+    Status,
+    /// The bot added what the person handed it, which is not progress.
+    Note,
+}
+
+/// One line in a task's journal.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct JournalLine {
     pub at: Timestamp,
+    pub kind: JournalKind,
     pub line: String,
 }
 
@@ -257,11 +268,18 @@ impl Task {
         self.updated_at
     }
 
-    /// The latest line the bot reported, while the task is open.
+    /// The latest line of progress the bot reported, while the task is open.
+    /// A note is not progress.
     pub fn doing(&self) -> Option<&str> {
         self.phase
             .is_open()
-            .then(|| self.journal.last().map(|l| l.line.as_str()))
+            .then(|| {
+                self.journal
+                    .iter()
+                    .rev()
+                    .find(|l| l.kind == JournalKind::Status)
+                    .map(|l| l.line.as_str())
+            })
             .flatten()
     }
 }

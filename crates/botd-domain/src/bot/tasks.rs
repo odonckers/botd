@@ -11,7 +11,8 @@ use crate::id::{ProjectId, ThreadId, Timestamp};
 use crate::ignored::Ignored;
 use crate::rejection::Rejection;
 use crate::task::{
-    JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, Task, TaskOutcome, TaskPhase, TaskReport, Worker,
+    JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, Task, TaskOutcome, TaskPhase,
+    TaskReport, Worker,
 };
 use crate::text::TextField;
 use crate::thread::FirstTurn;
@@ -39,8 +40,12 @@ impl BotEvent {
             | Self::TaskFinished { task, .. }
             | Self::TaskCancelled { task }
             | Self::SubtaskCreated { task, .. }
+            | Self::TaskNoted { task, .. }
+            | Self::TaskCreated { task, .. }
             | Self::WorkerStarted { task, .. } => Some(*task),
-            Self::BotRegistered { .. }
+            Self::CaptureFiled { filed, .. } => Some(filed.task()),
+            Self::CaptureStored { .. }
+            | Self::BotRegistered { .. }
             | Self::BotRenamed { .. }
             | Self::BotDescribed { .. }
             | Self::BotRevived
@@ -95,6 +100,7 @@ impl Bot {
             BotEvent::TaskReported { task, line } => {
                 self.edit_open(*task, at)?.journal.push(JournalLine {
                     at,
+                    kind: JournalKind::Status,
                     line: line.clone(),
                 });
             }
@@ -134,7 +140,11 @@ impl Bot {
             | BotEvent::BotDescribed { .. }
             | BotEvent::BotRevived
             | BotEvent::BotRemoved
-            | BotEvent::StandingThreadOpened { .. } => {}
+            | BotEvent::StandingThreadOpened { .. }
+            | BotEvent::CaptureStored { .. }
+            | BotEvent::CaptureFiled { .. }
+            | BotEvent::TaskNoted { .. }
+            | BotEvent::TaskCreated { .. } => {}
         }
         Ok(())
     }
@@ -151,14 +161,14 @@ impl Bot {
 
     /// The open task, stamped as changed at `at`. It checks first: an event
     /// that is ignored leaves no trace.
-    fn edit_open(&mut self, id: TaskId, at: Timestamp) -> Result<&mut Task, Ignored> {
+    pub(super) fn edit_open(&mut self, id: TaskId, at: Timestamp) -> Result<&mut Task, Ignored> {
         self.open_in(id)?;
         let task = self.tasks.get_mut(&id).ok_or(Ignored::TaskNotFound(id))?;
         task.updated_at = at;
         Ok(task)
     }
 
-    fn add_task(&mut self, task: Task) -> Result<(), Ignored> {
+    pub(super) fn add_task(&mut self, task: Task) -> Result<(), Ignored> {
         if self.tasks.contains_key(&task.id) {
             return Err(Ignored::TaskExists(task.id));
         }
@@ -173,7 +183,7 @@ impl Bot {
     }
 
     /// The task, which must be open.
-    fn open_task(&self, id: TaskId) -> Result<&Task, Rejection> {
+    pub(super) fn open_task(&self, id: TaskId) -> Result<&Task, Rejection> {
         let task = self.known_task(id)?;
         if task.phase.is_open() {
             Ok(task)

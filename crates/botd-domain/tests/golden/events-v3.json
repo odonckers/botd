@@ -1029,8 +1029,114 @@
   },
   {
     "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b4",
+      "source": {
+        "capture": "00000000-0000-0000-0000-0000000000ca",
+        "type": "capture"
+      },
+      "text": "The person handed you a thought.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000000d1",
+      "source": {
+        "decision": "00000000-0000-0000-0000-0000000000d1",
+        "type": "answer"
+      },
+      "text": "The person answered your decision.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
       "item": "00000000-0000-0000-0000-0000000001b2",
       "type": "inbox_dropped"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "decision": "00000000-0000-0000-0000-0000000000d1",
+      "kind": "question",
+      "options": [
+        "main",
+        "dev"
+      ],
+      "question": "Which branch?",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "decision": "00000000-0000-0000-0000-0000000000d2",
+      "kind": "question",
+      "question": "Why is the build red?",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "cause": "memory_unreachable",
+      "decision": "00000000-0000-0000-0000-0000000000d3",
+      "kind": "attention",
+      "question": "The memory server could not be reached.",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000ca",
+      "cause": "capture_unfiled",
+      "decision": "00000000-0000-0000-0000-0000000000d4",
+      "kind": "attention",
+      "question": "A thought you handed the bot is not filed.",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "answer": {
+        "kind": "choose",
+        "option": "main"
+      },
+      "decision": "00000000-0000-0000-0000-0000000000d1",
+      "type": "decision_answered"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "answer": {
+        "kind": "text",
+        "text": "A flaky test."
+      },
+      "decision": "00000000-0000-0000-0000-0000000000d2",
+      "type": "decision_answered"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "decision": "00000000-0000-0000-0000-0000000000d3",
+      "type": "decision_withdrawn"
     },
     "schema_version": 3,
     "stream": "thread:00000000-0000-0000-0000-000000000007"
@@ -1159,6 +1265,85 @@
     "payload": {
       "task": "00000000-0000-0000-0000-00000000007a",
       "type": "task_cancelled"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000ca",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "text": "remember to port the lexer's tests",
+      "type": "capture_stored"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000cb",
+      "text": "buy milk",
+      "type": "capture_stored"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000ca",
+      "filing": "note",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "capture_filed"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000cb",
+      "filing": "subtask",
+      "task": "00000000-0000-0000-0000-00000000007c",
+      "type": "capture_filed"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "capture": "00000000-0000-0000-0000-0000000000cc",
+      "filing": "task",
+      "task": "00000000-0000-0000-0000-00000000007d",
+      "type": "capture_filed"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "note": "the person wants the tests ported too",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_noted"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Buy milk.",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "task": "00000000-0000-0000-0000-00000000007d",
+      "title": "buy milk",
+      "type": "task_created"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Tidy the desk.",
+      "task": "00000000-0000-0000-0000-00000000007e",
+      "title": "tidy the desk",
+      "type": "task_created"
     },
     "schema_version": 3,
     "stream": "bot:00000000-0000-0000-0000-0000000000b0"
