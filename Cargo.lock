@@ -134,6 +134,7 @@ dependencies = [
  "botmemd",
  "clap",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
