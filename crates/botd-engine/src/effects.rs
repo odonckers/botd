@@ -12,8 +12,8 @@
 //! So every derived id names its thread as well as its source.
 
 use botd_domain::{
-    BotEvent, BotId, BotStream, CommandId, InboxSource, ItemId, RequestId, RequestResolution,
-    StreamId, TaskId, ThreadEvent, ThreadId, ThreadRole, ThreadStream, TurnId,
+    BotEvent, BotId, BotStream, CommandId, InboxId, InboxSource, ItemId, RequestId,
+    RequestResolution, StreamId, TaskId, ThreadEvent, ThreadId, ThreadRole, ThreadStream, TurnId,
 };
 use botd_store::{EffectKind, NewEffect, PendingEffect};
 use serde_json::json;
@@ -38,6 +38,14 @@ pub(crate) fn derived(purpose: &str, thread: ThreadId, source: Uuid) -> CommandI
 /// again under the same id.
 pub(crate) fn is_derived(id: CommandId) -> bool {
     id.as_uuid().get_version_num() == 5
+}
+
+/// The id of an inbox item a thread is handed for one purpose, from the
+/// `source` that purpose names: a task, a bot, an effect, or the message a
+/// thread sent in one turn. The same thread, purpose and source always give
+/// the same item, so handing it over twice queues it once.
+pub(crate) fn inbox_id(thread: ThreadId, purpose: &str, source: Uuid) -> InboxId {
+    InboxId::from_uuid(derived(purpose, thread, source).as_uuid())
 }
 
 /// The kinds of effect a stream owes.
@@ -74,19 +82,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// Whether the stream that owes the effect is not the thread that carries
-    /// it out, so that thread must be woken to do it.
-    pub(crate) const fn crosses_streams(self) -> bool {
-        matches!(
-            self,
-            Self::OpenThread
-                | Self::ArchiveStanding
-                | Self::InboxQueue
-                | Self::WorkerResult
-                | Self::WorkerStop
-        )
-    }
-
     const fn name(self) -> &'static str {
         match self {
             Self::StartTurn => "provider.start_turn",
@@ -166,7 +161,7 @@ impl Effect {
         }
     }
 
-    fn to_new(self) -> NewEffect {
+    pub(crate) fn to_new(self) -> NewEffect {
         let payload = match self.subject {
             Subject::Turn(t) => json!({ "turn": t.to_string() }),
             Subject::Request(r) => json!({ "request": r.to_string() }),
@@ -314,7 +309,7 @@ pub(crate) fn delivery(
 /// its own stream, the thread a new standing thread replaced is archived, a
 /// task filed is put in the standing thread's inbox, and a worker whose task
 /// ended is stopped.
-pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<NewEffect> {
+pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
     let bot = before.id();
     let mut standing = before.bot().and_then(|b| b.standing()).map(|s| s.thread);
     let workers_of = |task: TaskId| {
@@ -328,23 +323,25 @@ pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<NewEffect
     for event in events {
         match event {
             BotEvent::StandingThreadOpened { thread, .. } => {
-                owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)).to_new());
+                owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)));
                 if let Some(old) = standing.replace(*thread) {
-                    owed.push(Effect::new(old, Kind::ArchiveStanding, Subject::Bot(bot)).to_new());
+                    owed.push(Effect::new(old, Kind::ArchiveStanding, Subject::Bot(bot)));
                 }
             }
             BotEvent::WorkerStarted { thread, .. } => {
-                owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)).to_new());
+                owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)));
             }
             BotEvent::TaskSubmitted { task, .. } => {
                 if let Some(thread) = standing {
-                    owed.push(Effect::new(thread, Kind::InboxQueue, Subject::Task(*task)).to_new());
+                    owed.push(Effect::new(thread, Kind::InboxQueue, Subject::Task(*task)));
                 }
             }
             BotEvent::TaskFinished { task, .. } | BotEvent::TaskCancelled { task } => {
-                owed.extend(workers_of(*task).into_iter().map(|worker| {
-                    Effect::new(worker, Kind::WorkerStop, Subject::Task(*task)).to_new()
-                }));
+                owed.extend(
+                    workers_of(*task)
+                        .into_iter()
+                        .map(|worker| Effect::new(worker, Kind::WorkerStop, Subject::Task(*task))),
+                );
             }
             _ => {}
         }

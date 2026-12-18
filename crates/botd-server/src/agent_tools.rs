@@ -1,14 +1,12 @@
 //! The agent tool endpoint: MCP over HTTP on a loopback address, one bearer
 //! token per thread. `docs/protocol/agent-tools.md` is the specification.
 
-mod tools;
-
 use std::convert::Infallible;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 
 use botd_domain::ThreadId;
-use botd_engine::Engine;
+use botd_engine::{AgentTool, Engine};
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::Incoming;
@@ -19,8 +17,6 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
-
-use self::tools::Tool;
 
 /// The protocol version the endpoint speaks.
 const PROTOCOL: &str = "2025-03-26";
@@ -229,10 +225,19 @@ async fn answer(engine: &Engine, thread: ThreadId, body: &[u8]) -> Reply {
 /// one of its bot's has none.
 async fn list(engine: &Engine, thread: ThreadId, id: &Value) -> Value {
     let tools: Vec<Value> = match engine.tool_audience(thread).await {
-        Ok(audience) => Tool::offered(audience).map(Tool::listing).collect(),
+        Ok(audience) => audience.tools().map(listing).collect(),
         Err(_) => Vec::new(),
     };
     rpc_result(id, &json!({"tools": tools}))
+}
+
+/// What `tools/list` says of a tool.
+fn listing(tool: AgentTool) -> Value {
+    json!({
+        "name": tool.name(),
+        "description": tool.description(),
+        "inputSchema": tool.input_schema(),
+    })
 }
 
 /// `tools/call`. A tool that refuses answers with a result that says so, so
@@ -242,7 +247,7 @@ async fn call(engine: &Engine, thread: ThreadId, id: &Value, params: Option<&Val
     let Some(name) = name else {
         return rpc_error(id, code::INVALID_PARAMS, "`params.name` must name a tool.");
     };
-    let Some(tool) = Tool::named(name) else {
+    let Some(tool) = AgentTool::named(name) else {
         return rpc_error(
             id,
             code::INVALID_PARAMS,
@@ -250,13 +255,13 @@ async fn call(engine: &Engine, thread: ThreadId, id: &Value, params: Option<&Val
         );
     };
     let arguments = params.and_then(|p| p.get("arguments")).cloned();
-    let result = match tool.call(engine, thread, arguments).await {
+    let result = match engine.call_tool(thread, tool, arguments).await {
         Ok(done) => json!({
             "content": [{"type": "text", "text": done.to_string()}],
             "isError": false,
         }),
-        Err(sentence) => json!({
-            "content": [{"type": "text", "text": sentence}],
+        Err(refusal) => json!({
+            "content": [{"type": "text", "text": refusal.to_string()}],
             "isError": true,
         }),
     };

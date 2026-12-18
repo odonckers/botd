@@ -2,10 +2,11 @@
 //!
 //! The server serves the agent tool endpoint and hands each call here, as
 //! the thread whose token it carried. A tool acts as that thread and only
-//! for its bot: the rules of who may start a worker, message a thread, file
-//! a subtask or report a task are decided here, from the bot's stream and
-//! the thread's own row, so the endpoint stays a transport. A refusal is a
-//! sentence for the agent, which says what is wrong and what it can do.
+//! for its bot: which tools a thread may call, and the rules of who may
+//! start a worker, message a thread, file a subtask or report a task, are
+//! decided here, from the bot's stream and the thread's own row, so the
+//! endpoint stays a transport. A refusal is a sentence for the agent, which
+//! says what is wrong and what it can do.
 //!
 //! A token is made when a bot thread's provider session opens and stops
 //! working when the session closes ([`Tokens::grant`]). It lives only in
@@ -16,19 +17,153 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use botd_domain::{
-    BotEngineCommand, BotId, BotStream, EngineCommand, FirstTurn, InboxId, InboxSource, ItemId,
-    PermissionMode, TaskId, TaskPhase, TaskReport, ThreadId, ThreadOrigin, ThreadSpec, TurnId,
-    UserMessage,
+    BotEngineCommand, BotId, BotStream, EngineCommand, FirstTurn, InboxSource, ItemId,
+    PermissionMode, ReportKind, TEXT_LIMIT, TaskId, TaskReport, ThreadId, ThreadOrigin, ThreadSpec,
+    TurnId, UserMessage, title_of,
 };
 use botd_store::{Outcome, ThreadView};
+use schemars::JsonSchema;
+use schemars::generate::SchemaSettings;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::actor::Msg;
-use crate::{Engine, EngineError};
+use crate::{Engine, EngineError, bots, effects, stream};
 
-/// The longest a title made from a prompt is, in characters.
-pub(crate) const TITLE_LIMIT: usize = 120;
+const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d74_6f6c_7300_0000_0000_0001);
+
+/// A tool of the agent tool endpoint.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AgentTool {
+    StartWorker,
+    MessageThread,
+    CreateSubtask,
+    ReportTask,
+}
+
+impl AgentTool {
+    /// Every tool, in the order the endpoint lists them.
+    pub const ALL: [Self; 4] = [
+        Self::StartWorker,
+        Self::MessageThread,
+        Self::CreateSubtask,
+        Self::ReportTask,
+    ];
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tool| tool.name() == name)
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::StartWorker => "start_worker",
+            Self::MessageThread => "message_thread",
+            Self::CreateSubtask => "create_subtask",
+            Self::ReportTask => "report_task",
+        }
+    }
+
+    /// What an agent reads about the tool.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::StartWorker => {
+                "Start a worker thread for a task and give it a prompt. The worker reads the \
+                 prompt and nothing else of this conversation, so write the whole assignment. \
+                 When its turn ends you are told what it said last; do not poll for it."
+            }
+            Self::MessageThread => {
+                "Send a message to another thread of this bot. The bot's own thread may message \
+                 a worker of one of its open tasks; a worker may message the thread that started \
+                 it and the bot's own thread. It is read as the thread's next message, after its \
+                 current turn, and says who sent it."
+            }
+            Self::CreateSubtask => {
+                "File a part of a task as a task of its own. The parent is done only when every \
+                 subtask is."
+            }
+            Self::ReportTask => {
+                "Report a task's progress or end: `status` for a line of progress, `done` when \
+                 the work is complete and `failed` when it cannot be. Done refuses while a \
+                 subtask is open."
+            }
+        }
+    }
+
+    /// The names of the tool's arguments, as a sentence part that marks the
+    /// ones it needs.
+    fn arguments_line(self) -> String {
+        let schema = self.input_schema();
+        let required: Vec<&str> = schema["required"]
+            .as_array()
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let names = schema["properties"].as_object().map(|p| p.keys());
+        names
+            .into_iter()
+            .flatten()
+            .map(|name| {
+                if required.contains(&name.as_str()) {
+                    format!("`{name}` (required)")
+                } else {
+                    format!("`{name}`")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The JSON Schema of the tool's arguments, which the struct that reads
+    /// them says.
+    pub fn input_schema(self) -> Value {
+        match self {
+            Self::StartWorker => schema_of::<StartWorker>(),
+            Self::MessageThread => schema_of::<MessageThread>(),
+            Self::CreateSubtask => schema_of::<CreateSubtask>(),
+            Self::ReportTask => schema_of::<ReportTask>(),
+        }
+    }
+}
+
+fn schema_of<T: JsonSchema>() -> Value {
+    let schema = SchemaSettings::draft2020_12()
+        .with(|settings| settings.inline_subschemas = true)
+        .into_generator()
+        .into_root_schema_for::<T>();
+    let mut schema = schema.to_value();
+    if let Value::Object(map) = &mut schema {
+        map.remove("$schema");
+        map.remove("title");
+    }
+    schema
+}
+
+/// Who a thread is to its bot, which decides the tools it may call.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Audience {
+    /// The bot's standing thread: every tool.
+    Bot,
+    /// A worker thread, started for this task: it starts workers for its own
+    /// task and sends messages, and reports by its last message.
+    Worker(TaskId),
+}
+
+impl Audience {
+    pub const fn allows(self, tool: AgentTool) -> bool {
+        match self {
+            Self::Bot => true,
+            Self::Worker(_) => !matches!(tool, AgentTool::CreateSubtask | AgentTool::ReportTask),
+        }
+    }
+
+    /// The tools a thread of this audience may call, in the order they are
+    /// listed.
+    pub fn tools(self) -> impl Iterator<Item = AgentTool> {
+        AgentTool::ALL.into_iter().filter(move |t| self.allows(*t))
+    }
+}
 
 /// The tokens of the sessions that are open, and whose each is.
 #[derive(Default)]
@@ -89,15 +224,16 @@ pub enum ToolError {
     /// The tool refused. The sentence tells the agent what is wrong and what
     /// it can do.
     Refused(String),
-    /// The engine could not do it now.
-    Unavailable(EngineError),
+    /// The engine could not do it now. What failed is in botd's log, not in
+    /// what the agent reads.
+    Unavailable,
 }
 
 impl fmt::Display for ToolError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(why) => f.write_str(why),
-            Self::Unavailable(error) => write!(f, "botd could not do that now: {error}"),
+            Self::Unavailable => f.write_str("botd could not do that now. Try again in a moment."),
         }
     }
 }
@@ -106,7 +242,8 @@ impl std::error::Error for ToolError {}
 
 impl From<EngineError> for ToolError {
     fn from(error: EngineError) -> Self {
-        Self::Unavailable(error)
+        tracing::warn!(%error, "an agent's tool call could not be done");
+        Self::Unavailable
     }
 }
 
@@ -115,37 +252,64 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, ToolError> {
 }
 
 /// What `start_worker` is asked.
-#[derive(Clone, Debug)]
-pub struct StartWorker {
-    pub prompt: String,
-    pub task: Option<TaskId>,
-    pub title: Option<String>,
-    pub permission_mode: Option<PermissionMode>,
+#[derive(Deserialize, JsonSchema)]
+struct StartWorker {
+    /// What the worker should do, as a whole assignment.
+    prompt: String,
+    /// The task the worker serves. Leave it out when you are a worker.
+    task: Option<TaskId>,
+    /// A line to show for the thread. Defaults to the prompt's first line.
+    title: Option<String>,
+    /// The worker's permission mode. It may not be wider than yours.
+    permission_mode: Option<PermissionMode>,
 }
 
-/// The worker `start_worker` started.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Started {
-    pub thread: ThreadId,
-    pub task: TaskId,
+/// What `message_thread` is asked.
+#[derive(Deserialize, JsonSchema)]
+struct MessageThread {
+    /// The thread to message.
+    thread: ThreadId,
+    /// The message.
+    text: String,
 }
 
-/// Who a thread is to its bot, which decides the tools it may call.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Audience {
-    /// The bot's standing thread: every tool.
-    Bot,
-    /// A worker thread: it starts workers for its own task and sends
-    /// messages, and reports by its last message.
-    Worker,
+/// What `create_subtask` is asked.
+#[derive(Deserialize, JsonSchema)]
+struct CreateSubtask {
+    /// The open task this one is a part of.
+    parent: TaskId,
+    /// A line to show for the subtask.
+    title: String,
+    /// What the subtask is.
+    brief: String,
 }
 
-/// What a thread is to its bot.
-enum Standing {
-    /// The bot's current standing thread.
-    Bot,
-    /// A worker thread, started for this task.
-    Worker(TaskId),
+/// What `report_task` is asked.
+#[derive(Deserialize, JsonSchema)]
+struct ReportTask {
+    /// The task.
+    task: TaskId,
+    /// What kind of report this is.
+    report: ReportKind,
+    /// The status line, the summary of what was done, or the reason it failed.
+    text: String,
+}
+
+/// The arguments of a call, read as the struct the tool takes. A call with
+/// none is a call with an empty object.
+fn read<T: DeserializeOwned>(tool: AgentTool, arguments: Option<Value>) -> Result<T, ToolError> {
+    let arguments = match arguments {
+        None | Some(Value::Null) => Value::Object(Map::new()),
+        Some(object @ Value::Object(_)) => object,
+        Some(_) => return refuse("The arguments must be an object."),
+    };
+    serde_json::from_value(arguments).map_err(|error| {
+        ToolError::Refused(format!(
+            "The arguments of `{}` are not valid: {error}. It takes {}.",
+            tool.name(),
+            tool.arguments_line()
+        ))
+    })
 }
 
 /// The thread a tool call acts as, and the bot it belongs to.
@@ -153,39 +317,12 @@ struct Caller {
     thread: ThreadId,
     view: ThreadView,
     state: BotStream,
-    standing: Standing,
+    audience: Audience,
 }
 
 impl Caller {
-    fn audience(&self) -> Audience {
-        match self.standing {
-            Standing::Bot => Audience::Bot,
-            Standing::Worker(_) => Audience::Worker,
-        }
-    }
-
     fn bot_id(&self) -> BotId {
         self.state.id()
-    }
-
-    fn only_standing(&self, what: &str) -> Result<(), ToolError> {
-        match self.standing {
-            Standing::Bot => Ok(()),
-            Standing::Worker(_) => refuse(format!(
-                "Only the bot's own thread can {what}. A worker reports by its last message, \
-                 which the bot reads."
-            )),
-        }
-    }
-}
-
-/// A title for a thread or a task: the first line of `text`, cut short.
-pub(crate) fn title_of(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
-    let line = line.unwrap_or("");
-    match line.char_indices().nth(TITLE_LIMIT) {
-        Some((end, _)) => format!("{}…", line[..end].trim_end()),
-        None => line.to_owned(),
     }
 }
 
@@ -197,26 +334,46 @@ impl Engine {
 
     /// Which tools the thread may call, or why it may call none.
     pub async fn tool_audience(&self, thread: ThreadId) -> Result<Audience, ToolError> {
-        Ok(self.caller(thread).await?.audience())
+        Ok(self.caller(thread).await?.audience)
+    }
+
+    /// Calls `tool` as `thread`, with the arguments the agent sent, and
+    /// answers what the agent reads when it worked. The thread's audience is
+    /// checked here, once, whichever the tool.
+    pub async fn call_tool(
+        &self,
+        thread: ThreadId,
+        tool: AgentTool,
+        arguments: Option<Value>,
+    ) -> Result<Value, ToolError> {
+        let caller = self.caller(thread).await?;
+        if !caller.audience.allows(tool) {
+            return refuse(format!(
+                "Only the bot's own thread can call `{}`. A worker reports by its last message, \
+                 which the bot reads.",
+                tool.name()
+            ));
+        }
+        match tool {
+            AgentTool::StartWorker => self.start_worker(&caller, read(tool, arguments)?).await,
+            AgentTool::MessageThread => self.message_thread(&caller, read(tool, arguments)?).await,
+            AgentTool::CreateSubtask => self.create_subtask(&caller, read(tool, arguments)?).await,
+            AgentTool::ReportTask => self.report_task(&caller, read(tool, arguments)?).await,
+        }
     }
 
     /// Starts a worker thread as `caller`, for a task of its bot.
-    pub async fn start_worker(
-        &self,
-        caller: ThreadId,
-        call: StartWorker,
-    ) -> Result<Started, ToolError> {
-        let caller = self.caller(caller).await?;
-        let task = match (&caller.standing, call.task) {
-            (Standing::Worker(own), None) => *own,
-            (Standing::Worker(own), Some(named)) if named == *own => named,
-            (Standing::Worker(own), Some(_)) => {
+    async fn start_worker(&self, caller: &Caller, call: StartWorker) -> Result<Value, ToolError> {
+        let task = match (caller.audience, call.task) {
+            (Audience::Worker(own), None) => own,
+            (Audience::Worker(own), Some(named)) if named == own => named,
+            (Audience::Worker(own), Some(_)) => {
                 return refuse(format!(
                     "This worker serves task {own} and starts workers for it only. Leave `task` out."
                 ));
             }
-            (Standing::Bot, Some(named)) => named,
-            (Standing::Bot, None) => {
+            (Audience::Bot, Some(named)) => named,
+            (Audience::Bot, None) => {
                 return refuse(format!(
                     "Name the task the worker serves, with `task`. {}",
                     open_tasks(&caller.state)
@@ -241,9 +398,8 @@ impl Engine {
         let mode = call.permission_mode.unwrap_or(caller.view.permission_mode);
         if mode > caller.view.permission_mode {
             return refuse(format!(
-                "This thread runs in {} mode and cannot start a worker in the wider {} mode.",
-                mode_name(caller.view.permission_mode),
-                mode_name(mode),
+                "This thread runs in {} mode and cannot start a worker in the wider {mode} mode.",
+                caller.view.permission_mode,
             ));
         }
         let thread = ThreadId::from_uuid(Uuid::now_v7());
@@ -267,64 +423,97 @@ impl Engine {
                 attachments: Vec::new(),
             },
         };
-        self.bot_tool_fact(
-            caller.bot_id(),
-            BotEngineCommand::StartWorker {
-                task,
-                thread,
-                parent: caller.thread,
-                spec,
-                first,
-            },
-        )
-        .await?;
-        self.wake_pending().await;
-        Ok(Started { thread, task })
+        let fact = BotEngineCommand::StartWorker {
+            task,
+            thread,
+            parent: caller.thread,
+            spec,
+            first,
+        };
+        self.tool_fact(caller, fact).await?;
+        Ok(json!({"thread": thread, "task": task}))
     }
 
-    /// Sends `text` to a thread of the caller's bot: its standing thread, or
-    /// a worker of one of its open tasks.
-    pub async fn message_thread(
+    /// Sends a message from `caller` to a thread of its bot it may reach:
+    /// the bot's own thread may message the workers of its open tasks, and
+    /// a worker the thread that started it and the bot's own thread. The
+    /// thread reads it framed, so it says who sent it and is not taken for a
+    /// person's words.
+    async fn message_thread(
         &self,
-        caller: ThreadId,
-        thread: ThreadId,
-        text: String,
-    ) -> Result<(), ToolError> {
-        let caller = self.caller(caller).await?;
+        caller: &Caller,
+        call: MessageThread,
+    ) -> Result<Value, ToolError> {
+        let MessageThread { thread, text } = call;
         if thread == caller.thread {
             return refuse("A thread cannot message itself.");
         }
-        let reachable = caller.state.bot().is_some_and(|bot| {
-            bot.standing().is_some_and(|s| s.thread == thread)
-                || bot
-                    .open_tasks()
-                    .any(|t| t.workers().iter().any(|w| w.thread == thread))
-        });
+        let Some(bot) = caller.state.bot() else {
+            return refuse("This bot no longer exists.");
+        };
+        let standing = bot.standing().map(|s| s.thread);
+        let reachable = match caller.audience {
+            Audience::Bot => bot
+                .open_tasks()
+                .any(|t| t.workers().iter().any(|w| w.thread == thread)),
+            Audience::Worker(_) => {
+                standing == Some(thread)
+                    || bot
+                        .worker(caller.thread)
+                        .is_some_and(|(_, w)| w.parent == thread)
+            }
+        };
         if !reachable {
-            return refuse(format!(
-                "Thread {thread} is not the bot's own thread or a worker of one of its open tasks."
-            ));
+            return refuse(match caller.audience {
+                Audience::Bot => {
+                    format!("Thread {thread} is not a worker of one of this bot's open tasks.")
+                }
+                Audience::Worker(_) => format!(
+                    "A worker may message only the thread that started it and the bot's own \
+                     thread, and {thread} is neither."
+                ),
+            });
         }
         if text.trim().is_empty() {
             return refuse("The message is empty.");
         }
+        if text.chars().count() > TEXT_LIMIT {
+            return refuse(format!(
+                "The message is longer than the {TEXT_LIMIT} characters a message may be."
+            ));
+        }
+        let from = caller.thread;
+        let framed = match caller.audience {
+            Audience::Bot => format!("Message from the bot's standing thread {from}:\n\n{text}"),
+            Audience::Worker(task) => {
+                format!("Message from worker thread {from} (task {task}):\n\n{text}")
+            }
+        };
+        // The same words from the same thread in the same turn are one
+        // message, however often the call is sent again.
+        let turn = caller
+            .view
+            .active_turn
+            .map_or(Uuid::nil(), |(t, _)| t.as_uuid());
+        let mut name = from.as_uuid().as_bytes().to_vec();
+        name.extend_from_slice(turn.as_bytes());
+        name.extend_from_slice(text.as_bytes());
+        let source = Uuid::new_v5(&NAMESPACE, &name);
         let (reply, rx) = oneshot::channel();
         self.shared.send(
             thread,
             Msg::Engine {
-                id: botd_domain::CommandId::from_uuid(Uuid::now_v7()),
+                id: effects::derived("message", thread, source),
                 command: EngineCommand::QueueInbox {
-                    item: InboxId::from_uuid(Uuid::now_v7()),
-                    source: InboxSource::Message {
-                        from: caller.thread,
-                    },
-                    text,
+                    item: effects::inbox_id(thread, "message", source),
+                    source: InboxSource::Message { from },
+                    text: framed,
                 },
                 reply,
             },
         );
         match rx.await.map_err(|_| EngineError::Unavailable)?? {
-            Outcome::Accepted { .. } => Ok(()),
+            Outcome::Accepted { .. } => Ok(json!({"queued": true})),
             Outcome::Rejected(rejection) => {
                 refuse(format!("Thread {thread} refused it: {rejection}."))
             }
@@ -332,58 +521,43 @@ impl Engine {
     }
 
     /// Files `brief` as a part of `parent`, a task of the caller's bot.
-    pub async fn create_subtask(
+    async fn create_subtask(
         &self,
-        caller: ThreadId,
-        parent: TaskId,
-        title: String,
-        brief: String,
-    ) -> Result<TaskId, ToolError> {
-        let caller = self.caller(caller).await?;
-        caller.only_standing("file a subtask")?;
-        if title.trim().is_empty() {
+        caller: &Caller,
+        call: CreateSubtask,
+    ) -> Result<Value, ToolError> {
+        if call.title.trim().is_empty() {
             return refuse("The title is empty. Give the subtask a line to show.");
         }
         let task = TaskId::from_uuid(Uuid::now_v7());
-        self.bot_tool_fact(
-            caller.bot_id(),
-            BotEngineCommand::CreateSubtask {
-                task,
-                parent,
-                title,
-                brief,
-            },
-        )
-        .await?;
-        Ok(task)
+        let fact = BotEngineCommand::CreateSubtask {
+            task,
+            parent: call.parent,
+            title: call.title,
+            brief: call.brief,
+        };
+        self.tool_fact(caller, fact).await?;
+        Ok(json!({"task": task}))
     }
 
     /// Reports on a task of the caller's bot, and answers with the phase it
     /// is in afterwards.
-    pub async fn report_task(
-        &self,
-        caller: ThreadId,
-        task: TaskId,
-        report: TaskReport,
-    ) -> Result<TaskPhase, ToolError> {
-        let caller = self.caller(caller).await?;
-        caller.only_standing("report on a task")?;
-        let bot = caller.bot_id();
-        self.bot_tool_fact(bot, BotEngineCommand::ReportTask { task, report })
+    async fn report_task(&self, caller: &Caller, call: ReportTask) -> Result<Value, ToolError> {
+        let task = call.task;
+        let report = TaskReport::of(call.report, call.text);
+        self.tool_fact(caller, BotEngineCommand::ReportTask { task, report })
             .await?;
-        // A task that ended stops its workers.
-        self.wake_pending().await;
-        let state = self.bot_state(bot).await?;
-        state
-            .bot()
-            .and_then(|b| b.task(task))
-            .map(botd_domain::Task::phase)
-            .ok_or_else(|| ToolError::Refused(format!("Task {task} is not one of this bot's.")))
+        let state = self.bot_state(caller.bot_id()).await?;
+        match state.bot().and_then(|b| b.task(task)) {
+            Some(found) => Ok(json!({"phase": found.phase()})),
+            None => refuse(format!("Task {task} is not one of this bot's.")),
+        }
     }
 
     /// The thread's row and its bot's stream, and what the thread is to the
     /// bot. A thread that is no longer the bot's current one, such as a
-    /// standing thread a new provider replaced, is refused.
+    /// standing thread a new provider replaced, is refused, and so is a
+    /// worker whose task has ended: it has stopped.
     async fn caller(&self, thread: ThreadId) -> Result<Caller, ToolError> {
         let found = self
             .shared
@@ -406,10 +580,17 @@ impl Engine {
         let Some((view, state)) = found else {
             return refuse("This thread belongs to no bot, so it has no tasks to act on.");
         };
-        let standing = match state.bot() {
-            Some(bot) if bot.standing().is_some_and(|s| s.thread == thread) => Standing::Bot,
+        let audience = match state.bot() {
+            Some(bot) if bot.standing().is_some_and(|s| s.thread == thread) => Audience::Bot,
             Some(bot) => match bot.worker(thread) {
-                Some((task, _)) => Standing::Worker(task.id()),
+                Some((task, _)) if task.phase().is_open() => Audience::Worker(task.id()),
+                Some((task, _)) => {
+                    return refuse(format!(
+                        "Task {} is {}, so this worker has stopped.",
+                        task.id(),
+                        task.phase()
+                    ));
+                }
                 None => {
                     return refuse("This thread is no longer one of the bot's current threads.");
                 }
@@ -420,14 +601,18 @@ impl Engine {
             thread,
             view,
             state,
-            standing,
+            audience,
         })
     }
 
     /// Records a fact on the bot's stream for a tool, and says why when the
     /// stream refuses it.
-    async fn bot_tool_fact(&self, bot: BotId, command: BotEngineCommand) -> Result<(), ToolError> {
-        match self.bot_fact(bot, crate::bots::fresh_id(), command).await? {
+    async fn tool_fact(&self, caller: &Caller, command: BotEngineCommand) -> Result<(), ToolError> {
+        let outcome = stream::bot_fact(&self.shared, caller.bot_id(), bots::fresh_id(), move |s| {
+            s.decide(&command)
+        })
+        .await?;
+        match outcome {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => refuse(format!("{rejection}.")),
         }
@@ -451,32 +636,9 @@ fn open_tasks(state: &BotStream) -> String {
     }
 }
 
-const fn mode_name(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::ApprovalRequired => "approval_required",
-        PermissionMode::AutoAcceptEdits => "auto_accept_edits",
-        PermissionMode::Auto => "auto",
-        PermissionMode::FullAccess => "full_access",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_title_is_the_first_line_cut_short() {
-        assert_eq!(
-            title_of("Fix the build\n\nIt fails on main."),
-            "Fix the build"
-        );
-        assert_eq!(title_of("\n  \n  Second  \n"), "Second");
-        assert_eq!(title_of(""), "");
-        let long = "x".repeat(300);
-        let title = title_of(&long);
-        assert_eq!(title.chars().count(), TITLE_LIMIT + 1);
-        assert!(title.ends_with('…'));
-    }
 
     #[test]
     fn a_token_works_until_its_grant_is_dropped() {
@@ -490,5 +652,98 @@ mod tests {
         drop(grant);
         assert_eq!(tokens.thread(&token), None);
         assert!(tokens.thread("nope").is_none());
+    }
+
+    #[test]
+    fn a_worker_is_offered_only_the_tools_it_may_call() {
+        let worker = Audience::Worker(TaskId::from_uuid(Uuid::now_v7()));
+        assert_eq!(
+            worker.tools().collect::<Vec<_>>(),
+            [AgentTool::StartWorker, AgentTool::MessageThread]
+        );
+        assert_eq!(Audience::Bot.tools().collect::<Vec<_>>(), AgentTool::ALL);
+        for tool in AgentTool::ALL {
+            assert_eq!(AgentTool::named(tool.name()), Some(tool));
+        }
+        assert_eq!(AgentTool::named("rm"), None);
+    }
+
+    #[test]
+    fn a_tools_arguments_are_described_by_the_struct_that_reads_them() {
+        let required = |tool: AgentTool| {
+            let schema = tool.input_schema();
+            assert_eq!(schema["type"], "object", "{tool:?}");
+            assert!(schema.get("$schema").is_none(), "{tool:?}");
+            let mut required: Vec<String> = schema["required"]
+                .as_array()
+                .map(|r| {
+                    r.iter()
+                        .filter_map(|n| n.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            required.sort();
+            let mut properties: Vec<String> = schema["properties"]
+                .as_object()
+                .map(|p| p.keys().cloned().collect())
+                .unwrap_or_default();
+            properties.sort();
+            (required, properties)
+        };
+        assert_eq!(
+            required(AgentTool::StartWorker),
+            (
+                vec!["prompt".to_owned()],
+                vec![
+                    "permission_mode".to_owned(),
+                    "prompt".to_owned(),
+                    "task".to_owned(),
+                    "title".to_owned()
+                ]
+            )
+        );
+        assert_eq!(
+            required(AgentTool::ReportTask).0,
+            ["report", "task", "text"]
+        );
+        assert_eq!(required(AgentTool::MessageThread).0, ["text", "thread"]);
+        assert_eq!(
+            required(AgentTool::CreateSubtask).0,
+            ["brief", "parent", "title"]
+        );
+        let report = AgentTool::ReportTask.input_schema();
+        assert_eq!(
+            report["properties"]["report"]["enum"],
+            json!(["status", "done", "failed"])
+        );
+    }
+
+    #[test]
+    fn arguments_that_do_not_fit_say_which_tool_and_why() {
+        let nothing = read::<MessageThread>(AgentTool::MessageThread, None);
+        let Err(ToolError::Refused(why)) = nothing else {
+            panic!("no arguments for a tool that needs some");
+        };
+        assert!(
+            why.contains("message_thread") && why.contains("thread"),
+            "{why}"
+        );
+        let Err(ToolError::Refused(why)) =
+            read::<MessageThread>(AgentTool::MessageThread, Some(json!("text")))
+        else {
+            panic!("arguments that are not an object");
+        };
+        assert_eq!(why, "The arguments must be an object.");
+        let args = read::<StartWorker>(
+            AgentTool::StartWorker,
+            Some(json!({"prompt": "go", "unknown": 1, "title": null})),
+        );
+        assert!(args.is_ok_and(|a| a.prompt == "go" && a.title.is_none()));
+    }
+
+    #[test]
+    fn what_failed_is_not_what_the_agent_reads() {
+        let error = ToolError::from(EngineError::Refused("/home/user/secret/path".to_owned()));
+        assert!(!error.to_string().contains("secret"));
     }
 }

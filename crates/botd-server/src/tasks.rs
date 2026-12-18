@@ -2,9 +2,9 @@
 //! answers from the read model, `bot_command` goes to the bot's stream. Each
 //! maps the engine's answer to the wire's.
 
-use botd_domain::{BotCommand, BotId, BotName, CommandId, Rejection, TaskId};
-use botd_engine::{Outcome, ProjectRef, SubmitError, TaskRequest};
-use botd_protocol::{CallId, ErrorCode, ProjectSelector, ResponseBody, ResponseFrame, ServerFrame};
+use botd_domain::{BotCommand, BotId, BotName, CommandId, ProjectSelector, Rejection, TaskId};
+use botd_engine::{Outcome, SubmitError, TaskRequest};
+use botd_protocol::{CallId, ErrorCode, ResponseBody, ResponseFrame, ServerFrame};
 use tokio::sync::oneshot;
 
 use crate::connection::{Context, answer, engine_code, error};
@@ -32,10 +32,7 @@ pub(crate) async fn submit(
         bot: named,
         prompt,
         title,
-        project: project.map(|p| match p {
-            ProjectSelector::Name { name } => ProjectRef::Name(name),
-            ProjectSelector::Path { path } => ProjectRef::Path(path.into()),
-        }),
+        project,
     };
     match context.engine.submit_task(command, request).await {
         Ok(submitted) => ServerFrame::Response(ResponseFrame {
@@ -102,7 +99,11 @@ fn failure(error: &SubmitError) -> (ErrorCode, String) {
     let code = match error {
         SubmitError::NoSuchBot { .. } => ErrorCode::NoSuchBot,
         SubmitError::ProjectNotFound(_) => ErrorCode::ProjectNotFound,
-        SubmitError::Rejected(Rejection::EmptyMessage) => ErrorCode::Malformed,
+        SubmitError::Rejected(Rejection::EmptyMessage | Rejection::TooLong { .. }) => {
+            ErrorCode::Malformed
+        }
+        // The command id was used for other work: the client's to change.
+        SubmitError::Rejected(Rejection::AlreadyExists) => ErrorCode::CommandIdTaken,
         SubmitError::Rejected(_) => ErrorCode::Unavailable,
         SubmitError::Engine(e) => engine_code(e),
     };
@@ -139,6 +140,17 @@ mod tests {
                 SubmitError::Engine(EngineError::CommandIdTaken {
                     stream: botd_domain::StreamId::Bot(botd_domain::BotId::from_u128(1)),
                 }),
+                ErrorCode::CommandIdTaken,
+            ),
+            (
+                SubmitError::Rejected(Rejection::TooLong {
+                    field: botd_domain::TextField::Title,
+                    limit: 120,
+                }),
+                ErrorCode::Malformed,
+            ),
+            (
+                SubmitError::Rejected(Rejection::AlreadyExists),
                 ErrorCode::CommandIdTaken,
             ),
             (

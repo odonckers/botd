@@ -159,14 +159,14 @@ impl Actor {
                             // The first attempt landed; pick up what it owes.
                             self.resume_pending().await?;
                             if let Some((_, owed)) = &owed {
-                                self.wake(owed);
+                                self.shared.wake(owed, Some(self.id));
                             }
                         }
                     } else if let (Some((events, owed)), Outcome::Accepted { events: seqs }) =
                         (owed, &committed.outcome)
                     {
                         self.publish(command, recorded_at, before, seqs.start, events);
-                        self.wake(&owed);
+                        self.shared.wake(&owed, Some(self.id));
                         self.todo
                             .extend(owed.into_iter().filter(|e| e.target == self.id));
                     }
@@ -224,21 +224,6 @@ impl Actor {
                 Ok(())
             }
             _ => Err(CommitFailure::Storage),
-        }
-    }
-
-    /// Has the actor of each other thread an effect is owed to carry it out.
-    /// The effect is already pending in the store, so an actor that is not
-    /// reached picks it up when it starts.
-    fn wake(&self, owed: &[Effect]) {
-        let others: std::collections::BTreeSet<_> = owed
-            .iter()
-            .map(|e| e.target)
-            .filter(|target| *target != self.id)
-            .collect();
-        for target in others {
-            let (done, _) = tokio::sync::oneshot::channel();
-            self.shared.send(target, super::Msg::Resume { done });
         }
     }
 

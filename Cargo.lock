@@ -184,6 +184,8 @@ dependencies = [
  "botd-provider",
  "botd-store",
  "botd-vcs",
+ "schemars",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

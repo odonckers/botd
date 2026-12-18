@@ -1139,7 +1139,7 @@ impl.Bind(ref.component("engine").state("task")) {
 impl.Bind(ref.component("engine").state("inbox")) {
     code = [
         impl.symbol("InboxState", file = "crates/botd-domain/src/thread/inbox.rs", purpose = "An item is pending, in a turn, or delivered, decided on the thread's stream from the turn that carries it.")
-        impl.symbol("Redelivery", file = "crates/botd-engine/src/actor.rs", purpose = "How long the thread waits before it tries an item again after a delivery failed, doubling to a limit.")
+        impl.symbol("Redelivery", file = "crates/botd-engine/src/actor/inbox.rs", purpose = "How long the thread waits before it tries an item again after a delivery failed, doubling to a limit.")
     ]
     verified_by = [
         impl.file("crates/botd-domain/tests/tasks.rs", purpose = "The inbox on the thread's stream: an item waits until a turn delivers it, items are delivered in order, an item the provider took is delivered, one whose turn never reached the provider is pending again, a queued turn that is cancelled gives its item back, and a snapshot keeps the items not yet delivered.")
@@ -1166,7 +1166,7 @@ impl.Bind(ref.component("engine").operation("submit_task")) {
 
 impl.Bind(ref.component("engine").operation("deliver_to_thread")) {
     code = [
-        impl.symbol("Actor::deliver_inbox", file = "crates/botd-engine/src/actor.rs", purpose = "When the thread is idle, commits a turn that carries its oldest pending inbox item under a command id derived from the item, so a retry after a crash commits it once. A delivery that fails is tried again after a growing wait.")
+        impl.symbol("Actor::deliver_inbox", file = "crates/botd-engine/src/actor/inbox.rs", purpose = "When the thread is idle, commits a turn that carries its oldest pending inbox item under a command id derived from the item, so a retry after a crash commits it once. A delivery that fails is tried again after a growing wait. An item about a task that has ended, and any item of a worker whose task has ended, is dropped and never read.")
         impl.symbol("owed", file = "crates/botd-engine/src/effects.rs", purpose = "Names the effects a batch of events owes, among them an inbox item for another thread, a task taken up, a worker's result, and a worker stopped.")
     ]
     verified_by = [
@@ -1175,6 +1175,9 @@ impl.Bind(ref.component("engine").operation("deliver_to_thread")) {
         impl.symbol("a_worker_runs_with_no_soul_and_its_result_reaches_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker's last message reaches the thread that started it as an inbox item, after the worker's turn.")
         impl.symbol("messages_go_between_the_threads_of_one_bot_only", file = "crates/botd-engine/tests/tasks.rs", purpose = "A message from one thread of a bot reaches another's inbox, and none reaches a thread of another bot or a closed task's worker.")
         impl.symbol("a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_backs_off", file = "crates/botd-engine/tests/tasks.rs", purpose = "A delivery that keeps failing waits longer each time and never loops.")
+        impl.symbol("a_message_queued_before_a_task_is_cancelled_is_never_read", file = "crates/botd-engine/tests/tasks.rs", purpose = "A message waiting in a worker's inbox when its task is cancelled is dropped, and the worker starts no turn for it.")
+        impl.symbol("a_result_queued_before_its_task_ended_is_not_read_afterwards", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker's result waiting in the standing thread's inbox when its task is cancelled is dropped, not read once the thread is free.")
+        impl.symbol("a_result_for_a_replaced_standing_thread_reaches_the_one_that_took_its_place", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker whose parent thread was replaced has its result told to the bot's new standing thread.")
     ]
     unverified = [impl.Gap { reason = "An item is never steered into a running turn: it waits for the next turn, which is what the operation says for a provider that cannot steer. Claude Code declares no steering, and the fake's steering is not used for the inbox, so the steer path is unbuilt. Delivery when the thread's provider session is gone is the engine's ordinary resume, and no inbox test kills a session first." }]
 }
@@ -1187,6 +1190,8 @@ impl.Bind(ref.component("engine").operation("start_worker")) {
     verified_by = [
         impl.symbol("a_worker_is_started_for_a_named_open_task_within_its_parents_mode", file = "crates/botd-engine/tests/tasks.rs", purpose = "A standing thread names the open task, a mode wider than its own is refused, and a task that is not its bot's or is finished is refused.")
         impl.symbol("a_worker_serves_its_own_task_and_leaves_reporting_to_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker starts workers for its own task only.")
+        impl.symbol("text_an_agent_writes_is_bounded", file = "crates/botd-engine/tests/tasks.rs", purpose = "A title, prompt, status line or brief over its limit is refused with the field and the limit named, and a title made from a prompt is cut to the limit.")
+        impl.symbol("a_worker_may_message_only_its_parent_and_the_standing_thread", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker reaches the thread that started it and the bot's own thread and no other, and the same words in one turn are one message.")
         impl.symbol("a_worker_runs_with_no_soul_and_its_result_reaches_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker has no soul and no priming, records the thread and task it serves, and its outcome becomes an inbox item for the thread that started it.")
         impl.symbol("cancelling_a_task_stops_its_workers_and_nobody_hears_of_it", file = "crates/botd-engine/tests/tasks.rs", purpose = "A cancelled task stops its workers' turns, and no result is sent for them.")
         impl.symbol("a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session", file = "crates/botd-engine/tests/tasks.rs", purpose = "A bot's thread gets a token when its session opens and it stops working when the session closes; a session has none.")
@@ -1216,7 +1221,7 @@ impl.Bind(ref.component("engine").operation("report_task")) {
 impl.Bind(ref.component("server").operation("serve_agent_tools")) {
     code = [
         impl.symbol("Endpoint", file = "crates/botd-server/src/agent_tools.rs", purpose = "Binds a port on 127.0.0.1 before the engine starts, answers MCP over HTTP at /mcp, and refuses a request whose bearer token is not a thread's open session.")
-        impl.symbol("Tool", file = "crates/botd-server/src/agent_tools/tools.rs", purpose = "The four tools, their input schemas and the engine call each makes as the thread the token names. A worker is offered the two it may call.")
+        impl.symbol("AgentTool", file = "crates/botd-engine/src/tools.rs", purpose = "The four tools, with the input schema each takes from the struct that reads its arguments. The endpoint lists them from here, and the engine checks once, whichever the tool, that the thread the token names may call it: a worker is offered the two it may.")
     ]
     verified_by = [
         impl.symbol("the_tool_endpoint_checks_the_token_the_request_and_the_message", file = "crates/botd-server/tests/wire.rs", purpose = "No token or a wrong one is 401, a wrong path 404, GET 405, an oversize body 413, and each JSON-RPC message gets the answer the page gives it.")
