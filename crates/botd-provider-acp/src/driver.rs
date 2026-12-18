@@ -22,8 +22,10 @@ use crate::session::{AcpSession, Launch};
 use crate::transport::CallError;
 use crate::wire::{self, AUTH_REQUIRED, Initialized, Opened};
 
-/// How long the agent may take to answer a discovery.
-const DISCOVERY_DEADLINE: Duration = Duration::from_secs(30);
+/// How long the agent may take to answer a discovery. The server waits for
+/// it before it opens its socket, and a client that started the server waits
+/// fifteen seconds for the socket, so this stays well under that.
+const DISCOVERY_DEADLINE: Duration = Duration::from_secs(10);
 
 /// What an instance needs to start its agent.
 pub struct Settings {
@@ -93,6 +95,17 @@ impl AcpDriver {
             ledger,
         });
         let found = discover(&spawn).await;
+        match &found {
+            Ok(Found::SignInRequired { .. }) => eprintln!(
+                "botd: provider instance `{}` is degraded: {} is signed out, so it offers no permission modes until botd restarts. Sign in with the agent itself and restart botd",
+                instance.0, agent.name
+            ),
+            Ok(Found::Ready { .. }) | Err(Missing::NotInstalled) => {}
+            Err(Missing::NotAcp(why)) => eprintln!(
+                "botd: provider instance `{}` is degraded: {why}, so it offers no permission modes until botd restarts",
+                instance.0
+            ),
+        }
         Ok(Self {
             instance,
             agent,

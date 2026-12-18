@@ -16,6 +16,7 @@
 
 mod agent_process;
 mod driver;
+mod files;
 pub mod profile;
 mod session;
 mod transport;
@@ -33,7 +34,7 @@ pub use driver::Settings;
 /// The driver of one configured ACP agent instance.
 ///
 /// Starts the agent once to ask what it can do, so it waits for the agent for
-/// at most thirty seconds. An agent that is not installed, not signed in or
+/// at most ten seconds. An agent that is not installed, not signed in or
 /// not an ACP agent still gets a driver, whose capabilities say how little is
 /// known. Fails when the settings cannot work, such as a `home` for an agent
 /// botd knows no home variable for.
