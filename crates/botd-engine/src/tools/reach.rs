@@ -8,18 +8,18 @@
 //! may do nothing with is not told to exist: the refusal says no bot it can
 //! reach is called that. Nothing here widens what a bot may do.
 
-use botd_domain::{InboxId, InboxSource, TaskId, TextField, title_of};
+use botd_domain::{InboxId, InboxSource, TEXT_LIMIT, TaskId, TextField, title_of};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::caller::refusal;
 use super::decisions::RaiseDecision;
 use super::step::{BotStep, Peer, Plan};
 use super::{AgentTool, Caller, ToolError, refuse};
 use crate::Engine;
 use crate::access::{Context, Messaging};
 use crate::bots::BotDecl;
-use crate::tools::caller::refusal;
 
 /// What `list_bots` is asked: nothing.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -83,6 +83,23 @@ pub(super) struct Escalate {
     text: String,
     /// The task it is about.
     task: Option<TaskId>,
+}
+
+/// What one bot says to another: some words, and no more than
+/// [`TEXT_LIMIT`] characters, so that they fit the other bot's inbox once
+/// framed, and the person's approval of the step that sends them once
+/// described.
+fn words(text: &str) -> Result<(), ToolError> {
+    if text.trim().is_empty() {
+        return refuse("The text is empty. Say what you want the other bot to read.");
+    }
+    if text.chars().count() > TEXT_LIMIT {
+        return refuse(format!(
+            "The text holds more than {TEXT_LIMIT} characters. Shorten it, or put the rest in a \
+             task."
+        ));
+    }
+    Ok(())
 }
 
 /// The sentence for a bot that is not one the caller can reach.
@@ -174,9 +191,7 @@ impl Engine {
         call: MessageBot,
     ) -> Result<Value, ToolError> {
         let target = peer_named(caller, &call.bot)?;
-        if let Err(rejection) = TextField::Message.require(&call.text) {
-            return refuse(format!("The {rejection}."));
-        }
+        words(&call.text)?;
         let context = self.message_context(caller, target, &call).await?;
         if !caller.directory.may_message(&caller.decl, target, context) {
             return self.refuse_towards(
@@ -344,9 +359,7 @@ impl Engine {
                     .to_owned(),
             );
         }
-        if let Err(rejection) = TextField::Message.require(&call.text) {
-            return refuse(format!("The {rejection}."));
-        }
+        words(&call.text)?;
         let kind = call.kind.unwrap_or(EscalateKind::Question);
         let Some(manager) = caller.directory.manager_of(&caller.decl) else {
             // It reports to the person, so the person is the one to ask.
