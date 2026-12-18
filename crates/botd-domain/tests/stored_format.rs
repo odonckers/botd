@@ -19,10 +19,10 @@ use std::path::PathBuf;
 use botd_domain::{
     ApprovalAction, Attachment, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
     DecodeError, EVENT_SCHEMA_VERSION, Event, Feature, FileChange, FileChangeKind, ItemOutcome,
-    ItemResult, NativeThreadRef, PermissionMode, ProjectEvent, ProviderContent, ProviderInstanceId,
-    Question, QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption,
-    RequestResolution, StreamId, ThreadEvent, ThreadOrigin, ThreadRole, ToolKind, Tools,
-    TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
+    ItemResult, NativeThreadRef, PermissionMode, Priming, ProjectEvent, ProviderContent,
+    ProviderInstanceId, Question, QuestionAnswer, Rejection, RequestAnswer, RequestDetails,
+    RequestOption, RequestResolution, StreamId, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec,
+    ToolKind, Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -44,6 +44,7 @@ fn variant(event: &Event) -> &'static str {
         Event::Bot { event, .. } => match event {
             BotEvent::BotRegistered { .. } => "bot_registered",
             BotEvent::BotRenamed { .. } => "bot_renamed",
+            BotEvent::BotDescribed { .. } => "bot_described",
             BotEvent::BotRevived => "bot_revived",
             BotEvent::BotRemoved => "bot_removed",
             BotEvent::StandingThreadOpened { .. } => "standing_thread_opened",
@@ -59,6 +60,7 @@ fn variant(event: &Event) -> &'static str {
             ThreadEvent::TurnQueued { .. } => "turn_queued",
             ThreadEvent::TurnCancelled { .. } => "turn_cancelled",
             ThreadEvent::TurnStarting { .. } => "turn_starting",
+            ThreadEvent::TurnPrimed { .. } => "turn_primed",
             ThreadEvent::TurnRunning { .. } => "turn_running",
             ThreadEvent::InterruptRequested { .. } => "interrupt_requested",
             ThreadEvent::ItemRecorded { .. } => "item_recorded",
@@ -131,6 +133,7 @@ impl Vocab {
                 BotEvent {
                     BotRegistered,
                     BotRenamed,
+                    BotDescribed,
                     BotRevived,
                     BotRemoved,
                     StandingThreadOpened
@@ -171,6 +174,7 @@ impl Vocab {
                 TurnQueued,
                 TurnCancelled,
                 TurnStarting,
+                TurnPrimed,
                 TurnRunning,
                 InterruptRequested,
                 ItemRecorded,
@@ -183,19 +187,17 @@ impl Vocab {
                 TurnSettled,
             }
         );
-        if let ThreadEvent::ThreadCreated {
-            tools,
-            origin,
-            role,
-            ..
-        } = event
-        {
-            self.created(tools, *origin, *role);
+        if let ThreadEvent::ThreadCreated { spec, role } = event {
+            self.created(&spec.tools, spec.origin, *role);
         }
         match event {
             ThreadEvent::ThreadCreated {
-                model,
-                permission_mode,
+                spec:
+                    ThreadSpec {
+                        model,
+                        permission_mode,
+                        ..
+                    },
                 ..
             }
             | ThreadEvent::TurnStarting {
@@ -248,6 +250,7 @@ impl Vocab {
             | ThreadEvent::ThreadArchived
             | ThreadEvent::ThreadUnarchived
             | ThreadEvent::TurnCancelled { .. }
+            | ThreadEvent::TurnPrimed { .. }
             | ThreadEvent::TurnRunning { .. }
             | ThreadEvent::InterruptRequested { .. }
             | ThreadEvent::UsageRecorded { .. }
@@ -541,25 +544,29 @@ fn samples() -> Vec<Event> {
         project(ProjectEvent::ProjectUntrusted),
         project(ProjectEvent::ProjectRemoved),
         thread(ThreadEvent::ThreadCreated {
-            project: PROJECT,
-            title: "fix the parser".to_owned(),
-            provider: claude.clone(),
-            model: opus.clone(),
-            permission_mode: PermissionMode::ApprovalRequired,
-            tools: Tools::all(),
-            origin: ThreadOrigin::Session,
+            spec: ThreadSpec {
+                project: PROJECT,
+                title: "fix the parser".to_owned(),
+                provider: claude.clone(),
+                model: opus.clone(),
+                permission_mode: PermissionMode::ApprovalRequired,
+                tools: Tools::all(),
+                origin: ThreadOrigin::Session,
+            },
             role: ThreadRole::Session,
         }),
         Event::Thread {
             thread: STANDING,
             event: ThreadEvent::ThreadCreated {
-                project: PROJECT,
-                title: "chief".to_owned(),
-                provider: claude.clone(),
-                model: opus.clone(),
-                permission_mode: PermissionMode::Auto,
-                tools: Tools::all(),
-                origin: ThreadOrigin::Session,
+                spec: ThreadSpec {
+                    project: PROJECT,
+                    title: "chief".to_owned(),
+                    provider: claude.clone(),
+                    model: opus.clone(),
+                    permission_mode: PermissionMode::Auto,
+                    tools: Tools::all(),
+                    origin: ThreadOrigin::Session,
+                },
                 role: ThreadRole::Standing { bot: BOT },
             },
         },
@@ -569,22 +576,35 @@ fn samples() -> Vec<Event> {
         bot(BotEvent::BotRenamed {
             name: "boss".parse().unwrap(),
         }),
+        bot(BotEvent::BotDescribed {
+            description: "Your first bot.".to_owned(),
+        }),
         bot(BotEvent::StandingThreadOpened {
             thread: STANDING,
-            provider: claude.clone(),
+            spec: ThreadSpec {
+                project: PROJECT,
+                title: "chief".to_owned(),
+                provider: claude.clone(),
+                model: opus.clone(),
+                permission_mode: PermissionMode::Auto,
+                tools: Tools::all(),
+                origin: ThreadOrigin::Session,
+            },
         }),
         bot(BotEvent::BotRemoved),
         bot(BotEvent::BotRevived),
         Event::Thread {
             thread: ASK,
             event: ThreadEvent::ThreadCreated {
-                project: PROJECT,
-                title: "what does git rerere do".to_owned(),
-                provider: claude.clone(),
-                model: opus.clone(),
-                permission_mode: PermissionMode::Auto,
-                tools: [ToolKind::Web, ToolKind::Read].into_iter().collect(),
-                origin: ThreadOrigin::Ask,
+                spec: ThreadSpec {
+                    project: PROJECT,
+                    title: "what does git rerere do".to_owned(),
+                    provider: claude.clone(),
+                    model: opus.clone(),
+                    permission_mode: PermissionMode::Auto,
+                    tools: [ToolKind::Web, ToolKind::Read].into_iter().collect(),
+                    origin: ThreadOrigin::Ask,
+                },
                 role: ThreadRole::Session,
             },
         },
@@ -628,6 +648,13 @@ fn samples() -> Vec<Event> {
             provider: claude,
             model: opus,
             permission_mode: PermissionMode::ApprovalRequired,
+        }),
+        thread(ThreadEvent::TurnPrimed {
+            turn: turn(0),
+            priming: Priming {
+                decision_id: "01934f6a-0000-7000-8000-000000000000".to_owned(),
+                refs: vec!["0193a1b2".to_owned()],
+            },
         }),
         thread(ThreadEvent::TurnRunning { turn: turn(0) }),
         thread(ThreadEvent::InterruptRequested { turn: turn(0) }),
@@ -1018,6 +1045,17 @@ fn the_golden_file_decodes_to_the_samples() {
     assert_eq!(decode_golden("events-v3.json"), samples());
 }
 
+/// Version 3 added the priming of a turn.
+fn not_primed(event: &Event) -> bool {
+    !matches!(
+        event,
+        Event::Thread {
+            event: ThreadEvent::TurnPrimed { .. },
+            ..
+        }
+    )
+}
+
 /// Version 1 had no tool kinds or origin on a new thread. Its threads
 /// read as sessions that may use every kind of tool. Trust came after it.
 #[test]
@@ -1027,6 +1065,7 @@ fn version_1_events_decode_as_sessions_with_every_tool() {
         .filter(|e| e.stream() != StreamId::Thread(ASK))
         .filter(|e| e.stream() != StreamId::Thread(STANDING))
         .filter(|e| !matches!(e, Event::Bot { .. }))
+        .filter(not_primed)
         .filter(|e| {
             !matches!(
                 e,
@@ -1038,12 +1077,12 @@ fn version_1_events_decode_as_sessions_with_every_tool() {
         })
         .map(|mut event| {
             if let Event::Thread {
-                event: ThreadEvent::ThreadCreated { tools, origin, .. },
+                event: ThreadEvent::ThreadCreated { spec, .. },
                 ..
             } = &mut event
             {
-                *tools = Tools::all();
-                *origin = ThreadOrigin::Session;
+                spec.tools = Tools::all();
+                spec.origin = ThreadOrigin::Session;
             }
             event
         });
@@ -1056,7 +1095,8 @@ fn version_2_events_decode_as_sessions() {
     let as_v2 = samples()
         .into_iter()
         .filter(|e| e.stream() != StreamId::Thread(STANDING))
-        .filter(|e| !matches!(e, Event::Bot { .. }));
+        .filter(|e| !matches!(e, Event::Bot { .. }))
+        .filter(not_primed);
     assert_eq!(decode_golden("events-v2.json"), as_v2.collect::<Vec<_>>());
 }
 

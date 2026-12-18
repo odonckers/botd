@@ -10,8 +10,8 @@ use crate::id::{
 };
 use crate::rejection::Rejection;
 use crate::vocab::{
-    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, Tools, TurnCheckpoint,
+    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode, Priming,
+    RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnCheckpoint,
     TurnOutcome, Usage,
 };
 
@@ -93,6 +93,9 @@ pub struct Turn {
     /// The provider dropped the prompt without acting on it.
     pub(super) prompt_dropped: bool,
     pub(super) usage: Option<Usage>,
+    /// What the memory server offered the turn, when the turn's bot has memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) priming: Option<Priming>,
     /// Items of this turn still in progress, in the order they opened.
     #[serde(skip)]
     pub(super) open_items: Vec<ItemId>,
@@ -176,6 +179,11 @@ impl Turn {
     }
 
     /// The latest running total the provider reported.
+    /// What the memory server offered this turn, when it was primed.
+    pub const fn priming(&self) -> Option<&Priming> {
+        self.priming.as_ref()
+    }
+
     pub const fn usage(&self) -> Option<Usage> {
         self.usage
     }
@@ -440,6 +448,20 @@ impl Thread {
     /// What the thread is for: a session, or part of a bot.
     pub const fn role(&self) -> ThreadRole {
         self.role
+    }
+
+    /// What the thread was made of, as it stands: the title, the model and
+    /// the permission mode are the ones it has now.
+    pub fn spec(&self) -> ThreadSpec {
+        ThreadSpec {
+            project: self.project,
+            title: self.title.clone(),
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            permission_mode: self.permission_mode,
+            tools: self.tools.clone(),
+            origin: self.origin,
+        }
     }
 
     /// The provider's name for the thread's conversation, once a provider

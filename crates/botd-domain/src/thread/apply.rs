@@ -27,29 +27,19 @@ impl ThreadStream {
     /// why. Every event `decide` produces fits the state it was decided against.
     pub fn apply(&mut self, event: &ThreadEvent, at: Timestamp) -> Result<(), Ignored> {
         self.version = self.version.next();
-        if let ThreadEvent::ThreadCreated {
-            project,
-            title,
-            provider,
-            model,
-            permission_mode,
-            tools,
-            origin,
-            role,
-        } = event
-        {
+        if let ThreadEvent::ThreadCreated { spec, role } = event {
             if self.thread.is_some() {
                 return Err(Ignored::AlreadyCreated);
             }
             self.thread = Some(Thread {
                 id: self.id,
-                project: *project,
-                title: title.clone(),
-                provider: provider.clone(),
-                model: model.clone(),
-                permission_mode: *permission_mode,
-                tools: tools.clone(),
-                origin: *origin,
+                project: spec.project,
+                title: spec.title.clone(),
+                provider: spec.provider.clone(),
+                model: spec.model.clone(),
+                permission_mode: spec.permission_mode,
+                tools: spec.tools.clone(),
+                origin: spec.origin,
                 role: *role,
                 native: None,
                 archived: false,
@@ -97,19 +87,7 @@ fn apply_to_thread(
             item,
             message,
         } => queue_turn(thread, *turn, *item, message, v)?,
-        ThreadEvent::TurnCancelled { turn } => {
-            let t = turn_in(&mut thread.turns, *turn, v, |p| p == TurnPhase::Queued)?;
-            t.state = TurnState::Cancelled;
-            let prompt = t.prompt;
-            // The provider never saw the prompt, so it did not complete.
-            if let Some(item) = thread.items.edit(prompt, v) {
-                item.outcome = Some(ItemOutcome {
-                    status: ClosedStatus::Interrupted,
-                    result: None,
-                });
-            }
-            advance_queue(thread);
-        }
+        ThreadEvent::TurnCancelled { turn } => cancel_turn(thread, *turn, v)?,
         ThreadEvent::TurnStarting {
             turn,
             provider,
@@ -125,6 +103,10 @@ fn apply_to_thread(
             },
             v,
         )?,
+        ThreadEvent::TurnPrimed { turn, priming } => {
+            let t = turn_in(&mut thread.turns, *turn, v, |p| p == TurnPhase::Starting)?;
+            t.priming = Some(priming.clone());
+        }
         ThreadEvent::TurnRunning { turn } => {
             let t = turn_in(&mut thread.turns, *turn, v, |p| p == TurnPhase::Starting)?;
             t.state = TurnState::Running;
@@ -181,6 +163,22 @@ fn apply_to_thread(
     Ok(())
 }
 
+/// Cancels a queued turn: the provider never saw its prompt, so it did not
+/// complete.
+fn cancel_turn(thread: &mut Thread, turn: TurnId, v: StreamVersion) -> Result<(), Ignored> {
+    let t = turn_in(&mut thread.turns, turn, v, |p| p == TurnPhase::Queued)?;
+    t.state = TurnState::Cancelled;
+    let prompt = t.prompt;
+    if let Some(item) = thread.items.edit(prompt, v) {
+        item.outcome = Some(ItemOutcome {
+            status: ClosedStatus::Interrupted,
+            result: None,
+        });
+    }
+    advance_queue(thread);
+    Ok(())
+}
+
 fn settle_turn(
     thread: &mut Thread,
     turn: TurnId,
@@ -231,6 +229,7 @@ fn queue_turn(
             ran: false,
             prompt_dropped: false,
             usage: None,
+            priming: None,
             open_items: Vec::new(),
             open_requests: Vec::new(),
         },

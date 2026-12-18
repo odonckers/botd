@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{BotId, ContentHash, ItemId, ModelId, ThreadId, TurnId};
+use crate::id::{
+    BotId, ContentHash, ItemId, ModelId, ProjectId, ProviderInstanceId, ThreadId, TurnId,
+};
 
 /// How much a provider may do without asking the user.
 ///
@@ -127,6 +129,39 @@ impl ThreadRole {
             Self::Standing { bot } => Some(*bot),
         }
     }
+}
+
+/// What a thread is made of: where it runs, which agent runs it, and how.
+/// Fixed at creation, apart from the model and the permission mode, which
+/// later commands change.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ThreadSpec {
+    pub project: ProjectId,
+    pub title: String,
+    pub provider: ProviderInstanceId,
+    pub model: ModelSelection,
+    pub permission_mode: PermissionMode,
+    /// The kinds of tool the agent may use. Fixed for the thread's life.
+    /// Absent in events recorded before tool kinds existed, which allowed
+    /// every kind.
+    #[serde(default)]
+    pub tools: Tools,
+    #[serde(default)]
+    pub origin: ThreadOrigin,
+}
+
+/// What the memory server offered a bot for one turn, which the turn's
+/// `Remember` call reports back so the server can tell which items the reply
+/// used.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Priming {
+    /// The memory server's id for the decision to prime.
+    pub decision_id: String,
+    /// The refs of the items the priming offered, in the order offered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
 }
 
 /// A model and its per-model options, such as reasoning effort.
