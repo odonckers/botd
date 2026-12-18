@@ -3,7 +3,7 @@ title: Bots
 description: A bot is a file you own, a standing thread you talk to, a soul, and a memory. This page says how botd runs one, and which parts exist today.
 ---
 
-> **What works today.** Bots, their standing threads, souls and memory, [tasks](./tasks.md) with `bot run`, and `bot`, `bot attach <bot>` and `bot bots`. Captures and decisions are in [tasks](./tasks.md), and access rules arrive later in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **What works today.** Bots, their standing threads, souls and memory, [tasks](./tasks.md) with `bot run`, and `bot`, `bot attach <bot>` and `bot bots`. Captures and decisions are in [tasks](./tasks.md). Bots reach each other under the [access rules](./configuration.md#access) of their files, and `ask_before` holds a step until you answer. How bots use `bot` to change settings arrives later in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
 
 A bot is a named agent that remembers. You declare it in a file and talk to it in a thread that never ends. botd keeps the rest.
 
@@ -40,6 +40,37 @@ Memory never holds a turn up. If the memory server does not answer in three seco
 A turn is recorded as one episode of at most 20,000 characters, the most the memory server takes, so a long turn is cut and never refused. A memory server that refuses a turn in a way that asking again cannot change, as one without the `remember` call does, is not asked again, and `bot log` shows a `bot.remember_dropped` step. A memory server that cannot be reached is asked again every minute, and while it cannot be reached, or refuses the bot's credentials, the [decision queue](./tasks.md#decisions) holds one item that says so for the bot, which goes when the server answers. A server that is only slow raises nothing.
 
 A soul that cannot be used, because its file is too long or cannot be read, leaves that turn with no soul, and the bot is told why. `bot log` shows the step.
+
+## Bots working together
+
+A bot can reach another bot only as far as its own file says, in its [`[access]` table](./configuration.md#access). Nothing is open by default: a bot with no `[access]` table cannot message, hand a task to or write another bot.
+
+```mermaid
+flowchart TD
+    you([you]) --> chief
+    chief -->|delegate_to| writer
+    chief -->|delegate_to| editor
+    writer -->|talk_to| editor
+    writer -.->|escalate| chief
+    chief -.->|escalate| you
+```
+
+Bots form a tree. A bot's `reports_to` names the bot above it, and a bot with none reports to you. Its manager, the bots that report to it, its team (its manager's reports) and its peers (its team without it) are the groups that `talk_to`, `delegate_to` and `oversee` can name. botd refuses a file whose `reports_to` names no bot or closes a loop.
+
+An agent in a bot's standing thread has four tools for this, besides `list_bots`. Each is checked against the file of the bot that calls it, when the call arrives, so a change to the file applies at once, and an agent can never widen its own access.
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| `message_bot` | Puts a message in another bot's inbox. | The receiver in `talk_to`, or a reply to a message from it, or a shared task with its manager or a bot it oversees. |
+| `hand_off_task` | Gives a task to another bot, which coordinates it. The outcome comes back as an inbox item. | The receiver in `delegate_to`. |
+| `escalate` | Sends a question, a blocker or a result to the manager. | `escalate` is `true`, the default, and the bot has a manager. A bot that reports to you raises a decision instead. |
+| `create_bot` | Writes a new bot file, never over one that exists. | `create_bots` is `"ask"` or `"yes"`. The new bot never outranks its maker. |
+
+A worker thread has none of the four: only the standing thread of a bot reaches other bots.
+
+Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./tasks.md#decisions), and you clear it with `bot decide <id> ok`.
+
+`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./tasks.md#decisions) shows the whole step: the message, the brief or the file. `bot decide <id> approve` does it, with access checked again, and anything else refuses it. [Agent tools](./protocol/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
 
 ## Changing a bot
 

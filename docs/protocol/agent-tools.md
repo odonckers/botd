@@ -1,6 +1,6 @@
 ---
 title: Agent tool endpoint
-description: How an agent in a bot's thread calls back into botd, over MCP on loopback with a token per thread, to start workers, raise decisions, file captures and report.
+description: How an agent in a bot's thread calls back into botd, over MCP on loopback with a token per thread, to start workers, raise decisions, file captures, report, and reach other bots as its file allows.
 ---
 
 > **Draft specification.** The tools in this page are the first of the endpoint. Tool names and input schemas are only added to, so a client written against this page keeps working. The reference implementation is the `botd-server` crate.
@@ -47,6 +47,8 @@ Every text an agent gives a tool has a limit, counted in characters, so that wha
 
 `tools/list` leaves out the tools the thread may not call: a worker's list has `start_worker`, `message_thread`, `raise_decision` and `withdraw_decision` only. A call to one it left out is refused all the same, by the same check.
 
+The tools that reach other bots, `list_bots`, `message_bot`, `hand_off_task`, `escalate` and `create_bot`, are a bot's own thread's to call, and a worker's list leaves them out. A worker reports to its bot by its last message, and the bot speaks for itself.
+
 ## The tools
 
 Every id is a UUID in its usual text form. A tool acts as the thread the token belongs to, in that thread's project, and for a bot's standing thread also in the projects of its open tasks.
@@ -66,7 +68,7 @@ The worker runs on the caller's provider instance, with the caller's model and t
 
 When the worker's turn ends, botd tells the thread that started it, in a message of its own: what the worker said last, or why it did not finish. The caller does not poll for it.
 
-A task has at most 32 worker threads in all, and a worker is at most 3 levels below the bot's standing thread: a worker the standing thread starts is at level 1, one that worker starts is at level 2. It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, when the task already has 32 workers or the new worker would be a fourth level down, and when `permission_mode` is wider than the caller's.
+A task has at most 32 worker threads in all, and a worker is at most 3 levels below the bot's standing thread: a worker the standing thread starts is at level 1, one that worker starts is at level 2. It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, when the task already has 32 workers or the new worker would be a fourth level down, and when `permission_mode` is wider than the caller's. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says.
 
 ### message_thread
 
@@ -145,6 +147,87 @@ Reports a task's progress or end.
 
 A `status` report is kept in the task's journal, and the latest one is the `doing` line the shell shows. A `done` report refuses while a subtask is open, and its message lists them. A report on a finished task refuses. Failing a task cancels every open subtask under it. Only a bot's standing thread may call it, and only on its own bot's tasks. It answers with the task's `phase` after the report.
 
+### list_bots
+
+Lists the bots this bot may reach, and the bot's own access.
+
+It takes no arguments. It answers with `you`, the bot's `name`, its `reports_to` (absent when it reports to the person) and its `access`, which holds the keys of its `[access]` table as its file sets them, and with `bots`, one entry for each bot the caller may reach in any way. An entry has the bot's `name`, its `description` and `may`, a list of what the caller may do with it: `message`, `hand_off`, `escalate` (the bot it reports to) and `oversee`. A bot the caller may not reach in any way is not listed, and the list is not a way to learn which bots exist.
+
+### message_bot
+
+Sends a message to another bot's standing thread.
+
+| Argument | Meaning |
+| --- | --- |
+| `bot` | The name of the bot to message. |
+| `text` | The message. |
+| `task` | The id of the task the message is about. Optional. |
+| `reply_to` | The id of the message this answers, as the message that carried it says. Optional. |
+
+The message goes through only in one of three ways: the receiver is in the sender's `talk_to`; or it answers a message the sender received from the receiver, named by `reply_to`; or the receiver is the bot the sender reports to, or one the sender oversees, and `task` names a task they share. A task is shared when it was handed off from one of the two bots to the other, and, for a receiver the sender oversees, when it is any open task of the receiver. Nothing else reaches another bot, and the person can message any bot whatever its file says.
+
+The receiving thread reads it framed, as `Message from bot <name> (message <id>, step <n> of <max_hops>):`, then the task when there is one, then the text, so that it knows who sent it, how to answer it, and that it is not the person's own words. It waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own. The call answers with `queued: true`. A call sent again within the same turn of the caller with the same arguments queues no second message.
+
+It refuses when the caller's access does not reach the receiver, and says which key would allow it, when no bot has that name or the bot has no standing thread yet, when the receiver is the sender, when `task` is not a task they share, when `reply_to` is not a message the caller received from the receiver, and when the step would pass `max_hops`. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says.
+
+### hand_off_task
+
+Hands a task to another bot, which coordinates it, and gets the outcome back.
+
+| Argument | Meaning |
+| --- | --- |
+| `bot` | The name of the bot to hand the task to. |
+| `brief` | What the task is. |
+| `title` | A line to show for the task. Optional. It defaults to the first line of the brief. |
+| `task` | The id of the open task this one is handed off from. A worker leaves it out. |
+
+The new task is the receiving bot's, in the `queued` phase, in the project of the task it came from, and it waits in the receiving bot's inbox like a task the person filed. The task it came from lists it and, with it, the bot it went to. The call answers with `task`, the new task's id.
+
+When the new task is done, failed or cancelled, the bot that handed it off reads what came of it in its inbox, as `Task <id> (<title>), which you handed to <bot>, is done: <summary>`. A task cannot be reported done while a task handed off from it is open, and failing or cancelling it cancels them. A task cannot be handed to a bot that coordinates any task it was handed off from, and not to the bot that holds it.
+
+It refuses when `delegate_to` does not include the receiver, and says so, when the task is not one of the caller's open tasks, when the receiver coordinates a task this one came from, when no bot has that name or it has no standing thread yet, and when the step would pass `max_hops`. A step that `ask_before` gates answers `waiting: true` and the `decision`.
+
+### escalate
+
+Takes a question, a blocker or a result to the bot this one reports to.
+
+| Argument | Meaning |
+| --- | --- |
+| `task` | The id of an open task of the caller's bot that the escalation is about. |
+| `text` | What is being taken up. |
+| `kind` | `question`, `blocker` or `result`. Optional, `question` by default. |
+
+A bot that reports to a bot has the escalation in the inbox of that bot's standing thread, as `Escalation (<kind>) from bot <name>, about its task <id> (<title>), step <n> of <max_hops>:`, then the text. The manager answers with `message_bot`, escalates further, or raises a decision. A bot that reports to the person escalates as a decision in the person's queue, which the bot reads the answer of as it does any decision it raised, and which is not a bot-to-bot step. The call answers with `escalated: true` and, for a bot that reports to the person, the `decision`.
+
+It refuses when the caller's `escalate` is `false`, when the task is not one of its open tasks, when its manager has no file or no standing thread, and when the step would pass `max_hops`.
+
+### create_bot
+
+Writes a new bot file, which loads like any bot file.
+
+| Argument | Meaning |
+| --- | --- |
+| `name` | The new bot's name: lowercase letters, digits and `-`, and not a group name. |
+| `instructions` | The new bot's standing instructions. |
+| `description` | What the bot is for. Optional. |
+| `model` | `instance/model`. Optional. |
+| `permission_mode` | The bot's permission mode. Optional. It defaults to the caller's own, and may not be wider than it. |
+| `access` | The new bot's `[access]` table, as an object. Optional. It takes `reports_to`, `talk_to`, `delegate_to`, `escalate`, `oversee`, `sessions`, `create_bots` and `ask_before`. |
+
+botd writes the file from these arguments and checks it as it checks any bot file, so an agent never writes a path or a line of the file itself. The file goes in `bots/` as `<name>.toml`, never over a file that exists, with a comment that says which bot made it and when. The new bot reports to its maker unless `reports_to` names a bot below it, and it has no `configure`. Its `[access]` follows the rule that [a new bot never outranks its maker](../configuration.md#access), and the call refuses with the key that breaks it. The call answers with `created`, the name, once the file is written, and the bot starts within a few seconds, when the server next reads its files.
+
+With `create_bots = "ask"`, or `create_bot` in `ask_before`, the call answers `waiting: true` and the `decision`, and the whole file waits in the person's decision queue, and is written only when the person approves. It refuses when `create_bots` is `no`, when a bot or a file of that name exists, and when the arguments do not make a valid bot file. A bot cannot edit or remove a bot file.
+
+## Steps that wait for the person
+
+A step the caller's bot gates with `ask_before` does not happen when the agent asks. The call answers `waiting: true` and `decision`, the id of an approval that is in the decision queue and shows the person everything the step would do, whole: the message, the brief, the file. The agent goes on with other work. The approval has the two options `approve` and `deny`, and the person may also answer in words, which deny it and say why. A call sent again within the same turn with the same arguments raises no second approval.
+
+When the person approves, botd does the step as the caller's bot, with the checks the call would have met, including its access as the files say now. It reads the same limits and the same refusals, and a step that is refused then, because a file changed or a task ended in the meantime, is not done. In both cases the thread reads what came of it in its inbox, as the next message, whether or not the turn that asked is still running and across restarts. When the person denies it, the thread reads that, and the words. An approval that belongs to a task is withdrawn when the task ends, and a thread may have at most 16 questions and approvals open. A step keeps its place in the chain of bot-to-bot steps: it counts as the step it was when the agent asked.
+
+## Hops
+
+Every message, hand-off and escalation from one bot to another is a step, and carries a count of how many steps came before it since the person, a routine or a schedule last acted. A turn that reads something the person did, a message, a task, a thought or the answer to a decision, follows no step, so the first step it takes is step 1. A turn that reads a step with count `n` takes steps of count `n + 1`. A worker's result carries the count of the turn that started the worker, and a task handed off, and its outcome, the count of the hand-off. A step whose count would pass `[bots] max_hops` is refused, and an item in the decision queue says which bot's chain it stopped. The person dismisses it with `ok`.
+
 ## Not yet
 
-The endpoint will also carry tools to attach a file, search and read tasks, run scripts, reach other bots and open sessions. They arrive with the milestones that build what they act on, and the page gains a section for each.
+The endpoint will also carry tools to attach a file, search and read tasks, run scripts, read, message and stop the threads of the bots a bot oversees, and open sessions. They arrive with the milestones that build what they act on, and the page gains a section for each.
