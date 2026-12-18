@@ -3,8 +3,9 @@
 use crate::id::{ItemId, RequestId, TurnId};
 use crate::rejection::Rejection;
 use crate::vocab::{
-    ClosedStatus, ItemContent, ItemOutcome, ProviderContent, RequestAnswer, RequestDetails,
-    RequestResolution, ThreadOrigin, ThreadRole, TurnCheckpoint, TurnOutcome, UserMessage,
+    ClosedStatus, ItemContent, ItemOutcome, Priming, ProviderContent, RequestAnswer,
+    RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome,
+    UserMessage,
 };
 
 use super::{EngineCommand, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase};
@@ -17,51 +18,12 @@ impl ThreadStream {
     pub fn decide(&self, command: &ThreadCommand) -> Result<Vec<ThreadEvent>, Rejection> {
         let Some(thread) = &self.thread else {
             return match command {
-                ThreadCommand::Create {
-                    project,
-                    title,
-                    provider,
-                    model,
-                    permission_mode,
-                    tools,
-                    origin,
-                } => Ok(vec![ThreadEvent::ThreadCreated {
-                    project: *project,
-                    title: title.clone(),
-                    provider: provider.clone(),
-                    model: model.clone(),
-                    permission_mode: *permission_mode,
-                    tools: tools.clone(),
-                    origin: *origin,
-                    role: ThreadRole::Session,
-                }]),
+                ThreadCommand::Create { spec } => Ok(created(spec, ThreadRole::Session)),
                 _ => Err(Rejection::NotCreated),
             };
         };
         match command {
-            ThreadCommand::Create {
-                project,
-                title,
-                provider,
-                model,
-                permission_mode,
-                tools,
-                origin,
-            } => {
-                let same = thread.project == *project
-                    && &thread.title == title
-                    && &thread.provider == provider
-                    && &thread.model == model
-                    && thread.permission_mode == *permission_mode
-                    && &thread.tools == tools
-                    && thread.origin == *origin
-                    && thread.role.is_session();
-                if same {
-                    Ok(vec![])
-                } else {
-                    Err(Rejection::AlreadyExists)
-                }
-            }
+            ThreadCommand::Create { spec } => thread.recreated(spec, ThreadRole::Session),
             ThreadCommand::Rename { title } => Ok(unless(&thread.title == title, || {
                 ThreadEvent::ThreadRenamed {
                     title: title.clone(),
@@ -108,11 +70,20 @@ impl ThreadStream {
     /// Like [`decide`](Self::decide), a fact that already holds decides to no events.
     pub fn decide_engine(&self, command: &EngineCommand) -> Result<Vec<ThreadEvent>, Rejection> {
         let Some(thread) = self.thread.as_ref() else {
-            return create_with_role(command);
+            return match command {
+                EngineCommand::CreateForBot { spec, role } => Ok(created(spec, *role)),
+                _ => Err(Rejection::NotCreated),
+            };
         };
         match command {
-            EngineCommand::CreateWithRole { .. } => recreate_with_role(thread, command),
+            EngineCommand::CreateForBot { spec, role } => thread.recreated(spec, *role),
+            EngineCommand::ArchiveReplaced => {
+                Ok(unless(thread.archived, || ThreadEvent::ThreadArchived))
+            }
             EngineCommand::StartTurn { turn } => start_turn(thread, *turn),
+            EngineCommand::RecordPriming { turn, priming } => {
+                record_priming(thread, *turn, priming)
+            }
             EngineCommand::ConfirmTurnStarted { turn } => match thread.known_turn(*turn)?.phase() {
                 TurnPhase::Queued | TurnPhase::Cancelled => Err(wrong_phase(thread, *turn)),
                 TurnPhase::Starting => Ok(vec![ThreadEvent::TurnRunning { turn: *turn }]),
@@ -193,51 +164,46 @@ impl ThreadStream {
     }
 }
 
-/// The events that create a thread of the given role.
-fn create_with_role(command: &EngineCommand) -> Result<Vec<ThreadEvent>, Rejection> {
-    match command {
-        EngineCommand::CreateWithRole {
-            project,
-            title,
-            provider,
-            model,
-            permission_mode,
-            tools,
-            role,
-        } => Ok(vec![ThreadEvent::ThreadCreated {
-            project: *project,
-            title: title.clone(),
-            provider: provider.clone(),
-            model: model.clone(),
-            permission_mode: *permission_mode,
-            tools: tools.clone(),
-            origin: ThreadOrigin::Session,
-            role: *role,
+/// A turn's priming, once and while it starts. Recording the one it has
+/// holds; another one is refused, as the turn's prompt was written with the
+/// first.
+fn record_priming(
+    thread: &Thread,
+    turn: TurnId,
+    priming: &Priming,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let found = thread.known_turn(turn)?;
+    match found.phase() {
+        _ if found.priming.as_ref() == Some(priming) => Ok(vec![]),
+        TurnPhase::Starting if found.priming.is_none() => Ok(vec![ThreadEvent::TurnPrimed {
+            turn,
+            priming: priming.clone(),
         }]),
-        _ => Err(Rejection::NotCreated),
+        _ => Err(wrong_phase(thread, turn)),
     }
 }
 
-/// Creating a thread that exists holds when it is the same thread, and is
-/// refused when the id is taken by another.
-fn recreate_with_role(
-    thread: &Thread,
-    command: &EngineCommand,
-) -> Result<Vec<ThreadEvent>, Rejection> {
-    let EngineCommand::CreateWithRole {
-        project,
-        provider,
+/// The events that create a thread.
+fn created(spec: &ThreadSpec, role: ThreadRole) -> Vec<ThreadEvent> {
+    vec![ThreadEvent::ThreadCreated {
+        spec: spec.clone(),
         role,
-        ..
-    } = command
-    else {
-        return Err(Rejection::AlreadyExists);
-    };
-    let same = thread.project == *project && &thread.provider == provider && thread.role == *role;
-    if same {
-        Ok(vec![])
-    } else {
-        Err(Rejection::AlreadyExists)
+    }]
+}
+
+impl Thread {
+    /// Creating a thread that exists holds when it was made as asked, and
+    /// is refused when the id belongs to another thread.
+    fn recreated(
+        &self,
+        spec: &ThreadSpec,
+        role: ThreadRole,
+    ) -> Result<Vec<ThreadEvent>, Rejection> {
+        if self.role == role && &self.spec() == spec {
+            Ok(vec![])
+        } else {
+            Err(Rejection::AlreadyExists)
+        }
     }
 }
 

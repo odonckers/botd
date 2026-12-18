@@ -10,20 +10,30 @@ use crate::id::{BotId, ProviderInstanceId, StreamVersion, ThreadId, Timestamp};
 use crate::ignored::Ignored;
 use crate::memory::BotName;
 use crate::rejection::Rejection;
+use crate::vocab::ThreadSpec;
 
 /// What the engine records on a bot.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one command is made for each change to a bot file, and decided once"
+)]
 pub enum BotEngineCommand {
-    /// The bot's file declares this name. The first one registers the bot, a
-    /// different one renames it, and one for a removed bot brings it back.
-    Register { name: BotName },
-    /// The bot's standing thread is `thread`, started on `provider`. A
-    /// bot has one at a time: a later one replaces it.
-    OpenStanding {
-        thread: ThreadId,
-        provider: ProviderInstanceId,
+    /// The bot's file declares this name and description, and a standing
+    /// thread made as `spec` says. The first declaration registers the bot,
+    /// a different name renames it, one for a removed bot brings it back,
+    /// and one whose provider instance is not the standing thread's opens
+    /// a new standing thread, as `standing`, in place of the old.
+    ///
+    /// The caller mints `standing`. It becomes the thread's id only when
+    /// the declaration needs a new thread; otherwise it is not used.
+    Declare {
+        name: BotName,
+        description: String,
+        standing: ThreadId,
+        spec: ThreadSpec,
     },
     /// The bot's file is gone.
     Remove,
@@ -40,20 +50,34 @@ pub enum BotEvent {
     BotRenamed {
         name: BotName,
     },
+    /// The bot's file says this about it now.
+    BotDescribed {
+        description: String,
+    },
     /// The bot's file came back after it was removed.
     BotRevived,
     BotRemoved,
+    /// `thread` is now the bot's standing thread, to be made as `spec` says.
+    /// It replaces the bot's last one, which is to be archived.
     StandingThreadOpened {
         thread: ThreadId,
-        provider: ProviderInstanceId,
+        #[serde(flatten)]
+        spec: ThreadSpec,
     },
 }
 
-/// A bot's standing thread and the provider it was started on.
+/// A bot's standing thread and what it was made as.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Standing {
     pub thread: ThreadId,
-    pub provider: ProviderInstanceId,
+    pub spec: ThreadSpec,
+}
+
+impl Standing {
+    /// The provider instance the thread runs on.
+    pub const fn provider(&self) -> &ProviderInstanceId {
+        &self.spec.provider
+    }
 }
 
 /// Read model of one bot.
@@ -61,9 +85,8 @@ pub struct Standing {
 pub struct Bot {
     id: BotId,
     name: BotName,
+    description: String,
     standing: Option<Standing>,
-    /// How many standing threads the bot has had, which names the next one.
-    generation: u32,
     removed: bool,
     created_at: Timestamp,
 }
@@ -77,13 +100,12 @@ impl Bot {
         &self.name
     }
 
-    pub const fn standing(&self) -> Option<&Standing> {
-        self.standing.as_ref()
+    pub fn description(&self) -> &str {
+        &self.description
     }
 
-    /// The number of standing threads the bot has had.
-    pub const fn generation(&self) -> u32 {
-        self.generation
+    pub const fn standing(&self) -> Option<&Standing> {
+        self.standing.as_ref()
     }
 
     pub const fn is_removed(&self) -> bool {
@@ -128,38 +150,45 @@ impl BotStream {
     /// Decides the events for a fact the engine records. A fact that already
     /// holds decides to no events.
     pub fn decide(&self, command: &BotEngineCommand) -> Result<Vec<BotEvent>, Rejection> {
-        let Some(bot) = &self.bot else {
-            return match command {
-                BotEngineCommand::Register { name } => {
-                    Ok(vec![BotEvent::BotRegistered { name: name.clone() }])
-                }
-                _ => Err(Rejection::NotCreated),
-            };
-        };
-        match command {
-            BotEngineCommand::Register { name } => {
+        match (command, &self.bot) {
+            (
+                BotEngineCommand::Declare {
+                    name,
+                    description,
+                    standing,
+                    spec,
+                },
+                bot,
+            ) => {
                 let mut events = Vec::new();
-                if bot.removed {
-                    events.push(BotEvent::BotRevived);
+                match bot {
+                    None => events.push(BotEvent::BotRegistered { name: name.clone() }),
+                    Some(bot) => {
+                        if bot.removed {
+                            events.push(BotEvent::BotRevived);
+                        }
+                        if &bot.name != name {
+                            events.push(BotEvent::BotRenamed { name: name.clone() });
+                        }
+                    }
                 }
-                if &bot.name != name {
-                    events.push(BotEvent::BotRenamed { name: name.clone() });
+                if bot.as_ref().map_or("", Bot::description) != description {
+                    events.push(BotEvent::BotDescribed {
+                        description: description.clone(),
+                    });
+                }
+                let current = bot.as_ref().and_then(|b| b.standing.as_ref());
+                if current.is_none_or(|s| s.provider() != &spec.provider) {
+                    events.push(BotEvent::StandingThreadOpened {
+                        thread: *standing,
+                        spec: spec.clone(),
+                    });
                 }
                 Ok(events)
             }
-            BotEngineCommand::OpenStanding { .. } if bot.removed => Err(Rejection::Removed),
-            BotEngineCommand::OpenStanding { thread, provider } => {
-                if bot.standing.as_ref().is_some_and(|s| s.thread == *thread) {
-                    Ok(vec![])
-                } else {
-                    Ok(vec![BotEvent::StandingThreadOpened {
-                        thread: *thread,
-                        provider: provider.clone(),
-                    }])
-                }
-            }
-            BotEngineCommand::Remove if bot.removed => Ok(vec![]),
-            BotEngineCommand::Remove => Ok(vec![BotEvent::BotRemoved]),
+            (_, None) => Err(Rejection::NotCreated),
+            (BotEngineCommand::Remove, Some(bot)) if bot.removed => Ok(vec![]),
+            (BotEngineCommand::Remove, Some(_)) => Ok(vec![BotEvent::BotRemoved]),
         }
     }
 
@@ -173,8 +202,8 @@ impl BotStream {
                 *slot = Some(Bot {
                     id: self.id,
                     name: name.clone(),
+                    description: String::new(),
                     standing: None,
-                    generation: 0,
                     removed: false,
                     created_at: at,
                 });
@@ -182,14 +211,16 @@ impl BotStream {
             (BotEvent::BotRegistered { .. }, Some(_)) => return Err(Ignored::AlreadyCreated),
             (_, None) => return Err(Ignored::NotCreated),
             (BotEvent::BotRenamed { name }, Some(bot)) => bot.name.clone_from(name),
+            (BotEvent::BotDescribed { description }, Some(bot)) => {
+                bot.description.clone_from(description);
+            }
             (BotEvent::BotRevived, Some(bot)) => bot.removed = false,
             (BotEvent::BotRemoved, Some(bot)) => bot.removed = true,
-            (BotEvent::StandingThreadOpened { thread, provider }, Some(bot)) => {
+            (BotEvent::StandingThreadOpened { thread, spec }, Some(bot)) => {
                 bot.standing = Some(Standing {
                     thread: *thread,
-                    provider: provider.clone(),
+                    spec: spec.clone(),
                 });
-                bot.generation += 1;
             }
         }
         Ok(())

@@ -62,6 +62,7 @@ bot log --kind 'tool.*' --since 2h --grep cargo
 | `session.started`, `session.stopped` | botd opened or closed a provider session. |
 | `memory.prime`, `memory.remember`, `memory.curate` | A call to the memory server. |
 | `bot.soul_refused` | A turn of a bot ran with no soul, because its soul file is missing, too long or unreadable. The summary says why. |
+| `bot.remember_dropped` | A turn of a bot was never recorded in its memory, because the memory server refused it in a way that asking again would not change. The summary says why. |
 | `command.refused` | A command the server did not accept, and why. |
 | `log.pruned`, `log.dropped` | A prune, or steps dropped because the database stayed away. |
 | `event.<type>` | A domain event, such as `event.turn_settled`. |

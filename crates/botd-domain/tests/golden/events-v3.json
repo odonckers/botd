@@ -107,8 +107,32 @@
   },
   {
     "payload": {
+      "description": "Your first bot.",
+      "type": "bot_described"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
       "provider": "claude",
       "thread": "00000000-0000-0000-0000-0000000000b1",
+      "title": "chief",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
       "type": "standing_thread_opened"
     },
     "schema_version": 3,
@@ -257,6 +281,20 @@
       "provider": "claude",
       "turn": "00000000-0000-0000-0000-000000000100",
       "type": "turn_starting"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "priming": {
+        "decision_id": "01934f6a-0000-7000-8000-000000000000",
+        "refs": [
+          "0193a1b2"
+        ]
+      },
+      "turn": "00000000-0000-0000-0000-000000000100",
+      "type": "turn_primed"
     },
     "schema_version": 3,
     "stream": "thread:00000000-0000-0000-0000-000000000007"
