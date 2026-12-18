@@ -63,6 +63,9 @@ impl AutoStart {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
+            // Windows passes every inheritable handle on, and the server
+            // would hold this process's output pipe open for its life.
+            botd_os::process::keep_std_handles();
             command
                 .current_dir(botd_config::home_dir().unwrap_or_else(std::env::temp_dir))
                 .creation_flags(botd_os::process::DETACHED);

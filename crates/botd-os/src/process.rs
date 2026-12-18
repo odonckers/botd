@@ -215,3 +215,23 @@ fn runs_handle(process: HANDLE) -> bool {
 pub fn login_environment() -> io::Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
     crate::win::login_environment()
 }
+
+/// Stops this process's standard handles passing to every process it
+/// starts from now on. A child still gets them as its own standard
+/// handles when asked, as Rust passes a copy. A server started in the
+/// background then holds no pipe that its starter's reader waits on.
+pub fn keep_std_handles() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: GetStdHandle takes any of the three constants.
+        let handle = unsafe { GetStdHandle(which) };
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            // SAFETY: the handle is this process's own, and a failure
+            // leaves it as it was.
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
+}
