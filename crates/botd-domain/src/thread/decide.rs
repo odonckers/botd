@@ -9,6 +9,7 @@ use crate::vocab::{
     UserMessage,
 };
 
+use super::decision;
 use super::{
     EngineCommand, FirstTurn, InboxState, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn,
     TurnPhase,
@@ -66,6 +67,9 @@ impl ThreadStream {
             ThreadCommand::AnswerRequest { request, answer } => {
                 answer_request(thread, *request, answer)
             }
+            ThreadCommand::AnswerDecision { decision, answer } => {
+                decision::answer(thread, *decision, answer)
+            }
         }
     }
 
@@ -91,11 +95,20 @@ impl ThreadStream {
             EngineCommand::DeliverInbox { item, turn, prompt } => {
                 deliver_inbox(thread, *item, *turn, *prompt)
             }
+            EngineCommand::RaiseDecision {
+                decision,
+                kind,
+                task,
+                question,
+                options,
+            } => decision::raise(thread, *decision, *kind, *task, question, options),
+            EngineCommand::WithdrawDecision { decision } => decision::withdraw(thread, *decision),
+            EngineCommand::WithdrawDecisions { scope } => {
+                Ok(decision::withdraw_where(thread, *scope))
+            }
             EngineCommand::DropInbox { item } => drop_inbox(thread, *item),
             EngineCommand::StopWork => Ok(stop_work(thread)),
-            EngineCommand::ArchiveReplaced => {
-                Ok(unless(thread.archived, || ThreadEvent::ThreadArchived))
-            }
+            EngineCommand::ArchiveReplaced => Ok(archive_replaced(thread)),
             EngineCommand::StartTurn { turn } => start_turn(thread, *turn),
             EngineCommand::RecordPriming { turn, priming } => {
                 record_priming(thread, *turn, priming)
@@ -271,8 +284,9 @@ fn cancel_queued(turn: &Turn) -> Vec<ThreadEvent> {
 }
 
 /// The events that end a thread's work: each queued turn is cancelled, the
-/// turn in flight is interrupted, and each item waiting in the inbox is
-/// dropped. A thread with nothing left to stop decides to none.
+/// turn in flight is interrupted, each item waiting in the inbox is dropped
+/// and each decision it raised is withdrawn. A thread with nothing left to
+/// stop decides to none.
 fn stop_work(thread: &Thread) -> Vec<ThreadEvent> {
     let mut events: Vec<ThreadEvent> = thread
         .turns()
@@ -290,6 +304,16 @@ fn stop_work(thread: &Thread) -> Vec<ThreadEvent> {
             .filter(|e| thread.inbox_state(e) == InboxState::Pending)
             .map(|e| ThreadEvent::InboxDropped { item: e.id() }),
     );
+    // Nobody needs an answer from a thread that stopped.
+    events.extend(decision::withdraw_matching(thread, |_| true));
+    events
+}
+
+/// The events that archive a thread a newer one replaced. What it asked the
+/// person is withdrawn: its answer would go to a thread that reads nothing.
+fn archive_replaced(thread: &Thread) -> Vec<ThreadEvent> {
+    let mut events = unless(thread.archived, || ThreadEvent::ThreadArchived);
+    events.extend(decision::withdraw_matching(thread, |_| true));
     events
 }
 

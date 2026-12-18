@@ -17,13 +17,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use botd_domain::{
-    ApprovalAction, Attachment, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
-    DecodeError, EVENT_SCHEMA_VERSION, Event, Feature, FileChange, FileChangeKind, FirstTurn,
-    InboxId, InboxSource, ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, Priming,
-    ProjectEvent, ProviderContent, ProviderInstanceId, Question, QuestionAnswer, Rejection,
-    RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId, TaskOutcome,
-    TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools,
-    TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
+    ApprovalAction, Attachment, Attention, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
+    DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecodeError, EVENT_SCHEMA_VERSION,
+    Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, InboxId, InboxSource,
+    ItemOutcome, ItemResult, NativeThreadRef, PermissionMode, Priming, ProjectEvent,
+    ProviderContent, ProviderInstanceId, Question, QuestionAnswer, Rejection, RequestAnswer,
+    RequestDetails, RequestOption, RequestResolution, StreamId, TaskId, TaskOutcome, TaskPhase,
+    TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools, TurnCheckpoint,
+    TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -56,6 +57,10 @@ fn variant(event: &Event) -> &'static str {
             BotEvent::TaskCancelled { .. } => "task_cancelled",
             BotEvent::SubtaskCreated { .. } => "subtask_created",
             BotEvent::WorkerStarted { .. } => "worker_started",
+            BotEvent::CaptureStored { .. } => "capture_stored",
+            BotEvent::CaptureFiled { .. } => "capture_filed",
+            BotEvent::TaskNoted { .. } => "task_noted",
+            BotEvent::TaskCreated { .. } => "task_created",
         },
         Event::Thread { event, .. } => match event {
             ThreadEvent::ThreadCreated { .. } => "thread_created",
@@ -67,6 +72,9 @@ fn variant(event: &Event) -> &'static str {
             ThreadEvent::NativeThreadBound { .. } => "native_thread_bound",
             ThreadEvent::InboxQueued { .. } => "inbox_queued",
             ThreadEvent::InboxDropped { .. } => "inbox_dropped",
+            ThreadEvent::DecisionRaised { .. } => "decision_raised",
+            ThreadEvent::DecisionAnswered { .. } => "decision_answered",
+            ThreadEvent::DecisionWithdrawn { .. } => "decision_withdrawn",
             ThreadEvent::TurnQueued { .. } => "turn_queued",
             ThreadEvent::TurnCancelled { .. } => "turn_cancelled",
             ThreadEvent::TurnStarting { .. } => "turn_starting",
@@ -153,7 +161,11 @@ impl Vocab {
                     TaskFinished,
                     TaskCancelled,
                     SubtaskCreated,
-                    WorkerStarted
+                    WorkerStarted,
+                    CaptureStored,
+                    CaptureFiled,
+                    TaskNoted,
+                    TaskCreated
                 }
             ),
         }
@@ -162,6 +174,26 @@ impl Vocab {
                 event: BotEvent::TaskSubmitted { project, .. },
                 ..
             } => self.field("TaskSubmitted.project", project.is_some()),
+            Event::Bot {
+                event: BotEvent::TaskCreated { project, .. },
+                ..
+            } => self.field("TaskCreated.project", project.is_some()),
+            Event::Bot {
+                event: BotEvent::CaptureStored { project, .. },
+                ..
+            } => self.field("CaptureStored.project", project.is_some()),
+            Event::Bot {
+                event: BotEvent::CaptureFiled { filed, .. },
+                ..
+            } => tag!(
+                self,
+                filed,
+                Filed {
+                    Note,
+                    Subtask,
+                    Task
+                }
+            ),
             Event::Bot {
                 event: BotEvent::TaskFinished { outcome, .. },
                 ..
@@ -218,6 +250,9 @@ impl Vocab {
                 NativeThreadBound,
                 InboxQueued,
                 InboxDropped,
+                DecisionRaised,
+                DecisionAnswered,
+                DecisionWithdrawn,
                 TurnQueued,
                 TurnCancelled,
                 TurnStarting,
@@ -272,9 +307,41 @@ impl Vocab {
                     Task,
                     WorkerResult,
                     Message,
+                    Capture,
+                    Answer,
                     Restart
                 }
             ),
+            ThreadEvent::DecisionRaised {
+                kind,
+                task,
+                options,
+                ..
+            } => {
+                tag!(
+                    self,
+                    kind,
+                    DecisionKind {
+                        Question,
+                        Attention
+                    }
+                );
+                if let Some(cause) = kind.attention() {
+                    tag!(
+                        self,
+                        cause,
+                        Attention {
+                            MemoryUnreachable,
+                            CaptureUnfiled
+                        }
+                    );
+                }
+                self.field("DecisionRaised.task", task.is_some());
+                self.field("DecisionRaised.options", !options.is_empty());
+            }
+            ThreadEvent::DecisionAnswered { answer, .. } => {
+                tag!(self, answer, DecisionAnswer { Choose, Text });
+            }
             ThreadEvent::ItemRecorded {
                 content, outcome, ..
             } => {
@@ -311,6 +378,7 @@ impl Vocab {
             | ThreadEvent::ThreadUnarchived
             | ThreadEvent::TurnCancelled { .. }
             | ThreadEvent::InboxDropped { .. }
+            | ThreadEvent::DecisionWithdrawn { .. }
             | ThreadEvent::TurnPrimed { .. }
             | ThreadEvent::TurnRunning { .. }
             | ThreadEvent::InterruptRequested { .. }
@@ -448,6 +516,10 @@ impl Vocab {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each variant, so that a new one fails to compile here"
+    )]
     fn rejection(&mut self, rejection: &Rejection) {
         tag!(
             self,
@@ -480,8 +552,37 @@ impl Vocab {
                 InboxItemNotFound,
                 InboxItemNotPending,
                 NotNextInInbox,
+                NoSuchDecision,
+                DecisionNotOpen,
+                DecisionNotAnswerable,
+                OptionNotOffered,
+                TooManyOptions,
+                TooManyDecisions,
+                NoSuchCapture,
+                CaptureFiled,
             }
         );
+        if let Rejection::DecisionNotOpen { ended, .. } = rejection {
+            tag!(
+                self,
+                ended,
+                DecisionEnd {
+                    Answered,
+                    Withdrawn
+                }
+            );
+        }
+        if let Rejection::CaptureFiled { filed, .. } = rejection {
+            tag!(
+                self,
+                filed,
+                Filed {
+                    Note,
+                    Subtask,
+                    Task
+                }
+            );
+        }
         if let Rejection::TooLong { field, .. } = rejection {
             tag!(
                 self,
@@ -493,7 +594,12 @@ impl Vocab {
                     Prompt,
                     Summary,
                     Reason,
-                    Message
+                    Message,
+                    Question,
+                    Option,
+                    Answer,
+                    Capture,
+                    Note
                 }
             );
         }
@@ -560,6 +666,8 @@ const WORKER: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb2);
 const FUTURE: botd_domain::ThreadId = botd_domain::ThreadId::from_u128(0xb3);
 const TASK: TaskId = TaskId::from_u128(0x7a);
 const INBOX: InboxId = InboxId::from_u128(0x1b0);
+const CAPTURE: InboxId = InboxId::from_u128(0xca);
+const DECISION: DecisionId = DecisionId::from_u128(0xd1);
 
 fn bot(event: BotEvent) -> Event {
     Event::Bot { bot: BOT, event }
@@ -1070,8 +1178,69 @@ fn samples() -> Vec<Event> {
             source: InboxSource::Restart,
             text: "You were restarted.".to_owned(),
         }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b4),
+            source: InboxSource::Capture {
+                capture: InboxId::from_u128(0xca),
+            },
+            text: "The person handed you a thought.".to_owned(),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: DECISION.answer_item(),
+            source: InboxSource::Answer { decision: DECISION },
+            text: "The person answered your decision.".to_owned(),
+        }),
         thread(ThreadEvent::InboxDropped {
             item: InboxId::from_u128(0x1b2),
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DECISION,
+            kind: DecisionKind::Question,
+            task: Some(TASK),
+            question: "Which branch?".to_owned(),
+            options: vec!["main".to_owned(), "dev".to_owned()],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd2),
+            kind: DecisionKind::Question,
+            task: None,
+            question: "Why is the build red?".to_owned(),
+            options: vec![],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd3),
+            kind: DecisionKind::Attention {
+                cause: Attention::MemoryUnreachable,
+            },
+            task: None,
+            question: "The memory server could not be reached.".to_owned(),
+            options: vec![],
+        }),
+        thread(ThreadEvent::DecisionRaised {
+            decision: DecisionId::from_u128(0xd4),
+            kind: DecisionKind::Attention {
+                cause: Attention::CaptureUnfiled {
+                    capture: InboxId::from_u128(0xca),
+                },
+            },
+            task: None,
+            question: "A thought you handed the bot is not filed.".to_owned(),
+            options: vec![],
+        }),
+        thread(ThreadEvent::DecisionAnswered {
+            decision: DECISION,
+            answer: DecisionAnswer::Choose {
+                option: "main".to_owned(),
+            },
+        }),
+        thread(ThreadEvent::DecisionAnswered {
+            decision: DecisionId::from_u128(0xd2),
+            answer: DecisionAnswer::Text {
+                text: "A flaky test.".to_owned(),
+            },
+        }),
+        thread(ThreadEvent::DecisionWithdrawn {
+            decision: DecisionId::from_u128(0xd3),
         }),
         thread(ThreadEvent::TurnQueued {
             turn: turn(2),
@@ -1134,9 +1303,55 @@ fn samples() -> Vec<Event> {
             },
         }),
         bot(BotEvent::TaskCancelled { task: TASK }),
+        bot(BotEvent::CaptureStored {
+            capture: CAPTURE,
+            text: "remember to port the lexer's tests".to_owned(),
+            project: Some(PROJECT),
+        }),
+        bot(BotEvent::CaptureStored {
+            capture: InboxId::from_u128(0xcb),
+            text: "buy milk".to_owned(),
+            project: None,
+        }),
+        bot(BotEvent::CaptureFiled {
+            capture: CAPTURE,
+            filed: Filed::Note { task: TASK },
+        }),
+        bot(BotEvent::CaptureFiled {
+            capture: InboxId::from_u128(0xcb),
+            filed: Filed::Subtask {
+                task: TaskId::from_u128(0x7c),
+            },
+        }),
+        bot(BotEvent::CaptureFiled {
+            capture: InboxId::from_u128(0xcc),
+            filed: Filed::Task {
+                task: TaskId::from_u128(0x7d),
+            },
+        }),
+        bot(BotEvent::TaskNoted {
+            task: TASK,
+            note: "the person wants the tests ported too".to_owned(),
+        }),
+        bot(BotEvent::TaskCreated {
+            task: TaskId::from_u128(0x7d),
+            title: "buy milk".to_owned(),
+            brief: "Buy milk.".to_owned(),
+            project: Some(PROJECT),
+        }),
+        bot(BotEvent::TaskCreated {
+            task: TaskId::from_u128(0x7e),
+            title: "tidy the desk".to_owned(),
+            brief: "Tidy the desk.".to_owned(),
+            project: None,
+        }),
     ]
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "a data table with one sample per variant"
+)]
 fn rejection_samples() -> Vec<Rejection> {
     let phases = [
         TurnPhase::Queued,
@@ -1210,6 +1425,11 @@ fn rejection_samples() -> Vec<Rejection> {
             (TextField::Summary, 20_000),
             (TextField::Reason, 20_000),
             (TextField::Message, 22_000),
+            (TextField::Question, 1_000),
+            (TextField::Option, 120),
+            (TextField::Answer, 20_000),
+            (TextField::Capture, 20_000),
+            (TextField::Note, 20_000),
         ]
         .into_iter()
         .map(|(field, limit)| Rejection::TooLong { field, limit }),
@@ -1229,6 +1449,39 @@ fn rejection_samples() -> Vec<Rejection> {
         Rejection::InboxItemNotFound { item: INBOX },
         Rejection::InboxItemNotPending { item: INBOX },
         Rejection::NotNextInInbox { item: INBOX },
+        Rejection::NoSuchDecision { decision: DECISION },
+        Rejection::DecisionNotOpen {
+            decision: DECISION,
+            ended: DecisionEnd::Answered,
+        },
+        Rejection::DecisionNotOpen {
+            decision: DECISION,
+            ended: DecisionEnd::Withdrawn,
+        },
+        Rejection::DecisionNotAnswerable { decision: DECISION },
+        Rejection::OptionNotOffered {
+            decision: DECISION,
+            option: "stable".to_owned(),
+        },
+        Rejection::TooManyOptions { limit: 8 },
+        Rejection::TooManyDecisions { limit: 16 },
+        Rejection::NoSuchCapture { capture: CAPTURE },
+        Rejection::CaptureFiled {
+            capture: CAPTURE,
+            filed: Filed::Note { task: TASK },
+        },
+        Rejection::CaptureFiled {
+            capture: CAPTURE,
+            filed: Filed::Subtask {
+                task: TaskId::from_u128(0x7c),
+            },
+        },
+        Rejection::CaptureFiled {
+            capture: CAPTURE,
+            filed: Filed::Task {
+                task: TaskId::from_u128(0x7d),
+            },
+        },
     ]);
     samples
 }
@@ -1316,8 +1569,8 @@ fn the_golden_file_decodes_to_the_samples() {
     assert_eq!(decode_golden("events-v3.json"), samples());
 }
 
-/// Version 3 added the priming of a turn, the inbox and the turn that
-/// delivers an item of it.
+/// Version 3 added the priming of a turn, the inbox, the turn that
+/// delivers an item of it and the decisions a thread raises.
 fn not_primed(event: &Event) -> bool {
     !matches!(
         event,
@@ -1325,6 +1578,9 @@ fn not_primed(event: &Event) -> bool {
             event: ThreadEvent::TurnPrimed { .. }
                 | ThreadEvent::InboxQueued { .. }
                 | ThreadEvent::InboxDropped { .. }
+                | ThreadEvent::DecisionRaised { .. }
+                | ThreadEvent::DecisionAnswered { .. }
+                | ThreadEvent::DecisionWithdrawn { .. }
                 | ThreadEvent::TurnQueued {
                     carries: Some(_),
                     ..

@@ -17,6 +17,13 @@ pub const TITLE_LIMIT: usize = 120;
 /// The longest status line, in characters.
 pub const LINE_LIMIT: usize = 500;
 
+/// The longest question of a decision, in characters. It goes to every
+/// front end in the shell, so it is bounded like a status line.
+pub const QUESTION_LIMIT: usize = 1_000;
+
+/// The longest option of a decision, in characters.
+pub const OPTION_LIMIT: usize = 120;
+
 /// The longest brief, prompt, summary, reason or message, in characters.
 pub const TEXT_LIMIT: usize = 20_000;
 
@@ -41,6 +48,16 @@ pub enum TextField {
     Reason,
     /// What waits in a thread's inbox.
     Message,
+    /// What a decision asks.
+    Question,
+    /// One choice a decision offers.
+    Option,
+    /// What the person answers a decision.
+    Answer,
+    /// A thought handed to a bot.
+    Capture,
+    /// A line a bot adds to a task's journal from a thought handed to it.
+    Note,
 }
 
 impl TextField {
@@ -48,7 +65,15 @@ impl TextField {
         match self {
             Self::Title => TITLE_LIMIT,
             Self::StatusLine => LINE_LIMIT,
-            Self::Brief | Self::Prompt | Self::Summary | Self::Reason => TEXT_LIMIT,
+            Self::Question => QUESTION_LIMIT,
+            Self::Option => OPTION_LIMIT,
+            Self::Brief
+            | Self::Prompt
+            | Self::Summary
+            | Self::Reason
+            | Self::Answer
+            | Self::Capture
+            | Self::Note => TEXT_LIMIT,
             Self::Message => INBOX_LIMIT,
         }
     }
@@ -63,6 +88,11 @@ impl TextField {
             Self::Summary => "summary",
             Self::Reason => "reason",
             Self::Message => "message",
+            Self::Question => "question",
+            Self::Option => "option",
+            Self::Answer => "answer",
+            Self::Capture => "thought",
+            Self::Note => "note",
         }
     }
 

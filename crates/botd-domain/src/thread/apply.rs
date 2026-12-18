@@ -8,6 +8,7 @@ use crate::vocab::{
 };
 
 use super::decide::accepts_provider_output;
+use super::decision;
 use super::inbox::{InboxEntry, InboxState};
 use super::state::{Indexed, Item, NativeBinding, Request, Turn, TurnSettings, TurnState};
 use super::{Thread, ThreadEvent, ThreadStream, TurnPhase};
@@ -50,13 +51,14 @@ impl ThreadStream {
                 queue_head: 0,
                 last_started: None,
                 inbox: Vec::new(),
+                decisions: Vec::new(),
                 items: Indexed::new(),
                 requests: Indexed::new(),
             });
             return Ok(());
         }
         let thread = self.thread.as_mut().ok_or(Ignored::NotCreated)?;
-        apply_to_thread(thread, event, self.version)?;
+        apply_to_thread(thread, event, self.version, at)?;
         thread.last_activity_at = at;
         Ok(())
     }
@@ -70,6 +72,7 @@ fn apply_to_thread(
     thread: &mut Thread,
     event: &ThreadEvent,
     v: StreamVersion,
+    at: Timestamp,
 ) -> Result<(), Ignored> {
     match event {
         ThreadEvent::ThreadCreated { .. } => return Err(Ignored::AlreadyCreated),
@@ -88,6 +91,9 @@ fn apply_to_thread(
             queue_inbox(thread, *item, *source, text)?;
         }
         ThreadEvent::InboxDropped { item } => drop_inbox(thread, *item)?,
+        ThreadEvent::DecisionRaised { .. }
+        | ThreadEvent::DecisionAnswered { .. }
+        | ThreadEvent::DecisionWithdrawn { .. } => decision::fold(thread, event, at)?,
         ThreadEvent::TurnQueued {
             turn,
             item,

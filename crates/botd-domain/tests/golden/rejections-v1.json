@@ -177,6 +177,31 @@
     "type": "too_long"
   },
   {
+    "field": "question",
+    "limit": 1000,
+    "type": "too_long"
+  },
+  {
+    "field": "option",
+    "limit": 120,
+    "type": "too_long"
+  },
+  {
+    "field": "answer",
+    "limit": 20000,
+    "type": "too_long"
+  },
+  {
+    "field": "capture",
+    "limit": 20000,
+    "type": "too_long"
+  },
+  {
+    "field": "note",
+    "limit": 20000,
+    "type": "too_long"
+  },
+  {
     "task": "00000000-0000-0000-0000-00000000007a",
     "type": "no_such_task"
   },
@@ -210,5 +235,64 @@
   {
     "item": "00000000-0000-0000-0000-0000000001b0",
     "type": "not_next_in_inbox"
+  },
+  {
+    "decision": "00000000-0000-0000-0000-0000000000d1",
+    "type": "no_such_decision"
+  },
+  {
+    "decision": "00000000-0000-0000-0000-0000000000d1",
+    "ended": "answered",
+    "type": "decision_not_open"
+  },
+  {
+    "decision": "00000000-0000-0000-0000-0000000000d1",
+    "ended": "withdrawn",
+    "type": "decision_not_open"
+  },
+  {
+    "decision": "00000000-0000-0000-0000-0000000000d1",
+    "type": "decision_not_answerable"
+  },
+  {
+    "decision": "00000000-0000-0000-0000-0000000000d1",
+    "option": "stable",
+    "type": "option_not_offered"
+  },
+  {
+    "limit": 8,
+    "type": "too_many_options"
+  },
+  {
+    "limit": 16,
+    "type": "too_many_decisions"
+  },
+  {
+    "capture": "00000000-0000-0000-0000-0000000000ca",
+    "type": "no_such_capture"
+  },
+  {
+    "capture": "00000000-0000-0000-0000-0000000000ca",
+    "filed": {
+      "filing": "note",
+      "task": "00000000-0000-0000-0000-00000000007a"
+    },
+    "type": "capture_filed"
+  },
+  {
+    "capture": "00000000-0000-0000-0000-0000000000ca",
+    "filed": {
+      "filing": "subtask",
+      "task": "00000000-0000-0000-0000-00000000007c"
+    },
+    "type": "capture_filed"
+  },
+  {
+    "capture": "00000000-0000-0000-0000-0000000000ca",
+    "filed": {
+      "filing": "task",
+      "task": "00000000-0000-0000-0000-00000000007d"
+    },
+    "type": "capture_filed"
   }
 ]

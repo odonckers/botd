@@ -2,10 +2,12 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bot::Filed;
 use crate::capability::Capability;
-use crate::id::{InboxId, ItemId, ProviderInstanceId, RequestId, TaskId, TurnId};
+use crate::id::{DecisionId, InboxId, ItemId, ProviderInstanceId, RequestId, TaskId, TurnId};
 use crate::task::TaskPhase;
 use crate::text::TextField;
+use crate::thread::DecisionEnd;
 use crate::thread::TurnPhase;
 
 /// Why `decide` refused a command. A rejected command writes no events.
@@ -114,6 +116,42 @@ pub enum Rejection {
     NotNextInInbox {
         item: InboxId,
     },
+    /// The thread has no decision with this id.
+    NoSuchDecision {
+        decision: DecisionId,
+    },
+    /// The decision was answered or withdrawn, and `ended` says which.
+    DecisionNotOpen {
+        decision: DecisionId,
+        ended: DecisionEnd,
+    },
+    /// An attention item has no answer: botd clears it when its cause is
+    /// gone.
+    DecisionNotAnswerable {
+        decision: DecisionId,
+    },
+    /// The choice is not one of the decision's options.
+    OptionNotOffered {
+        decision: DecisionId,
+        option: String,
+    },
+    /// A decision offers only so many options.
+    TooManyOptions {
+        limit: usize,
+    },
+    /// A thread may have only so many decisions open at once.
+    TooManyDecisions {
+        limit: usize,
+    },
+    /// The bot has no capture with this id.
+    NoSuchCapture {
+        capture: InboxId,
+    },
+    /// The capture was filed, and `filed` says where it went.
+    CaptureFiled {
+        capture: InboxId,
+        filed: Filed,
+    },
     /// No provider instance of this name is configured.
     ProviderNotConfigured {
         provider: ProviderInstanceId,
@@ -178,6 +216,28 @@ impl fmt::Display for Rejection {
             }
             Self::NotNextInInbox { item } => {
                 write!(f, "inbox item {item} is not next in the inbox")
+            }
+            Self::NoSuchDecision { decision } => write!(f, "decision {decision} not found"),
+            Self::DecisionNotOpen { decision, ended } => {
+                write!(f, "decision {decision} was already {ended}")
+            }
+            Self::DecisionNotAnswerable { decision } => write!(
+                f,
+                "decision {decision} is an attention item, which has no answer"
+            ),
+            Self::OptionNotOffered { decision, option } => {
+                write!(f, "`{option}` is not one of decision {decision}'s options")
+            }
+            Self::TooManyOptions { limit } => {
+                write!(f, "a decision offers at most {limit} options")
+            }
+            Self::TooManyDecisions { limit } => write!(
+                f,
+                "the thread already has {limit} decisions open, the most it may have"
+            ),
+            Self::NoSuchCapture { capture } => write!(f, "capture {capture} not found"),
+            Self::CaptureFiled { capture, filed } => {
+                write!(f, "capture {capture} was already filed {filed}")
             }
             Self::ProviderNotConfigured { provider } => {
                 write!(f, "provider instance `{}` is not configured", provider.0)

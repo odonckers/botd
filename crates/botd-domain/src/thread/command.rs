@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId};
+use super::decision::{DecisionAnswer, DecisionKind, Withdraw};
+use crate::id::{
+    DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TaskId, TurnId,
+};
 use crate::vocab::{
     InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent,
     RequestAnswer, RequestDetails, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
@@ -51,6 +54,13 @@ pub enum ThreadCommand {
         request: RequestId,
         answer: RequestAnswer,
     },
+    /// Answers a decision an agent raised. The answer is queued in the
+    /// thread's inbox in the same batch, so it reaches the agent whether or
+    /// not the turn that asked is still running.
+    AnswerDecision {
+        decision: DecisionId,
+        answer: DecisionAnswer,
+    },
 }
 
 /// The message a worker thread starts from, and the turn it queues.
@@ -96,6 +106,24 @@ pub enum EngineCommand {
         turn: TurnId,
         prompt: ItemId,
     },
+    /// Raises a decision on this thread: a question an agent asked, or an
+    /// attention item botd raises. The caller mints `decision`, so asking
+    /// again raises no second one. An attention item whose cause is already
+    /// open holds.
+    RaiseDecision {
+        decision: DecisionId,
+        kind: DecisionKind,
+        task: Option<TaskId>,
+        question: String,
+        options: Vec<String>,
+    },
+    /// The agent that raised the decision no longer needs it. Withdrawing
+    /// one that is withdrawn holds.
+    WithdrawDecision { decision: DecisionId },
+    /// Takes back every open decision `scope` names, as when their task
+    /// ended or the cause of an attention item is gone. A thread with none
+    /// decides to no events.
+    WithdrawDecisions { scope: Withdraw },
     /// Gives up on an inbox item no turn carries, so it is never read.
     /// Dropping one that is dropped holds.
     DropInbox { item: InboxId },
