@@ -230,7 +230,7 @@ impl StrRule {
                     && !s.starts_with(|c: char| c.is_ascii_digit())
                     && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             }
-            Self::CredentialPath => s.starts_with('/') || s.starts_with("~/"),
+            Self::CredentialPath => s.starts_with("~/") || std::path::Path::new(s).is_absolute(),
             Self::PathOrEmpty => s.is_empty() || Self::CredentialPath.check(s).is_ok(),
             Self::MemoryServer => {
                 matches!(s, "botmemd" | "off")

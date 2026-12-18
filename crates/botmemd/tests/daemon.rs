@@ -281,6 +281,8 @@ fn a_hand_edit_is_what_the_next_priming_shows() {
     assert!(!ids(&priming["cued"]).contains(&id));
 }
 
+/// Unix only: Windows does not let a file botmemd holds open be deleted.
+#[cfg(unix)]
 #[test]
 fn a_deleted_index_is_rebuilt_from_the_files() {
     let mut botmemd = Botmemd::start();

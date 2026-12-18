@@ -126,3 +126,18 @@ pub fn file_id(path: &Path) -> io::Result<u64> {
         crate::win::file_index(&fs::File::open(path)?)
     }
 }
+
+/// Makes the entries of `dir`, such as a file just renamed into it, durable.
+/// Windows cannot open a folder as a file and makes a rename durable itself,
+/// so there it does nothing.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}

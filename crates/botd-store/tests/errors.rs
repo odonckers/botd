@@ -80,11 +80,16 @@ fn an_unreadable_read_model_row_is_corrupt() {
 
 #[test]
 fn a_server_that_is_not_there_is_an_io_error() {
+    #[cfg(unix)]
     let dir = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
     let url = format!(
         "postgresql://botd@{}/botd",
         dir.path().display().to_string().replace('/', "%2F")
     );
+    // Windows has no PostgreSQL sockets: a loopback port nothing listens on.
+    #[cfg(windows)]
+    let url = "postgresql://botd@127.0.0.1:1/botd".to_owned();
     assert_eq!(open_kind(&Target::from_url(&url).unwrap()), ErrorKind::Io);
 }
 

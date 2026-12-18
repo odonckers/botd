@@ -1,5 +1,9 @@
 //! Every path the resolver returns is where `interface.xdg_layout` puts it,
 //! and lies under one of the five XDG directories.
+//!
+//! Unix only: the cases are written as Unix paths. The resolver is the same
+//! code on Windows, where only what counts as absolute differs.
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

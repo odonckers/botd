@@ -60,7 +60,6 @@ pub(super) fn launch(
     let mut options = vec![
         "-c listen_addresses=127.0.0.1".to_owned(),
         format!("-c port={port}"),
-        "-c unix_socket_directories=''".to_owned(),
         "-c log_checkpoints=off".to_owned(),
     ];
     if spec.throwaway_root.is_some() {

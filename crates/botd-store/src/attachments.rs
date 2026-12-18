@@ -55,7 +55,7 @@ impl Attachments {
             file.sync_all()?;
             let hash = ContentHash::from_sha256(hasher.finalize().into());
             fs::rename(&temp, self.path(&hash))?;
-            File::open(&self.dir)?.sync_all()?;
+            botd_os::private::sync_dir(&self.dir)?;
             Ok(hash)
         })();
         if result.is_err() {

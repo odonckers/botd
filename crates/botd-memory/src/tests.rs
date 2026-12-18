@@ -472,6 +472,15 @@ async fn over_tcp_the_bot_is_named_by_its_bearer_token_under_the_urls_path() {
             stream.read_exact(&mut byte).await.unwrap();
             head.push(byte[0]);
         }
+        // Read the request's body too: on Windows a socket closed with
+        // unread input resets the connection before the reply is read.
+        let text = String::from_utf8_lossy(&head).to_lowercase();
+        let length: usize = text
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .map_or(0, |v| v.trim().parse().unwrap());
+        let mut request = vec![0; length];
+        stream.read_exact(&mut request).await.unwrap();
         let body = br#"{"id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"}"#;
         let reply = format!(
             "HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
