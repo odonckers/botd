@@ -408,7 +408,7 @@ impl Hub {
                 let _ = reply.send(result);
             }
             Msg::ReadTask { task, reply } => {
-                let _ = reply.send(crate::summary::task_detail(&self.model, task));
+                let _ = reply.send(self.shell.task_detail(&self.model, task));
             }
             Msg::Credit {
                 conn,

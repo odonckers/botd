@@ -2,16 +2,25 @@
 //! what each event changes in the project and thread summaries and the
 //! decision queue.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use botd_domain::{
-    Bot, BotId, Event, ProjectId, ReadModel, RequestId, Task, TaskId, TaskOutcome, TaskPhase,
-    Thread, ThreadId, Timestamp, TurnPhase,
+    Bot, BotEvent, BotId, Event, ProjectId, ReadModel, Task, TaskId, TaskOutcome, TaskPhase,
+    Thread, ThreadId, Timestamp, TurnId, TurnPhase,
 };
 use botd_protocol::{
     BotSummary, Decision, JournalEntry, ProjectSummary, ShellChange, ShellSnapshot, TaskDetail,
     TaskResult, TaskSummary, ThreadStatus, ThreadSummary,
 };
+
+/// Why a task's summary is being brought up to date.
+#[derive(Clone, Copy)]
+enum Cause {
+    /// An event on the bot's stream names the task.
+    Record,
+    /// A thread's event moved what the summary holds of its threads.
+    Activity,
+}
 
 /// The summaries as of the last folded event.
 #[derive(Default)]
@@ -61,7 +70,7 @@ impl Shell {
                     _ => {}
                 }
             }
-            Event::Bot { bot, .. } => {
+            Event::Bot { bot, event } => {
                 let now = model
                     .bot(*bot)
                     .filter(|b| !b.is_removed())
@@ -82,10 +91,16 @@ impl Shell {
                     _ => {}
                 }
                 // A bot's tasks are on its stream, and stay when it is
-                // removed: they end with it, and are history.
-                if let Some(found) = model.bot(*bot) {
-                    for task in found.tasks().values() {
-                        self.task(model, found, task, &mut changes);
+                // removed: they end with it, and are history. An event
+                // moves the task it names; a new standing thread moves what
+                // every open task counts of its decisions.
+                if let Some(task) = event.task() {
+                    self.task(model, *bot, task, Cause::Record, &mut changes);
+                } else if matches!(event, BotEvent::StandingThreadOpened { .. })
+                    && let Some(found) = model.bot(*bot)
+                {
+                    for task in found.open_tasks() {
+                        self.task(model, *bot, task.id(), Cause::Record, &mut changes);
                     }
                 }
             }
@@ -98,29 +113,18 @@ impl Shell {
                     self.threads.insert(*thread, summary.clone());
                     changes.push(ShellChange::ThreadUpserted { thread: summary });
                 }
+                let turns = self.decisions_of(state, &mut changes);
                 // A task's summary holds its threads' decisions and
-                // activity, so a worker's event may change it.
-                if let (Some(bot), Some(task)) = (state.role().bot(), state.role().task())
-                    && let Some(found) = model.bot(bot)
-                    && let Some(task) = found.task(task)
-                {
-                    self.task(model, found, task, &mut changes);
-                }
-                let open: Vec<Decision> = open_decisions(state).collect();
-                let closed: Vec<RequestId> = self
-                    .decisions
-                    .iter()
-                    .filter(|d| d.thread == *thread && !open.iter().any(|o| o.request == d.request))
-                    .map(|d| d.request)
-                    .collect();
-                for request in closed {
-                    self.decisions.retain(|d| d.request != request);
-                    changes.push(ShellChange::DecisionClosed { request });
-                }
-                for decision in open {
-                    if !self.decisions.iter().any(|d| d.request == decision.request) {
-                        self.decisions.push(decision.clone());
-                        changes.push(ShellChange::DecisionOpened { decision });
+                // activity, so a worker's event may change it, and so may
+                // a decision of the standing thread while it works one.
+                let role = state.role();
+                if let (Some(bot), Some(task)) = (role.bot(), role.task()) {
+                    self.task(model, bot, task, Cause::Activity, &mut changes);
+                } else if let Some(bot) = role.standing_bot() {
+                    let asked: BTreeSet<TaskId> =
+                        turns.into_iter().filter_map(|t| worked(state, t)).collect();
+                    for task in asked {
+                        self.task(model, bot, task, Cause::Activity, &mut changes);
                     }
                 }
             }
@@ -130,29 +134,131 @@ impl Shell {
 }
 
 impl Shell {
+    /// Brings the open decisions of `thread` up to date, and returns the
+    /// turns of the requests that opened or closed.
+    fn decisions_of(&mut self, thread: &Thread, changes: &mut Vec<ShellChange>) -> Vec<TurnId> {
+        let open: Vec<Decision> = open_decisions(thread).collect();
+        let mut turns = Vec::new();
+        let closed: Vec<Decision> = self
+            .decisions
+            .iter()
+            .filter(|d| d.thread == thread.id() && !open.iter().any(|o| o.request == d.request))
+            .cloned()
+            .collect();
+        for decision in closed {
+            self.decisions.retain(|d| d.request != decision.request);
+            turns.push(decision.turn);
+            changes.push(ShellChange::DecisionClosed {
+                request: decision.request,
+            });
+        }
+        for decision in open {
+            if !self.decisions.iter().any(|d| d.request == decision.request) {
+                self.decisions.push(decision.clone());
+                turns.push(decision.turn);
+                changes.push(ShellChange::DecisionOpened { decision });
+            }
+        }
+        turns
+    }
+
     /// Brings one task's summary up to the model.
-    fn task(&mut self, model: &ReadModel, bot: &Bot, task: &Task, changes: &mut Vec<ShellChange>) {
-        let summary = summarize_task(model, bot, task);
-        if self.tasks.get(&summary.id) != Some(&summary) {
-            self.tasks.insert(summary.id, summary.clone());
+    ///
+    /// A worker's every event moves the time a task was last active, which
+    /// no client needs told: the new time is kept for the next snapshot, and
+    /// sent with the next change to anything else the summary holds.
+    fn task(
+        &mut self,
+        model: &ReadModel,
+        bot: BotId,
+        task: TaskId,
+        cause: Cause,
+        changes: &mut Vec<ShellChange>,
+    ) {
+        let Some(bot) = model.bot(bot) else { return };
+        let Some(found) = bot.task(task) else { return };
+        let summary = summarize_task(model, bot, found);
+        let sent = match (self.tasks.insert(task, summary.clone()), cause) {
+            (None, _) => true,
+            (Some(before), Cause::Record) => before != summary,
+            (Some(before), Cause::Activity) => {
+                TaskSummary {
+                    updated_at: summary.updated_at,
+                    ..before
+                } != summary
+            }
+        };
+        if sent {
             changes.push(ShellChange::TaskUpserted { task: summary });
         }
     }
+
+    /// One task in full, if any bot has it.
+    pub(crate) fn task_detail(&self, model: &ReadModel, id: TaskId) -> Option<TaskDetail> {
+        let bot = model.bot(self.tasks.get(&id)?.bot)?;
+        let task = bot.task(id)?;
+        let outcome = match (task.outcome(), task.phase()) {
+            (Some(TaskOutcome::Done { summary }), _) => Some(TaskResult::Done {
+                summary: summary.clone(),
+            }),
+            (Some(TaskOutcome::Failed { reason }), _) => Some(TaskResult::Failed {
+                reason: reason.clone(),
+            }),
+            (None, TaskPhase::Cancelled) => Some(TaskResult::Cancelled),
+            (None, _) => None,
+        };
+        Some(TaskDetail {
+            summary: summarize_task(model, bot, task),
+            brief: task.brief().to_owned(),
+            journal: task
+                .journal()
+                .iter()
+                .map(|l| JournalEntry {
+                    at: l.at,
+                    line: l.line.clone(),
+                })
+                .collect(),
+            outcome,
+            subtasks: bot
+                .tasks()
+                .values()
+                .filter(|t| t.parent() == Some(id))
+                .map(Task::id)
+                .collect(),
+        })
+    }
+}
+
+/// The task the standing thread was working in `turn`: the one the inbox
+/// item the turn carries is about.
+fn worked(thread: &Thread, turn: TurnId) -> Option<TaskId> {
+    let item = thread.turn(turn)?.carries()?;
+    thread.inbox_entry(item)?.source().task()
 }
 
 /// A task as the shell shows it, from its bot's stream and the streams of
-/// its worker threads that exist.
+/// its worker threads that exist, and of the bot's standing thread while it
+/// works the task.
 fn summarize_task(model: &ReadModel, bot: &Bot, task: &Task) -> TaskSummary {
     let threads: Vec<&Thread> = task
         .workers()
         .iter()
         .filter_map(|w| model.thread(w.thread))
         .collect();
-    let open: usize = threads
+    let workers: usize = threads
         .iter()
         .map(|t| t.requests().iter().filter(|r| r.is_open()).count())
         .sum();
-    let open_decisions = u32::try_from(open).unwrap_or(u32::MAX);
+    let standing = bot
+        .standing()
+        .and_then(|s| model.thread(s.thread))
+        .filter(|_| task.phase().is_open());
+    let asked: usize = standing.map_or(0, |s| {
+        let open = s.requests().iter().filter(|r| r.is_open());
+        open.filter(|r| worked(s, r.turn()) == Some(task.id()))
+            .count()
+    });
+    let open_decisions = u32::try_from(workers + asked).unwrap_or(u32::MAX);
     let latest = threads
         .iter()
         .map(|t| t.last_activity_at())
@@ -169,44 +275,8 @@ fn summarize_task(model: &ReadModel, bot: &Bot, task: &Task) -> TaskSummary {
         needs_user: open_decisions > 0,
         threads: threads.iter().map(|t| t.id()).collect(),
         created_at: task.created_at(),
-        // To the second, so a worker's every event does not move it.
-        updated_at: Timestamp(latest.0 - latest.0.rem_euclid(1000)),
+        updated_at: latest,
     }
-}
-
-/// One task in full, if any bot has it.
-pub(crate) fn task_detail(model: &ReadModel, id: TaskId) -> Option<TaskDetail> {
-    let bot = model.bots().find(|b| b.task(id).is_some())?;
-    let task = bot.task(id)?;
-    let outcome = match (task.outcome(), task.phase()) {
-        (Some(TaskOutcome::Done { summary }), _) => Some(TaskResult::Done {
-            summary: summary.clone(),
-        }),
-        (Some(TaskOutcome::Failed { reason }), _) => Some(TaskResult::Failed {
-            reason: reason.clone(),
-        }),
-        (None, TaskPhase::Cancelled) => Some(TaskResult::Cancelled),
-        (None, _) => None,
-    };
-    Some(TaskDetail {
-        summary: summarize_task(model, bot, task),
-        brief: task.brief().to_owned(),
-        journal: task
-            .journal()
-            .iter()
-            .map(|l| JournalEntry {
-                at: l.at,
-                line: l.line.clone(),
-            })
-            .collect(),
-        outcome,
-        subtasks: bot
-            .tasks()
-            .values()
-            .filter(|t| t.parent() == Some(id))
-            .map(Task::id)
-            .collect(),
-    })
 }
 
 fn summarize(thread: &Thread) -> ThreadSummary {
@@ -262,9 +332,9 @@ mod tests {
 
     use botd_domain::{
         ApprovalAction, BotEngineCommand, BotName, BotStream, CommandId, EngineCommand, FirstTurn,
-        ItemId, ModelId, ModelSelection, PermissionMode, ProviderInstanceId, RecordedEvent,
-        RequestDetails, RequestId, Sequence, TaskReport, ThreadOrigin, ThreadRole, ThreadSpec,
-        ThreadStream, Tools, TurnId, UserMessage,
+        InboxId, InboxSource, ItemId, ModelId, ModelSelection, PermissionMode, ProviderInstanceId,
+        RecordedEvent, RequestDetails, RequestId, Sequence, TaskReport, ThreadOrigin, ThreadRole,
+        ThreadSpec, ThreadStream, Tools, Usage, UserMessage,
     };
 
     use super::*;
@@ -279,6 +349,7 @@ mod tests {
         model: ReadModel,
         shell: Shell,
         bot: BotStream,
+        standing: ThreadStream,
         worker: ThreadStream,
         sequence: u64,
         at: i64,
@@ -306,6 +377,7 @@ mod tests {
                 model: ReadModel::default(),
                 shell: Shell::default(),
                 bot: BotStream::new(BOT),
+                standing: ThreadStream::new(STANDING),
                 worker: ThreadStream::new(WORKER),
                 sequence: 0,
                 at: 1_700_000_000_000,
@@ -339,21 +411,34 @@ mod tests {
             }
         }
 
+        fn stream(&mut self, thread: ThreadId) -> &mut ThreadStream {
+            if thread == STANDING {
+                &mut self.standing
+            } else {
+                &mut self.worker
+            }
+        }
+
+        /// What `thread` decides for `command`, recorded.
+        fn thread(&mut self, thread: ThreadId, command: &EngineCommand) {
+            let events = self.stream(thread).decide_engine(command).unwrap();
+            for event in events {
+                let at = Timestamp(self.at + 400);
+                let stream = self.stream(thread);
+                stream.apply(&event, at).expect("fits");
+                let version = stream.version().0;
+                self.fold(Event::Thread { thread, event }, version);
+            }
+        }
+
         /// What the worker thread decides for `command`, recorded.
         fn worker(&mut self, command: &EngineCommand) {
-            for event in self.worker.decide_engine(command).unwrap() {
-                self.worker
-                    .apply(&event, Timestamp(self.at + 400))
-                    .expect("fits");
-                let version = self.worker.version().0;
-                self.fold(
-                    Event::Thread {
-                        thread: WORKER,
-                        event,
-                    },
-                    version,
-                );
-            }
+            self.thread(WORKER, command);
+        }
+
+        /// What the standing thread decides for `command`, recorded.
+        fn standing(&mut self, command: &EngineCommand) {
+            self.thread(STANDING, command);
         }
 
         /// The task changes since the last call.
@@ -416,7 +501,7 @@ mod tests {
         let [ended] = log.tasks().try_into().expect("one upsert");
         assert_eq!(ended.phase, TaskPhase::Done);
         assert_eq!(ended.doing, None, "a finished task is doing nothing");
-        let detail = task_detail(&log.model, TASK).unwrap();
+        let detail = log.shell.task_detail(&log.model, TASK).unwrap();
         assert_eq!(
             detail.outcome,
             Some(TaskResult::Done {
@@ -424,7 +509,11 @@ mod tests {
             })
         );
         assert_eq!(detail.journal.len(), 1);
-        assert!(task_detail(&log.model, TaskId::from_u128(0x99)).is_none());
+        assert!(
+            log.shell
+                .task_detail(&log.model, TaskId::from_u128(0x99))
+                .is_none()
+        );
     }
 
     #[test]
@@ -480,9 +569,149 @@ mod tests {
         let seen = log.tasks();
         let last = seen.last().unwrap();
         assert_eq!((last.open_decisions, last.needs_user), (1, true));
-        // To the second: no two summaries differ by activity inside one.
-        assert_eq!(last.updated_at.0 % 1000, 0);
-        let again = log.shell.snapshot().task(TASK).cloned().unwrap();
-        assert_eq!(&again, last);
+        // The time is the worker's last event, to the millisecond.
+        let snapshot = log.shell.snapshot();
+        let thread = snapshot.thread(WORKER).unwrap();
+        assert_eq!(last.updated_at, thread.last_activity_at);
+        assert_eq!(snapshot.task(TASK), Some(last));
+    }
+
+    /// A worker running with a request open on it.
+    fn working() -> (Log, TurnId) {
+        let mut log = started_task();
+        let turn = TurnId::from_u128(0x100);
+        let first = FirstTurn {
+            turn,
+            item: ItemId::from_u128(0x200),
+            message: UserMessage {
+                text: "Work.".to_owned(),
+                attachments: Vec::new(),
+            },
+        };
+        log.bot(&BotEngineCommand::StartWorker {
+            task: TASK,
+            thread: WORKER,
+            parent: STANDING,
+            spec: spec(),
+            first: first.clone(),
+        });
+        log.worker(&EngineCommand::CreateForBot {
+            spec: spec(),
+            role: ThreadRole::Worker {
+                bot: BOT,
+                task: TASK,
+                parent: STANDING,
+            },
+            first: Some(first),
+        });
+        log.worker(&EngineCommand::StartTurn { turn });
+        log.worker(&EngineCommand::ConfirmTurnStarted { turn });
+        log.tasks();
+        (log, turn)
+    }
+
+    #[test]
+    fn a_workers_events_that_only_move_the_time_are_kept_but_not_sent() {
+        let (mut log, turn) = working();
+        let before = log.shell.snapshot().task(TASK).cloned().unwrap();
+
+        log.worker(&EngineCommand::RecordUsage {
+            turn,
+            usage: Usage {
+                input_tokens: 10,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 2,
+            },
+        });
+        assert_eq!(log.tasks(), [], "no client needs the time alone");
+        let after = log.shell.snapshot().task(TASK).cloned().unwrap();
+        assert!(
+            after.updated_at > before.updated_at,
+            "but a snapshot has it"
+        );
+        assert_eq!(
+            TaskSummary {
+                updated_at: before.updated_at,
+                ..after.clone()
+            },
+            before
+        );
+
+        // The next change to anything else carries the time with it.
+        log.worker(&EngineCommand::OpenRequest {
+            turn,
+            request: RequestId::from_u128(0x300),
+            details: RequestDetails::Approval {
+                action: ApprovalAction::Command,
+                summary: "rm".to_owned(),
+                options: Vec::new(),
+            },
+        });
+        let [sent] = log.tasks().try_into().expect("one upsert");
+        assert!(sent.needs_user && sent.updated_at > after.updated_at);
+    }
+
+    #[test]
+    fn the_standing_threads_decisions_count_while_it_works_the_task() {
+        let mut log = started_task();
+        log.standing(&EngineCommand::CreateForBot {
+            spec: spec(),
+            role: ThreadRole::Standing { bot: BOT },
+            first: None,
+        });
+        let (item, turn) = (InboxId::from_u128(0x400), TurnId::from_u128(0x401));
+        log.standing(&EngineCommand::QueueInbox {
+            item,
+            source: InboxSource::Task { task: TASK },
+            text: "A task.".to_owned(),
+        });
+        log.standing(&EngineCommand::DeliverInbox {
+            item,
+            turn,
+            prompt: ItemId::from_u128(0x402),
+        });
+        log.standing(&EngineCommand::StartTurn { turn });
+        log.standing(&EngineCommand::ConfirmTurnStarted { turn });
+        log.tasks();
+
+        let request = RequestId::from_u128(0x403);
+        log.standing(&EngineCommand::OpenRequest {
+            turn,
+            request,
+            details: RequestDetails::Approval {
+                action: ApprovalAction::Command,
+                summary: "git push".to_owned(),
+                options: Vec::new(),
+            },
+        });
+        let [asked] = log.tasks().try_into().expect("one upsert");
+        assert_eq!((asked.open_decisions, asked.needs_user), (1, true));
+        assert_eq!(log.shell.snapshot().decisions.len(), 1);
+
+        log.standing(&EngineCommand::WithdrawRequest { request });
+        let [settled] = log.tasks().try_into().expect("one upsert");
+        assert_eq!((settled.open_decisions, settled.needs_user), (0, false));
+
+        // A decision it has open once the task has ended is not the task's.
+        log.standing(&EngineCommand::OpenRequest {
+            turn,
+            request: RequestId::from_u128(0x404),
+            details: RequestDetails::Approval {
+                action: ApprovalAction::Command,
+                summary: "git push".to_owned(),
+                options: Vec::new(),
+            },
+        });
+        assert_eq!(log.tasks().len(), 1);
+        log.bot(&BotEngineCommand::ReportTask {
+            task: TASK,
+            report: TaskReport::Done {
+                summary: "Built.".to_owned(),
+            },
+        });
+        let [ended] = log.tasks().try_into().expect("one upsert");
+        assert_eq!((ended.phase, ended.needs_user), (TaskPhase::Done, false));
+        assert_eq!(log.shell.snapshot().decisions.len(), 1, "still the user's");
     }
 }
