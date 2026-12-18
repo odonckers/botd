@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use botd_domain::{
-    BotEngineCommand, BotId, EngineCommand, Feature, ItemContent, ProviderInstanceId,
+    BotEngineCommand, BotId, EngineCommand, Feature, ItemContent, ProfileId,
     RequestResolution, ThreadId, ThreadStream, TurnId, TurnPhase,
 };
-use botd_provider::{ProviderDriver, TurnInput};
+use botd_harness::{HarnessDriver, TurnInput};
 
 use super::handoff::ReleaseJob;
 use crate::bots::RememberJob;
@@ -47,7 +47,7 @@ impl Handout {
 pub(super) fn handout(
     id: ThreadId,
     state: &ThreadStream,
-    drivers: &BTreeMap<ProviderInstanceId, Arc<dyn ProviderDriver>>,
+    drivers: &BTreeMap<ProfileId, Arc<dyn HarnessDriver>>,
     effect: Effect,
 ) -> Option<Handout> {
     let thread = state.thread()?;
@@ -60,9 +60,9 @@ pub(super) fn handout(
             // Only the instance that issued a reference can resume it, and
             // only if it says it can resume at all.
             let native = drivers
-                .get(&settings.provider)
+                .get(&settings.profile)
                 .filter(|d| d.capabilities().has(Feature::Resume))
-                .and_then(|_| thread.resumable_by(&settings.provider))
+                .and_then(|_| thread.resumable_by(&settings.profile))
                 .cloned();
             let ItemContent::UserMessage(message) = thread.item(t.prompt())?.content().clone()
             else {
@@ -70,7 +70,7 @@ pub(super) fn handout(
             };
             Some(Handout::Job(Job::StartTurn {
                 effect,
-                provider: settings.provider,
+                profile: settings.profile,
                 role: thread.role(),
                 input: TurnInput {
                     thread: id,

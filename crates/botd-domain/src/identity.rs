@@ -69,13 +69,13 @@ impl Identity {
 
     /// What the agent of a bot's thread wrote or did, for `acting_for`.
     pub fn reply_origin(&self, bot: Address, acting_for: &[Address]) -> Origin {
-        Origin::provider(bot, acting_for)
+        Origin::profile(bot, acting_for)
     }
 
     /// What the agent of a session with no bot wrote or did. It has no
     /// address of its own, so it writes as the daemon, by way of the
-    /// provider, for `acting_for`.
+    /// harness, for `acting_for`.
     pub fn session_origin(&self, acting_for: &[Address]) -> Origin {
-        Origin::provider(Address::daemon(&self.daemon), acting_for)
+        Origin::profile(Address::daemon(&self.daemon), acting_for)
     }
 }

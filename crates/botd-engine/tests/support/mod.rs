@@ -1,8 +1,8 @@
-//! An engine over a real on-disk store, with the fake provider as a real
+//! An engine over a real on-disk store, with the fake harness as a real
 //! child process.
 //!
-//! Each test binary runs itself again as the fake provider: it must have a
-//! test named `fake_provider` that calls [`fake_provider`].
+//! Each test binary runs itself again as the fake harness: it must have a
+//! test named `fake_harness` that calls [`fake_harness`].
 
 #![allow(dead_code, reason = "each test binary uses part of the support")]
 
@@ -16,14 +16,14 @@ use std::time::{Duration, Instant};
 
 use botd_domain::{
     BotId, BotName, CommandId, ItemId, ModelId, ModelSelection, PermissionMode, ProjectId,
-    ProviderCapabilities, ProviderInstanceId, ThreadCommand, ThreadId, ThreadStream,
+    HarnessCapabilities, ProfileId, ThreadCommand, ThreadId, ThreadStream,
     TurnCheckpoint, TurnId, TurnPhase, UserMessage,
 };
 use botd_engine::{
     ActivityConfig, Boot, BotDecl, Checkpointer, Engine, EngineConfig, NoCheckpoints,
 };
-use botd_provider::fake::{FakeDriver, FakeProgram};
-use botd_provider::{BoxFuture, ProcessLedger, ServerInstanceId};
+use botd_harness::fake::{FakeDriver, FakeProgram};
+use botd_harness::{BoxFuture, ProcessLedger, ServerInstanceId};
 use botd_store::testing::{Session, TestDatabase};
 use botd_store::{Durability, Outcome, Target};
 
@@ -52,7 +52,7 @@ pub fn bot(root: &Path, name: &str, id: BotId, soul: Option<&str>) -> BotDecl {
         name: BotName::new(name).unwrap(),
         description: format!("The bot {name}."),
         instructions: format!("You are {name}."),
-        provider: ProviderInstanceId(PROVIDER.to_owned()),
+        profile: ProfileId(HARNESS.to_owned()),
         model: ModelSelection {
             model: ModelId("fake-model".to_owned()),
             options: std::collections::BTreeMap::new(),
@@ -66,15 +66,15 @@ pub fn bot(root: &Path, name: &str, id: BotId, soul: Option<&str>) -> BotDecl {
 
 pub const THREAD: ThreadId = ThreadId::from_u128(0x7);
 pub const PROJECT: ProjectId = ProjectId::from_u128(0x1);
-pub const PROVIDER: &str = "fake";
+pub const HARNESS: &str = "fake";
 
 /// How long a test waits for the engine to reach a state.
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
-/// Runs this process as the fake provider when it was started as one.
-pub fn fake_provider() {
-    if botd_provider::fake::is_child() {
-        botd_provider::fake::run_child();
+/// Runs this process as the fake harness when it was started as one.
+pub fn fake_harness() {
+    if botd_harness::fake::is_child() {
+        botd_harness::fake::run_child();
     }
 }
 
@@ -91,7 +91,7 @@ pub fn command(n: u128) -> CommandId {
 }
 
 /// The folders of one server's data: the database, the process ledger,
-/// the fake's log and the folder the provider works in.
+/// the fake's log and the folder the harness works in.
 ///
 /// Dropping it kills every process group still in its ledger, so a test
 /// that fails leaves no fake running, whatever state the engine was in.
@@ -108,7 +108,7 @@ impl Drop for Env {
         for entry in ProcessLedger::read_entries(&self.ledger_dir()).unwrap_or_default() {
             // A leader whose pid now names another process is not ours.
             let ours =
-                botd_provider::start_time(entry.pid).is_none_or(|now| now == entry.start_time);
+                botd_harness::start_time(entry.pid).is_none_or(|now| now == entry.start_time);
             if ours && entry.pgid > 0 {
                 kill_group(entry.pgid);
             }
@@ -124,15 +124,15 @@ pub fn kill_group(pgid: i32) {
         .status();
 }
 
-/// How a test's engine and its fake provider are set up.
+/// How a test's engine and its fake harness are set up.
 pub struct Setup {
     /// What every fake session plays.
     pub script: String,
     pub checkpoints: Arc<dyn Checkpointer>,
-    /// What runs as the provider, if not the fake.
+    /// What runs as the harness, if not the fake.
     pub program: Option<FakeProgram>,
-    /// What the provider declares, if not what the fake really does.
-    pub capabilities: Option<ProviderCapabilities>,
+    /// What the harness declares, if not what the fake really does.
+    pub capabilities: Option<HarnessCapabilities>,
     pub interrupt_timeout: Duration,
     pub call_timeout: Duration,
     pub session_idle_timeout: Duration,
@@ -240,7 +240,7 @@ impl Env {
         let program = setup.program.unwrap_or_else(|| FakeProgram {
             program: std::env::current_exe().unwrap(),
             args: [
-                "fake_provider",
+                "fake_harness",
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",
@@ -249,7 +249,7 @@ impl Env {
             .to_vec(),
         });
         let mut driver = FakeDriver::new(
-            ProviderInstanceId(PROVIDER.to_owned()),
+            ProfileId(HARNESS.to_owned()),
             program,
             &setup.script,
             Some(self.log()),
@@ -346,22 +346,22 @@ pub fn still_alive(pids: &[i32]) -> Vec<i32> {
 }
 
 pub async fn create_thread(engine: &Engine) {
-    let outcome = create_thread_on(engine, 0, PROVIDER).await;
+    let outcome = create_thread_on(engine, 0, HARNESS).await;
     assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
 }
 
 /// Creates another thread, under command id `id`.
 pub async fn create_other(engine: &Engine, thread: ThreadId, id: CommandId) {
-    let outcome = create(engine, thread, id, PROVIDER).await;
+    let outcome = create(engine, thread, id, HARNESS).await;
     assert!(matches!(outcome, Outcome::Accepted { .. }), "{outcome:?}");
 }
 
-/// Creates the thread on `provider`, under command `n`.
-pub async fn create_thread_on(engine: &Engine, n: u128, provider: &str) -> Outcome {
-    create(engine, THREAD, command(n), provider).await
+/// Creates the thread on `harness`, under command `n`.
+pub async fn create_thread_on(engine: &Engine, n: u128, profile: &str) -> Outcome {
+    create(engine, THREAD, command(n), profile).await
 }
 
-pub async fn create(engine: &Engine, thread: ThreadId, id: CommandId, provider: &str) -> Outcome {
+pub async fn create(engine: &Engine, thread: ThreadId, id: CommandId, profile: &str) -> Outcome {
     engine
         .dispatch(
             thread,
@@ -371,7 +371,7 @@ pub async fn create(engine: &Engine, thread: ThreadId, id: CommandId, provider: 
                 spec: botd_domain::ThreadSpec {
                     project: PROJECT,
                     title: "test".to_owned(),
-                    provider: ProviderInstanceId(provider.to_owned()),
+                    profile: ProfileId(profile.to_owned()),
                     model: ModelSelection {
                         model: ModelId("fake-model".to_owned()),
                         options: std::collections::BTreeMap::default(),

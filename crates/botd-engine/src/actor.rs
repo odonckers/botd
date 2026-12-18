@@ -5,13 +5,13 @@
 //! time. Each becomes one batch, decided by the domain against the actor's
 //! copy of the stream state and committed through the store thread. The
 //! copy is the state the log folds to: the actor holds nothing the log
-//! cannot rebuild. What the provider session is doing is the runner's to
+//! cannot rebuild. What the harness session is doing is the runner's to
 //! know ([`crate::runner`]).
 //!
 //! The control mailbox (client commands, settle results, shutdown) is read
-//! before the runner's reports (provider events, effect results, a
-//! session's end), so a command never waits behind a provider's backlog.
-//! The report mailbox is bounded, which is what slows a provider that
+//! before the runner's reports (harness events, effect results, a
+//! session's end), so a command never waits behind a harness's backlog.
+//! The report mailbox is bounded, which is what slows a harness that
 //! outruns the store.
 //!
 //! An actor starts by doing for its thread what boot does. Sessions live in
@@ -41,7 +41,7 @@ use botd_domain::{
     StepKind, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnCheckpoint, TurnId,
     TurnOutcome, TurnPhase, Withdraw,
 };
-use botd_provider::ProviderEvent;
+use botd_harness::HarnessEvent;
 use botd_store::{CommitError, EventRef, Outcome};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
@@ -567,11 +567,11 @@ impl Actor {
     async fn on_report(&mut self, report: Report) -> Result<(), Fatal> {
         match report {
             Report::Bound {
-                provider,
+                profile,
                 native,
                 recorded,
             } => {
-                self.record(&EngineCommand::BindNativeThread { provider, native })
+                self.record(&EngineCommand::BindNativeThread { profile, native })
                     .await?;
                 let _ = recorded.send(());
             }
@@ -788,7 +788,7 @@ impl Actor {
         self.settling.push(task.abort_handle());
     }
 
-    /// The fact a runner's result records: the end of a turn the provider
+    /// The fact a runner's result records: the end of a turn the harness
     /// could not carry on with, or nothing.
     fn ended_by(&self, effect: &Effect, done: Done) -> Option<EngineCommand> {
         let (turn, reason) = match (done, effect.subject) {
@@ -797,11 +797,11 @@ impl Actor {
                 (turn, reason)
             }
             (Done::Answered(Answered::Refused(reason)), Subject::Request(request)) => {
-                tracing::warn!(thread = %self.id, request = %request, %reason, "the provider did not take an answer");
+                tracing::warn!(thread = %self.id, request = %request, %reason, "the harness did not take an answer");
                 let turn = self.state.thread()?.request(request)?.turn();
                 (
                     turn,
-                    format!("the provider did not take the answer: {reason}"),
+                    format!("the harness did not take the answer: {reason}"),
                 )
             }
             _ => return None,
@@ -825,7 +825,7 @@ impl Actor {
         Ok(())
     }
 
-    /// The engine ends a turn the provider could not carry on with:
+    /// The engine ends a turn the harness could not carry on with:
     /// interrupted if the user asked for that, failed otherwise.
     fn turn_ended(&self, turn: TurnId, reason: String) -> EngineCommand {
         let interrupted = self
@@ -841,7 +841,7 @@ impl Actor {
         EngineCommand::ReportTurnEnded { turn, outcome }
     }
 
-    async fn ingest(&mut self, event: ProviderEvent) -> Result<(), Fatal> {
+    async fn ingest(&mut self, event: HarnessEvent) -> Result<(), Fatal> {
         if let Some(other) = event.thread().filter(|t| *t != self.id) {
             tracing::warn!(
                 thread = %self.id,
@@ -851,17 +851,17 @@ impl Actor {
             );
             return Ok(());
         }
-        if let ProviderEvent::Delta(delta) = event {
+        if let HarnessEvent::Delta(delta) = event {
             let _ = self.shared.deltas.send(delta);
             return Ok(());
         }
         let commands = event.engine_commands();
         if !commands.is_empty()
             && let Outcome::Rejected(rejection) = self
-                .commit(Id::fresh(), Who::Provider, |s| decide_all(s, &commands))
+                .commit(Id::fresh(), Who::Harness, |s| decide_all(s, &commands))
                 .await?
         {
-            tracing::warn!(thread = %self.id, %rejection, ?event, "refused a provider event");
+            tracing::warn!(thread = %self.id, %rejection, ?event, "refused a harness event");
         }
         Ok(())
     }
@@ -877,7 +877,7 @@ impl Actor {
         if !open {
             return Ok(());
         }
-        let command = self.turn_ended(turn, "the provider session ended".to_owned());
+        let command = self.turn_ended(turn, "the harness session ended".to_owned());
         self.record(&command).await
     }
 
@@ -893,17 +893,17 @@ impl Actor {
     }
 }
 
-/// Refuses a client command that the provider instance it needs does not
+/// Refuses a client command that the profile it needs does not
 /// allow, as the instance's declared capabilities say.
 fn allowed(
     state: &ThreadStream,
     command: &ThreadCommand,
     shared: &Shared,
 ) -> Result<(), Rejection> {
-    let current = || state.thread().map(|t| t.provider().clone());
-    let (provider, needs) = match command {
+    let current = || state.thread().map(|t| t.profile().clone());
+    let (profile, needs) = match command {
         ThreadCommand::Create { spec } => (
-            Some(spec.provider.clone()),
+            Some(spec.profile.clone()),
             Some(Capability::PermissionMode {
                 mode: spec.permission_mode,
             }),
@@ -914,16 +914,16 @@ fn allowed(
         ThreadCommand::SendMessage { .. } => (current(), None),
         _ => (None, None),
     };
-    let Some(provider) = provider else {
+    let Some(profile) = profile else {
         return Ok(());
     };
-    let Some(driver) = shared.drivers.get(&provider) else {
-        return Err(Rejection::ProviderNotConfigured { provider });
+    let Some(driver) = shared.drivers.get(&profile) else {
+        return Err(Rejection::ProfileNotConfigured { profile });
     };
     match needs {
         Some(capability) if !driver.capabilities().declares(capability) => {
-            Err(Rejection::ProviderLacks {
-                provider,
+            Err(Rejection::HarnessLacks {
+                profile,
                 capability,
             })
         }

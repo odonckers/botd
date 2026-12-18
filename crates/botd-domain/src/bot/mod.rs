@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hops::Hops;
 use crate::id::{
-    BotId, InboxId, ProjectId, ProviderInstanceId, StreamVersion, TaskId, ThreadId, Timestamp,
+    BotId, InboxId, ProjectId, ProfileId, StreamVersion, TaskId, ThreadId, Timestamp,
 };
 use crate::ignored::Ignored;
 use crate::memory::BotName;
@@ -35,7 +35,7 @@ pub enum BotEngineCommand {
     /// The bot's file declares this name and description, and a standing
     /// thread made as `spec` says. The first declaration registers the bot,
     /// a different name renames it, one for a removed bot brings it back,
-    /// and one whose provider instance is not the standing thread's opens
+    /// and one whose profile is not the standing thread's opens
     /// a new standing thread, as `standing`, in place of the old.
     ///
     /// The caller mints `standing`. It becomes the thread's id only when
@@ -247,9 +247,9 @@ pub struct Standing {
 }
 
 impl Standing {
-    /// The provider instance the thread runs on.
-    pub const fn provider(&self) -> &ProviderInstanceId {
-        &self.spec.provider
+    /// The profile the thread runs on.
+    pub const fn profile(&self) -> &ProfileId {
+        &self.spec.profile
     }
 }
 
@@ -349,7 +349,7 @@ fn declare(
         });
     }
     let current = bot.and_then(|b| b.standing.as_ref());
-    if current.is_none_or(|s| s.provider() != &spec.provider) {
+    if current.is_none_or(|s| s.profile() != &spec.profile) {
         events.push(BotEvent::StandingThreadOpened {
             thread: standing,
             spec: spec.clone(),

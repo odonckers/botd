@@ -144,18 +144,18 @@ fn a_nul_in_a_column_is_refused_at_the_event_that_holds_it_and_nothing_is_writte
 }
 
 #[test]
-fn a_nul_in_a_thread_title_or_provider_is_refused_too() {
+fn a_nul_in_a_thread_title_or_harness_is_refused_too() {
     let db = TestDatabase::new();
     let mut store = open(&db);
     let t = thread_id(1);
-    for field in ["title", "provider"] {
+    for field in ["title", "profile"] {
         let mut create = create_thread();
         let ThreadCommand::Create { spec } = &mut create else {
             unreachable!()
         };
         match field {
             "title" => spec.title.push('\0'),
-            _ => spec.provider.0.push('\0'),
+            _ => spec.profile.0.push('\0'),
         }
         let created = ThreadStream::new(t).decide(&create);
         let err = store

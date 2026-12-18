@@ -213,7 +213,7 @@ pub enum Via {
     /// An agent's call to the agent tool endpoint.
     Tool,
     /// What a thread's agent wrote or did in its own turn.
-    Provider,
+    Harness,
     /// The daemon itself acted.
     Daemon,
     /// A way a newer daemon wrote that this one cannot name. Only read.
@@ -278,8 +278,8 @@ impl Origin {
     }
 
     /// What a thread's agent wrote or did, for `acting_for`.
-    pub(crate) fn provider(author: Address, acting_for: &[Address]) -> Self {
-        Self::new(author, Via::Provider, acting_for)
+    pub(crate) fn profile(author: Address, acting_for: &[Address]) -> Self {
+        Self::new(author, Via::Harness, acting_for)
     }
 
     /// The daemon acting, for `acting_for`, which is empty for its own

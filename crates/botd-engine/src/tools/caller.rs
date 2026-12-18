@@ -186,7 +186,7 @@ impl CallKey {
 impl Engine {
     /// The thread's row and its bot's stream, and what the thread is to the
     /// bot. A thread that is no longer the bot's current one, such as a
-    /// standing thread a new provider replaced, is refused, and so is a
+    /// standing thread a new harness replaced, is refused, and so is a
     /// worker whose task has ended: it has stopped.
     pub(super) async fn seat(&self, thread: ThreadId) -> Result<Seat, ToolError> {
         let found = self

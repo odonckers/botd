@@ -183,7 +183,7 @@ impl ThreadMirror {
 #[cfg(test)]
 mod tests {
     use botd_domain::{
-        CommandId, ModelId, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId,
+        CommandId, ModelId, ModelSelection, PermissionMode, ProjectId, ProfileId,
         StreamVersion, Timestamp,
     };
 
@@ -212,7 +212,7 @@ mod tests {
             spec: botd_domain::ThreadSpec {
                 project: ProjectId::from_u128(2),
                 title: "t".to_owned(),
-                provider: ProviderInstanceId("fake".to_owned()),
+                profile: ProfileId("fake".to_owned()),
                 model: ModelSelection {
                     model: ModelId("m".to_owned()),
                     options: std::collections::BTreeMap::default(),

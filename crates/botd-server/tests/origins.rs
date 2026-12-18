@@ -11,10 +11,10 @@ use botd_protocol::{
 use support::*;
 use tokio::net::UnixStream;
 
-/// Runs this test binary as the fake provider when it was started as one.
+/// Runs this test binary as the fake harness when it was started as one.
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 /// Sends `frame` as JSON after `forge` has added to it whatever a client
@@ -40,7 +40,7 @@ async fn a_forged_author_in_a_request_is_dropped_and_the_daemon_names_the_operat
     let mut stream = server.connect().await;
     let forged = serde_json::json!({
         "author": "mallory@evil",
-        "via": {"type": "provider"},
+        "via": {"type": "profile"},
         "on_behalf_of": ["mallory@evil"],
     });
     let create = request(

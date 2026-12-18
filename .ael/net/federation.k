@@ -58,7 +58,7 @@ ael.Invariant("cross_daemon_reach_is_checked_on_both_sides") {
 
 ael.Invariant("links_carry_only_messages") {
     title = "A link carries only messages and their results"
-    statement = "A daemon link carries messages, hand-offs, escalations, their replies and the outcomes of handed-off tasks, each with its origin. It never carries memory, the activity log, configuration, decisions to answer, thread tokens, device tokens or provider credentials, and a remote bot's turn always runs on the daemon that owns the bot."
+    statement = "A daemon link carries messages, hand-offs, escalations, their replies and the outcomes of handed-off tasks, each with its origin. It never carries memory, the activity log, configuration, decisions to answer, thread tokens, device tokens or harness credentials, and a remote bot's turn always runs on the daemon that owns the bot."
     rationale = "Linking two daemons must not mix their owners' accounts, records or memory. A link that could carry more would turn every link into a way to read or spend someone else's."
     category = "security"
     scope = [ref.component("server"), ref.component("engine")]
@@ -161,12 +161,12 @@ ael.Operation(ref.component("server"), "manage_members") {
     effects = ["io"]
     pre = ["Only an owner adds, promotes or removes a member."]
     post = [
-        "Adding a second member is refused while any provider instance is signed in with a personal plan, or while `[memory] server` is botmemd, and the refusal names what to change."
+        "Adding a second member is refused while any profile is signed in with a personal plan, or while `[memory] server` is botmemd, and the refusal names what to change."
         "Removing a member revokes their devices and closes their connections at once. What they wrote stays on the record under their address."
         "A daemon always keeps at least one owner."
     ]
     errors = {
-        PlanLogin = "A provider instance runs on a personal plan login, which serves only the person who signed in. Use an API key or a cloud account first."
+        PlanLogin = "A profile runs on a personal plan login, which serves only the person who signed in. Use an API key or a cloud account first."
         SinglePersonMemory = "botmemd serves one person. Point `[memory] server` at a server built for several readers first."
         LastOwner = "The daemon would have no owner."
     }
@@ -214,7 +214,7 @@ ael.Decision("addresses_are_name_at_daemon") {
     rejected_alternatives = {
         bare_key_fingerprints = "Unreadable in a bot file or a log, and no one can tell two bots apart by sight."
         uuids_per_person_and_bot = "Unique but meaningless, and still needs a way to say which daemon holds them."
-        email_addresses = "Ties identity to a mail provider and says nothing about which daemon runs a bot."
+        email_addresses = "Ties identity to a mail harness and says nothing about which daemon runs a bot."
         a_global_registry = "Needs a hosted service someone must run and trust, which botd does not have."
     }
     motivated_by = [ref.requirement("one_address_everywhere"), ref.invariant("daemon_names_are_bound_to_keys")]
@@ -241,8 +241,8 @@ ael.Decision("shared_daemons_run_on_team_accounts") {
     rationale = "A plan login serves only the person who signed in, and sharing one among several people can get the account suspended. Running each bot's turns where the bot lives keeps every account with its owner and every bot's memory and record in one place."
     rejected_alternatives = {
         each_senders_own_login = "Each person's turns would run on their own daemon, so the shared bot's memory, threads and record would split across machines."
-        a_shared_plan_login = "Breaks the provider's terms."
+        a_shared_plan_login = "Breaks the harness's terms."
     }
-    motivated_by = [ref.requirement("shared_bots"), ref.constraint("provider_account_terms")]
-    governs = [ref.component("server"), ref.component("provider_api"), ref.component("config")]
+    motivated_by = [ref.requirement("shared_bots"), ref.constraint("account_terms")]
+    governs = [ref.component("server"), ref.component("harness_api"), ref.component("config")]
 }

@@ -156,8 +156,8 @@ table! {
         default_device_role: DeviceRole = r#""operator""#, Live, Machine;
         /// Keep the machine from sleeping while any turn is running.
         keep_awake: bool = "true", Live, Machine;
-        /// How often the server checks each provider's install and sign-in state.
-        provider_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine;
+        /// How often the server checks each harness's install and sign-in state.
+        profile_probe_interval: Duration<10, DAY> = r#""5m""#, Live, Machine;
         /// `error`, `warn`, `info`, `debug` or `trace`.
         log_level: LogLevel = r#""info""#, Live, Machine;
         /// Log files older than this are deleted.
@@ -195,13 +195,13 @@ table! {
 table! {
     /// `[threads]`. Read by the server. Applies to new threads.
     Threads {
-        /// `instance/model`, such as `claude/opus`. Empty means the first enabled provider
+        /// `instance/model`, such as `claude/opus`. Empty means the first enabled harness
         /// instance and its own default model.
         default_model: ModelRef = r#""""#, Live, Project;
-        /// Model options by id, such as `effort = "high"`. Each provider lists its options in the
-        /// model picker and in `bot providers`. An option the model lacks is ignored.
+        /// Model options by id, such as `effort = "high"`. Each harness lists its options in the
+        /// model picker and in `bot harnesses`. An option the model lacks is ignored.
         default_model_options: ModelOptions = "{}", Live, Project;
-        /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the provider
+        /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the harness
         /// lacks is shown as unavailable and never emulated.
         permission_mode: PermissionMode = r#""auto""#, Live, Machine;
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
@@ -211,7 +211,7 @@ table! {
         /// worktree and branch).
         run_in: RunIn = r#""project""#, Live, Project;
         /// A message sent while a turn runs: `steer` sends it into the running turn, `queue`
-        /// holds it for the next turn. When the provider declines a steer, the message is queued.
+        /// holds it for the next turn. When the harness declines a steer, the message is queued.
         follow_up: FollowUp = r#""steer""#, Live, Project;
         /// When to compact a long idle thread: `on_return` (when you send the next message),
         /// `before_cache_expires`, or `off`.
@@ -260,8 +260,8 @@ table! {
 }
 
 table! {
-    /// `[providers.<instance>]`. Read by the server. One account on one provider CLI.
-    Provider {
+    /// `[harnesses.<instance>]`. Read by the server. One account on one harness CLI.
+    Harness {
         /// `claude`, `codex`, `acp` or `api`. Required for any instance not named `claude`, `codex`,
         /// `mistral` or `mistral-api`.
         driver: Driver = (? "the instance name"), Boot, Machine;
@@ -558,14 +558,14 @@ table! {
         model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine;
         /// As in `[threads]`.
         permission_mode: PermissionMode = (? "`threads.permission_mode`"), Live, Machine;
-        /// Start in plan mode, where the agent proposes a plan before it edits. Needs a provider
+        /// Start in plan mode, where the agent proposes a plan before it edits. Needs a harness
         /// with plan mode.
         plan: bool = "false", Live, Machine;
         /// `project` or `worktree`.
         run_in: RunIn = (? "`threads.run_in`"), Live, Machine;
         /// The kinds of tool the agent may use: `web` (search and fetch pages), `read` (read
         /// files), `edit` (change files) and `shell` (run commands). botd never emulates a
-        /// limit: a thread whose provider cannot hold the agent to this list does not start.
+        /// limit: a thread whose harness cannot hold the agent to this list does not start.
         tools: Vec<ToolClass> = r#"["read", "edit", "shell", "web"]"#, Live, Machine;
     }
 }
@@ -659,11 +659,11 @@ pub const CONFIG: Node = Node::Table {
         ("worktrees", keys(Worktrees::KEYS)),
         ("git", keys(Git::KEYS)),
         (
-            "providers",
+            "profiles",
             Node::Map {
                 placeholder: "<instance>",
                 names: NameRule::Ident,
-                of: &keys(Provider::KEYS),
+                of: &keys(Harness::KEYS),
             },
         ),
         (
@@ -777,7 +777,7 @@ impl Node {
     }
 
     /// Every key under this node, with its dotted path. Map entries are shown
-    /// by their placeholder, such as `providers.<instance>.binary`.
+    /// by their placeholder, such as `harnesses.<instance>.binary`.
     pub fn keys(&'static self) -> Vec<(String, &'static KeyDef)> {
         let mut out = Vec::new();
         self.collect("", &mut out);

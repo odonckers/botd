@@ -86,7 +86,7 @@ struct List {
     #[arg(long)]
     task: Option<String>,
     /// Only this kind, where `*` matches any run of characters, as in
-    /// `provider.*`. Repeatable: a step matches any one.
+    /// `harness.*`. Repeatable: a step matches any one.
     #[arg(long, value_name = "PATTERN")]
     kind: Vec<String>,
     /// Only steps this address wrote, as `owen@home-mac` or `chief@home-mac`.
@@ -765,14 +765,14 @@ mod tests {
         let mut step = row(
             "00000000-0000-8000-8000-0123456789ab",
             "2026-06-01T12:00:01.25Z",
-            "provider.call",
+            "harness.call",
             "calling the model",
         );
         step.phase = ActivityPhase::Start;
         step.thread = Some("11111111-2222-4333-8444-555555555555".to_owned());
         let line = row_line(&step, &Names::default());
         assert!(
-            line.starts_with("456789ab  2026-06-01 12:00:01.250  > provider.call"),
+            line.starts_with("456789ab  2026-06-01 12:00:01.250  > harness.call"),
             "{line}"
         );
         assert!(line.contains("55555555"), "{line}");
@@ -809,7 +809,7 @@ mod tests {
             "--bot",
             "scout",
             "--kind",
-            "provider.*",
+            "harness.*",
             "--kind",
             "tool.*",
             "--since",
@@ -823,7 +823,7 @@ mod tests {
             "--json",
         ])
         .unwrap();
-        assert_eq!(all.log.list.kind, ["provider.*", "tool.*"]);
+        assert_eq!(all.log.list.kind, ["harness.*", "tool.*"]);
         assert_eq!(all.log.list.limit, 5);
         assert!(all.log.list.json);
         assert!(parse(&["-f"]).is_ok());

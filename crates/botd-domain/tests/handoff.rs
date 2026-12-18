@@ -6,7 +6,7 @@ mod support;
 
 use botd_domain::{
     BotEngineCommand, BotEvent, BotId, BotStream, HandOffSpec, HandedFrom, Hops, PermissionMode,
-    ProviderInstanceId, Rejection, TaskId, TaskPhase, TaskReport, ThreadId, ThreadOrigin,
+    ProfileId, Rejection, TaskId, TaskPhase, TaskReport, ThreadId, ThreadOrigin,
     ThreadSpec, Timestamp, Tools,
 };
 use support::{PROJECT, model};
@@ -42,7 +42,7 @@ fn bot(id: BotId, name: &str) -> BotStream {
             spec: ThreadSpec {
                 project: PROJECT,
                 title: name.to_owned(),
-                provider: ProviderInstanceId("claude".to_owned()),
+                profile: ProfileId("claude".to_owned()),
                 model: model("opus"),
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),

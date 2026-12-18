@@ -2,11 +2,11 @@
 //! socket, and serves the wire protocol to every attached client.
 //!
 //! [`Server::start`] takes the instance lock beside the database, so two
-//! servers never open one database, boots the engine with the provider
+//! servers never open one database, boots the engine with the harness
 //! drivers the caller registers, folds the log, and binds the socket.
 //! [`Server::run`] accepts connections until its shutdown future resolves.
-//! A peer on the socket whose process belongs to a provider process group
-//! this server started, or descends from a provider process, is an agent,
+//! A peer on the socket whose process belongs to a harness process group
+//! this server started, or descends from a harness process, is an agent,
 //! with no operator rights, and the thread of that process, which the
 //! ledger records, is the one thread whose activity it may read. A peer the
 //! server cannot identify is an observer; any other peer is an operator.
@@ -37,7 +37,7 @@ use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_domain::ThreadId;
 use botd_engine::{
     Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
-    MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver,
+    MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, HarnessDriver,
     ServerInstanceId, Target,
 };
 
@@ -388,7 +388,7 @@ impl Server {
     pub async fn start(
         paths: &XdgPaths,
         config: &Config,
-        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn HarnessDriver>>,
     ) -> Result<Self, ServeError> {
         let lock = try_server_lock(paths)?.ok_or_else(|| ServeError::AlreadyRunning {
             lock: paths.path(Location::ServerLock),
@@ -445,7 +445,7 @@ impl Server {
     async fn boot(
         paths: &XdgPaths,
         config: &Config,
-        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn HarnessDriver>>,
         ledger: &Arc<ProcessLedger>,
         database: &Database,
         socket: &Path,
@@ -463,7 +463,7 @@ impl Server {
         // Taken before the files are read, so a change made while the
         // engine starts is seen.
         let bots_seen = bots::stamp(paths);
-        // Bound first: the engine hands its address to the providers.
+        // Bound first: the engine hands its address to the harnesses.
         let tools = match agent_tools::Endpoint::bind().await {
             Ok(endpoint) => Some(endpoint),
             Err(error) => {
@@ -569,7 +569,7 @@ impl Server {
     }
 
     /// Accepts connections until `shutdown` resolves, then closes every
-    /// connection, stops the engine, which ends every provider session, and
+    /// connection, stops the engine, which ends every harness session, and
     /// removes the socket and the runtime record.
     pub async fn run(self, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
@@ -616,7 +616,7 @@ impl Server {
     }
 }
 
-/// Who a peer on the socket is, from its process and the provider
+/// Who a peer on the socket is, from its process and the harness
 /// processes in the ledger.
 fn caller(ledger: &ProcessLedger, stream: &UnixStream) -> Caller {
     let leaders = ledger.entries().map(|entries| {
@@ -636,7 +636,7 @@ fn caller(ledger: &ProcessLedger, stream: &UnixStream) -> Caller {
     classify(peer.as_ref(), leaders.as_deref().ok())
 }
 
-/// A provider process in the ledger.
+/// A harness process in the ledger.
 #[derive(Clone, Copy, Debug)]
 struct Leader {
     group: i32,
@@ -690,17 +690,17 @@ fn parent(pid: i32) -> Option<i32> {
         .ok()
 }
 
-/// A peer is an agent when it runs in a provider's process group or
-/// descends from a provider process. It fails closed: a peer the server
+/// A peer is an agent when it runs in a harness's process group or
+/// descends from a harness process. It fails closed: a peer the server
 /// cannot identify, or a ledger it cannot read, makes an observer, never an
 /// operator.
 ///
-/// A process that leaves its provider's group with `setsid` and is
+/// A process that leaves its harness's group with `setsid` and is
 /// reparented by a double fork is not recognized; nor, where there is no
 /// `/proc`, is one that only leaves the group. An agent in full-access mode
 /// can act as the user in other ways anyway.
 ///
-/// An agent's thread is the one of the provider process it runs in, or else
+/// An agent's thread is the one of the harness process it runs in, or else
 /// of the nearest of its ancestors that is one. An entry that names no
 /// thread, such as one a probe wrote, gives the agent none, and the agent
 /// reads nothing of the activity log.
@@ -835,7 +835,7 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_or_its_descendant_is_an_agent() {
+    fn a_harness_or_its_descendant_is_an_agent() {
         let leaders = [leader(40, Some(1))];
         let one = Some(ThreadId::from_u128(1));
         assert_eq!(
@@ -856,7 +856,7 @@ mod tests {
     /// The thread is the one of the process the peer runs in, else of the
     /// nearest ancestor, and an entry with none gives the agent none.
     #[test]
-    fn an_agent_has_the_thread_of_its_nearest_provider_process() {
+    fn an_agent_has_the_thread_of_its_nearest_harness_process() {
         let leaders = [leader(40, Some(1)), leader(50, Some(2)), leader(60, None)];
         let thread = |n| Some(ThreadId::from_u128(n));
         assert_eq!(

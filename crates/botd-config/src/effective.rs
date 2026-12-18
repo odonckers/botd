@@ -83,7 +83,7 @@ impl Effective {
     }
 
     /// Every key some layer set, in key order, with the layer it came from.
-    /// Includes the entries of map tables, such as `providers.work.binary`,
+    /// Includes the entries of map tables, such as `harnesses.work.binary`,
     /// which [`Node::keys`](crate::schema::Node::keys) shows only by placeholder.
     pub fn settings(&self) -> impl Iterator<Item = Setting> + '_ {
         self.entries.keys().filter_map(|path| {
@@ -249,29 +249,29 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
         ["store", "database"] => format!("{:?}", config.store.database),
         ["store", "postgres_bin"] => format!("{:?}", config.store.postgres_bin),
         ["tui", "rex"] => format!("{:?}", config.tui.rex),
-        ["providers", name, "driver"] => format!("{:?}", config.providers.get(name)?.driver),
-        ["providers", name, "api"] => {
+        ["profiles", name, "driver"] => format!("{:?}", config.profiles.get(name)?.driver),
+        ["profiles", name, "api"] => {
             format!(
                 "{:?}",
-                config.providers.get(name)?.api.as_ref().map(|e| e.api)
+                config.profiles.get(name)?.api.as_ref().map(|e| e.api)
             )
         }
-        ["providers", name, "base_url"] => {
+        ["profiles", name, "base_url"] => {
             format!(
                 "{:?}",
                 config
-                    .providers
+                    .profiles
                     .get(name)?
                     .api
                     .as_ref()
                     .map(|e| &e.base_url)
             )
         }
-        ["providers", name, "search"] => {
+        ["profiles", name, "search"] => {
             format!(
                 "{:?}",
                 config
-                    .providers
+                    .profiles
                     .get(name)?
                     .settings
                     .search
@@ -279,8 +279,8 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
                     .map(crate::value::CredentialPath::as_str)
             )
         }
-        ["providers", name, "fetch_allow"] => {
-            format!("{:?}", config.providers.get(name)?.settings.fetch_allow)
+        ["profiles", name, "fetch_allow"] => {
+            format!("{:?}", config.profiles.get(name)?.settings.fetch_allow)
         }
         ["hosts", name, "routes"] => format!("{:?}", config.hosts.get(name)?.routes),
         ["hosts", name, "default"] => host(name)?.default.to_string(),
