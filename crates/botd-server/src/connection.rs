@@ -18,6 +18,7 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::activity;
+use crate::captures;
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
 use crate::tasks;
 
@@ -92,6 +93,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::ProjectCommand { .. }
         | RequestBody::BotCommand { .. }
         | RequestBody::SubmitTask { .. }
+        | RequestBody::Capture { .. }
+        | RequestBody::AnswerDecision { .. }
         | RequestBody::CurateMemory { .. }
         | RequestBody::PruneActivity { .. } => role == Role::Operator,
     }
@@ -338,6 +341,18 @@ async fn request(
             title,
         } => tasks::submit(context, id, command_id, prompt, bot, project, title).await,
         RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
+        RequestBody::Capture {
+            command_id,
+            text,
+            bot,
+            project,
+        } => captures::capture(context, id, command_id, text, bot, project).await,
+        RequestBody::AnswerDecision {
+            thread,
+            decision,
+            command_id,
+            answer,
+        } => captures::answer_decision(context, id, thread, command_id, decision, answer).await,
         RequestBody::BotCommand {
             bot,
             command_id,
@@ -576,8 +591,8 @@ mod tests {
         }
     }
 
-    /// Tasks are read by whoever may read the log, and filed and cancelled
-    /// by the operator alone: an agent hands work to its own bot through its
+    /// Tasks are read by whoever may read the log, and filed, cancelled,
+    /// captured and answered by the operator alone: an agent hands work to its own bot through its
     /// tools, never over the wire.
     #[test]
     fn tasks_are_read_by_readers_and_filed_and_cancelled_by_operators() {
@@ -596,6 +611,20 @@ mod tests {
             command_id: CommandId::from_u128(4),
             command: BotCommand::CancelTask { task },
         };
+        let capture = RequestBody::Capture {
+            command_id: CommandId::from_u128(5),
+            text: "x".to_owned(),
+            bot: None,
+            project: None,
+        };
+        let answer = RequestBody::AnswerDecision {
+            thread: botd_domain::ThreadId::from_u128(6),
+            decision: botd_domain::DecisionId::from_u128(7),
+            command_id: CommandId::from_u128(8),
+            answer: botd_domain::DecisionAnswer::Text {
+                text: "x".to_owned(),
+            },
+        };
         for (role, reads, changes) in [
             (Role::Operator, true, true),
             (Role::Observer, true, false),
@@ -605,6 +634,8 @@ mod tests {
             assert_eq!(allowed(role, &read), reads, "{role:?} reading");
             assert_eq!(allowed(role, &submit), changes, "{role:?} submitting");
             assert_eq!(allowed(role, &cancel), changes, "{role:?} cancelling");
+            assert_eq!(allowed(role, &capture), changes, "{role:?} capturing");
+            assert_eq!(allowed(role, &answer), changes, "{role:?} answering");
         }
     }
 

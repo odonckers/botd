@@ -9,8 +9,8 @@ use botd_domain::{
     Thread, ThreadId, Timestamp, TurnId, TurnPhase,
 };
 use botd_protocol::{
-    BotSummary, Decision, JournalEntry, ProjectSummary, ShellChange, ShellSnapshot, TaskDetail,
-    TaskResult, TaskSummary, ThreadStatus, ThreadSummary,
+    AgentDecision, BotSummary, Decision, JournalEntry, JournalKind, ProjectSummary, ShellChange,
+    ShellSnapshot, TaskDetail, TaskResult, TaskSummary, ThreadStatus, ThreadSummary,
 };
 
 /// Why a task's summary is being brought up to date.
@@ -29,8 +29,11 @@ pub(crate) struct Shell {
     threads: BTreeMap<ThreadId, ThreadSummary>,
     bots: BTreeMap<BotId, BotSummary>,
     tasks: BTreeMap<TaskId, TaskSummary>,
-    /// Open decisions in the order they opened.
+    /// Open provider requests in the order they opened.
     decisions: Vec<Decision>,
+    /// Open decisions agents raised and attention items, in the order they
+    /// opened.
+    agent_decisions: Vec<AgentDecision>,
 }
 
 impl Shell {
@@ -39,6 +42,7 @@ impl Shell {
             projects: self.projects.values().cloned().collect(),
             threads: self.threads.values().cloned().collect(),
             decisions: self.decisions.clone(),
+            agent_decisions: self.agent_decisions.clone(),
             bots: self.bots.values().cloned().collect(),
             tasks: self.tasks.values().cloned().collect(),
         }
@@ -114,15 +118,18 @@ impl Shell {
                     changes.push(ShellChange::ThreadUpserted { thread: summary });
                 }
                 let turns = self.decisions_of(state, &mut changes);
+                let named = self.agent_decisions_of(state, &mut changes);
                 // A task's summary holds its threads' decisions and
                 // activity, so a worker's event may change it, and so may
-                // a decision of the standing thread while it works one.
+                // a decision of the standing thread while it works one, or
+                // one that names the task.
                 let role = state.role();
                 if let (Some(bot), Some(task)) = (role.bot(), role.task()) {
                     self.task(model, bot, task, Cause::Activity, &mut changes);
                 } else if let Some(bot) = role.standing_bot() {
-                    let asked: BTreeSet<TaskId> =
+                    let mut asked: BTreeSet<TaskId> =
                         turns.into_iter().filter_map(|t| worked(state, t)).collect();
+                    asked.extend(named);
                     for task in asked {
                         self.task(model, bot, task, Cause::Activity, &mut changes);
                     }
@@ -160,6 +167,44 @@ impl Shell {
             }
         }
         turns
+    }
+
+    /// Brings the open decisions an agent raised on `thread`, and its
+    /// attention items, up to date, and returns the tasks of the ones that
+    /// opened or closed.
+    fn agent_decisions_of(
+        &mut self,
+        thread: &Thread,
+        changes: &mut Vec<ShellChange>,
+    ) -> Vec<TaskId> {
+        let open: Vec<AgentDecision> = agent_decisions(thread).collect();
+        let mut tasks = Vec::new();
+        let closed: Vec<AgentDecision> = self
+            .agent_decisions
+            .iter()
+            .filter(|d| d.thread == thread.id() && !open.iter().any(|o| o.decision == d.decision))
+            .cloned()
+            .collect();
+        for decision in closed {
+            self.agent_decisions
+                .retain(|d| d.decision != decision.decision);
+            tasks.extend(decision.task);
+            changes.push(ShellChange::AgentDecisionClosed {
+                decision: decision.decision,
+            });
+        }
+        for decision in open {
+            if !self
+                .agent_decisions
+                .iter()
+                .any(|d| d.decision == decision.decision)
+            {
+                self.agent_decisions.push(decision.clone());
+                tasks.extend(decision.task);
+                changes.push(ShellChange::AgentDecisionOpened { decision });
+            }
+        }
+        tasks
     }
 
     /// Brings one task's summary up to the model.
@@ -215,6 +260,10 @@ impl Shell {
                 .iter()
                 .map(|l| JournalEntry {
                     at: l.at,
+                    kind: match l.kind {
+                        botd_domain::JournalKind::Status => JournalKind::Status,
+                        botd_domain::JournalKind::Note => JournalKind::Note,
+                    },
                     line: l.line.clone(),
                 })
                 .collect(),
@@ -245,18 +294,21 @@ fn summarize_task(model: &ReadModel, bot: &Bot, task: &Task) -> TaskSummary {
         .iter()
         .filter_map(|w| model.thread(w.thread))
         .collect();
-    let workers: usize = threads
-        .iter()
-        .map(|t| t.requests().iter().filter(|r| r.is_open()).count())
-        .sum();
+    let workers: usize = threads.iter().map(|t| open_count(t)).sum();
     let standing = bot
         .standing()
         .and_then(|s| model.thread(s.thread))
         .filter(|_| task.phase().is_open());
     let asked: usize = standing.map_or(0, |s| {
         let open = s.requests().iter().filter(|r| r.is_open());
-        open.filter(|r| worked(s, r.turn()) == Some(task.id()))
-            .count()
+        let requests = open
+            .filter(|r| worked(s, r.turn()) == Some(task.id()))
+            .count();
+        let raised = s
+            .open_decisions()
+            .filter(|d| d.task() == Some(task.id()))
+            .count();
+        requests + raised
     });
     let open_decisions = u32::try_from(workers + asked).unwrap_or(u32::MAX);
     let latest = threads
@@ -284,7 +336,6 @@ fn summarize(thread: &Thread) -> ThreadSummary {
         let n = thread.turns().iter().filter(|t| phase(t.phase())).count();
         u32::try_from(n).unwrap_or(u32::MAX)
     };
-    let open = thread.requests().iter().filter(|r| r.is_open()).count();
     let status = match thread.in_flight_turn().map(botd_domain::Turn::phase) {
         Some(TurnPhase::WaitingOnUser) => ThreadStatus::Waiting,
         Some(_) => ThreadStatus::Running,
@@ -306,10 +357,29 @@ fn summarize(thread: &Thread) -> ThreadSummary {
         archived: thread.is_archived(),
         turns: count(|p| p != TurnPhase::Cancelled),
         queued_turns: count(|p| p == TurnPhase::Queued),
-        open_decisions: u32::try_from(open).unwrap_or(u32::MAX),
+        open_decisions: u32::try_from(open_count(thread)).unwrap_or(u32::MAX),
         created_at: thread.created_at(),
         last_activity_at: thread.last_activity_at(),
     }
+}
+
+/// What waits on the person on `thread`: its open provider requests, and
+/// its open decisions and attention items.
+fn open_count(thread: &Thread) -> usize {
+    thread.requests().iter().filter(|r| r.is_open()).count() + thread.open_decisions().count()
+}
+
+fn agent_decisions(thread: &Thread) -> impl Iterator<Item = AgentDecision> + '_ {
+    thread.open_decisions().map(|d| AgentDecision {
+        decision: d.id(),
+        thread: thread.id(),
+        project: thread.project(),
+        task: d.task(),
+        kind: d.kind(),
+        question: d.question().to_owned(),
+        options: d.options().to_vec(),
+        raised_at: d.raised_at(),
+    })
 }
 
 fn open_decisions(thread: &Thread) -> impl Iterator<Item = Decision> + '_ {
@@ -331,10 +401,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     use botd_domain::{
-        ApprovalAction, BotEngineCommand, BotName, BotStream, CommandId, EngineCommand, FirstTurn,
-        InboxId, InboxSource, ItemId, ModelId, ModelSelection, PermissionMode, ProviderInstanceId,
-        RecordedEvent, RequestDetails, RequestId, Sequence, TaskReport, ThreadOrigin, ThreadRole,
-        ThreadSpec, ThreadStream, Tools, Usage, UserMessage,
+        ApprovalAction, Attention, BotEngineCommand, BotName, BotStream, CommandId, DecisionAnswer,
+        DecisionId, DecisionKind, EngineCommand, FirstTurn, InboxId, InboxSource, ItemId, ModelId,
+        ModelSelection, PermissionMode, ProviderInstanceId, RecordedEvent, RequestDetails,
+        RequestId, Sequence, TaskReport, ThreadCommand, ThreadEvent, ThreadOrigin, ThreadRole,
+        ThreadSpec, ThreadStream, Tools, Usage, UserMessage, Withdraw,
     };
 
     use super::*;
@@ -422,6 +493,16 @@ mod tests {
         /// What `thread` decides for `command`, recorded.
         fn thread(&mut self, thread: ThreadId, command: &EngineCommand) {
             let events = self.stream(thread).decide_engine(command).unwrap();
+            self.record(thread, events);
+        }
+
+        /// What `thread` decides for a client's `command`, recorded.
+        fn client(&mut self, thread: ThreadId, command: &ThreadCommand) {
+            let events = self.stream(thread).decide(command).unwrap();
+            self.record(thread, events);
+        }
+
+        fn record(&mut self, thread: ThreadId, events: Vec<ThreadEvent>) {
             for event in events {
                 let at = Timestamp(self.at + 400);
                 let stream = self.stream(thread);
@@ -713,5 +794,189 @@ mod tests {
         let [ended] = log.tasks().try_into().expect("one upsert");
         assert_eq!((ended.phase, ended.needs_user), (TaskPhase::Done, false));
         assert_eq!(log.shell.snapshot().decisions.len(), 1, "still the user's");
+    }
+    fn standing_log() -> Log {
+        let mut log = started_task();
+        log.standing(&EngineCommand::CreateForBot {
+            spec: spec(),
+            role: ThreadRole::Standing { bot: BOT },
+            first: None,
+        });
+        log.tasks();
+        log
+    }
+
+    fn agent_changes(log: &mut Log) -> Vec<ShellChange> {
+        std::mem::take(&mut log.changes)
+            .into_iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    ShellChange::AgentDecisionOpened { .. }
+                        | ShellChange::AgentDecisionClosed { .. }
+                )
+            })
+            .collect()
+    }
+
+    const ASKED: DecisionId = DecisionId::from_u128(0xd1);
+
+    fn ask(log: &mut Log, thread: ThreadId, task: Option<TaskId>) {
+        log.thread(
+            thread,
+            &EngineCommand::RaiseDecision {
+                decision: ASKED,
+                kind: DecisionKind::Question,
+                task,
+                question: "Ship it?".to_owned(),
+                options: vec!["yes".to_owned(), "no".to_owned()],
+            },
+        );
+    }
+
+    #[test]
+    fn a_decision_an_agent_raised_is_queued_counted_and_leaves_when_answered() {
+        let mut log = standing_log();
+        ask(&mut log, STANDING, Some(TASK));
+        let changes = agent_changes(&mut log);
+        let [ShellChange::AgentDecisionOpened { decision }] = &changes[..] else {
+            panic!("expected an opened decision: {changes:?}");
+        };
+        let decision = decision.clone();
+        assert_eq!(
+            (decision.decision, decision.thread, decision.task),
+            (ASKED, STANDING, Some(TASK))
+        );
+        assert_eq!(decision.kind, DecisionKind::Question);
+        assert_eq!(decision.options, ["yes", "no"]);
+        let snapshot = log.shell.snapshot();
+        assert_eq!(snapshot.agent_decisions, [decision]);
+        assert_eq!(snapshot.thread(STANDING).unwrap().open_decisions, 1);
+        let task = snapshot.task(TASK).unwrap();
+        assert_eq!((task.open_decisions, task.needs_user), (1, true));
+
+        log.client(
+            STANDING,
+            &ThreadCommand::AnswerDecision {
+                decision: ASKED,
+                answer: DecisionAnswer::Choose {
+                    option: "yes".to_owned(),
+                },
+            },
+        );
+        assert_eq!(
+            agent_changes(&mut log),
+            [ShellChange::AgentDecisionClosed { decision: ASKED }]
+        );
+        let snapshot = log.shell.snapshot();
+        assert_eq!(snapshot.agent_decisions, []);
+        assert_eq!(snapshot.thread(STANDING).unwrap().open_decisions, 0);
+        let task = snapshot.task(TASK).unwrap();
+        assert_eq!((task.open_decisions, task.needs_user), (0, false));
+    }
+
+    #[test]
+    fn a_question_that_names_no_task_is_queued_and_counts_for_no_task() {
+        let mut log = standing_log();
+        ask(&mut log, STANDING, None);
+        assert_eq!(agent_changes(&mut log).len(), 1);
+        let snapshot = log.shell.snapshot();
+        assert_eq!(snapshot.thread(STANDING).unwrap().open_decisions, 1);
+        assert_eq!(snapshot.task(TASK).unwrap().open_decisions, 0);
+        assert_eq!(snapshot.agent_decisions[0].task, None);
+    }
+
+    #[test]
+    fn a_workers_question_counts_for_its_task_and_goes_when_it_is_withdrawn() {
+        let (mut log, _) = working();
+        ask(&mut log, WORKER, Some(TASK));
+        log.changes.clear();
+        let snapshot = log.shell.snapshot();
+        assert_eq!(snapshot.agent_decisions.len(), 1);
+        assert_eq!(snapshot.thread(WORKER).unwrap().open_decisions, 1);
+        assert_eq!(snapshot.task(TASK).unwrap().open_decisions, 1);
+
+        log.thread(
+            WORKER,
+            &EngineCommand::WithdrawDecisions {
+                scope: Withdraw::Task { task: TASK },
+            },
+        );
+        assert!(matches!(
+            agent_changes(&mut log)[..],
+            [ShellChange::AgentDecisionClosed { decision }] if decision == ASKED
+        ));
+        let snapshot = log.shell.snapshot();
+        assert_eq!(snapshot.agent_decisions, []);
+        assert_eq!(snapshot.task(TASK).unwrap().open_decisions, 0);
+    }
+
+    #[test]
+    fn an_attention_item_is_queued_with_its_cause_and_belongs_to_no_task() {
+        let mut log = standing_log();
+        log.standing(&EngineCommand::RaiseDecision {
+            decision: ASKED,
+            kind: DecisionKind::Attention {
+                cause: Attention::MemoryUnreachable,
+            },
+            task: None,
+            question: "Memory could not be reached.".to_owned(),
+            options: Vec::new(),
+        });
+        let snapshot = log.shell.snapshot();
+        let [item] = &snapshot.agent_decisions[..] else {
+            panic!("one item");
+        };
+        assert_eq!(
+            item.kind,
+            DecisionKind::Attention {
+                cause: Attention::MemoryUnreachable
+            }
+        );
+        assert_eq!(snapshot.thread(STANDING).unwrap().open_decisions, 1);
+        assert_eq!(snapshot.task(TASK).unwrap().open_decisions, 0);
+
+        log.standing(&EngineCommand::WithdrawDecisions {
+            scope: Withdraw::Attention {
+                cause: Attention::MemoryUnreachable,
+            },
+        });
+        assert_eq!(log.shell.snapshot().agent_decisions, []);
+        assert_eq!(
+            log.shell
+                .snapshot()
+                .thread(STANDING)
+                .unwrap()
+                .open_decisions,
+            0
+        );
+    }
+
+    #[test]
+    fn a_note_on_a_task_is_a_journal_line_of_its_own_kind() {
+        let mut log = started_task();
+        log.bot(&BotEngineCommand::StartTask { task: TASK });
+        let note = botd_domain::InboxId::from_u128(0x77);
+        log.bot(&BotEngineCommand::StoreCapture {
+            capture: note,
+            text: "Mind the cache.".to_owned(),
+            project: None,
+        });
+        log.bot(&BotEngineCommand::FileCapture {
+            capture: note,
+            filing: botd_domain::FileAs::Note {
+                task: TASK,
+                note: "Mind the cache.".to_owned(),
+            },
+        });
+        let detail = log.shell.task_detail(&log.model, TASK).unwrap();
+        let [line] = &detail.journal[..] else {
+            panic!("one line");
+        };
+        assert_eq!(
+            (line.kind, line.line.as_str()),
+            (JournalKind::Note, "Mind the cache.")
+        );
+        assert_eq!(detail.summary.doing, None, "a note is not progress");
     }
 }

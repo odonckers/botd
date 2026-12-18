@@ -584,6 +584,7 @@ mod tests {
             brief: format!("{hostile}\n{hostile}"),
             journal: vec![botd_client::protocol::JournalEntry {
                 at: botd_client::domain::Timestamp(0),
+                kind: botd_client::protocol::JournalKind::Status,
                 line: hostile.to_owned(),
             }],
             outcome: Some(TaskResult::Failed {

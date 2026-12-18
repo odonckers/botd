@@ -1,11 +1,11 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId, Delta,
-    ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection, PermissionMode,
-    ProjectCommand, ProjectId, ProjectSelector, ProviderCapabilities, ProviderInstanceId,
-    Rejection, Sequence, StreamVersion, TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream,
-    Timestamp,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId,
+    DecisionAnswer, DecisionId, Delta, InboxId, ItemId, ItemResult, LogId, MemoryAnswer,
+    MemoryCall, Mind, ModelSelection, PermissionMode, ProjectCommand, ProjectId, ProjectSelector,
+    ProviderCapabilities, ProviderInstanceId, Rejection, Sequence, StreamVersion, TaskId,
+    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -122,6 +122,30 @@ pub enum RequestBody {
     },
     /// Reads one task in full.
     ReadTask { task: TaskId },
+    /// Hands a bot a loose thought, which the bot files as a note, a subtask
+    /// or a task. The capture's id comes from `command_id`, so a retry under
+    /// the same id stores no second thought.
+    Capture {
+        command_id: CommandId,
+        /// The thought, in the person's words.
+        text: String,
+        /// The bot's name. Absent means the server's default bot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<BotName>,
+        /// Where a task made from the thought runs. Absent means the bot's
+        /// home.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectSelector>,
+    },
+    /// Answers a decision an agent raised, which waits on the thread that
+    /// raised it. A command id the server has seen returns the first
+    /// outcome and changes nothing, as `thread_command` does.
+    AnswerDecision {
+        thread: ThreadId,
+        decision: DecisionId,
+        command_id: CommandId,
+        answer: DecisionAnswer,
+    },
     /// Fetches the output body of a command or tool item, which a thread
     /// snapshot leaves out.
     ItemOutput { thread: ThreadId, item: ItemId },
@@ -269,6 +293,11 @@ pub enum ResponseBody {
     Task {
         task: Box<TaskDetail>,
     },
+    /// The capture a `capture` request stored, and the bot that took it.
+    CaptureStored {
+        capture: InboxId,
+        bot: BotId,
+    },
 }
 
 /// What a command did.
@@ -382,13 +411,14 @@ pub enum ErrorCode {
     NotReadOnly,
     /// The query ran past its statement timeout and was cancelled.
     TimedOut,
-    /// `submit_task` or `bot_command` names a bot the server does not have.
-    /// The message lists the bots it has.
+    /// `submit_task`, `capture` or `bot_command` names a bot the server does
+    /// not have. The message lists the bots it has.
     NoSuchBot,
-    /// `submit_task` named no bot, and the server has no default bot.
+    /// `submit_task` or `capture` named no bot, and the server has no
+    /// default bot.
     NoDefaultBot,
-    /// `submit_task` named a project the server does not know, or a path
-    /// that is not a directory on the server's machine.
+    /// `submit_task` or `capture` named a project the server does not know,
+    /// or a path that is not a directory on the server's machine.
     ProjectNotFound,
     /// `read_task` named a task the server does not have.
     NoSuchTask,

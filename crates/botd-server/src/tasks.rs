@@ -43,7 +43,7 @@ pub(crate) async fn submit(
             },
         }),
         Err(e) => {
-            let (code, message) = failure(&e);
+            let (code, message) = failure(&e, "the prompt");
             error(id, code, message)
         }
     }
@@ -87,15 +87,17 @@ pub(crate) async fn command(
 }
 
 /// The server's default bot, or the sentence that says there is none.
-fn default_bot(context: &Context) -> Result<BotName, String> {
+pub(crate) fn default_bot(context: &Context) -> Result<BotName, String> {
     let name = context.info.get().default_bot.ok_or_else(|| {
         "the server has no default bot; name one with `bot`, or set `[bots] default`".to_owned()
     })?;
     BotName::new(&name).map_err(|e| format!("the default bot `{name}` is not a bot name: {e}"))
 }
 
-/// The wire's code for a submit that failed, and the sentence for it.
-fn failure(error: &SubmitError) -> (ErrorCode, String) {
+/// The wire's code for a submit or a capture that failed, and the sentence
+/// for it. `what` names the text the person gave, for the sentence that says
+/// there was none.
+pub(crate) fn failure(error: &SubmitError, what: &str) -> (ErrorCode, String) {
     let code = match error {
         SubmitError::NoSuchBot { .. } => ErrorCode::NoSuchBot,
         SubmitError::ProjectNotFound(_) => ErrorCode::ProjectNotFound,
@@ -108,7 +110,7 @@ fn failure(error: &SubmitError) -> (ErrorCode, String) {
         SubmitError::Engine(e) => engine_code(e),
     };
     let message = match error {
-        SubmitError::Rejected(Rejection::EmptyMessage) => "the prompt is empty".to_owned(),
+        SubmitError::Rejected(Rejection::EmptyMessage) => format!("{what} is empty"),
         other => other.to_string(),
     };
     (code, message)
@@ -167,8 +169,8 @@ mod tests {
             ),
         ];
         for (error, code) in cases {
-            assert_eq!(failure(&error).0, code, "{error}");
+            assert_eq!(failure(&error, "the prompt").0, code, "{error}");
         }
-        assert!(failure(&known()).1.contains("chief"));
+        assert!(failure(&known(), "the prompt").1.contains("chief"));
     }
 }
