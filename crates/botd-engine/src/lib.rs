@@ -71,7 +71,7 @@ pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Ta
 pub use botd_store::{
     Answer as ActivityAnswer, DEFAULT_ROWS as ACTIVITY_DEFAULT_ROWS, Filter as ActivityFilter,
     LogError as ActivityError, MAX_ROWS as ACTIVITY_MAX_ROWS, Order as ActivityOrder,
-    Query as ActivityQuery, Viewer as ActivityViewer,
+    OrderBy as ActivityOrderBy, Query as ActivityQuery, Viewer as ActivityViewer,
 };
 
 pub use crate::steps::ActivityConfig;

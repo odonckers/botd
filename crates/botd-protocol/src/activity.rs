@@ -50,6 +50,9 @@ pub struct ActivityFilter {
     pub grep: Option<String>,
     #[serde(default)]
     pub order: ActivityOrder,
+    /// What `order` and `after` go by. Absent is the time a step happened.
+    #[serde(default, skip_serializing_if = "is_at")]
+    pub order_by: ActivityOrderBy,
     /// From 1 to 1000. Default 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
@@ -73,6 +76,27 @@ pub enum ActivityOrder {
     Asc,
     /// Newest first.
     Desc,
+}
+
+/// What a page of the log is ordered and paged by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityOrderBy {
+    /// The time a step happened.
+    #[default]
+    At,
+    /// The time its row was written. Rows are written in this order, so
+    /// following the log by it misses none, however late a row is written.
+    /// It orders rows only, not spans.
+    Written,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes the field by reference"
+)]
+fn is_at(by: &ActivityOrderBy) -> bool {
+    *by == ActivityOrderBy::At
 }
 
 /// What the activity log holds for a query. Its `answer` names the shape.
@@ -135,6 +159,10 @@ pub struct ActivityRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
     pub kind: String,
+    /// When the row was written, as `at`. A cursor to read on from this row
+    /// when the query goes by `written` is this and the `id`, joined by `|`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<String>,
     pub phase: ActivityPhase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<String>,

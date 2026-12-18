@@ -113,7 +113,7 @@ A statement that tries to write, to change its role, or to run a second statemen
 bot log -f
 ```
 
-`-f` prints the last 100 steps, or `--limit`, and then each new step as botd records it. It asks the server once a second for the steps of the last 30 seconds and prints the ones it has not printed. It does not use a subscription, because the server has no stream of steps. Steps reach the database a moment after they happen, and the 30 seconds catch one that lands after a later one.
+`-f` prints the last 100 steps, or `--limit`, and then each new step as botd records it. It asks the server once a second for the rows written after the last one it printed. It goes by when a row was written and not by when the step happened, so a step that reaches the database long after its time, as when the database was away, still prints. It does not use a subscription, because the server has no stream of steps.
 
 `-f` takes the filters that choose steps. It does not take `--since`, `--until`, `--after`, `--order`, `--spans` or `--open`.
 

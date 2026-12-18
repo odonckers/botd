@@ -6,8 +6,8 @@ mod support;
 use std::time::Duration;
 
 use botd_store::{
-    Answer, Attachments, Durability, Filter, LogError, LogReader, Order, Query, Store, Target,
-    Viewer, WRITE_LOCK,
+    Answer, Attachments, Durability, Filter, LogError, LogReader, Order, OrderBy, Query, Store,
+    Target, Viewer, WRITE_LOCK,
 };
 use serde_json::{Value, json};
 use support::{Session, TestDatabase, count, open};
@@ -1156,6 +1156,33 @@ fn a_reader_of_a_large_log_is_as_quick_as_an_index_allows() {
             );
         }
     }
+    // A follower's poll: the rows written after the newest one.
+    let newest = log.rows(
+        &Viewer::Admin,
+        Filter {
+            order_by: OrderBy::Written,
+            order: Order::Desc,
+            limit: Some(1),
+            ..filter()
+        },
+    );
+    let cursor = format!(
+        "{}|{}",
+        newest[0]["written"].as_str().unwrap(),
+        newest[0]["id"].as_str().unwrap()
+    );
+    let poll = Filter {
+        order_by: OrderBy::Written,
+        after: Some(cursor),
+        ..filter()
+    };
+    for (name, viewer) in [("admin", Viewer::Admin), ("session", session("session7"))] {
+        let (rows, took) = slowest(&mut log, &viewer, poll.clone());
+        report.push(format!(
+            "{name} poll after the newest: {rows} rows in {took:?}"
+        ));
+        assert!(took < Duration::from_secs(1), "{name} poll took {took:?}");
+    }
     eprintln!("{}", report.join("\n"));
 }
 
@@ -1192,4 +1219,58 @@ fn prune_deletes_the_body_files_nothing_names_any_more() {
     // A file that is already gone is not an error, and not counted.
     let again = log.reader.prune("1d", &files).unwrap();
     assert_eq!((again.steps, again.bodies), (0, 0));
+}
+
+#[test]
+fn a_step_written_late_is_found_by_when_it_was_written() {
+    let mut log = Log::new();
+    let first = log.step("10:00:05", (None, Some("s1")), "first", "first");
+    let cursor = |row: &Value, key: &str| {
+        format!(
+            "{}|{}",
+            row[key].as_str().unwrap(),
+            row["id"].as_str().unwrap()
+        )
+    };
+    let last = log.rows(
+        &Viewer::Admin,
+        Filter {
+            order_by: OrderBy::Written,
+            order: Order::Desc,
+            limit: Some(1),
+            ..filter()
+        },
+    );
+    assert_eq!(last[0]["id"], first.as_str());
+    let (written, at) = (cursor(&last[0], "written"), cursor(&last[0], "at"));
+    // Stamped an hour before the first, and written after it.
+    log.step("09:00:00", (None, Some("s1")), "late", "late");
+    let after_written = |log: &mut Log, by, after: &str| {
+        log.kinds(
+            &Viewer::Admin,
+            Filter {
+                order_by: by,
+                after: Some(after.to_owned()),
+                ..filter()
+            },
+        )
+    };
+    assert_eq!(
+        after_written(&mut log, OrderBy::Written, &written),
+        ["late"]
+    );
+    assert!(
+        after_written(&mut log, OrderBy::At, &at).is_empty(),
+        "going by when it happened, the late step is before the cursor"
+    );
+    // Spans have no write order.
+    let spans = log.reader.query(
+        &Viewer::Admin,
+        &Query::Filter(Filter {
+            order_by: OrderBy::Written,
+            spans: true,
+            ..filter()
+        }),
+    );
+    assert!(matches!(spans, Err(LogError::Invalid(_))), "{spans:?}");
 }

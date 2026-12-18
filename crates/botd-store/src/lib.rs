@@ -53,8 +53,8 @@ pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;
 pub use log::{
-    Answer, DEFAULT_ROWS, Filter, LogError, LogReader, MAX_ANSWER_BYTES, MAX_ROWS, Order, Pruned,
-    Query, STATEMENT_TIMEOUT_MS, Viewer,
+    Answer, DEFAULT_ROWS, Filter, LogError, LogReader, MAX_ANSWER_BYTES, MAX_ROWS, Order, OrderBy,
+    Pruned, Query, STATEMENT_TIMEOUT_MS, Viewer,
 };
 pub use read::{
     ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView, TurnView,

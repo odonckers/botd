@@ -248,12 +248,23 @@ CREATE FUNCTION botd_stream_thread(stream text) RETURNS text
 DROP INDEX events_thread;
 CREATE INDEX events_thread ON events (botd_stream_thread(stream));
 
+-- When a row was written, by the database's clock, in the order the write lock
+-- lets writers commit, so a reader that follows the log by it misses no row.
+-- A row from before this migration has none, and the view reads its own time.
+ALTER TABLE steps ADD COLUMN written_at timestamptz;
+ALTER TABLE steps ALTER COLUMN written_at SET DEFAULT clock_timestamp();
+ALTER TABLE events ADD COLUMN written_at timestamptz;
+ALTER TABLE events ALTER COLUMN written_at SET DEFAULT clock_timestamp();
+CREATE INDEX steps_written ON steps ((coalesce(written_at, at)), id);
+CREATE INDEX events_written ON events (
+    (coalesce(written_at, to_timestamp(recorded_at / 1000.0))), (botd_event_uuid(sequence)));
+
 DROP VIEW spans;
 DROP VIEW activity;
 
 CREATE VIEW activity WITH (security_invoker = true) AS
 SELECT id, at, bot, session, thread, task, turn, kind, phase, span, origin, summary,
-       body, body_attachment
+       body, body_attachment, coalesce(written_at, at) AS written
 FROM steps
 UNION ALL
 SELECT botd_event_uuid(e.sequence),
@@ -269,7 +280,8 @@ SELECT botd_event_uuid(e.sequence),
        '{}'::jsonb,
        left(e.payload, 200),
        e.doc,
-       NULL::text
+       NULL::text,
+       coalesce(e.written_at, to_timestamp(e.recorded_at / 1000.0))
 FROM (SELECT events.*,
              CASE WHEN position('\u0000' IN payload) > 0 THEN NULL ELSE payload::jsonb END AS doc
       FROM events) e;

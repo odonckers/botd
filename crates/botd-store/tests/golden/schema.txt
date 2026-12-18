@@ -16,6 +16,7 @@ column activity.origin jsonb
 column activity.summary text
 column activity.body jsonb
 column activity.body_attachment text
+column activity.written timestamp with time zone
 column botd_reach.reader name not null
 column botd_reach.kind text not null
 column botd_reach.id text not null collate C
@@ -33,6 +34,7 @@ column events.recorded_at bigint not null
 column events.schema_version integer not null
 column events.type text not null
 column events.payload text not null
+column events.written_at timestamp with time zone default clock_timestamp()
 column meta.key text not null
 column meta.value text not null
 column pending_effects.position bigint not null identity a
@@ -128,6 +130,7 @@ column steps.origin jsonb not null
 column steps.summary text not null
 column steps.body jsonb
 column steps.body_attachment text
+column steps.written_at timestamp with time zone default clock_timestamp()
 
 view activity {security_invoker=true}
 view spans {security_invoker=true}
@@ -158,6 +161,7 @@ constraint steps steps_span CHECK (((phase = 'point'::text) = (span IS NULL)))
 
 index CREATE INDEX events_recorded_at ON public.events USING btree (to_timestamp((((recorded_at)::numeric / 1000.0))::double precision))
 index CREATE INDEX events_thread ON public.events USING btree (botd_stream_thread(stream))
+index CREATE INDEX events_written ON public.events USING btree (COALESCE(written_at, to_timestamp((((recorded_at)::numeric / 1000.0))::double precision)), botd_event_uuid(sequence))
 index CREATE INDEX rm_threads_active ON public.rm_threads USING btree (thread_id) WHERE (active_turn IS NOT NULL)
 index CREATE INDEX rm_threads_activity ON public.rm_threads USING btree (last_activity_at, thread_id)
 index CREATE INDEX rm_threads_project ON public.rm_threads USING btree (project_id, last_activity_at, thread_id)
@@ -168,6 +172,7 @@ index CREATE INDEX steps_kind ON public.steps USING btree (kind, at)
 index CREATE INDEX steps_session ON public.steps USING btree (session, at) WHERE (session IS NOT NULL)
 index CREATE INDEX steps_span ON public.steps USING btree (span) WHERE (span IS NOT NULL)
 index CREATE INDEX steps_thread ON public.steps USING btree (thread, at) WHERE (thread IS NOT NULL)
+index CREATE INDEX steps_written ON public.steps USING btree (COALESCE(written_at, at), id)
 index CREATE UNIQUE INDEX botd_reach_pkey ON public.botd_reach USING btree (reader, kind, id)
 index CREATE UNIQUE INDEX command_receipts_pkey ON public.command_receipts USING btree (command_id)
 index CREATE UNIQUE INDEX events_pkey ON public.events USING btree (sequence)

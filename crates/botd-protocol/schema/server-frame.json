@@ -323,6 +323,13 @@
             "string",
             "null"
           ]
+        },
+        "written": {
+          "description": "When the row was written, as `at`. A cursor to read on from this row\nwhen the query goes by `written` is this and the `id`, joined by `|`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

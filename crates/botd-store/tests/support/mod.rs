@@ -283,9 +283,13 @@ pub const UNDO_READERS: &str = r"
     DROP TABLE botd_reach;
     DROP INDEX steps_session;
     DROP INDEX steps_attachment;
+    DROP INDEX steps_written;
+    DROP INDEX events_written;
     -- The index and the views as version 2 made them, in terms of the stream.
     DROP VIEW spans;
     DROP VIEW activity;
+    ALTER TABLE steps DROP COLUMN written_at;
+    ALTER TABLE events DROP COLUMN written_at;
     DROP INDEX events_thread;
     DROP FUNCTION botd_stream_thread;
     CREATE INDEX events_thread ON events ((CASE WHEN stream LIKE 'thread:%' THEN substr(stream, 8) END));

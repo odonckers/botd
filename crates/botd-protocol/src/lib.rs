@@ -37,8 +37,8 @@ pub mod schema;
 mod shell;
 
 pub use activity::{
-    ActivityAnswer, ActivityFilter, ActivityOrder, ActivityPhase, ActivityQuery, ActivityRow,
-    SpanRow,
+    ActivityAnswer, ActivityFilter, ActivityOrder, ActivityOrderBy, ActivityPhase, ActivityQuery,
+    ActivityRow, SpanRow,
 };
 pub use frames::{
     CallId, ClientFrame, ClientHello, CommandOutcome, Credit, DeltaFrame, ErrorCode, ErrorFrame,

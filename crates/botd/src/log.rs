@@ -2,15 +2,14 @@
 //! log. The server answers as the caller: you read everything, and an agent
 //! that runs `bot log` reads only the steps of its own session.
 
-use std::collections::{HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use botd_client::protocol::{
-    ActivityAnswer, ActivityFilter, ActivityOrder, ActivityPhase, ActivityQuery, ActivityRow,
-    SpanRow,
+    ActivityAnswer, ActivityFilter, ActivityOrder, ActivityOrderBy, ActivityPhase, ActivityQuery,
+    ActivityRow, SpanRow,
 };
 use botd_client::{Client, CommandError};
 use clap::{Args, Subcommand, ValueEnum};
@@ -20,16 +19,6 @@ use crate::session::{Failed, fail, run};
 
 /// How long `-f` waits between questions.
 const POLL: Duration = Duration::from_secs(1);
-
-/// How far back each question of `-f` looks. Steps reach the database a
-/// moment after they are stamped, so a step can appear in the log after a
-/// newer one; this window catches it, and the ids already printed keep it
-/// from printing twice.
-const WINDOW: &str = "30s";
-
-/// How many ids `-f` remembers, oldest dropped first. A window of steps is
-/// far fewer.
-const REMEMBERED: usize = 50_000;
 
 /// The widest page the server gives.
 const PAGE: u32 = 1000;
@@ -222,6 +211,7 @@ fn filter_of(args: &List) -> ActivityFilter {
         until: args.until.clone(),
         grep: args.grep.clone(),
         order: ActivityOrder::Asc,
+        order_by: ActivityOrderBy::At,
         limit: Some(u32::from(args.limit)),
         after: None,
         spans: args.spans.all,
@@ -230,23 +220,16 @@ fn filter_of(args: &List) -> ActivityFilter {
 }
 
 /// The last steps, then every new one. It asks again each [`POLL`] for the
-/// steps of the last [`WINDOW`], and prints those it has not printed. It
-/// asks and does not subscribe: a subscription carries events, and the
-/// server has no stream of steps.
+/// rows written after the last it printed, and prints them. It asks and does
+/// not subscribe: a subscription carries events, and the server has no
+/// stream of steps.
 ///
-/// The steps already in that window when it starts are remembered before
-/// the last ones are printed, so a step is printed once: as one of the last
-/// ones, or as a new one, or never when it is older than the last ones.
+/// It goes by when a row was written and not by when its step happened. A
+/// step is stamped when it happens and written a moment later, or much later
+/// when the database was away, so a window of recent times would miss it.
 async fn follow(client: &Client, args: &List) -> Result<(), Failed> {
-    let mut seen = Seen::default();
-    let mut window = filter_of(args);
-    window.order = ActivityOrder::Asc;
-    window.since = Some(WINDOW.to_owned());
-    window.limit = Some(PAGE);
-    for row in window_rows(client, &window).await? {
-        seen.add(&row.id);
-    }
     let mut last = filter_of(args);
+    last.order_by = ActivityOrderBy::Written;
     last.order = ActivityOrder::Desc;
     let ActivityAnswer::Rows { mut rows, .. } =
         ask(client, ActivityQuery::Filter(Box::new(last))).await?
@@ -254,40 +237,41 @@ async fn follow(client: &Client, args: &List) -> Result<(), Failed> {
         return Err(fail("the server did not answer with steps"));
     };
     rows.reverse();
-    for row in &rows {
-        seen.add(&row.id);
-    }
     print_rows(&rows, args.json)?;
+    let mut cursor = rows.last().map(written_cursor).transpose()?;
     loop {
         tokio::time::sleep(POLL).await;
-        let fresh: Vec<ActivityRow> = match window_rows(client, &window).await {
-            Ok(rows) => rows.into_iter().filter(|r| seen.add(&r.id)).collect(),
-            // The client reconnects by itself; a read is safe to repeat.
-            Err(Failed(_)) if !client_up(client) => continue,
-            Err(failed) => return Err(failed),
-        };
-        print_rows(&fresh, args.json)?;
+        // A page at a time, until there is no more.
+        loop {
+            let mut page = filter_of(args);
+            page.order_by = ActivityOrderBy::Written;
+            page.limit = Some(PAGE);
+            page.after.clone_from(&cursor);
+            let (rows, more) = match ask(client, ActivityQuery::Filter(Box::new(page))).await {
+                Ok(ActivityAnswer::Rows { rows, next }) => (rows, next.is_some()),
+                Ok(_) => return Err(fail("the server did not answer with steps")),
+                // The client reconnects by itself; a read is safe to repeat.
+                Err(Failed(_)) if !client_up(client) => break,
+                Err(failed) => return Err(failed),
+            };
+            print_rows(&rows, args.json)?;
+            if let Some(row) = rows.last() {
+                cursor = Some(written_cursor(row)?);
+            }
+            if !more {
+                break;
+            }
+        }
     }
 }
 
-/// Every step the filter matches, a page at a time.
-async fn window_rows(client: &Client, window: &ActivityFilter) -> Result<Vec<ActivityRow>, Failed> {
-    let mut all = Vec::new();
-    let mut after = None;
-    loop {
-        let mut page = window.clone();
-        page.after = after.take();
-        let ActivityAnswer::Rows { rows, next } =
-            ask(client, ActivityQuery::Filter(Box::new(page))).await?
-        else {
-            return Err(fail("the server did not answer with steps"));
-        };
-        all.extend(rows);
-        match next {
-            Some(cursor) => after = Some(cursor),
-            None => return Ok(all),
-        }
-    }
+/// The cursor that reads on from `row`, in the order rows are written.
+fn written_cursor(row: &ActivityRow) -> Result<String, Failed> {
+    let written = row
+        .written
+        .as_deref()
+        .ok_or_else(|| fail("the server does not say when a step was written: update it"))?;
+    Ok(format!("{written}|{}", row.id))
 }
 
 /// Whether the client holds a connection now.
@@ -296,29 +280,6 @@ fn client_up(client: &Client) -> bool {
         *client.status().borrow(),
         botd_client::Status::Connected { .. }
     )
-}
-
-/// The ids `-f` printed, so a step in two answers prints once.
-#[derive(Default)]
-struct Seen {
-    ids: HashSet<String>,
-    order: VecDeque<String>,
-}
-
-impl Seen {
-    /// Remembers `id`, and says whether it is new.
-    fn add(&mut self, id: &str) -> bool {
-        if !self.ids.insert(id.to_owned()) {
-            return false;
-        }
-        self.order.push_back(id.to_owned());
-        if self.order.len() > REMEMBERED
-            && let Some(old) = self.order.pop_front()
-        {
-            self.ids.remove(&old);
-        }
-        true
-    }
 }
 
 async fn show(client: &Client, id: String, json: bool) -> Result<(), Failed> {
@@ -717,18 +678,6 @@ mod tests {
             ..span
         };
         assert!(span_line(&open).contains("open"), "{}", span_line(&open));
-    }
-
-    #[test]
-    fn follow_remembers_an_id_once_and_forgets_the_oldest() {
-        let mut seen = Seen::default();
-        assert!(seen.add("a"));
-        assert!(!seen.add("a"));
-        for n in 0..REMEMBERED {
-            seen.add(&n.to_string());
-        }
-        assert_eq!(seen.ids.len(), REMEMBERED);
-        assert!(seen.add("a"), "the oldest id was let go");
     }
 
     #[test]

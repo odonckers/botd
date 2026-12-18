@@ -96,6 +96,17 @@ pub enum Order {
     Desc,
 }
 
+/// What a page is ordered and paged by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum OrderBy {
+    /// The time a step happened. The order a log is read in.
+    #[default]
+    At,
+    /// The time its row was written. Rows are written in this order, so
+    /// following a log by it misses none, however late a row is written.
+    Written,
+}
+
 /// A filter over the `activity` view, or over the `spans` view with
 /// [`spans`](Self::spans) or [`open`](Self::open). Every field given must
 /// hold for a row to match.
@@ -116,6 +127,8 @@ pub struct Filter {
     /// Text the summary or the body holds, ignoring case.
     pub grep: Option<String>,
     pub order: Order,
+    /// What `order` and `after` go by. [`OrderBy::Written`] reads rows, not spans.
+    pub order_by: OrderBy,
     /// From 1 to [`MAX_ROWS`]. [`DEFAULT_ROWS`] when absent.
     pub limit: Option<u32>,
     /// The `next` of an earlier answer.
@@ -715,6 +728,8 @@ fn like_pattern(text: &str, stars: bool) -> String {
 struct Shape {
     view: &'static str,
     time: &'static str,
+    /// The time column for each [`OrderBy`].
+    written: Option<&'static str>,
     id: &'static str,
     /// The columns `grep` looks in.
     text: &'static [&'static str],
@@ -724,17 +739,19 @@ struct Shape {
 const ROWS: Shape = Shape {
     view: "activity",
     time: "at",
+    written: Some("written"),
     id: "id",
     text: &["summary", "body::text"],
     select: "jsonb_build_object('id', id, 'at', at, 'bot', bot, 'session', session, \
              'thread', thread, 'task', task, 'turn', turn, 'kind', kind, 'phase', phase, \
-             'span', span, 'origin', origin, 'summary', summary, \
+             'span', span, 'origin', origin, 'summary', summary, 'written', written, \
              'has_body', body IS NOT NULL OR body_attachment IS NOT NULL)::text",
 };
 
 const SPANS: Shape = Shape {
     view: "spans",
     time: "started",
+    written: None,
     id: "start_id",
     text: &["summary", "start_body::text", "end_body::text"],
     select: "jsonb_build_object('span', span, 'kind', kind, 'bot', bot, 'session', session, \
@@ -790,6 +807,12 @@ fn filter_plan(filter: &Filter) -> Result<Plan, LogError> {
     if filter.open {
         conditions.push("open".to_owned());
     }
+    let key = match filter.order_by {
+        OrderBy::At => shape.time,
+        OrderBy::Written => shape.written.ok_or_else(|| {
+            LogError::Invalid("spans cannot be ordered by when they were written".to_owned())
+        })?,
+    };
     let (order, past) = match filter.order {
         Order::Asc => ("ASC", ">"),
         Order::Desc => ("DESC", "<"),
@@ -801,8 +824,8 @@ fn filter_plan(filter: &Filter) -> Result<Plan, LogError> {
             .ok_or_else(|| LogError::Invalid(format!("`{after}` is not a cursor from `next`")))?;
         let (a, i) = (sql.param(at.to_owned()), sql.param(id.to_owned()));
         conditions.push(format!(
-            "({}, {}) {past} (${a}::text::timestamptz, ${i}::text::uuid)",
-            shape.time, shape.id
+            "({key}, {}) {past} (${a}::text::timestamptz, ${i}::text::uuid)",
+            shape.id
         ));
     }
     let wheres = if conditions.is_empty() {
@@ -810,11 +833,11 @@ fn filter_plan(filter: &Filter) -> Result<Plan, LogError> {
     } else {
         format!(" WHERE {}", conditions.join(" AND "))
     };
-    let (time, id) = (shape.time, shape.id);
+    let id = shape.id;
     let n = sql.param(i64::from(limit) + 1);
     let text = format!(
-        "SELECT {select}, to_char({time} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-         || '|' || {id}::text FROM {view}{wheres} ORDER BY {time} {order}, {id} {order} LIMIT ${n}",
+        "SELECT {select}, to_char({key} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+         || '|' || {id}::text FROM {view}{wheres} ORDER BY {key} {order}, {id} {order} LIMIT ${n}",
         select = shape.select,
         view = shape.view,
     );

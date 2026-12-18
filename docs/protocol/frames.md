@@ -74,7 +74,7 @@ The server answers as the connection's role. An operator reads everything. An ag
 
 | `by` | Fields | What it asks |
 | --- | --- | --- |
-| `filter` | `bot`, `session`, `thread`, `task`, `kind`, `since`, `until`, `grep`, `order`, `limit`, `after`, `spans`, `open`, all optional | The rows, or with `spans` the spans, that match every field given. |
+| `filter` | `bot`, `session`, `thread`, `task`, `kind`, `since`, `until`, `grep`, `order`, `order_by`, `limit`, `after`, `spans`, `open`, all optional | The rows, or with `spans` the spans, that match every field given. |
 | `show` | `id` | One row in full, or one span when `id` is a span id. |
 | `sql` | `statement`, `limit` (optional) | One read-only SQL statement. |
 
@@ -86,7 +86,8 @@ The fields of `filter`:
 | `kind` | A list of kinds. A row matches when its kind matches any of them. `*` stands for any run of characters, as in `tool.*`. |
 | `since`, `until` | The first and last instant to match. Each is a duration ago (`30s`, `15m`, `2h`, `7d` or `1w`), a date (`2026-12-18`, midnight UTC), or an RFC 3339 instant. |
 | `grep` | The row's summary or body contains this text, ignoring case. |
-| `order` | `asc` or `desc`, by time. Default `asc`. |
+| `order` | `asc` or `desc`, by the time `order_by` names. Default `asc`. |
+| `order_by` | What `order` and `after` go by. `at`, the default, is the time a step happened. `written` is the time its row was written. Rows are written in that order, so a client that follows the log by it, asking again after the cursor of the last row it has, misses none, however late a step was written. Only rows go by `written`: with `spans` or `open` it is refused. |
 | `limit` | The most rows in the answer, from 1 to 1000. Default 100. |
 | `after` | The `next` cursor of an earlier answer, to continue after its last row. |
 | `spans` | Answer one row per span, with its duration, in place of rows. |
@@ -96,7 +97,7 @@ The answer is an `activity` response. Its `answer.answer` names the shape:
 
 | `answer` | Answers | Fields |
 | --- | --- | --- |
-| `rows` | `filter` | `rows`, each with `id`, `at`, `kind`, `phase`, `origin`, `summary`, `has_body` and, when the row has them, `bot`, `session`, `thread`, `task`, `turn` and `span`; and `next`, the cursor of the next page, absent on the last. A listing leaves bodies out. A domain event is a row whose kind is `event.` and its type. |
+| `rows` | `filter` | `rows`, each with `id`, `at`, `written`, `kind`, `phase`, `origin`, `summary`, `has_body` and, when the row has them, `bot`, `session`, `thread`, `task`, `turn` and `span`; and `next`, the cursor of the next page, absent on the last. A listing leaves bodies out. The cursor that continues after a row, going by `written`, is its `written` and its `id` joined by `|`. A domain event is a row whose kind is `event.` and its type. |
 | `spans` | `filter` with `spans` or `open` | `spans`, each with `span`, `kind`, `origin`, `summary`, `started`, `open`, `start_id` and, when it has them, `bot`, `session`, `thread`, `task`, `turn`, `ended`, `duration_ms` and `end_id`; and `next`. |
 | `row` | `show` | `row`, as above, with its `body`, read back from the attachment file when the body was too large for its row, and `body_attachment`, the file's hash. When the file cannot be read, `body_unreadable` says why. |
 | `span` | `show` | `span`, as above, with `start_body` and `end_body`, and `start_attachment`, `end_attachment`, `start_body_unreadable` and `end_body_unreadable` as a row has them. |

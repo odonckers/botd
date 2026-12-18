@@ -7,8 +7,8 @@ use botd_engine::{
     ActivityViewer, Engine,
 };
 use botd_protocol::{
-    ActivityAnswer, ActivityOrder as WireOrder, ActivityQuery, ErrorCode, ResponseBody, Role,
-    SpanRow,
+    ActivityAnswer, ActivityOrder as WireOrder, ActivityOrderBy as WireBy, ActivityQuery,
+    ErrorCode, ResponseBody, Role, SpanRow,
 };
 use serde_json::{Value, json};
 
@@ -82,6 +82,10 @@ pub(crate) fn ask(query: ActivityQuery) -> Ask {
             order: match f.order {
                 WireOrder::Asc => ActivityOrder::Asc,
                 WireOrder::Desc => ActivityOrder::Desc,
+            },
+            order_by: match f.order_by {
+                WireBy::At => botd_engine::ActivityOrderBy::At,
+                WireBy::Written => botd_engine::ActivityOrderBy::Written,
             },
             limit: f.limit,
             after: f.after,

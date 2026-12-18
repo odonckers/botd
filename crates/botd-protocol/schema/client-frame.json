@@ -105,6 +105,10 @@
           "$ref": "#/$defs/ActivityOrder",
           "default": "asc"
         },
+        "order_by": {
+          "description": "What `order` and `after` go by. Absent is the time a step happened.",
+          "$ref": "#/$defs/ActivityOrderBy"
+        },
         "session": {
           "type": [
             "string",
@@ -156,6 +160,21 @@
           "description": "Newest first.",
           "type": "string",
           "const": "desc"
+        }
+      ]
+    },
+    "ActivityOrderBy": {
+      "description": "What a page of the log is ordered and paged by.",
+      "oneOf": [
+        {
+          "description": "The time a step happened.",
+          "type": "string",
+          "const": "at"
+        },
+        {
+          "description": "The time its row was written. Rows are written in this order, so\nfollowing the log by it misses none, however late a row is written.\nIt orders rows only, not spans.",
+          "type": "string",
+          "const": "written"
         }
       ]
     },
