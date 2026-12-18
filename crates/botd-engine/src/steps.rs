@@ -17,9 +17,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    ClosedStatus, CommandId, ItemContent, ItemId, ItemOutcome, ItemResult, ProviderContent,
-    ProviderInstanceId, Rejection, RequestAnswer, RequestDetails, RequestResolution, StepKind,
-    StreamId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, TurnId, TurnOutcome,
+    BotId, BotName, ClosedStatus, CommandId, ItemContent, ItemId, ItemOutcome, ItemResult,
+    ProviderContent, ProviderInstanceId, Rejection, RequestAnswer, RequestDetails,
+    RequestResolution, StepKind, StreamId, ThreadCommand, ThreadEvent, ThreadId, ThreadRole,
+    ThreadStream, TurnId, TurnOutcome,
 };
 use botd_memory::{CallKind, Observation, Observer};
 use botd_provider::ProviderEvent;
@@ -28,6 +29,8 @@ use botd_store::{
     RecorderSettings, Redactor, SpanId, StepSink, StoreError, Target, Via,
 };
 use serde_json::{Value, json};
+
+use crate::bots::Registry;
 
 /// How long a summary may be, in characters. A summary is one line a person
 /// scans; the body holds the rest.
@@ -98,12 +101,45 @@ pub(crate) fn start(
     )
 }
 
+/// Whose a step is: the thread it happened on, and the bot that thread
+/// belongs to, if any. Every step of a thread carries both, so the agent of
+/// a session reads its own steps whether or not a bot owns the thread, and a
+/// bot's steps are found by the bot's id, which no rename changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Whose {
+    thread: ThreadId,
+    bot: Option<BotId>,
+}
+
+impl Whose {
+    pub(crate) fn new(thread: ThreadId, role: ThreadRole) -> Self {
+        Self {
+            thread,
+            bot: role.bot(),
+        }
+    }
+
+    pub(crate) fn attach(self, step: NewStep) -> NewStep {
+        let step = step.on_thread(self.thread);
+        match self.bot {
+            Some(bot) => step.for_bot(bot.to_string()),
+            None => step,
+        }
+    }
+
+    /// A thread whose bot the caller cannot tell, as a command refused
+    /// before any actor read the thread. Its steps name the thread only.
+    pub(crate) const fn of_thread(thread: ThreadId) -> Self {
+        Self { thread, bot: None }
+    }
+}
+
 /// The steps the events of one batch stand for, ready to commit with it.
 /// `before` is the stream's state before the batch, which an item's close
 /// needs to know what the item was.
 pub(crate) fn for_events(
     recorder: &Recorder,
-    thread: ThreadId,
+    whose: Whose,
     before: &ThreadStream,
     events: &[ThreadEvent],
 ) -> Vec<PreparedStep> {
@@ -111,13 +147,17 @@ pub(crate) fn for_events(
     events
         .iter()
         .flat_map(|event| event_steps(event, before, &mut opened))
-        .map(|step| recorder.prepare(step.on_thread(thread)))
+        .map(|step| recorder.prepare(whose.attach(step)))
         .collect()
 }
 
-/// The observer to give the memory client, so its calls are steps.
-pub(crate) fn memory_observer(recorder: &Recorder) -> Arc<dyn Observer> {
-    Arc::new(MemorySteps(recorder.clone()))
+/// The observer to give the memory client, so its calls are steps of the
+/// bots they were made for.
+pub(crate) fn memory_observer(recorder: &Recorder, bots: Arc<Registry>) -> Arc<dyn Observer> {
+    Arc::new(MemorySteps {
+        recorder: recorder.clone(),
+        bots,
+    })
 }
 
 /// The steps one event stands for. `opened` holds the items this batch
@@ -254,7 +294,7 @@ pub(crate) enum Refusal<'a> {
 /// client sent it; it is serialized here, so a command that is accepted
 /// costs nothing.
 pub(crate) fn refused(
-    thread: ThreadId,
+    whose: Whose,
     id: CommandId,
     command: Option<&ThreadCommand>,
     refusal: &Refusal<'_>,
@@ -279,10 +319,11 @@ pub(crate) fn refused(
     if let (Value::Object(body), Value::Object(why)) = (&mut body, why) {
         body.extend(why);
     }
-    NewStep::point(StepKind::CommandRefused, summary)
-        .on_thread(thread)
-        .via(via)
-        .with_body(body)
+    whose.attach(
+        NewStep::point(StepKind::CommandRefused, summary)
+            .via(via)
+            .with_body(body),
+    )
 }
 
 /// The span of a turn, which its start and its end both derive.
@@ -469,7 +510,7 @@ impl WaitEnd {
 /// item, a request, or the turn's end.
 pub(crate) struct ModelWait {
     steps: Recorder,
-    thread: ThreadId,
+    whose: Whose,
     turn: Option<TurnId>,
     span: Option<SpanId>,
     /// Items recorded in progress and not yet closed.
@@ -479,10 +520,10 @@ pub(crate) struct ModelWait {
 }
 
 impl ModelWait {
-    pub(crate) fn new(steps: Recorder, thread: ThreadId) -> Self {
+    pub(crate) fn new(steps: Recorder, whose: Whose) -> Self {
         Self {
             steps,
-            thread,
+            whose,
             turn: None,
             span: None,
             running: BTreeSet::new(),
@@ -560,10 +601,11 @@ impl ModelWait {
         let span = SpanId::new();
         self.span = Some(span);
         self.steps.record(
-            NewStep::start(StepKind::ModelWait, span, "waiting for the model")
-                .on_thread(self.thread)
-                .in_turn(turn)
-                .with_body(json!({ "after": after.as_str() })),
+            self.whose.attach(
+                NewStep::start(StepKind::ModelWait, span, "waiting for the model")
+                    .in_turn(turn)
+                    .with_body(json!({ "after": after.as_str() })),
+            ),
         );
     }
 
@@ -572,21 +614,36 @@ impl ModelWait {
             return;
         };
         self.steps.record(
-            NewStep::end(
-                StepKind::ModelWait,
-                span,
-                format!("the wait ended: {}", by.as_str().replace('_', " ")),
-            )
-            .on_thread(self.thread)
-            .in_turn(turn)
-            .via(Via::Provider)
-            .with_body(json!({ "ended_by": by.as_str() })),
+            self.whose.attach(
+                NewStep::end(
+                    StepKind::ModelWait,
+                    span,
+                    format!("the wait ended: {}", by.as_str().replace('_', " ")),
+                )
+                .in_turn(turn)
+                .via(Via::Provider)
+                .with_body(json!({ "ended_by": by.as_str() })),
+            ),
         );
     }
 }
 
-/// Memory calls as steps.
-struct MemorySteps(Recorder);
+/// Memory calls as steps. The call names its bot, and the registry says
+/// which bot that is now: a call for a name no bot declares is a step of no
+/// bot.
+struct MemorySteps {
+    recorder: Recorder,
+    bots: Arc<Registry>,
+}
+
+impl MemorySteps {
+    fn of(&self, bot: &BotName, step: NewStep) -> NewStep {
+        match self.bots.id_of(bot) {
+            Some(id) => step.for_bot(id.to_string()),
+            None => step,
+        }
+    }
+}
 
 impl std::fmt::Debug for MemorySteps {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -602,13 +659,15 @@ impl Observer for MemorySteps {
                 kind,
                 bot,
                 input,
-            } => NewStep::start(
-                memory_kind(kind),
-                SpanId::from_uuid(call),
-                format!("{} for {bot}", kind.as_str()),
-            )
-            .for_bot(bot.as_str())
-            .with_body(json!({ "input": input })),
+            } => self.of(
+                &bot,
+                NewStep::start(
+                    memory_kind(kind),
+                    SpanId::from_uuid(call),
+                    format!("{} for {bot}", kind.as_str()),
+                )
+                .with_body(json!({ "input": input })),
+            ),
             Observation::Finished {
                 call,
                 kind,
@@ -622,12 +681,14 @@ impl Observer for MemorySteps {
                         json!({ "error": why }),
                     ),
                 };
-                NewStep::end(memory_kind(kind), SpanId::from_uuid(call), summary)
-                    .for_bot(bot.as_str())
-                    .with_body(body)
+                self.of(
+                    &bot,
+                    NewStep::end(memory_kind(kind), SpanId::from_uuid(call), summary)
+                        .with_body(body),
+                )
             }
         };
-        self.0.record(step);
+        self.recorder.record(step);
     }
 }
 
@@ -639,34 +700,37 @@ fn memory_kind(kind: CallKind) -> StepKind {
     }
 }
 
-/// The prompt of a turn, as it was handed to the provider.
-pub(crate) fn prompt_sent(thread: ThreadId, input: &botd_provider::TurnInput) -> NewStep {
-    NewStep::point(StepKind::PromptSent, one_line(&input.message.text))
-        .on_thread(thread)
-        .in_turn(input.turn)
-        .with_body(json!({
-            "message": input.message,
-            "model": input.model,
-            "permission_mode": input.permission_mode,
-        }))
+/// The prompt of a turn, as the person wrote it: what a bot's turn adds to it
+/// is the bot's own and is not part of the step.
+pub(crate) fn prompt_sent(whose: Whose, input: &botd_provider::TurnInput) -> NewStep {
+    whose.attach(
+        NewStep::point(StepKind::PromptSent, one_line(&input.message.text))
+            .in_turn(input.turn)
+            .with_body(json!({
+                "message": input.message,
+                "model": input.model,
+                "permission_mode": input.permission_mode,
+            })),
+    )
 }
 
 /// What a provider instance's session opened on, for the session's steps.
 pub(crate) fn session_opened(
-    thread: ThreadId,
+    whose: Whose,
     provider: &ProviderInstanceId,
     cwd: &std::path::Path,
 ) -> NewStep {
-    NewStep::point(
-        StepKind::SessionStarted,
-        format!("session opened on {}", provider.0),
+    whose.attach(
+        NewStep::point(
+            StepKind::SessionStarted,
+            format!("session opened on {}", provider.0),
+        )
+        .with_body(json!({ "provider": provider, "cwd": cwd })),
     )
-    .on_thread(thread)
-    .with_body(json!({ "provider": provider, "cwd": cwd }))
 }
 
 pub(crate) fn session_closed(
-    thread: ThreadId,
+    whose: Whose,
     provider: &ProviderInstanceId,
     left_open: Option<TurnId>,
     cleanly: bool,
@@ -679,15 +743,13 @@ pub(crate) fn session_closed(
             provider.0
         ),
     };
-    let step = NewStep::point(StepKind::SessionStopped, summary)
-        .on_thread(thread)
-        .with_body(json!({
-            "provider": provider,
-            "left_open": left_open,
-            "closed_cleanly": cleanly,
-        }));
-    match left_open {
+    let step = NewStep::point(StepKind::SessionStopped, summary).with_body(json!({
+        "provider": provider,
+        "left_open": left_open,
+        "closed_cleanly": cleanly,
+    }));
+    whose.attach(match left_open {
         Some(turn) => step.in_turn(turn),
         None => step,
-    }
+    })
 }

@@ -29,8 +29,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    Feature, NativeThreadRef, ProjectStream, ProviderInstanceId, RequestAnswer, RequestId,
-    ThreadId, Tools, TurnId,
+    Feature, NativeThreadRef, Priming, ProjectStream, ProviderInstanceId, RequestAnswer, RequestId,
+    ThreadId, ThreadRole, Tools, TurnId,
 };
 use botd_provider::{
     EnsureThread, OpenSession, ProviderError, ProviderEvent, ProviderSession, ThreadDisposition,
@@ -43,13 +43,15 @@ use tokio::time::Instant;
 use crate::Shared;
 use crate::bots;
 use crate::effects::Effect;
-use crate::steps::{self, ModelWait, WaitEnd};
+use crate::steps::{self, ModelWait, WaitEnd, Whose};
 
 /// Provider calls carried out in order.
 pub(crate) enum Job {
     StartTurn {
         effect: Effect,
         provider: ProviderInstanceId,
+        /// What the thread is for, which decides what its turns are given.
+        role: ThreadRole,
         input: TurnInput,
         native: Option<NativeThreadRef>,
     },
@@ -77,6 +79,14 @@ pub(crate) enum Report {
     Bound {
         provider: ProviderInstanceId,
         native: NativeThreadRef,
+        recorded: oneshot::Sender<()>,
+    },
+    /// The memory server primed the turn about to start. The runner waits
+    /// for `recorded` before it starts the turn, as it does for a binding,
+    /// so the record of what the turn was offered precedes the turn.
+    Primed {
+        turn: TurnId,
+        priming: Priming,
         recorded: oneshot::Sender<()>,
     },
     Event(ProviderEvent),
@@ -158,6 +168,8 @@ struct Place {
 /// The live session and what the runner knows of it.
 struct Live {
     instance: ProviderInstanceId,
+    /// Whose steps the session's are.
+    whose: Whose,
     /// The thread's tool kinds, read when the session opened. They never
     /// change, so they hold for every turn the session takes.
     tools: Tools,
@@ -267,8 +279,8 @@ impl Runner {
                     }
                 }
                 next = jobs.recv() => match next {
-                    Some(Job::StartTurn { effect, provider, input, native }) => {
-                        self.start_turn(effect, &provider, input, native, &mut interrupts).await;
+                    Some(Job::StartTurn { effect, provider, role, input, native }) => {
+                        self.start_turn(effect, &provider, role, input, native, &mut interrupts).await;
                     }
                     Some(Job::Answer { effect, turn, request, answer }) => {
                         self.answer(effect, turn, request, answer, &mut interrupts).await;
@@ -341,6 +353,7 @@ impl Runner {
         &mut self,
         effect: Effect,
         provider: &ProviderInstanceId,
+        role: ThreadRole,
         input: TurnInput,
         native: Option<NativeThreadRef>,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
@@ -351,7 +364,8 @@ impl Runner {
                 "interrupted before the provider got the turn".to_owned()
             ))
         } else {
-            self.try_start(provider, input, native, interrupts).await
+            self.try_start(provider, role, input, native, interrupts)
+                .await
         };
         let (result, next) = match step {
             Step::Done(result) => (result, None),
@@ -376,10 +390,12 @@ impl Runner {
     async fn try_start(
         &mut self,
         provider: &ProviderInstanceId,
+        role: ThreadRole,
         input: TurnInput,
         native: Option<NativeThreadRef>,
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) -> Step<()> {
+        let whose = Whose::new(self.thread, role);
         let call = self.shared.timeouts.call;
         let trusted = match &self.session {
             Some(_) => self.place().await.ok().map(|place| place.trusted),
@@ -393,7 +409,7 @@ impl Runner {
             let opened = tokio::select! {
                 biased;
                 next = interrupts.recv() => return Step::Cut(next),
-                opened = self.open(provider) => opened,
+                opened = self.open(provider, whose) => opened,
             };
             if let Err(e) = opened {
                 return Step::Done(Err(e));
@@ -427,31 +443,40 @@ impl Runner {
                 native: bound,
                 recorded,
             };
-            if self.actor.send(report).await.is_err() {
-                return Step::Cut(None);
+            if let Some(cut) = self.report_and_wait(report, ack, interrupts).await {
+                return cut;
             }
-            // The actor drops the acknowledgement unsent when it cannot
-            // record the binding, and closes its mailbox when it stops.
-            tokio::select! {
-                biased;
-                next = interrupts.recv() => return Step::Cut(next),
-                acked = ack => if acked.is_err() {
-                    return Step::Cut(None);
-                },
-                () = self.actor.closed() => return Step::Cut(None),
+        }
+        // The prompt as the person wrote it is what the log keeps. What the
+        // bot adds to it is the bot's own.
+        let sent = steps::prompt_sent(whose, &input);
+        let turn = input.turn;
+        let shaped = tokio::select! {
+            biased;
+            next = interrupts.recv() => return Step::Cut(next),
+            shaped = bots::shape(&self.shared, role, whose, input) => shaped,
+        };
+        if let Some(priming) = shaped.priming {
+            let (recorded, ack) = oneshot::channel();
+            let report = Report::Primed {
+                turn,
+                priming,
+                recorded,
+            };
+            if let Some(cut) = self.report_and_wait(report, ack, interrupts).await {
+                return cut;
             }
         }
         // The wait for the model begins as the prompt goes out, so the
         // provider's first events, which flow while this call is in
         // flight, end it.
-        // A bot's turn starts with its soul, its instructions and its memory.
-        let input = bots::shape(&self.shared, input).await;
-        let sent = steps::prompt_sent(self.thread, &input);
         if let Some(live) = self.session.as_mut() {
-            live.state.wait.prompted(input.turn);
+            live.state.wait.prompted(turn);
         }
         let started = self
-            .on_session("start_turn", call, interrupts, |s| s.start_turn(input))
+            .on_session("start_turn", call, interrupts, |s| {
+                s.start_turn(shaped.input)
+            })
             .await;
         if matches!(started, Step::Done(Ok(()))) {
             self.shared.steps.record(sent);
@@ -459,6 +484,29 @@ impl Runner {
             live.state.wait.stop(WaitEnd::StartFailed);
         }
         started
+    }
+
+    /// Tells the actor a fact to record and waits until it has, so the
+    /// fact precedes what the runner does next. The actor drops the
+    /// acknowledgement unsent when it cannot record the fact, and closes its
+    /// mailbox when it stops. `Some` says the wait ended without the fact
+    /// recorded: an interrupt arrived (`Cut(Some)`), or the actor is gone
+    /// (`Cut(None)`).
+    async fn report_and_wait(
+        &self,
+        report: Report,
+        ack: oneshot::Receiver<()>,
+        interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
+    ) -> Option<Step<()>> {
+        if self.actor.send(report).await.is_err() {
+            return Some(Step::Cut(None));
+        }
+        tokio::select! {
+            biased;
+            next = interrupts.recv() => Some(Step::Cut(next)),
+            acked = ack => acked.is_err().then_some(Step::Cut(None)),
+            () = self.actor.closed() => Some(Step::Cut(None)),
+        }
     }
 
     /// Where and how the thread's sessions run. The folder is its
@@ -510,7 +558,7 @@ impl Runner {
         })
     }
 
-    async fn open(&mut self, provider: &ProviderInstanceId) -> Result<(), String> {
+    async fn open(&mut self, provider: &ProviderInstanceId, whose: Whose) -> Result<(), String> {
         let driver = self
             .shared
             .drivers
@@ -521,7 +569,7 @@ impl Runner {
             tools,
             trusted,
         } = self.place().await?;
-        let started = steps::session_opened(self.thread, provider, &cwd);
+        let started = steps::session_opened(whose, provider, &cwd);
         let open = driver.open_session(OpenSession {
             cwd,
             trusted,
@@ -531,6 +579,7 @@ impl Runner {
         self.shared.steps.record(started);
         self.session = Some(Live {
             instance: provider.clone(),
+            whose,
             tools,
             trusted,
             runtime: session.runtime,
@@ -540,7 +589,7 @@ impl Runner {
                 broken: false,
                 ended: false,
                 idle_since: Instant::now(),
-                wait: ModelWait::new(self.shared.steps.clone(), self.thread),
+                wait: ModelWait::new(self.shared.steps.clone(), whose),
             },
         });
         Ok(())
@@ -695,6 +744,7 @@ impl Runner {
         };
         let Live {
             instance,
+            whose,
             runtime,
             mut events,
             mut state,
@@ -730,12 +780,9 @@ impl Runner {
             forward(&self.actor, &mut state, event).await;
         }
         state.wait.stop(WaitEnd::SessionClosed);
-        self.shared.steps.record(steps::session_closed(
-            self.thread,
-            &instance,
-            state.turn,
-            closed,
-        ));
+        self.shared
+            .steps
+            .record(steps::session_closed(whose, &instance, state.turn, closed));
         let _ = self
             .actor
             .send(Report::Ended {
