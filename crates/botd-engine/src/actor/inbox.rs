@@ -18,7 +18,7 @@ use crate::effects::{self, Effect};
 use crate::{EngineError, bots, stream};
 
 /// Holds back the next try of an inbox item whose turn ended before the
-/// provider took its prompt, so a provider that keeps failing is not asked
+/// harness took its prompt, so a harness that keeps failing is not asked
 /// again at once, without end. It lives only as long as the actor: a new
 /// actor tries the item again straight away.
 #[derive(Default)]
@@ -158,7 +158,11 @@ impl Actor {
     /// made, or `None` when the bot's stream no longer says it exists.
     pub(super) async fn opening(&self, bot: BotId) -> Result<Option<Vec<EngineCommand>>, Fatal> {
         let state = self.bot_stream(bot).await?;
-        Ok(bots::creation(&state, self.id))
+        Ok(bots::creation(
+            &state,
+            self.id,
+            &self.shared.bots.directory(),
+        ))
     }
 
     /// What telling this thread what a worker's turn came to takes: the
@@ -206,6 +210,14 @@ impl Actor {
         let Some(to) = to else {
             return Ok(None);
         };
+        // What the worker's turn came to follows the steps that led to that
+        // turn, not to the thread that started the worker, so a chain of
+        // bots that answer each other through workers still ends at the
+        // limit. A turn this stream no longer holds counts as the limit.
+        let hops = found.turn(turn).map_or_else(
+            || self.shared.bots.directory().max_hops(),
+            botd_domain::Turn::hops,
+        );
         let command = EngineCommand::QueueInbox {
             item: effects::inbox_id(to, "result", effect.id.as_uuid()),
             source: InboxSource::WorkerResult {
@@ -213,6 +225,7 @@ impl Actor {
                 thread: worker,
             },
             text: bots::result_text(found, turn),
+            hops,
         };
         if to == self.id {
             return Ok(Some(Handout::Facts(vec![command])));

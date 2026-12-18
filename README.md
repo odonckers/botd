@@ -11,7 +11,7 @@
 
 botd is a backing daemon for bots that anyone, a person or an agent, can attach to. It runs in the background on your machine and drives the coding agents you already have, starting with Claude Code. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. Attach from any terminal, on that machine or another, with the [ratatui](https://ratatui.rs) client, or build your own front end on its open protocols.
 
-Why a daemon? We think AI agents should be a part of the operating system, not shut inside one app. botd runs them as a service that any person, program or other agent can reach through open protocols and endpoints. That includes their memory, which lives in plain files you can read and move, and which belongs to the person or the organization whose data it is. [Why botd is a daemon](./docs/why.md) makes the case.
+Why a daemon? We think AI agents should be a part of the operating system, not shut inside one app. botd runs them as a service that any person, program or other agent can reach through open protocols and endpoints. That includes their memory, which lives in plain files you can read and move, and which belongs to the person or the organization whose data it is. [Why a daemon](./docs/why.md) makes the case.
 
 > **Status: early.** The daemon runs Claude Code sessions, which you start and work in from the TUI or with `bot new`. Bots and tasks come next. See the [roadmap](./ROADMAP.md).
 
@@ -59,7 +59,7 @@ cargo binstall botd          # downloads the release's binaries
 cargo install --locked botd  # builds them
 ```
 
-Or build it from source. See [Install](./docs/install.md) for each way.
+Or build it from source. See [Install botd](./docs/install.md) for each way.
 
 ## Build
 
@@ -82,7 +82,7 @@ bot
 
 ## Works well with
 
-botd does not redraw what your terminal already does well. `bot` opens your own diff viewer, Git client and Markdown reader beside the conversation. We suggest [ydiff](https://github.com/ymattw/ydiff) for diffs, [lazygit](https://github.com/jesseduffield/lazygit) for Git and [leaf](https://github.com/RivoLink/leaf) for Markdown. See [Working with bots](./docs/working-with-bots.md#your-own-tools) for the full list.
+botd does not redraw what your terminal already does well. `bot` opens your own diff viewer, Git client and Markdown reader beside the conversation. We suggest [ydiff](https://github.com/ymattw/ydiff) for diffs, [lazygit](https://github.com/jesseduffield/lazygit) for Git and [leaf](https://github.com/RivoLink/leaf) for Markdown. See [Work with bots](./docs/working-with-bots.md#your-own-tools) for the full list.
 
 ## License
 

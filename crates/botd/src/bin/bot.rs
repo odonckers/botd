@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, bots, capture, config, decisions, log, memory, project, session, tasks};
+use botd::{ask, backup, bots, capture, config, decisions, log, memory, project, session, tasks};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -52,6 +52,10 @@ enum Command {
     /// Read what botd did, step by step: prompts, replies, tool calls,
     /// waits for the model, decisions and refusals.
     Log(log::LogArgs),
+    /// Copy the database and its attachments into a new folder.
+    Backup(backup::Backup),
+    /// Restore a backup into an empty database.
+    Restore(backup::Restore),
     /// Trust a project, or take trust back.
     #[command(subcommand)]
     Project(project::Command),
@@ -74,6 +78,8 @@ fn main() -> ExitCode {
         Some(Command::Decide(args)) => decisions::decide(args, &cli.config),
         Some(Command::Memory(args)) => memory::memory(args, &cli.config),
         Some(Command::Log(args)) => log::log(args, &cli.config),
+        Some(Command::Backup(args)) => backup::backup(&args, &cli.config),
+        Some(Command::Restore(args)) => backup::restore(&args, &cli.config),
         Some(Command::Project(command)) => project::run_command(command, &cli.config),
     }
 }

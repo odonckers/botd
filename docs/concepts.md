@@ -1,9 +1,9 @@
 ---
-title: Concepts
+title: Architecture
 description: "The few things botd is made of: the daemon, bots, tasks, threads and sessions, the front ends that attach, and the words the rest of the docs use for them."
 ---
 
-botd is a backing daemon for bots that anyone, a person or an agent, can attach to. This page names the parts you meet in every other page and says how they relate. Read it once before you start, or come back to the [glossary](#glossary) when a word is new.
+botd is a backing daemon for bots that anyone, a person or an agent, can attach to. This page names the parts you meet in every other page and says how they relate. Read it once before you start, or look a word up in the [glossary](./glossary.md) when it is new.
 
 ```mermaid
 flowchart TB
@@ -44,6 +44,41 @@ Before each turn in a bot's standing thread, botd builds the start of the prompt
 
 Memory never holds a turn up. If the server does not answer in three seconds, the turn starts without it and the bot is told its memory could not be reached; the turn is recorded later, when the server is back, and a restart does not lose it. While the server cannot be reached, or refuses the bot's credentials, the decision queue holds one item that says so. A soul that cannot be used, because its file is too long or unreadable, leaves that turn with no soul, and the bot is told why.
 
+## Bots working together
+
+A bot can reach another bot only as far as its own file says, in its [`[access]` table](./configuration.md#access). Nothing is open by default: a bot with no `[access]` table cannot message, hand a task to or write another bot.
+
+```mermaid
+flowchart TD
+    you([you]) --> chief
+    chief -->|delegate_to| writer
+    chief -->|delegate_to| editor
+    writer -->|talk_to| editor
+    writer -.->|escalate| chief
+    chief -.->|escalate| you
+```
+
+Bots form a tree. A bot's `reports_to` names the bot above it, and a bot with none reports to you. Its manager, the bots that report to it (its reports), every bot below it (its team) and the bots with the same manager (its peers) are the groups that `talk_to` and `delegate_to` can name, and `oversee` reads as its reports or its team. botd refuses a file whose `reports_to` names no bot or closes a loop.
+
+An agent in a bot's standing thread has four tools for this, besides `list_bots`, which shows the bots it may reach. Each is checked against the file of the bot that calls it, when the call arrives, so a change to the file applies at once, and an agent can never widen its own access.
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| `message_bot` | Puts a message in another bot's inbox. | The receiver in `talk_to`, or a reply to a message from it, or a shared task with its manager or a bot it oversees. |
+| `hand_off_task` | Gives a task to another bot, which coordinates it. The outcome comes back as an inbox item. | The receiver in `delegate_to`. |
+| `escalate` | Sends a question, a blocker or a result to the manager. | `escalate` is `true`, the default, and the bot has a manager. A bot that reports to you raises a decision instead. `ask_before = ["message_bot"]` holds it too. |
+| `create_bot` | Writes a new bot file, never over one that exists. | `create_bots` is `"ask"` or `"yes"`. The new bot never outranks its maker. |
+
+`escalate` and `oversee` give reach as well as their own powers: a bot may message the bot it reports to, with `escalate` on, and every bot it oversees, about a task they share, whatever its `talk_to` says. A worker thread has none of the tools: only the standing thread of a bot reaches other bots.
+
+A refusal says which key would allow the request. It never says whether a bot exists that the caller may not reach in any way: the answer is that no bot the caller can reach has that name, the same as for a name no bot has.
+
+These rules bind botd's tools. They do not bind an agent that can write the folder the bot files are in, because botd reads such an edit as yours. Keep bots' projects and homes out of the configuration folder, and see [what the table binds](./configuration.md#access).
+
+Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. The count goes through the threads a bot starts as well: a worker's result, and what a restarted thread reads of work under way, carry the count of the work, so a chain that goes through workers ends at the limit like any other. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./commands.md#bot-decide), and you clear it with `bot decide <id> ok`.
+
+`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./commands.md#bot-decide) shows the whole step: the message, the brief or the file. `bot decide <id> approve` does it, with access checked again and only if the step still reads as you read it, and anything else refuses it. That list holds an escalation to a bot too, under `message_bot`. [Agent tools](./specs/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
+
 ## Tasks and threads
 
 A task is a described chunk of work handed to one bot: a brief, a journal of what happened, and an outcome. You hand it over with [`bot run`](./commands.md#bot-run), or the bot makes one from a [captured](./commands.md#bot-capture) thought. The bot coordinates it. It can split the task into subtasks, start worker threads to do the work, and ask you for decisions.
@@ -66,47 +101,31 @@ stateDiagram-v2
 
 A task that fails or is cancelled cancels its subtasks and stops its worker threads, and its open decisions are withdrawn. A task has at most 32 worker threads, a worker is at most 3 levels below the bot's thread, and each text an agent writes is capped, so a runaway agent cannot fill the log.
 
+A bot may also hand a task to another bot, if its [access](./configuration.md#access) says so. The other bot coordinates it like any task, under a hand-off that records the bot and the task it came from, and the bot that handed it off reads the outcome when it ends. A task cannot be reported done while a task handed off from it is open. Failing or cancelling a task does not end the tasks it handed off, which go on until their own bot or you end them. See [bots working together](#bots-working-together).
+
 A thread is one agent conversation. Every thread, whoever started it, runs one turn at a time.
 
 ## Sessions
 
 A session is one agent on one project, with no bot, task or memory. Use one for ordinary work in a folder, or for a quick question with `bot ask`. Every session is recorded, and you can come back to any of them.
 
-## Providers
+## Harnesses, profiles and providers
 
-A provider is where a thread's model comes from. botd drives the agents you are already signed in to, Claude Code first, and does not resell a model. [Providers](./providers.md) lists the ways botd reaches a model.
+botd does not run models, and it does not replace the agent you already use. It attaches each bot or session to a harness, the program that runs an agent, such as Claude Code. A profile is one setup of a harness with its own sign-in, so a bot can run on your work account and another on your own. botd ships a harness of its own too, which sends model calls to a provider with your API key, and runs any model that can call tools, local ones included.
 
-## Glossary
+```mermaid
+flowchart LR
+  bot[bot or session] --> profile[profile]
+  profile --> harness[harness: Claude Code, Codex, Mistral Vibe, pi]
+  profile --> botdh[botd harness]
+  botdh --> provider[provider: an API and your key]
+```
 
-| Term | Meaning |
-| --- | --- |
-| activity log | Every step botd took: prompts, replies, tool calls, waits and decisions, in PostgreSQL. See [`bot log`](./commands.md#bot-log). |
-| agent | The program that does a thread's thinking and work, such as Claude Code. botd drives it and never replaces it. |
-| agent tool endpoint | How an agent in a bot's thread calls back into botd. See [Agent tool endpoint](./specs/agent-tools.md). |
-| bot | A named agent with a soul and a memory, declared in a bot file. |
-| bot file | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`, the file that declares a bot. See [Configuration](./configuration.md#bot-files). |
-| botmemd | The memory server that ships with botd. See [botmemd](./botmemd.md). |
-| capture | A thought you hand a bot with `bot capture`. The bot files it as a note, a subtask or a task. |
-| chief | The bot botd writes on its first start, and the default bot. |
-| daemon | `botd`, the long-lived process that owns all the work. |
-| decision | A question that waits on you, from an agent or a provider, in the decision queue. Answer with `bot decide`. |
-| front end | Any program that attaches to the daemon, such as `bot` or the Raycast extension. |
-| memory server | The service a bot remembers through, botmemd unless you name another. See [Bot memory](./botmemd.md). |
-| priming | What a bot reads from its memory before each turn. See [Priming](./specs/priming.md). |
-| profile | A named preset for threads: model, instructions, permission mode and tools. See [Configuration](./configuration.md#profile-files). |
-| project | A folder where work happens: a repository, a folder of notes, anything. |
-| provider instance | One account on one provider, set as `[providers.<instance>]`. See [Providers](./providers.md). |
-| session | One agent on one project, with no bot, task or memory. |
-| soul | A bot's voice, values and limits, in a Markdown file beside its bot file. See [Souls](./souls.md). |
-| standing thread | The one thread where you talk to a bot. It keeps its history across restarts. |
-| subtask | A task under another task. A task is done only when its subtasks are. |
-| task | A described chunk of work owned by one bot. |
-| thread | One agent conversation, which runs one turn at a time. |
-| turn | One message to an agent and everything it does until it answers. |
-| worker thread | A thread a bot starts for a task. It has no soul and no memory. |
+[Harnesses](./harnesses.md) lists every harness, and the [glossary](./glossary.md) defines every word botd uses.
 
 ## Next
 
-- [Why botd is a daemon](./why.md): the case for agents as a service of the operating system.
+- [Why a daemon](./why.md): the case for agents as a service of the operating system.
 - [Layers and protocols](./architecture.md): how front ends, the daemon, agents and memory connect, and the crates behind them.
-- [Working with bots](./working-with-bots.md): how working with bots feels day to day.
+- [Work with bots](./working-with-bots.md): how working with bots feels day to day.
+- [Glossary](./glossary.md): every word botd gives a meaning to, defined once.

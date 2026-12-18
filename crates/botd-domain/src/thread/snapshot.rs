@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ItemId, ProjectId, ProviderInstanceId, StreamVersion, ThreadId, Timestamp};
+use crate::id::{ItemId, ProfileId, ProjectId, StreamVersion, ThreadId, Timestamp};
 use crate::vocab::{
     ItemResult, ModelSelection, PermissionMode, ThreadOrigin, ThreadRole, Tools, TurnCheckpoint,
     TurnOutcome,
@@ -78,7 +78,7 @@ pub(super) struct ThreadForm {
     id: ThreadId,
     project: ProjectId,
     title: String,
-    provider: ProviderInstanceId,
+    profile: ProfileId,
     model: ModelSelection,
     permission_mode: PermissionMode,
     #[serde(default)]
@@ -115,7 +115,7 @@ impl From<Thread> for ThreadForm {
             id: thread.id,
             project: thread.project,
             title: thread.title,
-            provider: thread.provider,
+            profile: thread.profile,
             model: thread.model,
             permission_mode: thread.permission_mode,
             tools: thread.tools,
@@ -164,7 +164,7 @@ impl ThreadForm {
             id: self.id,
             project: self.project,
             title: self.title,
-            provider: self.provider,
+            profile: self.profile,
             model: self.model,
             permission_mode: self.permission_mode,
             tools: self.tools,
@@ -312,7 +312,7 @@ impl Thread {
             id: self.id,
             project: self.project,
             title: self.title.clone(),
-            provider: self.provider.clone(),
+            profile: self.profile.clone(),
             model: self.model.clone(),
             permission_mode: self.permission_mode,
             tools: self.tools.clone(),

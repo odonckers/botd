@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::id::{
-    BotId, ContentHash, DecisionId, InboxId, ItemId, ModelId, ProjectId, ProviderInstanceId,
-    TaskId, ThreadId, TurnId,
+    BotId, ContentHash, DecisionId, InboxId, ItemId, ModelId, ProfileId, ProjectId, TaskId,
+    ThreadId, TurnId,
 };
 
-/// How much a provider may do without asking the user.
+/// How much a harness may do without asking the user.
 ///
-/// A provider that lacks a mode declares so in its capabilities. The engine
+/// A harness that lacks a mode declares so in its capabilities. The engine
 /// never emulates a mode by answering requests itself.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -21,7 +21,7 @@ pub enum PermissionMode {
     ApprovalRequired,
     /// File edits are accepted, commands still need approval.
     AutoAcceptEdits,
-    /// The provider's own automatic mode decides what to ask.
+    /// The harness's own automatic mode decides what to ask.
     Auto,
     /// Nothing is asked.
     FullAccess,
@@ -45,7 +45,7 @@ impl std::fmt::Display for PermissionMode {
     }
 }
 
-/// A kind of tool an agent may use, in botd's own terms. Each provider
+/// A kind of tool an agent may use, in botd's own terms. Each harness
 /// adapter maps a set of kinds to its CLI's own controls.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -131,6 +131,13 @@ pub enum InboxSource {
     WorkerResult { task: TaskId, thread: ThreadId },
     /// Another thread of the same bot sent a message.
     Message { from: ThreadId },
+    /// Another bot sent a message.
+    BotMessage { from: BotId },
+    /// Another bot took a question, a blocker or a result to its manager,
+    /// which is this one.
+    Escalation { from: BotId },
+    /// A task this bot handed to another bot ended.
+    HandedOff { handed: TaskId },
     /// A thought the person handed to the bot, which the bot is to file.
     /// `capture` names it on the bot's stream.
     Capture { capture: InboxId },
@@ -146,9 +153,13 @@ impl InboxSource {
     pub const fn task(&self) -> Option<TaskId> {
         match self {
             Self::Task { task } | Self::WorkerResult { task, .. } => Some(*task),
-            Self::Message { .. } | Self::Restart | Self::Capture { .. } | Self::Answer { .. } => {
-                None
-            }
+            Self::Message { .. }
+            | Self::BotMessage { .. }
+            | Self::Escalation { .. }
+            | Self::HandedOff { .. }
+            | Self::Restart
+            | Self::Capture { .. }
+            | Self::Answer { .. } => None,
         }
     }
 }
@@ -243,7 +254,7 @@ impl ThreadRole {
 pub struct ThreadSpec {
     pub project: ProjectId,
     pub title: String,
-    pub provider: ProviderInstanceId,
+    pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
     /// The kinds of tool the agent may use. Fixed for the thread's life.
@@ -270,8 +281,8 @@ pub struct Priming {
 
 /// A model and its per-model options, such as reasoning effort.
 ///
-/// Options are an open list of the descriptors the provider advertises, so a
-/// new provider option needs no new field.
+/// Options are an open list of the descriptors the harness advertises, so a
+/// new harness option needs no new field.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ModelSelection {
@@ -301,16 +312,16 @@ pub struct UserMessage {
 /// What a transcript item says or did.
 ///
 /// User messages enter only through a client's `SendMessage`, so the engine,
-/// which records [`ProviderContent`], cannot write one.
+/// which records [`HarnessContent`], cannot write one.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ItemContent {
     UserMessage(UserMessage),
-    Provider(ProviderContent),
+    Harness(HarnessContent),
 }
 
-/// What a provider reports a transcript item says or asks for, as known when
+/// What a harness reports a transcript item says or asks for, as known when
 /// the item opens. Stored once, when the item is recorded.
 ///
 /// What only the end of an item reveals, such as a command's output, is an
@@ -319,7 +330,7 @@ pub enum ItemContent {
 /// It has no user-message kind, so the engine cannot record one:
 ///
 /// ```compile_fail
-/// let _ = botd_domain::ProviderContent::UserMessage(botd_domain::UserMessage {
+/// let _ = botd_domain::HarnessContent::UserMessage(botd_domain::UserMessage {
 ///     text: "forged".to_owned(),
 ///     attachments: vec![],
 /// });
@@ -327,7 +338,7 @@ pub enum ItemContent {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ProviderContent {
+pub enum HarnessContent {
     AssistantMessage {
         text: String,
     },
@@ -343,7 +354,7 @@ pub enum ProviderContent {
     FileChange {
         files: Vec<FileChange>,
     },
-    /// Any other tool call, including MCP tools, with the provider's own
+    /// Any other tool call, including MCP tools, with the harness's own
     /// input. It ends with [`ItemResult::Tool`].
     Tool {
         name: String,
@@ -354,7 +365,7 @@ pub enum ProviderContent {
     },
 }
 
-impl ProviderContent {
+impl HarnessContent {
     /// Whether two contents are the same kind of item.
     pub(crate) fn same_kind(&self, other: &Self) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
@@ -367,40 +378,40 @@ impl ProviderContent {
 /// How a failure looks depends on the kind. A tool says so itself: Claude's
 /// `tool_result` carries `is_error`, an MCP result `isError`, and a Codex MCP
 /// call that failed carries an `error` in place of its result; each maps to
-/// [`Tool`](Self::Tool) with `is_error` set and the provider's error body as
+/// [`Tool`](Self::Tool) with `is_error` set and the harness's error body as
 /// `output`. A command has no such flag: its exit code says how it ended, and
-/// a killed command has none. The item's [`ClosedStatus`] is the provider's
+/// a killed command has none. The item's [`ClosedStatus`] is the harness's
 /// own verdict, so a command that exited non-zero is `failed` when the
-/// provider says so.
+/// harness says so.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ItemResult {
-    /// The settled output of a [`ProviderContent::Command`]. Live output is
+    /// The settled output of a [`HarnessContent::Command`]. Live output is
     /// streamed, not stored.
     Command {
         output: String,
-        /// `None` when the provider reports no exit code, as when the command
+        /// `None` when the harness reports no exit code, as when the command
         /// was killed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
     },
-    /// The provider's own output of a [`ProviderContent::Tool`], passed
+    /// The harness's own output of a [`HarnessContent::Tool`], passed
     /// through unchanged.
     Tool {
         output: serde_json::Value,
-        /// The provider reported `output` as the tool's error, not its result.
+        /// The harness reported `output` as the tool's error, not its result.
         is_error: bool,
     },
 }
 
 impl ItemResult {
     /// Whether this result belongs to an item with this content.
-    pub(crate) const fn fits(&self, content: &ProviderContent) -> bool {
+    pub(crate) const fn fits(&self, content: &HarnessContent) -> bool {
         matches!(
             (self, content),
-            (Self::Command { .. }, ProviderContent::Command { .. })
-                | (Self::Tool { .. }, ProviderContent::Tool { .. })
+            (Self::Command { .. }, HarnessContent::Command { .. })
+                | (Self::Tool { .. }, HarnessContent::Tool { .. })
         )
     }
 }
@@ -412,7 +423,7 @@ impl ItemResult {
 ///
 /// A command or tool that completed always has a result, so its output
 /// cannot be dropped by omission. One that failed or was interrupted may
-/// have none, which says the provider reported no output: it was declined,
+/// have none, which says the harness reported no output: it was declined,
 /// never ran, or its turn ended first. Other kinds never have a result.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -425,14 +436,14 @@ pub struct ItemOutcome {
 impl ItemOutcome {
     /// Whether an item with this content can end this way: the result fits
     /// its kind, and a completed command or tool has one.
-    pub(crate) fn fits(&self, content: &ProviderContent) -> bool {
+    pub(crate) fn fits(&self, content: &HarnessContent) -> bool {
         match &self.result {
             Some(result) => result.fits(content),
             None => {
                 self.status != ClosedStatus::Completed
                     || !matches!(
                         content,
-                        ProviderContent::Command { .. } | ProviderContent::Tool { .. }
+                        HarnessContent::Command { .. } | HarnessContent::Tool { .. }
                     )
             }
         }
@@ -465,7 +476,7 @@ pub enum ItemStatus {
     Completed,
     Failed,
     /// Ended because its turn ended first. A prompt is interrupted when its
-    /// turn is cancelled before the provider saw it.
+    /// turn is cancelled before the harness saw it.
     Interrupted,
 }
 
@@ -496,19 +507,19 @@ impl From<ClosedStatus> for ItemStatus {
     }
 }
 
-/// What a provider approval or question asks.
+/// What a harness approval or question asks.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RequestDetails {
-    /// The provider wants permission. `options` are the provider's own answers,
+    /// The harness wants permission. `options` are the harness's own answers,
     /// passed through unchanged.
     Approval {
         action: ApprovalAction,
         summary: String,
         options: Vec<RequestOption>,
     },
-    /// The provider asks the user one or more questions.
+    /// The harness asks the user one or more questions.
     Question { questions: Vec<Question> },
 }
 
@@ -604,13 +615,13 @@ pub enum RequestResolution {
     Answered {
         answer: RequestAnswer,
     },
-    /// The provider took the request back.
+    /// The harness took the request back.
     Withdrawn,
     /// The turn ended while the request was open.
     Expired,
 }
 
-/// How a turn ended, as the provider reported it or as recovery decided.
+/// How a turn ended, as the harness reported it or as recovery decided.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -636,7 +647,7 @@ pub enum TurnCheckpoint {
 /// Token counts for a turn, as a running total over every model call the
 /// turn made.
 ///
-/// Each report replaces the previous one, so an adapter whose provider
+/// Each report replaces the previous one, so an adapter whose harness
 /// reports per-call counts or a thread-wide total turns them into the turn's
 /// total before reporting.
 ///
@@ -649,17 +660,17 @@ pub enum TurnCheckpoint {
 /// - Codex reports `inputTokens` with `cachedInputTokens` and
 ///   `cacheWriteInputTokens` already inside it. They map one to one; a missing
 ///   `cacheWriteInputTokens` is 0.
-/// - Both providers count reasoning inside their output tokens, which map one
+/// - Both harnesses count reasoning inside their output tokens, which map one
 ///   to one to `output_tokens`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Usage {
     /// Every input token the model read, cached or not.
     pub input_tokens: u64,
-    /// The part of `input_tokens` read from the provider's prompt cache.
+    /// The part of `input_tokens` read from the harness's prompt cache.
     #[serde(default)]
     pub cache_read_tokens: u64,
-    /// The part of `input_tokens` written to the provider's prompt cache.
+    /// The part of `input_tokens` written to the harness's prompt cache.
     #[serde(default)]
     pub cache_write_tokens: u64,
     /// Every token the model generated, reasoning included.

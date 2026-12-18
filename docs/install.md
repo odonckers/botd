@@ -1,5 +1,5 @@
 ---
-title: Install
+title: Install botd
 description: Install botd with one command, Homebrew, winget or Cargo, or from source, then start the daemon and open your first session from the bot TUI or command line.
 ---
 
@@ -30,7 +30,7 @@ Run it again to upgrade. To uninstall, delete the three commands. Read the scrip
 
 ## Install with Homebrew
 
-botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Providers](./providers.md#claude) says how botd uses your sign-in.
+botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Harnesses](./harnesses.md#claude) says how botd uses your sign-in.
 
 ```sh
 brew install odonckers/tap/botd
@@ -119,7 +119,7 @@ cargo install --locked --path crates/botd
 bot
 ```
 
-`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. [Hand your first task to a bot](./first-task.md) walks you through a first run. To start a plain session from a script instead:
+`bot` with no command opens the TUI on chief, the bot botd writes the first time it starts. [Hand a bot its first task](./first-task.md) walks you through a first run. To start a plain session from a script instead:
 
 ```sh
 bot new "explain this repository"
@@ -135,6 +135,6 @@ Before botd runs an agent with a project's own settings, hooks and MCP servers, 
 botd service install
 ```
 
-This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are.
+This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big.
 
 With Claude Code installed and signed in, no config file is needed. To change a default, see [Configuration](./configuration.md).

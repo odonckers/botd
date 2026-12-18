@@ -2,11 +2,11 @@
 //! socket, and serves the wire protocol to every attached client.
 //!
 //! [`Server::start`] takes the instance lock beside the database, so two
-//! servers never open one database, boots the engine with the provider
+//! servers never open one database, boots the engine with the harness
 //! drivers the caller registers, folds the log, and binds the socket.
 //! [`Server::run`] accepts connections until its shutdown future resolves.
-//! A peer on the socket whose process belongs to a provider process group
-//! this server started, or descends from a provider process, is an agent,
+//! A peer on the socket whose process belongs to a harness process group
+//! this server started, or descends from a harness process, is an agent,
 //! with no operator rights, and the thread of that process, which the
 //! ledger records, is the one thread whose activity it may read. A peer the
 //! server cannot identify is an observer; any other peer is an operator.
@@ -31,12 +31,13 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
+use botd_config::value::MaybePath;
 use botd_config::{Config, Dir, Location, XdgPaths};
 #[cfg(unix)]
 use botd_domain::ThreadId;
 use botd_engine::{
     Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
-    MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, ProviderDriver,
+    HarnessDriver, MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger,
     ServerInstanceId, Target,
 };
 
@@ -143,6 +144,111 @@ fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ServeError {
     move |error| ServeError::Io { what, error }
 }
 
+/// Takes the instance lock beside the database, which keeps a second server
+/// from running on this data directory and a maintenance command, `bot
+/// backup` or `bot restore`, from running beside a server. `None` means
+/// another process holds it. The lock is held while the file is, and the
+/// operating system releases it when the process ends.
+pub fn try_server_lock(paths: &XdgPaths) -> Result<Option<File>, ServeError> {
+    private_dir(paths.dir(Dir::Data))?;
+    let path = paths.path(Location::ServerLock);
+    let file = botd_os::private::file()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(io_error(format!("opening {}", path.display())))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(io_error(format!("locking {}", path.display()))(e))
+        }
+    }
+}
+
+/// Where the database is and how to reach it, from `store.database`. Nothing
+/// is started or connected, so a command that works on the database without
+/// a server, such as `bot backup`, asks for this and decides what to do.
+pub enum DatabaseSpec {
+    /// The cluster botd runs under the data directory.
+    Managed(ClusterSpec),
+    /// The server of a URL.
+    External {
+        target: Target,
+        /// `store.postgres_bin`, not yet read: a server of the user's needs
+        /// the directory only for the programs that work on it. See
+        /// [`bin_dir`](Self::bin_dir).
+        postgres_bin: MaybePath,
+    },
+}
+
+impl DatabaseSpec {
+    /// Reads `store.database`, and for the managed database
+    /// `store.postgres_bin` too.
+    pub fn new(paths: &XdgPaths, config: &Config) -> Result<Self, ServeError> {
+        use botd_config::value::StoreDatabase;
+        match &config.store.database {
+            StoreDatabase::Url(url) => {
+                let target = Target::from_url(url).map_err(|e| {
+                    ServeError::Database(
+                        BadSetting {
+                            key: "store.database",
+                            source: Box::new(e),
+                        }
+                        .into(),
+                    )
+                })?;
+                Ok(Self::External {
+                    target,
+                    postgres_bin: config.store.postgres_bin.clone(),
+                })
+            }
+            StoreDatabase::Managed => Ok(Self::Managed(
+                ClusterSpec::durable(
+                    paths.path(Location::Database),
+                    paths.path(Location::DatabasePassword),
+                    paths.dir(Dir::Runtime).to_owned(),
+                    paths.path(Location::Logs).join("postgres.log"),
+                )
+                .with_bin_dir(bin_dir(
+                    &config.store.postgres_bin,
+                    botd_config::home_dir().as_deref(),
+                )?),
+            )),
+        }
+    }
+
+    /// The directory `store.postgres_bin` names, for a server of the user's.
+    /// It is read here and not by [`new`](Self::new), so a `~` in it with
+    /// `HOME` unset fails the command that needs the programs, and no other.
+    pub fn bin_dir(&self) -> Result<Option<PathBuf>, ServeError> {
+        match self {
+            Self::External { postgres_bin, .. } => {
+                bin_dir(postgres_bin, botd_config::home_dir().as_deref())
+            }
+            Self::Managed(spec) => Ok(spec.bin_dir().map(Path::to_owned)),
+        }
+    }
+}
+
+fn bin_dir(setting: &MaybePath, home: Option<&Path>) -> Result<Option<PathBuf>, ServeError> {
+    setting
+        .get()
+        .map(|dir| {
+            dir.resolve(home).ok_or_else(|| {
+                ServeError::Database(
+                    format!(
+                        "store.postgres_bin is {}, and HOME is not set",
+                        dir.as_str()
+                    )
+                    .into(),
+                )
+            })
+        })
+        .transpose()
+}
+
 /// The database the engine opens: the PostgreSQL cluster botd runs, or the
 /// server of a URL. `store.database` says which.
 enum Database {
@@ -153,38 +259,9 @@ enum Database {
 impl Database {
     /// Starts the managed cluster or reads the URL.
     async fn open(paths: &XdgPaths, config: &Config) -> Result<Self, ServeError> {
-        use botd_config::value::StoreDatabase;
-        match &config.store.database {
-            StoreDatabase::Url(url) => Target::from_url(url).map(Self::External).map_err(|e| {
-                ServeError::Database(
-                    BadSetting {
-                        key: "store.database",
-                        source: Box::new(e),
-                    }
-                    .into(),
-                )
-            }),
-            StoreDatabase::Managed => {
-                let home = botd_config::home_dir();
-                let bin_dir = match config.store.postgres_bin.get() {
-                    None => None,
-                    Some(dir) => Some(dir.resolve(home.as_deref()).ok_or_else(|| {
-                        ServeError::Database(
-                            format!(
-                                "store.postgres_bin is {}, and HOME is not set",
-                                dir.as_str()
-                            )
-                            .into(),
-                        )
-                    })?),
-                };
-                let spec = ClusterSpec::durable(
-                    paths.path(Location::Database),
-                    paths.path(Location::DatabasePassword),
-                    paths.dir(Dir::Runtime).to_owned(),
-                    paths.path(Location::Logs).join("postgres.log"),
-                )
-                .with_bin_dir(bin_dir);
+        match DatabaseSpec::new(paths, config)? {
+            DatabaseSpec::External { target, .. } => Ok(Self::External(target)),
+            DatabaseSpec::Managed(spec) => {
                 // The cluster's client runs its own runtime, which a thread
                 // of this one cannot host.
                 tokio::task::spawn_blocking(move || Cluster::start(&spec))
@@ -309,26 +386,11 @@ impl Server {
     pub async fn start(
         paths: &XdgPaths,
         config: &Config,
-        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn HarnessDriver>>,
     ) -> Result<Self, ServeError> {
-        let data = paths.dir(Dir::Data);
-        private_dir(data)?;
-        let lock_path = paths.path(Location::ServerLock);
-        let lock = botd_os::private::file()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .map_err(io_error(format!("opening {}", lock_path.display())))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(ServeError::AlreadyRunning { lock: lock_path });
-            }
-            Err(std::fs::TryLockError::Error(e)) => {
-                return Err(io_error(format!("locking {}", lock_path.display()))(e));
-            }
-        }
+        let lock = try_server_lock(paths)?.ok_or_else(|| ServeError::AlreadyRunning {
+            lock: paths.path(Location::ServerLock),
+        })?;
 
         // The lock covers this data directory only. A server with another
         // one may own the socket; a socket nobody answers on is a dead
@@ -381,7 +443,7 @@ impl Server {
     async fn boot(
         paths: &XdgPaths,
         config: &Config,
-        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn ProviderDriver>>,
+        register: impl FnOnce(&Arc<ProcessLedger>) -> Vec<Arc<dyn HarnessDriver>>,
         ledger: &Arc<ProcessLedger>,
         database: &Database,
         socket: &Path,
@@ -392,11 +454,12 @@ impl Server {
             &drivers,
             &paths.path(Location::Asks),
         ));
+        let settings = bots::Settings::of(config);
         bots::write_chief(paths);
         // Taken before the files are read, so a change made while the
         // engine starts is seen.
         let bots_seen = bots::stamp(paths);
-        // Bound first: the engine hands its address to the providers.
+        // Bound first: the engine hands its address to the harnesses.
         let tools = match agent_tools::Endpoint::bind().await {
             Ok(endpoint) => Some(endpoint),
             Err(error) => {
@@ -423,7 +486,7 @@ impl Server {
             session_idle_timeout: Duration::from_secs(300),
             memory: memory(paths, config),
             activity: live::activity(paths, config),
-            bots: bots::read(paths, &info.get()),
+            bots: bots::read(paths, &info, &settings),
             tool_endpoint: tools.as_ref().map(|t| t.url().to_owned()),
         })
         .await
@@ -440,7 +503,7 @@ impl Server {
         );
         match Self::attach(paths, &engine, socket).await {
             Ok((hub, hub_task, listener, record)) => Ok(Booted {
-                bot_files: bots::BotFiles::new(paths, &info, &engine),
+                bot_files: bots::BotFiles::new(paths, &info, &engine, settings),
                 engine,
                 info,
                 hub,
@@ -493,7 +556,7 @@ impl Server {
     }
 
     /// Accepts connections until `shutdown` resolves, then closes every
-    /// connection, stops the engine, which ends every provider session, and
+    /// connection, stops the engine, which ends every harness session, and
     /// removes the socket and the runtime record.
     pub async fn run(mut self, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
@@ -540,7 +603,7 @@ impl Server {
     }
 }
 
-/// Who a peer on the socket is, from its process and the provider
+/// Who a peer on the socket is, from its process and the harness
 /// processes in the ledger.
 #[cfg(unix)]
 fn caller(ledger: &ProcessLedger, pid: Option<u32>) -> Caller {
@@ -559,20 +622,20 @@ fn caller(ledger: &ProcessLedger, pid: Option<u32>) -> Caller {
     classify(peer.as_ref(), leaders.as_deref().ok())
 }
 
-/// The caller on the pipe: an agent when it runs in a provider's job
-/// object, which holds every process a provider starts, with that
-/// provider's thread. It fails closed: a peer whose process id the pipe
+/// The caller on the pipe: an agent when it runs in a harness's job
+/// object, which holds every process a harness starts, with that
+/// harness's thread. It fails closed: a peer whose process id the pipe
 /// does not give is an observer.
 #[cfg(windows)]
 fn caller(ledger: &ProcessLedger, pid: Option<u32>) -> Caller {
-    match pid.map(|pid| ledger.provider_of(pid)) {
+    match pid.map(|pid| ledger.harness_of(pid)) {
         None => Caller::Observer,
         Some(Some(thread)) => Caller::Agent { thread },
         Some(None) => Caller::Operator,
     }
 }
 
-/// A provider process in the ledger.
+/// A harness process in the ledger.
 #[cfg(unix)]
 #[derive(Clone, Copy, Debug)]
 struct Leader {
@@ -630,17 +693,17 @@ fn parent(pid: i32) -> Option<i32> {
         .ok()
 }
 
-/// A peer is an agent when it runs in a provider's process group or
-/// descends from a provider process. It fails closed: a peer the server
+/// A peer is an agent when it runs in a harness's process group or
+/// descends from a harness process. It fails closed: a peer the server
 /// cannot identify, or a ledger it cannot read, makes an observer, never an
 /// operator.
 ///
-/// A process that leaves its provider's group with `setsid` and is
+/// A process that leaves its harness's group with `setsid` and is
 /// reparented by a double fork is not recognized; nor, where there is no
 /// `/proc`, is one that only leaves the group. An agent in full-access mode
 /// can act as the user in other ways anyway.
 ///
-/// An agent's thread is the one of the provider process it runs in, or else
+/// An agent's thread is the one of the harness process it runs in, or else
 /// of the nearest of its ancestors that is one. An entry that names no
 /// thread, such as one a probe wrote, gives the agent none, and the agent
 /// reads nothing of the activity log.
@@ -684,7 +747,30 @@ fn private_dir(dir: &Path) -> Result<(), ServeError> {
 
 #[cfg(test)]
 mod tests {
+    use botd_config::value::Scalar;
+
     use super::*;
+
+    #[test]
+    fn postgres_bin_is_read_when_the_programs_are_wanted_and_fails_there() {
+        let setting = |text| MaybePath::parse_str(text).unwrap();
+        let home = Path::new("/home/you");
+        assert_eq!(bin_dir(&setting(""), None).unwrap(), None);
+        assert_eq!(
+            bin_dir(&setting("~/pg/bin"), Some(home)).unwrap(),
+            Some(PathBuf::from("/home/you/pg/bin"))
+        );
+        let lost = bin_dir(&setting("~/pg/bin"), None).unwrap_err().to_string();
+        assert!(lost.contains("HOME is not set"), "{lost}");
+        // A server of the user's holds the setting as it was written, and
+        // asking for the programs is what reads it.
+        let target = Target::from_url("postgresql://botd@db.example/botd").unwrap();
+        let spec = DatabaseSpec::External {
+            target,
+            postgres_bin: setting("/opt/pg/bin"),
+        };
+        assert_eq!(spec.bin_dir().unwrap(), Some(PathBuf::from("/opt/pg/bin")));
+    }
 
     #[test]
     fn a_cluster_that_did_not_start_says_which_setting_to_change() {
@@ -743,7 +829,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_provider_or_its_descendant_is_an_agent() {
+    fn a_harness_or_its_descendant_is_an_agent() {
         let leaders = [leader(40, Some(1))];
         let one = Some(ThreadId::from_u128(1));
         assert_eq!(
@@ -765,7 +851,7 @@ mod tests {
     /// nearest ancestor, and an entry with none gives the agent none.
     #[cfg(unix)]
     #[test]
-    fn an_agent_has_the_thread_of_its_nearest_provider_process() {
+    fn an_agent_has_the_thread_of_its_nearest_harness_process() {
         let leaders = [leader(40, Some(1)), leader(50, Some(2)), leader(60, None)];
         let thread = |n| Some(ThreadId::from_u128(n));
         assert_eq!(

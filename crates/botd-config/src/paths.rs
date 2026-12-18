@@ -64,7 +64,7 @@ impl Dir {
             Self::Config => "`botd/` with `config.toml` and the preset folders.",
             Self::Data => "`botd/` with the database cluster and worktrees.",
             Self::State => "`botd/` with logs and TUI layout.",
-            Self::Cache => "`botd/` with provider caches.",
+            Self::Cache => "`botd/` with harness caches.",
             Self::Runtime => {
                 "`botd/` with the socket and the runtime record. Unset, these go to `$XDG_STATE_HOME/botd/run/`."
             }
@@ -121,8 +121,8 @@ locations! {
     /// The directory of bot files. See [`XdgPaths::bot_file`].
     Bots: Config, "bots", "bots/*.toml",
         "One file per bot, and its soul as `<name>.soul.md`. See [Bot files](#bot-files).", "Yes. The bot stops existing.";
-    /// The directory of profile files. See [`XdgPaths::profile_file`].
-    Profiles: Config, "profiles", "profiles/*.toml", "One file per profile. See [Profile files](#profile-files).", "Yes. The profile stops existing.";
+    /// The directory of preset files. See [`XdgPaths::preset_file`].
+    Presets: Config, "presets", "presets/*.toml", "One file per preset. See [Preset files](#preset-files).", "Yes. The preset stops existing.";
     /// The directory of workflow files. See [`XdgPaths::workflow_file`].
     Workflows: Config, "workflows", "workflows/*.toml", "One file per workflow.", "Yes. The workflow stops existing.";
     /// The managed PostgreSQL cluster. With `store.database` set to a URL it
@@ -140,10 +140,23 @@ locations! {
     LegacyDatabase: Data, "botd.db", "botd.db",
         "botd's event log before 0.2, imported once into PostgreSQL and kept.",
         "Yes, once botd has started and imported it. Until then it holds your history.";
+    /// What `bot backup` writes by default: one folder for each backup.
+    Backups: Data, "backups", "backups/botd-<time>/",
+        "What `bot backup` writes: a folder for each backup, with `database.dump` and `attachments/`. See [Back up and restore](./backup.md).",
+        "Yes. Keep a copy somewhere else first: a backup beside the data it protects does not survive losing the disk.";
     ServerLock: Data, "server.lock", "server.lock",
         "The lock that keeps a second server from opening the database.", "Not while the server runs.";
     Attachments: Data, "attachments", "attachments/",
         "Files and images you attached, stored by content hash.", "No. Threads refer to them.";
+    /// The folder of a `botd` profile's conversations. A conversation's file is
+    /// `<this>/<profile>/<id>.jsonl`.
+    Conversations: Data, "conversations", "conversations/<profile>/<id>.jsonl",
+        "Each conversation a `botd` profile holds, as a JSONL file you can read.",
+        "No. The threads that use them cannot resume.";
+    /// The folder of a `pi` profile's sessions, which it keeps and botd opens again to resume.
+    PiSessions: Data, "pi-sessions", "pi-sessions/<profile>/*.jsonl",
+        "Each session a `pi` profile holds, as pi's own JSONL file.",
+        "No. The threads that use them cannot resume.";
     Worktrees: Data, "worktrees", "worktrees/", "Git worktrees botd created for threads.", "No. Remove worktrees from botd instead.";
     /// The directory of bot homes. See [`XdgPaths::bot_home`].
     BotHomes: Data, "bots", "bots/<name>/",
@@ -170,10 +183,10 @@ locations! {
         "Yes. Citations in later turns no longer match earlier primings.";
     Logs: State, "log", "log/", "Logs.", "Yes.";
     ProcessLedger: State, "processes.toml", "processes.toml",
-        "The provider processes the server started, so a later start can stop any left behind.",
+        "The harness processes the server started, so a later start can stop any left behind.",
         "Not while the server runs.";
     TuiState: State, "tui.toml", "tui.toml", "Panel sizes.", "Yes. Panels go back to their default sizes.";
-    Cache: Cache, "", "", "Provider probe results and model catalogs.", "Yes. They are rebuilt.";
+    Cache: Cache, "", "", "Harness probe results and model catalogs.", "Yes. They are rebuilt.";
     MemoryIndex: Cache, "memory", "memory/",
         "botmemd's search index and citation counts.", "Yes. They are rebuilt from the files.";
     Socket: Runtime, "server.sock", "server.sock",
@@ -247,8 +260,8 @@ impl XdgPaths {
             .join(format!("{}.toml", name.as_str()))
     }
 
-    pub fn profile_file(&self, name: &Name) -> PathBuf {
-        self.path(Location::Profiles)
+    pub fn preset_file(&self, name: &Name) -> PathBuf {
+        self.path(Location::Presets)
             .join(format!("{}.toml", name.as_str()))
     }
 

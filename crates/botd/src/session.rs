@@ -202,10 +202,10 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
     };
     run(flags, async move |client| {
         let info = client.describe_server().await.map_err(fail)?;
-        let provider = info
+        let profile = info
             .defaults
-            .provider
-            .ok_or_else(|| fail("the server has no provider instance to run a session on"))?;
+            .profile
+            .ok_or_else(|| fail("the server has no profile to run a session on"))?;
         let shell = shell(&client).await?;
         let root_text = root.to_string_lossy().into_owned();
         let project = ensure_project(&client, &shell, &root).await?;
@@ -218,7 +218,7 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
             spec: botd_client::domain::ThreadSpec {
                 project,
                 title,
-                provider,
+                profile,
                 model: info.defaults.model.clone(),
                 permission_mode: info.defaults.permission_mode,
                 tools: botd_client::domain::Tools::all(),

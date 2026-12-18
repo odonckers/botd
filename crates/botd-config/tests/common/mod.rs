@@ -21,10 +21,11 @@ pub fn load(paths: &XdgPaths) -> Result<Effective, botd_config::Error> {
     })
 }
 
-/// A concrete key for a schema path such as `providers.<instance>.binary`.
+/// A concrete key for a schema path such as `profiles.<profile>.binary`.
 /// The names chosen need no other key to be valid.
 pub fn concrete(path: &str) -> String {
-    path.replace("<instance>", "claude")
+    path.replace("<profile>", "claude")
+        .replace("<provider>", "mistral")
         .replace("<name>", "local")
         .replace("<context>", "global")
         .replace("<action>", "help")
@@ -50,9 +51,10 @@ fn string_sample(rule: StrRule, default: Option<&str>) -> String {
         StrRule::EnvName => "SAMPLE_VAR",
         StrRule::CredentialPath => "/run/secrets/sample",
         StrRule::PathOrEmpty => "~/sample",
-        StrRule::NameOrEmpty => "chief",
+        StrRule::NameOrEmpty | StrRule::Name => "chief",
         StrRule::Uuid => "0198f2a4-7c3e-7d10-8a52-3b6f9e41c0d7",
         StrRule::MemoryServer => "http://127.0.0.1:4673",
+        StrRule::HttpUrl => "http://127.0.0.1:11434/v1",
         StrRule::DatabaseUrl => "postgres://botd@db.example/botd",
     };
     format!("\"{text}\"")

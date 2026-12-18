@@ -3,7 +3,7 @@
 
 pub use botd_domain::JournalKind;
 use botd_domain::{
-    BotId, DecisionId, DecisionKind, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId,
+    BotId, DecisionId, DecisionKind, ModelSelection, PermissionMode, ProfileId, ProjectId,
     RequestDetails, RequestId, TaskId, TaskPhase, ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
 };
 use schemars::JsonSchema;
@@ -16,7 +16,7 @@ pub struct ShellSnapshot {
     pub projects: Vec<ProjectSummary>,
     /// Every thread, archived ones included, by id.
     pub threads: Vec<ThreadSummary>,
-    /// Every open provider request, oldest first.
+    /// Every open harness request, oldest first.
     pub decisions: Vec<Decision>,
     /// Every open decision an agent raised and every open attention item
     /// botd raised, oldest first. With `decisions` it is the decision queue.
@@ -131,7 +131,7 @@ pub struct ThreadSummary {
     pub id: ThreadId,
     pub project: ProjectId,
     pub title: String,
-    pub provider: ProviderInstanceId,
+    pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
     /// The kinds of tool the agent may use.
@@ -154,7 +154,7 @@ pub struct ThreadSummary {
     pub turns: u32,
     /// Turns waiting for the one in flight.
     pub queued_turns: u32,
-    /// Provider requests, decisions and attention items of this thread
+    /// Harness requests, decisions and attention items of this thread
     /// waiting on the user.
     pub open_decisions: u32,
     pub created_at: Timestamp,
@@ -177,7 +177,7 @@ pub enum ThreadStatus {
     Unknown,
 }
 
-/// One item of the decision queue: a provider request waiting on the user.
+/// One item of the decision queue: a harness request waiting on the user.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Decision {
     /// Answered with the thread's `answer_request` command.
@@ -197,7 +197,7 @@ pub struct Decision {
     pub raised_at: Timestamp,
 }
 
-/// One item of the decision queue that is not a provider request: a decision
+/// One item of the decision queue that is not a harness request: a decision
 /// an agent raised with its `raise_decision` tool, or an attention item botd
 /// raised to say something needs the person.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]

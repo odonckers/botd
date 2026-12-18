@@ -33,34 +33,27 @@ export default defineConfig({
     fonts: { display: inter, body: inter, mono: jetbrainsMono },
   },
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
-  // The sidebar is sorted by kind of page, so each section can take more
-  // pages without a rename: do something first, then the ideas behind botd,
-  // lookups (every command on one page), and building your own part of botd
-  // on its protocols. Status, plans and the brand live in the repository.
-  // The landing page routes each kind of reader to one of them.
+  // Four sections in reading order, each named with one noun and opened by
+  // a root page of the same title. Pages that do a task are titled with a
+  // verb ("Install botd"); every other page with a noun ("Commands").
+  // Status, plans and the brand live in the repository.
   navigation: {
     sidebar: [
-      { label: "Get started", items: ["/install", "/first-task", "/setup", "/working-with-bots"] },
+      { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/setup", "/working-with-bots", "/backup"] },
       { label: "Architecture", root: "/concepts", items: ["/why", "/architecture"] },
-      { label: "Reference", root: "/reference", items: ["/commands", "/configuration", "/souls", "/providers", "/botmemd"] },
+      { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses", "/botmemd"] },
       {
-        label: "Build on botd",
-        root: "/build",
+        label: "Protocols",
+        root: "/protocols",
         items: [
-          "/build/front-end",
-          "/build/memory-server",
-          {
-            label: "Specifications",
-            root: "/specs",
-            items: [
-              "/specs/wire",
-              "/specs/wire/framing",
-              "/specs/wire/frames",
-              "/specs/agent-tools",
-              "/specs/priming",
-              "/specs/memory",
-            ],
-          },
+          "/protocols/front-end",
+          "/protocols/memory-server",
+          "/specs/wire",
+          "/specs/wire/framing",
+          "/specs/wire/frames",
+          "/specs/agent-tools",
+          "/specs/priming",
+          "/specs/memory",
         ],
       },
     ],
@@ -73,7 +66,8 @@ export default defineConfig({
   // Pages that moved keep their old addresses working.
   redirects: [
     { from: "/about", to: "/concepts", status: 301 },
-    { from: "/claude-plan", to: "/providers#claude", status: 301 },
+    { from: "/claude-plan", to: "/harnesses#claude", status: 301 },
+    { from: "/providers", to: "/harnesses", status: 301 },
     { from: "/status", to: "https://github.com/odonckers/botd/blob/main/ROADMAP.md#status", status: 301 },
     { from: "/files", to: "https://github.com/odonckers/botd/blob/main/plans/files.md", status: 301 },
     { from: "/skills", to: "https://github.com/odonckers/botd/blob/main/plans/skills.md", status: 301 },
@@ -89,6 +83,10 @@ export default defineConfig({
     { from: "/memory/protocol", to: "/specs/memory", status: 301 },
     { from: "/memory/botmemd", to: "/botmemd", status: 301 },
     { from: "/guides", to: "/commands", status: 301 },
+    { from: "/build", to: "/protocols", status: 301 },
+    { from: "/build/front-end", to: "/protocols/front-end", status: 301 },
+    { from: "/build/memory-server", to: "/protocols/memory-server", status: 301 },
+    { from: "/specs", to: "/protocols#specifications", status: 301 },
     { from: "/ask", to: "/commands#bot-ask", status: 301 },
     { from: "/bots", to: "/concepts#bots", status: 301 },
     { from: "/memory", to: "/commands#bot-memory", status: 301 },

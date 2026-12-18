@@ -19,7 +19,7 @@ const LAYOUT: &[(Location, &str, &str)] = &[
     (Location::ConfigFile, "XDG_CONFIG_HOME", "config.toml"),
     (Location::ConfigLock, "XDG_CONFIG_HOME", ".config.toml.lock"),
     (Location::Bots, "XDG_CONFIG_HOME", "bots"),
-    (Location::Profiles, "XDG_CONFIG_HOME", "profiles"),
+    (Location::Presets, "XDG_CONFIG_HOME", "presets"),
     (Location::Workflows, "XDG_CONFIG_HOME", "workflows"),
     (Location::Database, "XDG_DATA_HOME", "postgres"),
     (
@@ -28,8 +28,11 @@ const LAYOUT: &[(Location, &str, &str)] = &[
         "postgres.password",
     ),
     (Location::LegacyDatabase, "XDG_DATA_HOME", "botd.db"),
+    (Location::Backups, "XDG_DATA_HOME", "backups"),
     (Location::ServerLock, "XDG_DATA_HOME", "server.lock"),
     (Location::Attachments, "XDG_DATA_HOME", "attachments"),
+    (Location::Conversations, "XDG_DATA_HOME", "conversations"),
+    (Location::PiSessions, "XDG_DATA_HOME", "pi-sessions"),
     (Location::Worktrees, "XDG_DATA_HOME", "worktrees"),
     (Location::Asks, "XDG_DATA_HOME", "asks"),
     (Location::BotHomes, "XDG_DATA_HOME", "bots"),
@@ -140,7 +143,7 @@ proptest! {
         let mut every: Vec<PathBuf> = Location::ALL.iter().map(|l| paths.path(*l)).collect();
         for name in names.iter().filter_map(|n| Name::new(n).ok()) {
             every.push(paths.bot_file(&name));
-            every.push(paths.profile_file(&name));
+            every.push(paths.preset_file(&name));
             every.push(paths.workflow_file(&name));
             every.push(paths.bot_home(&name));
         }

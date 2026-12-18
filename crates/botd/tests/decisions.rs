@@ -1,5 +1,5 @@
 //! `bot capture` and `bot decide`, and `bot run --wait` showing what a task
-//! waits on, against a real server whose fake provider holds each turn open.
+//! waits on, against a real server whose fake harness holds each turn open.
 //! The test plays the agent: it calls the tool endpoint with the token the
 //! fake logged for the bot's thread, as the bot would.
 
@@ -17,7 +17,7 @@ mod held;
 mod support;
 
 #[test]
-fn fake_provider() {
+fn fake_harness() {
     if botd_engine::fake::is_child() {
         botd_engine::fake::run_child();
     }
@@ -172,7 +172,7 @@ async fn a_decision_is_told_listed_and_answered_from_the_command_line() {
 
     let told = until_line(&stderr, "waiting on you:");
     assert!(
-        told.contains("question: Ship ]0;owned  it? [yes, no]"),
+        told.contains("question from bot chief: Ship ]0;owned  it? [yes, no]"),
         "{told:?}"
     );
     assert!(told.contains(&decision), "{told:?}");
@@ -181,7 +181,7 @@ async fn a_decision_is_told_listed_and_answered_from_the_command_line() {
     let listed = until(&home, &["decide"], &decision);
     let line = listed.lines().find(|l| l.contains(&decision)).unwrap();
     assert!(
-        line.contains("question: Ship ]0;owned  it? [yes, no]"),
+        line.contains("question from bot chief: Ship ]0;owned  it? [yes, no]"),
         "{line:?}"
     );
     assert!(line.contains("(task "), "{line:?}");

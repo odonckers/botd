@@ -3,11 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::decision::{DecisionAnswer, DecisionKind};
+use crate::hops::Hops;
 use crate::id::{
-    DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TaskId, TurnId,
+    DecisionId, InboxId, ItemId, NativeThreadRef, ProfileId, RequestId, TaskId, TurnId,
 };
 use crate::vocab::{
-    InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent,
+    HarnessContent, InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming,
     RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
     UserMessage,
 };
@@ -36,12 +37,12 @@ pub enum ThreadEvent {
     ModelSet {
         model: ModelSelection,
     },
-    /// The provider's name for the thread's conversation, and the provider
-    /// instance that issued it. A later one replaces it, as when a broken
+    /// The harness's name for the thread's conversation, and the profile
+    /// that issued it. A later one replaces it, as when a broken
     /// native thread is replaced by a new one. A reference is meaningful
-    /// only to the instance that issued it.
+    /// only to the profile that issued it.
     NativeThreadBound {
-        provider: ProviderInstanceId,
+        profile: ProfileId,
         native: NativeThreadRef,
     },
     /// Something for the thread to read, held in its inbox until the thread
@@ -50,6 +51,10 @@ pub enum ThreadEvent {
         item: InboxId,
         source: InboxSource,
         text: String,
+        /// How many steps between bots led to the item, which the turn that
+        /// delivers it carries on.
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
     },
     /// The thread gave up on an item before any turn delivered it: its
     /// turn was cancelled, or what it is about ended. It is never read.
@@ -89,6 +94,10 @@ pub enum ThreadEvent {
         message: UserMessage,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         carries: Option<InboxId>,
+        /// How many steps between bots led to the turn: a person's message
+        /// is none, and a turn that delivers an item has the item's.
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
     },
     /// A client cancelled a queued turn. It never starts, and the turns
     /// queued after it move up.
@@ -98,7 +107,7 @@ pub enum ThreadEvent {
     /// The turn left the queue, with the settings it runs with.
     TurnStarting {
         turn: TurnId,
-        provider: ProviderInstanceId,
+        profile: ProfileId,
         model: ModelSelection,
         permission_mode: PermissionMode,
     },
@@ -113,18 +122,18 @@ pub enum ThreadEvent {
         turn: TurnId,
     },
     /// A client asked to interrupt the turn. Until the turn finishes, the
-    /// engine owes the provider an interrupt.
+    /// engine owes the harness an interrupt.
     InterruptRequested {
         turn: TurnId,
     },
-    /// A provider item, recorded once with its input. An item already over
+    /// A harness item, recorded once with its input. An item already over
     /// when it is recorded carries its outcome here, result included. One
     /// with no outcome is in progress and later closes with
     /// [`ThreadEvent::ItemClosed`].
     ItemRecorded {
         turn: TurnId,
         item: ItemId,
-        content: ProviderContent,
+        content: HarnessContent,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<ItemOutcome>,
     },
@@ -149,7 +158,7 @@ pub enum ThreadEvent {
         turn: TurnId,
         usage: Usage,
     },
-    /// The provider dropped the turn's prompt without acting on it.
+    /// The harness dropped the turn's prompt without acting on it.
     PromptDropped {
         turn: TurnId,
     },

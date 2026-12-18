@@ -35,7 +35,7 @@ async fn start(
         interrupt_timeout: Duration::from_secs(10),
         call_timeout: Duration::from_secs(10),
         session_idle_timeout: Duration::from_secs(600),
-        bots: Some(botd_engine::Bots::default()),
+        bots: Some(botd_engine::BotsConfig::default()),
         memory,
         activity: botd_engine::ActivityConfig::new(dir.join("attachments")),
         tool_endpoint: None,

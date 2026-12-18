@@ -55,9 +55,9 @@ macro_rules! step_kinds {
 }
 
 step_kinds! {
-    /// A prompt reached the provider.
+    /// A prompt reached the harness.
     PromptSent => "prompt.sent",
-    /// A reply from the provider settled.
+    /// A reply from the harness settled.
     ReplyReceived => "reply.received",
     /// A span: the wait for the model after a prompt or an answer.
     ModelWait => "model.wait",
@@ -69,13 +69,13 @@ step_kinds! {
     DecisionRaised => "decision.raised",
     /// The end of a decision: the user answered.
     DecisionAnswered => "decision.answered",
-    /// The end of a decision: the provider withdrew the request.
+    /// The end of a decision: the harness withdrew the request.
     DecisionWithdrawn => "decision.withdrawn",
     /// The end of a decision: the turn ended with the request open.
     DecisionExpired => "decision.expired",
-    /// botd opened a provider session.
+    /// botd opened a harness session.
     SessionStarted => "session.started",
-    /// botd closed a provider session.
+    /// botd closed a harness session.
     SessionStopped => "session.stopped",
     /// A span: a call to prime a bot from the memory server.
     MemoryPrime => "memory.prime",
@@ -88,6 +88,9 @@ step_kinds! {
     /// A turn of a bot was given up on: the memory server refused it, and
     /// asking again would not change that.
     BotRememberDropped => "bot.remember_dropped",
+    /// A bot's agent asked to reach another bot, or to write one, and its
+    /// `[access]` table did not allow it. The summary says which key would.
+    BotAccessRefused => "bot.access_refused",
     /// A command the server did not accept.
     CommandRefused => "command.refused",
     /// A prune of the steps.

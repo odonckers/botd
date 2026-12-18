@@ -8,10 +8,10 @@ use botd_domain::CommandId;
 use botd_protocol::{CommandOutcome, ErrorCode, RequestBody, ResponseBody, ServerFrame};
 use support::*;
 
-/// Runs this test binary as the fake provider when it was started as one.
+/// Runs this test binary as the fake harness when it was started as one.
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 fn capture(n: u128, bot: Option<&str>, text: &str) -> RequestBody {
@@ -75,7 +75,7 @@ async fn a_thought_is_stored_over_the_wire_and_filed_by_the_bot() {
 /// Each way a capture fails has the code the page gives it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thought_that_cannot_be_stored_fails_with_the_code_the_page_names() {
-    let running = Running::start_with_provider().await;
+    let running = Running::start_with_profile().await;
     assert_eq!(
         error_code(&ask(&running, capture(21, Some("nobody"), "Thought.")).await),
         ErrorCode::NoSuchBot
@@ -182,7 +182,7 @@ async fn a_decision_an_agent_raised_is_answered_over_the_wire() {
     );
     assert_eq!(queued.kind, DecisionKind::Question);
     assert_eq!(queued.options, ["yes", "no"]);
-    assert_eq!(shell.decisions, [], "no provider request is open");
+    assert_eq!(shell.decisions, [], "no harness request is open");
     let listed = shell.task(task).unwrap();
     assert_eq!((listed.open_decisions, listed.needs_user), (1, true));
     assert!(

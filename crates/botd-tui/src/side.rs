@@ -40,7 +40,7 @@ pub enum MenuPick {
     Open(Target),
 }
 
-/// One item of the decision queue: a provider's request, or a decision
+/// One item of the decision queue: a harness's request, or a decision
 /// an agent or botd raised.
 #[derive(Clone, Copy, Debug)]
 pub enum Queued<'a> {
@@ -76,6 +76,9 @@ impl Queued<'_> {
             Self::Request(_) => format!("! {}", thread()),
             Self::Agent(d) => match d.kind {
                 DecisionKind::Question => format!("? {}", d.question),
+                // The composer answers questions only: an approval of a
+                // held step is answered with `bot decide`.
+                DecisionKind::Approval { .. } => format!("! {}", d.question),
                 DecisionKind::Attention { cause } => format!("! {}", attention(cause)),
             },
         }
@@ -87,10 +90,11 @@ const fn attention(cause: Attention) -> &'static str {
     match cause {
         Attention::MemoryUnreachable => "memory unreachable",
         Attention::CaptureUnfiled { .. } => "a capture was not filed",
+        Attention::HopLimit { .. } => "a chain of bots passed max_hops",
     }
 }
 
-/// The decision queue, oldest first: provider requests and agent
+/// The decision queue, oldest first: harness requests and agent
 /// decisions in one list.
 pub fn queue(shell: Option<&ShellSnapshot>) -> Vec<Queued<'_>> {
     let Some(shell) = shell else {

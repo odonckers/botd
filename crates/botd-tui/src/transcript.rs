@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use botd_client::ThreadMirror;
 use botd_client::domain::{
-    DeltaChannel, FileChangeKind, Item, ItemContent, ItemResult, ItemStatus, ProviderContent,
+    DeltaChannel, FileChangeKind, HarnessContent, Item, ItemContent, ItemResult, ItemStatus,
     Request, RequestAnswer, RequestDetails, RequestResolution, Thread, TurnId, TurnOutcome,
     TurnPhase,
 };
@@ -323,20 +323,20 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
             out.blank();
             out.text_styled("› ", theme::user(), &message.text, bold());
         }
-        ItemContent::Provider(content) => match content {
-            ProviderContent::AssistantMessage { text } => {
+        ItemContent::Harness(content) => match content {
+            HarnessContent::AssistantMessage { text } => {
                 out.blank();
                 out.text("", text, Style::new());
             }
-            ProviderContent::Reasoning { text } => {
+            HarnessContent::Reasoning { text } => {
                 out.blank();
                 out.clipped("  ", text, REASONING_LINES, false);
             }
-            ProviderContent::Plan { text } => {
+            HarnessContent::Plan { text } => {
                 out.blank();
                 out.text_styled("plan ", theme::tool(), text, Style::new());
             }
-            ProviderContent::Command { command } => {
+            HarnessContent::Command { command } => {
                 out.blank();
                 out.marked(status, "$ ", command, bold());
                 match item.result() {
@@ -353,7 +353,7 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
                     }
                 }
             }
-            ProviderContent::Tool { name, input } => {
+            HarnessContent::Tool { name, input } => {
                 out.blank();
                 let summary = input_summary(input);
                 out.marked(status, &format!("{name} "), &summary, Style::new());
@@ -363,7 +363,7 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
                     out.clipped(first, &text, OUTPUT_LINES, false);
                 }
             }
-            ProviderContent::FileChange { files } => {
+            HarnessContent::FileChange { files } => {
                 out.blank();
                 for file in files {
                     let verb = match file.change {

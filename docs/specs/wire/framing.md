@@ -1,5 +1,5 @@
 ---
-title: Framing
+title: Wire framing
 description: How frames are encoded on the wire, the hello exchange that opens a connection, heartbeats, and the rules that keep versions compatible.
 ---
 
@@ -35,7 +35,7 @@ The server answers with its own `hello`:
 | `server` | The name clients show for this server. |
 | `log_id` | The id of the server's event log. A client discards any state it kept from a log with another id. |
 | `high_water` | The highest committed sequence. Absent for an empty log. A client whose cursor is beyond it discards its state. |
-| `role` | What this connection may do: `operator` (everything), `observer` (read and subscribe), or `agent` (a provider agent the server started; reads like an observer and never answers a decision). |
+| `role` | What this connection may do: `operator` (everything), `observer` (read and subscribe), or `agent` (an agent in a harness the server started; reads like an observer and never answers a decision). |
 | `heartbeat_ms` | The heartbeat interval. |
 
 ## Heartbeats

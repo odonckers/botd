@@ -1,5 +1,5 @@
 //! Tasks, worker threads and the thread inbox, through a real store and the
-//! fake provider: a task a client files is read by the bot's standing
+//! fake harness: a task a client files is read by the bot's standing
 //! thread, the bot starts workers and hears what they say, and ending a task
 //! stops its workers.
 
@@ -8,19 +8,19 @@ mod support;
 use std::path::Path;
 
 use botd_domain::{
-    BotCommand, BotId, BotStream, InboxSource, InboxState, ItemContent, PermissionMode,
+    BotCommand, BotId, BotStream, Hops, InboxSource, InboxState, ItemContent, PermissionMode,
     ProjectSelector, Rejection, StreamId, Task, TaskId, TaskPhase, ThreadId, ThreadRole,
     TurnOutcome,
 };
 use botd_engine::{
-    AgentTool, BotDecl, Bots, Engine, Handed, Outcome, SubmitError, TaskRequest, ToolError,
+    AgentTool, BotDecl, BotsConfig, Engine, Handed, Outcome, SubmitError, TaskRequest, ToolError,
 };
 use serde_json::{Value, json};
 use support::{Env, PATIENCE, Setup, command, state_of, wait_no_pending_effects, wait_until_on};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 /// Every fake turn says something and completes.
@@ -49,10 +49,11 @@ fn chief(root: &Path) -> BotDecl {
     )
 }
 
-fn declared(bots: &[&BotDecl]) -> Bots {
-    Bots {
+fn declared(bots: &[&BotDecl]) -> BotsConfig {
+    BotsConfig {
         declared: bots.iter().map(|b| (*b).clone()).collect(),
-        broken: Vec::new(),
+        max_hops: Hops::new(6),
+        ..BotsConfig::default()
     }
 }
 
@@ -128,7 +129,7 @@ fn prompts(state: &botd_domain::ThreadStream) -> Vec<String> {
         .iter()
         .filter_map(|i| match i.content() {
             ItemContent::UserMessage(m) => Some(m.text.clone()),
-            ItemContent::Provider(_) => None,
+            ItemContent::Harness(_) => None,
         })
         .collect()
 }
@@ -177,6 +178,7 @@ async fn tool(
     tool: AgentTool,
     arguments: Value,
 ) -> Result<Value, ToolError> {
+    support::standing::in_turn(engine, caller).await;
     engine.call_tool(caller, tool, Some(arguments)).await
 }
 
@@ -368,7 +370,7 @@ async fn a_task_filed_as_the_server_stops_is_read_once_after_it_restarts() {
     })
     .await;
     // However far it got before the stop, the thread read the task once: a
-    // turn the stop cut short before the provider took its prompt is tried
+    // turn the stop cut short before the harness took its prompt is tried
     // again, and one that was read is not.
     let thread = state.thread().unwrap();
     assert_eq!(thread.inbox().len(), 1);
@@ -389,7 +391,7 @@ async fn a_task_filed_as_the_server_stops_is_read_once_after_it_restarts() {
 async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, SAYS_THEN_HANGS, dir.path()).await;
     let submitted = engine
         .submit_task(command(1), request("Build it."))
         .await
@@ -401,6 +403,14 @@ async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
         "the task to be taken",
         |t| t.phase() == TaskPhase::Working,
     )
+    .await;
+    // The bot has read the task and ended its turn. It starts the worker in
+    // the next, which waits.
+    wait_until_on(&engine, standing, "the task's turn to settle", |s| {
+        s.thread().is_some_and(|t| {
+            !t.turns().is_empty() && t.turns().iter().all(|turn| turn.phase().is_settled())
+        })
+    })
     .await;
 
     let (worker, served) = start_worker(
@@ -435,10 +445,12 @@ async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
         state_of(&engine, standing).await.thread().unwrap().model()
     );
 
-    // The bot's thread is told what the worker said, as a turn of its own.
+    // The bot's thread is told what the worker said, as a turn of its own,
+    // once the one it is in ends.
+    support::standing::end_turn(&engine, standing).await;
     let after = wait_until_on(&engine, standing, "the result to be read", |s| {
         let t = s.thread().unwrap();
-        t.turns().len() == 2 && t.turns().iter().all(|turn| turn.phase().is_settled())
+        t.turns().len() == 3 && t.turns().iter().all(|turn| turn.phase().is_settled())
     })
     .await;
     let inbox = after.thread().unwrap().inbox();
@@ -458,7 +470,7 @@ async fn a_worker_runs_with_no_soul_and_its_result_reaches_the_bot() {
     );
     wait_no_pending_effects(&engine).await;
     // Told once.
-    assert_eq!(prompts(&after).len(), 2);
+    assert_eq!(prompts(&after).len(), 3);
     engine.shutdown().await;
 }
 
@@ -633,7 +645,7 @@ async fn messages_go_between_the_threads_of_one_bot_only() {
         move |s: &botd_domain::ThreadStream| {
             s.thread().is_some_and(|t| {
                 t.inbox().iter().any(|e| {
-                    matches!(e.source(), InboxSource::Message { from } if from == sender)
+                    matches!(e.source(), InboxSource::Message { from, .. } if from == sender)
                         && e.text() == text
                 })
             })
@@ -747,10 +759,16 @@ async fn a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session() {
     let (worker, _) = start_worker(&engine, standing, call("Wait.", Some(task)))
         .await
         .unwrap();
-    wait_until_on(&engine, worker, "the worker's turn to run", |s| {
-        s.thread().is_some_and(|t| t.in_flight_turn().is_some())
-    })
-    .await;
+    // A turn is in flight from the moment it starts, before its session is
+    // opened and given the endpoint; it runs once the harness confirms it.
+    for thread in [standing, worker] {
+        wait_until_on(&engine, thread, "the turn to run", |s| {
+            s.thread()
+                .and_then(|t| t.in_flight_turn())
+                .is_some_and(|t| t.phase() == botd_domain::TurnPhase::Running)
+        })
+        .await;
+    }
 
     let lines = tool_lines(&env);
     assert_eq!(lines.len(), 2, "{lines:?}");
@@ -910,10 +928,10 @@ async fn a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_ba
     })
     .await;
 
-    // The bot moves to a provider this server has no driver for, so its new
-    // thread's turns fail before the provider takes a prompt.
+    // The bot moves to a harness this server has no driver for, so its new
+    // thread's turns fail before the harness takes a prompt.
     let moved = BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(engine.set_bots(declared(&[&moved])).await.is_empty());
@@ -987,7 +1005,14 @@ async fn a_message_queued_before_a_task_is_cancelled_is_never_read() {
     assert_eq!(state.turns().len(), 1, "{:?}", state.turns());
     assert_eq!(state.inbox_state(&state.inbox()[0]), InboxState::Dropped);
     // A worker whose task ended takes no more calls, and nobody may message it.
-    let late = message(&engine, worker, standing, "Still here?").await;
+    // It is called as it is, in no turn: `message` would start one first.
+    let late = engine
+        .call_tool(
+            worker,
+            AgentTool::MessageThread,
+            Some(json!({"thread": standing, "text": "Still here?"})),
+        )
+        .await;
     assert!(refused(&late, "stopped"), "{late:?}");
     let to_it = message(&engine, standing, worker, "Wake up.").await;
     assert!(refused(&to_it, "not a worker"), "{to_it:?}");
@@ -1085,7 +1110,7 @@ async fn a_result_for_a_replaced_standing_thread_reaches_the_one_that_took_its_p
     let worker = running_worker(&engine, old, task).await;
 
     let moved = BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(engine.set_bots(declared(&[&moved])).await.is_empty());

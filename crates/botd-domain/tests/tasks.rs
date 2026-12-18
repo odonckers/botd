@@ -4,11 +4,11 @@
 mod support;
 
 use botd_domain::{
-    BotCommand, BotEngineCommand, BotEvent, BotId, BotStream, EngineCommand, FirstTurn, InboxId,
-    InboxSource, InboxState, LINE_LIMIT, MAX_WORKER_DEPTH, MAX_WORKERS, PermissionMode,
-    ProviderInstanceId, Rejection, ReportKind, TEXT_LIMIT, TITLE_LIMIT, TaskId, TaskOutcome,
-    TaskPhase, TaskReport, TextField, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream,
-    Timestamp, Tools, TurnPhase, title_of,
+    BotCommand, BotEngineCommand, BotEvent, BotId, BotStream, EngineCommand, FirstTurn, Hops,
+    InboxId, InboxSource, InboxState, LINE_LIMIT, MAX_WORKER_DEPTH, MAX_WORKERS, PermissionMode,
+    ProfileId, Rejection, ReportKind, TEXT_LIMIT, TITLE_LIMIT, TaskId, TaskOutcome, TaskPhase,
+    TaskReport, TextField, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, ThreadStream, Timestamp,
+    Tools, TurnPhase, title_of,
 };
 use support::{PROJECT, engine, item, message, model, turn};
 
@@ -23,7 +23,7 @@ fn spec() -> ThreadSpec {
     ThreadSpec {
         project: PROJECT,
         title: "chief".to_owned(),
-        provider: ProviderInstanceId("claude".to_owned()),
+        profile: ProfileId("claude".to_owned()),
         model: model("opus"),
         permission_mode: PermissionMode::Auto,
         tools: Tools::all(),
@@ -340,6 +340,7 @@ fn first(n: u8) -> FirstTurn {
         turn: turn(n),
         item: item(n),
         message: message("go"),
+        hops: Hops::ZERO,
     }
 }
 
@@ -600,6 +601,7 @@ fn queue(stream: &mut ThreadStream, n: u128, text: &str) {
             item: INBOX(n),
             source: InboxSource::Message { from: STANDING },
             text: text.to_owned(),
+            hops: Hops::ZERO,
         },
     )
     .unwrap();
@@ -639,6 +641,7 @@ fn an_inbox_item_waits_until_a_turn_delivers_it() {
                 item: INBOX(1),
                 source: InboxSource::Message { from: STANDING },
                 text: "other".to_owned(),
+                hops: Hops::ZERO,
             }
         ),
         Err(Rejection::AlreadyExists)
@@ -671,7 +674,7 @@ fn items_are_delivered_in_order() {
 }
 
 #[test]
-fn a_delivered_item_is_one_the_provider_took() {
+fn a_delivered_item_is_one_the_harness_took() {
     let mut stream = standing_thread();
     queue(&mut stream, 1, "first");
     queue(&mut stream, 2, "second");
@@ -700,12 +703,12 @@ fn a_delivered_item_is_one_the_provider_took() {
 }
 
 #[test]
-fn an_item_whose_turn_never_reached_the_provider_is_pending_again() {
+fn an_item_whose_turn_never_reached_the_harness_is_pending_again() {
     let mut stream = standing_thread();
     queue(&mut stream, 1, "first");
     deliver(&mut stream, 1, 0).unwrap();
     engine(&mut stream, EngineCommand::StartTurn { turn: turn(0) }).unwrap();
-    // The session died before the provider confirmed it, and recovery
+    // The session died before the harness confirmed it, and recovery
     // settled the turn.
     engine(&mut stream, EngineCommand::RecoverTurn { turn: turn(0) }).unwrap();
     let thread = stream.thread().unwrap();

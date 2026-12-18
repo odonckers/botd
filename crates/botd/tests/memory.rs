@@ -8,9 +8,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 
-use botd_client::domain::ProviderInstanceId;
+use botd_client::domain::ProfileId;
 use botd_config::{Location, Sources};
-use botd_engine::ProviderDriver;
+use botd_engine::HarnessDriver;
 use botd_engine::fake::{FakeDriver, FakeProgram};
 use botd_engine::fake_memory::{ALL_CALLS, FakeMemoryServer};
 use botd_server::Server;
@@ -62,8 +62,8 @@ async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>
     .config;
     // One instance no turn runs on, which a bot needs to be declared.
     let server = Server::start(&paths, &config, |ledger| {
-        let driver: Arc<dyn ProviderDriver> = Arc::new(FakeDriver::new(
-            ProviderInstanceId("fake".to_owned()),
+        let driver: Arc<dyn HarnessDriver> = Arc::new(FakeDriver::new(
+            ProfileId("fake".to_owned()),
             FakeProgram {
                 program: std::env::current_exe().unwrap(),
                 args: Vec::new(),
@@ -101,6 +101,25 @@ async fn log(home: &Home, args: &[&str]) -> Vec<serde_json::Value> {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
+}
+
+/// Writes a program `sh` can run. `sh` writes it, not this process: a file
+/// this process has open for writing is open as well in every child another
+/// test thread forks meanwhile, and running it then fails with "Text file
+/// busy".
+#[cfg(unix)]
+fn write_program(path: &std::path::Path, text: &str) {
+    use std::io::Write as _;
+    let mut sh = std::process::Command::new("sh")
+        .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = sh.stdin.take().unwrap();
+    stdin.write_all(text.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(sh.wait().unwrap().success(), "sh wrote {}", path.display());
 }
 
 fn out(output: &Output) -> String {
@@ -172,8 +191,7 @@ async fn a_bots_memory_is_listed_shown_pinned_edited_forgotten_and_moved() {
 
     // An editor that rewrites the text as `sed` would.
     let editor = home.path().join("editor.sh");
-    std::fs::write(&editor, "#!/bin/sh\nsed -i 's/shared drive/wiki/' \"$1\"\n").unwrap();
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o700)).unwrap();
+    write_program(&editor, "#!/bin/sh\nsed -i 's/shared drive/wiki/' \"$1\"\n");
     let mut edit = home.command(&["edit", "scout", prefix]);
     edit.env("EDITOR", &editor);
     let edit = tokio::task::spawn_blocking(move || edit.output().unwrap())

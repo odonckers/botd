@@ -19,7 +19,7 @@ use crate::target::Target;
 const SOCKET_PATH_MAX: usize = 103;
 
 /// The name of the socket file in the socket directory, for the default port.
-const SOCKET_FILE: &str = ".s.PGSQL.5432";
+pub(super) const SOCKET_FILE: &str = ".s.PGSQL.5432";
 
 /// Runs `"$@"` in the background and waits on it, and ends it when stdin
 /// closes. Its first argument is a directory to remove afterwards, or empty.
@@ -292,6 +292,25 @@ fn is_postmaster_of(command: &str, data: &Path) -> bool {
         && args
             .strip_prefix(data.as_ref())
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// The cluster's database on its socket.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Windows twin fails when no port is recorded"
+)]
+pub(super) fn attach(spec: &ClusterSpec, password: Option<&str>) -> Result<Target, ClusterError> {
+    Ok(Target::socket(&spec.socket_dir, ROLE, DATABASE, password))
+}
+
+/// Whether something listens on the cluster's socket.
+pub(super) fn answers(spec: &ClusterSpec) -> bool {
+    std::os::unix::net::UnixStream::connect(spec.socket_dir.join(SOCKET_FILE)).is_ok()
+}
+
+/// The cluster's socket.
+pub(super) fn listens_on(spec: &ClusterSpec) -> String {
+    spec.socket_dir.join(SOCKET_FILE).display().to_string()
 }
 
 #[cfg(test)]

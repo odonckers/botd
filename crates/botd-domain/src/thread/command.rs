@@ -3,11 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::decision::{DecisionAnswer, Raise, Withdraw};
-use crate::id::{
-    DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId,
-};
+use crate::hops::Hops;
+use crate::id::{DecisionId, InboxId, ItemId, NativeThreadRef, ProfileId, RequestId, TurnId};
 use crate::vocab::{
-    InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent,
+    HarnessContent, InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming,
     RequestAnswer, RequestDetails, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
     UserMessage,
 };
@@ -70,9 +69,12 @@ pub struct FirstTurn {
     pub turn: TurnId,
     pub item: ItemId,
     pub message: UserMessage,
+    /// How many steps between bots led to the turn that started the worker.
+    #[serde(default, skip_serializing_if = "Hops::is_zero")]
+    pub hops: Hops,
 }
 
-/// What the engine records on a thread: provider facts, settling and recovery.
+/// What the engine records on a thread: harness facts, settling and recovery.
 ///
 /// No variant answers a request. Only [`ThreadCommand::AnswerRequest`] does.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -96,6 +98,9 @@ pub enum EngineCommand {
         item: InboxId,
         source: InboxSource,
         text: String,
+        /// How many steps between bots led to the item.
+        #[serde(default, skip_serializing_if = "Hops::is_zero")]
+        hops: Hops,
     },
     /// Queues a turn that delivers the oldest inbox item no turn has
     /// delivered, with the item's text as its message. The caller mints both
@@ -137,7 +142,7 @@ pub enum EngineCommand {
     ArchiveReplaced,
     /// Starts the oldest queued turn when no other turn is unsettled.
     StartTurn { turn: TurnId },
-    /// The provider confirmed it started the turn.
+    /// The harness confirmed it started the turn.
     ///
     /// Any other output for a starting turn (an item, a request, usage, or a
     /// completed or interrupted end) confirms it too.
@@ -156,7 +161,7 @@ pub enum EngineCommand {
     RecordItem {
         turn: TurnId,
         item: ItemId,
-        content: ProviderContent,
+        content: HarnessContent,
         outcome: Option<ItemOutcome>,
     },
     /// Ends an item recorded in progress, with what it produced.
@@ -168,34 +173,34 @@ pub enum EngineCommand {
         item: ItemId,
         outcome: ItemOutcome,
     },
-    /// The provider raised an approval or a question.
+    /// The harness raised an approval or a question.
     OpenRequest {
         turn: TurnId,
         request: RequestId,
         details: RequestDetails,
     },
-    /// The provider took a request back.
+    /// The harness took a request back.
     WithdrawRequest { request: RequestId },
     /// The turn's usage so far, which replaces any earlier report.
     ///
     /// Report the turn's final usage before ending it: usage is accepted
     /// until the turn settles, and a report after that is rejected.
     RecordUsage { turn: TurnId, usage: Usage },
-    /// The provider instance named the native conversation the thread runs
-    /// in, which a new process of that instance resumes after a restart.
+    /// The profile named the native conversation the thread runs
+    /// in, which a new process of that profile resumes after a restart.
     BindNativeThread {
-        provider: ProviderInstanceId,
+        profile: ProfileId,
         native: NativeThreadRef,
     },
     /// The memory server primed the starting turn. Recorded before the turn
     /// runs, so a restart still knows what the turn was told.
     RecordPriming { turn: TurnId, priming: Priming },
-    /// The provider says it dropped the turn's prompt without acting on it,
+    /// The harness says it dropped the turn's prompt without acting on it,
     /// so the message never reached the agent.
     ReportPromptDropped { turn: TurnId },
-    /// The provider reported the turn's terminal status, or its session died.
+    /// The harness reported the turn's terminal status, or its session died.
     ///
-    /// A starting turn the provider reports completed or interrupted ran, so
+    /// A starting turn the harness reports completed or interrupted ran, so
     /// it passes through running. Only a failure, or recovery, finishes a
     /// turn that never ran.
     ReportTurnEnded { turn: TurnId, outcome: TurnOutcome },

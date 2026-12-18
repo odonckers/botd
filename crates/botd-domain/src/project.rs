@@ -18,7 +18,7 @@ pub enum ProjectCommand {
     Rename {
         title: String,
     },
-    /// The user trusts the project: a provider session may load the
+    /// The user trusts the project: a harness session may load the
     /// project's own agent configuration, such as its hooks and MCP servers.
     Trust,
     /// The user takes trust back.
@@ -63,7 +63,7 @@ impl Project {
         &self.root
     }
 
-    /// Whether the user trusts the project, so that a provider session may
+    /// Whether the user trusts the project, so that a harness session may
     /// load the project's own agent configuration. A new project is untrusted.
     pub const fn is_trusted(&self) -> bool {
         self.trusted

@@ -1,7 +1,7 @@
 //! What `describe_server` answers, and how a model is chosen from the
 //! settings that name one.
 //!
-//! The registered instances never change while the server runs. The
+//! The registered profiles never change while the server runs. The
 //! defaults a new thread takes and the default bot are keys of the
 //! configuration that do, so the answer is kept where a reload can replace
 //! them.
@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use botd_config::Config;
 use botd_config::value::{ModelOptions, ModelRef, OptionValue, PermissionMode as ModeValue};
-use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
-use botd_engine::ProviderDriver;
-use botd_protocol::{ProviderInfo, ServerInfo, ThreadDefaults};
+use botd_domain::{ModelId, ModelSelection, PermissionMode, ProfileId};
+use botd_engine::HarnessDriver;
+use botd_protocol::{ProfileInfo, ServerInfo, ThreadDefaults};
 
 /// The model id a server asks for when neither the client nor
-/// `threads.default_model` names one: the provider CLI's own default.
+/// `threads.default_model` names one: the harness CLI's own default.
 pub const DEFAULT_MODEL: &str = "default";
 
 /// The answer of `describe_server`, shared by the connections and the
@@ -40,7 +40,7 @@ impl Info {
     /// Takes the keys of `config` that can change while the server runs.
     pub(crate) fn reload(&self, config: &Config) {
         let mut info = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        info.defaults = defaults(config, &info.providers);
+        info.defaults = defaults(config, &info.profiles);
         info.default_bot = default_bot(config);
     }
 }
@@ -48,7 +48,7 @@ impl Info {
 /// What `describe_server` answers when the server starts.
 pub(crate) fn server_info(
     config: &Config,
-    drivers: &[Arc<dyn ProviderDriver>],
+    drivers: &[Arc<dyn HarnessDriver>],
     asks: &Path,
 ) -> ServerInfo {
     let name = if config.server.name.is_empty() {
@@ -56,17 +56,17 @@ pub(crate) fn server_info(
     } else {
         config.server.name.clone()
     };
-    let providers: Vec<ProviderInfo> = drivers
+    let profiles: Vec<ProfileInfo> = drivers
         .iter()
-        .map(|d| ProviderInfo {
-            instance: d.instance().clone(),
+        .map(|d| ProfileInfo {
+            profile: d.profile().clone(),
             capabilities: d.capabilities().clone(),
         })
         .collect();
     ServerInfo {
         name,
-        defaults: defaults(config, &providers),
-        providers,
+        defaults: defaults(config, &profiles),
+        profiles,
         asks: asks.to_string_lossy().into_owned(),
         default_bot: default_bot(config),
     }
@@ -79,8 +79,8 @@ fn default_bot(config: &Config) -> Option<String> {
 }
 
 /// The settings a new thread takes from `[threads]`, over the first
-/// registered instance and the provider's own model.
-fn defaults(config: &Config, providers: &[ProviderInfo]) -> ThreadDefaults {
+/// registered profile and the harness's own model.
+fn defaults(config: &Config, profiles: &[ProfileInfo]) -> ThreadDefaults {
     let threads = &config.threads;
     resolve_model(
         &Choice {
@@ -89,7 +89,7 @@ fn defaults(config: &Config, providers: &[ProviderInfo]) -> ThreadDefaults {
             permission_mode: Some(&threads.permission_mode),
         },
         &ThreadDefaults {
-            provider: providers.first().map(|p| p.instance.clone()),
+            profile: profiles.first().map(|p| p.profile.clone()),
             model: ModelSelection {
                 model: ModelId(DEFAULT_MODEL.to_owned()),
                 options: BTreeMap::new(),
@@ -109,12 +109,12 @@ pub(crate) struct Choice<'a> {
 /// What `choice` says, and for each key it leaves unsaid, what `fallback`
 /// has. An empty model is unsaid.
 pub(crate) fn resolve_model(choice: &Choice<'_>, fallback: &ThreadDefaults) -> ThreadDefaults {
-    let (provider, model) = match choice.model.and_then(ModelRef::parts) {
-        Some((instance, model)) => (Some(ProviderInstanceId(instance.to_owned())), model),
-        None => (fallback.provider.clone(), fallback.model.model.0.as_str()),
+    let (profile, model) = match choice.model.and_then(ModelRef::parts) {
+        Some((profile, model)) => (Some(ProfileId(profile.to_owned())), model),
+        None => (fallback.profile.clone(), fallback.model.model.0.as_str()),
     };
     ThreadDefaults {
-        provider,
+        profile,
         model: ModelSelection {
             model: ModelId(model.to_owned()),
             options: choice
@@ -173,7 +173,7 @@ mod tests {
 
     fn fallback() -> ThreadDefaults {
         ThreadDefaults {
-            provider: Some(ProviderInstanceId("claude".to_owned())),
+            profile: Some(ProfileId("claude".to_owned())),
             model: ModelSelection {
                 model: ModelId("default".to_owned()),
                 options: BTreeMap::from([("effort".to_owned(), "low".to_owned())]),
@@ -213,10 +213,7 @@ mod tests {
             permission_mode: None,
         };
         let chosen = resolve_model(&said, &fallback());
-        assert_eq!(
-            chosen.provider,
-            Some(ProviderInstanceId("codex".to_owned()))
-        );
+        assert_eq!(chosen.profile, Some(ProfileId("codex".to_owned())));
         assert_eq!(chosen.model.model, ModelId("gpt".to_owned()));
         assert_eq!(chosen.model.options, fallback().model.options);
     }

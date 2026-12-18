@@ -1,5 +1,5 @@
 //! A bot's standing thread and what its turns start with, through a real
-//! store, the fake provider and a fake memory server.
+//! store, the fake harness and a fake memory server.
 
 mod support;
 
@@ -7,11 +7,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    Attachment, Attention, BotId, BotName, BotStream, ContentHash, DecisionKind,
-    ProviderInstanceId, StreamId, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase,
-    UserMessage,
+    Attachment, Attention, BotId, BotName, BotStream, ContentHash, DecisionKind, ProfileId,
+    StreamId, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase, UserMessage,
 };
-use botd_engine::{BotDecl, Bots, Engine, MemoryClient, MemoryDeadlines, MemoryTarget};
+use botd_engine::{BotDecl, BotsConfig, Engine, MemoryClient, MemoryDeadlines, MemoryTarget};
 use botd_memory::fake::FakeMemoryServer;
 use support::standing::open_decisions;
 use support::{
@@ -19,8 +18,8 @@ use support::{
 };
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 const DEADLINES: MemoryDeadlines = MemoryDeadlines {
@@ -46,10 +45,10 @@ fn chief(root: &Path) -> BotDecl {
     chief
 }
 
-fn declared(bots: &[&BotDecl]) -> Bots {
-    Bots {
+fn declared(bots: &[&BotDecl]) -> BotsConfig {
+    BotsConfig {
         declared: bots.iter().map(|b| (*b).clone()).collect(),
-        broken: Vec::new(),
+        ..BotsConfig::default()
     }
 }
 
@@ -66,7 +65,7 @@ async fn bot_events(engine: &Engine, bot: BotId) -> usize {
         .len()
 }
 
-fn memory_setup(socket: &Path, bots: Bots) -> Setup {
+fn memory_setup(socket: &Path, bots: BotsConfig) -> Setup {
     let mut setup = Setup::new(SCRIPT);
     setup.bots = bots;
     setup.memory = MemoryClient::new(MemoryTarget::Socket(socket.to_owned()), DEADLINES).ok();
@@ -82,7 +81,7 @@ async fn with_memory(
     let socket = dir.join("memory.sock");
     let fake = FakeMemoryServer::start(&socket, calls);
     let (engine, _) = env
-        .start_setup(memory_setup(&socket, Bots::default()))
+        .start_setup(memory_setup(&socket, BotsConfig::default()))
         .await;
     let bot = chief(dir);
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
@@ -143,7 +142,7 @@ async fn a_bot_gets_one_standing_thread_that_a_second_set_and_a_restart_keep() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it() {
+async fn renaming_a_bot_keeps_its_thread_and_a_new_harness_replaces_it() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let (engine, _) = env.start(SCRIPT).await;
@@ -159,7 +158,7 @@ async fn renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it() {
     assert_eq!(stream.bot().unwrap().name().as_str(), "boss");
     assert_eq!(stream.bot().unwrap().description(), "The boss.");
 
-    bot.provider = ProviderInstanceId("another".to_owned());
+    bot.profile = ProfileId("another".to_owned());
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let second = standing_of(&engine, bot.id).await.unwrap();
     assert_ne!(second, first);
@@ -167,21 +166,21 @@ async fn renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it() {
     assert!(old.thread().unwrap().is_archived());
     let new: ThreadStream = engine.read(move |r| r.load(second)).await.unwrap();
     assert!(!new.thread().unwrap().is_archived());
-    assert_eq!(new.thread().unwrap().provider().0, "another");
+    assert_eq!(new.thread().unwrap().profile().0, "another");
     wait_no_pending_effects(&engine).await;
 
     // A bot whose file cannot be used is kept as it was.
     let boss = BotName::new("boss").unwrap();
-    let broken = Bots {
-        declared: Vec::new(),
+    let broken = BotsConfig {
         broken: vec![boss],
+        ..BotsConfig::default()
     };
     assert!(engine.set_bots(broken).await.is_empty());
     let stream: BotStream = engine.read(move |r| r.load(bot.id)).await.unwrap();
     assert!(!stream.bot().unwrap().is_removed());
 
     // A bot whose file is gone is removed, and its history stays.
-    assert!(engine.set_bots(Bots::default()).await.is_empty());
+    assert!(engine.set_bots(BotsConfig::default()).await.is_empty());
     let stream: BotStream = engine.read(move |r| r.load(bot.id)).await.unwrap();
     assert!(stream.bot().unwrap().is_removed());
     engine.shutdown().await;
@@ -194,16 +193,16 @@ async fn a_bot_whose_file_cannot_be_used_keeps_its_soul_and_instructions_for_its
     let socket = dir.path().join("memory.sock");
     let fake = FakeMemoryServer::start(&socket, &["prime", "remember"]);
     let (engine, _) = env
-        .start_setup(memory_setup(&socket, Bots::default()))
+        .start_setup(memory_setup(&socket, BotsConfig::default()))
         .await;
     let bot = chief(dir.path());
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let thread = standing_of(&engine, bot.id).await.unwrap();
 
     // The user breaks the file. The bot stays what it was.
-    let broken = Bots {
-        declared: Vec::new(),
+    let broken = BotsConfig {
         broken: vec![bot.name.clone()],
+        ..BotsConfig::default()
     };
     assert!(engine.set_bots(broken).await.is_empty());
 
@@ -230,7 +229,7 @@ async fn a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_
         "Owen keeps the seed list in the shared drive.",
     );
     let (engine, _) = env
-        .start_setup(memory_setup(&socket, Bots::default()))
+        .start_setup(memory_setup(&socket, BotsConfig::default()))
         .await;
     let bot = chief(dir.path());
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
@@ -243,7 +242,7 @@ async fn a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_
     let log = std::fs::read_to_string(env.log()).unwrap();
     let at = |needle: &str| {
         log.find(needle)
-            .unwrap_or_else(|| panic!("`{needle}` is not in what the provider got:\n{log}"))
+            .unwrap_or_else(|| panic!("`{needle}` is not in what the harness got:\n{log}"))
     };
     let order = [
         at("# Your soul"),
@@ -332,7 +331,9 @@ async fn a_turn_does_not_wait_for_memory_that_is_not_there() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let gone = dir.path().join("nobody.sock");
-    let (engine, _) = env.start_setup(memory_setup(&gone, Bots::default())).await;
+    let (engine, _) = env
+        .start_setup(memory_setup(&gone, BotsConfig::default()))
+        .await;
     let bot = chief(dir.path());
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let thread = standing_of(&engine, bot.id).await.unwrap();
@@ -360,7 +361,9 @@ async fn a_turn_that_ran_without_its_memory_puts_an_item_in_the_queue() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let gone = dir.path().join("nobody.sock");
-    let (engine, _) = env.start_setup(memory_setup(&gone, Bots::default())).await;
+    let (engine, _) = env
+        .start_setup(memory_setup(&gone, BotsConfig::default()))
+        .await;
     let bot = chief(dir.path());
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
     let thread = standing_of(&engine, bot.id).await.unwrap();
@@ -370,7 +373,7 @@ async fn a_turn_that_ran_without_its_memory_puts_an_item_in_the_queue() {
     let open = open_decisions(&engine, thread).await;
     assert_eq!(open.len(), 1, "{open:?}");
     assert_eq!(
-        open[0].kind(),
+        *open[0].kind(),
         DecisionKind::Attention {
             cause: Attention::MemoryUnreachable
         }
@@ -384,7 +387,7 @@ async fn the_memory_item_is_raised_once_and_leaves_the_queue_when_memory_is_reac
     let env = Env::new(dir.path());
     let socket = dir.path().join("memory.sock");
     let (engine, _) = env
-        .start_setup(memory_setup(&socket, Bots::default()))
+        .start_setup(memory_setup(&socket, BotsConfig::default()))
         .await;
     let bot = chief(dir.path());
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
@@ -414,7 +417,7 @@ async fn a_turn_owed_to_memory_is_recorded_when_the_server_starts_again() {
     let env = Env::new(dir.path());
     let socket = dir.path().join("memory.sock");
     let (engine, _) = env
-        .start_setup(memory_setup(&socket, Bots::default()))
+        .start_setup(memory_setup(&socket, BotsConfig::default()))
         .await;
     let bot = chief(dir.path());
     assert!(engine.set_bots(declared(&[&bot])).await.is_empty());

@@ -40,7 +40,7 @@ description: Write release notes from merged pull requests. Use when a task asks
 Read the merged pull requests since the last tag. Group them by kind...
 ```
 
-A skill sits in the folder and does nothing until a bot file or a profile names it. `bot skills` lists every skill, where it came from, and which bots and profiles use it. `bot skills show <skill>` prints its `SKILL.md`.
+A skill sits in the folder and does nothing until a bot file or a preset names it. `bot skills` lists every skill, where it came from, and which bots and presets use it. `bot skills show <skill>` prints its `SKILL.md`.
 
 ## Attaching skills to a bot
 
@@ -57,15 +57,15 @@ skills = ["release-notes", "house-style"]
 | -------- | ---------------- | ------- | ------- |
 | `skills` | array of strings | `[]`    | Skills from `$XDG_CONFIG_HOME/botd/skills/` the bot has, by folder name. A name with no folder is an error that names it, and the bot does not start until it is fixed. |
 
-Profiles take the same key, so a worker thread has the skills of the profile it was started from. When a bot starts a worker thread it can add skills from its own list, never one it does not have. Plain sessions and `bot ask` take theirs from `[threads] skills` and `[ask] skills`, both empty by default.
+Presets take the same key, so a worker thread has the skills of the preset it was started from. When a bot starts a worker thread it can add skills from its own list, never one it does not have. Plain sessions and `bot ask` take theirs from `[threads] skills` and `[ask] skills`, both empty by default.
 
 Changes apply from the bot's next turn.
 
 ## How an agent gets its skills
 
-botd hands each thread its skills the way its provider supports, the same way it hands over the botd skill: it builds a folder for the thread under `$XDG_STATE_HOME/botd/skills/<thread>/` with links to the skills the thread has, and points the provider at it. It never writes a skill into your project or into the provider's own skill folders, so a skill on one bot never leaks to another, or to Claude Code or Codex used on their own.
+botd hands each thread its skills the way its harness supports, the same way it hands over the botd skill: it builds a folder for the thread under `$XDG_STATE_HOME/botd/skills/<thread>/` with links to the skills the thread has, and points the harness at it. It never writes a skill into your project or into the harness's own skill folders, so a skill on one bot never leaks to another, or to Claude Code or Codex used on their own.
 
-The agent sees each skill's name and description on every turn and reads the rest only when it decides the skill fits, so a bot with twenty skills pays for twenty descriptions, not twenty files. A provider that cannot load skills does not start the thread, and says why. botd never pastes a skill into the prompt to fake it.
+The agent sees each skill's name and description on every turn and reads the rest only when it decides the skill fits, so a bot with twenty skills pays for twenty descriptions, not twenty files. A harness that cannot load skills does not start the thread, and says why. botd never pastes a skill into the prompt to fake it.
 
 ## Skills, scripts and routines
 

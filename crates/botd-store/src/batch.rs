@@ -66,7 +66,7 @@ pub struct Committed<S> {
     pub duplicate: bool,
 }
 
-/// The engine's name for a kind of effect, such as `provider.start_turn`.
+/// The engine's name for a kind of effect, such as `harness.start_turn`.
 /// The store keeps it and never interprets it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EffectKind(pub String);

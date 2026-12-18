@@ -11,8 +11,8 @@ mod support;
 use std::collections::BTreeMap;
 
 use botd_domain::{
-    ApprovalAction, ClosedStatus, CommandId, EngineCommand, ItemId, ItemOutcome, ItemResult,
-    PermissionMode, ProjectCommand, ProjectStream, ProviderContent, Question, QuestionAnswer,
+    ApprovalAction, ClosedStatus, CommandId, EngineCommand, HarnessContent, ItemId, ItemOutcome,
+    ItemResult, PermissionMode, ProjectCommand, ProjectStream, Question, QuestionAnswer,
     RequestAnswer, RequestDetails, RequestId, RequestOption, StreamId, ThreadCommand, ThreadStream,
     Timestamp, TurnCheckpoint, TurnId, TurnOutcome, Usage,
 };
@@ -104,18 +104,18 @@ fn arb_turn() -> impl Strategy<Value = TurnId> {
     (0..TURNS).prop_map(turn)
 }
 
-fn arb_content() -> impl Strategy<Value = ProviderContent> {
+fn arb_content() -> impl Strategy<Value = HarnessContent> {
     prop_oneof![
-        Just(ProviderContent::AssistantMessage {
+        Just(HarnessContent::AssistantMessage {
             text: "a".to_owned()
         }),
-        Just(ProviderContent::Reasoning {
+        Just(HarnessContent::Reasoning {
             text: "r".to_owned()
         }),
-        Just(ProviderContent::Command {
+        Just(HarnessContent::Command {
             command: "ls".to_owned(),
         }),
-        Just(ProviderContent::Tool {
+        Just(HarnessContent::Tool {
             name: "grep".to_owned(),
             input: serde_json::json!({"pattern": "fn", "paths": ["a", "b"]}),
         }),

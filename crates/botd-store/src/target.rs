@@ -13,6 +13,8 @@ use std::time::Duration;
 use postgres::config::Host;
 use postgres::{Client, Config, NoTls};
 
+use crate::error::StoreError;
+
 /// How long a connection attempt may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -24,6 +26,20 @@ const DEFAULT_PORT: u16 = 5432;
 #[derive(Clone, Debug)]
 pub struct Target {
     config: Config,
+    /// Whether this is the managed cluster, which botd reaches as the
+    /// cluster says, whatever the user's libpq settings are.
+    managed: bool,
+}
+
+/// What a server says about a database, from [`Target::inspect`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatabaseInfo {
+    /// The server's version, as `16.4` or `17.0 (Debian 17.0-1)`.
+    pub version: String,
+    /// The server's major version, `16` for `16.4`.
+    pub major: u32,
+    /// The database's size in bytes.
+    pub size: u64,
 }
 
 /// Why a URL is not a [`Target`].
@@ -54,7 +70,10 @@ impl Target {
         if config.get_connect_timeout().is_none() {
             config.connect_timeout(CONNECT_TIMEOUT);
         }
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            managed: false,
+        })
     }
 
     /// A database on the Unix socket in `dir`, as the managed cluster serves
@@ -71,7 +90,10 @@ impl Target {
         if let Some(password) = password {
             config.password(password);
         }
-        Self { config }
+        Self {
+            config,
+            managed: true,
+        }
     }
 
     /// A database on this machine's loopback address at `port`, as the
@@ -89,7 +111,16 @@ impl Target {
         if let Some(password) = password {
             config.password(password);
         }
-        Self { config }
+        Self {
+            config,
+            managed: true,
+        }
+    }
+
+    /// Whether this is the managed cluster: its Unix socket, or on
+    /// Windows its loopback port.
+    pub(crate) fn is_managed(&self) -> bool {
+        self.managed
     }
 
     /// The same server and role, another database.
@@ -97,7 +128,10 @@ impl Target {
     pub fn with_database(&self, database: &str) -> Self {
         let mut config = self.config.clone();
         config.dbname(database);
-        Self { config }
+        Self {
+            config,
+            managed: self.managed,
+        }
     }
 
     /// The same server and database, logged in as another role with its
@@ -106,7 +140,10 @@ impl Target {
     pub(crate) fn with_login(&self, user: &str, password: &str) -> Self {
         let mut config = self.config.clone();
         config.user(user).password(password);
-        Self { config }
+        Self {
+            config,
+            managed: self.managed,
+        }
     }
 
     /// The database this target names.
@@ -154,6 +191,22 @@ impl Target {
             config.password(password);
         }
         config.connect(NoTls)
+    }
+
+    /// What the server says about the database: its version and its size.
+    /// Blocks: see [`connect`](Self::connect).
+    pub fn inspect(&self) -> Result<DatabaseInfo, StoreError> {
+        let row = self.connect()?.query_one(
+            "SELECT current_setting('server_version'),
+                    current_setting('server_version_num')::integer / 10000,
+                    pg_database_size(current_database())",
+            &[],
+        )?;
+        Ok(DatabaseInfo {
+            version: row.get(0),
+            major: u32::try_from(row.get::<_, i32>(1)).unwrap_or_default(),
+            size: u64::try_from(row.get::<_, i64>(2)).unwrap_or_default(),
+        })
     }
 
     /// The password a connection to this target logs in with, if there is

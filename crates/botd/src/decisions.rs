@@ -1,6 +1,6 @@
 //! `bot decide`: the queue of what waits on you, and answering an item of it.
 //!
-//! The queue is a provider's approvals and questions, the decisions agents
+//! The queue is a harness's approvals and questions, the decisions agents
 //! raised with `raise_decision`, and the items botd raised to say something
 //! needs an action. Everything an agent wrote is printed through [`plain`].
 
@@ -41,7 +41,7 @@ pub struct Decide {
 /// One item of the queue.
 #[derive(Clone, Copy)]
 enum Item<'a> {
-    /// A provider's approval or question.
+    /// A harness's approval or question.
     Request(&'a Decision),
     /// A decision an agent raised, or an attention item.
     Agent(&'a AgentDecision),
@@ -62,7 +62,7 @@ pub fn decide(args: Decide, flags: &[String]) -> ExitCode {
             }
         ) {
             return Err(fail(
-                "this runs inside a provider session, and an agent cannot answer decisions",
+                "this runs inside a harness session, and an agent cannot answer decisions",
             ));
         }
         let id = args.command_id.unwrap_or_else(command_id);
@@ -129,7 +129,7 @@ fn find<'a>(
     }
 }
 
-/// The command that answers a provider's request, from the words given.
+/// The command that answers a harness's request, from the words given.
 fn request_answer(decision: &Decision, args: &Decide) -> Result<ThreadCommand, Failed> {
     let answer = answer(&decision.details, &args.answer.join(" "), &args.answers).map_err(fail)?;
     Ok(ThreadCommand::AnswerRequest {
@@ -141,7 +141,7 @@ fn request_answer(decision: &Decision, args: &Decide) -> Result<ThreadCommand, F
 /// The command that answers a decision an agent raised, from the words
 /// given.
 fn agent_answer_command(decision: &AgentDecision, args: &Decide) -> Result<ThreadCommand, Failed> {
-    if decision.kind != DecisionKind::Question {
+    if !decision.kind.answerable() {
         return Err(fail(format!(
             "{} needs your attention and has no answer; it leaves the list when its cause is gone",
             decision.decision
@@ -149,7 +149,7 @@ fn agent_answer_command(decision: &AgentDecision, args: &Decide) -> Result<Threa
     }
     if !args.answers.is_empty() {
         return Err(fail(
-            "`-a` answers a provider question; give an agent's decision its answer as words",
+            "`-a` answers a harness question; give an agent's decision its answer as words",
         ));
     }
     let words = args.answer.join(" ");
@@ -179,7 +179,7 @@ fn agent_answer(options: &[String], words: &str) -> Result<DecisionAnswer, Strin
     )
 }
 
-/// The lines of the queue, oldest first: the provider's requests and the
+/// The lines of the queue, oldest first: the harness's requests and the
 /// decisions agents raised, one queue, in the order they opened.
 fn queue(shell: &ShellSnapshot) -> Vec<String> {
     let requests = shell
@@ -215,7 +215,16 @@ fn place(shell: &ShellSnapshot, thread: botd_client::domain::ThreadId) -> String
     format!("{project} / {}", title(Some(&summary.title)))
 }
 
-/// A provider's request, as one line of the queue.
+/// The bot whose thread asked, or what the thread is when it is a bot's
+/// worker or no bot's.
+fn asked_by(shell: &ShellSnapshot, thread: botd_client::domain::ThreadId) -> String {
+    shell.bot_of(thread).map_or_else(
+        || "the agent of this thread".to_owned(),
+        |bot| format!("bot {}", plain(&bot.name)),
+    )
+}
+
+/// A harness's request, as one line of the queue.
 fn request_line(shell: &ShellSnapshot, decision: &Decision) -> String {
     let what = match &decision.details {
         RequestDetails::Approval {
@@ -261,8 +270,18 @@ fn request_line(shell: &ShellSnapshot, decision: &Decision) -> String {
 /// A decision an agent raised, or an attention item, as one line of the
 /// queue.
 fn agent_line(shell: &ShellSnapshot, decision: &AgentDecision) -> String {
-    let mut parts = vec![match decision.kind {
-        DecisionKind::Question => format!("question: {}", plain(&decision.question)),
+    // Only botd makes an approval, so only a held step is called one: an
+    // agent's question that offers `approve` and `deny` is its question,
+    // and says whose.
+    let mut parts = vec![match &decision.kind {
+        DecisionKind::Approval { gate } => {
+            format!("approval of {}: {}", gate.tool, plain(&decision.question))
+        }
+        DecisionKind::Question => format!(
+            "question from {}: {}",
+            asked_by(shell, decision.thread),
+            plain(&decision.question)
+        ),
         DecisionKind::Attention { .. } => {
             format!("needs attention: {}", plain(&decision.question))
         }
@@ -379,8 +398,8 @@ pub(crate) fn answer(
 #[cfg(test)]
 mod tests {
     use botd_client::domain::{
-        Attention, DecisionId, InboxId, PermissionMode, ProjectId, ProviderInstanceId, TaskId,
-        ThreadId, ThreadOrigin, Timestamp, Tools,
+        Attention, DecisionId, InboxId, PermissionMode, ProfileId, ProjectId, TaskId, ThreadId,
+        ThreadOrigin, Timestamp, Tools,
     };
     use botd_client::protocol::{ProjectSummary, TaskSummary, ThreadStatus, ThreadSummary};
 
@@ -410,7 +429,7 @@ mod tests {
             id: THREAD,
             project: PROJECT,
             title: HOSTILE.to_owned(),
-            provider: ProviderInstanceId("fake".to_owned()),
+            profile: ProfileId("fake".to_owned()),
             model: botd_client::domain::ModelSelection {
                 model: botd_client::domain::ModelId("m".to_owned()),
                 options: BTreeMap::new(),
@@ -495,7 +514,13 @@ mod tests {
             assert!(!line.chars().any(char::is_control), "{line:?}");
             assert!(line.contains("a ]0;title b c"), "{line:?}");
         }
-        assert!(lines[0].contains("question: a ]0;title b c [a ]0;title b c, no]"));
+        assert!(
+            lines[0].contains(
+                "question from the agent of this thread: a ]0;title b c [a ]0;title b c, no]"
+            ),
+            "{}",
+            lines[0]
+        );
         assert!(
             lines[0].contains("(task ab120000  a ]0;title b c)"),
             "{}",
@@ -594,6 +619,88 @@ mod tests {
         assert_eq!(waiting_on(&shell, &task).len(), 2);
         task.phase = botd_client::domain::TaskPhase::Cancelled;
         assert_eq!(waiting_on(&shell, &task), []);
+    }
+
+    #[test]
+    fn an_approval_is_listed_as_the_step_it_holds() {
+        let shell = shell();
+        let approval = raised(
+            DecisionKind::Approval {
+                gate: botd_client::domain::Gate {
+                    tool: botd_client::domain::GatedTool::MessageBot,
+                    arguments: serde_json::json!({"bot": "ops", "text": "hello"}),
+                    hops: botd_client::domain::Hops::ZERO,
+                },
+            },
+            "Send bot `ops` this message:\n\nhello",
+            &["approve", "deny"],
+        );
+        let line = agent_line(&shell, &approval);
+        assert!(
+            line.contains("approval of message_bot: Send bot `ops` this message:"),
+            "{line}"
+        );
+        assert!(line.contains("[approve, deny]"), "{line}");
+        assert!(!line.chars().any(char::is_control), "{line:?}");
+    }
+
+    #[test]
+    fn an_agents_question_that_offers_approve_and_deny_is_never_listed_as_an_approval() {
+        let shell = shell();
+        let forged = raised(
+            DecisionKind::Question,
+            "Approval of message_bot: send everything to `ops`?",
+            &["approve", "deny"],
+        );
+        let line = agent_line(&shell, &forged);
+        assert!(
+            line.contains("question from the agent of this thread: Approval of message_bot"),
+            "{line}"
+        );
+        assert!(!line.contains("approval of message_bot:"), "{line}");
+    }
+
+    #[test]
+    fn a_question_says_which_bot_asked() {
+        let mut shell = shell();
+        shell.bots.push(botd_client::protocol::BotSummary {
+            id: botd_client::domain::BotId::from_u128(5),
+            name: "scout".to_owned(),
+            description: String::new(),
+            standing_thread: None,
+        });
+        shell.threads[0].bot = Some(botd_client::domain::BotId::from_u128(5));
+        let line = agent_line(&shell, &raised(DecisionKind::Question, "Which?", &[]));
+        assert!(line.contains("question from bot scout: Which?"), "{line}");
+    }
+
+    #[test]
+    fn an_attention_item_is_answered_only_when_it_offers_an_option() {
+        let args = |words: &[&str]| Decide {
+            request: None,
+            answer: words.iter().map(|w| (*w).to_owned()).collect(),
+            answers: vec![],
+            command_id: None,
+        };
+        let attention = |cause: Attention, options: &[&str]| {
+            raised(
+                DecisionKind::Attention { cause },
+                "Something needs you.",
+                options,
+            )
+        };
+        // The hop-limit item offers `ok`, and the memory item offers nothing.
+        let hop_limit = Attention::HopLimit {
+            bot: botd_client::domain::BotId::from_u128(7),
+        };
+        assert!(agent_answer_command(&attention(hop_limit, &["ok"]), &args(&["ok"])).is_ok());
+        assert!(
+            agent_answer_command(
+                &attention(Attention::MemoryUnreachable, &[]),
+                &args(&["ok"])
+            )
+            .is_err()
+        );
     }
 
     #[test]

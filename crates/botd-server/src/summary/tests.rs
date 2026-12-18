@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use botd_domain::{
     ApprovalAction, Attention, BotEngineCommand, BotName, BotStream, CommandId, DecisionAnswer,
-    DecisionId, DecisionKind, EngineCommand, FirstTurn, InboxId, InboxSource, ItemId, JournalKind,
-    ModelId, ModelSelection, PermissionMode, ProviderInstanceId, Raise, RecordedEvent,
+    DecisionId, DecisionKind, EngineCommand, FirstTurn, Hops, InboxId, InboxSource, ItemId,
+    JournalKind, ModelId, ModelSelection, PermissionMode, ProfileId, Raise, RecordedEvent,
     RequestDetails, RequestId, Sequence, TaskReport, ThreadCommand, ThreadEvent, ThreadOrigin,
     ThreadRole, ThreadSpec, ThreadStream, Tools, Usage, UserMessage, Withdraw,
 };
@@ -33,7 +33,7 @@ fn spec() -> ThreadSpec {
     ThreadSpec {
         project: ProjectId::from_u128(1),
         title: "t".to_owned(),
-        provider: ProviderInstanceId("fake".to_owned()),
+        profile: ProfileId("fake".to_owned()),
         model: ModelSelection {
             model: ModelId("m".to_owned()),
             options: BTreeMap::new(),
@@ -213,6 +213,7 @@ fn a_workers_decisions_and_activity_reach_its_tasks_summary() {
             text: "Work.".to_owned(),
             attachments: Vec::new(),
         },
+        hops: Hops::ZERO,
     };
     log.bot(&BotEngineCommand::StartWorker {
         task: TASK,
@@ -272,6 +273,7 @@ fn working() -> (Log, TurnId) {
             text: "Work.".to_owned(),
             attachments: Vec::new(),
         },
+        hops: Hops::ZERO,
     };
     log.bot(&BotEngineCommand::StartWorker {
         task: TASK,
@@ -350,6 +352,7 @@ fn the_standing_threads_decisions_count_while_it_works_the_task() {
         item,
         source: InboxSource::Task { task: TASK },
         text: "A task.".to_owned(),
+        hops: Hops::ZERO,
     });
     log.standing(&EngineCommand::DeliverInbox {
         item,

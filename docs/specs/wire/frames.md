@@ -1,5 +1,5 @@
 ---
-title: Frames
+title: Wire frames
 description: Every frame type, request method and error code in version 1 of the botd wire protocol, with the fields each one carries and its rules.
 ---
 
@@ -9,7 +9,7 @@ Each section names one frame by its `type`. Fields marked optional are left out 
 
 ### hello
 
-The client's first frame. See [Framing](./framing.md#hello).
+The client's first frame. See [Wire framing](./framing.md#hello).
 
 ### request
 
@@ -73,7 +73,7 @@ An observer may send the calls that read only. Only an operator may send the oth
 {"type":"request","id":15,"body":{"method":"bot_command","bot":"0193a1c0-0d44-5b2e-9f10-4a5b6c7d8e9f","command_id":"01938a6e-8d3c-7a4e-8f52-3b6c7d8e9f01","command":{"command":"cancel_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}}
 ```
 
-A task is a described chunk of work that one bot owns. [Concepts](../../concepts.md#tasks-and-threads) says what the bot does with it. The server keeps a task on its bot's own stream, so a task's events are the bot's events.
+A task is a described chunk of work that one bot owns. [Architecture](../../concepts.md#tasks-and-threads) says what the bot does with it. The server keeps a task on its bot's own stream, so a task's events are the bot's events.
 
 `submit_task` hands the bot work. `bot` is the name of a bot. When it is absent the server uses the bot `describe_server` names as `default_bot`. `project` says where the work happens, and is one of `{"kind":"name","name":"…"}`, the title of a project the server knows (the oldest such project when several share it), and `{"kind":"path","path":"…"}`, an absolute path to a directory on the server's machine. A path names the project whose root it is, and the server opens a project for it when it has none. When `project` is absent the task has no project of its own, and the worker threads the bot starts for it run in the bot's home. `prompt` is the work, in the person's words. `title` is a line to show for the task, and defaults to the first line of the prompt, cut at 120 characters. A title of more than 120 characters, or a prompt of more than 20,000, fails with `malformed`. The answer is `task_submitted`, with the `task` id and the `bot` id. The task id is derived from `command_id`, so a client that sends the request again under the same id gets the same task, and the server files one task. The task starts in the `queued` phase (a task the bot makes when it files a capture, and a subtask, start `working`, since the bot has already taken them), and the response says nothing about whether the bot has taken it up: the task's phase does, in the shell.
 
@@ -101,11 +101,11 @@ An operator may send it. An observer and an agent may not. It fails with the cod
 {"type":"request","id":17,"body":{"method":"thread_command","thread":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01","command_id":"01938a6e-aa1e-7c60-b174-5d8e9f0a1b23","command":{"type":"answer_decision","decision":"0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01","answer":{"kind":"choose","option":"ship it"}}}}}
 ```
 
-An agent raises a decision with the [`raise_decision` tool](../agent-tools.md#raise_decision). The decision is an event on the stream of the thread that raised it, and stays open across restarts until it is answered or withdrawn. Its answer reaches the thread as a message in its inbox, whether or not the turn that raised it is still running. A decision has a `question`, `options` (strings, possibly none) and, when it belongs to a task, the `task`. Its `kind` is `{"kind":"question"}` for one an agent raised. A decision that botd raised itself to say something needs the person to act has the kind `{"kind":"attention","cause":"…"}`, and cannot be answered. Its `cause` is `memory_unreachable`, or `capture_unfiled`, which names the `capture` that the bot went idle without filing. `memory_unreachable` says that the memory server could not be reached for a turn of a bot, or refused the bot's credentials, so the turn ran without its memory. It is raised when the server fails, and not when the server is only slow, since a slow server's answer is missed and the turn goes on. There is at most one open for a thread, and it leaves the queue when the server next answers that thread. Such an item leaves the queue when the cause is gone.
+An agent raises a decision with the [`raise_decision` tool](../agent-tools.md#raise_decision). The decision is an event on the stream of the thread that raised it, and stays open across restarts until it is answered or withdrawn. Its answer reaches the thread as a message in its inbox, whether or not the turn that raised it is still running. A decision has a `question`, `options` (strings, possibly none) and, when it belongs to a task, the `task`. Its `kind` is `{"kind":"question"}` for one an agent raised. A step an agent's bot gates with `ask_before` is an approval, of the kind `{"kind":"approval","gate":{…}}`. The `gate` holds the `tool` that is held (`start_worker`, `message_bot`, `hand_off_task`, `escalate` or `create_bot`), its `arguments` as the agent sent them, and the `hops` of the step, left out when it is 0. An approval's `question` says what the step would do, in the words and with the text the agent gave, whole, which can run to the length of a message, and its `options` are `approve` and `deny`, so a client that does not read `gate` still shows two options that answer it correctly. Any answer but the option `approve` is a `deny`, and a text answer says why. Only `approve` lets the step happen, and an approval queues no message for the thread at once: botd does the step and tells the thread what came of it. A question that an agent raised itself, with the options `approve` and `deny`, is still a question and no approval: answering it does nothing but tell the agent. A decision that botd raised itself to say something needs the person to act has the kind `{"kind":"attention","cause":"…"}`, and cannot be answered, except an attention item of the cause `hop_limit`, which offers the option `ok` and goes when it is answered. Its `cause` is `memory_unreachable`, `capture_unfiled`, which names the `capture` that the bot went idle without filing, or `hop_limit`, which names the `bot` whose chain of bot-to-bot steps passed `max_hops` and was stopped. `memory_unreachable` says that the memory server could not be reached for a turn of a bot, or refused the bot's credentials, so the turn ran without its memory. It is raised when the server fails, and not when the server is only slow, since a slow server's answer is missed and the turn goes on. There is at most one open for a thread, and it leaves the queue when the server next answers that thread. Such an item leaves the queue when the cause is gone.
 
-The person answers a decision with `thread_command` on `thread`, the thread that raised it, as the shell's `agent_decisions` entry says, exactly as for a provider request. The command is `answer_decision`, with the `decision` and an `answer`. `answer` is `{"kind":"choose","option":"…"}`, which must be one of the decision's options, or `{"kind":"text","text":"…"}`, of at most 20,000 characters, which a decision with options takes too. The answer is an `outcome`. Sending the same answer again holds, and the answer is recorded in the same commit as the message that carries it to the thread.
+The person answers a decision with `thread_command` on `thread`, the thread that raised it, as the shell's `agent_decisions` entry says, exactly as for a harness request. The command is `answer_decision`, with the `decision` and an `answer`. `answer` is `{"kind":"choose","option":"…"}`, which must be one of the decision's options, or `{"kind":"text","text":"…"}`, of at most 20,000 characters, which a decision with options takes too. The answer is an `outcome`. Sending the same answer again holds, and the answer is recorded in the same commit as the message that carries it to the thread.
 
-The server rejects an answer, and keeps the rejection: `no_such_decision` when the thread has no such decision, `decision_not_open` when it was answered another way or withdrawn (the rejection says which), `decision_not_answerable` for an attention item, `option_not_offered` for a choice that is not one of the options, and `empty_message` or `too_long` for the text. An operator may send it. An observer and an agent may not, so an agent cannot answer a decision, its own or another's.
+The server rejects an answer, and keeps the rejection: `no_such_decision` when the thread has no such decision, `decision_not_open` when it was answered another way or withdrawn (the rejection says which), `decision_not_answerable` for an attention item that has no option, `option_not_offered` for a choice that is not one of the options, and `empty_message` or `too_long` for the text. An operator may send it. An observer and an agent may not, so an agent cannot answer a decision, its own or another's.
 
 ### Reading the activity log
 
@@ -162,13 +162,13 @@ Lets the server send `frames` more ephemeral frames on a subscription. The serve
 
 ### heartbeat
 
-See [Framing](./framing.md#heartbeats).
+See [Wire framing](./framing.md#heartbeats).
 
 ## Server to client
 
 ### hello
 
-The server's answer to the client's hello. See [Framing](./framing.md#hello).
+The server's answer to the client's hello. See [Wire framing](./framing.md#hello).
 
 ### response
 
@@ -182,7 +182,7 @@ The server's answer to the client's hello. See [Framing](./framing.md#hello).
 | --- | --- | --- |
 | `subscribed` | `subscribe` | `resumed`: true when the events after `after` follow, false when a snapshot follows. |
 | `unsubscribed` | `unsubscribe` | Nothing. |
-| `server` | `describe_server` | The server, its provider instances, the defaults a new thread takes, and `default_bot`, the name of the bot a client attaches to when the person names none. `default_bot` is the server's `[bots] default` and absent when that is empty. The server may have no bot of that name. The defaults and `default_bot` change when the server's configuration is loaded again. |
+| `server` | `describe_server` | The server, its profiles (`profiles`, each with its `profile` name and the `capabilities` of its harness), the defaults a new thread takes (`defaults`, with its `profile`), and `default_bot`, the name of the bot a client attaches to when the person names none. `default_bot` is the server's `[bots] default` and absent when that is empty. The server may have no bot of that name. The defaults and `default_bot` change when the server's configuration is loaded again. |
 | `outcome` | `thread_command`, `project_command`, `bot_command` | `result` is `accepted`, with `events`, the number of events recorded, and `through`, the highest committed sequence after them (absent for an empty log). Or `result` is `rejected`, with the `rejection`. The server keeps a rejection, so a retry under the same id gets it again. |
 | `task_submitted` | `submit_task` | `task`, the id of the task the bot will file, and `bot`, the id of the bot that took it. |
 | `task` | `read_task` | `task`, the task's detail. See [Tasks](#tasks). |
@@ -256,15 +256,15 @@ A `shell` snapshot's body holds what a front end needs to draw its pickers and q
 | Field | Holds |
 | --- | --- |
 | `projects` | Each project that is not removed: `id`, `title`, `root`, `created_at`. |
-| `threads` | Each thread, archived ones included: `id`, `project`, `title`, `provider`, `model`, `permission_mode`, `tools`, `origin`, `status`, `archived`, `turns`, `queued_turns`, `open_decisions`, `created_at`, `last_activity_at`, `bot`, `task` and `parent`. |
+| `threads` | Each thread, archived ones included: `id`, `project`, `title`, `profile`, `model`, `permission_mode`, `tools`, `origin`, `status`, `archived`, `turns`, `queued_turns`, `open_decisions`, `created_at`, `last_activity_at`, `bot`, `task` and `parent`. |
 | `tasks` | Each task, finished ones included: `id`, `bot`, `title`, `phase`, `doing`, `parent`, `project`, `open_decisions`, `needs_user`, `threads`, `created_at`, `updated_at`. |
-| `decisions` | Each open provider approval or question, oldest first: `request`, `thread`, `project`, `turn`, `details`, `task` (see below) and `raised_at`, the time of the event that opened it. |
+| `decisions` | Each open harness approval or question, oldest first: `request`, `thread`, `project`, `turn`, `details`, `task` (see below) and `raised_at`, the time of the event that opened it. |
 | `agent_decisions` | Each open decision an agent raised, and each open attention item botd raised, oldest first: `decision`, `thread`, `project`, `task` (see below), `kind`, `question`, `options` and `raised_at`. See [Decisions agents raise](#decisions-agents-raise). |
 | `bots` | Each configured bot: `id`, `name`, `description` (what its file says it is for, empty when it says nothing), and `standing_thread`, the id of its one current standing thread, absent until the server has made it. |
 
 `bot` on a thread summary is the id of the bot the thread belongs to, and is absent for a plain session. A bot's standing thread is the thread whose id is its `standing_thread`. A front end that lists sessions skips every thread with a `bot`. The `thread_created` event, and so a thread snapshot, says it with a `role` of `{"type": "standing", "bot": id}`, and leaves `role` out for a session. A front end shows a bot by the `name` of the entry in `bots` that has its id, so a rename changes one entry and no thread summary.
 
-`open_decisions` on a thread summary counts the thread's open provider requests, and its open decisions and attention items too. `decisions` and `agent_decisions` together are the decision queue: everything that waits on the person is in one of them, once, and leaves it when it is answered, withdrawn or expired. A front end that shows one queue lists both, and answers an entry of `decisions` with `thread_command` as `answer_request`, and one of `agent_decisions` as `answer_decision`. A client that has not learned `agent_decisions` shows none of the second kind, and the person answers them with `bot decide`.
+`open_decisions` on a thread summary counts the thread's open harness requests, and its open decisions and attention items too. `decisions` and `agent_decisions` together are the decision queue: everything that waits on the person is in one of them, once, and leaves it when it is answered, withdrawn or expired. A front end that shows one queue lists both, and answers an entry of `decisions` with `thread_command` as `answer_request`, and one of `agent_decisions` as `answer_decision`. A client that has not learned `agent_decisions` shows none of the second kind, and the person answers them with `bot decide`.
 
 The `task` of an entry of `decisions` or `agent_decisions` is the task the entry waits for, and is absent when it belongs to none. The server works it out once, when the entry opens: a decision names its task, a request or decision on a worker thread is the task the worker serves, and a request on a bot's standing thread is the task of the item the turn that asked was reading. An attention item belongs to no task. A front end that lists what a task waits on filters the entries by `task`, and gets the same count the task's `open_decisions` holds.
 
@@ -307,4 +307,4 @@ The server ended a subscription, and the client must take it again from a snapsh
 
 ### heartbeat
 
-See [Framing](./framing.md#heartbeats).
+See [Wire framing](./framing.md#heartbeats).

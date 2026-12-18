@@ -1,0 +1,587 @@
+//! Harness processes owned by process group and recorded in a ledger.
+//!
+//! Each harness process runs as the leader of its own process group, so
+//! the helpers it starts share the group and die with it. Its pid, group,
+//! start time and the server instance that started it are written to a
+//! ledger file before the harness program runs. Closing the process
+//! terminates the group and removes the entry. A server that was killed
+//! leaves its entries behind, and the next server's [`ProcessLedger::reap`]
+//! terminates them before any turn is recovered.
+//!
+//! The ledger is a folder of small files, not rows in the event store: the
+//! harness crate may not use the store, an entry must be durable before
+//! the process works and gone the moment it is reaped, and none of it is
+//! history worth keeping.
+
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use botd_domain::ThreadId;
+use botd_os::private;
+use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt as _;
+use tokio::process::Child;
+use tokio::task::AbortHandle;
+use uuid::Uuid;
+
+#[cfg(unix)]
+#[path = "process/unix.rs"]
+mod sys;
+#[cfg(windows)]
+#[path = "process/windows.rs"]
+mod sys;
+
+pub use sys::start_time;
+
+/// How long [`ProcessLedger::reap`] and [`OwnedProcess::terminate`] wait for
+/// a killed group to be gone.
+const GROUP_EXIT_WAIT: Duration = Duration::from_secs(5);
+
+/// How many of a process's last stderr bytes [`Stderr::Kept`] keeps.
+pub const STDERR_KEPT: usize = 16 * 1024;
+
+/// How many set-aside unreadable entries [`ProcessLedger::reap`] keeps.
+const UNREADABLE_KEPT: usize = 16;
+
+/// The file whose lock marks the folder's live owner.
+const OWNER_LOCK: &str = "owner.lock";
+
+/// One server process's identity, minted at boot.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ServerInstanceId(Uuid);
+
+impl ServerInstanceId {
+    pub fn random() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+/// When a process started, as this machine's kernel records it. It does
+/// not depend on the time zone or the locale of whoever reads it. Compare
+/// two readings only for equality, and only on the same machine.
+///
+/// On Linux it is the boot id and the start time in clock ticks from
+/// `/proc`. Elsewhere it is `ps`'s start time read in UTC, to the second.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StartTime(String);
+
+/// What the ledger knows about one harness process.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct LedgerEntry {
+    pub pid: i32,
+    /// The process group, which is the pid: the process leads its own group.
+    pub pgid: i32,
+    pub start_time: StartTime,
+    pub server: ServerInstanceId,
+    pub program: String,
+    /// The thread the process serves, when it serves one. The server reads
+    /// it to tell an agent's connection to its own thread. An entry written
+    /// before this field existed has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
+}
+
+/// A harness program to run. The child gets exactly `env` and nothing of
+/// the server's own environment, so an adapter decides every variable a
+/// harness sees.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProgramSpec {
+    /// An absolute path to an executable file. No search path is used, so
+    /// what runs does not depend on `PATH`.
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub cwd: PathBuf,
+    pub env: Vec<(OsString, OsString)>,
+    pub stderr: Stderr,
+    /// The thread the process serves, which the ledger records. A process
+    /// that serves none, such as a probe, has `None`.
+    pub thread: Option<ThreadId>,
+}
+
+/// Shows the names in `env` and not their values, which can be credentials.
+impl std::fmt::Debug for ProgramSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env: Vec<_> = self.env.iter().map(|(name, _)| name).collect();
+        f.debug_struct("ProgramSpec")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("cwd", &self.cwd)
+            .field("env", &env)
+            .field("stderr", &self.stderr)
+            .field("thread", &self.thread)
+            .finish()
+    }
+}
+
+/// Where a harness process's stderr goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Stderr {
+    /// The last [`STDERR_KEPT`] bytes are kept for
+    /// [`OwnedProcess::stderr`]. A task drains the pipe, so the process
+    /// never waits on it, and the pipe is not the server's own stderr, so
+    /// no helper the process leaves behind holds that open.
+    #[default]
+    Kept,
+    /// A pipe the caller takes from [`OwnedProcess::child_mut`] and must
+    /// drain.
+    Piped,
+    Discarded,
+}
+
+/// The ledger folder, owned by one live server.
+///
+/// What it guarantees, and what it does not:
+///
+/// - The harness program runs only after its entry is durable. Between
+///   the fork and the release, the process is a `/bin/sh` waiting on its
+///   stdin. It does no work, and if the server dies in that window the
+///   shell sees the pipe close and exits.
+/// - A helper that leaves the group with `setsid` or `setpgid` is no longer
+///   in the group, and neither closing nor reaping reaches it.
+/// - Start times have the resolution in [`StartTime`]: on macOS a second.
+///   A pid reused by a process that started in the same second as the
+///   recorded one is taken for the recorded one.
+/// - A group whose leader is gone is killed without a start-time check,
+///   because a dead leader's start time cannot be read; see
+///   [`ProcessLedger::reap`].
+/// - The folder has one owner at a time: [`ProcessLedger::open`] holds an
+///   exclusive lock until the ledger is dropped or the server dies, and a
+///   second open fails while the first owner lives.
+pub struct ProcessLedger {
+    dir: PathBuf,
+    server: ServerInstanceId,
+    /// Locked for as long as this server owns the folder. The kernel drops
+    /// the lock when the process dies, however it dies.
+    _owner: fs::File,
+    /// The jobs of the harness processes still open, to tell an agent's
+    /// connection from the user's.
+    #[cfg(windows)]
+    jobs: std::sync::Mutex<Vec<(std::sync::Weak<botd_os::process::Job>, Option<ThreadId>)>>,
+}
+
+/// What [`ProcessLedger::reap`] did with each entry another server left.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Reaped {
+    /// The group was still there and was killed.
+    pub killed: Vec<LedgerEntry>,
+    /// The pid now belongs to another process, so the group was left alone.
+    pub reused: Vec<LedgerEntry>,
+    /// Nothing of the group was left.
+    pub gone: Vec<LedgerEntry>,
+    /// The group was killed and some of it was still there after a wait,
+    /// or the kill was refused. The entry is kept for the next reap.
+    pub survived: Vec<LedgerEntry>,
+    /// Files that held no readable entry. An unreadable entry is renamed
+    /// with an `.unreadable` suffix and kept for inspection, the newest
+    /// sixteen of them; a write a crash interrupted is removed.
+    pub unreadable: Vec<PathBuf>,
+}
+
+impl ProcessLedger {
+    /// Opens the ledger folder, creating it owner-only, and takes its lock.
+    ///
+    /// Fails with [`io::ErrorKind::ResourceBusy`] while another live
+    /// ledger owns the folder: two owners would reap each other's groups.
+    pub fn open(dir: &Path, server: ServerInstanceId) -> io::Result<Arc<Self>> {
+        private::create_dir_keeping(dir)?;
+        let owner = private::file()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(OWNER_LOCK))?;
+        match owner.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::ResourceBusy,
+                    format!("another live server owns the ledger at {}", dir.display()),
+                ));
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
+        Ok(Arc::new(Self {
+            dir: dir.to_owned(),
+            server,
+            _owner: owner,
+            #[cfg(windows)]
+            jobs: std::sync::Mutex::default(),
+        }))
+    }
+
+    pub const fn server(&self) -> ServerInstanceId {
+        self.server
+    }
+
+    /// Every readable entry in the ledger, from any server.
+    pub fn entries(&self) -> io::Result<Vec<LedgerEntry>> {
+        Self::read_entries(&self.dir)
+    }
+
+    /// Every readable entry in a ledger folder, without owning it.
+    pub fn read_entries(dir: &Path) -> io::Result<Vec<LedgerEntry>> {
+        Ok(entry_files(dir)?
+            .into_iter()
+            .filter_map(|file| file.entry.ok())
+            .collect())
+    }
+
+    /// Terminates the process groups that servers other than this one left,
+    /// and removes their entries.
+    ///
+    /// A group is killed when its leader still runs with the recorded start
+    /// time. A leader pid that runs with another start time is another
+    /// process, and its group is left alone.
+    ///
+    /// A group whose leader is gone but which still has members is killed
+    /// too. While a group of that id has members the system does not reuse
+    /// the id for a new process, so the group is the recorded one unless all
+    /// of the following happened before this reap: every process of the
+    /// recorded group ended, another process got the same pid, made itself
+    /// the leader of a new group, and exited while that group still had
+    /// members. Only then is a stranger's group killed.
+    ///
+    /// An entry whose write a crash interrupted (a `.tmp` file) is reaped
+    /// like any other if it is complete. Its program never ran: the gate
+    /// waits for the rename. One that cannot be read is removed, and an
+    /// unreadable `.json` entry is set aside. Both are reported, and neither
+    /// stops the reap.
+    pub fn reap(&self) -> io::Result<Reaped> {
+        let mut reaped = Reaped::default();
+        for file in entry_files(&self.dir)? {
+            let Ok(entry) = file.entry else {
+                if file.complete {
+                    let mut aside = file.path.clone().into_os_string();
+                    aside.push(".unreadable");
+                    fs::rename(&file.path, &aside)?;
+                    sys::sync_dir(&file.path)?;
+                } else {
+                    remove_durably(&file.path)?;
+                }
+                reaped.unreadable.push(file.path);
+                continue;
+            };
+            if entry.server == self.server {
+                continue;
+            }
+            match sys::reap(&entry, GROUP_EXIT_WAIT) {
+                sys::Reap::Reused => reaped.reused.push(entry),
+                sys::Reap::Gone => reaped.gone.push(entry),
+                sys::Reap::Killed => reaped.killed.push(entry),
+                sys::Reap::Survived => {
+                    reaped.survived.push(entry);
+                    continue;
+                }
+            }
+            remove_durably(&file.path)?;
+        }
+        prune_unreadable(&self.dir)?;
+        Ok(reaped)
+    }
+
+    /// Starts `spec` as the leader of a new process group with piped stdin
+    /// and stdout and stderr as `spec` says, records it in the ledger, and
+    /// only then lets the program run.
+    ///
+    /// Fails before anything starts when the program is not an absolute
+    /// path to an executable file.
+    ///
+    /// The slow parts (reading the start time and syncing the entry to
+    /// disk) run on a blocking thread. If the returned future is dropped
+    /// part way, the program never runs: the process is killed and its
+    /// entry removed, at the latest when the blocking step returns.
+    pub async fn spawn(self: &Arc<Self>, spec: ProgramSpec) -> io::Result<OwnedProcess> {
+        check_program(&spec.program)?;
+        let program = spec.program.to_string_lossy().into_owned();
+        let thread = spec.thread;
+        let (mut child, tree) = sys::spawn_held(&spec)?;
+        let pid = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| io::Error::other("the child has no pid"))?;
+        let stderr = match spec.stderr {
+            Stderr::Kept => child.stderr.take().map(keep_tail),
+            Stderr::Piped | Stderr::Discarded => None,
+        };
+        #[cfg(windows)]
+        self.track(&tree, thread);
+        let held = OwnedProcess {
+            child,
+            tree: Some(tree),
+            pgid: pid,
+            entry: None,
+            path: self.dir.join(format!("{}-{pid}.json", self.server.0)),
+            recorded: false,
+            stderr,
+        };
+        let server = self.server;
+        // The blocking task owns the process: if this future is dropped,
+        // the task still finishes and dropping its result kills the group.
+        let mut owned = tokio::task::spawn_blocking(move || record(held, server, program, thread))
+            .await
+            .map_err(io::Error::other)??;
+        sys::release(&mut owned).await?;
+        Ok(owned)
+    }
+}
+
+/// Refuses a program the gate would not run: not an absolute path, one the
+/// gate's `env` would read as a variable, or not an executable file.
+fn check_program(program: &Path) -> io::Result<()> {
+    let shown = program.display();
+    if !program.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("the harness program must be an absolute path, not `{shown}`"),
+        ));
+    }
+    #[cfg(unix)]
+    if std::os::unix::ffi::OsStrExt::as_bytes(program.as_os_str()).contains(&b'=') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("the harness program's path may not hold `=`: `{shown}`"),
+        ));
+    }
+    fs::metadata(program).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("the harness program `{shown}` cannot be found: {e}"),
+        )
+    })?;
+    if !private::is_executable_file(program) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("the harness program `{shown}` is not an executable file"),
+        ));
+    }
+    Ok(())
+}
+
+/// The kept end of a process's stderr.
+type Tail = Arc<Mutex<VecDeque<u8>>>;
+
+/// Drains `stderr` on a task of its own, keeping the last bytes.
+fn keep_tail(mut stderr: tokio::process::ChildStderr) -> (Tail, AbortHandle) {
+    let tail: Tail = Arc::default();
+    let kept = Arc::clone(&tail);
+    let task = tokio::spawn(async move {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = stderr.read(&mut buf).await {
+            let mut kept = kept
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            kept.extend(&buf[..n]);
+            let over = kept.len().saturating_sub(STDERR_KEPT);
+            kept.drain(..over);
+        }
+    });
+    (tail, task.abort_handle())
+}
+
+/// Removes all but the newest [`UNREADABLE_KEPT`] set-aside entries.
+fn prune_unreadable(dir: &Path) -> io::Result<()> {
+    let mut aside = Vec::new();
+    for file in fs::read_dir(dir)? {
+        let file = file?;
+        if file.path().extension().is_some_and(|e| e == "unreadable") {
+            let modified = file.metadata()?.modified()?;
+            aside.push((modified, file.path()));
+        }
+    }
+    if aside.len() <= UNREADABLE_KEPT {
+        return Ok(());
+    }
+    aside.sort();
+    for (_, path) in &aside[..aside.len() - UNREADABLE_KEPT] {
+        remove_durably(path)?;
+    }
+    Ok(())
+}
+
+/// Reads the start time of the held process and writes its entry durably.
+fn record(
+    mut held: OwnedProcess,
+    server: ServerInstanceId,
+    program: String,
+    thread: Option<ThreadId>,
+) -> io::Result<OwnedProcess> {
+    let start_time = start_time(held.pgid)
+        .ok_or_else(|| io::Error::other("the held process has no start time"))?;
+    let entry = LedgerEntry {
+        pid: held.pgid,
+        pgid: held.pgid,
+        start_time,
+        server,
+        program,
+        thread,
+    };
+    write_durably(&held.path, &serde_json::to_vec(&entry)?)?;
+    held.entry = Some(entry);
+    held.recorded = true;
+    Ok(held)
+}
+
+/// One file in the ledger folder that holds, or should hold, an entry.
+struct EntryFile {
+    path: PathBuf,
+    /// A renamed `.json` file, as opposed to a `.tmp` a write left behind.
+    complete: bool,
+    entry: Result<LedgerEntry, io::Error>,
+}
+
+fn entry_files(dir: &Path) -> io::Result<Vec<EntryFile>> {
+    let mut files = Vec::new();
+    for file in fs::read_dir(dir)? {
+        let path = file?.path();
+        let complete = match path.extension().and_then(|e| e.to_str()) {
+            Some("json") => true,
+            Some("tmp") => false,
+            _ => continue,
+        };
+        let entry = fs::read(&path).and_then(|bytes| {
+            serde_json::from_slice(&bytes)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        });
+        files.push(EntryFile {
+            path,
+            complete,
+            entry,
+        });
+    }
+    Ok(files)
+}
+
+/// A harness process this server owns. Dropping it kills its group and
+/// removes its entry, so a clean server exit leaves nothing running.
+pub struct OwnedProcess {
+    child: Child,
+    /// The tree the process leads, until it is terminated.
+    tree: Option<sys::Tree>,
+    /// The process's pid, which also names its tree.
+    pgid: i32,
+    /// `None` until the entry is written.
+    entry: Option<LedgerEntry>,
+    path: PathBuf,
+    recorded: bool,
+    /// The kept end of stderr and the task that drains it, for
+    /// [`Stderr::Kept`].
+    stderr: Option<(Tail, AbortHandle)>,
+}
+
+impl OwnedProcess {
+    /// The last bytes the process wrote to stderr, for [`Stderr::Kept`]:
+    /// what a harness says when it cannot start, such as a sign-in error.
+    /// Empty for the other modes.
+    pub fn stderr(&self) -> String {
+        self.stderr.as_ref().map_or_else(String::new, |(tail, _)| {
+            let tail = tail
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (a, b) = tail.as_slices();
+            String::from_utf8_lossy(&[a, b].concat()).into_owned()
+        })
+    }
+
+    /// The entry the ledger holds for the process.
+    ///
+    /// # Panics
+    ///
+    /// Never for a process [`ProcessLedger::spawn`] returned: it is
+    /// recorded before it is returned.
+    pub fn entry(&self) -> &LedgerEntry {
+        self.entry.as_ref().expect("a returned process is recorded")
+    }
+
+    /// The child, to take its pipes from.
+    pub const fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
+    /// Lets the process exit on its own for up to `grace` (the caller closed
+    /// its stdin), then kills its whole group, and removes the entry.
+    pub async fn terminate(mut self, grace: Duration) {
+        let _ = tokio::time::timeout(grace, self.child.wait()).await;
+        let tree = self.tree.take();
+        if let Some(tree) = &tree {
+            tree.kill();
+        }
+        let _ = self.child.wait().await;
+        let recorded = std::mem::take(&mut self.recorded);
+        let path = std::mem::take(&mut self.path);
+        tokio::task::spawn_blocking(move || {
+            if let Some(tree) = tree {
+                let _ = tree.wait_gone(GROUP_EXIT_WAIT);
+            }
+            if recorded {
+                // A failed removal leaves an entry the next boot finds gone.
+                let _ = remove_durably(&path);
+            }
+        })
+        .await
+        .ok();
+    }
+}
+
+impl Drop for OwnedProcess {
+    fn drop(&mut self) {
+        // A helper that left the group may hold the pipe open forever.
+        if let Some((_, task)) = &self.stderr {
+            task.abort();
+        }
+        if let Some(tree) = &self.tree {
+            tree.kill();
+            // tokio reaps the leader in the background once the child is dropped.
+        }
+        if std::mem::take(&mut self.recorded) {
+            let _ = remove_durably(&self.path);
+        }
+    }
+}
+
+fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut file = private::file()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(&tmp, path)?;
+    sys::sync_dir(path)
+}
+
+fn remove_durably(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    }
+    sys::sync_dir(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A spec's `Debug` names its variables and leaves their values out.
+    #[test]
+    fn a_spec_prints_no_variable_values() {
+        let spec = ProgramSpec {
+            program: "/bin/true".into(),
+            args: Vec::new(),
+            cwd: "/".into(),
+            env: vec![("ANTHROPIC_API_KEY".into(), "sk-secret".into())],
+            stderr: Stderr::Kept,
+            thread: None,
+        };
+        let shown = format!("{spec:?}");
+        assert!(shown.contains("ANTHROPIC_API_KEY"), "{shown}");
+        assert!(!shown.contains("sk-secret"), "{shown}");
+    }
+}

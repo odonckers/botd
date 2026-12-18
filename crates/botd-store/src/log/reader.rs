@@ -16,11 +16,8 @@ use crate::codec::params;
 use crate::connection::{self, begin_write};
 use crate::error::{OpenError, StoreError};
 use crate::meta::{check_not_newer, meta, read_log_id, schema_version, set_meta};
-use crate::schema::SCHEMA_VERSION;
+use crate::schema::{HARDENING, META_LOGIN_PASSWORD, SCHEMA_VERSION};
 use crate::target::Target;
-
-/// The key in `meta` of the password of the login agents' questions use.
-const META_LOGIN_PASSWORD: &str = "log_login_password";
 
 /// A connection that opens when it is first used and again when it closes.
 struct Conn {
@@ -282,6 +279,9 @@ impl LogReader {
 /// roles leaves the login unavailable and everything else working.
 fn make_login(admin: &mut Client, target: &Target) -> Result<Agents, StoreError> {
     let mut tx = begin_write(admin)?;
+    // The login's functions are the ones a reader must not call: be sure of
+    // that before the login exists, whatever opened the database before.
+    tx.batch_execute(HARDENING)?;
     let password = if let Some(password) = meta(&mut tx, META_LOGIN_PASSWORD)? {
         password
     } else {

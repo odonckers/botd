@@ -1,4 +1,4 @@
-//! Captures, through a real store and the fake provider: a thought a person
+//! Captures, through a real store and the fake harness: a thought a person
 //! hands a bot is stored, read by its standing thread and filed once, and
 //! one the bot reads and does not file is raised for the person.
 
@@ -11,14 +11,14 @@ use botd_domain::{
 use botd_engine::{AgentTool, BotDecl, CaptureRequest, EngineError, Handed, SubmitError};
 use serde_json::json;
 use support::standing::{
-    HANGS, SAYS, bot_state, declared, id_in, open_decisions, prompts, refused, running_worker,
-    standing_of, started, tool, working_task,
+    HANGS, SAYS, SAYS_THEN_HANGS, bot_state, declared, id_in, open_decisions, prompts, refused,
+    running_worker, standing_of, started, tool, working_task,
 };
 use support::{Env, command, state_of, wait_no_pending_effects, wait_until_on};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 fn thought(text: &str) -> CaptureRequest {
@@ -158,7 +158,7 @@ async fn a_thought_for_no_bot_or_with_no_words_is_refused() {
 async fn a_thought_is_filed_as_a_note_a_subtask_or_a_task() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
     let note = engine
         .capture(command(2), thought("Mention the fix."))
@@ -228,7 +228,7 @@ async fn a_thought_is_filed_as_a_note_a_subtask_or_a_task() {
 async fn a_task_made_from_a_thought_runs_in_the_project_it_named() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let project: ProjectId = {
         let p = bot_state(&engine, bot.id).await;
         p.bot().unwrap().standing().unwrap().spec.project
@@ -274,7 +274,7 @@ async fn a_task_made_from_a_thought_runs_in_the_project_it_named() {
 async fn filing_again_the_same_way_answers_the_same_task_and_another_way_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
     let captured = engine
         .capture(command(2), thought("A thought."))
@@ -321,7 +321,7 @@ async fn filing_again_the_same_way_answers_the_same_task_and_another_way_is_refu
 async fn filing_names_a_capture_and_a_task_that_are_the_bots() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
     let captured = engine
         .capture(command(2), thought("A thought."))
@@ -383,7 +383,7 @@ async fn a_worker_cannot_file_a_thought() {
 async fn a_thought_the_bot_reads_and_does_not_file_needs_the_person_until_it_is_filed() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
+    let (engine, bot, standing) = started(&env, SAYS_THEN_HANGS, dir.path()).await;
     let captured = engine
         .capture(command(1), thought("Call the dentist."))
         .await
@@ -401,7 +401,7 @@ async fn a_thought_the_bot_reads_and_does_not_file_needs_the_person_until_it_is_
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     };
     assert_eq!(open.len(), 1);
-    assert_eq!(open[0].kind(), DecisionKind::Attention { cause });
+    assert_eq!(*open[0].kind(), DecisionKind::Attention { cause });
     assert!(
         open[0].question().contains("Call the dentist."),
         "{}",
@@ -556,7 +556,7 @@ async fn a_replaced_standing_thread_is_handed_the_thoughts_not_yet_filed() {
     .unwrap();
 
     let moved = BotDecl {
-        provider: botd_domain::ProviderInstanceId("elsewhere".to_owned()),
+        profile: botd_domain::ProfileId("elsewhere".to_owned()),
         ..bot.clone()
     };
     assert!(engine.set_bots(declared(&[&moved])).await.is_empty());

@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 
 use botd_client::domain::{
-    ApprovalAction, Attention, ClosedStatus, DecisionAnswer, DecisionId, DecisionKind, ItemId,
-    ItemOutcome, LogId, ModelId, ModelSelection, PermissionMode, ProjectId, ProviderContent,
-    ProviderInstanceId, RequestAnswer, RequestDetails, RequestId, RequestOption, ThreadEvent,
-    ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome, UserMessage,
+    ApprovalAction, Attention, ClosedStatus, DecisionAnswer, DecisionId, DecisionKind,
+    HarnessContent, ItemId, ItemOutcome, LogId, ModelId, ModelSelection, PermissionMode, ProfileId,
+    ProjectId, RequestAnswer, RequestDetails, RequestId, RequestOption, ThreadEvent, ThreadId,
+    ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome, UserMessage,
 };
 use botd_client::protocol::{
     AgentDecision, Decision, ProjectSummary, Role, ShellSnapshot, ThreadStatus, ThreadSummary,
@@ -36,8 +36,8 @@ fn model_selection() -> ModelSelection {
     }
 }
 
-fn provider() -> ProviderInstanceId {
-    ProviderInstanceId("claude".to_owned())
+fn profile() -> ProfileId {
+    ProfileId("claude".to_owned())
 }
 
 /// The TUI with the server state it reads, as the runtime holds them.
@@ -192,7 +192,7 @@ impl Ui {
             id: THREAD,
             project: PROJECT,
             title: "say hi".to_owned(),
-            provider: provider(),
+            profile: profile(),
             model: model_selection(),
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_client::domain::Tools::all(),
@@ -240,7 +240,7 @@ fn created() -> ThreadEvent {
         spec: botd_client::domain::ThreadSpec {
             project: PROJECT,
             title: "say hi".to_owned(),
-            provider: provider(),
+            profile: profile(),
             model: model_selection(),
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_client::domain::Tools::all(),
@@ -261,10 +261,11 @@ fn running(prompt: &str) -> Vec<ThreadEvent> {
                 attachments: Vec::new(),
             },
             carries: None,
+            hops: botd_client::domain::Hops::ZERO,
         },
         ThreadEvent::TurnStarting {
             turn: TURN,
-            provider: provider(),
+            profile: profile(),
             model: model_selection(),
             permission_mode: PermissionMode::ApprovalRequired,
         },
@@ -277,7 +278,7 @@ fn reply(text: &str) -> Vec<ThreadEvent> {
         ThreadEvent::ItemRecorded {
             turn: TURN,
             item: ItemId::from_u128(2),
-            content: ProviderContent::AssistantMessage {
+            content: HarnessContent::AssistantMessage {
                 text: text.to_owned(),
             },
             outcome: Some(ItemOutcome {
@@ -1028,7 +1029,7 @@ fn with_agents(ui: &mut Ui) {
     let tool = |n: u128, name: &str, description: &str, done: bool| ThreadEvent::ItemRecorded {
         turn: TURN,
         item: ItemId::from_u128(n),
-        content: ProviderContent::Tool {
+        content: HarnessContent::Tool {
             name: name.to_owned(),
             input: serde_json::json!({
                 "description": description,
@@ -1050,7 +1051,7 @@ fn with_agents(ui: &mut Ui) {
     events.push(ThreadEvent::ItemRecorded {
         turn: TURN,
         item: ItemId::from_u128(5),
-        content: ProviderContent::Command {
+        content: HarnessContent::Command {
             command: "cargo test -p web".to_owned(),
         },
         outcome: None,
@@ -1343,7 +1344,7 @@ fn shell_thread(title: &str) -> ThreadSummary {
         id: THREAD,
         project: PROJECT,
         title: title.to_owned(),
-        provider: provider(),
+        profile: profile(),
         model: model_selection(),
         permission_mode: PermissionMode::ApprovalRequired,
         tools: botd_client::domain::Tools::all(),
@@ -1422,7 +1423,7 @@ fn the_chat_shows_the_workers_tasks_and_threads_a_bot_reached() {
     let call = |n: u128, name: &str, input: serde_json::Value| ThreadEvent::ItemRecorded {
         turn: TURN,
         item: ItemId::from_u128(n),
-        content: ProviderContent::Tool {
+        content: HarnessContent::Tool {
             name: name.to_owned(),
             input,
         },
@@ -1470,6 +1471,11 @@ fn the_chat_shows_the_workers_tasks_and_threads_a_bot_reached() {
 }
 
 fn raised(n: u128, thread: ThreadId, kind: DecisionKind, question: &str, at: i64) -> AgentDecision {
+    let options = if kind == DecisionKind::Question {
+        vec!["ship it".to_owned(), "wait".to_owned()]
+    } else {
+        Vec::new()
+    };
     AgentDecision {
         decision: DecisionId::from_u128(n),
         thread,
@@ -1477,11 +1483,7 @@ fn raised(n: u128, thread: ThreadId, kind: DecisionKind, question: &str, at: i64
         task: None,
         kind,
         question: question.to_owned(),
-        options: if kind == DecisionKind::Question {
-            vec!["ship it".to_owned(), "wait".to_owned()]
-        } else {
-            Vec::new()
-        },
+        options,
         raised_at: Timestamp(at),
     }
 }

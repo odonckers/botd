@@ -1,5 +1,5 @@
 //! `invariant.config_holds_no_secrets`, as far as this crate reaches: no value
-//! of `providers.<instance>.env`, and no rejected value of a key that names a
+//! of `profiles.<profile>.env`, and no rejected value of a key that names a
 //! credential, appears in anything this crate prints.
 
 mod common;
@@ -61,7 +61,7 @@ fn printed(result: &Result<Effective, Error>) -> Vec<String> {
                 out.push(s.to_string());
                 out.push(format!("{s:?}"));
             }
-            for key in ["providers.work.env", "providers.work.env.NAME"] {
+            for key in ["profiles.work.env", "profiles.work.env.NAME"] {
                 match e.get(key) {
                     Ok(s) => out.extend([s.to_string(), format!("{s:?}")]),
                     Err(d) => out.extend([d.to_string(), format!("{d:?}")]),
@@ -109,13 +109,13 @@ proptest! {
         let file = paths.path(Location::ConfigFile);
         let quoted = toml_string(&value);
         let table = format!("{{ NAME = {quoted} }}");
-        let driver = "[providers.work]\ndriver = \"claude\"\n";
+        let driver = "[profiles.work]\nharness = \"claude\"\n";
 
         // Through the file.
         let text = format!("{driver}env = {table}\n");
         write(&paths, &text);
         let loaded = load(&paths, &[], &[]);
-        let env = &loaded.as_ref().unwrap().config.providers["work"].settings.env;
+        let env = &loaded.as_ref().unwrap().config.profiles["work"].settings.env;
         prop_assert_eq!(env["NAME"].expose_secret(), value.as_str());
         prop_assert_eq!(env["NAME"].to_string(), "<redacted>");
         assert_hidden(&marker, "a file", &printed(&loaded))?;
@@ -123,7 +123,7 @@ proptest! {
 
         // Through `set`, then a load of what it wrote.
         write(&paths, driver);
-        botd_config::set(&file, "providers.work.env", &table, || {}).unwrap();
+        botd_config::set(&file, "profiles.work.env", &table, || {}).unwrap();
         prop_assert!(fs::read_to_string(&file).unwrap().contains(&marker));
         let loaded = load(&paths, &[], &[]);
         prop_assert!(loaded.is_ok());
@@ -131,13 +131,13 @@ proptest! {
 
         // Through `-c`.
         write(&paths, driver);
-        let flags = [format!("providers.work.env={table}")];
+        let flags = [format!("profiles.work.env={table}")];
         let loaded = load(&paths, &[], &flags);
         prop_assert!(loaded.is_ok());
         assert_hidden(&marker, "-c", &printed(&loaded))?;
 
         // Through `BOTD_*`, which cannot set a map table's keys.
-        let loaded = load(&paths, &[("BOTD_PROVIDERS_WORK_ENV", value.as_str())], &[]);
+        let loaded = load(&paths, &[("BOTD_PROFILES_WORK_ENV", value.as_str())], &[]);
         prop_assert!(loaded.is_err());
         assert_hidden(&marker, "BOTD_*", &printed(&loaded))?;
 
@@ -159,11 +159,11 @@ proptest! {
         }
         write(&paths, driver);
         let invalid_text = [
-            ("providers.work.env", value.clone()),
-            ("providers.work.env", format!("{{ NAME = [{quoted}] }}")),
-            ("providers.work.env", format!("{{ NAME = \"{value}")),
-            ("providers.work.env_files", format!("{{ NAME = {quoted} }}")),
-            ("providers.work.inherit_env", format!("{value}-")),
+            ("profiles.work.env", value.clone()),
+            ("profiles.work.env", format!("{{ NAME = [{quoted}] }}")),
+            ("profiles.work.env", format!("{{ NAME = \"{value}")),
+            ("profiles.work.env_files", format!("{{ NAME = {quoted} }}")),
+            ("profiles.work.inherit_env", format!("{value}-")),
         ];
         for (key, text) in &invalid_text {
             let error = botd_config::set(&file, key, text, || {}).unwrap_err();
@@ -186,16 +186,16 @@ fn the_schema_marks_env_values_secret() {
         .filter(|(_, d)| d.kind.holds_secrets())
         .map(|(p, _)| p)
         .collect();
-    assert_eq!(secret_values, ["providers.<instance>.env"]);
+    assert_eq!(secret_values, ["profiles.<profile>.env"]);
 
     let schema = describe::json_schema(FileKind::Config);
     assert_eq!(schema.matches("\"x-botd-secret-values\": true").count(), 1);
     let tables = describe::reference_tables();
-    let (_, providers) = tables
+    let (_, profiles) = tables
         .iter()
-        .find(|(id, _)| id == "config.providers")
+        .find(|(id, _)| id == "config.profiles")
         .unwrap();
-    let env_row = providers
+    let env_row = profiles
         .lines()
         .find(|l| l.starts_with("| `env` "))
         .unwrap();

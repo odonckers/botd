@@ -990,6 +990,7 @@
   },
   {
     "payload": {
+      "hops": 1,
       "item": "00000000-0000-0000-0000-0000000001b1",
       "source": {
         "task": "00000000-0000-0000-0000-00000000007a",
@@ -1004,12 +1005,55 @@
   },
   {
     "payload": {
+      "hops": 2,
       "item": "00000000-0000-0000-0000-0000000001b2",
       "source": {
         "from": "00000000-0000-0000-0000-0000000000b2",
         "type": "message"
       },
       "text": "Which branch?",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "hops": 1,
+      "item": "00000000-0000-0000-0000-0000000001b5",
+      "source": {
+        "from": "00000000-0000-0000-0000-0000000000b2",
+        "type": "bot_message"
+      },
+      "text": "Message from bot writer.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "hops": 2,
+      "item": "00000000-0000-0000-0000-0000000001b6",
+      "source": {
+        "from": "00000000-0000-0000-0000-0000000000b2",
+        "type": "escalation"
+      },
+      "text": "Escalation from bot writer.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "hops": 1,
+      "item": "00000000-0000-0000-0000-0000000001b7",
+      "source": {
+        "handed": "00000000-0000-0000-0000-00000000007e",
+        "type": "handed_off"
+      },
+      "text": "The task you handed over ended.",
       "type": "inbox_queued"
     },
     "schema_version": 3,
@@ -1078,6 +1122,25 @@
   },
   {
     "payload": {
+      "decision": "00000000-0000-0000-0000-0000000000d5",
+      "gate": {
+        "arguments": {
+          "bot": "writer",
+          "text": "Please draft it."
+        },
+        "hops": 2,
+        "tool": "message_bot"
+      },
+      "kind": "approval",
+      "question": "Message to bot `writer`:\n\nPlease draft it.",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
       "decision": "00000000-0000-0000-0000-0000000000d2",
       "kind": "question",
       "question": "Why is the build red?",
@@ -1092,6 +1155,21 @@
       "decision": "00000000-0000-0000-0000-0000000000d3",
       "kind": "attention",
       "question": "The memory server could not be reached.",
+      "type": "decision_raised"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "bot": "00000000-0000-0000-0000-0000000000b0",
+      "cause": "hop_limit",
+      "decision": "00000000-0000-0000-0000-0000000000d6",
+      "kind": "attention",
+      "options": [
+        "ok"
+      ],
+      "question": "A chain of steps between bots reached the limit.",
       "type": "decision_raised"
     },
     "schema_version": 3,
@@ -1144,6 +1222,7 @@
   {
     "payload": {
       "carries": "00000000-0000-0000-0000-0000000001b0",
+      "hops": 1,
       "item": "00000000-0000-0000-0000-000000000203",
       "message": {
         "text": "New task: port the lexer"
@@ -1206,6 +1285,7 @@
   {
     "payload": {
       "first": {
+        "hops": 1,
         "item": "00000000-0000-0000-0000-000000000200",
         "message": {
           "text": "Port the lexer."
@@ -1233,6 +1313,48 @@
         "shell"
       ],
       "type": "worker_started"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Check the facts in the post.",
+      "chain": [
+        "00000000-0000-0000-0000-0000000000b0"
+      ],
+      "handed": "00000000-0000-0000-0000-00000000007e",
+      "hops": 1,
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "title": "check the facts",
+      "to": "00000000-0000-0000-0000-0000000000b2",
+      "type": "task_handed_off"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Check the facts in the post.",
+      "hops": 1,
+      "origin": {
+        "bot": "00000000-0000-0000-0000-0000000000b1",
+        "chain": [
+          "00000000-0000-0000-0000-0000000000b1"
+        ]
+      },
+      "task": "00000000-0000-0000-0000-00000000007e",
+      "title": "check the facts",
+      "type": "task_received"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "handed": "00000000-0000-0000-0000-00000000007e",
+      "outcome": "done: all true",
+      "type": "handed_off_ended"
     },
     "schema_version": 3,
     "stream": "bot:00000000-0000-0000-0000-0000000000b0"

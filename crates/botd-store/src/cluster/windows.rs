@@ -229,3 +229,42 @@ pub(super) fn stop_leftover(bins: &Binaries, data: &Path) -> Result<(), ClusterE
 pub(super) fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
+
+/// The port the cluster in `spec` listens on, from the fourth line of the
+/// `postmaster.pid` it writes while it runs.
+fn running_port(spec: &ClusterSpec) -> Option<u16> {
+    let text = fs::read_to_string(spec.data_dir.join("postmaster.pid")).ok()?;
+    text.lines().nth(3)?.trim().parse().ok()
+}
+
+/// The cluster's database on the loopback port it runs on.
+pub(super) fn attach(spec: &ClusterSpec, password: Option<&str>) -> Result<Target, ClusterError> {
+    let port = running_port(spec).ok_or_else(|| {
+        ClusterError::Failed(format!(
+            "no PostgreSQL runs in {}: it has no postmaster.pid naming a port",
+            spec.data_dir.display()
+        ))
+    })?;
+    Ok(Target::loopback(port, ROLE, DATABASE, password))
+}
+
+/// Whether something listens on the port the cluster's `postmaster.pid`
+/// names.
+pub(super) fn answers(spec: &ClusterSpec) -> bool {
+    running_port(spec).is_some_and(|port| {
+        std::net::TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            std::time::Duration::from_secs(1),
+        )
+        .is_ok()
+    })
+}
+
+/// The loopback address the cluster runs on, or that it picks one when it
+/// starts.
+pub(super) fn listens_on(spec: &ClusterSpec) -> String {
+    running_port(spec).map_or_else(
+        || "127.0.0.1, on a port chosen at start".to_owned(),
+        |port| format!("127.0.0.1:{port}"),
+    )
+}

@@ -18,10 +18,10 @@ use botd_server::Server;
 use support::*;
 use tokio::sync::oneshot;
 
-/// Runs this test binary as the fake provider when it was started as one.
+/// Runs this test binary as the fake harness when it was started as one.
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -71,7 +71,7 @@ async fn hello_reports_the_log_and_another_version_is_refused() {
     match recv(&mut client).await {
         ServerFrame::Response(r) => {
             assert_eq!(r.id, CallId(1));
-            assert!(matches!(r.body, ResponseBody::Server(info) if info.providers.is_empty()));
+            assert!(matches!(r.body, ResponseBody::Server(info) if info.profiles.is_empty()));
         }
         other => panic!("{other:?}"),
     }
@@ -599,7 +599,7 @@ async fn a_server_that_fails_to_start_stops_the_postgres_it_started() {
 
 /// `store.inline_limit` is a live key: a reload applies it to the steps
 /// written after it. A refused command's step holds the command, so it is
-/// a body of a known size without a provider.
+/// a body of a known size without a harness.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reloaded_inline_limit_applies_to_the_next_step() {
     let db = TestDatabase::new();
@@ -665,7 +665,7 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
 /// writes nothing again.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread() {
-    let running = Running::start_with_provider().await;
+    let running = Running::start_with_profile().await;
     let config = running.paths.dir(botd_config::Dir::Config).to_owned();
     assert!(config.join("bots/chief.toml").is_file());
     assert!(config.join("bots/chief.soul.md").is_file());
@@ -704,7 +704,7 @@ async fn the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread() 
 /// a file that cannot be used leaves its bot as it was.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bot_file_changed_while_the_server_runs_changes_the_shell() {
-    let running = Running::start_with_provider().await;
+    let running = Running::start_with_profile().await;
     let bots = running.paths.path(Location::Bots);
     let mut client = running.connect().await;
     let shell = shell_snapshot(&mut client, 1).await;
@@ -757,7 +757,7 @@ async fn a_bot_file_changed_while_the_server_runs_changes_the_shell() {
 /// `describe_server`, with no change to a file.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reloaded_default_model_reaches_the_bots_that_take_it() {
-    let running = Running::start_with_provider().await;
+    let running = Running::start_with_profile().await;
     let (_other, _, reloaded) = setup(
         running.database(),
         &[
@@ -801,7 +801,7 @@ async fn a_reloaded_default_model_reaches_the_bots_that_take_it() {
 /// it can.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bots_directory_that_cannot_be_listed_removes_no_bot() {
-    let running = Running::start_with_provider().await;
+    let running = Running::start_with_profile().await;
     let bots = running.paths.path(Location::Bots);
     let chief = std::fs::read_to_string(bots.join("chief.toml")).unwrap();
     let soul = std::fs::read_to_string(bots.join("chief.soul.md")).unwrap();
@@ -940,7 +940,7 @@ async fn the_operator_reads_and_prunes_the_activity_log() {
 /// it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_is_filed_listed_read_and_cancelled_over_the_wire() {
-    let running = Running::start_with_provider().await;
+    let running = Running::start_with_profile().await;
     let mut client = running.connect().await;
     let shell = shell_snapshot(&mut client, 1).await;
     assert_eq!(shell.tasks.len(), 0);
@@ -1021,7 +1021,7 @@ async fn a_task_is_filed_listed_read_and_cancelled_over_the_wire() {
 /// Each way a task request fails has the code the page gives it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_request_that_cannot_be_filed_fails_with_the_code_the_page_names() {
-    let running = Running::start_with_provider().await;
+    let running = Running::start_with_profile().await;
     let known = submitted(ask(&running, submit(1, Some("chief"), "Real work.")).await).0;
 
     let nobody = ask(&running, submit(2, Some("nobody"), "Work.")).await;
@@ -1217,7 +1217,12 @@ async fn a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools() {
             "withdraw_decision",
             "create_subtask",
             "report_task",
-            "file_capture"
+            "file_capture",
+            "list_bots",
+            "message_bot",
+            "hand_off_task",
+            "escalate",
+            "create_bot"
         ]
     );
 

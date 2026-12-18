@@ -3,8 +3,8 @@
 //! something needs the person to act.
 
 use botd_domain::{
-    Attention, Bot, BotId, DecisionId, DecisionKind, EngineCommand, InboxSource, Raise, Rejection,
-    TaskPhase, TurnId,
+    Attention, Bot, BotId, DecisionId, EngineCommand, InboxSource, Raise, Rejection, TaskPhase,
+    TurnId,
 };
 
 use super::{Actor, Fatal, Handout};
@@ -37,7 +37,7 @@ impl Actor {
             Subject::Task(task) => bot
                 .task(task)
                 .filter(|t| t.phase() == TaskPhase::Queued)
-                .map(|t| bots::task_item(self.id, t)),
+                .map(|t| bots::task_item(self.id, t, &self.shared.bots.directory())),
             Subject::Capture(capture) => self
                 .state
                 .thread()
@@ -85,13 +85,10 @@ impl Actor {
         &self,
         command: &EngineCommand,
     ) -> Result<Option<Rejection>, Fatal> {
-        let EngineCommand::RaiseDecision {
-            raise: Raise::Question {
-                task: Some(task), ..
-            },
-            ..
-        } = command
-        else {
+        let EngineCommand::RaiseDecision { raise, .. } = command else {
+            return Ok(None);
+        };
+        let Some(task) = raise.task() else {
             return Ok(None);
         };
         let Some(bot) = self.role().bot() else {
@@ -100,8 +97,8 @@ impl Actor {
         let state = self.bot_stream(bot).await?;
         Ok(state
             .bot()
-            .map_or(Some(Rejection::NoSuchTask { task: *task }), |b| {
-                b.open_task(*task).err()
+            .map_or(Some(Rejection::NoSuchTask { task }), |b| {
+                b.open_task(task).err()
             }))
     }
 
@@ -126,7 +123,7 @@ impl Actor {
         };
         let questions = thread
             .open_decisions()
-            .filter(|d| d.kind() == DecisionKind::Question);
+            .filter(|d| d.kind().attention().is_none());
         for decision in questions {
             // The new thread's question has an id of its own, from the old
             // one's, so asking twice asks once.

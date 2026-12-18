@@ -9,8 +9,8 @@
 use std::fmt::Write as _;
 
 use botd_domain::{
-    Bot, BotEngineCommand, BotId, BotName, Capture, CommandId, EngineCommand, INBOX_LIMIT, InboxId,
-    InboxSource, ProjectSelector, Task, Thread, ThreadId,
+    Bot, BotEngineCommand, BotId, BotName, Capture, CommandId, EngineCommand, Hops, INBOX_LIMIT,
+    InboxId, InboxSource, ProjectSelector, Task, Thread, ThreadId,
 };
 use botd_store::Outcome;
 use uuid::Uuid;
@@ -79,6 +79,7 @@ pub(crate) fn capture_item(thread: ThreadId, bot: &Bot, capture: &Capture) -> En
             capture: capture.id(),
         },
         text: capture_text(bot, capture),
+        hops: Hops::ZERO,
     }
 }
 
@@ -151,10 +152,11 @@ mod tests {
 
     use botd_domain::{
         BotEngineCommand, BotId, BotName, BotStream, ModelId, ModelSelection, PermissionMode,
-        ProjectId, ProviderInstanceId, ThreadOrigin, ThreadSpec, ThreadStream, Tools,
+        ProfileId, ProjectId, ThreadOrigin, ThreadSpec, ThreadStream, Tools,
     };
 
     use super::*;
+    use crate::access::Directory;
     use crate::bots;
 
     const BOT: BotId = BotId::from_u128(0xb0);
@@ -169,7 +171,7 @@ mod tests {
             spec: ThreadSpec {
                 project: ProjectId::from_u128(0x1),
                 title: "chief".to_owned(),
-                provider: ProviderInstanceId("fake".to_owned()),
+                profile: ProfileId("fake".to_owned()),
                 model: ModelSelection {
                     model: ModelId("m".to_owned()),
                     options: BTreeMap::default(),
@@ -203,7 +205,7 @@ mod tests {
     /// The standing thread as the bot's stream says it is made.
     fn made(state: &BotStream) -> ThreadStream {
         let mut thread = ThreadStream::new(STANDING);
-        for command in bots::creation(state, STANDING).unwrap() {
+        for command in bots::creation(state, STANDING, &Directory::empty()).unwrap() {
             for event in thread.decide_engine(&command).unwrap() {
                 thread.apply(&event, botd_domain::Timestamp(1)).unwrap();
             }
@@ -242,7 +244,7 @@ mod tests {
     fn a_capture_a_thread_does_not_hold_is_queued_until_the_bot_files_it() {
         let mut state = declared();
         let mut thread = ThreadStream::new(STANDING);
-        for command in bots::creation(&state, STANDING).unwrap() {
+        for command in bots::creation(&state, STANDING, &Directory::empty()).unwrap() {
             for event in thread.decide_engine(&command).unwrap() {
                 thread.apply(&event, botd_domain::Timestamp(1)).unwrap();
             }
@@ -250,8 +252,9 @@ mod tests {
         let capture = store(&mut state, 2, "Note this.");
         let bot = state.bot().unwrap();
         let held = thread.thread().unwrap();
-        let Some(EngineCommand::QueueInbox { item, source, text }) =
-            queue_capture(held, bot, capture)
+        let Some(EngineCommand::QueueInbox {
+            item, source, text, ..
+        }) = queue_capture(held, bot, capture)
         else {
             panic!("the capture is queued");
         };

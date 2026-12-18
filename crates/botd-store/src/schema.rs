@@ -14,7 +14,7 @@ pub const SCHEMA_VERSION: u32 = 3;
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
 /// drops every `rm_` table and rebuilds them from the log.
-pub const READ_MODEL_VERSION: u32 = 4;
+pub const READ_MODEL_VERSION: u32 = 5;
 
 /// The table every write transaction locks, in `EXCLUSIVE` mode, before it
 /// reads anything: `LOCK TABLE botd_write_lock IN EXCLUSIVE MODE`. It makes
@@ -247,7 +247,8 @@ WHERE s.phase = 'start';
 /// which the events index, the policy and the `activity` view share.
 ///
 /// This migration makes the table, the policies, the helper functions and the
-/// prune function, which need no role to exist. The roles, and the login that
+/// prune function, which need no role to exist. [`HARDENING`] takes the right
+/// to call them away from `PUBLIC`. The roles, and the login that
 /// reaches them, are made by `botd_ensure_log_roles` and its siblings, which
 /// need `CREATEROLE`, when a reader first asks. The owner of the tables, and
 /// a superuser, are not subject to the policies, so the engine reads and
@@ -410,11 +411,9 @@ BEGIN
     RETURN removed;
 END
 $$;
-REVOKE ALL ON FUNCTION botd_prune_steps(timestamptz) FROM PUBLIC;
 
 CREATE FUNCTION botd_role_tag() RETURNS text LANGUAGE sql STABLE
     AS $$ SELECT 'botd_' || left(replace(value, '-', ''), 12) FROM meta WHERE key = 'log_id' $$;
-REVOKE ALL ON FUNCTION botd_role_tag() FROM PUBLIC;
 
 -- The base role and the login, and the SELECT grants the readers inherit.
 -- Called with the SCRAM verifier of the login's password, so the password
@@ -438,7 +437,6 @@ BEGIN
     RETURN login;
 END
 $$;
-REVOKE ALL ON FUNCTION botd_ensure_log_roles(text) FROM PUBLIC;
 
 -- A reader's role, made if it is missing. The login may grant the role to
 -- itself, which is how a query reaches it for the length of one transaction.
@@ -461,11 +459,9 @@ BEGIN
     RETURN reader;
 END
 $$;
-REVOKE ALL ON FUNCTION botd_make_reader(text, text) FROM PUBLIC;
 
 CREATE FUNCTION botd_ensure_session_role(session text) RETURNS text LANGUAGE sql
     AS $$ SELECT botd_make_reader('s', session) $$;
-REVOKE ALL ON FUNCTION botd_ensure_session_role(text) FROM PUBLIC;
 
 -- A bot's role, reaching the bot and exactly the bots in `oversees`: the
 -- list replaces whatever the role reached before.
@@ -481,15 +477,34 @@ BEGIN
     RETURN me;
 END
 $$;
+"#;
+
+/// Takes the right to call botd's functions, and to take an advisory lock,
+/// away from `PUBLIC`, which a function has by default.
+///
+/// It is not a migration. It runs on every open of the store and when the
+/// activity log's login is made, and after a restore, so a database that lost
+/// its privileges, to `pg_restore --no-acl` or to a hand restore, has them
+/// again at the next open, though its schema version says no migration is
+/// due. It is idempotent, and runs in the migration's transaction. Only the
+/// owner of a function, or a superuser, may revoke its privileges: for anyone
+/// else this does nothing.
+///
+/// A reader role must not call the `botd_` functions, which make roles,
+/// change what a bot reaches and delete steps. botd's writers lock a table no
+/// reader may lock, and take no advisory lock, so a reader that takes one
+/// blocks no writer. The functions that take one are still taken away from
+/// `PUBLIC`: a lock only the owner can name is one less thing an agent's
+/// statement can hold, and a lock taken for the session would outlive the
+/// question that took it. The release functions stay callable.
+pub(crate) const HARDENING: &str = "
+REVOKE ALL ON FUNCTION botd_prune_steps(timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_role_tag() FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_ensure_log_roles(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_make_reader(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION botd_ensure_session_role(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION botd_ensure_bot_role(text, text[]) FROM PUBLIC;
 
--- botd's writers lock a table no reader may lock, and take no advisory lock,
--- so a reader that takes one blocks no writer. The functions that take one
--- are still taken away from PUBLIC, where this role may: a lock only the
--- owner can name is one less thing an agent's statement can hold, and a lock
--- taken for the session would outlive the question that took it. Only the
--- owner of a function, or a superuser, may revoke its privileges: for anyone
--- else this does nothing. The release functions stay callable.
 DO $$
 DECLARE
     f regprocedure;
@@ -508,7 +523,7 @@ EXCEPTION WHEN insufficient_privilege THEN
     NULL;
 END
 $$;
-"#;
+";
 
 /// The read-model tables of [`READ_MODEL_VERSION`]. Every name starts with
 /// `rm_`, which is how a rebuild finds the tables to drop.
@@ -525,7 +540,7 @@ CREATE TABLE rm_threads (
     thread_id text COLLATE "C" PRIMARY KEY,
     project_id text NOT NULL,
     title text NOT NULL,
-    provider text NOT NULL,
+    profile text NOT NULL,
     model text NOT NULL,
     permission_mode text NOT NULL,
     archived boolean NOT NULL,
@@ -546,10 +561,10 @@ CREATE TABLE rm_bots (
     name text NOT NULL,
     description text NOT NULL,
     standing_thread text,
-    standing_provider text,
+    standing_profile text,
     removed boolean NOT NULL,
     created_at bigint NOT NULL,
-    CHECK ((standing_thread IS NULL) = (standing_provider IS NULL))
+    CHECK ((standing_thread IS NULL) = (standing_profile IS NULL))
 );
 
 CREATE INDEX rm_threads_activity ON rm_threads (last_activity_at, thread_id);
@@ -609,3 +624,6 @@ pub(crate) const META_SCHEMA_VERSION: &str = "schema_version";
 pub(crate) const META_LOG_ID: &str = "log_id";
 pub(crate) const META_READ_MODEL_VERSION: &str = "read_model_version";
 pub(crate) const META_EVENT_SCHEMA_VERSION: &str = "event_schema_version";
+/// The password of the login agents' questions use. A restore removes it, and
+/// the next open of the log makes another.
+pub(crate) const META_LOGIN_PASSWORD: &str = "log_login_password";

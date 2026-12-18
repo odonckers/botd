@@ -11,8 +11,8 @@ use support::THREAD;
 use support::{Env, PROJECT, create_thread, send, turn, wait_phase};
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 const SCRIPT: &str = "
