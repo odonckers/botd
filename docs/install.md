@@ -1,13 +1,36 @@
 ---
 title: Install
-description: Install botd with Homebrew or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
+description: Install botd with one command, Homebrew or Cargo, or build it from source, start the daemon, and open your first session from the bot TUI or the command line.
 ---
 
-Install botd with Homebrew or Cargo, or build it from source.
+Install botd with one command, Homebrew or Cargo, or build it from source.
+
+## Install with the script
+
+On macOS or Linux, on Intel or Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
+
+```sh
+curl -fsSL https://botd.sh/install.sh | sh
+```
+
+The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd`, `bot` and `botmemd` into `$XDG_BIN_HOME`, or `~/.local/bin` when that is unset. It never uses `sudo`. When that folder is not on your `PATH`, it prints the line to add.
+
+Two environment variables change what it does. Pass them to `sh`, not `curl`:
+
+| Variable | Effect |
+| --- | --- |
+| `BOTD_VERSION` | Installs that release, such as `0.1.0`, instead of the latest. |
+| `BOTD_INSTALL_DIR` | Installs into that folder. Wins over `XDG_BIN_HOME`. |
+
+```sh
+curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
+```
+
+Run it again to upgrade. To uninstall, delete the three commands. Read the script before you run it: it is [`site/public/install.sh`](https://github.com/odonckers/botd/blob/main/site/public/install.sh). The Linux builds need glibc; on Alpine and other musl systems, build from source.
 
 ## Install with Homebrew
 
-From the first release on, botd is in the `odonckers/tap` tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
+botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
 
 ```sh
 brew install odonckers/tap/botd
@@ -17,7 +40,7 @@ The formula installs `botd`, `bot` and `botmemd`. `brew upgrade botd` moves to a
 
 ## Install with Cargo
 
-From the first release on, botd is on [crates.io](https://crates.io/crates/botd). With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), Cargo downloads the release's binaries:
+botd is on [crates.io](https://crates.io/crates/botd). With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), Cargo downloads the release's binaries:
 
 ```sh
 cargo binstall botd
@@ -30,8 +53,6 @@ cargo install --locked botd
 ```
 
 Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`.
-
-Until the first release, build botd from source.
 
 ## Build from source
 

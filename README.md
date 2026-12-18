@@ -25,7 +25,13 @@ botd is a backing daemon for bots that anyone, a person or an agent, can attach 
 
 ## Install
 
-From the first release on, install botd with [Homebrew](https://brew.sh), on macOS or Linux:
+On macOS or Linux, install the latest release into `~/.local/bin`, or `$XDG_BIN_HOME` when it is set:
+
+```sh
+curl -fsSL https://botd.sh/install.sh | sh
+```
+
+Or with [Homebrew](https://brew.sh):
 
 ```sh
 brew install odonckers/tap/botd
@@ -38,7 +44,7 @@ cargo binstall botd          # downloads the release's binaries
 cargo install --locked botd  # builds them
 ```
 
-Until then, build it from source.
+Or build it from source. See [Install](./docs/install.md) for each way.
 
 ## Build
 

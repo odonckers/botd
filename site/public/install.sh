@@ -1,0 +1,164 @@
+#!/bin/sh
+# Installs botd, bot and botmemd from a GitHub release of odonckers/botd.
+#
+#   curl -fsSL https://botd.sh/install.sh | sh
+#
+# It downloads the archive for this machine, checks it against the release's
+# SHA-256, and copies the three commands into $XDG_BIN_HOME, or ~/.local/bin
+# when that is unset. It never uses sudo and writes nothing else.
+#
+# Settings, as environment variables:
+#   BOTD_VERSION      A release, such as 0.1.0. The latest when unset.
+#   BOTD_INSTALL_DIR  Where the commands go. Wins over XDG_BIN_HOME.
+#
+# Pass them to sh, not curl:
+#   curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
+#
+# The source is site/public/install.sh in https://github.com/odonckers/botd.
+
+# Everything is in functions, called on the last line, so a download cut off
+# part way runs nothing.
+
+set -eu
+
+repo="https://github.com/odonckers/botd"
+commands="bot botd botmemd"
+
+say() {
+  printf 'botd: %s\n' "$*"
+}
+
+fail() {
+  printf 'botd: %s\n' "$*" >&2
+  exit 1
+}
+
+need() {
+  command -v "$1" > /dev/null 2>&1 || fail "needs $1, which is not installed"
+}
+
+# Prints the release target for this machine: darwin-arm64, darwin-x64,
+# linux-arm64 or linux-x64.
+target() {
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  case "$os" in
+    Darwin)
+      os=darwin
+      # A shell under Rosetta reports x86_64 on an Arm Mac. Take the Arm build.
+      if [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2> /dev/null || true)" = 1 ]; then
+        arch=arm64
+      fi
+      ;;
+    Linux)
+      os=linux
+      # The Linux builds link glibc.
+      if ldd --version 2>&1 | grep -qi musl; then
+        fail "the Linux builds need glibc, and this system uses musl. Build from source: $repo#install"
+      fi
+      ;;
+    *) fail "no build for $os. botd runs on macOS and Linux." ;;
+  esac
+  case "$arch" in
+    x86_64 | amd64) arch=x64 ;;
+    arm64 | aarch64) arch=arm64 ;;
+    *) fail "no build for $arch. Build from source: $repo#install" ;;
+  esac
+  printf '%s-%s\n' "$os" "$arch"
+}
+
+# download <url> <file>
+download() {
+  if command -v curl > /dev/null 2>&1; then
+    curl --proto '=https' --tlsv1.2 -fsSL -o "$2" "$1"
+  elif command -v wget > /dev/null 2>&1; then
+    wget --https-only -q -O "$2" "$1"
+  else
+    fail "needs curl or wget"
+  fi
+}
+
+# Prints the SHA-256 of a file.
+sha256() {
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  elif command -v shasum > /dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  else
+    fail "needs sha256sum or shasum to check the download"
+  fi
+}
+
+main() {
+  need uname
+  need tar
+  need mktemp
+
+  target="$(target)"
+  version="${BOTD_VERSION:-}"
+  version="${version#v}"
+  if [ -n "$version" ]; then
+    base="$repo/releases/download/v$version"
+  else
+    base="$repo/releases/latest/download"
+  fi
+
+  if [ -n "${BOTD_INSTALL_DIR:-}" ]; then
+    dir="$BOTD_INSTALL_DIR"
+  elif [ -n "${XDG_BIN_HOME:-}" ]; then
+    dir="$XDG_BIN_HOME"
+  else
+    [ -n "${HOME:-}" ] || fail "HOME is not set. Set BOTD_INSTALL_DIR."
+    dir="$HOME/.local/bin"
+  fi
+
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT INT TERM
+
+  archive="botd-$target.tar.gz"
+  say "downloading ${version:-the latest release} for $target"
+  download "$base/$archive" "$tmp/$archive" ||
+    fail "could not download $base/$archive"
+  download "$base/$archive.sha256" "$tmp/$archive.sha256" ||
+    fail "could not download $base/$archive.sha256"
+
+  want="$(cut -d ' ' -f 1 < "$tmp/$archive.sha256")"
+  got="$(sha256 "$tmp/$archive")"
+  [ "$want" = "$got" ] || fail "checksum mismatch for $archive: expected $want, got $got"
+
+  mkdir -p "$tmp/out"
+  tar -xzf "$tmp/$archive" -C "$tmp/out"
+
+  mkdir -p "$dir"
+  for cmd in $commands; do
+    [ -f "$tmp/out/$cmd" ] || fail "$archive has no $cmd"
+    # Copy then rename, so a running botd keeps its old file.
+    cp "$tmp/out/$cmd" "$dir/.$cmd.new"
+    chmod 755 "$dir/.$cmd.new"
+    mv -f "$dir/.$cmd.new" "$dir/$cmd"
+  done
+
+  installed="$("$dir/botd" --version 2> /dev/null || true)"
+  say "installed ${installed:-botd}: $commands in $dir"
+
+  case ":${PATH:-}:" in
+    *":$dir:"*)
+      for cmd in $commands; do
+        found="$(command -v "$cmd" 2> /dev/null || true)"
+        if [ -n "$found" ] && [ "$found" != "$dir/$cmd" ]; then
+          say "$found comes first on PATH, so '$cmd' runs that one, not $dir/$cmd"
+        fi
+      done
+      ;;
+    *)
+      say "$dir is not on PATH. Add this line to your shell's startup file:"
+      # shellcheck disable=SC2016 # $PATH stays literal for the user to paste.
+      printf '\n  export PATH="%s:$PATH"\n\n' "$dir"
+      ;;
+  esac
+
+  say "if botd runs as a user service, run 'botd service install' again so it starts this version"
+  say "next: run 'bot'. Docs: https://botd.sh"
+}
+
+main "$@"
