@@ -7,9 +7,9 @@ use botd_domain::{CommandId, ProjectCommand, ProjectId};
 use botd_engine::testing::TestDatabase;
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
-    CallId, ClientFrame, ClientHello, CommandOutcome, ErrorCode, PROTOCOL_VERSION, RequestBody,
-    RequestFrame, ResponseBody, ResyncReason, Role, ServerFrame, ShellChange, SnapshotBody,
-    SubscriptionId, Target,
+    ActivityAnswer, ActivityFilter, ActivityQuery, CallId, ClientFrame, ClientHello,
+    CommandOutcome, ErrorCode, PROTOCOL_VERSION, RequestBody, RequestFrame, ResponseBody,
+    ResyncReason, Role, ServerFrame, ShellChange, SnapshotBody, SubscriptionId, Target,
 };
 use botd_server::Server;
 use tokio::net::UnixStream;
@@ -767,4 +767,110 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
     refuse(&mut client, 2).await;
     assert_eq!(attached(), "1", "the new limit applies to the next step");
     running.stop().await;
+}
+
+/// What the server answers the activity requests of the operator, which
+/// the connecting test is: the events its commands made, a statement, the
+/// refusals with their own codes, and a prune.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operator_reads_and_prunes_the_activity_log() {
+    let server = Running::start().await;
+    let mut stream = server.connect().await;
+    let create = RequestBody::ProjectCommand {
+        project: PROJECT,
+        command_id: command(1),
+        command: ProjectCommand::Create {
+            title: "demo".to_owned(),
+            root: "/srv/demo".to_owned(),
+        },
+    };
+    send(&mut stream, &request(1, create)).await;
+    assert!(matches!(recv(&mut stream).await, ServerFrame::Response(_)));
+
+    let ask = |id, query| request(id, RequestBody::QueryActivity { query });
+    let filter = ActivityQuery::Filter(Box::new(ActivityFilter {
+        kind: vec!["event.*".to_owned()],
+        ..ActivityFilter::default()
+    }));
+    send(&mut stream, &ask(2, filter)).await;
+    let ServerFrame::Response(r) = recv(&mut stream).await else {
+        panic!("a response");
+    };
+    let ResponseBody::Activity {
+        answer: ActivityAnswer::Rows { rows, next },
+    } = r.body
+    else {
+        panic!("rows, not {:?}", r.body);
+    };
+    assert_eq!(next, None);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].kind.starts_with("event."), "{:?}", rows[0]);
+
+    let sql = |statement: &str| ActivityQuery::Sql {
+        statement: statement.to_owned(),
+        limit: None,
+    };
+    send(&mut stream, &ask(3, sql("select 1 as one"))).await;
+    let ServerFrame::Response(r) = recv(&mut stream).await else {
+        panic!("a response");
+    };
+    assert_eq!(
+        r.body,
+        ResponseBody::Activity {
+            answer: ActivityAnswer::Sql {
+                columns: vec!["one".to_owned()],
+                rows: vec![vec![serde_json::json!(1)]],
+                truncated: false,
+            }
+        }
+    );
+
+    for (id, query, code) in [
+        (4, sql("delete from steps"), ErrorCode::NotReadOnly),
+        (
+            5,
+            ActivityQuery::Show {
+                id: "xyz".to_owned(),
+            },
+            ErrorCode::InvalidQuery,
+        ),
+    ] {
+        send(&mut stream, &ask(id, query)).await;
+        match recv(&mut stream).await {
+            ServerFrame::Error(e) => assert_eq!((e.id, e.code), (Some(CallId(id)), code), "{e:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    let prune = |before: &str| {
+        request(
+            7,
+            RequestBody::PruneActivity {
+                before: before.parse().unwrap(),
+            },
+        )
+    };
+    send(&mut stream, &prune("2020-01-01")).await;
+    let ServerFrame::Response(r) = recv(&mut stream).await else {
+        panic!("a response");
+    };
+    assert_eq!(r.body, ResponseBody::Pruned { steps: 0 });
+    // A time that is none never reaches the log: the frame does not decode.
+    let raw = br#"{"type":"request","id":8,"body":{"method":"prune_activity","before":"lately"}}"#;
+    let mut frame = u32::try_from(raw.len()).unwrap().to_be_bytes().to_vec();
+    frame.extend_from_slice(raw);
+    tokio::io::AsyncWriteExt::write_all(&mut stream, &frame)
+        .await
+        .unwrap();
+    match recv(&mut stream).await {
+        ServerFrame::Error(e) => {
+            assert_eq!(
+                (e.id, e.code),
+                (Some(CallId(8)), ErrorCode::Malformed),
+                "{e:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    server.stop().await;
 }

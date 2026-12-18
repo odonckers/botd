@@ -125,10 +125,12 @@ fn write_history(store: &mut Store) {
     );
 }
 
-/// Every row of `table`, as text, in text order.
+/// Every row of `table`, as text, in text order. When a row was written is
+/// the database's own and differs between two databases, so it is left out.
 fn rows(db: &TestDatabase, table: &str) -> Vec<String> {
-    db.session()
-        .column(&format!("SELECT r::text FROM {table} r ORDER BY 1"))
+    db.session().column(&format!(
+        "SELECT (to_jsonb(r) - 'written_at')::text FROM {table} r ORDER BY 1"
+    ))
 }
 
 /// The rows of `select`, every column as the text PostgreSQL prints, which

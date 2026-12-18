@@ -29,6 +29,7 @@ mod codec;
 mod connection;
 mod error;
 mod import;
+mod log;
 mod meta;
 mod read;
 mod record;
@@ -51,12 +52,13 @@ pub use cluster::{Cluster, ClusterError, ClusterSpec};
 pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;
+pub use log::{LogError, LogReader, MAX_ANSWER_BYTES, Pruned, STATEMENT_TIMEOUT_MS, Viewer};
 pub use read::{
     ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView, TurnView,
 };
 pub use record::{Recorder, RecorderSettings, RecorderStats};
 pub use redact::{MIN_SECRET_LEN, REDACTED, Redactor};
-pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK};
+pub use schema::{READ_MODEL_VERSION, SCHEMA_VERSION, WRITE_LOCK_TABLE};
 pub use store::{ReadHandle, RebuildReport, Store, StoreSettings};
 pub use stream::Stream;
 pub use target::{Target, TargetError};

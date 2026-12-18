@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use botd_domain::ThreadId;
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
@@ -16,6 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::time::timeout;
 
+use crate::activity;
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
 
 /// How long a quiet side waits before it sends a heartbeat, unless
@@ -27,6 +29,33 @@ pub const HEARTBEAT: Duration = Duration::from_secs(10);
 /// server stops reading the connection until one is answered, so a client
 /// that sends requests and reads nothing costs a bounded amount.
 pub(crate) const MAX_IN_FLIGHT: usize = 64;
+
+/// Who is on the other end, as the server decided from its process.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Caller {
+    /// The user, or something the user runs.
+    Operator,
+    /// A peer the server could not identify. It never reads the activity log.
+    Observer,
+    /// A provider's process or one it started.
+    Agent {
+        /// The thread of the provider process the ledger names. It is the
+        /// one thread the agent may read the activity of, and an entry that
+        /// names none gives the agent none.
+        thread: Option<ThreadId>,
+    },
+}
+
+impl Caller {
+    /// The role the hello tells the peer, and the role table goes by.
+    pub(crate) const fn role(self) -> Role {
+        match self {
+            Self::Operator => Role::Operator,
+            Self::Observer => Role::Observer,
+            Self::Agent { .. } => Role::Agent,
+        }
+    }
+}
 
 /// What every connection shares.
 pub(crate) struct Context {
@@ -40,9 +69,14 @@ pub(crate) struct Context {
 /// Whether `role` may send `request`. Every request is listed, so a new
 /// one is refused to everyone until someone decides who may send it.
 ///
-/// An agent may only describe the server. The server cannot yet tell which
-/// thread a provider process runs, so it cannot scope an agent's reads to
-/// its own thread and project, and gives it none.
+/// An agent may describe the server and read the activity of its own
+/// thread, which the request handler scopes to the thread the ledger names
+/// for its process. It reads nothing else, and changes nothing.
+///
+/// An observer is a peer the server could not identify. It may read the
+/// event log, as before, but not the activity log, which holds more than
+/// the events do: the prompts and replies in full, the memory calls and the
+/// refusals. Only the operator prunes.
 fn allowed(role: Role, request: &RequestBody) -> bool {
     let reader = matches!(role, Role::Operator | Role::Observer);
     match request {
@@ -50,11 +84,12 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::Subscribe { .. }
         | RequestBody::Unsubscribe { .. }
         | RequestBody::ItemOutput { .. } => reader,
-        RequestBody::ThreadCommand { .. } | RequestBody::ProjectCommand { .. } => {
-            role == Role::Operator
-        }
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
-        RequestBody::CurateMemory { .. } => role == Role::Operator,
+        RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
+        RequestBody::ThreadCommand { .. }
+        | RequestBody::ProjectCommand { .. }
+        | RequestBody::CurateMemory { .. }
+        | RequestBody::PruneActivity { .. } => role == Role::Operator,
     }
 }
 
@@ -63,7 +98,7 @@ pub(crate) async fn serve(
     context: Arc<Context>,
     reader: impl AsyncRead + Unpin,
     writer: impl AsyncWrite + Unpin + Send + 'static,
-    role: Role,
+    caller: Caller,
 ) {
     let conn = context.next.fetch_add(1, Ordering::Relaxed);
     let (outbox, inbox) = Outbox::new();
@@ -71,7 +106,7 @@ pub(crate) async fn serve(
     // Requests end with the connection's task, as when the server stops.
     let mut requests = tokio::task::JoinSet::new();
     let reading = async {
-        read(&context, conn, reader, &outbox, role, &mut requests).await;
+        read(&context, conn, reader, &outbox, caller, &mut requests).await;
         // A client that closed its side still gets the answers in flight.
         while requests.join_next().await.is_some() {}
         let _ = context.hub.send(hub::Msg::Disconnect { conn });
@@ -80,28 +115,32 @@ pub(crate) async fn serve(
     tokio::join!(reading, write(&context, conn, writer, inbox));
 }
 
-async fn read(
+/// What a connection that cannot go on is told.
+fn fail(code: ErrorCode, message: String) -> ServerFrame {
+    ServerFrame::Error(ErrorFrame {
+        id: None,
+        code,
+        message,
+    })
+}
+
+/// The hello exchange. `None` when the connection ends here, after the
+/// client was told why where it could be.
+async fn greet(
     context: &Arc<Context>,
     conn: ConnId,
-    mut reader: impl AsyncRead + Unpin,
+    reader: &mut (impl AsyncRead + Unpin),
     outbox: &Outbox,
-    role: Role,
-    requests: &mut tokio::task::JoinSet<()>,
-) {
-    let fail = |code, message: String| {
-        ServerFrame::Error(ErrorFrame {
-            id: None,
-            code,
-            message,
-        })
-    };
+    caller: Caller,
+) -> Option<()> {
     let silence = context.heartbeat * 3;
-    let hello = match timeout(silence, codec::read::<ClientFrame>(&mut reader)).await {
+    let hello = match timeout(silence, codec::read::<ClientFrame>(reader)).await {
         Ok(Ok(Some(Decoded::Frame(ClientFrame::Hello(hello))))) => hello,
-        Ok(Ok(None) | Err(_)) | Err(_) => return,
+        Ok(Ok(None) | Err(_)) | Err(_) => return None,
         Ok(Ok(Some(_))) => {
             let message = "the first frame must be a hello".to_owned();
-            return outbox.send(fail(ErrorCode::HelloRequired, message)).await;
+            outbox.send(fail(ErrorCode::HelloRequired, message)).await;
+            return None;
         }
     };
     if hello.protocol != PROTOCOL_VERSION {
@@ -114,7 +153,8 @@ async fn read(
             "the client speaks protocol {} and the server {PROTOCOL_VERSION}: {older}",
             hello.protocol
         );
-        return outbox.send(fail(ErrorCode::VersionMismatch, message)).await;
+        outbox.send(fail(ErrorCode::VersionMismatch, message)).await;
+        return None;
     }
     #[expect(
         clippy::redundant_closure_for_method_calls,
@@ -122,20 +162,40 @@ async fn read(
     )]
     let Ok(high_water) = context.engine.read(|r| r.high_water()).await else {
         let message = "the server cannot read its log; retry shortly".to_owned();
-        return outbox.send(fail(ErrorCode::NotReady, message)).await;
+        outbox.send(fail(ErrorCode::NotReady, message)).await;
+        return None;
     };
-    tracing::debug!(conn, client = %hello.client, ?role, "a client connected");
+    tracing::debug!(conn, client = %hello.client, role = ?caller.role(), "a client connected");
     outbox
         .send(ServerFrame::Hello(ServerHello {
             protocol: PROTOCOL_VERSION,
             server: context.info.name.clone(),
             log_id: context.engine.log_id(),
             high_water,
-            role,
+            role: caller.role(),
             heartbeat_ms: u64::try_from(context.heartbeat.as_millis()).unwrap_or(u64::MAX),
         }))
         .await;
+    Some(())
+}
+
+async fn read(
+    context: &Arc<Context>,
+    conn: ConnId,
+    mut reader: impl AsyncRead + Unpin,
+    outbox: &Outbox,
+    caller: Caller,
+    requests: &mut tokio::task::JoinSet<()>,
+) {
+    let silence = context.heartbeat * 3;
+    if greet(context, conn, &mut reader, outbox, caller)
+        .await
+        .is_none()
+    {
+        return;
+    }
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
+    let log_turn = Arc::new(tokio::sync::Mutex::new(()));
     loop {
         while requests.try_join_next().is_some() {}
         let frame = match timeout(silence, codec::read::<ClientFrame>(&mut reader)).await {
@@ -167,8 +227,11 @@ async fn read(
                 });
             }
             ClientFrame::Request(RequestFrame { id, body }) => {
-                if !allowed(role, &body) {
-                    let message = format!("a connection with the {role:?} role cannot do this");
+                if !allowed(caller.role(), &body) {
+                    let message = format!(
+                        "a connection with the {:?} role cannot do this",
+                        caller.role()
+                    );
                     outbox
                         .send(error(id, ErrorCode::Forbidden, message.to_lowercase()))
                         .await;
@@ -178,8 +241,9 @@ async fn read(
                     return;
                 };
                 let (context, outbox) = (Arc::clone(context), outbox.clone());
+                let log_turn = Arc::clone(&log_turn);
                 requests.spawn(async move {
-                    let frame = request(&context, conn, &outbox, id, body).await;
+                    let frame = request(&context, conn, &outbox, caller, &log_turn, id, body).await;
                     outbox.send(frame).await;
                     drop(permit);
                 });
@@ -194,6 +258,8 @@ async fn request(
     context: &Context,
     conn: ConnId,
     outbox: &Outbox,
+    caller: Caller,
+    log_turn: &tokio::sync::Mutex<()>,
     id: CallId,
     body: RequestBody,
 ) -> ServerFrame {
@@ -256,14 +322,15 @@ async fn request(
         RequestBody::CurateMemory { bot, mind, call } => {
             match context.engine.curate_memory(&bot, mind, call).await {
                 Ok(answer) => respond(ResponseBody::Memory { answer }),
-                Err(e) => {
-                    let code = match &e {
-                        MemoryError::Unsupported(_) => ErrorCode::Unsupported,
-                        MemoryError::MemoryUnavailable(_) => ErrorCode::MemoryUnavailable,
-                    };
-                    error(id, code, e.to_string())
-                }
+                Err(e) => error(id, memory_code(&e), e.to_string()),
             }
+        }
+        RequestBody::QueryActivity { query } => reply(
+            id,
+            activity::query(&context.engine, caller, log_turn, query).await,
+        ),
+        RequestBody::PruneActivity { before } => {
+            reply(id, activity::prune(&context.engine, before).await)
         }
         RequestBody::ThreadCommand {
             thread,
@@ -292,6 +359,21 @@ async fn request(
                 .dispatch_project(project, command_id, command)
                 .await,
         ),
+    }
+}
+
+/// The frame for an answer or the error that took its place.
+fn reply(id: CallId, answered: Result<ResponseBody, (ErrorCode, String)>) -> ServerFrame {
+    match answered {
+        Ok(body) => ServerFrame::Response(ResponseFrame { id, body }),
+        Err((code, message)) => error(id, code, message),
+    }
+}
+
+fn memory_code(error: &MemoryError) -> ErrorCode {
+    match error {
+        MemoryError::Unsupported(_) => ErrorCode::Unsupported,
+        MemoryError::MemoryUnavailable(_) => ErrorCode::MemoryUnavailable,
     }
 }
 
@@ -411,7 +493,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_agent_may_only_describe_the_server() {
+    fn an_agent_may_describe_the_server_and_read_the_activity_but_not_the_events() {
         let thread = ThreadId::from_u128(1);
         let reads = [
             RequestBody::Subscribe {
@@ -435,6 +517,29 @@ mod tests {
         }
         assert!(allowed(Role::Agent, &RequestBody::DescribeServer));
         assert!(!allowed(Role::Unknown, &reads[0]));
+    }
+
+    /// The operator asks and prunes, an agent only asks, and the rest do
+    /// neither: an observer is a peer the server could not identify.
+    #[test]
+    fn the_activity_log_is_read_by_operators_and_agents_and_pruned_by_operators() {
+        let query = RequestBody::QueryActivity {
+            query: botd_protocol::ActivityQuery::Show {
+                id: "00000000".to_owned(),
+            },
+        };
+        let prune = RequestBody::PruneActivity {
+            before: "30d".parse().unwrap(),
+        };
+        for (role, asks, prunes) in [
+            (Role::Operator, true, true),
+            (Role::Agent, true, false),
+            (Role::Observer, false, false),
+            (Role::Unknown, false, false),
+        ] {
+            assert_eq!(allowed(role, &query), asks, "{role:?} asking");
+            assert_eq!(allowed(role, &prune), prunes, "{role:?} pruning");
+        }
     }
 
     #[test]

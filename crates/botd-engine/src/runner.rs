@@ -42,7 +42,7 @@ use tokio::time::Instant;
 
 use crate::Shared;
 use crate::effects::Effect;
-use crate::steps::{self, ModelWait};
+use crate::steps::{self, ModelWait, WaitEnd};
 
 /// Provider calls carried out in order.
 pub(crate) enum Job {
@@ -453,7 +453,7 @@ impl Runner {
         if matches!(started, Step::Done(Ok(()))) {
             self.shared.steps.record(sent);
         } else if let Some(live) = self.session.as_mut() {
-            live.state.wait.stop("start_failed");
+            live.state.wait.stop(WaitEnd::StartFailed);
         }
         started
     }
@@ -519,7 +519,11 @@ impl Runner {
             trusted,
         } = self.place().await?;
         let started = steps::session_opened(self.thread, provider, &cwd);
-        let open = driver.open_session(OpenSession { cwd, trusted });
+        let open = driver.open_session(OpenSession {
+            cwd,
+            trusted,
+            thread: self.thread,
+        });
         let session = within(self.shared.timeouts.call, "open_session", open).await?;
         self.shared.steps.record(started);
         self.session = Some(Live {
@@ -582,7 +586,7 @@ impl Runner {
         };
         if matches!(outcome, Answered::Refused(_)) {
             if let Some(live) = self.session.as_mut() {
-                live.state.wait.stop("answer_refused");
+                live.state.wait.stop(WaitEnd::AnswerRefused);
             }
             self.end_turn(turn).await;
         }
@@ -722,7 +726,7 @@ impl Runner {
         for event in held {
             forward(&self.actor, &mut state, event).await;
         }
-        state.wait.stop("session_closed");
+        state.wait.stop(WaitEnd::SessionClosed);
         self.shared.steps.record(steps::session_closed(
             self.thread,
             &instance,

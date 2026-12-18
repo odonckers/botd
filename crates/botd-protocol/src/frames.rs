@@ -1,10 +1,10 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    BotName, CommandId, Delta, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind,
-    ModelSelection, PermissionMode, ProjectCommand, ProjectId, ProviderCapabilities,
-    ProviderInstanceId, Rejection, Sequence, StreamVersion, ThreadCommand, ThreadEvent, ThreadId,
-    ThreadStream, Timestamp,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, ItemId, ItemResult,
+    LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection, PermissionMode, ProjectCommand,
+    ProjectId, ProviderCapabilities, ProviderInstanceId, Rejection, Sequence, StreamVersion,
+    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -108,6 +108,13 @@ pub enum RequestBody {
         mind: Mind,
         call: MemoryCall,
     },
+    /// Reads the activity log as the connection's role: an operator reads
+    /// everything, an agent the rows of its own session or bot.
+    QueryActivity { query: ActivityQuery },
+    /// Deletes the steps recorded before an instant, which is a duration
+    /// ago, a date or an RFC 3339 instant. Never deletes an event. An
+    /// operator only.
+    PruneActivity { before: ActivityBound },
 }
 
 /// What a subscription follows.
@@ -220,6 +227,14 @@ pub enum ResponseBody {
     Memory {
         answer: MemoryAnswer,
     },
+    /// What the activity log holds for a `query_activity` request.
+    Activity {
+        answer: ActivityAnswer,
+    },
+    /// How many steps a `prune_activity` request deleted.
+    Pruned {
+        steps: u64,
+    },
 }
 
 /// What a command did.
@@ -321,6 +336,17 @@ pub enum ErrorCode {
     /// No memory server is configured, or it cannot be reached or did not
     /// answer in time.
     MemoryUnavailable,
+    /// An activity filter or statement is not valid. The message says
+    /// which, and where.
+    InvalidQuery,
+    /// The SQL tried to write or to change its role. Nothing ran.
+    NotReadOnly,
+    /// The query ran past its statement timeout and was cancelled.
+    TimedOut,
+    /// The activity log cannot be read as the connection's role now: the
+    /// database does not let botd make the role's login, or eight
+    /// questions from agents are already waiting.
+    LogUnavailable,
     /// A code this build does not know, from a newer peer. The message
     /// still says what went wrong.
     #[serde(other)]

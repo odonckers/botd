@@ -28,6 +28,7 @@
 //! The engine knows providers only through `botd-provider`'s traits and
 //! their declared capabilities.
 
+mod activity;
 mod actor;
 mod effects;
 mod project;
@@ -42,12 +43,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
-    BotName, CommandId, Delta, LogId, MemoryAnswer, MemoryCall, Mind, ProjectCommand, ProjectId,
-    ProviderInstanceId, RecordedEvent, StreamId, ThreadCommand, ThreadId, Timestamp,
-    TurnCheckpoint, TurnId,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
+    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StepKind,
+    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
-use botd_store::{MAX_PAGE, OpenError, Reader, Recorder, StoreError, Via};
+use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
@@ -66,9 +67,12 @@ pub use botd_store::testing;
 // What the server needs of the store without depending on it: the managed
 // cluster and the database it opens, and what a commit answers.
 pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
+// Who asks the activity log, and why it may refuse.
+pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
 pub use crate::steps::ActivityConfig;
 
+use crate::activity::ActivityLog;
 use crate::actor::Msg;
 use crate::store::StoreHandle;
 
@@ -254,6 +258,7 @@ pub(crate) struct Shared {
     memory: Result<MemoryClient, String>,
     /// Where the engine's steps go.
     steps: Recorder,
+    log: Arc<ActivityLog>,
 }
 
 /// The thread actors, by thread.
@@ -372,7 +377,7 @@ impl Engine {
         }
         let (database, durability) = (config.database.clone(), config.durability);
         let legacy = config.legacy_database.clone();
-        let sink = steps::open_sink(&config.activity).map_err(EngineError::Store)?;
+        let (sink, attachments) = steps::open_sink(&config.activity).map_err(EngineError::Store)?;
         let store = {
             let (database, sink) = (database.clone(), sink.clone());
             tokio::task::spawn_blocking(move || {
@@ -416,6 +421,7 @@ impl Engine {
                 }),
                 memory,
                 steps,
+                log: Arc::new(ActivityLog::new(database, attachments)),
             }),
         };
         match engine.recover(reaped).await {
@@ -580,6 +586,48 @@ impl Engine {
         })
     }
 
+    /// Answers a request for the activity log as `viewer`: the user reads
+    /// everything, and an agent only the rows of its own role. Who may ask
+    /// as whom is the caller's to enforce.
+    pub async fn read_activity(
+        &self,
+        viewer: ActivityViewer,
+        query: ActivityQuery,
+    ) -> Result<ActivityAnswer, ActivityError> {
+        Arc::clone(&self.shared.log).ask(viewer, query).await
+    }
+
+    /// Deletes the steps recorded before `before`, a duration ago, a date
+    /// or an RFC 3339 instant, and the body files no step left links, and
+    /// records that it did. Returns how many steps. Never deletes an event.
+    /// Only an operator may ask.
+    pub async fn prune_activity(&self, before: ActivityBound) -> Result<u64, ActivityError> {
+        let log = Arc::clone(&self.shared.log);
+        let asked = match &before {
+            ActivityBound::Ago(_) => format!("more than {before} ago"),
+            ActivityBound::At(_) => format!("before {before}"),
+        };
+        let pruned = tokio::task::spawn_blocking(move || log.prune(&before))
+            .await
+            .map_err(|e| ActivityError::Unavailable(format!("the prune did not finish: {e}")))??;
+        self.shared.steps.record(
+            NewStep::point(
+                StepKind::LogPruned,
+                format!(
+                    "pruned {} steps and {} body files recorded {asked}{}",
+                    pruned.steps,
+                    pruned.bodies,
+                    match pruned.left {
+                        0 => String::new(),
+                        left => format!("; {left} could not be removed and stay queued"),
+                    }
+                ),
+            )
+            .via(Via::User),
+        );
+        Ok(pruned.steps)
+    }
+
     /// Sets `store.inline_limit`: the largest step body kept in its row.
     /// It applies to bodies written after this returns.
     pub fn set_inline_limit(&self, bytes: usize) {
@@ -666,6 +714,9 @@ impl Engine {
         // The steps the actors and runners just recorded, so a caller that
         // stops the database next loses none.
         self.flush_steps(steps::FLUSH_AT_SHUTDOWN).await;
+        // The log's connections, which hold the database's roles in use.
+        let log = Arc::clone(&self.shared.log);
+        let _ = tokio::task::spawn_blocking(move || log.close()).await;
     }
 }
 

@@ -49,7 +49,7 @@ fn it_reads_the_last_commit_while_a_write_transaction_is_open() {
     // Another writer is in the middle of a commit, holding the write lock.
     let writer = db.session();
     writer.execute(
-        "BEGIN; SELECT pg_advisory_xact_lock(7); UPDATE rm_threads SET title = 'uncommitted';
+        "BEGIN; LOCK TABLE botd_write_lock IN EXCLUSIVE MODE; UPDATE rm_threads SET title = 'uncommitted';
          INSERT INTO meta (key, value) VALUES ('in_flight', '1');",
     );
     let started = Instant::now();

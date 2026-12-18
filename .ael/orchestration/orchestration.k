@@ -1233,7 +1233,7 @@ ael.Operation(ref.component("engine"), "configure") {
 
 ael.Operation(ref.component("cli"), "log") {
     title = "bot log"
-    statement = "Prints the activity log the caller may read, oldest of the selection first: filtered by `--bot`, `--session`, `--thread`, `--task` (with its subtasks), `--kind` (with `*` patterns), `--since` and `--until` (a duration or a date), and `--grep` (full text); `--spans` for one row per span with its duration, `--open` for spans still running, `-f` to follow new rows through a subscription, `show <id>` for one row in full, and `--json` for scripts. `bot log sql <statement>` runs read-only SQL. `bot log prune --before <date>` deletes steps, never domain events, and only an operator can run it."
+    statement = "Prints the activity log the caller may read, oldest of the selection first: filtered by `--bot`, `--session`, `--thread`, `--task` (with its subtasks), `--kind` (with `*` patterns), `--since` and `--until` (a duration or a date), and `--grep` (full text); `--spans` for one row per span with its duration, `--open` for spans still running, `-f` to follow new rows by asking again each second, because steps are not events and no subscription carries them, `show <id>` for one row in full, and `--json` for scripts. `bot log sql <statement>` runs read-only SQL. `bot log prune --before <date>` deletes steps, never domain events, and only an operator can run it."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     post = ["Run by an agent, it shows only rows of its own bot and the bots it oversees, or of its own session."]

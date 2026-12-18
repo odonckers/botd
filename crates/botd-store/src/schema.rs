@@ -9,20 +9,44 @@
 /// Version of the durable tables (the log, receipts, pending effects, steps,
 /// meta), kept in `meta` under `schema_version`. Changed only by appending to
 /// [`MIGRATIONS`].
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
 /// drops every `rm_` table and rebuilds them from the log.
 pub const READ_MODEL_VERSION: u32 = 3;
 
-/// The key of the one advisory lock every write transaction takes before it
-/// reads anything, as `pg_advisory_xact_lock(WRITE_LOCK)`. It makes writers
-/// take turns, so a writer that assigns `max(sequence) + 1` sees every commit
-/// before it, and sequences have no gaps and follow commit order. Anything
-/// else that writes the log, such as an import, takes it the same way. It is
-/// the ASCII of `botd` and a one.
-pub const WRITE_LOCK: i64 = 0x0062_6f74_6401;
+/// The table every write transaction locks, in `EXCLUSIVE` mode, before it
+/// reads anything: `LOCK TABLE botd_write_lock IN EXCLUSIVE MODE`. It makes
+/// writers take turns, so a writer that assigns `max(sequence) + 1` sees every
+/// commit before it, and sequences have no gaps and follow commit order. The
+/// recorder, an import and a prune lock it the same way.
+///
+/// It is a table, and not an advisory lock, because a reader cannot name it.
+/// Any role may call `pg_advisory_xact_lock(key)` for any key, so an agent
+/// could take the key writers waited on and hold it as long as a statement
+/// may run, and every commit would time out waiting. A table lock needs a
+/// privilege on the table, and no reader role has one on this table, and
+/// `SELECT` on the others allows `ACCESS SHARE` alone, which `EXCLUSIVE` does
+/// not wait for. The table holds no rows and nothing reads it.
+pub const WRITE_LOCK_TABLE: &str = "botd_write_lock";
+
+/// The one advisory lock botd takes, and only to make [`WRITE_LOCK_TABLE`]:
+/// two opens of a database that has none could both try. An open takes it
+/// only while the table is missing, so once the table exists nothing waits on
+/// it, and a role that holds the key blocks no writer. See
+/// [`begin_migration`](crate::connection::begin_migration).
+pub(crate) const MAKE_WRITE_LOCK: i64 = 0x0062_6f74_6402;
+
+/// Makes [`WRITE_LOCK_TABLE`], for a database of any version. It is not a
+/// migration, because a migration runs holding the lock, so the table comes
+/// before the first one. It runs in the transaction that migrates, so a crash
+/// leaves no table in a database without a schema version. The column is only
+/// there so the schema listings in the tests show the table.
+pub(crate) const WRITE_LOCK_DDL: &str = "
+CREATE TABLE IF NOT EXISTS botd_write_lock (locked boolean);
+REVOKE ALL ON botd_write_lock FROM PUBLIC;
+";
 
 /// Forward-only migrations of the durable tables. Entry `n` takes the schema
 /// from version `n` to `n + 1`. Each runs in one transaction with the
@@ -87,6 +111,7 @@ CREATE TABLE pending_effects (
 );
 "#,
     STEPS_MIGRATION,
+    READERS_MIGRATION,
 ];
 
 /// Version 2: the activity log. `steps` holds the finer steps that are not
@@ -199,6 +224,290 @@ SELECT s.span,
 FROM steps s
 LEFT JOIN steps e ON e.span = s.span AND e.phase = 'end'
 WHERE s.phase = 'start';
+"#;
+
+/// Version 3: who may read the activity log.
+///
+/// Row-level security on `events` and `steps` shows a reader the rows of its
+/// own role and no others. A reader is a role with no login: one per session,
+/// one per bot, both members of a base role that holds the `SELECT` grants.
+/// The roles are cluster-wide, so each name starts with a tag from this
+/// database's log id and holds a hash of the session or bot it stands for,
+/// and no id shows in `pg_roles`.
+///
+/// What a role may read is data, in `botd_reach`: one row for each session or
+/// bot id it reaches. A session's role reaches its own session, and a bot's
+/// role reaches the bot and exactly the bots in the list it was last made
+/// with, which is the one the caller gave when it asked. Nothing follows a
+/// chain, so a bot reaches the bots it oversees and not the ones they do. A
+/// role reads only its own rows of the table. The policies compare a plain
+/// id with the array of ids `botd_visible` returns, which the planner works
+/// out once for the query, so an index on the column serves the policy.
+/// `botd_stream_thread` is the one expression of the thread a stream holds,
+/// which the events index, the policy and the `activity` view share.
+///
+/// This migration makes the table, the policies, the helper functions and the
+/// prune function, which need no role to exist. The roles, and the login that
+/// reaches them, are made by `botd_ensure_log_roles` and its siblings, which
+/// need `CREATEROLE`, when a reader first asks. The owner of the tables, and
+/// a superuser, are not subject to the policies, so the engine reads and
+/// writes as before and the user reads everything.
+///
+/// The append-only trigger on `steps` lets a row go when the transaction has
+/// set `botd.pruning`. `botd_prune_steps` sets it, and so may any session
+/// that can run statements as the owner of the table, whom botd trusts: the
+/// guard stops a mistake and a reader, not the owner. It never touches
+/// `events`.
+const READERS_MIGRATION: &str = r#"
+CREATE INDEX steps_session ON steps (session, at) WHERE session IS NOT NULL;
+
+CREATE FUNCTION botd_reader_hash(name text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$ SELECT encode(substr(sha256(convert_to(name, 'UTF8')), 1, 10), 'hex') $$;
+
+CREATE FUNCTION botd_stream_thread(stream text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$ SELECT CASE WHEN stream LIKE 'thread:%' THEN substr(stream, 8) END $$;
+
+DROP INDEX events_thread;
+CREATE INDEX events_thread ON events (botd_stream_thread(stream));
+
+-- When a row was written, by the database's clock. Every writer, the engine's
+-- commit and the recorder alike, holds the write lock from before it inserts
+-- until it commits, so a row that commits later is written later, and a reader
+-- that follows the log by this time, on from the last row it saw, misses none.
+-- Only the database host's clock stepping back could break that, by the size
+-- of the step, and for the rows written in it. A row from before this
+-- migration has none, and the view reads its own time.
+ALTER TABLE steps ADD COLUMN written_at timestamptz;
+ALTER TABLE steps ALTER COLUMN written_at SET DEFAULT clock_timestamp();
+ALTER TABLE events ADD COLUMN written_at timestamptz;
+ALTER TABLE events ALTER COLUMN written_at SET DEFAULT clock_timestamp();
+CREATE INDEX steps_written ON steps ((coalesce(written_at, at)), id);
+CREATE INDEX events_written ON events (
+    (coalesce(written_at, to_timestamp(recorded_at / 1000.0))), (botd_event_uuid(sequence)));
+
+DROP VIEW spans;
+DROP VIEW activity;
+
+CREATE VIEW activity WITH (security_invoker = true) AS
+SELECT id, at, bot, session, thread, task, turn, kind, phase, span, origin, summary,
+       body, body_attachment, coalesce(written_at, at) AS written
+FROM steps
+UNION ALL
+SELECT botd_event_uuid(e.sequence),
+       to_timestamp(e.recorded_at / 1000.0),
+       NULL::text,
+       botd_stream_thread(e.stream),
+       botd_stream_thread(e.stream),
+       NULL::text,
+       e.doc->>'turn',
+       'event.' || e.type,
+       'point',
+       NULL::uuid,
+       '{}'::jsonb,
+       left(e.payload, 200),
+       e.doc,
+       NULL::text,
+       coalesce(e.written_at, to_timestamp(e.recorded_at / 1000.0))
+FROM (SELECT events.*,
+             CASE WHEN position('\u0000' IN payload) > 0 THEN NULL ELSE payload::jsonb END AS doc
+      FROM events) e;
+
+CREATE VIEW spans WITH (security_invoker = true) AS
+SELECT s.span,
+       s.kind,
+       s.bot,
+       s.session,
+       s.thread,
+       s.task,
+       s.turn,
+       s.origin,
+       s.summary,
+       s.at AS started,
+       e.at AS ended,
+       e.at - s.at AS duration,
+       e.id IS NULL AS open,
+       s.id AS start_id,
+       e.id AS end_id,
+       s.body AS start_body,
+       e.body AS end_body,
+       s.body_attachment AS start_attachment,
+       e.body_attachment AS end_attachment
+FROM steps s
+LEFT JOIN steps e ON e.span = s.span AND e.phase = 'end'
+WHERE s.phase = 'start';
+
+-- What each reader role reaches: the ids of the sessions (kind 's') and the
+-- bots (kind 'b') whose rows it may read. A role reads its own rows only.
+CREATE TABLE botd_reach (
+    reader name NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('s', 'b')),
+    id text COLLATE "C" NOT NULL,
+    PRIMARY KEY (reader, kind, id)
+);
+ALTER TABLE botd_reach ENABLE ROW LEVEL SECURITY;
+CREATE POLICY botd_reach_own ON botd_reach FOR SELECT USING (reader = current_user);
+
+-- The ids of one kind that the current role reaches.
+CREATE FUNCTION botd_visible(of_kind text) RETURNS text[]
+    LANGUAGE sql STABLE
+    AS $$ SELECT coalesce(array_agg(r.id), '{}') FROM botd_reach r
+          WHERE r.reader = current_user AND r.kind = of_kind $$;
+
+ALTER TABLE steps ENABLE ROW LEVEL SECURITY;
+CREATE POLICY steps_scoped ON steps FOR SELECT USING (
+    bot = ANY ((SELECT botd_visible('b'))::text[])
+    OR session = ANY ((SELECT botd_visible('s'))::text[])
+);
+
+ALTER TABLE events ENABLE ROW LEVEL SECURITY;
+CREATE POLICY events_scoped ON events FOR SELECT USING (
+    botd_stream_thread(stream) = ANY ((SELECT botd_visible('s'))::text[])
+);
+
+-- A step may be deleted when the transaction has set botd.pruning, which
+-- botd_prune_steps does. Whoever owns the table may set it too, and is
+-- trusted: the guard is for a mistake and for a reader, which cannot write.
+CREATE FUNCTION botd_steps_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' AND current_setting('botd.pruning', true) = 'on' THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'the activity log is append-only' USING ERRCODE = 'restrict_violation';
+END
+$$;
+
+DROP TRIGGER steps_append_only ON steps;
+CREATE TRIGGER steps_append_only BEFORE UPDATE OR DELETE ON steps
+    FOR EACH ROW EXECUTE FUNCTION botd_steps_guard();
+
+CREATE INDEX steps_attachment ON steps (body_attachment) WHERE body_attachment IS NOT NULL;
+
+-- The body files the steps a prune deleted linked, kept until the files are
+-- removed or found to be in use. The prune commits before it touches a file,
+-- and a failure or a crash between the two would otherwise leave the files
+-- with nothing to say they are unwanted: the next prune takes them from here.
+-- Nobody reads it but the owner.
+CREATE TABLE botd_body_files (hash text PRIMARY KEY);
+REVOKE ALL ON botd_body_files FROM PUBLIC;
+
+-- Deletes the steps before `cutoff`, queues the body files they linked, and
+-- says how many steps went.
+CREATE FUNCTION botd_prune_steps(cutoff timestamptz) RETURNS bigint
+    LANGUAGE plpgsql AS $$
+DECLARE
+    removed bigint;
+BEGIN
+    PERFORM set_config('botd.pruning', 'on', true);
+    WITH gone AS (DELETE FROM steps WHERE at < cutoff RETURNING body_attachment),
+         queued AS (
+             INSERT INTO botd_body_files (hash)
+             SELECT DISTINCT body_attachment FROM gone WHERE body_attachment IS NOT NULL
+             ON CONFLICT DO NOTHING)
+    SELECT count(*) INTO removed FROM gone;
+    PERFORM set_config('botd.pruning', 'off', true);
+    RETURN removed;
+END
+$$;
+REVOKE ALL ON FUNCTION botd_prune_steps(timestamptz) FROM PUBLIC;
+
+CREATE FUNCTION botd_role_tag() RETURNS text LANGUAGE sql STABLE
+    AS $$ SELECT 'botd_' || left(replace(value, '-', ''), 12) FROM meta WHERE key = 'log_id' $$;
+REVOKE ALL ON FUNCTION botd_role_tag() FROM PUBLIC;
+
+-- The base role and the login, and the SELECT grants the readers inherit.
+-- Called with the SCRAM verifier of the login's password, so the password
+-- itself never reaches the server's log.
+CREATE FUNCTION botd_ensure_log_roles(verifier text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    tag text := botd_role_tag();
+    base text := tag || '_reader';
+    login text := tag || '_log';
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = base) THEN
+        EXECUTE format('CREATE ROLE %I NOLOGIN', base);
+    END IF;
+    EXECUTE format('GRANT SELECT ON events, steps, activity, spans, botd_reach TO %I', base);
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = login) THEN
+        EXECUTE format(
+            'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT',
+            login);
+    END IF;
+    EXECUTE format('ALTER ROLE %I PASSWORD %L', login, verifier);
+    RETURN login;
+END
+$$;
+REVOKE ALL ON FUNCTION botd_ensure_log_roles(text) FROM PUBLIC;
+
+-- A reader's role, made if it is missing. The login may grant the role to
+-- itself, which is how a query reaches it for the length of one transaction.
+CREATE FUNCTION botd_make_reader(kind text, name text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    tag text := botd_role_tag();
+    reader text := tag || '_' || kind || '_' || botd_reader_hash(name);
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = reader) THEN
+        EXECUTE format('CREATE ROLE %I NOLOGIN IN ROLE %I', reader, tag || '_reader');
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_auth_members
+        WHERE roleid = reader::regrole AND member = (tag || '_log')::regrole AND admin_option
+    ) THEN
+        EXECUTE format('GRANT %I TO %I WITH ADMIN TRUE, INHERIT FALSE, SET FALSE',
+                       reader, tag || '_log');
+    END IF;
+    INSERT INTO botd_reach (reader, kind, id) VALUES (reader, kind, name) ON CONFLICT DO NOTHING;
+    RETURN reader;
+END
+$$;
+REVOKE ALL ON FUNCTION botd_make_reader(text, text) FROM PUBLIC;
+
+CREATE FUNCTION botd_ensure_session_role(session text) RETURNS text LANGUAGE sql
+    AS $$ SELECT botd_make_reader('s', session) $$;
+REVOKE ALL ON FUNCTION botd_ensure_session_role(text) FROM PUBLIC;
+
+-- A bot's role, reaching the bot and exactly the bots in `oversees`: the
+-- list replaces whatever the role reached before.
+CREATE FUNCTION botd_ensure_bot_role(bot text, oversees text[]) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    me text := botd_make_reader('b', bot);
+BEGIN
+    DELETE FROM botd_reach r
+    WHERE r.reader = me AND NOT (r.kind = 'b' AND r.id = ANY (array_append(oversees, bot)));
+    INSERT INTO botd_reach (reader, kind, id)
+    SELECT me, 'b', o FROM unnest(oversees) AS o
+    ON CONFLICT DO NOTHING;
+    RETURN me;
+END
+$$;
+REVOKE ALL ON FUNCTION botd_ensure_bot_role(text, text[]) FROM PUBLIC;
+
+-- botd's writers lock a table no reader may lock, and take no advisory lock,
+-- so a reader that takes one blocks no writer. The functions that take one
+-- are still taken away from PUBLIC, where this role may: a lock only the
+-- owner can name is one less thing an agent's statement can hold, and a lock
+-- taken for the session would outlive the question that took it. Only the
+-- owner of a function, or a superuser, may revoke its privileges: for anyone
+-- else this does nothing. The release functions stay callable.
+DO $$
+DECLARE
+    f regprocedure;
+BEGIN
+    FOR f IN
+        SELECT p.oid::regprocedure FROM pg_proc p
+        WHERE p.pronamespace = 'pg_catalog'::regnamespace
+          AND p.proname IN ('pg_advisory_lock', 'pg_advisory_lock_shared',
+                            'pg_try_advisory_lock', 'pg_try_advisory_lock_shared',
+                            'pg_advisory_xact_lock', 'pg_advisory_xact_lock_shared',
+                            'pg_try_advisory_xact_lock', 'pg_try_advisory_xact_lock_shared')
+    LOOP
+        EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+    END LOOP;
+EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+END
+$$;
 "#;
 
 /// The read-model tables of [`READ_MODEL_VERSION`]. Every name starts with

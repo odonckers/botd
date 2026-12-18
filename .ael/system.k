@@ -738,6 +738,8 @@ impl.Bind(ref.interface("event_log_format")) {
         impl.file("crates/botd-domain/tests/stored_format.rs", purpose = "Pins the JSON payload of every event variant, every nested enum variant and every rejection a command receipt keeps, and decodes the golden files. Does not cover the PostgreSQL schema.")
         impl.symbol("schema_matches_the_golden_file", file = "crates/botd-store/tests/format.rs", purpose = "Pins the PostgreSQL schema, as the catalog reports it, and the schema, read-model and event schema versions in meta.")
         impl.symbol("a_newer_database_is_refused_and_left_unchanged", file = "crates/botd-store/tests/format.rs", purpose = "A database with a newer schema, read-model or event version fails to open with NewerDatabase and is not changed.")
+        impl.symbol("concurrent_opens_of_an_empty_database_all_succeed", file = "crates/botd-store/tests/format.rs", purpose = "Six opens of an empty database at once all succeed, and leave one log id, the current schema and the write lock's table.")
+        impl.symbol("an_open_makes_the_write_lock_a_database_lacks", file = "crates/botd-store/tests/format.rs", purpose = "A database without the write lock's table, as an earlier build left it, gets one at the next open, and PUBLIC holds no privilege on it.")
     ]
 }
 
@@ -755,7 +757,7 @@ impl.Bind(ref.component("store")) {
     code = [
         impl.symbol("Store::commit", purpose = "Checks the receipt and the stream version inside one write transaction, folds the batch with the domain reducer and refuses an ignored event, then writes the events, receipt, read-model rows and pending effects, and removes the effect the command carries out.")
         impl.symbol("Store::rebuild", purpose = "Drops every rm_ table and replays the log stream by stream through the domain reducers, in one transaction.")
-        impl.symbol("Store::open", purpose = "Connects to a PostgreSQL target, sets synchronous_commit from the durability, refuses a newer database, runs migrations under the write lock with the log id stamped in the first, and rebuilds when read models are behind.")
+        impl.symbol("Store::open", purpose = "Connects to a PostgreSQL target, sets synchronous_commit from the durability, refuses a newer database, runs migrations under the write lock, making the write lock's table first when the database has none, with the log id stamped in the first, and rebuilds when read models are behind.")
         impl.symbol("Store::commit_group", purpose = "Commits several batches in one transaction and one flush, each in its own savepoint so a refused batch leaves no trace and the others still commit.")
         impl.symbol("Reader", purpose = "Bounded reads from one read transaction: events after a sequence, a stream's events, stream state, receipts, pending effects and the read models.")
         impl.symbol("ReadHandle", purpose = "A read-only connection that runs no migration, so snapshot reads do not queue behind the writer's flushes. Each read fails with ErrorKind::Replaced once the snapshot holds another log id.")
@@ -829,12 +831,14 @@ impl.Bind(ref.component("store").operation("record_step")) {
         impl.symbol("Recorder::record", purpose = "Redacts a step and queues it, and returns at once.")
         impl.symbol("Recorder::prepare", purpose = "Redacts and encodes a step for a batch to commit with its command.")
         impl.symbol("Recorder::record_prepared", purpose = "Queues a step prepared earlier. The writer skips an id already in the table.")
-        impl.symbol("Recorder", purpose = "The bounded queue and its one writer thread, which inserts in batches with ON CONFLICT DO NOTHING and drops the oldest unwritten steps when the queue is full.")
+        impl.symbol("Recorder", purpose = "The bounded queue and its one writer thread, which inserts in batches with ON CONFLICT DO NOTHING in a transaction that holds the write lock, and drops the oldest unwritten steps when the queue is full.")
         impl.symbol("Redactor", purpose = "Replaces every secret value, in its plain and its JSON-escaped form, in a step's summary, body strings and body keys.")
     ]
     verified_by = [
         impl.symbol("a_step_written_twice_leaves_one_row", file = "crates/botd-store/tests/activity.rs", purpose = "The same prepared step queued three times, across a flush, leaves one row.")
+        impl.symbol("the_kinds_of_step_are_the_ones_the_docs_list", file = "crates/botd-domain/src/activity.rs", purpose = "A step's kind is one of StepKind, and the Kinds table of the activity log page lists exactly those.")
         impl.symbol("recording_does_not_wait_for_a_stalled_writer", file = "crates/botd-store/tests/activity.rs", purpose = "With the writer held on a lock, two thousand steps are recorded within seconds, and all of them are written once it is released.")
+        impl.symbol("the_recorder_writes_a_body_file_only_with_the_write_lock", file = "crates/botd-store/tests/log.rs", purpose = "While another writer holds the write lock, the recorder has written no body file and no row. Once it has the lock it writes the file and the row that links it, so a prune never runs between the two.")
         impl.symbol("a_memory_call_is_a_span_for_the_bot", file = "crates/botd-engine/tests/activity.rs", purpose = "A curation call the engine makes through the memory client is a start and an end step for its bot.")
     ]
 }
@@ -867,7 +871,7 @@ impl.Bind(ref.component("store").config("inline_limit")) {
     code = [
         impl.symbol("StepSink::set_inline_limit", purpose = "Sets the largest step body kept in its row, for the writer and the commit path alike.")
         impl.symbol("LiveKeys::apply", file = "crates/botd-server/src/live.rs", purpose = "Applies the live keys of a configuration loaded again, which today is store.inline_limit.")
-        impl.symbol("follow", file = "crates/botd/src/reload.rs", purpose = "Loads the configuration again each time config.toml changes and hands it to the server.")
+        impl.symbol("follow", file = "crates/botd/src/reload.rs", purpose = "Loads the configuration again each time the content of config.toml differs from the content the server loaded or last saw, and hands it to the server.")
     ]
     verified_by = [
         impl.symbol("a_body_over_the_inline_limit_goes_to_an_attachment", file = "crates/botd-store/tests/activity.rs", purpose = "A body over the limit is written to the attachments folder by content hash and the row links it; one under it stays in the row; a changed limit applies to the next step.")
@@ -875,6 +879,56 @@ impl.Bind(ref.component("store").config("inline_limit")) {
         impl.symbol("the_inline_limit_is_a_size_with_a_unit", file = "crates/botd-config/tests/load.rs", purpose = "The key defaults to 64KiB, takes B, KiB, MiB and GiB, and refuses a bare number, another spelling and a value past 1GiB.")
         impl.symbol("a_reloaded_inline_limit_applies_to_the_next_step", file = "crates/botd-server/tests/wire.rs", purpose = "A running server's step bodies follow a reloaded store.inline_limit.")
         impl.symbol("a_changed_file_is_applied_and_a_bad_one_is_not", file = "crates/botd/src/reload.rs", purpose = "A changed config.toml is applied, one that does not load applies nothing, and the watch goes on.")
+        impl.symbol("a_change_made_while_the_server_started_is_applied", file = "crates/botd/src/reload.rs", purpose = "A change made after the file was loaded and before the watch began is applied by the watch's first look.")
+        impl.symbol("a_rewrite_with_the_same_size_and_time_is_applied", file = "crates/botd/src/reload.rs", purpose = "A rewrite that keeps the file's length and restores its modification time is applied, because the content is what is compared.")
+    ]
+}
+
+impl.Bind(ref.component("store").operation("query_activity")) {
+    code = [
+        impl.symbol("LogReader::query", purpose = "Answers a filter, a show or a SQL statement as a viewer, in one read-only transaction that is always rolled back, with a statement timeout and a row limit. The user's runs as the owner. An agent's runs as its reader role, by SET LOCAL ROLE on a login that holds no table privilege. Nothing it can lock holds up a writer: the writers lock a table no reader role may lock.")
+        impl.symbol("Plan::of", file = "crates/botd-store/src/log/plan.rs", purpose = "Turns a typed question into SQL and parameters with no database in reach: a time is already an ActivityBound and a cursor an ActivityCursor, and a limit is checked once.")
+        impl.symbol("LogReader::open", purpose = "Makes the roles the readers use and the login their questions run on, and keeps the login's password in meta.")
+        impl.symbol("READERS_MIGRATION", file = "crates/botd-store/src/schema.rs", purpose = "Migration 3: row-level security on events and steps by the ids a role reaches, the functions that make a reader role for a bot or a session and replace what a bot reaches with the list it is given, the write order of rows, and the prune function that queues the body files the deleted steps linked, and the revoke of the advisory lock functions from PUBLIC.")
+    ]
+    verified_by = [
+        impl.symbol("filters_narrow_rows", file = "crates/botd-store/tests/log.rs", purpose = "Bot, session, thread, task and kind patterns narrow a listing.")
+        impl.symbol("filters_narrow_rows_by_text_and_time", file = "crates/botd-store/tests/log.rs", purpose = "Text, since and until, as a duration, a date and an instant.")
+        impl.symbol("a_listing_pages_by_cursor_in_either_order", file = "crates/botd-store/tests/log.rs", purpose = "A cursor continues a listing without a repeat or a gap, oldest first or newest first.")
+        impl.symbol("spans_pair_starts_with_ends_and_open_ones_are_listed", file = "crates/botd-store/tests/log.rs", purpose = "Spans carry their durations, and open lists those with no end.")
+        impl.symbol("show_finds_a_row_or_a_span_by_the_end_of_its_id", file = "crates/botd-store/tests/log.rs", purpose = "A row or span is found by eight or more hex digits of the end of its id, and an ambiguous or unknown one is refused.")
+        impl.symbol("a_statement_that_writes_is_refused_for_the_user_too", file = "crates/botd-store/tests/log.rs", purpose = "The user's statements run read-only, and a write fails with NotReadOnly.")
+        impl.symbol("a_statement_that_runs_too_long_is_cancelled", file = "crates/botd-store/tests/log.rs", purpose = "A statement past the timeout fails with TimedOut for the user, a bot and a session.")
+        impl.symbol("a_statement_returns_at_most_its_row_limit", file = "crates/botd-store/tests/log.rs", purpose = "A statement returns at most its row limit and says it was cut.")
+        impl.symbol("each_field_adds_a_condition_and_a_parameter_in_order", file = "crates/botd-store/src/log/plan.rs", purpose = "Each field of a filter becomes one condition and one parameter, in order, as the planner writes them, and the SQL is read without a database.")
+        impl.symbol("a_cursor_continues_past_its_row_in_the_direction_of_the_order", file = "crates/botd-store/src/log/plan.rs", purpose = "A cursor compares the time and the id of its row in the direction of the order, going by the time the step happened or the time it was written.")
+        impl.symbol("a_reader_of_a_large_log_is_as_quick_as_an_index_allows", file = "crates/botd-store/tests/log.rs", purpose = "On 100 thousand events and 300 thousand steps an agent's newest page, a filtered page and a follower's poll each answer in under a second, for a session, a bot, a quiet session and the user.")
+        impl.symbol("a_follower_misses_no_row_that_commits_while_another_is_in_flight", file = "crates/botd-store/tests/log.rs", purpose = "While the engine's commit is in flight, a step the recorder queued waits for the write lock, so it is written after the engine's step, and a follower that went on from the last row it saw misses neither.")
+        impl.symbol("a_step_written_late_is_found_by_when_it_was_written", file = "crates/botd-store/tests/log.rs", purpose = "A step stamped an hour before the last one and written after it is after the cursor when going by when it was written, and before it going by when it happened. Spans cannot go by it.")
+    ]
+}
+
+impl.Bind(ref.invariant("activity_reads_are_scoped")) {
+    verified_by = [
+        impl.symbol("a_bot_reads_only_its_own_rows", file = "crates/botd-store/tests/log.rs", purpose = "Two bots each read their own steps and no others. Bots have no threads yet, so none read an event.")
+        impl.symbol("a_bot_also_reads_the_bots_it_oversees", file = "crates/botd-store/tests/log.rs", purpose = "A bot reads the bots of the oversee set it is given, and the set is data.")
+        impl.symbol("a_bot_reaches_the_bots_it_oversees_and_not_the_bots_they_oversee", file = "crates/botd-store/tests/log.rs", purpose = "With alice over bob and bob over carol, alice reads bob and not carol, in either order the two sets were made, and bob reads carol and not alice.")
+        impl.symbol("a_bot_reaches_exactly_the_list_it_asks_with", file = "crates/botd-store/tests/log.rs", purpose = "A bot asked again with a shorter list stops reading the bot that left it, and one asked with an empty list reads only itself.")
+        impl.symbol("an_agent_cannot_take_an_advisory_lock", file = "crates/botd-store/tests/log.rs", purpose = "An agent's call of any of the eight advisory lock functions is refused.")
+        impl.symbol("an_agent_holding_locks_does_not_hold_up_a_commit", file = "crates/botd-store/tests/log.rs", purpose = "With the right to take advisory locks given back, an agent holds the old write lock key and others, in every mode, for three seconds, and a commit and a second open of the database are not held up, nor by the session locks it keeps afterwards.")
+        impl.symbol("a_reader_holds_no_privilege_that_could_lock_the_write_table", file = "crates/botd-store/tests/log.rs", purpose = "A session's role and a bot's role hold no privilege on the write lock's table, which every mode of LOCK TABLE needs, and cannot read it.")
+        impl.symbol("a_session_reads_only_its_own_rows", file = "crates/botd-store/tests/log.rs", purpose = "Two sessions each read their own rows and no others.")
+        impl.symbol("a_reader_cannot_leave_its_role_with_sql", file = "crates/botd-store/tests/log.rs", purpose = "RESET ROLE, SET ROLE to the owner or another reader, set_config on role, a COMMIT, a read-write transaction and a write leave the reader in its own rows.")
+        impl.symbol("a_reader_sees_through_raw_sql_only_its_own_rows", file = "crates/botd-store/tests/log.rs", purpose = "A raw SELECT on steps, events, activity and spans, and on the closed tables, returns only the reader's rows.")
+        impl.symbol("a_made_up_bot_gets_a_role_that_cannot_log_in", file = "crates/botd-store/tests/log.rs", purpose = "A role made for a bot name nobody checked has no login, no superuser and no bypass of row-level security, and does not carry the name.")
+        impl.symbol("without_the_right_to_make_roles_only_the_user_reads", file = "crates/botd-store/tests/log.rs", purpose = "A database user that cannot make roles gives agents Unavailable and leaves the user's reads working.")
+        impl.symbol("a_caller_reads_as_its_role_says", file = "crates/botd-server/src/activity.rs", purpose = "The operator is the admin, an agent with a thread is its session, and an agent with none and an observer read nothing.")
+        impl.symbol("an_agent_has_the_thread_of_its_nearest_provider_process", file = "crates/botd-server/src/lib.rs", purpose = "A peer in a provider process's group, or below it, has that process's thread, and an entry with no thread gives none.")
+        impl.symbol("the_activity_log_is_read_by_operators_and_agents_and_pruned_by_operators", file = "crates/botd-server/src/connection.rs", purpose = "The role table lets operators and agents ask, operators alone prune, and observers do neither.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Two agents run bot log in their provider processes against a real server. Each reads one thread, cannot reset its role, and cannot prune, and the user reads both.")
+    ]
+    unverified = [
+        impl.Gap { reason = "The statement says a connection logged in as the bot's own role and a row limit. The code logs in as one login role that holds no table privilege, and runs each question as the reader's role by SET LOCAL ROLE, as the brief asked, so the statement should say so, and a filter has a limit of its own but a raw statement is held by the answer's size and its limit of 1000 rows. A bot reaches the bots in the list it was last made with and no others, and the statement's word 'reaches' should say it does not follow a chain. The store tests prove the bot's role and its list, but no caller passes a bot yet, because bots do not exist, so only sessions are proven end to end. The advisory lock functions, in all eight forms, are revoked from PUBLIC where the owner may, and where they are not an agent can still take a lock, but none blocks botd: its writers lock a table that no reader role holds a privilege on, and take no advisory lock. The one advisory lock botd takes, to make that table, is taken only while the table is missing, in a database no reader role has been made in. A step's written time is the database clock's, ordered by the write lock every writer holds, so a clock that steps back could hide rows from a follower for the length of the step. The login's password is kept in plain text in meta, which only the owner reads. Not run on PostgreSQL 18, which CI uses." }
     ]
 }
 
@@ -950,6 +1004,28 @@ impl.Bind(ref.component("engine")) {
         impl.symbol("Engine::subscribe_deltas", purpose = "Streaming deltas on a separate bounded channel, so a flood of them never pushes committed events out of a subscriber's buffer.")
         impl.symbol("Engine::shutdown", purpose = "Stops taking commands and closes every session, cutting short any provider call or checkpoint capture in flight.")
         impl.symbol("Checkpointer", purpose = "The seam where vcs captures turn-end checkpoints. NoCheckpoints settles with none until vcs is wired in.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("read_activity")) {
+    code = [impl.symbol("Engine::read_activity", purpose = "Reads the log for a viewer the server names, on a blocking thread, through the reader of the user or the reader of the agents, each behind a lock of its own, and puts back the bodies kept in attachment files. An agent waits its turn in a line of eight without holding a thread, and one that finds the line full is refused.")]
+    verified_by = [
+        impl.symbol("the_operator_reads_and_prunes_the_activity_log", file = "crates/botd-server/tests/wire.rs", purpose = "Over the socket, the operator gets the events its commands made, a statement's rows, the codes of a write and a bad id, and a prune date that is none refused as malformed.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "An agent in a provider process reads its own thread through bot log.")
+        impl.symbol("an_agents_slow_questions_do_not_hold_up_the_user", file = "crates/botd-engine/tests/activity.rs", purpose = "Three agent questions that sleep for three seconds do not delay the user's, which answers at once.")
+        impl.symbol("many_slow_agent_questions_leave_a_blocking_thread_for_the_user", file = "crates/botd-engine/tests/activity.rs", purpose = "On a runtime with four blocking threads, twenty slow agent questions fill a line of eight and the other twelve are refused at once, and the user's question is answered without waiting for them.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("prune_activity")) {
+    code = [impl.symbol("Engine::prune_activity", purpose = "Deletes the steps before an instant through the store's prune function, which queues the body files they linked, deletes the queued files no step or event names, the ones an earlier prune left included, and records a log.pruned step with the counts and the files left.")]
+    verified_by = [
+        impl.symbol("prune_deletes_old_steps_and_never_events", file = "crates/botd-store/tests/log.rs", purpose = "A prune deletes steps before the cutoff, leaves every event, and leaves the trigger refusing every other delete.")
+        impl.symbol("an_agent_cannot_prune", file = "crates/botd-store/tests/log.rs", purpose = "A reader role has no right to run the prune function.")
+        impl.symbol("prune_deletes_the_body_files_nothing_names_any_more", file = "crates/botd-store/tests/log.rs", purpose = "A body file is deleted when no remaining step links it and no event names it, and kept while a step or an event does.")
+        impl.symbol("a_body_file_a_prune_could_not_remove_goes_with_the_next_prune", file = "crates/botd-store/tests/log.rs", purpose = "A body file that cannot be removed stays queued and is counted as left, and the next prune, which deletes no step, removes it.")
+        impl.symbol("reading_and_pruning_the_log_leave_a_write_in_flight_alone", file = "crates/botd-engine/tests/activity.rs", purpose = "A row read in full and a prune leave a temporary file of a write in flight where it is, because the folder is opened once.")
+        impl.symbol("prune_deletes_steps_and_never_events", file = "crates/botd/tests/log.rs", purpose = "bot log prune against a real server deletes steps, leaves the event count, and records log.pruned.")
     ]
 }
 
@@ -1030,6 +1106,13 @@ impl.Bind(ref.component("server")) {
     owns = [impl.glob("crates/botd-server/**")]
 }
 
+impl.Bind(ref.component("server").operation("serve_requests")) {
+    code = [
+        impl.symbol("viewer", file = "crates/botd-server/src/activity.rs", purpose = "Reads the log as the admin for an operator, as the session of the thread the ledger names for an agent, and as nothing for anyone else.")
+        impl.symbol("classify", file = "crates/botd-server/src/lib.rs", purpose = "Tells an agent from an operator by the provider process group, and gives the agent the thread the ledger names for that process.")
+    ]
+}
+
 impl.Bind(ref.component("client")) {
     owns = [impl.glob("crates/botd-client/**")]
 }
@@ -1069,6 +1152,19 @@ impl.Bind(ref.invariant("every_action_is_in_the_action_table")) {
 
 impl.Bind(ref.component("cli")) {
     owns = [impl.glob("crates/botd/**")]
+}
+
+impl.Bind(ref.component("cli").operation("log")) {
+    code = [impl.symbol("log", file = "crates/botd/src/log.rs", purpose = "bot log: the listing and its filters, spans, show, sql, prune and follow, as one line a step or as JSON, with control characters printed as spaces.")]
+    verified_by = [
+        impl.symbol("bot_log_lists_the_steps_of_a_session", file = "crates/botd/tests/log.rs", purpose = "The listing of a real session, its filters, kind patterns and an empty result.")
+        impl.symbol("a_listing_pages_in_both_orders_and_takes_times", file = "crates/botd/tests/log.rs", purpose = "Cursors page in both orders, times filter, and a bad time fails with its text.")
+        impl.symbol("spans_show_how_long_they_ran", file = "crates/botd/tests/log.rs", purpose = "--spans prints durations and --open lists no finished span.")
+        impl.symbol("show_prints_one_step_in_full_and_sql_runs_a_statement", file = "crates/botd/tests/log.rs", purpose = "show prints a row and a span, sql prints a table and JSON, and a write or a role change fails.")
+        impl.symbol("follow_prints_new_steps_once", file = "crates/botd/tests/log.rs", purpose = "-f prints the last steps once, then each new one once.")
+        impl.symbol("control_characters_never_reach_the_terminal", file = "crates/botd/src/log.rs", purpose = "Escape sequences and other control characters in a summary or a cell print as spaces.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Run from a provider process, bot log reads only that session.")
+    ]
 }
 
 impl.Bind(ref.component("botmemd")) {

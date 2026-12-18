@@ -81,6 +81,15 @@ impl Target {
         Self { config }
     }
 
+    /// The same server and database, logged in as another role with its
+    /// password.
+    #[must_use]
+    pub(crate) fn with_login(&self, user: &str, password: &str) -> Self {
+        let mut config = self.config.clone();
+        config.user(user).password(password);
+        Self { config }
+    }
+
     /// The database this target names.
     pub fn database(&self) -> &str {
         self.config

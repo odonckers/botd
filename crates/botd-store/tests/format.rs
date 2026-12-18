@@ -158,6 +158,70 @@ fn a_newer_database_is_refused_and_left_unchanged() {
     }
 }
 
+/// Several processes may open a database that has no tables at once, as two
+/// botd started together do. Each takes the write lock from the one before,
+/// and the table that is the write lock does not exist until one makes it.
+#[test]
+fn concurrent_opens_of_an_empty_database_all_succeed() {
+    for _ in 0..4 {
+        let db = TestDatabase::new();
+        let start = std::sync::Arc::new(std::sync::Barrier::new(6));
+        let opens: Vec<_> = (0..6)
+            .map(|_| {
+                let (target, start) = (db.target().clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    Store::open(&target, Durability::Full).map(drop)
+                })
+            })
+            .collect();
+        for open in opens {
+            open.join().unwrap().expect("an open of an empty database");
+        }
+        let session = db.session();
+        assert_eq!(
+            session.scalar("SELECT count(*) FROM meta WHERE key = 'log_id'"),
+            "1"
+        );
+        assert_eq!(
+            session.scalar("SELECT value FROM meta WHERE key = 'schema_version'"),
+            SCHEMA_VERSION.to_string()
+        );
+        assert_eq!(
+            session.scalar("SELECT to_regclass('public.botd_write_lock') IS NOT NULL"),
+            "t"
+        );
+    }
+}
+
+/// A database of an earlier build has no table to lock. The next open makes
+/// it, whatever version the database is at, and nobody but the owner may lock
+/// it.
+#[test]
+fn an_open_makes_the_write_lock_a_database_lacks() {
+    let db = TestDatabase::new();
+    drop(open(&db));
+    let session = db.session();
+    session.execute("DROP TABLE botd_write_lock");
+    let mut store = open(&db);
+    let t = thread_id(1);
+    let created = ThreadStream::new(t).decide(&create_thread());
+    commit(
+        &mut store,
+        ThreadStream::new(t),
+        batch(CommandId::from_u128(1), 1, created),
+    );
+    assert_eq!(
+        session.scalar(
+            "SELECT count(*) FROM pg_class c,
+                 aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+             WHERE c.relname = 'botd_write_lock' AND a.grantee = 0"
+        ),
+        "0",
+        "PUBLIC holds a privilege on the write lock"
+    );
+}
+
 #[test]
 fn durability_sets_synchronous_commit() {
     let db = TestDatabase::new();
