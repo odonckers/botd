@@ -223,3 +223,17 @@ fn a_bot_never_hands_back_to_a_bot_its_open_task_came_through() {
     done(&mut bob, 5).unwrap();
     assert_eq!(bob.bot().unwrap().chain_of_open_tasks(), []);
 }
+
+#[test]
+fn a_bot_that_was_removed_takes_no_task_and_hands_none_on() {
+    let mut bob = bot(BOB, "bob");
+    run(&mut bob, &BotEngineCommand::Remove).unwrap();
+    assert_eq!(receive(&mut bob, 7, "Port it."), Err(Rejection::Removed));
+    assert_eq!(
+        hand_off(&mut bob, 8, None, "Port it."),
+        Err(Rejection::Removed)
+    );
+    // Nothing of either is on its stream, so nothing waits for an outcome.
+    assert!(bob.bot().unwrap().task(task(7)).is_none());
+    assert!(bob.bot().unwrap().handed().is_empty());
+}

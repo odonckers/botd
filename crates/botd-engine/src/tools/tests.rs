@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use botd_domain::TaskId;
-use botd_domain::ThreadId;
+use botd_domain::{DecisionId, TaskId, ThreadId, TurnId};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::caller::CallKey;
 use super::{AgentTool, Audience, Tokens, ToolError, create, read, worker};
 use crate::EngineError;
 
@@ -176,4 +176,39 @@ fn the_arguments_of_create_bot_list_the_values_a_choice_key_takes() {
     for value in ["none", "reports", "team"] {
         assert!(text.contains(value), "{text}");
     }
+}
+
+#[test]
+fn a_call_the_person_approved_makes_the_same_ids_each_time_it_is_tried() {
+    let thread = ThreadId::from_u128(0x7);
+    let approved = CallKey::Approved(DecisionId::from_uuid(Uuid::now_v7()));
+    let another = CallKey::Approved(DecisionId::from_uuid(Uuid::now_v7()));
+    for what in ["worker", "turn", "prompt", "fact"] {
+        assert_eq!(approved.mint(what), approved.mint(what), "{what}");
+        assert_ne!(approved.mint(what), another.mint(what), "{what}");
+    }
+    // What it makes is told apart by what it is, so the worker's thread is
+    // not its first turn.
+    assert_ne!(approved.mint("worker"), approved.mint("turn"));
+    // A try that ends where the first began is the one call.
+    assert_eq!(
+        approved.source(thread, &[b"start_worker"]),
+        approved.source(thread, &[b"anything"])
+    );
+
+    // A call a turn makes is new each time it makes something, so two
+    // workers asked for in one turn are two.
+    let turn = CallKey::Turn(TurnId::from_uuid(Uuid::now_v7()));
+    assert_ne!(turn.mint("worker"), turn.mint("worker"));
+    // And is one call by what it says and where: parts do not run together.
+    assert_eq!(
+        turn.source(thread, &[b"ab", b"c"]),
+        turn.source(thread, &[b"ab", b"c"])
+    );
+    assert_ne!(
+        turn.source(thread, &[b"ab", b"c"]),
+        turn.source(thread, &[b"a", b"bc"])
+    );
+    let next = CallKey::Turn(TurnId::from_uuid(Uuid::now_v7()));
+    assert_ne!(turn.source(thread, &[b"ab"]), next.source(thread, &[b"ab"]));
 }

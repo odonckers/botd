@@ -5,12 +5,14 @@
 mod support;
 
 use botd_domain::{Attention, DecisionKind, Hops, InboxSource, TaskId, TaskPhase};
-use botd_engine::AgentTool;
-use serde_json::json;
-use support::standing::{bot_state, id_in, open_decisions, refused, tool};
+use botd_engine::{AgentTool, ToolError};
+use serde_json::{Value, json};
+use support::standing::{
+    HANGS_THREE_TIMES, bot_state, end_turn, id_in, open_decisions, refused, running_worker, tool,
+};
 use support::team::{
     ALICE, ALICE_TALKS_TO_BOB, BOB, CAROL, answer, inbox, message_bot, message_from, team,
-    team_with, wait_entry, wait_in_flight, wait_task, working_task,
+    team_scripted, team_with, wait_entry, wait_in_flight, wait_task, working_task,
 };
 use support::{Env, state_of};
 
@@ -189,4 +191,79 @@ async fn a_task_is_handed_only_to_a_bot_its_file_names() {
         0
     );
     engine.shutdown().await;
+}
+
+/// The hops of the turn `thread` has in flight.
+async fn turn_hops(engine: &botd_engine::Engine, thread: botd_domain::ThreadId) -> Hops {
+    state_of(engine, thread)
+        .await
+        .thread()
+        .and_then(|t| t.in_flight_turn())
+        .expect("a turn in flight")
+        .hops()
+}
+
+/// Alice hands a task to bob, whose worker's turn ends, and bob reads what
+/// the worker came to and tries to hand the chain on: to alice, in a message.
+/// The answer is that of the message, and the hops the worker's result and
+/// the turn that read it carried are the ones asked for.
+async fn bob_answers_through_a_worker(max_hops: u32) -> (Result<Value, ToolError>, [Hops; 4]) {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let to_bob = "[access]\ndelegate_to = [\"bob\"]\n";
+    let to_alice = "[access]\ntalk_to = [\"alice\"]\n";
+    let (engine, [alice, bob, _]) = team_scripted(
+        &env,
+        dir.path(),
+        [to_bob, to_alice, ""],
+        HANGS_THREE_TIMES,
+        |config| config.max_hops = Hops::new(max_hops),
+    )
+    .await;
+    let mine = working_task(&engine, ALICE, "alice", 1).await;
+    let handed = tool(
+        &engine,
+        alice,
+        AgentTool::HandOffTask,
+        json!({"bot": "bob", "brief": "Port the lexer.", "task": mine}),
+    )
+    .await
+    .unwrap();
+    let theirs: TaskId = id_in(&handed, "task");
+    wait_task(&engine, BOB, theirs, |phase| phase == TaskPhase::Working).await;
+    wait_in_flight(&engine, bob).await;
+    let bob_first = turn_hops(&engine, bob).await;
+
+    // Bob starts a worker, and its turn ends.
+    let worker = running_worker(&engine, bob, theirs).await;
+    let worker_first = turn_hops(&engine, worker).await;
+    end_turn(&engine, worker).await;
+    let result = wait_entry(&engine, bob, "the worker's result", |e| {
+        matches!(e.source(), InboxSource::WorkerResult { .. })
+    })
+    .await;
+
+    // Bob reads the result in a turn of its own, and answers alice.
+    end_turn(&engine, bob).await;
+    wait_in_flight(&engine, bob).await;
+    let bob_next = turn_hops(&engine, bob).await;
+    let answer = message_bot(&engine, bob, "alice", "Ported.").await;
+    engine.shutdown().await;
+    (answer, [bob_first, worker_first, result.hops(), bob_next])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chain_that_goes_through_a_worker_still_ends_at_max_hops() {
+    // Bob took the task at one hop, its worker was started in that turn, the
+    // worker's result carries the worker's turn, and the turn that reads it
+    // is one hop from alice: the count is never started over.
+    let (stopped, hops) = bob_answers_through_a_worker(1).await;
+    assert_eq!(hops, [Hops::new(1); 4]);
+    assert!(refused(&stopped, "max_hops"), "{stopped:?}");
+
+    // With room for one more, the same answer goes out, so the refusal above
+    // is the limit and nothing else.
+    let (allowed, hops) = bob_answers_through_a_worker(2).await;
+    assert_eq!(hops, [Hops::new(1); 4]);
+    assert!(allowed.is_ok(), "{allowed:?}");
 }
