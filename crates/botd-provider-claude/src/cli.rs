@@ -13,7 +13,9 @@ pub const MIN_VERSION: Version = Version(2, 1, 348);
 
 /// The newest minor version the adapter was checked against, as major and
 /// minor. A later minor may change the protocol, so it is refused rather
-/// than misread.
+/// than misread. Before raising it, check that `-p` still signs in with the
+/// user's plan: Claude Code plans to make `--bare`, which skips the plan
+/// sign-in, the default for `-p`.
 pub const MAX_TESTED: (u32, u32) = (2, 1);
 
 /// A CLI version, as `claude --version` and `initialize` report it.
@@ -378,6 +380,52 @@ mod tests {
             tool_args(&Tools::from_iter([])),
             ["--tools=", "--strict-mcp-config"]
         );
+    }
+
+    #[test]
+    fn no_session_changes_the_clis_identity_or_drops_its_sign_in() {
+        let modes = [
+            PermissionMode::ApprovalRequired,
+            PermissionMode::AutoAcceptEdits,
+            PermissionMode::Auto,
+            PermissionMode::FullAccess,
+        ];
+        let conversations = [
+            Conversation::New {
+                session_id: "s".to_owned(),
+            },
+            Conversation::Resume {
+                session_id: "s".to_owned(),
+            },
+        ];
+        let tool_sets = [Tools::all(), Tools::from_iter([])];
+        let forbidden = [
+            "--bare",
+            "--system-prompt",
+            "--system-prompt-file",
+            "--append-system-prompt",
+            "--append-system-prompt-file",
+        ];
+        for conversation in &conversations {
+            for mode in modes {
+                for tools in &tool_sets {
+                    for bypass in [false, true] {
+                        let args = session_args(
+                            conversation,
+                            &selection(&[("effort", "high")]),
+                            Some("high"),
+                            mode,
+                            tools,
+                            bypass,
+                        );
+                        for arg in &args {
+                            let flag = arg.to_str().unwrap().split('=').next().unwrap();
+                            assert!(!forbidden.contains(&flag), "{flag} in {args:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
