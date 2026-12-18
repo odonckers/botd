@@ -9,11 +9,13 @@ mod apply;
 mod command;
 mod decide;
 mod event;
+mod inbox;
 mod snapshot;
 mod state;
 
-pub use command::{EngineCommand, ThreadCommand};
+pub use command::{EngineCommand, FirstTurn, ThreadCommand};
 pub use event::ThreadEvent;
+pub use inbox::{InboxEntry, InboxState};
 pub use state::{
     Item, NativeBinding, Request, Thread, ThreadStream, Turn, TurnPhase, TurnSettings,
 };

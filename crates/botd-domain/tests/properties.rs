@@ -219,6 +219,7 @@ fn arb_event() -> impl Strategy<Value = ThreadEvent> {
             turn,
             item,
             message: message("m"),
+            carries: None,
         }),
         arb_turn().prop_map(|turn| ThreadEvent::TurnStarting {
             turn,

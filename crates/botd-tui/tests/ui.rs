@@ -198,6 +198,8 @@ impl Ui {
             tools: botd_client::domain::Tools::all(),
             origin: botd_client::domain::ThreadOrigin::Session,
             bot: None,
+            task: None,
+            parent: None,
             status: ThreadStatus::Running,
             archived: false,
             turns: 1,
@@ -258,6 +260,7 @@ fn running(prompt: &str) -> Vec<ThreadEvent> {
                 text: prompt.to_owned(),
                 attachments: Vec::new(),
             },
+            carries: None,
         },
         ThreadEvent::TurnStarting {
             turn: TURN,

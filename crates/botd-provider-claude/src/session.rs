@@ -19,7 +19,7 @@ use botd_provider::domain::{
 use botd_provider::{
     BoxFuture, EnsureThread, ForkThread, OwnedProcess, ProcessLedger, ProgramSpec, ProviderError,
     ProviderEvent, ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus,
-    Stderr, SteerInput, TurnInput,
+    Stderr, SteerInput, ToolEndpoint, TurnInput,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -48,6 +48,27 @@ pub struct Launch {
     /// Whether the user trusts the project, so the CLI may load its
     /// settings files, their hooks and its `.mcp.json` servers.
     pub trusted: bool,
+    /// The botd tool endpoint the thread may call, when it has one.
+    pub tools: Option<ToolEndpoint>,
+}
+
+impl Launch {
+    /// The environment of the CLI process: the instance's, and the thread's
+    /// token for the tool endpoint.
+    fn child_env(&self) -> Vec<(OsString, OsString)> {
+        let mut env = self.env.clone();
+        if let Some(tools) = &self.tools {
+            env.push((cli::TOOL_TOKEN_ENV.into(), tools.token.clone().into()));
+        }
+        env
+    }
+
+    /// The flags that give the CLI the tool endpoint.
+    fn endpoint_args(&self) -> Vec<OsString> {
+        self.tools
+            .as_ref()
+            .map_or_else(Vec::new, |tools| cli::endpoint_args(&tools.url))
+    }
 }
 
 /// The thread the process hosts and the settings it runs with now.
@@ -287,9 +308,12 @@ impl ClaudeSession {
                     &request.tools,
                     inner.launch.bypass,
                     inner.launch.trusted,
-                ),
+                )
+                .into_iter()
+                .chain(inner.launch.endpoint_args())
+                .collect(),
                 cwd: inner.launch.cwd.clone(),
-                env: inner.launch.env.clone(),
+                env: inner.launch.child_env(),
                 stderr: Stderr::Kept,
                 thread: Some(request.thread),
             })

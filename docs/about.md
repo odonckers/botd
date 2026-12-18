@@ -27,7 +27,7 @@ botd is a daemon because we think agents should be part of the operating system,
 - **Tasks.** A task is a described chunk of work. The bot it is handed to coordinates it and starts as many threads as it needs.
 - **Sessions.** A plain session is one agent on one project, with no bot or task.
 - **The TUI.** It shows one bot or session at a time, with its conversation in the middle and its tasks on the right. A picker floats over the middle to switch, and [its keys](./keys.md) are vim's, with ^x to move between panes. It works beside the [terminal tools](./tools.md) you already use for diffs, Git and Markdown.
-- **The protocols.** The [wire protocol](./protocol/index.md) connects the daemon to its front ends. The agent tool endpoint, which connects the daemon to its agents, is still being written.
+- **The protocols.** The [wire protocol](./protocol/index.md) connects the daemon to its front ends. The [agent tool endpoint](./protocol/agent-tools.md) connects the daemon to its agents.
 
 ## License
 

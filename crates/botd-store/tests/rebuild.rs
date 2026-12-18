@@ -91,7 +91,7 @@ enum Step {
     Project(ProjectCommand),
     Thread {
         thread: u8,
-        cmd: Cmd,
+        cmd: Box<Cmd>,
         owes_effect: bool,
     },
     /// Carries out the pending effect at this index (mod the count) on its thread.
@@ -249,7 +249,7 @@ fn arb_step() -> impl Strategy<Value = Step> {
                 2 => arb_client().prop_map(Cmd::Client),
                 3 => arb_engine().prop_map(Cmd::Engine),
             ], prop::bool::weighted(0.2))
-            .prop_map(|(thread, cmd, owes_effect)| Step::Thread { thread, cmd, owes_effect }),
+            .prop_map(|(thread, cmd, owes_effect)| Step::Thread { thread, cmd: Box::new(cmd), owes_effect }),
         1 => any::<usize>().prop_map(Step::CarryOutEffect),
         1 => any::<usize>().prop_map(Step::Retry),
     ]
@@ -259,7 +259,7 @@ fn arb_script() -> impl Strategy<Value = Vec<Step>> {
     prop::collection::vec(arb_step(), 0..250).prop_map(|steps| {
         let creates = (0..THREADS).map(|thread| Step::Thread {
             thread,
-            cmd: Cmd::Client(create_thread()),
+            cmd: Box::new(Cmd::Client(create_thread())),
             owes_effect: false,
         });
         std::iter::once(Step::Project(create_project()))
@@ -339,7 +339,7 @@ fn run(store: &mut Store, script: &[Step]) {
                 owes_effect,
             } => {
                 let t = usize::from(*thread);
-                let decided = match cmd {
+                let decided = match &**cmd {
                     Cmd::Client(c) => threads[t].decide(c),
                     Cmd::Engine(c) => threads[t].decide_engine(c),
                 };
@@ -442,7 +442,7 @@ fn opening_with_stale_read_models_rebuilds_them() {
     let script: Vec<Step> = std::iter::once(Step::Project(create_project()))
         .chain((0..THREADS).map(|thread| Step::Thread {
             thread,
-            cmd: Cmd::Client(create_thread()),
+            cmd: Box::new(Cmd::Client(create_thread())),
             owes_effect: true,
         }))
         .collect();

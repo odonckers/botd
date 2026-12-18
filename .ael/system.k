@@ -1092,7 +1092,9 @@ impl.Bind(ref.component("engine").operation("recover")) {
 impl.Bind(ref.invariant("bot_has_one_standing_thread")) {
     verified_by = [
         impl.symbol("a_bot_gets_one_standing_thread_that_a_second_set_and_a_restart_keep", file = "crates/botd-engine/tests/bots.rs", purpose = "Setting the same bots again and starting the engine again adds no event and keeps the thread; the thread carries the bot's role, name and home.")
-        impl.symbol("renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it", file = "crates/botd-engine/tests/bots.rs", purpose = "A rename under the same id keeps the thread, a new provider instance archives it and opens another, a file that failed to load keeps its bot, and a file that is gone removes the bot and keeps its thread. Telling the new thread its open tasks waits for tasks.")
+        impl.symbol("renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it", file = "crates/botd-engine/tests/bots.rs", purpose = "A rename under the same id keeps the thread, a new provider instance archives it and opens another, a file that failed to load keeps its bot, and a file that is gone removes the bot and keeps its thread.")
+        impl.symbol("a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_backs_off", file = "crates/botd-engine/tests/tasks.rs", purpose = "A standing thread that replaces another is told, in its inbox, which tasks are open, and an inbox item whose delivery keeps failing is tried again with a growing wait, never in a loop.")
+        impl.symbol("a_task_is_read_by_the_standing_thread_and_marked_working", file = "crates/botd-engine/tests/tasks.rs", purpose = "A task filed with a bot is given to its standing thread as a turn of its own, and is working once that turn has started.")
         impl.symbol("the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread", file = "crates/botd-server/tests/wire.rs", purpose = "Through the server and the wire, the shell lists chief with its standing thread, and a restart lists the same bot and thread and no second one.")
         impl.file("crates/botd-domain/tests/bots.rs", purpose = "The bot reducer: a declaration registers, renames, describes or revives a bot and opens a standing thread that replaces the last, the same declaration decides nothing, and a removed bot comes back with its thread.")
     ]
@@ -1119,6 +1121,180 @@ impl.Bind(ref.component("engine").operation("start_bot_turn_with_soul")) {
         impl.symbol("what_a_turn_was_primed_with_survives_a_restart_before_it_is_remembered", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn that was primed and not yet remembered is remembered with the priming it had after a restart.")
         impl.symbol("a_long_turn_is_remembered_within_what_the_memory_protocol_takes", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn longer than the memory protocol's limit is cut to it, not refused.")
         impl.symbol("a_bots_directory_that_cannot_be_listed_removes_no_bot", file = "crates/botd-server/tests/wire.rs", purpose = "A bots directory that cannot be listed removes no bot, and the files are the truth again once it can.")
+    ]
+}
+
+impl.Bind(ref.component("engine").state("task")) {
+    code = [
+        impl.symbol("BotStream", file = "crates/botd-domain/src/bot/mod.rs", purpose = "The bot's stream decides a task's phase: filing, taking up, status lines, done, failed, cancelled, subtasks and workers, and the task and phase a worker thread serves.")
+        impl.symbol("Task", file = "crates/botd-domain/src/task.rs", purpose = "A task's title, brief, project, parent, journal and phase, and the worker threads of the bot that serve it.")
+    ]
+    verified_by = [
+        impl.file("crates/botd-domain/tests/tasks.rs", purpose = "The bot stream's tasks: a submitted task is queued until the bot starts it, a report keeps a journal, a finished task takes no more reports, a parent is done only when every subtask is, failing or cancelling a task cancels what is below it, removing a bot fails its open tasks, and a worker is started once for an open task.")
+        impl.file("crates/botd-protocol/tests/shell.rs", purpose = "The shell's task summaries fold by id, and a snapshot from a server before tasks reads with none.")
+        impl.symbol("a_task_is_listed_as_it_is_filed_reported_and_ended", file = "crates/botd-server/src/summary.rs", purpose = "The shell lists a task from the bot's events: its phase, the line it is doing, its subtasks' parent and its threads.")
+        impl.symbol("a_workers_events_that_only_move_the_time_are_kept_but_not_sent", file = "crates/botd-server/src/summary.rs", purpose = "A worker's events that change only when its task was last active reach the next snapshot but are not sent as a change.")
+    ]
+}
+
+impl.Bind(ref.component("engine").state("inbox")) {
+    code = [
+        impl.symbol("InboxState", file = "crates/botd-domain/src/thread/inbox.rs", purpose = "An item is pending, in a turn, or delivered, decided on the thread's stream from the turn that carries it.")
+        impl.symbol("Redelivery", file = "crates/botd-engine/src/actor/inbox.rs", purpose = "How long the thread waits before it tries an item again after a delivery failed, doubling to a limit.")
+    ]
+    verified_by = [
+        impl.file("crates/botd-domain/tests/tasks.rs", purpose = "The inbox on the thread's stream: an item waits until a turn delivers it, items are delivered in order, an item the provider took is delivered, one whose turn never reached the provider is pending again, a queued turn that is cancelled gives its item back, and a snapshot keeps the items not yet delivered.")
+        impl.symbol("a_task_filed_as_the_server_stops_is_read_once_after_it_restarts", file = "crates/botd-engine/tests/tasks.rs", purpose = "A task filed as the server stops is in the standing thread's inbox after a restart and is read once.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("submit_task")) {
+    code = [
+        impl.symbol("Engine::submit_task", file = "crates/botd-engine/src/tasks.rs", purpose = "Files a task on a bot's stream under a task id derived from the command id, with its first inbox item for the standing thread in the same commit. The bot is the one named or the default, and the project the one a title or an existing directory names, registered first when no project has that root.")
+        impl.symbol("Engine::bot_command", file = "crates/botd-engine/src/tasks.rs", purpose = "Cancels a task of a bot. Cancelling a cancelled task commits nothing, and cancelling a finished one is refused.")
+    ]
+    verified_by = [
+        impl.symbol("filing_the_same_command_again_files_one_task", file = "crates/botd-engine/tests/tasks.rs", purpose = "The same command filed twice files one task and one inbox item.")
+        impl.symbol("a_task_names_its_project_by_title_or_path", file = "crates/botd-engine/tests/tasks.rs", purpose = "A project is found by title, oldest first, or by the directory that is its root, and a directory that is no project's root becomes one; a title or a path that names none is refused.")
+        impl.symbol("a_cancelled_task_takes_no_more_workers_and_cancels_to_no_effect", file = "crates/botd-engine/tests/tasks.rs", purpose = "Cancelling a task twice commits once, and a cancelled task takes no more workers.")
+        impl.symbol("a_task_is_filed_listed_read_and_cancelled_over_the_wire", file = "crates/botd-server/tests/wire.rs", purpose = "Through the wire, a task filed with no bot named goes to the default bot, a retry files no second, the shell lists it and read_task reads it, and cancelling it ends it.")
+        impl.symbol("a_task_request_that_cannot_be_filed_fails_with_the_code_the_page_names", file = "crates/botd-server/tests/wire.rs", purpose = "An unknown bot, project or task, a reserved command id and an empty prompt fail with the codes the protocol page names, and nothing is filed.")
+        impl.symbol("a_task_that_names_no_bot_needs_a_default_bot", file = "crates/botd-server/tests/wire.rs", purpose = "With no default bot configured, a request that names none fails with no_default_bot, and one that names a bot works.")
+        impl.symbol("tasks_are_read_by_readers_and_filed_and_cancelled_by_operators", file = "crates/botd-server/src/connection.rs", purpose = "An observer may read a task, an operator may file and cancel one, and an agent may do none of them.")
+    ]
+    unverified = [impl.Gap { reason = "The reply lists the configured bot names but not the known projects when a project is not found. A removed bot's open tasks are failed by the stream and no engine test removes one." }]
+}
+
+impl.Bind(ref.component("engine").operation("deliver_to_thread")) {
+    code = [
+        impl.symbol("Actor::deliver_inbox", file = "crates/botd-engine/src/actor/inbox.rs", purpose = "When the thread is idle, commits a turn that carries its oldest pending inbox item under a command id derived from the item, so a retry after a crash commits it once. A delivery that fails is tried again after a growing wait. An item about a task that has ended, and any item of a worker whose task has ended, is dropped and never read.")
+        impl.symbol("owed", file = "crates/botd-engine/src/effects.rs", purpose = "Names the effects a batch of events owes, among them an inbox item for another thread, a task taken up, a worker's result, and a worker stopped.")
+    ]
+    verified_by = [
+        impl.symbol("a_task_is_read_by_the_standing_thread_and_marked_working", file = "crates/botd-engine/tests/tasks.rs", purpose = "The standing thread takes a filed task as a turn and the task is working once it started.")
+        impl.symbol("a_task_filed_as_the_server_stops_is_read_once_after_it_restarts", file = "crates/botd-engine/tests/tasks.rs", purpose = "A task whose turn did not start before a restart is delivered after it, once.")
+        impl.symbol("a_worker_runs_with_no_soul_and_its_result_reaches_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker's last message reaches the thread that started it as an inbox item, after the worker's turn.")
+        impl.symbol("messages_go_between_the_threads_of_one_bot_only", file = "crates/botd-engine/tests/tasks.rs", purpose = "A message from one thread of a bot reaches another's inbox, and none reaches a thread of another bot or a closed task's worker.")
+        impl.symbol("a_replaced_standing_thread_reads_what_is_open_and_a_failing_delivery_backs_off", file = "crates/botd-engine/tests/tasks.rs", purpose = "A delivery that keeps failing waits longer each time and never loops.")
+        impl.symbol("a_message_queued_before_a_task_is_cancelled_is_never_read", file = "crates/botd-engine/tests/tasks.rs", purpose = "A message waiting in a worker's inbox when its task is cancelled is dropped, and the worker starts no turn for it.")
+        impl.symbol("a_result_queued_before_its_task_ended_is_not_read_afterwards", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker's result waiting in the standing thread's inbox when its task is cancelled is dropped, not read once the thread is free.")
+        impl.symbol("a_result_for_a_replaced_standing_thread_reaches_the_one_that_took_its_place", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker whose parent thread was replaced has its result told to the bot's new standing thread.")
+    ]
+    unverified = [impl.Gap { reason = "An item is never steered into a running turn: it waits for the next turn, which is what the operation says for a provider that cannot steer. Claude Code declares no steering, and the fake's steering is not used for the inbox, so the steer path is unbuilt. Delivery when the thread's provider session is gone is the engine's ordinary resume, and no inbox test kills a session first." }]
+}
+
+impl.Bind(ref.component("engine").operation("start_worker")) {
+    code = [
+        impl.symbol("Engine::start_worker", file = "crates/botd-engine/src/tools.rs", purpose = "Starts a worker thread for an open task of the caller's bot on the caller's provider instance, model and tools, with a permission mode no wider than the caller's and its prompt as its first message, under the thread that started it.")
+        impl.symbol("Tokens", file = "crates/botd-engine/src/tools.rs", purpose = "Makes the token of a bot thread's session when it opens and voids it when the session closes.")
+    ]
+    verified_by = [
+        impl.symbol("a_worker_is_started_for_a_named_open_task_within_its_parents_mode", file = "crates/botd-engine/tests/tasks.rs", purpose = "A standing thread names the open task, a mode wider than its own is refused, and a task that is not its bot's or is finished is refused.")
+        impl.symbol("a_worker_serves_its_own_task_and_leaves_reporting_to_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker starts workers for its own task only.")
+        impl.symbol("text_an_agent_writes_is_bounded", file = "crates/botd-engine/tests/tasks.rs", purpose = "A title, prompt, status line or brief over its limit is refused with the field and the limit named, and a title made from a prompt is cut to the limit.")
+        impl.symbol("a_worker_may_message_only_its_parent_and_the_standing_thread", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker reaches the thread that started it and the bot's own thread and no other, and the same words in one turn are one message.")
+        impl.symbol("a_worker_runs_with_no_soul_and_its_result_reaches_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker has no soul and no priming, records the thread and task it serves, and its outcome becomes an inbox item for the thread that started it.")
+        impl.symbol("cancelling_a_task_stops_its_workers_and_nobody_hears_of_it", file = "crates/botd-engine/tests/tasks.rs", purpose = "A cancelled task stops its workers' turns, and no result is sent for them.")
+        impl.symbol("a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session", file = "crates/botd-engine/tests/tasks.rs", purpose = "A bot's thread gets a token when its session opens and it stops working when the session closes; a session has none.")
+        impl.symbol("a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, a standing thread starts a worker, and the shell shows it under the task and the thread that started it.")
+    ]
+    unverified = [impl.Gap { reason = "A worker gets no worktree, because vcs is not wired in, and no profile: it runs on its caller's provider, model and tools, in the task's project or its caller's. A project outside what the caller's token covers cannot be named, so NotAllowed arises for the mode only." }]
+}
+
+impl.Bind(ref.component("engine").operation("create_subtask")) {
+    code = [impl.symbol("Engine::create_subtask", file = "crates/botd-engine/src/tools.rs", purpose = "Files a subtask, working at once, under an open task of the caller's bot, in the parent's project. Only the bot's standing thread may.")]
+    verified_by = [
+        impl.symbol("a_bot_reports_splits_and_ends_a_task_through_its_tools", file = "crates/botd-engine/tests/tasks.rs", purpose = "A standing thread splits a task, the subtask is working at once, and a parent that is finished or not the bot's is refused.")
+        impl.symbol("a_subtask_holds_its_parent_open_and_failing_the_parent_ends_both", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, a subtask holds its parent open and shows under it in the shell.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("report_task")) {
+    code = [impl.symbol("Engine::report_task", file = "crates/botd-engine/src/tools.rs", purpose = "Keeps a status line in a task's journal, or ends the task done or failed. Done is refused while a subtask is open, and failing cancels the subtasks. Only the bot's standing thread may.")]
+    verified_by = [
+        impl.symbol("a_bot_reports_splits_and_ends_a_task_through_its_tools", file = "crates/botd-engine/tests/tasks.rs", purpose = "A status line becomes what the task is doing, done is refused with the open subtasks named, and a finished task takes no more reports.")
+        impl.symbol("a_subtask_holds_its_parent_open_and_failing_the_parent_ends_both", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, failing a task cancels its subtask and ends its workers.")
+        impl.symbol("a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, a status line is what the shell shows the task doing.")
+    ]
+    unverified = [impl.Gap { reason = "A finished task's open decisions are not withdrawn, because decisions raised by an agent are not built." }]
+}
+
+impl.Bind(ref.component("server").operation("serve_agent_tools")) {
+    code = [
+        impl.symbol("Endpoint", file = "crates/botd-server/src/agent_tools.rs", purpose = "Binds a port on 127.0.0.1 before the engine starts, answers MCP over HTTP at /mcp, and refuses a request whose bearer token is not a thread's open session.")
+        impl.symbol("AgentTool", file = "crates/botd-engine/src/tools.rs", purpose = "The four tools, with the input schema each takes from the struct that reads its arguments. The endpoint lists them from here, and the engine checks once, whichever the tool, that the thread the token names may call it: a worker is offered the two it may.")
+    ]
+    verified_by = [
+        impl.symbol("the_tool_endpoint_checks_the_token_the_request_and_the_message", file = "crates/botd-server/tests/wire.rs", purpose = "No token or a wrong one is 401, a wrong path 404, GET 405, an oversize body 413, and each JSON-RPC message gets the answer the page gives it.")
+        impl.symbol("a_worker_has_the_tools_a_worker_may_call", file = "crates/botd-server/tests/wire.rs", purpose = "A worker's token lists and may call two tools, and a tool only a standing thread may call is refused.")
+        impl.symbol("a_new_connection_is_closed_while_every_place_is_taken", file = "crates/botd-server/src/agent_tools.rs", purpose = "The endpoint serves a fixed number of connections at once and closes a new one while they are all taken, and serves the next when one is let go.")
+        impl.symbol("a_connection_that_is_slow_to_send_its_headers_is_closed", file = "crates/botd-server/src/agent_tools.rs", purpose = "A connection that says nothing, or stops in the middle of its headers, is closed.")
+        impl.symbol("a_body_that_is_slow_to_arrive_is_answered_408", file = "crates/botd-server/src/agent_tools.rs", purpose = "A body that takes more than the limit to arrive is answered 408.")
+        impl.symbol("a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools", file = "crates/botd-server/tests/wire.rs", purpose = "A standing thread's token lists four tools, and a call that is not well formed is refused with the argument named.")
+    ]
+    unverified = [impl.Gap { reason = "Four of the tools exist: start_worker, message_thread, create_subtask and report_task. The decision, capture, artifact, search, script and other-bot tools arrive with what they act on. That a refused token does not fail the agent's turn was seen with a real Claude Code, which connects, lists the tools and goes on, but no test runs it." }]
+}
+
+impl.Bind(ref.interface("agent_tools")) {
+    verified_by = [
+        impl.symbol("the_tool_endpoint_checks_the_token_the_request_and_the_message", file = "crates/botd-server/tests/wire.rs", purpose = "The transport and the JSON-RPC answers the page specifies.")
+        impl.symbol("the_endpoint_is_an_http_server_whose_header_names_the_token_variable", file = "crates/botd-provider-claude/src/cli.rs", purpose = "Claude Code is given the endpoint's URL and an Authorization header that names the token's environment variable, and its tools run without asking.")
+    ]
+}
+
+impl.Bind(ref.component("cli").operation("run")) {
+    code = [impl.symbol("hand_over", file = "crates/botd/src/tasks.rs", purpose = "bot run: reads the prompt from the words or standard input, names the bot and the project, files the task, prints its id, and with --wait prints each status line and the outcome and exits by it.")]
+    verified_by = [
+        impl.symbol("a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line", file = "crates/botd/tests/tasks.rs", purpose = "bot run prints the task's id and says which bot took it.")
+        impl.symbol("waiting_prints_what_the_bot_reports_and_ends_by_the_outcome", file = "crates/botd/tests/tasks.rs", purpose = "--wait prints the status lines and the summary and exits 0 for a done task, and exits 1 with the reason for a failed or a cancelled one.")
+        impl.symbol("the_bot_and_the_project_are_named_as_the_page_says", file = "crates/botd/tests/tasks.rs", purpose = "A project is named by a path or a title, an unknown bot, project or path fails with its name, and no prompt is refused.")
+        impl.symbol("waiting_prints_a_line_the_bot_says_twice_each_time_it_says_it", file = "crates/botd/tests/tasks.rs", purpose = "--wait prints a status line each time the bot reports it, a repeat included, and a task is named by its id in either case.")
+        impl.symbol("text_an_agent_wrote_is_printed_with_its_control_characters_as_spaces", file = "crates/botd/src/tasks.rs", purpose = "The titles, status lines, briefs, summaries and reasons an agent writes print with control characters as spaces, so they cannot move the cursor or retitle the window.")
+    ]
+    unverified = [impl.Gap { reason = "--wait prints no decisions, because decisions an agent raises are not built. A project cannot come from matching the current repository's remote, and a host other than the local one is not reached, so a path means a path on this machine. bot run takes no command id, so after a dropped connection the retry is a new task, though the server files one task for the same command id." }]
+}
+
+impl.Bind(ref.component("cli").operation("tasks")) {
+    code = [
+        impl.symbol("list", file = "crates/botd/src/tasks.rs", purpose = "bot tasks: the open tasks, or all with --all, of every bot or one, as a tree with what each is doing, or as JSON.")
+        impl.symbol("show", file = "crates/botd/src/tasks.rs", purpose = "bot task: one task in full, with its journal, subtasks and threads, as JSON with --json, or cancelled with --cancel.")
+    ]
+    verified_by = [
+        impl.symbol("a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line", file = "crates/botd/tests/tasks.rs", purpose = "bot tasks lists a task with its bot, title and what it is doing, bot task reads it in full and as JSON, and --cancel ends it.")
+        impl.symbol("subtasks_and_workers_are_shown_under_what_started_them", file = "crates/botd/tests/tasks.rs", purpose = "A subtask is indented under its parent, and a worker is listed under its task.")
+        impl.symbol("tasks_made_together_are_shown_with_enough_digits_to_name_each", file = "crates/botd/tests/tasks.rs", purpose = "Tasks whose ids start alike are listed with enough digits that bot task names each one.")
+    ]
+    unverified = [impl.Gap { reason = "Search, attaching an artifact, and archiving or unarchiving are not built. Artifacts are not shown, because none exist." }]
+}
+
+impl.Bind(ref.invariant("handoff_is_durable_before_acknowledged")) {
+    verified_by = [
+        impl.symbol("a_task_filed_as_the_server_stops_is_read_once_after_it_restarts", file = "crates/botd-engine/tests/tasks.rs", purpose = "A task whose turn had not started when the server stopped is read once after the restart.")
+        impl.symbol("filing_the_same_command_again_files_one_task", file = "crates/botd-engine/tests/tasks.rs", purpose = "A retried handoff files one task.")
+        impl.symbol("a_task_is_filed_listed_read_and_cancelled_over_the_wire", file = "crates/botd-server/tests/wire.rs", purpose = "Over the wire, a retry under the same command id answers the same task and files no second.")
+        impl.file("crates/botd-domain/tests/tasks.rs", purpose = "The task and its inbox item are decided on one stream, so one commit holds both, and the inbox keeps the items not yet delivered.")
+    ]
+    unverified = [impl.Gap { reason = "No test kills the server between the commit and the answer, so the claim that the acknowledgement follows the commit rests on the engine answering after its commit returns. The crash tests cover threads, not the bot stream." }]
+}
+
+impl.Bind(ref.invariant("work_is_traceable_to_a_task")) {
+    verified_by = [
+        impl.symbol("a_worker_is_started_once_for_an_open_task_and_found_by_its_thread", file = "crates/botd-domain/tests/tasks.rs", purpose = "A worker thread is recorded once, for one open task of the bot, and found by its thread.")
+        impl.symbol("a_worker_is_created_with_the_message_it_starts_from", file = "crates/botd-domain/tests/tasks.rs", purpose = "A worker thread carries its bot, its task and the thread that started it from its first event.")
+        impl.symbol("a_workers_decisions_and_activity_reach_its_tasks_summary", file = "crates/botd-server/src/summary.rs", purpose = "A worker thread's summary names its task and parent, and its task's summary lists it.")
+        impl.symbol("the_standing_threads_decisions_count_while_it_works_the_task", file = "crates/botd-server/src/summary.rs", purpose = "A task needs the user while the bot's standing thread has a decision open in a turn that reads it, and not after the task ends.")
+        impl.symbol("a_worker_runs_with_no_soul_and_its_result_reaches_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker records the task it serves and the thread that started it.")
+    ]
+    unverified = [impl.Gap { reason = "A task's artifacts and open decisions are not built, and a thread an agent starts through a tool other than start_worker does not exist yet." }]
+}
+
+impl.Bind(ref.invariant("parent_finishes_after_subtasks")) {
+    verified_by = [
+        impl.symbol("a_task_is_done_only_when_every_subtask_is", file = "crates/botd-domain/tests/tasks.rs", purpose = "A task is refused done while a subtask is queued or working, and done once each is done, failed or cancelled.")
+        impl.symbol("a_subtask_needs_an_open_parent", file = "crates/botd-domain/tests/tasks.rs", purpose = "A subtask is filed under an open task of the same bot only.")
+        impl.symbol("failing_a_task_cancels_every_open_task_below_it", file = "crates/botd-domain/tests/tasks.rs", purpose = "Failing a task cancels every open task below it, at any depth.")
+        impl.symbol("cancelling_a_task_cancels_its_subtasks_and_holds_when_repeated", file = "crates/botd-domain/tests/tasks.rs", purpose = "Cancelling a task cancels its subtasks, and cancelling it again changes nothing.")
+        impl.symbol("a_subtask_holds_its_parent_open_and_failing_the_parent_ends_both", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, done is refused while a subtask is open and failing the parent cancels the subtask.")
     ]
 }
 

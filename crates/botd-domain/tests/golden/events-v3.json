@@ -917,5 +917,250 @@
     },
     "schema_version": 3,
     "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "role": {
+        "bot": "00000000-0000-0000-0000-0000000000b0",
+        "parent": "00000000-0000-0000-0000-0000000000b1",
+        "task": "00000000-0000-0000-0000-00000000007a",
+        "type": "worker"
+      },
+      "title": "port the lexer",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "thread_created"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-0000000000b2"
+  },
+  {
+    "payload": {
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "role": {
+        "type": "unknown"
+      },
+      "title": "from a newer botd",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "thread_created"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-0000000000b3"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b0",
+      "source": {
+        "task": "00000000-0000-0000-0000-00000000007a",
+        "type": "task"
+      },
+      "text": "New task: port the lexer",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b1",
+      "source": {
+        "task": "00000000-0000-0000-0000-00000000007a",
+        "thread": "00000000-0000-0000-0000-0000000000b2",
+        "type": "worker_result"
+      },
+      "text": "The worker finished.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b2",
+      "source": {
+        "from": "00000000-0000-0000-0000-0000000000b2",
+        "type": "message"
+      },
+      "text": "Which branch?",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b3",
+      "source": {
+        "type": "restart"
+      },
+      "text": "You were restarted.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b2",
+      "type": "inbox_dropped"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "carries": "00000000-0000-0000-0000-0000000001b0",
+      "item": "00000000-0000-0000-0000-000000000203",
+      "message": {
+        "text": "New task: port the lexer"
+      },
+      "turn": "00000000-0000-0000-0000-000000000102",
+      "type": "turn_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
+      "brief": "Port the lexer to the new token type.",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "title": "port the lexer",
+      "type": "task_submitted"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Tidy up.",
+      "task": "00000000-0000-0000-0000-00000000007b",
+      "title": "tidy",
+      "type": "task_submitted"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_started"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "line": "reading the lexer",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_reported"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "brief": "Port the lexer's tests.",
+      "parent": "00000000-0000-0000-0000-00000000007a",
+      "task": "00000000-0000-0000-0000-00000000007c",
+      "title": "tests",
+      "type": "subtask_created"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "first": {
+        "item": "00000000-0000-0000-0000-000000000200",
+        "message": {
+          "text": "Port the lexer."
+        },
+        "turn": "00000000-0000-0000-0000-000000000100"
+      },
+      "model": {
+        "model": "opus",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "origin": "session",
+      "parent": "00000000-0000-0000-0000-0000000000b1",
+      "permission_mode": "auto",
+      "project": "00000000-0000-0000-0000-000000000009",
+      "provider": "claude",
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "thread": "00000000-0000-0000-0000-0000000000b2",
+      "title": "port the lexer",
+      "tools": [
+        "web",
+        "read",
+        "edit",
+        "shell"
+      ],
+      "type": "worker_started"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "outcome": {
+        "result": "done",
+        "summary": "ported"
+      },
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_finished"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "outcome": {
+        "reason": "the lexer is gone",
+        "result": "failed"
+      },
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_finished"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "task": "00000000-0000-0000-0000-00000000007a",
+      "type": "task_cancelled"
+    },
+    "schema_version": 3,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
   }
 ]

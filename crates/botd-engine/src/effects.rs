@@ -12,8 +12,8 @@
 //! So every derived id names its thread as well as its source.
 
 use botd_domain::{
-    BotEvent, BotId, BotStream, CommandId, RequestId, RequestResolution, StreamId, ThreadEvent,
-    ThreadId, ThreadRole, TurnId,
+    BotEvent, BotId, BotStream, CommandId, InboxId, InboxSource, ItemId, RequestId,
+    RequestResolution, StreamId, TaskId, ThreadEvent, ThreadId, ThreadRole, ThreadStream, TurnId,
 };
 use botd_store::{EffectKind, NewEffect, PendingEffect};
 use serde_json::json;
@@ -40,6 +40,14 @@ pub(crate) fn is_derived(id: CommandId) -> bool {
     id.as_uuid().get_version_num() == 5
 }
 
+/// The id of an inbox item a thread is handed for one purpose, from the
+/// `source` that purpose names: a task, a bot, an effect, or the message a
+/// thread sent in one turn. The same thread, purpose and source always give
+/// the same item, so handing it over twice queues it once.
+pub(crate) fn inbox_id(thread: ThreadId, purpose: &str, source: Uuid) -> InboxId {
+    InboxId::from_uuid(derived(purpose, thread, source).as_uuid())
+}
+
 /// The kinds of effect a stream owes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
@@ -51,14 +59,26 @@ pub(crate) enum Kind {
     Answer,
     /// `TurnFinishing`: capture the turn-end checkpoint and settle.
     Settle,
-    /// `TurnSettled` on a bot's thread: record the turn in the bot's memory.
+    /// `TurnSettled` on a bot's standing thread: record the turn in the
+    /// bot's memory.
     Remember,
-    /// `StandingThreadOpened` on a bot: create the thread, on the thread's
-    /// own stream, as the bot's stream says it is made.
-    OpenStanding,
+    /// `StandingThreadOpened` or `WorkerStarted` on a bot: create the thread,
+    /// on the thread's own stream, as the bot's stream says it is made.
+    OpenThread,
     /// `StandingThreadOpened` on a bot, for the thread it replaced: archive
     /// that thread.
     ArchiveStanding,
+    /// `TaskSubmitted` on a bot: put the task in the inbox of the bot's
+    /// standing thread.
+    InboxQueue,
+    /// `TurnRunning` of a turn that delivers a task: the bot's stream
+    /// records that its standing thread took the task up.
+    TaskTaken,
+    /// `TurnSettled` on a worker thread: tell the thread that started it
+    /// what the worker's turn came to.
+    WorkerResult,
+    /// A task ended on a bot: stop the turns of a worker thread it started.
+    WorkerStop,
 }
 
 impl Kind {
@@ -69,8 +89,12 @@ impl Kind {
             Self::Answer => "provider.answer",
             Self::Settle => "turn.settle",
             Self::Remember => "memory.remember",
-            Self::OpenStanding => "thread.open",
+            Self::OpenThread => "thread.open",
             Self::ArchiveStanding => "thread.archive",
+            Self::InboxQueue => "inbox.queue",
+            Self::TaskTaken => "task.taken",
+            Self::WorkerResult => "worker.result",
+            Self::WorkerStop => "worker.stop",
         }
     }
 
@@ -81,8 +105,12 @@ impl Kind {
             Self::Answer,
             Self::Settle,
             Self::Remember,
-            Self::OpenStanding,
+            Self::OpenThread,
             Self::ArchiveStanding,
+            Self::InboxQueue,
+            Self::TaskTaken,
+            Self::WorkerResult,
+            Self::WorkerStop,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -94,41 +122,58 @@ impl Kind {
 pub(crate) enum Subject {
     Turn(TurnId),
     Request(RequestId),
-    /// The bot whose standing thread opens or is replaced.
+    /// The bot whose thread opens or is replaced.
     Bot(BotId),
+    /// A task of the bot the effect's thread belongs to.
+    Task(TaskId),
+    /// The turn of a worker thread that came to an end.
+    Worker {
+        thread: ThreadId,
+        turn: TurnId,
+    },
 }
 
 /// One owed effect.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Effect {
     pub(crate) id: CommandId,
+    /// The thread whose actor carries the effect out.
+    pub(crate) target: ThreadId,
     pub(crate) kind: Kind,
     pub(crate) subject: Subject,
 }
 
 impl Effect {
-    fn new(thread: ThreadId, kind: Kind, subject: Subject) -> Self {
+    pub(crate) fn new(target: ThreadId, kind: Kind, subject: Subject) -> Self {
         let source = match subject {
             Subject::Turn(t) => t.as_uuid(),
             Subject::Request(r) => r.as_uuid(),
             Subject::Bot(b) => b.as_uuid(),
+            Subject::Task(t) => t.as_uuid(),
+            // A turn id is the worker's own, so the thread names it.
+            Subject::Worker { thread, turn } => derived("worker", thread, turn.as_uuid()).as_uuid(),
         };
         Self {
-            id: derived(kind.name(), thread, source),
+            id: derived(kind.name(), target, source),
+            target,
             kind,
             subject,
         }
     }
 
-    fn to_new(self, thread: ThreadId) -> NewEffect {
+    pub(crate) fn to_new(self) -> NewEffect {
         let payload = match self.subject {
             Subject::Turn(t) => json!({ "turn": t.to_string() }),
             Subject::Request(r) => json!({ "request": r.to_string() }),
             Subject::Bot(b) => json!({ "bot": b.to_string() }),
+            Subject::Task(t) => json!({ "task": t.to_string() }),
+            Subject::Worker { thread, turn } => {
+                json!({ "thread": thread.to_string(), "turn": turn.to_string() })
+            }
         };
         NewEffect {
             command: self.id,
-            target: StreamId::Thread(thread),
+            target: StreamId::Thread(self.target),
             kind: EffectKind(self.kind.name().to_owned()),
             schema_version: PAYLOAD_VERSION,
             payload,
@@ -144,9 +189,16 @@ impl Effect {
         let field = |name: &str| pending.payload.get(name)?.as_str()?.parse::<Uuid>().ok();
         let subject = match kind {
             Kind::Answer => Subject::Request(RequestId::from_uuid(field("request")?)),
-            Kind::OpenStanding | Kind::ArchiveStanding => {
+            Kind::OpenThread | Kind::ArchiveStanding => {
                 Subject::Bot(BotId::from_uuid(field("bot")?))
             }
+            Kind::InboxQueue | Kind::TaskTaken | Kind::WorkerStop => {
+                Subject::Task(TaskId::from_uuid(field("task")?))
+            }
+            Kind::WorkerResult => Subject::Worker {
+                thread: ThreadId::from_uuid(field("thread")?),
+                turn: TurnId::from_uuid(field("turn")?),
+            },
             _ => Subject::Turn(TurnId::from_uuid(field("turn")?)),
         };
         let effect = Self::new(thread, kind, subject);
@@ -154,65 +206,144 @@ impl Effect {
     }
 }
 
-/// The effects a batch of events owes.
+/// The effects a batch of events owes, decided against the stream as it
+/// stood before them.
 ///
 /// A turn that finishes and settles in the same batch, as recovery does it,
-/// owes no settle. A turn that settles on a bot's thread owes its memory.
-pub(crate) fn owed(thread: ThreadId, role: ThreadRole, events: &[ThreadEvent]) -> Vec<Effect> {
+/// owes no settle. A turn that settles on a bot's standing thread owes its
+/// memory, and one that settles on a worker thread owes its result to the
+/// thread that started it. A turn that delivers a task owes the task's
+/// phase once it runs.
+pub(crate) fn owed(
+    thread: ThreadId,
+    role: ThreadRole,
+    before: &ThreadStream,
+    events: &[ThreadEvent],
+) -> Vec<Effect> {
     let settled_here = |turn: &TurnId| {
         events
             .iter()
             .any(|e| matches!(e, ThreadEvent::TurnSettled { turn: t, .. } if t == turn))
     };
-    events
-        .iter()
-        .filter_map(|event| match event {
+    // The task a turn of this thread delivers, if it delivers one.
+    let task_of = |turn: &TurnId| {
+        let thread = before.thread()?;
+        let item = thread.turn(*turn)?.carries()?;
+        match thread.inbox_entry(item)?.source() {
+            InboxSource::Task { task } => Some(task),
+            _ => None,
+        }
+    };
+    let mut owed = Vec::new();
+    for event in events {
+        match event {
             ThreadEvent::TurnStarting { turn, .. } => {
-                Some(Effect::new(thread, Kind::StartTurn, Subject::Turn(*turn)))
+                owed.push(Effect::new(thread, Kind::StartTurn, Subject::Turn(*turn)));
             }
             ThreadEvent::InterruptRequested { turn } => {
-                Some(Effect::new(thread, Kind::Interrupt, Subject::Turn(*turn)))
+                owed.push(Effect::new(thread, Kind::Interrupt, Subject::Turn(*turn)));
             }
             ThreadEvent::RequestResolved {
                 request,
                 resolution: RequestResolution::Answered { .. },
                 ..
-            } => Some(Effect::new(
+            } => owed.push(Effect::new(
                 thread,
                 Kind::Answer,
                 Subject::Request(*request),
             )),
             ThreadEvent::TurnFinishing { turn, .. } if !settled_here(turn) => {
-                Some(Effect::new(thread, Kind::Settle, Subject::Turn(*turn)))
+                owed.push(Effect::new(thread, Kind::Settle, Subject::Turn(*turn)));
             }
-            ThreadEvent::TurnSettled { turn, .. } if role.bot().is_some() => {
-                Some(Effect::new(thread, Kind::Remember, Subject::Turn(*turn)))
+            ThreadEvent::TurnRunning { turn } => {
+                if let Some(task) = task_of(turn) {
+                    owed.push(Effect::new(thread, Kind::TaskTaken, Subject::Task(task)));
+                }
             }
-            _ => None,
-        })
-        .collect()
+            ThreadEvent::TurnSettled { turn, .. } => match role {
+                ThreadRole::Standing { .. } => {
+                    owed.push(Effect::new(thread, Kind::Remember, Subject::Turn(*turn)));
+                }
+                ThreadRole::Worker { parent, .. } => owed.push(Effect::new(
+                    parent,
+                    Kind::WorkerResult,
+                    Subject::Worker {
+                        thread,
+                        turn: *turn,
+                    },
+                )),
+                ThreadRole::Session | ThreadRole::Unknown => {}
+            },
+            _ => {}
+        }
+    }
+    owed
 }
 
 /// The stored rows for `effects`.
-pub(crate) fn rows(thread: ThreadId, effects: &[Effect]) -> Vec<NewEffect> {
-    effects.iter().map(|e| e.to_new(thread)).collect()
+pub(crate) fn rows(effects: &[Effect]) -> Vec<NewEffect> {
+    effects.iter().map(|e| e.to_new()).collect()
 }
 
-/// The effects the events of a bot's stream owe: a new standing thread is
-/// created on its own stream, and the one it replaced is archived.
-pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<NewEffect> {
+/// The ids of the turn and the message that deliver an inbox item for the
+/// `attempt`th time. They come from the item and the attempt, so a delivery
+/// that is decided twice queues one turn, and a second attempt after a
+/// failed first queues another.
+pub(crate) fn delivery(
+    thread: ThreadId,
+    item: botd_domain::InboxId,
+    attempt: u32,
+) -> (CommandId, TurnId, ItemId) {
+    let mut name = item.as_uuid().as_bytes().to_vec();
+    name.extend_from_slice(&attempt.to_le_bytes());
+    let source = Uuid::new_v5(&NAMESPACE, &name);
+    (
+        derived("inbox.deliver", thread, source),
+        TurnId::from_uuid(derived("inbox.turn", thread, source).as_uuid()),
+        ItemId::from_uuid(derived("inbox.prompt", thread, source).as_uuid()),
+    )
+}
+
+/// The effects the events of a bot's stream owe, decided against the stream
+/// as it stood before them: a new standing thread or a worker is created on
+/// its own stream, the thread a new standing thread replaced is archived, a
+/// task filed is put in the standing thread's inbox, and a worker whose task
+/// ended is stopped.
+pub(crate) fn bot_owed(before: &BotStream, events: &[BotEvent]) -> Vec<Effect> {
     let bot = before.id();
     let mut standing = before.bot().and_then(|b| b.standing()).map(|s| s.thread);
+    let workers_of = |task: TaskId| {
+        before
+            .bot()
+            .and_then(|b| b.task(task))
+            .map(|t| t.workers().iter().map(|w| w.thread).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
     let mut owed = Vec::new();
     for event in events {
-        let BotEvent::StandingThreadOpened { thread, .. } = event else {
-            continue;
-        };
-        let effect = Effect::new(*thread, Kind::OpenStanding, Subject::Bot(bot));
-        owed.push(effect.to_new(*thread));
-        if let Some(old) = standing.replace(*thread) {
-            let effect = Effect::new(old, Kind::ArchiveStanding, Subject::Bot(bot));
-            owed.push(effect.to_new(old));
+        match event {
+            BotEvent::StandingThreadOpened { thread, .. } => {
+                owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)));
+                if let Some(old) = standing.replace(*thread) {
+                    owed.push(Effect::new(old, Kind::ArchiveStanding, Subject::Bot(bot)));
+                }
+            }
+            BotEvent::WorkerStarted { thread, .. } => {
+                owed.push(Effect::new(*thread, Kind::OpenThread, Subject::Bot(bot)));
+            }
+            BotEvent::TaskSubmitted { task, .. } => {
+                if let Some(thread) = standing {
+                    owed.push(Effect::new(thread, Kind::InboxQueue, Subject::Task(*task)));
+                }
+            }
+            BotEvent::TaskFinished { task, .. } | BotEvent::TaskCancelled { task } => {
+                owed.extend(
+                    workers_of(*task)
+                        .into_iter()
+                        .map(|worker| Effect::new(worker, Kind::WorkerStop, Subject::Task(*task))),
+                );
+            }
+            _ => {}
         }
     }
     owed

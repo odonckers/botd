@@ -1,15 +1,16 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, ItemId, ItemResult,
-    LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection, PermissionMode, ProjectCommand,
-    ProjectId, ProviderCapabilities, ProviderInstanceId, Rejection, Sequence, StreamVersion,
-    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId, Delta,
+    ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection, PermissionMode,
+    ProjectCommand, ProjectId, ProjectSelector, ProviderCapabilities, ProviderInstanceId,
+    Rejection, Sequence, StreamVersion, TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream,
+    Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::shell::{ShellEvent, ShellSnapshot};
+use crate::shell::{ShellEvent, ShellSnapshot, TaskDetail};
 
 /// The id a request and its response or error share. The client picks it
 /// and must not reuse one on a connection while its request is open.
@@ -97,6 +98,30 @@ pub enum RequestBody {
         command_id: CommandId,
         command: ProjectCommand,
     },
+    /// Sends a command to a bot, with the same retry rule.
+    BotCommand {
+        bot: BotId,
+        command_id: CommandId,
+        command: BotCommand,
+    },
+    /// Hands a bot work, which the bot files as a task. The task's id comes
+    /// from `command_id`, so a retry under the same id files no second task.
+    SubmitTask {
+        command_id: CommandId,
+        /// The work, in the person's words.
+        prompt: String,
+        /// The bot's name. Absent means the server's default bot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<BotName>,
+        /// Where the work happens. Absent means the bot's home.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectSelector>,
+        /// A line to show for the task. Absent means the prompt's first line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    /// Reads one task in full.
+    ReadTask { task: TaskId },
     /// Fetches the output body of a command or tool item, which a thread
     /// snapshot leaves out.
     ItemOutput { thread: ThreadId, item: ItemId },
@@ -235,6 +260,15 @@ pub enum ResponseBody {
     Pruned {
         steps: u64,
     },
+    /// The task a `submit_task` request filed, and the bot that took it.
+    TaskSubmitted {
+        task: TaskId,
+        bot: BotId,
+    },
+    /// What a `read_task` request found.
+    Task {
+        task: Box<TaskDetail>,
+    },
 }
 
 /// What a command did.
@@ -348,6 +382,16 @@ pub enum ErrorCode {
     NotReadOnly,
     /// The query ran past its statement timeout and was cancelled.
     TimedOut,
+    /// `submit_task` or `bot_command` names a bot the server does not have.
+    /// The message lists the bots it has.
+    NoSuchBot,
+    /// `submit_task` named no bot, and the server has no default bot.
+    NoDefaultBot,
+    /// `submit_task` named a project the server does not know, or a path
+    /// that is not a directory on the server's machine.
+    ProjectNotFound,
+    /// `read_task` named a task the server does not have.
+    NoSuchTask,
     /// The activity log cannot be read as the connection's role now: the
     /// database does not let botd make the role's login, or eight
     /// questions from agents are already waiting.
@@ -441,7 +485,7 @@ pub struct EventFrame {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventBody {
     Shell(ShellEvent),
-    Thread(ThreadRecord),
+    Thread(Box<ThreadRecord>),
 }
 
 /// Streaming output for a thread subscription. Best effort: sent only

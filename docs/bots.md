@@ -3,7 +3,7 @@ title: Bots
 description: A bot is a file you own, a standing thread you talk to, a soul, and a memory. This page says how botd runs one, and which parts exist today.
 ---
 
-> **What works today.** Bots, their standing threads, souls and memory, and `bot`, `bot attach <bot>` and `bot bots`. Tasks, `bot run`, captures and access rules arrive later in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **What works today.** Bots, their standing threads, souls and memory, [tasks](./tasks.md) with `bot run`, and `bot`, `bot attach <bot>` and `bot bots`. Captures and access rules arrive later in milestone 3. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
 
 A bot is a named agent that remembers. You declare it in a file and talk to it in a thread that never ends. botd keeps the rest.
 
@@ -28,6 +28,8 @@ bot bots            # every bot, and what it is doing
 ```
 
 Each bot has one standing thread, and it is the same thread every time. It keeps its history across restarts, and it is not listed by `bot sessions`, because it is not a session.
+
+Hand a bot work with `bot run`. The bot files it as a [task](./tasks.md) and starts worker threads for it.
 
 ## What a turn is given
 

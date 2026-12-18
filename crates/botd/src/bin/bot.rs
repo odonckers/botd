@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, bots, config, log, memory, project, session};
+use botd::{ask, bots, config, log, memory, project, session, tasks};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -36,6 +36,12 @@ enum Command {
     Sessions(ask::Sessions),
     /// List the bots and what each is doing.
     Bots(bots::Bots),
+    /// Hand a bot work. It files the work as a task and starts threads for it.
+    Run(tasks::Run),
+    /// List the tasks, as a tree.
+    Tasks(tasks::Tasks),
+    /// Read one task in full, or cancel it.
+    Task(tasks::Task),
     /// List the decisions waiting on you, or answer one.
     Decide(session::Decide),
     /// See and fix what a bot remembers.
@@ -58,6 +64,9 @@ fn main() -> ExitCode {
         Some(Command::Ask(args)) => ask::ask(args, &cli.config),
         Some(Command::Sessions(args)) => ask::sessions(&args, &cli.config),
         Some(Command::Bots(args)) => bots::list(&args, &cli.config),
+        Some(Command::Run(args)) => tasks::hand_over(args, &cli.config),
+        Some(Command::Tasks(args)) => tasks::list(&args, &cli.config),
+        Some(Command::Task(args)) => tasks::show(args, &cli.config),
         Some(Command::Decide(args)) => session::decide(args, &cli.config),
         Some(Command::Memory(args)) => memory::memory(args, &cli.config),
         Some(Command::Log(args)) => log::log(args, &cli.config),

@@ -1,14 +1,18 @@
 //! How a thread decides events for a command.
 
-use crate::id::{ItemId, RequestId, TurnId};
+use crate::id::{InboxId, ItemId, RequestId, TurnId};
 use crate::rejection::Rejection;
+use crate::text::TextField;
 use crate::vocab::{
-    ClosedStatus, ItemContent, ItemOutcome, Priming, ProviderContent, RequestAnswer,
-    RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome,
+    ClosedStatus, InboxSource, ItemContent, ItemOutcome, Priming, ProviderContent, RequestAnswer,
+    RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
     UserMessage,
 };
 
-use super::{EngineCommand, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase};
+use super::{
+    EngineCommand, FirstTurn, InboxState, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn,
+    TurnPhase,
+};
 
 impl ThreadStream {
     /// Decides the events for a client command.
@@ -18,12 +22,12 @@ impl ThreadStream {
     pub fn decide(&self, command: &ThreadCommand) -> Result<Vec<ThreadEvent>, Rejection> {
         let Some(thread) = &self.thread else {
             return match command {
-                ThreadCommand::Create { spec } => Ok(created(spec, ThreadRole::Session)),
+                ThreadCommand::Create { spec } => Ok(created(spec, ThreadRole::Session, None)),
                 _ => Err(Rejection::NotCreated),
             };
         };
         match command {
-            ThreadCommand::Create { spec } => thread.recreated(spec, ThreadRole::Session),
+            ThreadCommand::Create { spec } => thread.recreated(spec, ThreadRole::Session, None),
             ThreadCommand::Rename { title } => Ok(unless(&thread.title == title, || {
                 ThreadEvent::ThreadRenamed {
                     title: title.clone(),
@@ -54,7 +58,7 @@ impl ThreadStream {
                 message,
             } => send_message(thread, *turn, *item, message),
             ThreadCommand::CancelQueuedTurn { turn } => match thread.known_turn(*turn)?.phase() {
-                TurnPhase::Queued => Ok(vec![ThreadEvent::TurnCancelled { turn: *turn }]),
+                TurnPhase::Queued => Ok(cancel_queued(thread.known_turn(*turn)?)),
                 TurnPhase::Cancelled => Ok(vec![]),
                 _ => Err(wrong_phase(thread, *turn)),
             },
@@ -71,12 +75,24 @@ impl ThreadStream {
     pub fn decide_engine(&self, command: &EngineCommand) -> Result<Vec<ThreadEvent>, Rejection> {
         let Some(thread) = self.thread.as_ref() else {
             return match command {
-                EngineCommand::CreateForBot { spec, role } => Ok(created(spec, *role)),
+                EngineCommand::CreateForBot { spec, role, first } => {
+                    Ok(created(spec, *role, first.as_ref()))
+                }
                 _ => Err(Rejection::NotCreated),
             };
         };
         match command {
-            EngineCommand::CreateForBot { spec, role } => thread.recreated(spec, *role),
+            EngineCommand::CreateForBot { spec, role, first } => {
+                thread.recreated(spec, *role, first.as_ref())
+            }
+            EngineCommand::QueueInbox { item, source, text } => {
+                queue_inbox(thread, *item, *source, text)
+            }
+            EngineCommand::DeliverInbox { item, turn, prompt } => {
+                deliver_inbox(thread, *item, *turn, *prompt)
+            }
+            EngineCommand::DropInbox { item } => drop_inbox(thread, *item),
+            EngineCommand::StopWork => Ok(stop_work(thread)),
             EngineCommand::ArchiveReplaced => {
                 Ok(unless(thread.archived, || ThreadEvent::ThreadArchived))
             }
@@ -105,30 +121,8 @@ impl ThreadStream {
                 request,
                 details,
             } => open_request(thread, *turn, *request, details),
-            EngineCommand::WithdrawRequest { request } => {
-                let existing = thread
-                    .request(*request)
-                    .ok_or(Rejection::RequestNotFound { request: *request })?;
-                Ok(unless(!existing.is_open(), || {
-                    ThreadEvent::RequestResolved {
-                        turn: existing.turn,
-                        request: *request,
-                        resolution: RequestResolution::Withdrawn,
-                    }
-                }))
-            }
-            EngineCommand::RecordUsage { turn, usage } => {
-                let found = thread.known_turn(*turn)?;
-                if found.usage == Some(*usage) {
-                    return Ok(vec![]);
-                }
-                let mut events = provider_output(thread, *turn)?;
-                events.push(ThreadEvent::UsageRecorded {
-                    turn: *turn,
-                    usage: *usage,
-                });
-                Ok(events)
-            }
+            EngineCommand::WithdrawRequest { request } => withdraw_request(thread, *request),
+            EngineCommand::RecordUsage { turn, usage } => record_usage(thread, *turn, usage),
             EngineCommand::BindNativeThread { provider, native } => {
                 let bound = thread
                     .native
@@ -164,6 +158,38 @@ impl ThreadStream {
     }
 }
 
+/// Withdraws a request nothing answered, once.
+fn withdraw_request(thread: &Thread, request: RequestId) -> Result<Vec<ThreadEvent>, Rejection> {
+    let existing = thread
+        .request(request)
+        .ok_or(Rejection::RequestNotFound { request })?;
+    Ok(unless(!existing.is_open(), || {
+        ThreadEvent::RequestResolved {
+            turn: existing.turn,
+            request,
+            resolution: RequestResolution::Withdrawn,
+        }
+    }))
+}
+
+/// A turn's usage, once and as it last stood.
+fn record_usage(
+    thread: &Thread,
+    turn: TurnId,
+    usage: &Usage,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let found = thread.known_turn(turn)?;
+    if found.usage.as_ref() == Some(usage) {
+        return Ok(vec![]);
+    }
+    let mut events = provider_output(thread, turn)?;
+    events.push(ThreadEvent::UsageRecorded {
+        turn,
+        usage: *usage,
+    });
+    Ok(events)
+}
+
 /// A turn's priming, once and while it starts. Recording the one it has
 /// holds; another one is refused, as the turn's prompt was written with the
 /// first.
@@ -183,12 +209,122 @@ fn record_priming(
     }
 }
 
-/// The events that create a thread.
-fn created(spec: &ThreadSpec, role: ThreadRole) -> Vec<ThreadEvent> {
-    vec![ThreadEvent::ThreadCreated {
+/// The events that create a thread, and queue the message it starts from.
+fn created(spec: &ThreadSpec, role: ThreadRole, first: Option<&FirstTurn>) -> Vec<ThreadEvent> {
+    let mut events = vec![ThreadEvent::ThreadCreated {
         spec: spec.clone(),
         role,
-    }]
+    }];
+    events.extend(first.map(|first| ThreadEvent::TurnQueued {
+        turn: first.turn,
+        item: first.item,
+        message: first.message.clone(),
+        carries: None,
+    }));
+    events
+}
+
+/// Adds an item to the inbox. An item that is there with the same source
+/// and text holds; one with another is refused.
+fn queue_inbox(
+    thread: &Thread,
+    item: InboxId,
+    source: InboxSource,
+    text: &str,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    if text.trim().is_empty() {
+        return Err(Rejection::EmptyMessage);
+    }
+    TextField::Message.check(text)?;
+    match thread.inbox_entry(item) {
+        None => Ok(vec![ThreadEvent::InboxQueued {
+            item,
+            source,
+            text: text.to_owned(),
+        }]),
+        Some(e) if e.source == source && e.text == text => Ok(vec![]),
+        Some(_) => Err(Rejection::AlreadyExists),
+    }
+}
+
+/// Gives up on an item no turn carries. An item dropped already holds.
+fn drop_inbox(thread: &Thread, item: InboxId) -> Result<Vec<ThreadEvent>, Rejection> {
+    let entry = thread
+        .inbox_entry(item)
+        .ok_or(Rejection::InboxItemNotFound { item })?;
+    match thread.inbox_state(entry) {
+        InboxState::Dropped => Ok(vec![]),
+        InboxState::Pending => Ok(vec![ThreadEvent::InboxDropped { item }]),
+        InboxState::InTurn | InboxState::Delivered => Err(Rejection::InboxItemNotPending { item }),
+    }
+}
+
+/// The events that cancel a queued turn. The turn's inbox item, if it
+/// carries one, goes with it: whoever cancels the turn means not to read it.
+fn cancel_queued(turn: &Turn) -> Vec<ThreadEvent> {
+    let mut events = vec![ThreadEvent::TurnCancelled { turn: turn.id() }];
+    events.extend(
+        turn.carries()
+            .map(|item| ThreadEvent::InboxDropped { item }),
+    );
+    events
+}
+
+/// The events that end a thread's work: each queued turn is cancelled, the
+/// turn in flight is interrupted, and each item waiting in the inbox is
+/// dropped. A thread with nothing left to stop decides to none.
+fn stop_work(thread: &Thread) -> Vec<ThreadEvent> {
+    let mut events: Vec<ThreadEvent> = thread
+        .turns()
+        .iter()
+        .filter(|t| t.phase() == TurnPhase::Queued)
+        .flat_map(cancel_queued)
+        .collect();
+    if let Some(turn) = thread.in_flight_turn() {
+        events.extend(interrupt(thread, turn.id()).unwrap_or_default());
+    }
+    events.extend(
+        thread
+            .inbox()
+            .iter()
+            .filter(|e| thread.inbox_state(e) == InboxState::Pending)
+            .map(|e| ThreadEvent::InboxDropped { item: e.id() }),
+    );
+    events
+}
+
+/// Queues the turn that delivers the oldest undelivered inbox item. The
+/// turn that already carries the item, under these ids, holds.
+fn deliver_inbox(
+    thread: &Thread,
+    item: InboxId,
+    turn: TurnId,
+    prompt: ItemId,
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    let entry = thread
+        .inbox_entry(item)
+        .ok_or(Rejection::InboxItemNotFound { item })?;
+    if thread.turn(turn).is_some_and(|t| t.carries == Some(item)) {
+        return Ok(vec![]);
+    }
+    if thread.inbox_state(entry) != InboxState::Pending {
+        return Err(Rejection::InboxItemNotPending { item });
+    }
+    if thread.next_inbox().map(super::InboxEntry::id) != Some(item) {
+        return Err(Rejection::NotNextInInbox { item });
+    }
+    if thread.item(prompt).is_some() {
+        return Err(Rejection::ItemConflict { item: prompt });
+    }
+    Ok(vec![ThreadEvent::TurnQueued {
+        turn,
+        item: prompt,
+        message: UserMessage {
+            text: entry.text.clone(),
+            attachments: Vec::new(),
+        },
+        carries: Some(item),
+    }])
 }
 
 impl Thread {
@@ -198,8 +334,13 @@ impl Thread {
         &self,
         spec: &ThreadSpec,
         role: ThreadRole,
+        first: Option<&FirstTurn>,
     ) -> Result<Vec<ThreadEvent>, Rejection> {
-        if self.role == role && &self.spec() == spec {
+        let first_holds = first.is_none_or(|first| {
+            self.turn(first.turn)
+                .is_some_and(|t| t.prompt == first.item)
+        });
+        if self.role == role && &self.spec() == spec && first_holds {
             Ok(vec![])
         } else {
             Err(Rejection::AlreadyExists)
@@ -270,6 +411,7 @@ fn send_message(
         turn,
         item,
         message: message.clone(),
+        carries: None,
     }])
 }
 

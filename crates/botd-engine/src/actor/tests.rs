@@ -97,7 +97,7 @@ fn answered() -> (ThreadStream, Effect) {
         },
     };
     let events = state.decide(&answer).unwrap();
-    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &events)[0];
+    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &state, &events)[0];
     for event in events {
         state.apply(&event, now()).unwrap();
     }
@@ -169,6 +169,7 @@ impl Harness {
             bots: Some(crate::Bots::default()),
             memory: Err("no memory in these tests".to_owned()),
             activity: crate::ActivityConfig::new(dir.path().join("attachments")),
+            tool_endpoint: None,
         })
         .await
         .unwrap();
@@ -201,6 +202,7 @@ impl Harness {
             todo: VecDeque::new(),
             running: BTreeSet::new(),
             settling: Vec::new(),
+            redelivery: super::Redelivery::default(),
         };
         (actor, reports)
     }
@@ -542,6 +544,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
         let turn = TurnId::from_u128(0x100 + n);
         let effect = Effect {
             id: effects::derived("test", THREAD, turn.as_uuid()),
+            target: THREAD,
             kind: Kind::StartTurn,
             subject: Subject::Turn(turn),
         };
@@ -619,6 +622,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
     let runner = Runner::spawn(THREAD, Arc::clone(&harness.engine.shared), reports_tx);
     let effect = |kind| Effect {
         id: effects::derived("test", THREAD, TURN.as_uuid()),
+        target: THREAD,
         kind,
         subject: Subject::Turn(TURN),
     };
@@ -772,7 +776,7 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
                         steps: vec![],
                         decision: Decision::Accept {
                             events,
-                            effects: owed,
+                            effects: effects::rows(&owed),
                         },
                     },
                 )
@@ -800,4 +804,41 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
         .unwrap();
     assert!(pending.is_empty(), "{pending:?}");
     harness.engine.shutdown().await;
+}
+
+#[test]
+fn a_commit_refused_for_the_callers_mistake_answers_and_leaves_the_actor_going() {
+    let id = CommandId::from_u128(0xC0);
+    let ask = |failure: CommitFailure| {
+        let (reply, mut rx) = oneshot::channel();
+        let went_on = answer(id, Err(failure), reply).is_ok();
+        (went_on, rx.try_recv().expect("an answer"))
+    };
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::CommandIdTaken {
+        command: id,
+        stream: StreamId::Thread(OTHER),
+    }));
+    assert!(went_on);
+    assert!(
+        matches!(said, Err(EngineError::CommandIdTaken { .. })),
+        "{said:?}"
+    );
+
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::EffectIdTaken(id)));
+    assert!(went_on);
+    assert!(
+        matches!(said, Err(EngineError::ReservedCommandId(_))),
+        "{said:?}"
+    );
+
+    // Another command's effect id is not the caller's mistake, and neither is
+    // a store that failed: both stop the actor, and both say so.
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::EffectIdTaken(
+        CommandId::from_u128(0xC1),
+    )));
+    assert!(!went_on);
+    assert!(matches!(said, Err(EngineError::Refused(_))), "{said:?}");
+    let (went_on, said) = ask(CommitFailure::Storage);
+    assert!(!went_on);
+    assert!(matches!(said, Err(EngineError::Unavailable)), "{said:?}");
 }

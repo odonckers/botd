@@ -18,6 +18,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::session::{Failed, fail, run, try_shell};
+use crate::time::{clock, length};
 
 /// How long `-f` waits between questions.
 const POLL: Duration = Duration::from_secs(1);
@@ -548,7 +549,7 @@ impl Names {
 }
 
 /// The last eight hex digits of an id, which `bot log show` takes.
-fn short(id: &str) -> &str {
+pub(crate) fn short(id: &str) -> &str {
     let digits = id.bytes().filter(u8::is_ascii_hexdigit).count();
     if digits < 8 {
         return id;
@@ -571,41 +572,10 @@ fn short_id(id: Uuid) -> String {
     short(&id.to_string()).to_owned()
 }
 
-/// An instant as `2026-06-01 12:00:01.234`, in UTC, from the server's RFC
-/// 3339 text. Text of another shape is kept as it is.
-fn clock(at: &ActivityTime) -> String {
-    let at = at.as_str();
-    let Some((date, rest)) = at.split_once('T') else {
-        return at.to_owned();
-    };
-    let time = rest.split(['+', 'Z']).next().unwrap_or(rest);
-    let (whole, fraction) = time.split_once('.').unwrap_or((time, ""));
-    let millis: String = fraction.chars().chain("000".chars()).take(3).collect();
-    format!("{date} {whole}.{millis}")
-}
-
-/// A span's length as its largest two units, such as `250ms`, `1.25s`,
-/// `2m03s` or `1h05m`.
-fn length(ms: f64) -> String {
-    let ms = ms.max(0.0);
-    if ms < 1000.0 {
-        return format!("{ms:.0}ms");
-    }
-    let seconds = ms / 1000.0;
-    if seconds < 60.0 {
-        return format!("{seconds:.2}s");
-    }
-    let whole = Duration::try_from_secs_f64(seconds).map_or(0, |d| d.as_secs());
-    if whole < 3600 {
-        return format!("{}m{:02}s", whole / 60, whole % 60);
-    }
-    format!("{}h{:02}m", whole / 3600, whole % 3600 / 60)
-}
-
 /// Text for a line on a terminal: the control characters a prompt or a
 /// reply may hold, escape sequences among them, become spaces, so what the
 /// log holds cannot move the cursor or retitle the window.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
@@ -763,31 +733,6 @@ mod tests {
         assert_eq!(whose(Some(id), None, &names), "scout");
         assert_eq!(whose(Some(gone), None, &names), short(gone));
         assert_eq!(whose(None, None, &names), "-");
-    }
-
-    #[test]
-    fn a_time_reads_to_the_millisecond_in_utc() {
-        let clock = |text: &str| clock(&ActivityTime::parse(text).unwrap());
-        assert_eq!(
-            clock("2026-06-01T12:00:01.234567+00:00"),
-            "2026-06-01 12:00:01.234"
-        );
-        assert_eq!(
-            clock("2026-06-01T12:00:01.5+00:00"),
-            "2026-06-01 12:00:01.500"
-        );
-        assert_eq!(clock("2026-06-01T12:00:01Z"), "2026-06-01 12:00:01.000");
-        assert_eq!(clock("2026-06-01"), "2026-06-01");
-    }
-
-    #[test]
-    fn a_length_uses_its_largest_units() {
-        assert_eq!(length(0.4), "0ms");
-        assert_eq!(length(250.0), "250ms");
-        assert_eq!(length(1250.0), "1.25s");
-        assert_eq!(length(123_000.0), "2m03s");
-        assert_eq!(length(3_900_000.0), "1h05m");
-        assert_eq!(length(-5.0), "0ms");
     }
 
     /// What a prompt or a reply holds cannot move the cursor or set the

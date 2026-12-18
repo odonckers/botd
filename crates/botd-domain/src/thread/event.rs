@@ -2,10 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId};
+use crate::id::{InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId};
 use crate::vocab::{
-    ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent, RequestDetails,
-    RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent,
+    RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
+    UserMessage,
 };
 
 /// What happened to a thread. Stored forever.
@@ -40,11 +41,26 @@ pub enum ThreadEvent {
         provider: ProviderInstanceId,
         native: NativeThreadRef,
     },
-    /// A user message and the turn it queues.
+    /// Something for the thread to read, held in its inbox until the thread
+    /// is free to. A turn that carries it delivers it.
+    InboxQueued {
+        item: InboxId,
+        source: InboxSource,
+        text: String,
+    },
+    /// The thread gave up on an item before any turn delivered it: its
+    /// turn was cancelled, or what it is about ended. It is never read.
+    InboxDropped {
+        item: InboxId,
+    },
+    /// A user message and the turn it queues. A turn that delivers an inbox
+    /// item `carries` it, and its message is the item's text.
     TurnQueued {
         turn: TurnId,
         item: ItemId,
         message: UserMessage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        carries: Option<InboxId>,
     },
     /// A client cancelled a queued turn. It never starts, and the turns
     /// queued after it move up.

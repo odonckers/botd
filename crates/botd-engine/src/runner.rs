@@ -34,7 +34,7 @@ use botd_domain::{
 };
 use botd_provider::{
     EnsureThread, OpenSession, ProviderError, ProviderEvent, ProviderSession, ThreadDisposition,
-    TurnInput,
+    ToolEndpoint, TurnInput,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -44,6 +44,7 @@ use crate::Shared;
 use crate::bots;
 use crate::effects::Effect;
 use crate::steps::{self, ModelWait, WaitEnd, Whose};
+use crate::tools::ToolGrant;
 
 /// Provider calls carried out in order.
 pub(crate) enum Job {
@@ -163,6 +164,9 @@ struct Place {
     tools: Tools,
     /// Whether the user trusts the thread's project.
     trusted: bool,
+    /// Whether the thread belongs to a bot, and so gets the agent tool
+    /// endpoint.
+    bot: bool,
 }
 
 /// The live session and what the runner knows of it.
@@ -176,6 +180,9 @@ struct Live {
     /// Whether the session loaded its project's own agent configuration.
     /// A session whose project's trust has changed since is not reused.
     trusted: bool,
+    /// The token the session calls the agent tool endpoint with. Void once
+    /// this is dropped.
+    grant: Option<ToolGrant>,
     runtime: Box<dyn ProviderSession>,
     events: mpsc::Receiver<ProviderEvent>,
     state: SessionState,
@@ -517,19 +524,19 @@ impl Runner {
     /// trusted is trusted: a thread with no project and an ask are not.
     async fn place(&self) -> Result<Place, String> {
         let thread = self.thread;
-        let (project, tools) = self
+        let (project, tools, bot) = self
             .shared
             .store
             .run(move |s| {
                 s.read(|r| {
                     let Some(view) = r.thread(thread)? else {
-                        return Ok((None, Tools::all()));
+                        return Ok((None, Tools::all(), false));
                     };
                     let project: ProjectStream = r.load(view.project)?;
                     let project = project
                         .project()
                         .map(|p| (PathBuf::from(p.root()), p.is_trusted()));
-                    Ok((project, view.tools))
+                    Ok((project, view.tools, view.bot.is_some()))
                 })
             })
             .await
@@ -555,6 +562,7 @@ impl Runner {
             cwd,
             tools,
             trusted,
+            bot,
         })
     }
 
@@ -568,12 +576,27 @@ impl Runner {
             cwd,
             tools,
             trusted,
+            bot,
         } = self.place().await?;
+        // A bot's thread may call the agent tool endpoint, with a token of
+        // its own that works for as long as this session is open.
+        let grant = (bot && self.shared.tool_endpoint.is_some())
+            .then(|| self.shared.tokens.grant(self.thread));
+        let tools_endpoint =
+            self.shared
+                .tool_endpoint
+                .clone()
+                .zip(grant.as_ref())
+                .map(|(url, grant)| ToolEndpoint {
+                    url,
+                    token: grant.token().to_owned(),
+                });
         let started = steps::session_opened(whose, provider, &cwd);
         let open = driver.open_session(OpenSession {
             cwd,
             trusted,
             thread: self.thread,
+            tools: tools_endpoint,
         });
         let session = within(self.shared.timeouts.call, "open_session", open).await?;
         self.shared.steps.record(started);
@@ -582,6 +605,7 @@ impl Runner {
             whose,
             tools,
             trusted,
+            grant,
             runtime: session.runtime,
             events: session.events,
             state: SessionState {
@@ -748,8 +772,12 @@ impl Runner {
             runtime,
             mut events,
             mut state,
+            grant,
             ..
         } = live;
+        // The session is closing, so its token stops working before its
+        // process is gone.
+        drop(grant);
         let limit = self.shared.timeouts.call;
         let mut held = Vec::new();
         let mut closing = Box::pin(tokio::time::timeout(limit, runtime.close()));

@@ -3,7 +3,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::capability::Capability;
-use crate::id::{ItemId, ProviderInstanceId, RequestId, TurnId};
+use crate::id::{InboxId, ItemId, ProviderInstanceId, RequestId, TaskId, TurnId};
+use crate::task::TaskPhase;
+use crate::text::TextField;
 use crate::thread::TurnPhase;
 
 /// Why `decide` refused a command. A rejected command writes no events.
@@ -70,6 +72,48 @@ pub enum Rejection {
     },
     /// A message must have text or an attachment.
     EmptyMessage,
+    /// The bot has no task with this id.
+    NoSuchTask {
+        task: TaskId,
+    },
+    /// The task finished or was cancelled, and takes no more changes.
+    TaskNotOpen {
+        task: TaskId,
+        phase: TaskPhase,
+    },
+    /// A task is done only when every subtask under it is.
+    OpenSubtasks {
+        task: TaskId,
+        open: Vec<TaskId>,
+    },
+    /// A text is longer than its field allows.
+    TooLong {
+        field: TextField,
+        limit: usize,
+    },
+    /// The task already has as many worker threads as it may.
+    TooManyWorkers {
+        task: TaskId,
+        limit: usize,
+    },
+    /// The worker would be further below the bot's standing thread than a
+    /// worker may be.
+    WorkersTooDeep {
+        limit: usize,
+    },
+    /// The bot has no standing thread yet to read a task.
+    NoStandingThread,
+    InboxItemNotFound {
+        item: InboxId,
+    },
+    /// A turn carries the item or delivered it.
+    InboxItemNotPending {
+        item: InboxId,
+    },
+    /// Inbox items are delivered in order, and this one is not first.
+    NotNextInInbox {
+        item: InboxId,
+    },
     /// No provider instance of this name is configured.
     ProviderNotConfigured {
         provider: ProviderInstanceId,
@@ -108,6 +152,33 @@ impl fmt::Display for Rejection {
                 write!(f, "item {item} is still open; its progress is not stored")
             }
             Self::EmptyMessage => f.write_str("message is empty"),
+            Self::NoSuchTask { task } => write!(f, "task {task} not found"),
+            Self::TaskNotOpen { task, phase } => write!(f, "task {task} is {phase}"),
+            Self::OpenSubtasks { task, open } => {
+                write!(f, "task {task} still has open subtasks:")?;
+                open.iter().try_for_each(|sub| write!(f, " {sub}"))
+            }
+            Self::TooLong { field, limit } => {
+                write!(f, "the {} is longer than {limit} characters", field.name())
+            }
+            Self::TooManyWorkers { task, limit } => {
+                write!(
+                    f,
+                    "task {task} already has {limit} worker threads, the most it may have"
+                )
+            }
+            Self::WorkersTooDeep { limit } => write!(
+                f,
+                "a worker may be at most {limit} levels below the bot's standing thread"
+            ),
+            Self::NoStandingThread => f.write_str("the bot has no standing thread yet"),
+            Self::InboxItemNotFound { item } => write!(f, "inbox item {item} not found"),
+            Self::InboxItemNotPending { item } => {
+                write!(f, "inbox item {item} is already in a turn or delivered")
+            }
+            Self::NotNextInInbox { item } => {
+                write!(f, "inbox item {item} is not next in the inbox")
+            }
             Self::ProviderNotConfigured { provider } => {
                 write!(f, "provider instance `{}` is not configured", provider.0)
             }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use botd_domain::ThreadId;
+use botd_domain::{CommandId, ItemId, ProjectCommand, ProjectId, ThreadId};
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
@@ -19,6 +19,7 @@ use tokio::time::timeout;
 
 use crate::activity;
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
+use crate::tasks;
 
 /// How long a quiet side waits before it sends a heartbeat, unless
 /// [`Server::heartbeat`](crate::Server::heartbeat) sets another interval.
@@ -83,11 +84,14 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::DescribeServer => true,
         RequestBody::Subscribe { .. }
         | RequestBody::Unsubscribe { .. }
-        | RequestBody::ItemOutput { .. } => reader,
+        | RequestBody::ItemOutput { .. }
+        | RequestBody::ReadTask { .. } => reader,
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::ThreadCommand { .. }
         | RequestBody::ProjectCommand { .. }
+        | RequestBody::BotCommand { .. }
+        | RequestBody::SubmitTask { .. }
         | RequestBody::CurateMemory { .. }
         | RequestBody::PruneActivity { .. } => role == Role::Operator,
     }
@@ -304,21 +308,7 @@ async fn request(
             ask(msg, rx).await
         }
         RequestBody::DescribeServer => respond(ResponseBody::Server(context.info.get())),
-        RequestBody::ItemOutput { thread, item } => {
-            let (reply, rx) = oneshot::channel();
-            let _ = context.hub.send(hub::Msg::ItemOutput {
-                thread,
-                item,
-                reply,
-            });
-            let result = rx.await.ok().flatten();
-            let body = ResponseBody::ItemOutput { result };
-            if serde_json::to_vec(&body).map_or(usize::MAX, |b| b.len()) > hub::ROOM {
-                let message = "the item's output does not fit in one frame".to_owned();
-                return error(id, ErrorCode::TooLarge, message);
-            }
-            respond(body)
-        }
+        RequestBody::ItemOutput { thread, item } => item_output(context, id, thread, item).await,
         RequestBody::CurateMemory { bot, mind, call } => {
             match context.engine.curate_memory(&bot, mind, call).await {
                 Ok(answer) => respond(ResponseBody::Memory { answer }),
@@ -340,26 +330,68 @@ async fn request(
             id,
             context.engine.dispatch(thread, command_id, command).await,
         ),
-        RequestBody::ProjectCommand {
-            command: botd_domain::ProjectCommand::Create { root, .. },
-            ..
-        } if !std::path::Path::new(&root).is_absolute() => error(
-            id,
-            ErrorCode::Malformed,
-            format!("a project root must be an absolute path, not `{root}`"),
-        ),
+        RequestBody::SubmitTask {
+            command_id,
+            prompt,
+            bot,
+            project,
+            title,
+        } => tasks::submit(context, id, command_id, prompt, bot, project, title).await,
+        RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
+        RequestBody::BotCommand {
+            bot,
+            command_id,
+            command,
+        } => tasks::command(context, id, bot, command_id, command).await,
         RequestBody::ProjectCommand {
             project,
             command_id,
             command,
-        } => answer(
-            id,
-            context
-                .engine
-                .dispatch_project(project, command_id, command)
-                .await,
-        ),
+        } => project_command(context, id, project, command_id, command).await,
     }
+}
+
+/// One item's output, if it fits in a frame.
+async fn item_output(context: &Context, id: CallId, thread: ThreadId, item: ItemId) -> ServerFrame {
+    let (reply, rx) = oneshot::channel();
+    let _ = context.hub.send(hub::Msg::ItemOutput {
+        thread,
+        item,
+        reply,
+    });
+    let result = rx.await.ok().flatten();
+    let body = ResponseBody::ItemOutput { result };
+    if serde_json::to_vec(&body).map_or(usize::MAX, |b| b.len()) > hub::ROOM {
+        let message = "the item's output does not fit in one frame".to_owned();
+        return error(id, ErrorCode::TooLarge, message);
+    }
+    ServerFrame::Response(ResponseFrame { id, body })
+}
+
+/// A command for a project. A new project's root must be an absolute path.
+async fn project_command(
+    context: &Context,
+    id: CallId,
+    project: ProjectId,
+    command_id: CommandId,
+    command: ProjectCommand,
+) -> ServerFrame {
+    if let ProjectCommand::Create { root, .. } = &command
+        && !std::path::Path::new(root).is_absolute()
+    {
+        return error(
+            id,
+            ErrorCode::Malformed,
+            format!("a project root must be an absolute path, not `{root}`"),
+        );
+    }
+    answer(
+        id,
+        context
+            .engine
+            .dispatch_project(project, command_id, command)
+            .await,
+    )
 }
 
 /// The frame for an answer or the error that took its place.
@@ -377,7 +409,7 @@ fn memory_code(error: &MemoryError) -> ErrorCode {
     }
 }
 
-fn answer(id: CallId, outcome: Result<Outcome, EngineError>) -> ServerFrame {
+pub(crate) fn answer(id: CallId, outcome: Result<Outcome, EngineError>) -> ServerFrame {
     let body = match outcome {
         Ok(Outcome::Accepted { events }) => CommandOutcome::Accepted {
             events: events.end.0 - events.start.0,
@@ -389,19 +421,7 @@ fn answer(id: CallId, outcome: Result<Outcome, EngineError>) -> ServerFrame {
                 .map(botd_domain::Sequence),
         },
         Ok(Outcome::Rejected(rejection)) => CommandOutcome::Rejected { rejection },
-        Err(e) => {
-            let code = match &e {
-                EngineError::Unavailable => ErrorCode::Unavailable,
-                EngineError::CommandIdTaken { .. } => ErrorCode::CommandIdTaken,
-                EngineError::ReservedCommandId(_) => ErrorCode::ReservedCommandId,
-                EngineError::ThreadStopped(_) => ErrorCode::ThreadStopped,
-                EngineError::Open(_)
-                | EngineError::Store(_)
-                | EngineError::Ledger(_)
-                | EngineError::Refused(_) => ErrorCode::Internal,
-            };
-            return error(id, code, e.to_string());
-        }
+        Err(e) => return error(id, engine_code(&e), e.to_string()),
     };
     ServerFrame::Response(ResponseFrame {
         id,
@@ -409,7 +429,21 @@ fn answer(id: CallId, outcome: Result<Outcome, EngineError>) -> ServerFrame {
     })
 }
 
-fn error(id: CallId, code: ErrorCode, message: String) -> ServerFrame {
+/// The wire's code for an engine error.
+pub(crate) fn engine_code(error: &EngineError) -> ErrorCode {
+    match error {
+        EngineError::Unavailable => ErrorCode::Unavailable,
+        EngineError::CommandIdTaken { .. } => ErrorCode::CommandIdTaken,
+        EngineError::ReservedCommandId(_) => ErrorCode::ReservedCommandId,
+        EngineError::ThreadStopped(_) => ErrorCode::ThreadStopped,
+        EngineError::Open(_)
+        | EngineError::Store(_)
+        | EngineError::Ledger(_)
+        | EngineError::Refused(_) => ErrorCode::Internal,
+    }
+}
+
+pub(crate) fn error(id: CallId, code: ErrorCode, message: String) -> ServerFrame {
     ServerFrame::Error(ErrorFrame {
         id: Some(id),
         code,
@@ -539,6 +573,38 @@ mod tests {
         ] {
             assert_eq!(allowed(role, &query), asks, "{role:?} asking");
             assert_eq!(allowed(role, &prune), prunes, "{role:?} pruning");
+        }
+    }
+
+    /// Tasks are read by whoever may read the log, and filed and cancelled
+    /// by the operator alone: an agent hands work to its own bot through its
+    /// tools, never over the wire.
+    #[test]
+    fn tasks_are_read_by_readers_and_filed_and_cancelled_by_operators() {
+        use botd_domain::{BotCommand, BotId, CommandId, TaskId};
+        let task = TaskId::from_u128(1);
+        let read = RequestBody::ReadTask { task };
+        let submit = RequestBody::SubmitTask {
+            command_id: CommandId::from_u128(2),
+            prompt: "x".to_owned(),
+            bot: None,
+            project: None,
+            title: None,
+        };
+        let cancel = RequestBody::BotCommand {
+            bot: BotId::from_u128(3),
+            command_id: CommandId::from_u128(4),
+            command: BotCommand::CancelTask { task },
+        };
+        for (role, reads, changes) in [
+            (Role::Operator, true, true),
+            (Role::Observer, true, false),
+            (Role::Agent, false, false),
+            (Role::Unknown, false, false),
+        ] {
+            assert_eq!(allowed(role, &read), reads, "{role:?} reading");
+            assert_eq!(allowed(role, &submit), changes, "{role:?} submitting");
+            assert_eq!(allowed(role, &cancel), changes, "{role:?} cancelling");
         }
     }
 
