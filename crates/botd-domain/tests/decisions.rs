@@ -5,10 +5,10 @@
 mod support;
 
 use botd_domain::{
-    Attention, BotId, DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecisionState,
-    EngineCommand, InboxSource, InboxState, MAX_OPEN_DECISIONS, MAX_OPTIONS, OPTION_LIMIT,
-    PermissionMode, ProviderInstanceId, QUESTION_LIMIT, Raise, Rejection, TEXT_LIMIT, TaskId,
-    TextField, ThreadCommand, ThreadEvent, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec,
+    APPROVE, Attention, BotId, DENY, DecisionAnswer, DecisionEnd, DecisionId, DecisionKind,
+    DecisionState, EngineCommand, Gate, InboxSource, InboxState, MAX_OPEN_DECISIONS, MAX_OPTIONS,
+    OPTION_LIMIT, PermissionMode, ProviderInstanceId, QUESTION_LIMIT, Raise, Rejection, TEXT_LIMIT,
+    TaskId, TextField, ThreadCommand, ThreadEvent, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec,
     ThreadStream, Tools, Withdraw,
 };
 use support::{PROJECT, apply, client, engine, model};
@@ -535,4 +535,106 @@ fn a_snapshot_keeps_open_decisions_and_its_window_leaves_out_ended_ones() {
         serde_json::from_value(serde_json::to_value(stream.window(1)).unwrap()).unwrap();
     assert_eq!(open(&window), [id(2), id(3)]);
     assert!(window.thread().unwrap().decision(id(1)).is_none());
+}
+
+fn gate() -> Gate {
+    Gate {
+        tool: "message_bot".to_owned(),
+        arguments: serde_json::json!({"bot": "ops", "text": "hello"}),
+        hops: 1,
+    }
+}
+
+fn raise_gated(
+    stream: &mut ThreadStream,
+    n: u128,
+    options: &[&str],
+) -> Result<Vec<ThreadEvent>, Rejection> {
+    engine(
+        stream,
+        EngineCommand::RaiseDecision {
+            decision: id(n),
+            question: "Send bot `ops` this message:\n\nhello".to_owned(),
+            raise: Raise::Question {
+                task: None,
+                options: options.iter().map(|o| (*o).to_owned()).collect(),
+                gate: Some(gate()),
+            },
+        },
+    )
+}
+
+#[test]
+fn an_approval_offers_approve_and_deny_and_keeps_its_step() {
+    let mut stream = worker();
+    assert!(raise_gated(&mut stream, 1, &["yes"]).is_err());
+    assert!(raise_gated(&mut stream, 1, &[]).is_err());
+    raise_gated(&mut stream, 1, &[APPROVE, DENY]).unwrap();
+    let found = stream.thread().unwrap().decision(id(1)).unwrap();
+    assert_eq!(found.options(), [APPROVE, DENY]);
+    assert_eq!(found.gate(), Some(&gate()));
+    assert!(!found.approved());
+    // The same approval again holds.
+    assert!(
+        raise_gated(&mut stream, 1, &[APPROVE, DENY])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn only_choosing_approve_lets_the_step_happen_and_it_queues_nothing() {
+    let mut stream = worker();
+    raise_gated(&mut stream, 1, &[APPROVE, DENY]).unwrap();
+    let events = choose(&mut stream, 1, APPROVE).unwrap();
+    // The step is done by botd, which tells the thread what came of it.
+    assert!(matches!(
+        events.as_slice(),
+        [ThreadEvent::DecisionAnswered { .. }]
+    ));
+    assert!(stream.thread().unwrap().decision(id(1)).unwrap().approved());
+}
+
+#[test]
+fn a_denial_and_any_other_words_tell_the_thread_nothing_was_done() {
+    let mut stream = worker();
+    raise_gated(&mut stream, 1, &[APPROVE, DENY]).unwrap();
+    raise_gated(&mut stream, 2, &[APPROVE, DENY]).unwrap();
+    for (n, answer) in [
+        (1, choose(&mut stream, 1, DENY)),
+        (2, say(&mut stream, 2, "yes, go ahead")),
+    ] {
+        let events = answer.unwrap();
+        let [
+            ThreadEvent::DecisionAnswered { .. },
+            ThreadEvent::InboxQueued { text, source, .. },
+        ] = events.as_slice()
+        else {
+            panic!("an answer and a message: {events:?}");
+        };
+        assert_eq!(*source, InboxSource::Answer { decision: id(n) });
+        assert!(text.contains("did not approve"), "{text}");
+        assert!(text.contains("Nothing was done"), "{text}");
+        assert!(!stream.thread().unwrap().decision(id(n)).unwrap().approved());
+    }
+}
+
+#[test]
+fn an_attention_item_that_offers_an_option_is_dismissed_and_tells_nobody() {
+    let mut stream = worker();
+    attention(&mut stream, 1, Attention::HopLimit { bot: BOT });
+    let found = stream.thread().unwrap().decision(id(1)).unwrap();
+    assert_eq!(found.options(), ["ok"]);
+    let events = choose(&mut stream, 1, "ok").unwrap();
+    assert!(matches!(
+        events.as_slice(),
+        [ThreadEvent::DecisionAnswered { .. }]
+    ));
+    assert_eq!(open(&stream), []);
+    // One that offers none is still not for the person to answer.
+    attention(&mut stream, 2, Attention::MemoryUnreachable);
+    assert_eq!(
+        choose(&mut stream, 2, "ok"),
+        Err(Rejection::DecisionNotAnswerable { decision: id(2) })
+    );
 }

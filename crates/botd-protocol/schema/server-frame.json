@@ -369,6 +369,17 @@
           "description": "Answered with the thread's `answer_decision` command, on `thread`.",
           "$ref": "#/$defs/DecisionId"
         },
+        "gate": {
+          "description": "The step that waits for the answer, when this is an approval: the tool\nand its arguments. `question` says it whole, in words.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Gate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "$ref": "#/$defs/DecisionKind"
         },

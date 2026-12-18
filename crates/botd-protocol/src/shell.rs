@@ -3,8 +3,9 @@
 
 pub use botd_domain::JournalKind;
 use botd_domain::{
-    BotId, DecisionId, DecisionKind, ModelSelection, PermissionMode, ProjectId, ProviderInstanceId,
-    RequestDetails, RequestId, TaskId, TaskPhase, ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
+    BotId, DecisionId, DecisionKind, Gate, ModelSelection, PermissionMode, ProjectId,
+    ProviderInstanceId, RequestDetails, RequestId, TaskId, TaskPhase, ThreadId, ThreadOrigin,
+    Timestamp, Tools, TurnId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -214,6 +215,10 @@ pub struct AgentDecision {
     pub question: String,
     #[serde(default)]
     pub options: Vec<String>,
+    /// The step that waits for the answer, when this is an approval: the tool
+    /// and its arguments. `question` says it whole, in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<Gate>,
     pub raised_at: Timestamp,
 }
 

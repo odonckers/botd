@@ -141,7 +141,7 @@ fn request_answer(decision: &Decision, args: &Decide) -> Result<ThreadCommand, F
 /// The command that answers a decision an agent raised, from the words
 /// given.
 fn agent_answer_command(decision: &AgentDecision, args: &Decide) -> Result<ThreadCommand, Failed> {
-    if decision.kind != DecisionKind::Question {
+    if decision.kind != DecisionKind::Question && decision.options.is_empty() {
         return Err(fail(format!(
             "{} needs your attention and has no answer; it leaves the list when its cause is gone",
             decision.decision
@@ -261,9 +261,14 @@ fn request_line(shell: &ShellSnapshot, decision: &Decision) -> String {
 /// A decision an agent raised, or an attention item, as one line of the
 /// queue.
 fn agent_line(shell: &ShellSnapshot, decision: &AgentDecision) -> String {
-    let mut parts = vec![match decision.kind {
-        DecisionKind::Question => format!("question: {}", plain(&decision.question)),
-        DecisionKind::Attention { .. } => {
+    let mut parts = vec![match (&decision.kind, &decision.gate) {
+        (DecisionKind::Question, Some(gate)) => format!(
+            "approval of {}: {}",
+            plain(&gate.tool),
+            plain(&decision.question)
+        ),
+        (DecisionKind::Question, None) => format!("question: {}", plain(&decision.question)),
+        (DecisionKind::Attention { .. }, _) => {
             format!("needs attention: {}", plain(&decision.question))
         }
     }];
@@ -451,6 +456,7 @@ mod tests {
             kind,
             question: question.to_owned(),
             options: options.iter().map(|o| (*o).to_owned()).collect(),
+            gate: None,
             raised_at: Timestamp(0),
         }
     }
@@ -594,6 +600,51 @@ mod tests {
         assert_eq!(waiting_on(&shell, &task).len(), 2);
         task.phase = botd_client::domain::TaskPhase::Cancelled;
         assert_eq!(waiting_on(&shell, &task), []);
+    }
+
+    #[test]
+    fn an_approval_is_listed_as_the_step_it_holds() {
+        let shell = shell();
+        let mut approval = raised(
+            DecisionKind::Question,
+            "Send bot `ops` this message:\n\nhello",
+            &["approve", "deny"],
+        );
+        approval.gate = Some(botd_client::domain::Gate {
+            tool: "message_bot".to_owned(),
+            arguments: serde_json::json!({"bot": "ops", "text": "hello"}),
+            hops: 0,
+        });
+        let line = agent_line(&shell, &approval);
+        assert!(
+            line.contains("approval of message_bot: Send bot `ops` this message:"),
+            "{line}"
+        );
+        assert!(line.contains("[approve, deny]"), "{line}");
+        assert!(!line.chars().any(char::is_control), "{line:?}");
+    }
+
+    #[test]
+    fn an_attention_item_is_answered_only_when_it_offers_an_option() {
+        let args = |words: &[&str]| Decide {
+            request: None,
+            answer: words.iter().map(|w| (*w).to_owned()).collect(),
+            answers: vec![],
+            command_id: None,
+        };
+        let attention = |options: &[&str]| {
+            raised(
+                DecisionKind::Attention {
+                    cause: Attention::HopLimit {
+                        bot: botd_client::domain::BotId::from_u128(7),
+                    },
+                },
+                "A chain passed max_hops.",
+                options,
+            )
+        };
+        assert!(agent_answer_command(&attention(&["ok"]), &args(&["ok"])).is_ok());
+        assert!(agent_answer_command(&attention(&[]), &args(&["ok"])).is_err());
     }
 
     #[test]

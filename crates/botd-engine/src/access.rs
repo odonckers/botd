@@ -11,9 +11,10 @@ use std::collections::BTreeSet;
 
 use botd_config::schema::Access;
 use botd_config::value::{CreateBots, Oversee, Target};
-use botd_domain::BotId;
+use botd_domain::{BotId, BotStream, ThreadId};
 
 use crate::bots::BotDecl;
+use crate::{ActivityViewer, Engine};
 
 /// The declared bots, as a tree of reporting lines.
 pub(crate) struct Directory {
@@ -96,6 +97,45 @@ impl Directory {
     /// The bots `of` may hand a task to.
     pub(crate) fn delegates_to(&self, of: &BotDecl) -> BTreeSet<BotId> {
         self.resolve(of, &of.access.delegate_to)
+    }
+}
+
+impl Engine {
+    /// Who the agent of `thread` reads the activity log as. The standing
+    /// thread of a bot whose `oversee` names bots reads as the bot: its own
+    /// steps and the steps of the bots it oversees. Every other thread reads
+    /// its own session, and so does a thread the engine cannot place, which
+    /// is the narrower of the two.
+    pub async fn activity_viewer(&self, thread: ThreadId) -> ActivityViewer {
+        let own = ActivityViewer::Session(thread);
+        let found = self
+            .read(move |r| {
+                let Some(bot) = r.thread(thread)?.and_then(|view| view.bot) else {
+                    return Ok(None);
+                };
+                let state: BotStream = r.load(bot)?;
+                let standing = state.bot().and_then(|b| b.standing()).map(|s| s.thread);
+                Ok((standing == Some(thread)).then_some(bot))
+            })
+            .await;
+        let Ok(Some(bot)) = found else {
+            return own;
+        };
+        let Some(decl) = self.shared.bots.decl(bot) else {
+            return own;
+        };
+        let oversees: Vec<String> = Directory::new(self.shared.bots.all())
+            .overseen(&decl)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        if oversees.is_empty() {
+            return own;
+        }
+        ActivityViewer::Bot {
+            bot: bot.to_string(),
+            oversees,
+        }
     }
 }
 
