@@ -28,6 +28,7 @@
 //! The engine knows providers only through `botd-provider`'s traits and
 //! their declared capabilities.
 
+mod activity;
 mod actor;
 mod effects;
 mod project;
@@ -47,7 +48,7 @@ use botd_domain::{
     TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
-use botd_store::{MAX_PAGE, OpenError, Reader, Recorder, StoreError, Via};
+use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
@@ -66,9 +67,16 @@ pub use botd_store::testing;
 // What the server needs of the store without depending on it: the managed
 // cluster and the database it opens, and what a commit answers.
 pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
+// What a request for the activity log is made of and answered with.
+pub use botd_store::{
+    Answer as ActivityAnswer, DEFAULT_ROWS as ACTIVITY_DEFAULT_ROWS, Filter as ActivityFilter,
+    LogError as ActivityError, MAX_ROWS as ACTIVITY_MAX_ROWS, Order as ActivityOrder,
+    Query as ActivityQuery, Viewer as ActivityViewer,
+};
 
 pub use crate::steps::ActivityConfig;
 
+use crate::activity::ActivityLog;
 use crate::actor::Msg;
 use crate::store::StoreHandle;
 
@@ -254,6 +262,7 @@ pub(crate) struct Shared {
     memory: Result<MemoryClient, String>,
     /// Where the engine's steps go.
     steps: Recorder,
+    log: Arc<ActivityLog>,
 }
 
 /// The thread actors, by thread.
@@ -372,6 +381,7 @@ impl Engine {
         }
         let (database, durability) = (config.database.clone(), config.durability);
         let legacy = config.legacy_database.clone();
+        let attachments = config.activity.attachments.clone();
         let sink = steps::open_sink(&config.activity).map_err(EngineError::Store)?;
         let store = {
             let (database, sink) = (database.clone(), sink.clone());
@@ -416,6 +426,7 @@ impl Engine {
                 }),
                 memory,
                 steps,
+                log: Arc::new(ActivityLog::new(database, attachments)),
             }),
         };
         match engine.recover(reaped).await {
@@ -578,6 +589,39 @@ impl Engine {
             botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),
             other => MemoryError::MemoryUnavailable(other.to_string()),
         })
+    }
+
+    /// Answers a request for the activity log as `viewer`: the user reads
+    /// everything, and an agent only the rows of its own role. Who may ask
+    /// as whom is the caller's to enforce.
+    pub async fn read_activity(
+        &self,
+        viewer: ActivityViewer,
+        query: ActivityQuery,
+    ) -> Result<ActivityAnswer, ActivityError> {
+        let log = Arc::clone(&self.shared.log);
+        tokio::task::spawn_blocking(move || log.read(&viewer, &query))
+            .await
+            .map_err(|e| ActivityError::Unavailable(format!("the read did not finish: {e}")))?
+    }
+
+    /// Deletes the steps recorded before `before`, a duration ago, a date
+    /// or an RFC 3339 instant, and records that it did. Returns how many.
+    /// Never deletes an event. Only an operator may ask.
+    pub async fn prune_activity(&self, before: String) -> Result<u64, ActivityError> {
+        let log = Arc::clone(&self.shared.log);
+        let asked = before.clone();
+        let removed = tokio::task::spawn_blocking(move || log.prune(&before))
+            .await
+            .map_err(|e| ActivityError::Unavailable(format!("the prune did not finish: {e}")))??;
+        self.shared.steps.record(
+            NewStep::point(
+                "log.pruned",
+                format!("pruned {removed} steps recorded before {asked}"),
+            )
+            .via(Via::User),
+        );
+        Ok(removed)
     }
 
     /// Sets `store.inline_limit`: the largest step body kept in its row.
