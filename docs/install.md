@@ -7,7 +7,7 @@ Install botd with Homebrew or Cargo, or build it from source.
 
 ## Install with Homebrew
 
-From the first release on, botd is in the `odonckers/tap` tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
+From the first release on, botd is in the `odonckers/tap` tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Using your Claude plan](./claude-plan.md) says how botd uses your sign-in.
 
 ```sh
 brew install odonckers/tap/botd

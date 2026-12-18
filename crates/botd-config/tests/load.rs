@@ -387,6 +387,18 @@ fn cross_key_rules_are_enforced() {
         ),
         ("[hosts.home]\nautostart = false\n", "hosts.home.routes"),
         (
+            "[providers.claude]\nenv = { CLAUDE_CODE_OAUTH_TOKEN = \"t\" }\n",
+            "providers.claude.env",
+        ),
+        (
+            "[providers.claude]\ninherit_env = [\"CLAUDE_CODE_OAUTH_REFRESH_TOKEN\"]\n",
+            "providers.claude.inherit_env",
+        ),
+        (
+            "[providers.claude]\nenv_files = { CLAUDE_CODE_OAUTH_TOKEN = \"~/t\" }\n",
+            "providers.claude.env_files",
+        ),
+        (
             "[hosts.a]\ndefault = true\nroutes = [{ kind = \"tcp\", address = \"a:1\" }]\n[hosts.local]\ndefault = true\n",
             "hosts.local.default",
         ),

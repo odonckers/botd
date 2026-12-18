@@ -38,7 +38,7 @@ export default defineConfig({
   // start, workflows, guides, reference, then the project.
   navigation: {
     sidebar: [
-      { label: "Get started", items: ["/about", "/architecture", "/install", "/setup"] },
+      { label: "Get started", items: ["/about", "/architecture", "/install", "/setup", "/claude-plan"] },
       {
         label: "Workflows",
         items: ["/workflows", "/workflows/rex", "/workflows/terminal", "/workflows/machines"],
