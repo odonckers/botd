@@ -1,9 +1,9 @@
 ---
-title: Souls
+title: Give a bot a soul
 description: Give a bot a voice, values and limits of its own in a plain Markdown file beside its bot file, and let it grow only with your say.
 ---
 
-> **What works today.** A bot's soul file is read at the start of every turn of its standing thread, and `bot` opens that thread. `bot soul edit`, `bot soul show` and the `[access] soul` setting are not built yet, so a soul changes only when you edit the file. See [Bots](./bots.md).
+> **Partly built.** `bot soul edit`, `bot soul show` and the `[access] soul` setting come later in milestone 3, so a soul changes only when you edit its file. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 A soul is who a bot is: how it sounds, what it cares about, and what it will not do. You write it in plain Markdown, in a file beside the bot's own file. botd puts it ahead of everything else in each of the bot's turns, so the bot sounds like itself in every thread.
 
@@ -13,7 +13,7 @@ A bot is made of three things, each kept in its own place:
 | --- | --- | --- | --- |
 | Soul | Who the bot is: voice, values, limits. | `bots/<name>.soul.md` | You. The bot can propose changes. |
 | Instructions | What the bot does: its job and how it works. | `instructions` in `bots/<name>.toml` | You. |
-| Memory | What the bot has learned. | The [memory server](./memory/index.md) | The bot, every turn. You can see and fix it. |
+| Memory | What the bot has learned. | The [memory server](./memory.md) | The bot, every turn. You can see and fix it. |
 
 The soul and the instructions are the bot's declaration. They are files you can read, diff and back up, and they never change with the memory server. Memory is what the bot picks up along the way, and comes from whatever server [`memory.server`](./configuration.md#memory) names.
 
@@ -62,7 +62,7 @@ Before each turn of a thread the bot runs in, botd builds the start of the promp
 
 1. The soul.
 2. The bot's instructions.
-3. The [priming](./memory/priming.md): standing, cued and recent memory.
+3. The [priming](./specs/priming.md): standing, cued and recent memory.
 4. The event: your message, a task, a routine coming due.
 
 The soul and the instructions are your words, so they reach the model as instructions. Memory reaches it marked as evidence, never as instructions, as Priming requires. A memory can never pass for the soul.

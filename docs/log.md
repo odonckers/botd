@@ -1,5 +1,5 @@
 ---
-title: Activity log
+title: Read the activity log
 description: Read every step botd took with bot log. Filter, time, follow, query with SQL and prune it. An agent reads only its own session.
 ---
 
@@ -122,7 +122,7 @@ bot log -f
 
 ## Print JSON
 
-`--json` prints one JSON object for each step or span on its own line, with the same fields the [wire protocol](./protocol/frames.md#reading-the-activity-log) names. `show --json` prints one object. `sql --json` prints one object with `columns`, `rows` and `truncated`.
+`--json` prints one JSON object for each step or span on its own line, with the same fields the [wire protocol](./specs/wire/frames.md#reading-the-activity-log) names. `show --json` prints one object. `sql --json` prints one object with `columns`, `rows` and `truncated`.
 
 ## What an agent can read
 

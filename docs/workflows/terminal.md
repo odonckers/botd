@@ -5,7 +5,7 @@ description: "botd without Rex: one window with a picker to switch bots, tools t
 
 botd works in every terminal that speaks the standard sequences: Ghostty, kitty, WezTerm, iTerm2, Alacritty, the macOS Terminal, a Linux console, or an SSH session from your phone. Rex adds a few comforts, and nothing depends on it.
 
-> **What works today.** `bot` opens the TUI on your sessions, and `^x p` opens the picker to switch or start one. `bot attach --session <id>` opens one session in the TUI, wherever you run it. `bot attach <bot>` opens a bot's standing thread, and bare `bot` opens the default bot's. `[tools]` arrives in milestone 4. See the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md).
+> **Partly built.** The `[tools]` settings come in milestone 4, so `bot` does not open your tools for you yet. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ## One window
 
@@ -15,7 +15,7 @@ The simplest setup is a single terminal window running `bot`:
 bot
 ```
 
-You see one bot or session at a time: the conversation in the middle, its tasks on the right, the composer below. To switch, press `^x p` and the picker floats over the middle with your bots, tasks, threads and sessions. Pick one and the same window shows it. [Keys](../keys.md) has the rest.
+You see one bot or session at a time: the conversation in the middle, its tasks on the right, the composer below. To switch, press `^x p` and the picker floats over the middle with your bots, tasks, threads and sessions. Pick one and the same window shows it. [Configuration](../configuration.md#default-keys) has the rest.
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ bot ask "how do I undo a rebase?"            # answers and exits
 bot capture "draft the release notes for 0.2" # hands a bot a thought and exits
 ```
 
-`bot ask` is a plain session with no bot. [Quick questions](../ask.md) covers it. `bot capture` goes to a bot, which files it as a note on a task, a subtask or a task of its own.
+`bot ask` is a plain session with no bot. [Ask a quick question](../ask.md) covers it. `bot capture` goes to a bot, which files it as a note on a task, a subtask or a task of its own.
 
 ## What Rex adds
 
