@@ -239,14 +239,17 @@ impl RigSpec<'_> {
 
 impl Rig {
     async fn open(&self) -> Session {
+        self.open_as(false).await.expect("opens")
+    }
+
+    async fn open_as(&self, trusted: bool) -> Result<Session, ProviderError> {
         self.driver
             .open_session(OpenSession {
                 cwd: self.dir.path().to_owned(),
                 thread: THREAD,
-                trusted: false,
+                trusted,
             })
             .await
-            .expect("opens")
     }
 
     /// What the stand-in read on stdin, one JSON value per line.
@@ -772,4 +775,177 @@ async fn a_signed_out_agent_fails_the_thread_with_sign_in_required() {
     assert_eq!(error, ProviderError::SignInRequired);
     runtime.close().await;
     drop(events);
+}
+
+fn limited(kinds: &[ToolKind]) -> EnsureThread {
+    let mut request = ensure(ASK, None);
+    request.tools = kinds.iter().copied().collect();
+    request
+}
+
+fn failure(error: ProviderError) -> String {
+    let ProviderError::Failed(why) = error else {
+        panic!("{error:?}");
+    };
+    why
+}
+
+/// An agent profile file of Vibe's outranks the environment, so a limit botd
+/// passes there would be silently ignored. The thread is refused instead.
+#[tokio::test]
+async fn a_tool_limit_is_refused_when_an_agent_file_sets_the_tools() {
+    let home = tempfile::tempdir().unwrap();
+    let mut spec = RigSpec::vibe(vec![
+        discovery(&vibe_session("s", "ask")),
+        discovery(&vibe_session("sess-1", "ask")),
+    ]);
+    spec.home = Some(home.path().to_str().unwrap());
+    let rig = spec.build().await;
+    let user_agents = home.path().join("agents");
+    let project_agents = rig.dir.path().join(".vibe/agents");
+    std::fs::create_dir_all(&user_agents).unwrap();
+    std::fs::create_dir_all(&project_agents).unwrap();
+
+    // Files that set no tools, or that Vibe cannot load, do not matter.
+    std::fs::write(user_agents.join("ask.toml"), "description = \"x\"\n").unwrap();
+    std::fs::write(user_agents.join("broken.toml"), "enabled_tools = [").unwrap();
+    std::fs::write(user_agents.join("notes.txt"), "enabled_tools = []").unwrap();
+    let Session { runtime, .. } = rig.open().await;
+    runtime
+        .ensure_thread(limited(&[ToolKind::Read]))
+        .await
+        .unwrap();
+    runtime.close().await;
+
+    for (dir, file, body) in [
+        (&user_agents, "ask.toml", "enabled_tools = [\"bash\"]\n"),
+        (
+            &project_agents,
+            "review.toml",
+            "disabled_tools = [\"grep\"]\n",
+        ),
+    ] {
+        std::fs::write(dir.join(file), body).unwrap();
+        let Session { runtime, events } = rig.open().await;
+        let why = failure(
+            runtime
+                .ensure_thread(limited(&[ToolKind::Read]))
+                .await
+                .unwrap_err(),
+        );
+        assert!(why.contains("ignore botd's tool limit"), "{why}");
+        assert!(why.contains(file), "{why}");
+        runtime.close().await;
+        drop(events);
+        std::fs::remove_file(dir.join(file)).unwrap();
+    }
+    // Only the discovery and the one clean start ran the agent.
+    assert!(!rig.dir.path().join("env.3").exists());
+
+    // A thread with every tool has no limit to undo.
+    std::fs::write(user_agents.join("ask.toml"), "enabled_tools = [\"bash\"]\n").unwrap();
+    let Session { runtime, .. } = rig.open().await;
+    runtime.ensure_thread(ensure(ASK, None)).await.unwrap();
+    runtime.close().await;
+}
+
+/// Vibe loads a project's config from a folder its own trust store trusts,
+/// whatever botd decided. botd says untrusted: the session is refused.
+#[tokio::test]
+async fn a_project_vibe_trusts_but_botd_does_not_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let mut spec = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask"))]);
+    spec.home = Some(home.path().to_str().unwrap());
+    let rig = spec.build().await;
+    let store = home.path().join("trusted_folders.toml");
+    let project = rig.dir.path().canonicalize().unwrap();
+    let parent = project.parent().unwrap();
+    let write = |trusted: &[&std::path::Path], untrusted: &[&std::path::Path]| {
+        let list = |paths: &[&std::path::Path]| {
+            paths
+                .iter()
+                .map(|p| format!("{:?}", p.to_str().unwrap()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        std::fs::write(
+            &store,
+            format!(
+                "trusted = [{}]\nuntrusted = [{}]\n",
+                list(trusted),
+                list(untrusted)
+            ),
+        )
+        .unwrap();
+    };
+
+    // No store: nothing is trusted.
+    assert!(rig.open_as(false).await.is_ok());
+
+    // A parent Vibe trusts covers the project.
+    write(&[parent], &[]);
+    let why = failure(rig.open_as(false).await.err().expect("refused"));
+    assert!(why.contains("botd does not trust this project"), "{why}");
+    assert!(why.contains(parent.to_str().unwrap()), "{why}");
+    assert!(why.contains("trusted_folders.toml"), "{why}");
+    // botd trusts it too: nothing to say.
+    assert!(rig.open_as(true).await.is_ok());
+
+    // A closer decision of Vibe's own wins, as in Vibe.
+    write(&[parent], &[&project]);
+    assert!(rig.open_as(false).await.is_ok());
+    write(&[&project], &[parent]);
+    assert!(rig.open_as(false).await.is_err());
+
+    // A store Vibe cannot read decides nothing.
+    std::fs::write(&store, "trusted = 3").unwrap();
+    assert!(rig.open_as(false).await.is_ok());
+}
+
+/// The next turn may start as soon as the engine sees a turn end. Its mark
+/// must survive the end of the one before, or an interrupt of it is lost.
+#[tokio::test]
+async fn an_interrupt_of_the_turn_that_follows_one_still_cancels() {
+    let session = format!(
+        "{}expect session/new\nreply {}\nexpect session/prompt\n{END_TURN}expect session/prompt\n",
+        init(LOAD),
+        vibe_session("sess-1", "ask"),
+    );
+    let rig = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask")), session])
+        .build()
+        .await;
+    let Session {
+        runtime,
+        mut events,
+    } = rig.open().await;
+    runtime.ensure_thread(ensure(ASK, None)).await.unwrap();
+    runtime.start_turn(turn(ASK, "one")).await.unwrap();
+    until(&mut events, turn_ended).await;
+
+    let mut second = turn(ASK, "two");
+    second.turn = TurnId::from_u128(2);
+    runtime.start_turn(second).await.unwrap();
+    let interrupted = runtime
+        .interrupt(THREAD, TurnId::from_u128(2), Duration::from_millis(700))
+        .await;
+    // The agent never answers the second prompt, so the wait times out; the
+    // cancel is what must have been sent.
+    assert_eq!(interrupted, Err(ProviderError::InterruptTimeout));
+    assert!(
+        rig.received()
+            .iter()
+            .any(|m| m["method"] == "session/cancel")
+    );
+    runtime.close().await;
+}
+
+/// The server waits for discovery before it opens its socket, so a silent
+/// agent must not hold it for long.
+#[tokio::test]
+async fn a_silent_agent_holds_the_driver_for_ten_seconds_at_most() {
+    let silent = "expect initialize\n".to_owned();
+    let started = std::time::Instant::now();
+    let rig = RigSpec::vibe(vec![silent]).build().await;
+    assert!(started.elapsed() < Duration::from_secs(13));
+    assert!(rig.driver.capabilities().permission_modes.is_empty());
 }
