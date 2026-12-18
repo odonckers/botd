@@ -78,5 +78,5 @@ A provider is where a thread's model comes from. botd drives the agents you are 
 ## Next
 
 - [Why botd is a daemon](./why.md): the case for agents as a service of the operating system.
-- [How botd fits together](./architecture.md): the layers and the protocols between them.
+- [Layers and protocols](./architecture.md): how front ends, the daemon, agents and memory connect, and the crates behind them.
 - [A day with botd](./workflows/index.md): how working with bots feels day to day.

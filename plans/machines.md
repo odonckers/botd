@@ -96,4 +96,4 @@ flowchart TB
 - **One thread, many front ends.** Everyone subscribed to a shared bot's thread sees the same messages with the same authors as they arrive.
 - **The team's account.** A shared daemon runs its bots on an API key or a cloud account the team holds. botd refuses to run a shared bot on one person's plan login.
 
-[How botd fits together](../docs/architecture.md) shows the protocols each of these steps uses.
+[Layers and protocols](../docs/architecture.md) shows the protocols each of these steps uses.

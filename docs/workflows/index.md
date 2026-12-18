@@ -33,7 +33,7 @@ flowchart TB
 - [In any terminal](./terminal.md): the same work in one window, with the picker to switch and tools that take over the screen and give it back. Add tmux or your terminal's own tabs if you like.
 - [Across machines](https://github.com/odonckers/botd/blob/main/plans/machines.md): a bot on a home server that never sleeps, front ends on every machine you own, and later, bots a whole team shares.
 
-Whichever you pick, it is the same daemon, the same bots and the same protocols underneath. [How botd fits together](../architecture.md) shows those layers.
+Whichever you pick, it is the same daemon, the same bots and the same protocols underneath. [Layers and protocols](../architecture.md) shows those layers.
 
 ## Why it works this way
 

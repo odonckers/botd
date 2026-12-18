@@ -1,5 +1,5 @@
 ---
-title: How botd fits together
+title: Layers and protocols
 description: "The layers of botd, from the front ends you attach with down to the agents, memory and storage it drives, and the open protocols that join them."
 ---
 

@@ -55,7 +55,7 @@ export default defineConfig({
           { label: "Ways to work", root: "/workflows", items: ["/workflows/rex", "/workflows/terminal", "/tools"] },
         ],
       },
-      { label: "Concepts", root: "/concepts", items: ["/why", "/architecture"] },
+      { label: "Architecture", root: "/concepts", items: ["/why", "/architecture"] },
       { label: "Reference", root: "/reference", items: ["/configuration", "/providers", "/botmemd"] },
       {
         label: "Build on botd",

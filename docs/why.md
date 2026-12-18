@@ -23,7 +23,7 @@ A service is only as open as the way in. Every line between two parts of botd is
 - [Priming](./specs/priming.md) and the [memory protocol](./specs/memory.md) are how bots reach their memory, and how any other client reads and fixes it.
 - The [agent tool endpoint](./specs/agent-tools.md) is how agents call back into the daemon.
 
-These specifications live in this repository, beside the code that implements them. A change that a front end or another server could notice goes into the specification first. [How botd fits together](./architecture.md) draws each part and the protocol between them.
+These specifications live in this repository, beside the code that implements them. A change that a front end or another server could notice goes into the specification first. [Layers and protocols](./architecture.md) draws each part and the protocol between them.
 
 ## Memory belongs to whoever owns the data
 

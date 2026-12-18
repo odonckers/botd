@@ -23,7 +23,7 @@ botd runs in the background on your machine and drives the coding agents you alr
 - **Getting something done?** The [Guides](./guides.md) cover asking quick questions, handing bots work, and reading what they did.
 - **Looking something up?** [Reference](./reference.md) has every setting and key.
 - **Building your own front end, daemon or memory server?** [Build on botd](./build/index.md) starts you off, and the [Specifications](./specs/index.md) define each protocol botd speaks.
-- **Contributing?** [How botd fits together](./architecture.md) draws the layers, and [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
+- **Contributing?** [Layers and protocols](./architecture.md) draws the layers, and [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
 
 > **Status: early.** Sessions, bots, tasks and memory work today. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works and what comes next.
 

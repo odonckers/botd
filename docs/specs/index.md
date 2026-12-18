@@ -5,7 +5,7 @@ description: "The open protocols botd speaks, written so that anyone can build a
 
 botd is defined by open protocols. Each one is specified here, beside the code that implements it, so you can build a front end, a daemon or a memory server that works with botd's without reading its code. A change that another implementation could notice goes into the specification first.
 
-These pages say what any implementation must do. What botd itself does, its commands, settings and limits, is in [Reference](../reference.md). [How botd fits together](../architecture.md) shows where each protocol sits.
+These pages say what any implementation must do. What botd itself does, its commands, settings and limits, is in [Reference](../reference.md). [Layers and protocols](../architecture.md) shows where each protocol sits.
 
 | Specification | Between | Version | Reference implementation |
 | --- | --- | --- | --- |

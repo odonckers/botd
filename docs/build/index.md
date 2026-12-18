@@ -5,7 +5,7 @@ description: "Write your own front end, daemon or memory server that works with 
 
 botd is defined by open protocols, so you can build your own part of it: a front end in another language, a server that stands in for `botd`, or a memory server that replaces botmemd. This section is for you if you are building one. If you want to use botd, start at [Install](../install.md) instead.
 
-You need two things from the rest of the docs. [Concepts](../concepts.md) defines bots, tasks, threads and sessions, which every protocol carries. [How botd fits together](../architecture.md) shows where each protocol sits.
+You need two things from the rest of the docs. [Concepts](../concepts.md) defines bots, tasks, threads and sessions, which every protocol carries. [Layers and protocols](../architecture.md) shows where each protocol sits.
 
 ## What you can build
 

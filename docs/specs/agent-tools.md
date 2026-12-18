@@ -5,7 +5,7 @@ description: How an agent in a bot's thread calls back into botd, over MCP on lo
 
 > **Draft specification.** The tools in this page are the first of the endpoint. Tool names and input schemas are only added to, so a client written against this page keeps working. The reference implementation is the `botd-server` crate.
 
-The agent tool endpoint is how an agent calls back into the daemon. It is an [MCP](https://modelcontextprotocol.io) server, served over HTTP on a loopback address. An agent in one of a bot's threads sees it as an MCP server named `botd`, and its tools as `mcp__botd__start_worker` and so on. It is separate from the [wire protocol](./wire/index.md), which connects front ends. [How botd fits together](../architecture.md) shows where it sits.
+The agent tool endpoint is how an agent calls back into the daemon. It is an [MCP](https://modelcontextprotocol.io) server, served over HTTP on a loopback address. An agent in one of a bot's threads sees it as an MCP server named `botd`, and its tools as `mcp__botd__start_worker` and so on. It is separate from the [wire protocol](./wire/index.md), which connects front ends. [Layers and protocols](../architecture.md) shows where it sits.
 
 ## Which threads get it
 
