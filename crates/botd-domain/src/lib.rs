@@ -25,6 +25,7 @@ mod origin;
 mod project;
 mod read_model;
 mod rejection;
+mod sessions;
 mod task;
 mod text;
 mod thread;
@@ -61,6 +62,7 @@ pub use origin::{Address, DAEMON_ACCOUNT, DaemonName, DeviceName, MAX_CHAIN, Ori
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;
+pub use sessions::{SessionCall, SessionOutcome, SessionRow};
 pub use task::{
     JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome,
     TaskPhase, TaskReport, Worker,

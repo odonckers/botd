@@ -375,6 +375,7 @@ pub async fn create(engine: &Engine, thread: ThreadId, id: CommandId, profile: &
                     permission_mode: PermissionMode::ApprovalRequired,
                     tools: botd_domain::Tools::all(),
                     origin: botd_domain::ThreadOrigin::Session,
+                    ask_before: Vec::new(),
                 },
             },
         )

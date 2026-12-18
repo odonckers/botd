@@ -85,6 +85,8 @@ pub(super) struct ThreadForm {
     tools: Tools,
     #[serde(default)]
     origin: ThreadOrigin,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ask_before: Vec<String>,
     #[serde(default, skip_serializing_if = "ThreadRole::is_session")]
     role: ThreadRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +122,7 @@ impl From<Thread> for ThreadForm {
             permission_mode: thread.permission_mode,
             tools: thread.tools,
             origin: thread.origin,
+            ask_before: thread.ask_before,
             role: thread.role,
             native: thread.native,
             archived: thread.archived,
@@ -169,6 +172,7 @@ impl ThreadForm {
             permission_mode: self.permission_mode,
             tools: self.tools,
             origin: self.origin,
+            ask_before: self.ask_before,
             role: self.role,
             native: self.native,
             archived: self.archived,
@@ -317,6 +321,7 @@ impl Thread {
             permission_mode: self.permission_mode,
             tools: self.tools.clone(),
             origin: self.origin,
+            ask_before: self.ask_before.clone(),
             role: self.role,
             native: self.native.clone(),
             archived: self.archived,

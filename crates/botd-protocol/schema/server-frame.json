@@ -1398,6 +1398,7 @@
           "type": "string",
           "enum": [
             "start_worker",
+            "start_session",
             "message_bot",
             "hand_off_task",
             "escalate",
@@ -3494,6 +3495,23 @@
           ]
         },
         {
+          "description": "What a `sessions` request did.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sessions"
+            },
+            "outcome": {
+              "$ref": "#/$defs/SessionOutcome"
+            }
+          },
+          "required": [
+            "kind",
+            "outcome"
+          ]
+        },
+        {
           "description": "How many steps a `prune_activity` request deleted.",
           "type": "object",
           "properties": {
@@ -3727,6 +3745,90 @@
         "profiles",
         "defaults",
         "asks"
+      ]
+    },
+    "SessionOutcome": {
+      "description": "What a call did.",
+      "oneOf": [
+        {
+          "description": "The session was opened. Opening the same session again, in the same\nturn, names the same thread.",
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string",
+              "const": "started"
+            },
+            "thread": {
+              "$ref": "#/$defs/ThreadId"
+            }
+          },
+          "required": [
+            "result",
+            "thread"
+          ]
+        },
+        {
+          "description": "The call waits for the person's yes in the decision queue, which holds\nthe whole step.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "result": {
+              "type": "string",
+              "const": "waiting"
+            }
+          },
+          "required": [
+            "result",
+            "decision"
+          ]
+        },
+        {
+          "description": "The sessions the bot may see.",
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string",
+              "const": "listed"
+            },
+            "sessions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SessionRow"
+              }
+            }
+          },
+          "required": [
+            "result",
+            "sessions"
+          ]
+        }
+      ]
+    },
+    "SessionRow": {
+      "description": "One plain session in a list.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ThreadId"
+        },
+        "last_activity_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "project": {
+          "description": "The root of the project the session runs in.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "project",
+        "last_activity_at"
       ]
     },
     "ShellChange": {
@@ -4498,6 +4600,12 @@
         "archived": {
           "type": "boolean"
         },
+        "ask_before": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "created_at": {
           "$ref": "#/$defs/Timestamp"
         },
@@ -4633,6 +4741,13 @@
           "description": "What a thread is made of: where it runs, which agent runs it, and how.\nFixed at creation, apart from the model and the permission mode, which\nlater commands change.",
           "type": "object",
           "properties": {
+            "ask_before": {
+              "description": "The steps the preset the thread started from holds for the person's\nyes, as the preset's `ask_before` named them when the thread started.\nEmpty for a thread that started from no preset, and for every thread\nrecorded before presets held steps.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "model": {
               "$ref": "#/$defs/ModelSelection"
             },

@@ -264,6 +264,12 @@ pub struct ThreadSpec {
     pub tools: Tools,
     #[serde(default)]
     pub origin: ThreadOrigin,
+    /// The steps the preset the thread started from holds for the person's
+    /// yes, as the preset's `ask_before` named them when the thread started.
+    /// Empty for a thread that started from no preset, and for every thread
+    /// recorded before presets held steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ask_before: Vec<String>,
 }
 
 /// What the memory server offered a bot for one turn, which the turn's

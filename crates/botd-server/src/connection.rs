@@ -21,6 +21,7 @@ use crate::activity;
 use crate::captures;
 use crate::configure;
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
+use crate::sessions;
 use crate::tasks;
 
 /// How long a quiet side waits before it sends a heartbeat, unless
@@ -117,6 +118,7 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::QueryActivity { .. } | RequestBody::Configure { .. } => {
             matches!(role, Role::Operator | Role::Agent)
         }
+        RequestBody::Sessions { .. } => role == Role::Agent,
         RequestBody::ThreadCommand { .. }
         | RequestBody::ProjectCommand { .. }
         | RequestBody::BotCommand { .. }
@@ -349,6 +351,9 @@ async fn request(
             id,
             configure::answer(&context.engine, caller, by, change).await,
         ),
+        RequestBody::Sessions { call } => {
+            reply(id, sessions::answer(&context.engine, caller, call).await)
+        }
         RequestBody::QueryActivity { query } => reply(
             id,
             activity::query(&context.engine, caller, log_turn, query).await,

@@ -799,6 +799,7 @@ fn a_step_that_belongs_to_a_command_commits_and_rolls_back_with_it() {
             permission_mode: botd_domain::PermissionMode::ApprovalRequired,
             tools: botd_domain::Tools::all(),
             origin: botd_domain::ThreadOrigin::Session,
+            ask_before: Vec::new(),
         },
     });
     assert!(refused.is_err());

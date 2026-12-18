@@ -46,6 +46,7 @@ fn bot() -> BotStream {
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
                 origin: ThreadOrigin::Session,
+                ask_before: Vec::new(),
             },
         },
     )

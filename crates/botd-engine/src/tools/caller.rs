@@ -9,6 +9,7 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
+use botd_config::value::AskStep;
 use botd_domain::{
     Address, BotEngineCommand, BotId, BotStream, CommandId, DecisionId, EngineCommand, Hops,
     Origin, Rejection, ThreadId, ThreadStream, TurnId,
@@ -131,6 +132,18 @@ impl Caller {
             || Whose::of_thread(self.thread, self.origin.clone()),
             |t| Whose::new(self.thread, t.role(), self.origin.clone()),
         )
+    }
+
+    /// Whether the person's yes comes first for `step`: the bot's own
+    /// `ask_before`, what `[threads]` holds for every bot, and what the
+    /// preset the thread started from holds, as it said when the thread
+    /// started.
+    pub(super) fn holds(&self, step: AskStep) -> bool {
+        self.directory.holds(&self.decl, step)
+            || self
+                .stream
+                .thread()
+                .is_some_and(|t| t.ask_before().iter().any(|held| held == step.as_str()))
     }
 
     /// An id for what the same call from the same thread is, whatever

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::preset::Applied;
 use super::{AgentTool, Audience, Caller, ToolError, open_tasks, refuse};
 use crate::{Engine, effects};
 
@@ -25,6 +26,10 @@ pub(super) struct StartWorker {
     pub(super) title: Option<String>,
     /// The worker's permission mode. It may not be wider than yours.
     pub(super) permission_mode: Option<PermissionMode>,
+    /// A preset to start the worker from, by name: its model, permission
+    /// mode, kinds of tool and instructions, and the steps it holds for
+    /// approval. It gives the worker no more than you have.
+    pub(super) preset: Option<String>,
 }
 
 /// What `message_thread` is asked.
@@ -101,17 +106,13 @@ impl Engine {
         if let Err(rejection) = TextField::Prompt.require(&call.prompt) {
             return refuse(format!("The {rejection}."));
         }
-        let mode = call.permission_mode.unwrap_or(caller.view.permission_mode);
-        if mode > caller.view.permission_mode {
-            return refuse(format!(
-                "This thread runs in {} mode and cannot start a worker in the wider {mode} mode.",
-                caller.view.permission_mode,
-            ));
-        }
+        let (preset, mode, prompt) = self.worker_plan(caller, &call).await?;
         let asked = format!(
-            "Start a worker thread for task {task} ({}):\n\n{}",
+            "Start a worker thread for task {task} ({}){}:\n\n{prompt}",
             found.title(),
-            call.prompt
+            call.preset
+                .as_deref()
+                .map_or_else(String::new, |name| format!(" from the preset `{name}`")),
         );
         if let Some(held) = self
             .gated(caller, AgentTool::StartWorker, &call, Some(task), asked)
@@ -128,17 +129,24 @@ impl Engine {
                 .title
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| title_of(&call.prompt)),
-            profile: caller.view.profile.clone(),
-            model: caller.view.model.clone(),
+            profile: preset
+                .as_ref()
+                .map_or_else(|| caller.view.profile.clone(), |p| p.profile.clone()),
+            model: preset
+                .as_ref()
+                .map_or_else(|| caller.view.model.clone(), |p| p.model.clone()),
             permission_mode: mode,
-            tools: caller.view.tools.clone(),
+            tools: preset
+                .as_ref()
+                .map_or_else(|| caller.view.tools.clone(), |p| p.tools.clone()),
             origin: ThreadOrigin::Session,
+            ask_before: preset.map(|p| p.ask_before).unwrap_or_default(),
         };
         let first = FirstTurn {
             turn: TurnId::from_uuid(caller.mint("turn")),
             item: ItemId::from_uuid(caller.mint("prompt")),
             message: UserMessage {
-                text: call.prompt,
+                text: prompt,
                 attachments: Vec::new(),
             },
             // The worker's first turn follows from the steps that led to the
@@ -154,6 +162,39 @@ impl Engine {
         };
         self.tool_fact(caller, fact).await?;
         Ok(json!({"thread": thread, "task": task}))
+    }
+
+    /// The preset a worker starts from, if any, the permission mode it runs
+    /// in and the prompt it is given, with the preset's instructions ahead.
+    async fn worker_plan(
+        &self,
+        caller: &Caller,
+        call: &StartWorker,
+    ) -> Result<(Option<Applied>, PermissionMode, String), ToolError> {
+        let preset = match call.preset.as_deref() {
+            Some(name) => Some(caller.preset(name).await?),
+            None => None,
+        };
+        let mode = call
+            .permission_mode
+            .or(preset.as_ref().map(|p| p.permission_mode))
+            .unwrap_or(caller.view.permission_mode);
+        if mode > caller.view.permission_mode {
+            return refuse(format!(
+                "This thread runs in {} mode and cannot start a worker in the wider {mode} mode.",
+                caller.view.permission_mode,
+            ));
+        }
+        let prompt = match preset.as_ref().map(|p| p.instructions.trim()) {
+            Some(instructions) if !instructions.is_empty() => {
+                format!("{instructions}\n\n{}", call.prompt)
+            }
+            _ => call.prompt.clone(),
+        };
+        if let Err(rejection) = TextField::Prompt.require(&prompt) {
+            return refuse(format!("The {rejection}, with the preset's instructions."));
+        }
+        Ok((preset, mode, prompt))
     }
 
     /// Sends a message from `caller` to a thread of its bot it may reach:

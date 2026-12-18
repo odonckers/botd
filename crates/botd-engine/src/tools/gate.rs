@@ -85,7 +85,7 @@ impl Engine {
         if let CallKey::Approved(decision) = caller.key {
             return approved_as_read(caller, decision, &what);
         }
-        if verdict == Verdict::Free && !caller.directory.holds(&caller.decl, step) {
+        if verdict == Verdict::Free && !caller.holds(step) {
             return Ok(None);
         }
         let arguments = serde_json::to_value(call).map_err(|_| ToolError::Unavailable)?;

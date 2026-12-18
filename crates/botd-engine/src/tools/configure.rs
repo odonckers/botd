@@ -13,12 +13,11 @@ use std::fmt::Write as _;
 use botd_config::bots::names_own_soul;
 use botd_config::value::{PermissionMode as FileMode, SoulPolicy};
 use botd_config::{AgentPolicy, BotDocument, FileKind};
-use botd_domain::{
-    APPROVAL_LIMIT, ConfigChange, ConfigFile, ConfigOutcome, PermissionMode, StepKind, ThreadId,
-};
+use botd_domain::{APPROVAL_LIMIT, ConfigChange, ConfigFile, ConfigOutcome, StepKind, ThreadId};
 use serde_json::json;
 
 use super::gate::Verdict;
+use super::preset::domain_mode;
 use super::{AgentTool, Caller, ToolError};
 use crate::Engine;
 use crate::configure::{ConfigError, Folder, Planned, Subject};
@@ -277,13 +276,4 @@ fn within_mode(
         ));
     }
     Ok(())
-}
-
-const fn domain_mode(mode: FileMode) -> PermissionMode {
-    match mode {
-        FileMode::ApprovalRequired => PermissionMode::ApprovalRequired,
-        FileMode::AutoAcceptEdits => PermissionMode::AutoAcceptEdits,
-        FileMode::Auto => PermissionMode::Auto,
-        FileMode::FullAccess => PermissionMode::FullAccess,
-    }
 }

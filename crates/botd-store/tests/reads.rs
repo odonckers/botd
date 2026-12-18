@@ -27,6 +27,7 @@ fn thread(store: &mut Store, n: u8, project: ProjectId, at: i64, start: bool) {
             permission_mode: PermissionMode::Auto,
             tools: botd_domain::Tools::all(),
             origin: botd_domain::ThreadOrigin::Session,
+            ask_before: Vec::new(),
         },
     });
     let (state, _) = commit(store, ThreadStream::new(t), batch(id(1), at, create));
@@ -179,6 +180,7 @@ fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
         permission_mode: PermissionMode::Auto,
         tools: botd_domain::Tools::all(),
         origin: botd_domain::ThreadOrigin::Session,
+        ask_before: Vec::new(),
     };
     let declare = BotStream::new(bot).decide(&BotEngineCommand::Declare {
         name: "chief".parse().unwrap(),

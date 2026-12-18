@@ -43,6 +43,7 @@ impl ThreadStream {
                 permission_mode: spec.permission_mode,
                 tools: spec.tools.clone(),
                 origin: spec.origin,
+                ask_before: spec.ask_before.clone(),
                 role: *role,
                 native: None,
                 archived: false,

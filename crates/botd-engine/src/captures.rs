@@ -181,6 +181,7 @@ mod tests {
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
                 origin: ThreadOrigin::default(),
+                ask_before: Vec::new(),
             },
         };
         apply(&mut state, &declare);

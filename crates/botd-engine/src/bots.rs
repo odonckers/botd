@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use botd_config::bots::{Soul, SoulSource};
 use botd_config::schema::Access;
-use botd_config::value::{AskStep, CreateBots, Oversee};
+use botd_config::value::{AskStep, CreateBots, Oversee, Sessions};
 use botd_domain::{
     BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, HarnessContent, Hops,
     InboxSource, ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProfileId,
@@ -117,6 +117,7 @@ impl BotDecl {
         bot.access.delegate_to.clear();
         bot.access.oversee = Oversee::None;
         bot.access.create_bots = CreateBots::No;
+        bot.access.sessions = Sessions::None;
         bot.access.escalate = false;
         bot
     }
@@ -267,6 +268,7 @@ impl Engine {
                     permission_mode: bot.permission_mode,
                     tools: Tools::all(),
                     origin: ThreadOrigin::default(),
+                    ask_before: Vec::new(),
                 },
             },
         )

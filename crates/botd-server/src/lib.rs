@@ -20,6 +20,7 @@ mod connection;
 mod hub;
 mod info;
 mod live;
+mod sessions;
 mod summary;
 mod tasks;
 pub mod watch;

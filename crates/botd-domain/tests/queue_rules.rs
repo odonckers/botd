@@ -44,6 +44,7 @@ fn standing() -> ThreadStream {
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
                 origin: ThreadOrigin::Session,
+                ask_before: Vec::new(),
             },
             role: ThreadRole::Standing {
                 bot: BotId::from_u128(0xb0),

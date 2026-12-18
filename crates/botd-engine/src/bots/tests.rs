@@ -30,6 +30,7 @@ fn bot_after(facts: &[BotEngineCommand]) -> (BotStream, ThreadId) {
             permission_mode: PermissionMode::Auto,
             tools: Tools::all(),
             origin: ThreadOrigin::default(),
+            ask_before: Vec::new(),
         },
     };
     for fact in std::iter::once(&declare).chain(facts) {

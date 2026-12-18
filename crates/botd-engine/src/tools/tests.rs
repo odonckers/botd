@@ -34,21 +34,21 @@ fn a_worker_is_offered_only_the_tools_it_may_call() {
             AgentTool::WithdrawDecision
         ]
     );
-    // `configure` is for a bot's `bot` calls from its shell, not an endpoint tool.
-    assert!(
-        !Audience::Bot
-            .tools()
-            .any(|tool| tool == AgentTool::Configure)
-    );
+    // `configure` and `start_session` are for a bot's `bot` calls from its
+    // shell, not endpoint tools.
+    for tool in [AgentTool::Configure, AgentTool::StartSession] {
+        assert!(!Audience::Bot.tools().any(|offered| offered == tool));
+    }
     assert_eq!(
         Audience::Bot.tools().count(),
-        AgentTool::ALL.len() - 1,
+        AgentTool::ALL.len() - 2,
         "every other tool is offered to a bot"
     );
     for tool in AgentTool::ALL.into_iter().filter(|tool| tool.on_endpoint()) {
         assert_eq!(AgentTool::named(tool.name()), Some(tool));
     }
     assert_eq!(AgentTool::named("configure"), None);
+    assert_eq!(AgentTool::named("start_session"), None);
     assert_eq!(AgentTool::named("rm"), None);
 }
 
@@ -94,6 +94,7 @@ fn a_tools_arguments_are_described_by_the_struct_that_reads_them() {
             vec!["prompt".to_owned()],
             vec![
                 "permission_mode".to_owned(),
+                "preset".to_owned(),
                 "prompt".to_owned(),
                 "task".to_owned(),
                 "title".to_owned()

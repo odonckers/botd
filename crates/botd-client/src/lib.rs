@@ -28,7 +28,8 @@ use std::time::Duration;
 
 use botd_domain::{
     BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, Sequence, ThreadCommand, ThreadId,
+    MemoryCall, Mind, ProjectCommand, ProjectId, Sequence, SessionCall, SessionOutcome,
+    ThreadCommand, ThreadId,
 };
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
@@ -138,6 +139,7 @@ pub enum Status {
 pub struct Client {
     commands: mpsc::UnboundedSender<Cmd>,
     status: watch::Receiver<Status>,
+    role: Role,
 }
 
 /// A live subscription. Its view updates as events arrive; dropping it
@@ -204,10 +206,22 @@ impl Client {
         let (stream, hello) = open(&options, true).await?;
         let (status_tx, status) = watch::channel(Status::Connecting);
         let (commands, inbox) = mpsc::unbounded_channel();
+        let role = hello.role;
         tokio::spawn(run(options, stream, hello, status_tx, inbox));
-        Ok(Self { commands, status })
+        Ok(Self {
+            commands,
+            status,
+            role,
+        })
     }
 
+    /// Who the server took this connection for when it connected: the user, an
+    /// agent botd runs, or a peer it could not identify.
+    pub const fn role(&self) -> Role {
+        self.role
+    }
+
+    /// What the connection's state is, as it changes.
     pub fn status(&self) -> watch::Receiver<Status> {
         self.status.clone()
     }
@@ -345,6 +359,17 @@ impl Client {
     pub async fn configure(&self, change: ConfigChange) -> Result<ConfigOutcome, CommandError> {
         match self.request(RequestBody::Configure { change }).await? {
             ResponseBody::Configured { outcome } => Ok(outcome),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Opens a plain session or lists them, as an agent for its bot. The call
+    /// is checked against the bot's `sessions` and may wait in the decision
+    /// queue for the person, which the outcome says. A refusal is an error
+    /// whose message says why.
+    pub async fn sessions(&self, call: SessionCall) -> Result<SessionOutcome, CommandError> {
+        match self.request(RequestBody::Sessions { call }).await? {
+            ResponseBody::Sessions { outcome } => Ok(outcome),
             other => Err(unexpected(&other)),
         }
     }

@@ -35,7 +35,9 @@ mod configure;
 mod create;
 mod decisions;
 mod gate;
+mod preset;
 mod reach;
+mod session;
 mod step;
 mod typed;
 mod worker;
@@ -45,6 +47,7 @@ mod tests;
 
 pub(crate) use caller::Caller;
 use caller::open_tasks;
+pub use session::SessionError;
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d74_6f6c_7300_0000_0000_0001);
 
@@ -66,6 +69,10 @@ pub enum AgentTool {
     /// A change to a setting, a bot's file or a soul. It is reached through
     /// `bot`, which the server answers as the bot, and is not on the endpoint.
     Configure,
+    /// Opening a plain session, and listing them. It is reached through
+    /// `bot`, which the server answers as the bot, and is not on the
+    /// endpoint.
+    StartSession,
 }
 
 /// How an agent reaches a tool.
@@ -91,7 +98,7 @@ struct Facts {
 
 impl AgentTool {
     /// Every tool, in the order the endpoint lists them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::StartWorker,
         Self::MessageThread,
         Self::RaiseDecision,
@@ -105,6 +112,7 @@ impl AgentTool {
         Self::Escalate,
         Self::CreateBot,
         Self::Configure,
+        Self::StartSession,
     ];
 
     const fn facts(self) -> Facts {
@@ -165,6 +173,14 @@ impl AgentTool {
                     Some((AskStep::Configure, GatedTool::Configure)),
                 )
             },
+            Self::StartSession => Facts {
+                reach: Reach::Command,
+                ..facts(
+                    "start_session",
+                    true,
+                    Some((AskStep::StartSession, GatedTool::StartSession)),
+                )
+            },
         }
     }
 
@@ -183,6 +199,7 @@ impl AgentTool {
             GatedTool::Escalate => Self::Escalate,
             GatedTool::CreateBot => Self::CreateBot,
             GatedTool::Configure => Self::Configure,
+            GatedTool::StartSession => Self::StartSession,
             GatedTool::Unknown => return None,
         })
     }
@@ -258,6 +275,10 @@ impl AgentTool {
                 "Change a setting, a key of a bot's file or a bot's soul, as far as your \
                  `configure` reaches. Run through `bot config` and `bot soul`, not on the endpoint."
             }
+            Self::StartSession => {
+                "Open a plain session on a project and list sessions, as far as your `sessions` \
+                 reaches. Run through `bot new` and `bot sessions`, not on the endpoint."
+            }
         }
     }
     /// The names of the tool's arguments, as a sentence part that marks the
@@ -300,6 +321,7 @@ impl AgentTool {
             Self::Escalate => schema_of::<reach::Escalate>(),
             Self::CreateBot => schema_of::<create::CreateBot>(),
             Self::Configure => schema_of::<botd_domain::ConfigChange>(),
+            Self::StartSession => schema_of::<botd_domain::SessionCall>(),
         }
     }
 }
@@ -512,6 +534,10 @@ impl Engine {
             AgentTool::CreateBot => self.create_bot(caller, read(tool, arguments)?).await,
             AgentTool::Configure => {
                 let outcome = self.configure(caller, read(tool, arguments)?).await?;
+                serde_json::to_value(outcome).map_err(|_| ToolError::Unavailable)
+            }
+            AgentTool::StartSession => {
+                let outcome = self.session_call(caller, read(tool, arguments)?).await?;
                 serde_json::to_value(outcome).map_err(|_| ToolError::Unavailable)
             }
             AgentTool::StartWorker => self.start_worker(caller, read(tool, arguments)?).await,

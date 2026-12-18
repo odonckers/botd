@@ -413,6 +413,7 @@ pub struct Thread {
     pub(super) permission_mode: PermissionMode,
     pub(super) tools: Tools,
     pub(super) origin: ThreadOrigin,
+    pub(super) ask_before: Vec<String>,
     pub(super) role: ThreadRole,
     pub(super) native: Option<NativeBinding>,
     pub(super) archived: bool,
@@ -469,6 +470,12 @@ impl Thread {
         self.origin
     }
 
+    /// The steps the preset the thread started from holds for the person's
+    /// yes.
+    pub fn ask_before(&self) -> &[String] {
+        &self.ask_before
+    }
+
     /// What the thread is for: a session, or part of a bot.
     pub const fn role(&self) -> ThreadRole {
         self.role
@@ -485,6 +492,7 @@ impl Thread {
             permission_mode: self.permission_mode,
             tools: self.tools.clone(),
             origin: self.origin,
+            ask_before: self.ask_before.clone(),
         }
     }
 

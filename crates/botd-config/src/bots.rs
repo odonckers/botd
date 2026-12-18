@@ -439,6 +439,7 @@ waits for my yes in the decision queue, so tell me when one is there.
 talk_to = ["all"]
 delegate_to = ["all"]
 oversee = "team"
+sessions = "start"
 create_bots = "ask"
 configure = ["self", "settings", "all"]
 "#;

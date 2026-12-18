@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use botd_config::bots::Tree;
 use botd_config::schema::Access;
 use botd_config::value::{
-    AskStep, ConfigureTarget, CreateBots, Name, Oversee, ReportsTo, SoulPolicy, Target,
+    AskStep, ConfigureTarget, CreateBots, Name, Oversee, ReportsTo, Sessions, SoulPolicy, Target,
 };
 use botd_domain::{BotId, BotStream, Hops, PermissionMode, ThreadId};
 
@@ -337,6 +337,7 @@ impl Directory {
             delegate_to,
             escalate,
             oversee,
+            sessions,
             create_bots,
             configure,
             soul,
@@ -345,6 +346,72 @@ impl Directory {
         if old.is_none_or(|old| old.reports_to != *reports_to) {
             self.moved_up(maker, target, reports_to)?;
         }
+        self.added_names(maker, old, talk_to, delegate_to)?;
+        if *escalate && !old.is_some_and(|o| o.escalate) && !maker.access.escalate {
+            return Err("`escalate` would be on, and yours is off".to_owned());
+        }
+        let wider = |key: &str, widened: bool, within: bool| {
+            (widened && !within).then(|| format!("`{key}` would be wider than yours"))
+        };
+        if let Some(why) = wider(
+            "oversee",
+            *oversee > old.map_or(Oversee::None, |o| o.oversee),
+            *oversee <= maker.access.oversee,
+        )
+        .or_else(|| {
+            wider(
+                "sessions",
+                *sessions > old.map_or(Sessions::None, |o| o.sessions),
+                *sessions <= maker.access.sessions,
+            )
+        })
+        .or_else(|| {
+            wider(
+                "create_bots",
+                *create_bots > old.map_or(CreateBots::No, |o| o.create_bots),
+                *create_bots <= maker.access.create_bots,
+            )
+        })
+        .or_else(|| {
+            wider(
+                "soul",
+                *soul > old.map_or(SoulPolicy::Locked, |o| o.soul),
+                *soul <= maker.access.soul,
+            )
+        }) {
+            return Err(why);
+        }
+        for added in configure
+            .iter()
+            .filter(|c| !old.is_some_and(|o| o.configure.contains(c)))
+        {
+            if !self.configure_covers(maker, added) {
+                return Err(format!(
+                    "`configure` gains `{}`, which yours does not reach",
+                    added.as_str()
+                ));
+            }
+        }
+        if let Some(dropped) = maker.access.ask_before.iter().find(|step| {
+            old.is_none_or(|o| o.ask_before.contains(step)) && !ask_before.contains(step)
+        }) {
+            return Err(format!(
+                "`ask_before` would drop `{}`, which yours holds for approval",
+                dropped.as_str()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Why `talk_to` or `delegate_to` gains a name or a group its maker does
+    /// not reach that way, or `Ok`.
+    fn added_names(
+        &self,
+        maker: &BotDecl,
+        old: Option<&Access>,
+        talk_to: &[Target],
+        delegate_to: &[Target],
+    ) -> Result<(), String> {
         for (key, now, was, mine) in [
             (
                 "talk_to",
@@ -381,52 +448,6 @@ impl Directory {
                     }
                 }
             }
-        }
-        if *escalate && !old.is_some_and(|o| o.escalate) && !maker.access.escalate {
-            return Err("`escalate` would be on, and yours is off".to_owned());
-        }
-        let wider = |key: &str, widened: bool, within: bool| {
-            (widened && !within).then(|| format!("`{key}` would be wider than yours"))
-        };
-        if let Some(why) = wider(
-            "oversee",
-            *oversee > old.map_or(Oversee::None, |o| o.oversee),
-            *oversee <= maker.access.oversee,
-        )
-        .or_else(|| {
-            wider(
-                "create_bots",
-                *create_bots > old.map_or(CreateBots::No, |o| o.create_bots),
-                *create_bots <= maker.access.create_bots,
-            )
-        })
-        .or_else(|| {
-            wider(
-                "soul",
-                *soul > old.map_or(SoulPolicy::Locked, |o| o.soul),
-                *soul <= maker.access.soul,
-            )
-        }) {
-            return Err(why);
-        }
-        for added in configure
-            .iter()
-            .filter(|c| !old.is_some_and(|o| o.configure.contains(c)))
-        {
-            if !self.configure_covers(maker, added) {
-                return Err(format!(
-                    "`configure` gains `{}`, which yours does not reach",
-                    added.as_str()
-                ));
-            }
-        }
-        if let Some(dropped) = maker.access.ask_before.iter().find(|step| {
-            old.is_none_or(|o| o.ask_before.contains(step)) && !ask_before.contains(step)
-        }) {
-            return Err(format!(
-                "`ask_before` would drop `{}`, which yours holds for approval",
-                dropped.as_str()
-            ));
         }
         Ok(())
     }

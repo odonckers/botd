@@ -9,13 +9,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use botd_client::domain::{
     HarnessContent, ItemContent, ItemId, ModelId, ModelSelection, PermissionMode, ProfileId,
-    RequestAnswer, RequestDetails, RequestId, ThreadCommand, ThreadId, ThreadOrigin, ToolKind,
-    Tools, TurnId, TurnOutcome, UserMessage,
+    RequestAnswer, RequestDetails, RequestId, SessionCall, SessionOutcome, ThreadCommand, ThreadId,
+    ThreadOrigin, ToolKind, Tools, TurnId, TurnOutcome, UserMessage,
 };
 use botd_client::protocol::{
-    ActivityAnswer, ActivityFilter, ActivityQuery, ServerInfo, ShellSnapshot, ThreadSummary,
+    ActivityAnswer, ActivityFilter, ActivityQuery, Role, ServerInfo, ShellSnapshot, ThreadSummary,
 };
-use botd_client::{Client, SyncState, command_id};
+use botd_client::{Client, CommandError, SyncState, command_id};
 use botd_config::value::{self as cv, AskIn, AskMode, Name, ToolClass};
 use botd_config::{Config, XdgPaths, schema::PresetFile};
 use clap::{Args, ValueEnum};
@@ -176,6 +176,7 @@ async fn start(
             permission_mode: settings.permission_mode,
             tools: settings.tools,
             origin: ThreadOrigin::Ask,
+            ask_before: Vec::new(),
         },
     };
     accepted(
@@ -556,6 +557,9 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
         Some(Err(e)) => return fail(e).0,
     };
     run_configured(flags, async move |client, _, _| {
+        if client.role() == Role::Agent {
+            return agent_sessions(&client, args).await;
+        }
         let shell = shell(&client).await?;
         let project = match &project {
             None => None,
@@ -609,6 +613,45 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
         }
         Ok(())
     })
+}
+
+/// `bot sessions` from a bot's agent: the server lists the plain sessions
+/// the bot's `sessions` lets it see, which are all of them or none. A filter
+/// is the person's: the server filters nothing.
+async fn agent_sessions(client: &Client, args: &Sessions) -> Result<(), Failed> {
+    if args.asks || args.project.is_some() || args.grep.is_some() || args.archived {
+        return Err(fail(
+            "an agent lists every session it may see, and takes only `--json` of the options",
+        ));
+    }
+    let sessions = match client.sessions(SessionCall::List).await {
+        Ok(SessionOutcome::Listed { sessions }) => sessions,
+        Ok(_) => return Err(fail("the server answered with something else than a list")),
+        Err(CommandError::Server { message, .. }) => return Err(fail(message)),
+        Err(e) => return Err(fail(e)),
+    };
+    if args.json {
+        let json = serde_json::to_string_pretty(&sessions)
+            .map_err(|e| fail(format!("writing JSON: {e}")))?;
+        println!("{json}");
+        return Ok(());
+    }
+    if sessions.is_empty() {
+        eprintln!("no sessions");
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    for s in sessions {
+        println!(
+            "{}  {:>4}  {}  {}",
+            s.id,
+            crate::time::age(now - s.last_activity_at.0),
+            plain(&s.project),
+            plain(&s.title)
+        );
+    }
+    Ok(())
 }
 
 /// The sessions with a prompt or a reply in the activity log whose summary

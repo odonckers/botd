@@ -4,8 +4,8 @@ use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId,
     ConfigChange, ConfigOutcome, Delta, HarnessCapabilities, InboxId, ItemId, ItemResult, LogId,
     MemoryAnswer, MemoryCall, Mind, ModelSelection, Origin, PermissionMode, ProfileId,
-    ProjectCommand, ProjectId, ProjectSelector, Rejection, Sequence, StreamVersion, TaskId,
-    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    ProjectCommand, ProjectId, ProjectSelector, Rejection, Sequence, SessionCall, SessionOutcome,
+    StreamVersion, TaskId, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -161,6 +161,11 @@ pub enum RequestBody {
     /// that touches access waits in the decision queue for the person.
     /// Setting the same value again changes nothing.
     Configure { change: ConfigChange },
+    /// Opens a plain session or lists them, as the bot an agent runs for. It
+    /// is an agent's request: the person opens a session with a thread
+    /// command. The bot's `sessions` says whether the call is allowed, and its
+    /// `ask_before` whether the person says yes first.
+    Sessions { call: SessionCall },
 }
 
 /// What a subscription follows.
@@ -280,6 +285,10 @@ pub enum ResponseBody {
     /// What a `configure` request did.
     Configured {
         outcome: ConfigOutcome,
+    },
+    /// What a `sessions` request did.
+    Sessions {
+        outcome: SessionOutcome,
     },
     /// How many steps a `prune_activity` request deleted.
     Pruned {

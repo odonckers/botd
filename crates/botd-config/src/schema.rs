@@ -226,7 +226,8 @@ table! {
         /// lacks is shown as unavailable and never emulated.
         permission_mode: PermissionMode = r#""auto""#, Live, Machine, Never(EVERY_BOT);
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
-        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `create_bot` and `configure`.
+        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot` and
+        /// `configure`.
         ask_before: Vec<AskStep> = "[]", Live, Machine, Never(EVERY_BOT);
         /// Where a new thread runs: `project` (the project folder) or `worktree` (a new git
         /// worktree and branch).
@@ -563,6 +564,10 @@ table! {
         /// Whose steps in `bot log` it may read: `none`, `reports` or `team`. A bot that oversees
         /// a bot may also message it about a task they share.
         oversee: Oversee = r#""none""#, Live, Machine, ACCESS;
+        /// What it may do with plain sessions through `bot`: `none`, `start` (open them with
+        /// `bot new`, in a project it names) or `manage` (also list every plain session with
+        /// `bot sessions`). A session it opens runs in no wider a permission mode than its own.
+        sessions: Sessions = r#""none""#, Live, Machine, ACCESS;
         /// `no`, `ask` (you see the whole file in the decision queue before it is written) or
         /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
         create_bots: CreateBots = r#""no""#, Live, Machine, ACCESS;
@@ -576,7 +581,7 @@ table! {
         /// change it). The setting of the bot whose soul changes decides.
         soul: SoulPolicy = r#""ask""#, Live, Machine, ACCESS;
         /// Steps that wait for your approval: `message_bot` (which also holds an escalation to a
-        /// bot), `hand_off_task`, `start_worker`, `create_bot` and `configure`.
+        /// bot), `hand_off_task`, `start_worker`, `start_session`, `create_bot` and `configure`.
         ask_before: Vec<AskStep> = "[]", Live, Machine, ACCESS;
     }
 }
@@ -599,6 +604,11 @@ table! {
         description: String = r#""""#, Live, Machine, Free;
         /// Given to the agent ahead of the prompt.
         instructions: String = (!), Live, Machine, Held("it is what an agent is told when a session starts from the preset");
+        /// Steps that wait for your approval in every thread a bot starts from the preset, on
+        /// top of its bot's own `ask_before` and `[threads] ask_before`: a worker has
+        /// `start_worker`. The list is read when the thread starts, so a change applies to
+        /// threads started afterwards.
+        ask_before: Vec<AskStep> = "[]", Live, Machine, Held("it changes which steps wait for your yes in a thread started from the preset");
         /// `profile/model`.
         model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model a session from the preset runs on, and `bot ask` uses the preset you name in `ask.preset`");
         /// Model options by id.
