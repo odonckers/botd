@@ -162,12 +162,14 @@ fn plan_token_refused(name: &str) -> String {
 /// binary. A `driver` of another kind on one of these names gets that driver's
 /// own default binary.
 ///
-/// `claude` and `codex` exist with no configuration. `mistral` exists only
-/// when the user writes its table, because starting its agent to ask what it
-/// can do takes time and a user who never configured it did not ask for that.
-const BUILTIN_INSTANCES: [(&str, Driver, &str); 4] = [
+/// `claude` and `codex` exist with no configuration. `mistral` and `pi` exist
+/// only when the user writes their table, because starting the agent to ask
+/// what it can do takes time and a user who never configured it did not ask
+/// for that.
+const BUILTIN_INSTANCES: [(&str, Driver, &str); 5] = [
     ("claude", Driver::Claude, "claude"),
     ("codex", Driver::Codex, "codex"),
+    ("pi", Driver::Pi, "pi"),
     ("mistral", Driver::Acp, "vibe-acp"),
     ("mistral-api", Driver::Api, ""),
 ];
@@ -196,7 +198,7 @@ fn build_providers(
             .map_err(|e| vec![build_error(c.entries, &prefix, e)])?;
         let builtin = BUILTIN_INSTANCES.iter().find(|(n, _, _)| *n == name);
         let Some(driver) = settings.driver.or(builtin.map(|(_, driver, _)| *driver)) else {
-            let message = "is required for an instance not named `claude`, `codex`, `mistral` or `mistral-api`";
+            let message = "is required for an instance not named `claude`, `codex`, `pi`, `mistral` or `mistral-api`";
             c.report(&prefix, "driver", message.into());
             continue;
         };

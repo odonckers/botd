@@ -922,6 +922,28 @@ fn mistral_exists_only_when_configured_and_then_has_its_defaults() {
     assert_eq!(config.providers["mistral"].binary, "vibe-acp");
 }
 
+/// `pi` is known by name and exists only when its table is written.
+#[test]
+fn pi_exists_only_when_configured_and_then_has_its_defaults() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "");
+    let config = load(&paths).unwrap().config;
+    assert!(!config.providers.contains_key("pi"));
+
+    write_config(&paths, "[providers.pi]\nenabled = true\n");
+    let config = load(&paths).unwrap().config;
+    assert_eq!(
+        config.providers["pi"].driver,
+        botd_config::value::Driver::Pi
+    );
+    assert_eq!(config.providers["pi"].binary, "pi");
+
+    write_config(&paths, "[providers.work]\ndriver = \"pi\"\n");
+    let config = load(&paths).unwrap().config;
+    assert_eq!(config.providers["work"].binary, "pi");
+}
+
 /// An `acp` instance runs any agent, so botd needs to be told which one,
 /// except for the one it knows by name.
 #[test]

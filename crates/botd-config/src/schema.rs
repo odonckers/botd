@@ -251,8 +251,8 @@ table! {
 table! {
     /// `[providers.<instance>]`. Read by the server. One account on one provider CLI.
     Provider {
-        /// `claude`, `codex`, `acp` or `api`. Required for any instance not named `claude`, `codex`,
-        /// `mistral` or `mistral-api`.
+        /// `claude`, `codex`, `pi`, `acp` or `api`. Required for any instance not named `claude`,
+        /// `codex`, `pi`, `mistral` or `mistral-api`.
         driver: Driver = (? "the instance name"), Boot, Machine;
         /// Turn the instance off without deleting its table. Threads on a disabled instance stay
         /// readable.
@@ -260,9 +260,9 @@ table! {
         /// Label in the model picker. Empty means the instance name.
         display_name: String = r#""""#, Live, Machine;
         /// The executable, as a path or a name looked up on `PATH`.
-        binary: String = (? r#"`"claude"`, `"codex"` or `"vibe-acp"`"#), Live, Machine;
-        /// The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
-        /// `VIBE_HOME`: an absolute path or one under `~/`. Empty means the CLI's default. Set it
+        binary: String = (? r#"`"claude"`, `"codex"`, `"pi"` or `"vibe-acp"`"#), Live, Machine;
+        /// The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+        /// `PI_CODING_AGENT_DIR` or `VIBE_HOME`: an absolute path or one under `~/`. Empty means the CLI's default. Set it
         /// to give an instance its own sign-in. An `acp` agent botd does not know has no such
         /// variable, so `home` is refused for it.
         home: MaybePath = r#""""#, Live, Machine;

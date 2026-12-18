@@ -62,6 +62,7 @@ pub fn register(
             let driver = match instance.driver {
                 Driver::Claude => claude(name, instance, ledger),
                 Driver::Codex => Err("this build has no codex adapter".to_owned()),
+                Driver::Pi => Err("this build has no pi adapter".to_owned()),
                 Driver::Acp => acp(name, instance, ledger),
                 Driver::Api => api(name, instance, ledger, data_dir, &credentials),
             };
