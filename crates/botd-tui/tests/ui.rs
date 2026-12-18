@@ -1471,6 +1471,11 @@ fn the_chat_shows_the_workers_tasks_and_threads_a_bot_reached() {
 }
 
 fn raised(n: u128, thread: ThreadId, kind: DecisionKind, question: &str, at: i64) -> AgentDecision {
+    let options = if kind == DecisionKind::Question {
+        vec!["ship it".to_owned(), "wait".to_owned()]
+    } else {
+        Vec::new()
+    };
     AgentDecision {
         decision: DecisionId::from_u128(n),
         thread,
@@ -1478,11 +1483,7 @@ fn raised(n: u128, thread: ThreadId, kind: DecisionKind, question: &str, at: i64
         task: None,
         kind,
         question: question.to_owned(),
-        options: if kind == DecisionKind::Question {
-            vec!["ship it".to_owned(), "wait".to_owned()]
-        } else {
-            Vec::new()
-        },
+        options,
         raised_at: Timestamp(at),
     }
 }
