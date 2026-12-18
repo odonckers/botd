@@ -3,6 +3,7 @@
 //! harness traits only.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -224,7 +225,7 @@ fn rig_with(api: Api, base_url: String, key: Option<&str>, search: Option<PathBu
             base_url,
             key: key.map(str::to_owned),
             env: Environment {
-                inherited: vec![("PATH".into(), "/usr/bin:/bin".into())],
+                inherited: shell_env(),
                 configured: vec![],
             },
             search,
@@ -237,6 +238,19 @@ fn rig_with(api: Api, base_url: String, key: Option<&str>, search: Option<PathBu
     )
     .unwrap();
     Rig { dir, cwd, driver }
+}
+
+/// The environment a command needs to start: a short path on Unix, and
+/// the path and system folder Git's bash looks for on Windows.
+fn shell_env() -> Vec<(OsString, OsString)> {
+    if cfg!(windows) {
+        ["PATH", "SystemRoot"]
+            .into_iter()
+            .filter_map(|k| Some((k.into(), std::env::var_os(k)?)))
+            .collect()
+    } else {
+        vec![("PATH".into(), "/usr/bin:/bin".into())]
+    }
 }
 
 fn rig(fake: &Fake) -> Rig {
@@ -574,13 +588,20 @@ async fn a_search_script_adds_search_to_the_web_tools_and_runs_with_the_query() 
     ]))
     .await;
     let scripts = tempfile::tempdir().unwrap();
-    let script = scripts.path().join("search.sh");
-    write_program(
-        &script,
-        "#!/bin/sh
+    let script = if cfg!(windows) {
+        let script = scripts.path().join("search.cmd");
+        std::fs::write(&script, "@echo results for: %~1\r\n").unwrap();
+        script
+    } else {
+        let script = scripts.path().join("search.sh");
+        write_program(
+            &script,
+            "#!/bin/sh
 echo \"results for: $1\"
 ",
-    );
+        );
+        script
+    };
     let rig = rig_with(Api::Mistral, fake.url(), Some("k"), Some(script));
     let mut session = rig.open().await;
     let web: Tools = [ToolKind::Web].into_iter().collect();
@@ -734,8 +755,10 @@ async fn an_allowed_command_runs_in_the_threads_folder_without_the_api_key() {
         panic!("a command result");
     };
     assert_eq!(exit_code, Some(3));
-    let canonical = rig.cwd.canonicalize().unwrap();
-    assert!(output.contains(canonical.to_str().unwrap()), "{output}");
+    // Git's bash on Windows writes the folder as /c/..., so the check is on
+    // the folder's own name and its parent's, which are unique to this test.
+    let parent = rig.dir.path().file_name().unwrap().to_str().unwrap();
+    assert!(output.contains(&format!("{parent}/project")), "{output}");
     assert!(
         output.contains("key=[]"),
         "the key reached a command: {output}"
@@ -804,6 +827,7 @@ async fn modes_ask_exactly_where_the_spec_says() {
     );
 }
 
+#[cfg(target_os = "linux")]
 fn alive(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
@@ -814,6 +838,9 @@ fn alive(pid: i32) -> bool {
         .unwrap_or(false)
 }
 
+// Linux only: it reads /proc to see the helper, and on Windows the helper's
+// `$!` is a Git bash process number, not a Windows one.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_interrupt_kills_a_running_commands_process_group_and_ends_the_turn() {
     let fake = Fake::start(scripted(vec![call(
@@ -1755,6 +1782,7 @@ async fn fetch_allow_adds_a_host_fetch_may_reach() {
 
 /// A model that makes one tool call. What the call came back with is in
 /// the request the loop sends next.
+#[cfg(unix)]
 async fn one_call(
     protected: Vec<PathBuf>,
     rig_dir: &TempDir,
@@ -1824,6 +1852,8 @@ async fn the_file_tools_refuse_another_instances_key_file_however_it_is_named() 
     assert!(seen.contains("all good"), "{seen}");
 }
 
+// Linux only: no other system has /proc.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_file_tools_refuse_the_memory_of_the_daemon_process() {
     let dir = tempfile::tempdir().unwrap();

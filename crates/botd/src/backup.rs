@@ -93,8 +93,7 @@ impl Partial {
             .map_err(|e| format!("naming {}: {e}", name.display()))
             .and_then(|()| {
                 let parent = name.parent().unwrap_or(Path::new("."));
-                File::open(parent)
-                    .and_then(|dir| dir.sync_all())
+                botd_os::private::sync_dir(parent)
                     .map_err(|e| format!("syncing {}: {e}", parent.display()))
             });
         std::mem::forget(self);

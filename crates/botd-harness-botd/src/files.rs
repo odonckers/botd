@@ -196,6 +196,17 @@ fn walker(root: &Path, guard: &Guard) -> WalkBuilder {
     builder
 }
 
+/// A path as the model writes one, with `/` between its parts on every
+/// system.
+fn slashed(path: &Path) -> String {
+    let shown = path.display().to_string();
+    if cfg!(windows) {
+        shown.replace('\\', "/")
+    } else {
+        shown
+    }
+}
+
 pub fn grep(cwd: &Path, guard: &Guard, input: &Value) -> ToolResult {
     let a: GrepArgs = args(input)?;
     let root = resolve(cwd, a.path.as_deref().unwrap_or("."));
@@ -227,12 +238,7 @@ pub fn grep(cwd: &Path, guard: &Guard, input: &Value) -> ToolResult {
         let shown = if single {
             a.path.clone().unwrap_or_default()
         } else {
-            entry
-                .path()
-                .strip_prefix(&root)
-                .unwrap_or(entry.path())
-                .display()
-                .to_string()
+            slashed(entry.path().strip_prefix(&root).unwrap_or(entry.path()))
         };
         if let Some(glob) = &glob
             && !glob.is_match(&shown)
@@ -331,7 +337,7 @@ pub fn find(cwd: &Path, guard: &Guard, input: &Value) -> ToolResult {
             more = true;
             break;
         }
-        let mut shown = rel.display().to_string();
+        let mut shown = slashed(rel);
         if entry.file_type().is_some_and(|t| t.is_dir()) {
             shown.push('/');
         }

@@ -308,7 +308,9 @@ fn publish(path: &Path, text: &str) -> io::Result<Written> {
     let _ = fs::remove_file(&staged);
     match linked {
         Ok(()) => {
-            // The name is durable once the folder is.
+            // The name is durable once the folder is. Windows cannot open a
+            // folder as a file, and makes the link durable itself.
+            #[cfg(unix)]
             fs::File::open(dir).and_then(|d| d.sync_all())?;
             Ok(Written::New)
         }

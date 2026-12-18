@@ -43,12 +43,37 @@ pub struct Runner {
 
 pub type OnOutput<'a> = &'a mut (dyn FnMut(String) -> BoxFuture<'static, ()> + Send);
 
-fn shell() -> PathBuf {
+/// The shell the `bash` tool runs: bash where there is one, else `sh`.
+#[cfg(not(windows))]
+fn shell() -> Option<PathBuf> {
     ["/bin/bash", "/usr/bin/bash", "/bin/sh"]
         .into_iter()
         .map(PathBuf::from)
         .find(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("/bin/sh"))
+        .or_else(|| Some(PathBuf::from("/bin/sh")))
+}
+
+/// The shell the `bash` tool runs: Git for Windows' bash, where it was
+/// installed or on the path. Never the `bash.exe` under the Windows folder,
+/// which starts WSL instead.
+#[cfg(windows)]
+fn shell() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let windows = var("SystemRoot");
+    let installed = ["ProgramFiles", "ProgramW6432"]
+        .into_iter()
+        .filter_map(var)
+        .chain(var("LOCALAPPDATA").map(|d| d.join("Programs")))
+        .map(|d| d.join("Git").join("bin").join("bash.exe"));
+    let on_path = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| !windows.as_ref().is_some_and(|w| d.starts_with(w)))
+        .map(|d| d.join("bash.exe"));
+    installed
+        .chain(on_path)
+        .find(|p| p.is_absolute() && p.is_file())
 }
 
 impl Runner {
@@ -66,7 +91,10 @@ impl Runner {
             "botd".into(),
             command.into(),
         ];
-        self.run(shell(), args, timeout, cancel, on_output).await
+        let Some(shell) = shell() else {
+            return Err("no bash to run the command in: install Git for Windows".to_owned());
+        };
+        self.run(shell, args, timeout, cancel, on_output).await
     }
 
     pub async fn run(
@@ -241,10 +269,23 @@ mod tests {
 
     use botd_harness::ServerInstanceId;
 
+    /// The environment a command needs to start: a short path on Unix, and
+    /// the path and system folder Git's bash looks for on Windows.
+    fn shell_env() -> Vec<(OsString, OsString)> {
+        if cfg!(windows) {
+            ["PATH", "SystemRoot"]
+                .into_iter()
+                .filter_map(|k| Some((k.into(), std::env::var_os(k)?)))
+                .collect()
+        } else {
+            vec![("PATH".into(), "/usr/bin:/bin".into())]
+        }
+    }
+
     fn runner(dir: &std::path::Path) -> Runner {
         Runner {
             ledger: ProcessLedger::open(&dir.join("ledger"), ServerInstanceId::random()).unwrap(),
-            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            env: shell_env(),
             cwd: dir.to_owned(),
             thread: ThreadId::from_u128(1),
         }
