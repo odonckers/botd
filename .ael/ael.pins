@@ -263,7 +263,7 @@
         "crates::botd-server::src::live::tests::the_values_the_credential_keys_lead_to_are_secrets": {
           "file": "crates/botd-server/src/live.rs",
           "signature_hash": "c06ce2c0d4da7d6663bcbaec1f841bb62a436f682b7d48d49a1bfe694c47de63",
-          "body_hash": "69e50cf7d1b10973f307a7d7366ecc21b593f7b1a4defdfc56defeb286e93894"
+          "body_hash": "23b696422d2ebe81d81b4a3af9b8f000993bcb622d6139a563a5b77c47672797"
         },
         "crates::botd-store::tests::activity::a_secret_never_reaches_the_table_by_either_path": {
           "file": "crates/botd-store/tests/activity.rs",
@@ -624,12 +624,12 @@
         "crates::botd::tests::session::botd_status_shows_botmemd_running_on_its_socket": {
           "file": "crates/botd/tests/session.rs",
           "signature_hash": "dcf3d660e59af0828f649f3bbbc2d85642969e85e64e73cf84df3e384006d99f",
-          "body_hash": "a22c525aebbd54193b4a28357af2189b44dd1b06702e58850182498560d776ac"
+          "body_hash": "a21164d13d73668d3f1a2f02337822e003eda8cd4fb04e84cb8153494b257d28"
         },
         "crates::botd::tests::session::service_install_writes_a_user_unit_for_botd_and_botmemd": {
           "file": "crates/botd/tests/session.rs",
           "signature_hash": "64e98c1908067a173e68f4c3d1c9d13825c0a5875f7abd10c360d222b5e88290",
-          "body_hash": "7091e38a9a55d2c2935ad6d98d4d83c5146e46336d5586e37be353ac38c3bacb"
+          "body_hash": "061c660754bc857e6e31630f056fa53d8a3e8bf047b95e8a6078a476c30b6a02"
         }
       }
     },

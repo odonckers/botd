@@ -54,7 +54,11 @@ jobs:
           & "$env:PGBIN\postgres.exe" --version
           Add-Content -Path $env:GITHUB_PATH -Value $env:PGBIN
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The runner sets PGPASSWORD for its own server. botd's tests start
+      # their own clusters and must not log in with it.
       - run: cargo test --workspace --locked --no-fail-fast
+        env:
+          PGPASSWORD: ""
 
   ael:
     runs-on: ubuntu-latest

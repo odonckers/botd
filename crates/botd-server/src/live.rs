@@ -135,7 +135,7 @@ mod tests {
                 "[providers.claude]\n\
                  env = {{ PLAIN = \"sk-from-env-table\" }}\n\
                  inherit_env = [\"FROM_THE_SERVER\", \"NOT_SET\"]\n\
-                 env_files = {{ ANTHROPIC_API_KEY = \"{}\", MISSING = \"{}/none\" }}\n",
+                 env_files = {{ ANTHROPIC_API_KEY = '{}', MISSING = '{}/none' }}\n",
                 key.display(),
                 dir.path().display()
             ),

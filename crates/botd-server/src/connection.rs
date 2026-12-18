@@ -343,7 +343,7 @@ async fn request(
         RequestBody::ProjectCommand {
             command: botd_domain::ProjectCommand::Create { root, .. },
             ..
-        } if !std::path::Path::new(&root).is_absolute() => error(
+        } if !std::path::Path::new(&root).has_root() => error(
             id,
             ErrorCode::Malformed,
             format!("a project root must be an absolute path, not `{root}`"),

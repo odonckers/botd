@@ -38,6 +38,34 @@ pub struct FakeProgram {
     pub args: Vec<String>,
 }
 
+impl FakeProgram {
+    /// A program that reads nothing and says nothing for ten minutes: a
+    /// provider that never answers, or a helper left running.
+    #[must_use]
+    pub fn sleeper() -> Self {
+        #[cfg(unix)]
+        return Self {
+            program: "/bin/sleep".into(),
+            args: vec!["600".to_owned()],
+        };
+        #[cfg(windows)]
+        return Self {
+            program: PathBuf::from(
+                std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()),
+            )
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            args: [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep 600",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        };
+    }
+}
+
 /// A provider instance backed by the fake.
 pub struct FakeDriver {
     instance: ProviderInstanceId,
