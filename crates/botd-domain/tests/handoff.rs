@@ -6,8 +6,8 @@ mod support;
 
 use botd_domain::{
     BotEngineCommand, BotEvent, BotId, BotStream, HandOffSpec, HandedFrom, Hops, PermissionMode,
-    ProfileId, Rejection, TaskId, TaskPhase, TaskReport, ThreadId, ThreadOrigin,
-    ThreadSpec, Timestamp, Tools,
+    ProfileId, Rejection, TaskId, TaskPhase, TaskReport, ThreadId, ThreadOrigin, ThreadSpec,
+    Timestamp, Tools,
 };
 use support::{PROJECT, model};
 

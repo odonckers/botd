@@ -40,7 +40,7 @@ async fn a_forged_author_in_a_request_is_dropped_and_the_daemon_names_the_operat
     let mut stream = server.connect().await;
     let forged = serde_json::json!({
         "author": "mallory@evil",
-        "via": {"type": "profile"},
+        "via": {"type": "harness"},
         "on_behalf_of": ["mallory@evil"],
     });
     let create = request(

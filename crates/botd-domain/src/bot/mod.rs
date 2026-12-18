@@ -14,9 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::hops::Hops;
-use crate::id::{
-    BotId, InboxId, ProjectId, ProfileId, StreamVersion, TaskId, ThreadId, Timestamp,
-};
+use crate::id::{BotId, InboxId, ProfileId, ProjectId, StreamVersion, TaskId, ThreadId, Timestamp};
 use crate::ignored::Ignored;
 use crate::memory::BotName;
 use crate::rejection::Rejection;

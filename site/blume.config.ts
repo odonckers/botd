@@ -41,7 +41,7 @@ export default defineConfig({
     sidebar: [
       { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/setup", "/working-with-bots", "/backup"] },
       { label: "Architecture", root: "/concepts", items: ["/why", "/architecture"] },
-      { label: "Reference", root: "/reference", items: ["/commands", "/configuration", "/souls", "/providers", "/botmemd"] },
+      { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses", "/botmemd"] },
       {
         label: "Protocols",
         root: "/protocols",
@@ -66,7 +66,8 @@ export default defineConfig({
   // Pages that moved keep their old addresses working.
   redirects: [
     { from: "/about", to: "/concepts", status: 301 },
-    { from: "/claude-plan", to: "/providers#claude", status: 301 },
+    { from: "/claude-plan", to: "/harnesses#claude", status: 301 },
+    { from: "/providers", to: "/harnesses", status: 301 },
     { from: "/status", to: "https://github.com/odonckers/botd/blob/main/ROADMAP.md#status", status: 301 },
     { from: "/files", to: "https://github.com/odonckers/botd/blob/main/plans/files.md", status: 301 },
     { from: "/skills", to: "https://github.com/odonckers/botd/blob/main/plans/skills.md", status: 301 },

@@ -4,7 +4,7 @@
 mod support;
 
 use botd_domain::{
-    CommandId, EngineCommand, ItemId, PermissionMode, ProjectId, ProviderInstanceId, ThreadCommand,
+    CommandId, EngineCommand, ItemId, PermissionMode, ProfileId, ProjectId, ThreadCommand,
     ThreadId, ThreadStream, Timestamp, TurnId,
 };
 use botd_store::{Store, ThreadView};
@@ -22,7 +22,7 @@ fn thread(store: &mut Store, n: u8, project: ProjectId, at: i64, start: bool) {
         spec: botd_domain::ThreadSpec {
             project,
             title: format!("thread {n}"),
-            provider: ProviderInstanceId("claude".to_owned()),
+            profile: ProfileId("claude".to_owned()),
             model: model("opus"),
             permission_mode: PermissionMode::Auto,
             tools: botd_domain::Tools::all(),
@@ -174,7 +174,7 @@ fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
     let spec = ThreadSpec {
         project: P1,
         title: "chief".to_owned(),
-        provider: ProviderInstanceId("claude".to_owned()),
+        profile: ProfileId("claude".to_owned()),
         model: model("opus"),
         permission_mode: PermissionMode::Auto,
         tools: botd_domain::Tools::all(),

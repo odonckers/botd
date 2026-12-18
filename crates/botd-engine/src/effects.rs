@@ -127,7 +127,13 @@ impl Kind {
         }
     }
 
+    /// Reads a stored kind. Effects stored before harnesses were named
+    /// carry `provider.` where these carry `harness.`.
     fn from_name(name: &str) -> Option<Self> {
+        let name = match name.strip_prefix("provider.") {
+            Some(rest) => format!("harness.{rest}"),
+            None => name.to_owned(),
+        };
         [
             Self::StartTurn,
             Self::Interrupt,

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use botd_domain::{
-    BotEngineCommand, BotId, EngineCommand, Feature, ItemContent, ProfileId,
-    RequestResolution, ThreadId, ThreadStream, TurnId, TurnPhase,
+    BotEngineCommand, BotId, EngineCommand, Feature, ItemContent, ProfileId, RequestResolution,
+    ThreadId, ThreadStream, TurnId, TurnPhase,
 };
 use botd_harness::{HarnessDriver, TurnInput};
 
@@ -57,7 +57,7 @@ pub(super) fn handout(
                 .turn(turn)
                 .filter(|t| t.phase() == TurnPhase::Starting)?;
             let settings = t.settings()?.clone();
-            // Only the instance that issued a reference can resume it, and
+            // Only the profile that issued a reference can resume it, and
             // only if it says it can resume at all.
             let native = drivers
                 .get(&settings.profile)

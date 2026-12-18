@@ -1,10 +1,10 @@
 //! A turn from a sent message to settled, through a real store and the
-//! fake provider as a real process.
+//! fake harness as a real process.
 
 mod support;
 
 use botd_domain::{
-    ItemContent, ProviderContent, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
+    HarnessContent, ItemContent, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use botd_store::Outcome;
 use support::{
@@ -13,8 +13,8 @@ use support::{
 };
 
 #[test]
-fn fake_provider() {
-    support::fake_provider();
+fn fake_harness() {
+    support::fake_harness();
 }
 
 const SCRIPT: &str = "
@@ -75,10 +75,10 @@ async fn a_turn_runs_from_message_to_settled() {
                 text: "list the files".to_owned(),
                 attachments: vec![],
             }),
-            ItemContent::Provider(ProviderContent::AssistantMessage {
+            ItemContent::Harness(HarnessContent::AssistantMessage {
                 text: "Looking at the folder.".to_owned(),
             }),
-            ItemContent::Provider(ProviderContent::Command {
+            ItemContent::Harness(HarnessContent::Command {
                 command: "ls".to_owned(),
             }),
         ]

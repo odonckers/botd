@@ -15,9 +15,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    BotId, BotName, CommandId, ItemId, ModelId, ModelSelection, PermissionMode, ProjectId,
-    HarnessCapabilities, ProfileId, ThreadCommand, ThreadId, ThreadStream,
-    TurnCheckpoint, TurnId, TurnPhase, UserMessage,
+    BotId, BotName, CommandId, HarnessCapabilities, ItemId, ModelId, ModelSelection,
+    PermissionMode, ProfileId, ProjectId, ThreadCommand, ThreadId, ThreadStream, TurnCheckpoint,
+    TurnId, TurnPhase, UserMessage,
 };
 use botd_engine::{
     ActivityConfig, Boot, BotDecl, Checkpointer, Engine, EngineConfig, NoCheckpoints,
@@ -239,14 +239,9 @@ impl Env {
         let ledger = ProcessLedger::open(&self.ledger_dir(), ServerInstanceId::random()).unwrap();
         let program = setup.program.unwrap_or_else(|| FakeProgram {
             program: std::env::current_exe().unwrap(),
-            args: [
-                "fake_harness",
-                "--exact",
-                "--nocapture",
-                "--test-threads=1",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            args: ["fake_harness", "--exact", "--nocapture", "--test-threads=1"]
+                .map(str::to_owned)
+                .to_vec(),
         });
         let mut driver = FakeDriver::new(
             ProfileId(HARNESS.to_owned()),

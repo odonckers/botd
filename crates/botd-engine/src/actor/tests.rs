@@ -8,11 +8,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    ModelId, ModelSelection, PermissionMode, ProjectId, ProfileId, RequestAnswer,
-    RequestDetails, StreamId, StreamVersion, UserMessage,
+    ModelId, ModelSelection, PermissionMode, ProfileId, ProjectId, RequestAnswer, RequestDetails,
+    StreamId, StreamVersion, UserMessage,
 };
 use botd_harness::fake::{FakeDriver, FakeProgram};
-use botd_harness::{ProcessLedger, HarnessDriver, ServerInstanceId};
+use botd_harness::{HarnessDriver, ProcessLedger, ServerInstanceId};
 use botd_store::testing::TestDatabase;
 use botd_store::{Batch, Decision, Durability, Store};
 
@@ -546,7 +546,7 @@ async fn until_ended(reports: &mut mpsc::Receiver<Report>, effect: Effect) {
 }
 
 /// A turn for another profile does not run on the session the
-/// last turn left open: that session is closed and the instance opens its
+/// last turn left open: that session is closed and the profile opens its
 /// own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_on_another_instance_gets_a_session_of_its_own() {

@@ -7,8 +7,8 @@ use botd_store::testing::origin;
 use std::time::Duration;
 
 use botd_domain::{
-    Capability, CommandId, PermissionMode, ProfileId, Rejection, StreamId, ThreadCommand,
-    ThreadId, TurnOutcome, TurnPhase,
+    Capability, CommandId, PermissionMode, ProfileId, Rejection, StreamId, ThreadCommand, ThreadId,
+    TurnOutcome, TurnPhase,
 };
 use botd_engine::{Engine, EngineError};
 use botd_harness::fake::{FakeDriver, FakeProgram};

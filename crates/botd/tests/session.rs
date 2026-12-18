@@ -1,5 +1,5 @@
 //! The server, the client runtime and `bot new`, `bot decide` and
-//! `botd` together, on a temporary XDG tree, with the fake provider
+//! `botd` together, on a temporary XDG tree, with the fake harness
 //! as a real child process.
 
 use std::path::Path;
@@ -8,13 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_client::domain::{
-    ItemContent, ItemId, ItemResult, ProviderContent, ProviderInstanceId, ThreadCommand, ThreadId,
-    TurnId, TurnPhase, UserMessage,
+    HarnessContent, ItemContent, ItemId, ItemResult, ProfileId, ThreadCommand, ThreadId, TurnId,
+    TurnPhase, UserMessage,
 };
 use botd_client::protocol::{CommandOutcome, ThreadStatus};
 use botd_client::{Client, ConnectOptions, Status, SyncState, ThreadMirror, View};
 use botd_config::{Location, Sources};
-use botd_engine::ProviderDriver;
+use botd_engine::HarnessDriver;
 use botd_engine::fake::{FakeDriver, FakeProgram};
 use botd_server::Server;
 use support::Home;
@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 mod support;
 
 #[test]
-fn fake_provider() {
+fn fake_harness() {
     if botd_engine::fake::is_child() {
         botd_engine::fake::run_child();
     }
@@ -60,7 +60,7 @@ impl Home {
     }
 }
 
-/// Starts a server in this process with the fake as its only provider.
+/// Starts a server in this process with the fake as its only harness.
 async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     serve_beating(home, botd_server::HEARTBEAT).await
 }
@@ -91,18 +91,13 @@ async fn serve_with(
     .config;
     let log = home.path().join("fake.log");
     let server = Server::start(&paths, &config, |ledger| {
-        let driver: Arc<dyn ProviderDriver> = Arc::new(FakeDriver::new(
-            ProviderInstanceId("fake".to_owned()),
+        let driver: Arc<dyn HarnessDriver> = Arc::new(FakeDriver::new(
+            ProfileId("fake".to_owned()),
             FakeProgram {
                 program: std::env::current_exe().unwrap(),
-                args: [
-                    "fake_provider",
-                    "--exact",
-                    "--nocapture",
-                    "--test-threads=1",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                args: ["fake_harness", "--exact", "--nocapture", "--test-threads=1"]
+                    .map(str::to_owned)
+                    .to_vec(),
             },
             script,
             Some(log),
@@ -146,7 +141,7 @@ fn said(view: &View<ThreadMirror>) -> Vec<String> {
         .items()
         .iter()
         .filter_map(|i| match i.content() {
-            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => Some(text.clone()),
+            ItemContent::Harness(HarnessContent::AssistantMessage { text }) => Some(text.clone()),
             _ => None,
         })
         .collect()
@@ -571,7 +566,7 @@ fn command_result(view: &View<ThreadMirror>, turn: usize) -> Option<(ItemId, Ite
     let thread = view.mirror.as_ref()?.stream.thread()?;
     let turn = thread.turns().get(turn)?.id();
     thread.items().iter().find_map(|i| match i.content() {
-        ItemContent::Provider(ProviderContent::Command { .. }) if i.turn() == turn => {
+        ItemContent::Harness(HarnessContent::Command { .. }) if i.turn() == turn => {
             Some((i.id(), i.result()?.clone()))
         }
         _ => None,

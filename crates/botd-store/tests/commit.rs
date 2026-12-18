@@ -6,8 +6,8 @@ mod support;
 use std::thread;
 
 use botd_domain::{
-    ClosedStatus, CommandId, EngineCommand, Ignored, ItemContent, ItemOutcome, ItemResult,
-    ItemStatus, ProjectCommand, ProjectStream, HarnessContent, Rejection, Sequence, StreamId,
+    ClosedStatus, CommandId, EngineCommand, HarnessContent, Ignored, ItemContent, ItemOutcome,
+    ItemResult, ItemStatus, ProjectCommand, ProjectStream, Rejection, Sequence, StreamId,
     StreamVersion, ThreadCommand, ThreadEvent, ThreadStream, Timestamp, TurnId,
 };
 use botd_store::{Batch, CommitError, Committed, Decision, Outcome, ResultSummary, Store};

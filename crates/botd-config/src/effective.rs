@@ -83,7 +83,7 @@ impl Effective {
     }
 
     /// Every key some layer set, in key order, with the layer it came from.
-    /// Includes the entries of map tables, such as `harnesses.work.binary`,
+    /// Includes the entries of map tables, such as `profiles.work.binary`,
     /// which [`Node::keys`](crate::schema::Node::keys) shows only by placeholder.
     pub fn settings(&self) -> impl Iterator<Item = Setting> + '_ {
         self.entries.keys().filter_map(|path| {
@@ -249,22 +249,22 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
         ["store", "database"] => format!("{:?}", config.store.database),
         ["store", "postgres_bin"] => format!("{:?}", config.store.postgres_bin),
         ["tui", "rex"] => format!("{:?}", config.tui.rex),
-        ["profiles", name, "driver"] => format!("{:?}", config.profiles.get(name)?.driver),
-        ["profiles", name, "api"] => {
-            format!(
-                "{:?}",
-                config.profiles.get(name)?.api.as_ref().map(|e| e.api)
-            )
+        ["profiles", name, "harness"] => format!("{:?}", config.profiles.get(name)?.harness),
+        ["profiles", name, "provider"] => {
+            format!("{:?}", config.profiles.get(name)?.settings.provider)
         }
-        ["profiles", name, "base_url"] => {
+        ["providers", name, "api"] => format!("{:?}", config.providers.get(name)?.api),
+        ["providers", name, "base_url"] => format!("{:?}", config.providers.get(name)?.base_url),
+        ["providers", name, "key_file"] => {
             format!(
                 "{:?}",
                 config
-                    .profiles
+                    .providers
                     .get(name)?
-                    .api
+                    .settings
+                    .key_file
                     .as_ref()
-                    .map(|e| &e.base_url)
+                    .map(crate::value::CredentialPath::as_str)
             )
         }
         ["profiles", name, "search"] => {
@@ -303,13 +303,27 @@ mod tests {
     /// boot key added to the schema cannot go unreported on reload.
     #[test]
     fn every_boot_key_has_an_effective_value() {
-        let config = build_config(&Entries::new()).expect("defaults build");
+        // One provider, so its keys have an entry to read.
+        let mut entries = Entries::new();
+        entries.insert(
+            vec![
+                "providers".to_owned(),
+                "mistral".to_owned(),
+                "api".to_owned(),
+            ],
+            crate::load::Entry {
+                value: toml_edit::Value::from("mistral"),
+                origin: crate::error::Origin::Default,
+            },
+        );
+        let config = build_config(&entries).expect("defaults build");
         let boot: Vec<String> = CONFIG
             .keys()
             .into_iter()
             .filter(|(_, def)| def.applies == Applies::Boot)
             .map(|(path, _)| {
-                path.replace("<instance>", "claude")
+                path.replace("<profile>", "claude")
+                    .replace("<provider>", "mistral")
                     .replace("<name>", "local")
             })
             .collect();

@@ -130,14 +130,9 @@ fn declare(
         },
         &info.defaults,
     );
-    let profile = chosen
-        .profile
-        .ok_or("no profile is configured")?;
-    if !info.profiles.iter().any(|p| p.instance == profile) {
-        return Err(format!(
-            "its profile `{}` is not configured",
-            profile.0
-        ));
+    let profile = chosen.profile.ok_or("no profile is configured")?;
+    if !info.profiles.iter().any(|p| p.profile == profile) {
+        return Err(format!("its profile `{}` is not configured", profile.0));
     }
     Ok(BotDecl {
         id: BotId::from_uuid(declaration.id),

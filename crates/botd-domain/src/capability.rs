@@ -1,8 +1,8 @@
-//! What a provider instance can do, as its adapter declares it.
+//! What a profile can do, as its adapter declares it.
 //!
 //! The engine and clients decide what to offer from these alone, never from
-//! a provider's name. An adapter declares a capability only when the
-//! provider really has it, and never emulates a missing one.
+//! a harness's name. An adapter declares a capability only when the
+//! harness really has it, and never emulates a missing one.
 
 use std::collections::BTreeSet;
 
@@ -10,29 +10,29 @@ use serde::{Deserialize, Serialize};
 
 use crate::vocab::PermissionMode;
 
-/// The capabilities of one provider instance.
+/// The capabilities of one profile.
 ///
-/// The calls every provider has (open a session, start a turn, answer a
+/// The calls every harness has (open a session, start a turn, answer a
 /// request, close) need no flag. Each [`Feature`] is a call or a kind of
-/// output that some providers lack.
+/// output that some harnesses lack.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ProviderCapabilities {
-    /// The permission modes the provider enforces itself. A thread may only
+pub struct HarnessCapabilities {
+    /// The permission modes the harness enforces itself. A thread may only
     /// run in one of these.
     pub permission_modes: BTreeSet<PermissionMode>,
     /// Who enforces the permission mode.
     pub enforcement: Enforcement,
-    /// Whether one provider process can host several threads.
+    /// Whether one harness process can host several threads.
     pub threads_per_session: ThreadsPerSession,
-    /// How the provider takes a message while a turn runs.
+    /// How the harness takes a message while a turn runs.
     pub steering: Steering,
-    /// The optional calls and outputs the provider has.
+    /// The optional calls and outputs the harness has.
     pub features: BTreeSet<Feature>,
 }
 
-impl ProviderCapabilities {
-    /// Whether a thread may run in `mode` on this provider.
+impl HarnessCapabilities {
+    /// Whether a thread may run in `mode` on this harness.
     pub fn supports(&self, mode: PermissionMode) -> bool {
         self.permission_modes.contains(&mode)
     }
@@ -42,7 +42,7 @@ impl ProviderCapabilities {
     }
 }
 
-/// One thing a provider instance may declare, as a command needs it.
+/// One thing a profile may declare, as a command needs it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -51,8 +51,8 @@ pub enum Capability {
     PermissionMode { mode: PermissionMode },
 }
 
-impl ProviderCapabilities {
-    /// Whether the provider declares `capability`.
+impl HarnessCapabilities {
+    /// Whether the harness declares `capability`.
     pub fn declares(&self, capability: Capability) -> bool {
         match capability {
             Capability::Feature { feature } => self.has(feature),
@@ -74,23 +74,23 @@ pub enum Feature {
     LiveModelSwitch,
     /// A permission-mode change applies to the running process.
     LivePermissionModeSwitch,
-    /// The provider stops a running turn on request.
+    /// The harness stops a running turn on request.
     Interrupt,
     /// The conversation can be rolled back to an earlier turn.
     Rollback,
     /// The conversation can be copied into a new thread.
     Fork,
-    /// The provider compacts the conversation on request.
+    /// The harness compacts the conversation on request.
     Compact,
-    /// The provider asks before it runs a command.
+    /// The harness asks before it runs a command.
     CommandApproval,
-    /// The provider asks structured questions with options.
+    /// The harness asks structured questions with options.
     StructuredQuestions,
-    /// The provider has a plan mode that yields a proposed plan.
+    /// The harness has a plan mode that yields a proposed plan.
     ProposedPlan,
-    /// The provider runs subagents and reports them.
+    /// The harness runs subagents and reports them.
     Subagents,
-    /// The provider calls MCP tools botd configures for it.
+    /// The harness calls MCP tools botd configures for it.
     McpTools,
 }
 
@@ -99,26 +99,26 @@ pub enum Feature {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Enforcement {
-    /// The provider enforces it in its own sandbox and approval policy.
+    /// The harness enforces it in its own sandbox and approval policy.
     Native,
-    /// The provider asks botd before each action, as ACP agents do. botd
+    /// The harness asks botd before each action, as ACP agents do. botd
     /// still never answers for the user.
     ClientBoundary,
 }
 
-/// Whether one provider process can host several threads.
+/// Whether one harness process can host several threads.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadsPerSession {
     /// One process per thread, as Claude Code runs.
     One,
-    /// One process serves many threads of an instance, as the Codex
+    /// One process serves many threads of a profile, as the Codex
     /// app-server does.
     Many,
 }
 
-/// How a provider takes a message while a turn runs.
+/// How a harness takes a message while a turn runs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -127,7 +127,7 @@ pub enum Steering {
     None,
     /// Text only. A message with attachments waits for the next turn.
     TextOnly,
-    /// Text and attachments. The provider may still decline one message,
+    /// Text and attachments. The harness may still decline one message,
     /// which then waits for the next turn.
     WithAttachments,
 }

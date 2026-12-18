@@ -21,7 +21,7 @@ pub enum FileKind {
     Config,
     Project,
     Bot,
-    Profile,
+    Preset,
 }
 
 impl FileKind {
@@ -30,12 +30,12 @@ impl FileKind {
             Self::Config => &CONFIG,
             Self::Project => &PROJECT,
             Self::Bot => &BOT,
-            Self::Profile => &PROFILE,
+            Self::Preset => &PRESET,
         }
     }
 
     /// Guesses the kind from a path: `.botd.toml`, a file in an `bots`
-    /// or `profiles` directory, or else `config.toml`. `None` for a file in a
+    /// or `presets` directory, or else `config.toml`. `None` for a file in a
     /// `workflows` directory, whose format has no schema yet.
     pub fn of_path(path: &Path) -> Option<Self> {
         let parent = path
@@ -45,7 +45,7 @@ impl FileKind {
         match (path.file_name().and_then(|n| n.to_str()), parent) {
             (Some(".botd.toml"), _) => Some(Self::Project),
             (_, Some("bots")) => Some(Self::Bot),
-            (_, Some("profiles")) => Some(Self::Profile),
+            (_, Some("presets")) => Some(Self::Preset),
             (_, Some("workflows")) => None,
             _ => Some(Self::Config),
         }

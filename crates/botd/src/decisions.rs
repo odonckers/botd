@@ -1,6 +1,6 @@
 //! `bot decide`: the queue of what waits on you, and answering an item of it.
 //!
-//! The queue is a provider's approvals and questions, the decisions agents
+//! The queue is a harness's approvals and questions, the decisions agents
 //! raised with `raise_decision`, and the items botd raised to say something
 //! needs an action. Everything an agent wrote is printed through [`plain`].
 
@@ -41,7 +41,7 @@ pub struct Decide {
 /// One item of the queue.
 #[derive(Clone, Copy)]
 enum Item<'a> {
-    /// A provider's approval or question.
+    /// A harness's approval or question.
     Request(&'a Decision),
     /// A decision an agent raised, or an attention item.
     Agent(&'a AgentDecision),
@@ -62,7 +62,7 @@ pub fn decide(args: Decide, flags: &[String]) -> ExitCode {
             }
         ) {
             return Err(fail(
-                "this runs inside a provider session, and an agent cannot answer decisions",
+                "this runs inside a harness session, and an agent cannot answer decisions",
             ));
         }
         let id = args.command_id.unwrap_or_else(command_id);
@@ -129,7 +129,7 @@ fn find<'a>(
     }
 }
 
-/// The command that answers a provider's request, from the words given.
+/// The command that answers a harness's request, from the words given.
 fn request_answer(decision: &Decision, args: &Decide) -> Result<ThreadCommand, Failed> {
     let answer = answer(&decision.details, &args.answer.join(" "), &args.answers).map_err(fail)?;
     Ok(ThreadCommand::AnswerRequest {
@@ -149,7 +149,7 @@ fn agent_answer_command(decision: &AgentDecision, args: &Decide) -> Result<Threa
     }
     if !args.answers.is_empty() {
         return Err(fail(
-            "`-a` answers a provider question; give an agent's decision its answer as words",
+            "`-a` answers a harness question; give an agent's decision its answer as words",
         ));
     }
     let words = args.answer.join(" ");
@@ -179,7 +179,7 @@ fn agent_answer(options: &[String], words: &str) -> Result<DecisionAnswer, Strin
     )
 }
 
-/// The lines of the queue, oldest first: the provider's requests and the
+/// The lines of the queue, oldest first: the harness's requests and the
 /// decisions agents raised, one queue, in the order they opened.
 fn queue(shell: &ShellSnapshot) -> Vec<String> {
     let requests = shell
@@ -224,7 +224,7 @@ fn asked_by(shell: &ShellSnapshot, thread: botd_client::domain::ThreadId) -> Str
     )
 }
 
-/// A provider's request, as one line of the queue.
+/// A harness's request, as one line of the queue.
 fn request_line(shell: &ShellSnapshot, decision: &Decision) -> String {
     let what = match &decision.details {
         RequestDetails::Approval {
@@ -398,8 +398,8 @@ pub(crate) fn answer(
 #[cfg(test)]
 mod tests {
     use botd_client::domain::{
-        Attention, DecisionId, InboxId, PermissionMode, ProjectId, ProviderInstanceId, TaskId,
-        ThreadId, ThreadOrigin, Timestamp, Tools,
+        Attention, DecisionId, InboxId, PermissionMode, ProfileId, ProjectId, TaskId, ThreadId,
+        ThreadOrigin, Timestamp, Tools,
     };
     use botd_client::protocol::{ProjectSummary, TaskSummary, ThreadStatus, ThreadSummary};
 
@@ -429,7 +429,7 @@ mod tests {
             id: THREAD,
             project: PROJECT,
             title: HOSTILE.to_owned(),
-            provider: ProviderInstanceId("fake".to_owned()),
+            profile: ProfileId("fake".to_owned()),
             model: botd_client::domain::ModelSelection {
                 model: botd_client::domain::ModelId("m".to_owned()),
                 options: BTreeMap::new(),

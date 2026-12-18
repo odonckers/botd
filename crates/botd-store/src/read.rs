@@ -2,7 +2,7 @@
 
 use botd_domain::{
     BotId, CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection, Origin,
-    PermissionMode, ProjectId, ProfileId, RecordedEvent, RequestDetails, RequestId,
+    PermissionMode, ProfileId, ProjectId, RecordedEvent, RequestDetails, RequestId,
     RequestResolution, Sequence, StreamId, StreamVersion, ThreadId, ThreadOrigin, Timestamp, Tools,
     TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, TurnSettings, Usage,
 };

@@ -17,13 +17,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    BotId, BotName, ClosedStatus, CommandId, Identity, ItemContent, ItemId, ItemOutcome,
-    ItemResult, Origin, HarnessContent, ProfileId, Rejection, RequestAnswer,
-    RequestDetails, RequestResolution, StepKind, StreamId, ThreadCommand, ThreadEvent, ThreadId,
-    ThreadRole, ThreadStream, TurnId, TurnOutcome,
+    BotId, BotName, ClosedStatus, CommandId, HarnessContent, Identity, ItemContent, ItemId,
+    ItemOutcome, ItemResult, Origin, ProfileId, Rejection, RequestAnswer, RequestDetails,
+    RequestResolution, StepKind, StreamId, ThreadCommand, ThreadEvent, ThreadId, ThreadRole,
+    ThreadStream, TurnId, TurnOutcome,
 };
-use botd_memory::{CallKind, Observation, Observer};
 use botd_harness::HarnessEvent;
+use botd_memory::{CallKind, Observation, Observer};
 use botd_store::{
     Attachments, DEFAULT_INLINE_LIMIT, Durability, NewStep, PreparedStep, Recorder,
     RecorderSettings, Redactor, SpanId, StepSink, StoreError, Target,
@@ -817,11 +817,7 @@ pub(crate) fn prompt_sent(whose: &Whose, input: &botd_harness::TurnInput) -> New
 }
 
 /// What a profile's session opened on, for the session's steps.
-pub(crate) fn session_opened(
-    whose: &Whose,
-    profile: &ProfileId,
-    cwd: &std::path::Path,
-) -> NewStep {
+pub(crate) fn session_opened(whose: &Whose, profile: &ProfileId, cwd: &std::path::Path) -> NewStep {
     whose
         .point(
             StepKind::SessionStarted,

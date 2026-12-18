@@ -37,7 +37,7 @@ use botd_config::{Config, Dir, Location, XdgPaths};
 use botd_domain::ThreadId;
 use botd_engine::{
     Cluster, ClusterError, ClusterSpec, Durability, Engine, EngineConfig, EngineError,
-    MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger, HarnessDriver,
+    HarnessDriver, MemoryClient, MemoryDeadlines, MemoryTarget, NoCheckpoints, ProcessLedger,
     ServerInstanceId, Target,
 };
 

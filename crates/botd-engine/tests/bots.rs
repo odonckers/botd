@@ -8,9 +8,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use botd_domain::{
-    Attachment, Attention, BotId, BotName, BotStream, ContentHash, DecisionKind,
-    ProfileId, StreamId, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase,
-    UserMessage,
+    Attachment, Attention, BotId, BotName, BotStream, ContentHash, DecisionKind, ProfileId,
+    StreamId, ThreadCommand, ThreadId, ThreadRole, ThreadStream, TurnPhase, UserMessage,
 };
 use botd_engine::{BotDecl, BotsConfig, Engine, MemoryClient, MemoryDeadlines, MemoryTarget};
 use botd_memory::fake::FakeMemoryServer;

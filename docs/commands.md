@@ -73,7 +73,7 @@ With no `--mode`, `[ask] mode` decides. Any launcher that can run a command and 
 q=$(fuzzel --dmenu --prompt "ask: " < /dev/null) && notify-send "botd" "$(bot ask "$q")"
 ```
 
-> **Partly built.** `tools` in a profile is honored by the Claude Code driver only. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Partly built.** `tools` in a preset is honored by the Claude Code harness only. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ## `bot new`
 
@@ -172,11 +172,11 @@ bot decide 0193b0a2 "ship it"    # answer one, with an option or your own words
 bot decide 0193b0a2 -a scope=small -a deadline=friday
 ```
 
-Lists the decisions waiting on you, oldest first, or answers one. The queue holds a bot's or worker's questions (`raise_decision`), a provider's approvals and questions in any thread, the approvals of steps a bot's `ask_before` list holds, and items that need an action rather than an answer: a memory server that cannot be reached or refuses a bot's credentials, or a capture read and not filed. Those leave by themselves when the cause is gone. One stays until you dismiss it, because its cause is over by itself: it says a chain of bots passed `max_hops`, and `bot decide <id> ok` clears it.
+Lists the decisions waiting on you, oldest first, or answers one. The queue holds a bot's or worker's questions (`raise_decision`), a harness's approvals and questions in any thread, the approvals of steps a bot's `ask_before` list holds, and items that need an action rather than an answer: a memory server that cannot be reached or refuses a bot's credentials, or a capture read and not filed. Those leave by themselves when the cause is gone. One stays until you dismiss it, because its cause is over by itself: it says a chain of bots passed `max_hops`, and `bot decide <id> ok` clears it.
 
 A bot's `ask_before` list can hold a step, such as messaging a bot, handing off a task or writing a new bot, until you say yes. The queue shows it as an approval of that step: what the step would do, whole, and the options `approve` and `deny`. A question an agent raised itself, even with those two options, shows as a question from the bot, since answering it does nothing but tell the agent. `bot decide <id> approve` lets it happen, with access checked again, and `deny` or any words of yours refuse it. The bot is told what came of it either way. Nothing happens before you answer, and an approval for a task that ends is withdrawn. See [Bots working together](./concepts.md#bots-working-together).
 
-The agent that asked is not held up. Your answer reaches it later as a message in its thread, even after its turn ended or the daemon restarted. `bot decide` refuses to run inside a provider session, so an agent cannot answer for you.
+The agent that asked is not held up. Your answer reaches it later as a message in its thread, even after its turn ended or the daemon restarted. `bot decide` refuses to run inside a harness session, so an agent cannot answer for you.
 
 | Option | Meaning |
 | --- | --- |
@@ -253,10 +253,10 @@ The kinds:
 
 | Kind | Records |
 | --- | --- |
-| `prompt.sent`, `reply.received` | A prompt reached the provider, with the message, model and permission mode; a reply settled. |
+| `prompt.sent`, `reply.received` | A prompt reached the harness, with the message, model and permission mode; a reply settled. |
 | `model.wait`, `tool.call`, `turn` | Spans: a wait for the model, one tool call, one turn. |
-| `decision.raised`, `decision.answered`, `decision.withdrawn`, `decision.expired` | A span for a request that waits on you: raised, then answered, withdrawn by the provider, or expired with its turn. |
-| `session.started`, `session.stopped` | botd opened or closed a provider session. |
+| `decision.raised`, `decision.answered`, `decision.withdrawn`, `decision.expired` | A span for a request that waits on you: raised, then answered, withdrawn by the harness, or expired with its turn. |
+| `session.started`, `session.stopped` | botd opened or closed a harness session. |
 | `memory.prime`, `memory.remember`, `memory.curate` | A call to the memory server. |
 | `bot.soul_refused`, `bot.remember_dropped` | A turn ran with no soul, or was never recorded in memory. The summary says why. |
 | `bot.access_refused` | An agent of a bot asked to reach another bot, or to write one, and its `[access]` table did not allow it, or a chain of bots passed `max_hops`. The summary says which key would allow it. |
@@ -279,9 +279,9 @@ The first prints what you typed. The second prints what the bot `chief` wrote or
 bot log sql "select origin->>'author' as author, count(*) from activity group by 1 order by 2 desc"
 ```
 
-A daemon's name is [`[server] name`](./configuration.md#server), and its default is the machine's host name. Either is tidied into a name an address can hold: lowercased, any character other than a letter, digit or `-` made `-`, `-` trimmed from the ends, and at most 64 characters kept, so a name that is not tidy still starts the server. A person's name is the name of the account that runs botd. A bot's is its file's name, and no bot is named `botd` or for you. The agent of a session, which has no bot, is written as `botd@<daemon>`, acting for you. Rows written before this version have no author: a step has only `{"via":"user"}`, `{"via":"daemon"}` or `{"via":"provider"}`, and an event has `{}`. `--from` is answered from an index on the author, over events and steps alike, and is quick on a large log. The device of an origin is `local` for every front end on the server's own socket, and names a paired device when devices can pair.
+A daemon's name is [`[server] name`](./configuration.md#server), and its default is the machine's host name. Either is tidied into a name an address can hold: lowercased, any character other than a letter, digit or `-` made `-`, `-` trimmed from the ends, and at most 64 characters kept, so a name that is not tidy still starts the server. A person's name is the name of the account that runs botd. A bot's is its file's name, and no bot is named `botd` or for you. The agent of a session, which has no bot, is written as `botd@<daemon>`, acting for you. Rows written before this version have no author: a step has only `{"via":"user"}`, `{"via":"daemon"}` or `{"via":"harness"}`, and an event has `{}`. `--from` is answered from an index on the author, over events and steps alike, and is quick on a large log. The device of an origin is `local` for every front end on the server's own socket, and names a paired device when devices can pair.
 
-**Who reads what.** You read everything. An agent that runs `bot log` from its shell reads only its own session's steps and events; botd tells which session by the provider process the connection comes from, and refuses with `forbidden` when it cannot tell. The agent of a bot's standing thread reads that thread's steps and events, as any session's agent does. If the bot's `oversee` key names bots, the agent reads as the bot instead: the steps of the bot, all its threads included, and of every bot it oversees, and no events, which name a thread and no bot. A bot that oversees a bot that oversees a third does not read the third, and a worker thread's agent reads its own thread only. The access is read at the time of the request, so an edit to `oversee` applies to the next `bot log`. PostgreSQL enforces this with a role per session, and one for each bot, that sees only its rows, in a read-only transaction stopped after 10 seconds. An agent cannot prune. botd needs a database user that can create roles; for your own server, grant `CREATEROLE` to the user in [`store.database`](./configuration.md#store).
+**Who reads what.** You read everything. An agent that runs `bot log` from its shell reads only its own session's steps and events; botd tells which session by the harness process the connection comes from, and refuses with `forbidden` when it cannot tell. The agent of a bot's standing thread reads that thread's steps and events, as any session's agent does. If the bot's `oversee` key names bots, the agent reads as the bot instead: the steps of the bot, all its threads included, and of every bot it oversees, and no events, which name a thread and no bot. A bot that oversees a bot that oversees a third does not read the third, and a worker thread's agent reads its own thread only. The access is read at the time of the request, so an edit to `oversee` applies to the next `bot log`. PostgreSQL enforces this with a role per session, and one for each bot, that sees only its rows, in a read-only transaction stopped after 10 seconds. An agent cannot prune. botd needs a database user that can create roles; for your own server, grant `CREATEROLE` to the user in [`store.database`](./configuration.md#store).
 
 **Limits.** A statement runs at most 10 seconds. An answer holds at most 8 MiB. Agents' questions take turns, eight at once, and never hold up yours.
 
@@ -366,8 +366,8 @@ Reads, changes and checks configuration. [Configuration](./configuration.md#the-
 | `get <key>` | Print a key's effective value and the layer it came from. |
 | `set <key> <value>` | Validate a value, then write it to `config.toml` in place. |
 | `unset <key>` | Remove a key from `config.toml`, so its default applies. |
-| `check [file]` | Validate the configuration, or one config, bot, profile or `.botd.toml` file. |
-| `schema` | Print the schema: `--format json` (for editor completion) or `markdown`, and `--file config`, `project`, `bot` or `profile`. |
+| `check [file]` | Validate the configuration, or one config, bot, preset or `.botd.toml` file. |
+| `schema` | Print the schema: `--format json` (for editor completion) or `markdown`, and `--file config`, `project`, `bot` or `preset`. |
 
 ## `botd`
 

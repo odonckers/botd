@@ -137,7 +137,7 @@ impl Attachments {
     /// known to match `hash`.
     ///
     /// The whole file is read and hashed first, so a caller streaming it to a
-    /// provider never sends bytes that turn out to be wrong. A file that does
+    /// harness never sends bytes that turn out to be wrong. A file that does
     /// not match fails with [`io::ErrorKind::InvalidData`]. Files are
     /// content-addressed and never rewritten, so the check holds for the
     /// read that follows. A [`ContentHash`] is always a SHA-256 digest, so a

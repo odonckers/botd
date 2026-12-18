@@ -24,7 +24,7 @@ pub enum InboxState {
     Pending,
     /// A turn that carries it is queued or in flight.
     InTurn,
-    /// A turn that carries it ran and the provider took its prompt.
+    /// A turn that carries it ran and the harness took its prompt.
     Delivered,
     /// The thread gave up on it. No turn will carry it.
     Dropped,

@@ -154,7 +154,7 @@ mod tests {
 
     use botd_domain::{
         BotEngineCommand, BotId, BotName, BotStream, ModelId, ModelSelection, PermissionMode,
-        ProjectId, ProfileId, ThreadOrigin, ThreadSpec, ThreadStream, Tools,
+        ProfileId, ProjectId, ThreadOrigin, ThreadSpec, ThreadStream, Tools,
     };
 
     use super::*;

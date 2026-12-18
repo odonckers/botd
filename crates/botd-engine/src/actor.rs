@@ -894,7 +894,7 @@ impl Actor {
 }
 
 /// Refuses a client command that the profile it needs does not
-/// allow, as the instance's declared capabilities say.
+/// allow, as the profile's declared capabilities say.
 fn allowed(
     state: &ThreadStream,
     command: &ThreadCommand,

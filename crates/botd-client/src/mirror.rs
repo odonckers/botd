@@ -183,8 +183,8 @@ impl ThreadMirror {
 #[cfg(test)]
 mod tests {
     use botd_domain::{
-        CommandId, ModelId, ModelSelection, PermissionMode, ProjectId, ProfileId,
-        StreamVersion, Timestamp,
+        CommandId, ModelId, ModelSelection, PermissionMode, ProfileId, ProjectId, StreamVersion,
+        Timestamp,
     };
 
     use super::*;

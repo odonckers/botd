@@ -14,7 +14,7 @@ pub const SCHEMA_VERSION: u32 = 4;
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
 /// drops every `rm_` table and rebuilds them from the log.
-pub const READ_MODEL_VERSION: u32 = 4;
+pub const READ_MODEL_VERSION: u32 = 5;
 
 /// The table every write transaction locks, in `EXCLUSIVE` mode, before it
 /// reads anything: `LOCK TABLE botd_write_lock IN EXCLUSIVE MODE`. It makes

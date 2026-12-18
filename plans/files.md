@@ -9,7 +9,7 @@ botd has no artifact store. The plans, reports, notes and code a bot writes are 
 
 ## What gets linked
 
-- **Files an agent writes.** When an agent creates or edits a file with its provider's file tools, such as Claude Code's `Write` and `Edit` or Codex's patches, botd links the file to the task the thread serves. The link names the step in the [activity log](../docs/configuration.md#store) that touched it.
+- **Files an agent writes.** When an agent creates or edits a file with its harness's file tools, such as Claude Code's `Write` and `Edit` or Codex's patches, botd links the file to the task the thread serves. The link names the step in the [activity log](../docs/configuration.md#store) that touched it.
 - **Files you or a bot attach.** `bot task attach <task> <file>` links any file, and agents attach with the `attach_artifact` tool.
 - **Files an agent reads, if you ask.** Reads are many and mostly noise, so they are linked only when `files.link_reads` is on.
 

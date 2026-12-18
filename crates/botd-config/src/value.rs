@@ -53,7 +53,7 @@ pub enum StrRule {
     },
     /// `host:port`.
     HostPort,
-    /// `instance/model`, or `""` for none.
+    /// `profile/model`, or `""` for none.
     ModelRef,
     /// An environment variable name.
     EnvName,
@@ -69,9 +69,9 @@ pub enum StrRule {
     /// `managed`, or a `postgres://` or `postgresql://` URL that names a user
     /// and holds no password. See `database_url`.
     DatabaseUrl,
-    /// A preset name (lowercase letters, digits and `-`), or `""` for none.
+    /// A name (lowercase letters, digits and `-`), or `""` for none.
     NameOrEmpty,
-    /// A preset name: lowercase letters, digits and `-`.
+    /// A name: lowercase letters, digits and `-`.
     Name,
     /// A UUID in lowercase hexadecimal, `8-4-4-4-12`.
     Uuid,
@@ -286,7 +286,7 @@ impl StrRule {
             Self::DurationOrEmpty { .. } => "a duration such as `5m`, or empty",
             Self::Size { .. } => "a size such as `512B`, `64KiB`, `8MiB` or `1GiB`",
             Self::HostPort => "`host:port`",
-            Self::ModelRef => "`instance/model` or empty",
+            Self::ModelRef => "`profile/model` or empty",
             Self::EnvName => "an environment variable name",
             Self::CredentialPath => "an absolute path or a path under `~/`",
             Self::PathOrEmpty => "an absolute path, a path under `~/`, or empty",
@@ -589,7 +589,7 @@ impl<const MIN: u64, const MAX: u64> Scalar for MaybeDuration<MIN, MAX> {
 }
 
 /// A preset name: lowercase ASCII letters, digits and `-`. Names bots,
-/// profiles, workflows and project scripts, and is safe to use as a file name.
+/// presets, workflows and project scripts, and is safe to use as a file name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Name(String);
 
@@ -690,7 +690,7 @@ string_newtype! {
 pub const REDACTED: &str = "<redacted>";
 
 /// A value the schema marks secret, such as the value of a variable in
-/// `providers.<instance>.env`. `Debug` and `Display` print [`REDACTED`]; only
+/// `profiles.<profile>.env`. `Debug` and `Display` print [`REDACTED`]; only
 /// [`expose_secret`](Self::expose_secret) returns the text.
 ///
 /// ```
@@ -717,7 +717,7 @@ pub const REDACTED: &str = "<redacted>";
 pub struct SecretString(String);
 
 impl SecretString {
-    /// The secret itself. Only the provider adapter, which sets a child
+    /// The secret itself. Only the harness adapter, which sets a child
     /// process's environment, reads it.
     pub fn expose_secret(&self) -> &str {
         &self.0
@@ -743,7 +743,7 @@ impl Scalar for SecretString {
     }
 }
 
-/// `instance/model`, or empty for none.
+/// `profile/model`, or empty for none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRef(String);
 
@@ -752,7 +752,7 @@ impl ModelRef {
         &self.0
     }
 
-    /// The provider instance and the model id, or `None` when empty.
+    /// The profile and the model id, or `None` when empty.
     pub fn parts(&self) -> Option<(&str, &str)> {
         self.0.split_once('/')
     }
@@ -813,8 +813,9 @@ choice! {
         ConventionalCommits = "conventional_commits",
         Custom = "custom",
     }
-    Driver { Claude = "claude", Codex = "codex", Acp = "acp", Api = "api" }
-    /// The wire format an `api` instance speaks.
+    /// The agent program a profile runs: a vendor's harness, or botd's own.
+    HarnessKind { Claude = "claude", Codex = "codex", Pi = "pi", Acp = "acp", Botd = "botd" }
+    /// The wire format a provider's API speaks.
     Api { Mistral = "mistral", Openai = "openai" }
     Rex { Auto = "auto", Off = "off" }
     Border { Rounded = "rounded", Plain = "plain", Thick = "thick", Double = "double", None = "none" }
