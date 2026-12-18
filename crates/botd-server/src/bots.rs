@@ -109,7 +109,7 @@ pub(crate) fn read(
         broken,
         max_hops: settings.max_hops,
         held: settings.held.clone(),
-        dir: Some(paths.path(Location::Bots)),
+        config_dir: Some(paths.dir(botd_config::Dir::Config).to_owned()),
     })
 }
 

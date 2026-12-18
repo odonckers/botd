@@ -619,7 +619,10 @@ impl Vocab {
                     Option,
                     Answer,
                     Capture,
-                    Note
+                    Note,
+                    SettingKey,
+                    Setting,
+                    Soul
                 }
             );
         }
@@ -1532,6 +1535,9 @@ fn rejection_samples() -> Vec<Rejection> {
             (TextField::Answer, 20_000),
             (TextField::Capture, 20_000),
             (TextField::Note, 20_000),
+            (TextField::SettingKey, 200),
+            (TextField::Setting, 8_000),
+            (TextField::Soul, 16_000),
         ]
         .into_iter()
         .map(|(field, limit)| Rejection::TooLong { field, limit }),

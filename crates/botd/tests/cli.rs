@@ -291,3 +291,109 @@ fn set_of_a_secret_says_it_made_the_file_owner_only() {
         0o600
     );
 }
+
+#[test]
+fn help_agent_names_every_command_the_program_has() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let listing = bot(home, &["--help"]);
+    let reference = bot(home, &["help", "--agent"]);
+    assert!(reference.status.success(), "{}", stderr(&reference));
+    let reference = stdout(&reference);
+    let mut commands = 0;
+    let mut in_commands = false;
+    for line in stdout(&listing).lines() {
+        if line.starts_with("Commands:") {
+            in_commands = true;
+        } else if in_commands && line.starts_with("  ") && !line.starts_with("   ") {
+            let name = line.split_whitespace().next().unwrap();
+            if name != "help" {
+                commands += 1;
+                assert!(
+                    reference.contains(&format!("## `bot {name}`")),
+                    "`bot {name}` is not in the reference"
+                );
+            }
+        } else if in_commands && !line.starts_with(' ') && !line.is_empty() {
+            in_commands = false;
+        }
+    }
+    assert!(commands > 5, "{commands} commands found in {listing:?}");
+    for sub in ["bot config set", "bot soul edit"] {
+        assert!(reference.contains(&format!("## `{sub}`")), "{sub}");
+    }
+    assert!(reference.contains("`[access]`"));
+}
+
+#[test]
+fn a_bot_file_and_a_profile_are_changed_with_a_diff_and_never_made_up() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let folder = home.join("config/botd");
+    fs::create_dir_all(folder.join("bots")).unwrap();
+    fs::create_dir_all(folder.join("profiles")).unwrap();
+    fs::write(
+        folder.join("bots/scout.toml"),
+        "instructions = \"Scout.\"\n",
+    )
+    .unwrap();
+    fs::write(
+        folder.join("profiles/review.toml"),
+        "instructions = \"Review.\"\n",
+    )
+    .unwrap();
+
+    let set = bot(
+        home,
+        &[
+            "config",
+            "set",
+            "--bot",
+            "scout",
+            "description",
+            "Finds things",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert!(
+        stdout(&set).contains("+description = \"Finds things\""),
+        "{}",
+        stdout(&set)
+    );
+    assert!(
+        fs::read_to_string(folder.join("bots/scout.toml"))
+            .unwrap()
+            .contains("description = \"Finds things\"")
+    );
+    let profile = bot(
+        home,
+        &[
+            "config",
+            "set",
+            "--profile",
+            "review",
+            "permission_mode",
+            "approval_required",
+        ],
+    );
+    assert!(profile.status.success(), "{}", stderr(&profile));
+
+    let missing = bot(
+        home,
+        &["config", "set", "--bot", "nobody", "description", "x"],
+    );
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("nobody"), "{}", stderr(&missing));
+    assert!(!folder.join("bots/nobody.toml").exists());
+
+    let wrong = bot(
+        home,
+        &["config", "set", "--bot", "scout", "access.nope", "x"],
+    );
+    assert!(!wrong.status.success());
+    assert!(
+        !fs::read_to_string(folder.join("bots/scout.toml"))
+            .unwrap()
+            .contains("nope")
+    );
+}

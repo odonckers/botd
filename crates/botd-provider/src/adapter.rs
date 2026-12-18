@@ -66,6 +66,22 @@ pub struct OpenSession {
     /// thread has one. An adapter hands it to the provider as the provider
     /// takes an MCP server, and keeps the token out of every command line.
     pub tools: Option<ToolEndpoint>,
+    /// The know-how botd hands the agent, in the way the provider takes it.
+    /// An adapter that has no way to hand a skill over leaves them out, and
+    /// never writes one into the user's project.
+    pub skills: Vec<Skill>,
+}
+
+/// One piece of know-how for an agent: what it is for, and the text the
+/// agent reads when it applies.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Skill {
+    /// The skill's name, lowercase words joined by hyphens.
+    pub name: String,
+    /// When the agent should use it, in one line.
+    pub description: String,
+    /// The skill's text, in Markdown.
+    pub body: String,
 }
 
 /// Where an agent reaches the daemon's tools, and the token that says whose

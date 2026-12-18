@@ -7,8 +7,10 @@
 
 pub mod bots;
 mod build;
+pub mod careful;
 mod database_url;
 pub mod describe;
+pub mod diff;
 mod edit;
 mod effective;
 mod error;
@@ -22,7 +24,7 @@ pub mod value;
 pub use build::{
     BotDocument, Config, HostEntry, ProjectSettings, ProviderInstance, check_file, check_text,
 };
-pub use edit::{set, unset};
+pub use edit::{Applied, Change, apply, preview, read_file_text, replace_text, set, unset};
 pub use effective::{Effective, LiveConfig, Setting, Shown};
 pub use error::{Diagnostic, Error, Origin, Pos, Problem};
 pub use load::{FileKind, KeyNames, Sources, load, project_root};

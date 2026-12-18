@@ -415,6 +415,7 @@ talk_to = ["all"]
 delegate_to = ["all"]
 oversee = "team"
 create_bots = "ask"
+configure = ["self", "settings", "all"]
 "#;
 
 /// chief's soul. Its text is the one in the souls docs.

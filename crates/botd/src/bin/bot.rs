@@ -2,14 +2,17 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, backup, bots, capture, config, decisions, log, memory, project, session, tasks};
-use clap::{Parser, Subcommand};
+use botd::{
+    ask, backup, bots, capture, config, decisions, help, log, memory, project, session, soul, tasks,
+};
+use clap::{CommandFactory, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
     name = "bot",
     version,
-    about = "Attach to a botd daemon and work with its bots and sessions."
+    about = "Attach to a botd daemon and work with its bots and sessions.",
+    disable_help_subcommand = true
 )]
 struct Cli {
     /// Set a configuration key for this run, as `table.key=value`. Repeatable.
@@ -59,6 +62,11 @@ enum Command {
     /// Trust a project, or take trust back.
     #[command(subcommand)]
     Project(project::Command),
+    /// Read or change a bot's soul.
+    #[command(subcommand)]
+    Soul(soul::Command),
+    /// Explain a command. `--agent` prints the reference an agent reads.
+    Help(help::Help),
 }
 
 fn main() -> ExitCode {
@@ -81,5 +89,7 @@ fn main() -> ExitCode {
         Some(Command::Backup(args)) => backup::backup(&args, &cli.config),
         Some(Command::Restore(args)) => backup::restore(&args, &cli.config),
         Some(Command::Project(command)) => project::run_command(command, &cli.config),
+        Some(Command::Soul(command)) => soul::run(command),
+        Some(Command::Help(args)) => help::run(&args, Cli::command()),
     }
 }

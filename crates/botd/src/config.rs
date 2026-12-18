@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use botd_client::domain::{BotName, ConfigChange, ConfigFile};
 use botd_config::{Dir, Error, FileKind, KeyNames, Location, Sources, XdgPaths, describe};
-use clap::{Subcommand, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 
 use crate::exit;
 
@@ -14,10 +15,21 @@ pub enum Command {
     Path { kind: Option<DirKind> },
     /// Print a key's effective value and the layer it came from.
     Get { key: String },
-    /// Validate a value, then write it to config.toml in place.
-    Set { key: String, value: String },
-    /// Remove a key from config.toml, so its default applies.
-    Unset { key: String },
+    /// Validate a value, then write it to config.toml, or to a bot or profile
+    /// file, in place.
+    Set {
+        #[command(flatten)]
+        file: FileArg,
+        key: String,
+        value: String,
+    },
+    /// Remove a key from config.toml, or from a bot or profile file, so its
+    /// default applies.
+    Unset {
+        #[command(flatten)]
+        file: FileArg,
+        key: String,
+    },
     /// Validate the configuration, or one config, bot, profile or .botd.toml file.
     Check { file: Option<PathBuf> },
     /// Print the schema.
@@ -28,6 +40,28 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = SchemaFile::Config)]
         file: SchemaFile,
     },
+}
+
+/// The file a key is in. With neither option it is `config.toml`.
+#[derive(Args)]
+pub struct FileArg {
+    /// Change this bot's file, `bots/<name>.toml`, such as `instructions` or
+    /// `access.talk_to`.
+    #[arg(long, value_name = "NAME", conflicts_with = "profile")]
+    bot: Option<BotName>,
+    /// Change this profile's file, `profiles/<name>.toml`.
+    #[arg(long, value_name = "NAME")]
+    profile: Option<String>,
+}
+
+impl FileArg {
+    fn file(self) -> ConfigFile {
+        match (self.bot, self.profile) {
+            (Some(name), _) => ConfigFile::Bot { name },
+            (None, Some(name)) => ConfigFile::Profile { name },
+            (None, None) => ConfigFile::Settings,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -56,16 +90,48 @@ pub enum SchemaFile {
 }
 
 pub fn run(command: Command, flags: &[String]) -> ExitCode {
+    // A change goes to the server when one runs, so that it is held to the
+    // access of whoever asks and is recorded, and to the files when none does.
+    let paths = match XdgPaths::from_env() {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(exit::FAILURE);
+        }
+    };
+    let command = match command {
+        Command::Set { file, key, value } => {
+            let change = ConfigChange::Set {
+                file: file.file(),
+                key,
+                value,
+            };
+            return crate::configure::make(&paths, &change);
+        }
+        Command::Unset { file, key } => {
+            let change = ConfigChange::Unset {
+                file: file.file(),
+                key,
+            };
+            return crate::configure::make(&paths, &change);
+        }
+        other => other,
+    };
     match execute(command, flags) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
-            ExitCode::from(match &error {
-                Error::Invalid(_) if error.is_argument_error() => exit::USAGE,
-                Error::Invalid(_) => exit::INVALID_CONFIG,
-                Error::NoHome | Error::Io { .. } => exit::FAILURE,
-            })
+            ExitCode::from(exit_for(&error))
         }
+    }
+}
+
+/// The exit code that says what kind of failure `error` is.
+pub(crate) fn exit_for(error: &Error) -> u8 {
+    match error {
+        Error::Invalid(_) if error.is_argument_error() => exit::USAGE,
+        Error::Invalid(_) => exit::INVALID_CONFIG,
+        Error::NoHome | Error::Io { .. } => exit::FAILURE,
     }
 }
 
@@ -90,20 +156,8 @@ fn execute(command: Command, flags: &[String]) -> Result<(), Error> {
             let setting = effective.get(&key).map_err(|d| Error::Invalid(vec![d]))?;
             println!("{setting}");
         }
-        Command::Set { key, value } => {
-            let file = paths.path(Location::ConfigFile);
-            if botd_config::set(&file, &key, &value, waiting)? {
-                eprintln!(
-                    "{} was readable by other users; it is now readable only by you",
-                    file.display()
-                );
-            }
-        }
-        Command::Unset { key } => {
-            if !botd_config::unset(&paths.path(Location::ConfigFile), &key, waiting)? {
-                eprintln!("{key} was not set");
-            }
-        }
+        // `run` sends these to the server or the files before it gets here.
+        Command::Set { .. } | Command::Unset { .. } => {}
         Command::Check { file: Some(file) } => {
             botd_config::check_file(&file)?;
             println!("{}: ok", file.display());
@@ -129,10 +183,6 @@ fn execute(command: Command, flags: &[String]) -> Result<(), Error> {
         }
     }
     Ok(())
-}
-
-fn waiting() {
-    eprintln!("waiting for another bot config edit to finish");
 }
 
 /// Loads every layer, with the project found from the working directory.

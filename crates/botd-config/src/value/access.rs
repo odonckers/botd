@@ -41,14 +41,16 @@ impl Group {
         Self::EVERY.into_iter().find(|g| g.as_str() == name)
     }
 
-    /// Whether no bot may be called `name`: it is a group, or `self`, which
-    /// the `configure` key will read as the bot itself.
+    /// Whether no bot may be called `name`: it is a group, or a word the `configure` key reads: `self`, the bot itself,
+    /// `settings`, the settings files, and `routines` and `scripts`, which it
+    /// will read when botd has them.
     pub fn reserves(name: &str) -> bool {
-        name == SELF || Self::parse(name).is_some()
+        [SELF, SETTINGS, "routines", "scripts"].contains(&name) || Self::parse(name).is_some()
     }
 }
 
 const SELF: &str = "self";
+const SETTINGS: &str = "settings";
 
 /// One entry of `talk_to` or `delegate_to`: a group of bots, or one bot by
 /// name.
@@ -112,5 +114,47 @@ impl Scalar for ReportsTo {
             return Ok(Self::Person);
         }
         Name::new(s).map(Self::Bot)
+    }
+}
+
+/// One entry of `configure`: what a bot may change through `bot`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfigureTarget {
+    /// The bot's own file and soul.
+    Own,
+    /// `config.toml` and the profile files.
+    Settings,
+    /// The files of a group of bots, worked out from the bot files at each
+    /// request.
+    Group(Group),
+    /// The files of one bot.
+    Bot(Name),
+}
+
+impl ConfigureTarget {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Own => SELF,
+            Self::Settings => SETTINGS,
+            Self::Group(group) => group.as_str(),
+            Self::Bot(name) => name.as_str(),
+        }
+    }
+}
+
+impl Scalar for ConfigureTarget {
+    const RULE: StrRule = StrRule::Name;
+    fn parse_str(s: &str) -> Result<Self, String> {
+        match s {
+            SELF => Ok(Self::Own),
+            SETTINGS => Ok(Self::Settings),
+            "routines" | "scripts" => Err(format!(
+                "`{s}` is not available yet: botd has no {s} to change"
+            )),
+            _ => match Group::parse(s) {
+                Some(group) => Ok(Self::Group(group)),
+                None => Name::new(s).map(Self::Bot),
+            },
+        }
     }
 }

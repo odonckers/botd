@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use botd_config::bots::Tree;
 use botd_config::schema::Access;
-use botd_config::value::{AskStep, CreateBots, Name, Oversee, ReportsTo, Target};
+use botd_config::value::{AskStep, ConfigureTarget, CreateBots, Name, Oversee, ReportsTo, Target};
 use botd_domain::{BotId, BotStream, Hops, ThreadId};
 
 use crate::bots::{BotDecl, BotsConfig};
@@ -28,7 +28,7 @@ pub(crate) struct Directory {
     tree: Tree,
     max_hops: Hops,
     held: Vec<AskStep>,
-    dir: Option<PathBuf>,
+    config_dir: Option<PathBuf>,
 }
 
 /// How a bot may message another on its own: when its file says, only
@@ -103,7 +103,7 @@ impl Directory {
             bots,
             max_hops: config.max_hops,
             held: config.held.clone(),
-            dir: config.dir.clone(),
+            config_dir: config.config_dir.clone(),
         }
     }
 
@@ -130,9 +130,14 @@ impl Directory {
         self.max_hops
     }
 
+    /// The folder of the settings, when this server can write them.
+    pub(crate) fn config_dir(&self) -> Option<&Path> {
+        self.config_dir.as_deref()
+    }
+
     /// Where the bot files are, when this server can write one.
-    pub(crate) fn dir(&self) -> Option<&Path> {
-        self.dir.as_deref()
+    pub(crate) fn dir(&self) -> Option<PathBuf> {
+        self.config_dir().map(|dir| dir.join("bots"))
     }
 
     /// The bot `bot` reports to, when it reports to a declared one.
@@ -309,6 +314,233 @@ impl Directory {
             ));
         }
         Ok(())
+    }
+}
+
+/// What a change to a file is a change of, for the check of what its maker
+/// may configure.
+#[derive(Clone, Copy)]
+pub(crate) enum Subject<'a> {
+    /// `config.toml` and the profiles.
+    Settings,
+    /// A bot's file or soul.
+    Bot(&'a BotDecl),
+}
+
+impl Directory {
+    /// Why `of` may not configure `subject`, naming the key that would allow
+    /// it, or `Ok`. A bot reaches its own files with `self`, the files of
+    /// other bots by their names or by groups, and the settings with
+    /// `settings`. Nothing is reached by default.
+    pub(crate) fn configure_reach(&self, of: &BotDecl, subject: Subject<'_>) -> Result<(), String> {
+        let listed = &of.access.configure;
+        match subject {
+            Subject::Settings => {
+                if listed.contains(&ConfigureTarget::Settings) {
+                    Ok(())
+                } else {
+                    Err(
+                        "Your `configure` does not include `settings`. Ask the person to add it \
+                         to `configure` in your `[access]` table."
+                            .to_owned(),
+                    )
+                }
+            }
+            Subject::Bot(bot) if bot.id == of.id => {
+                if listed.contains(&ConfigureTarget::Own) {
+                    Ok(())
+                } else {
+                    Err(
+                        "Your `configure` does not include `self`. Ask the person to add it to \
+                         `configure` in your `[access]` table."
+                            .to_owned(),
+                    )
+                }
+            }
+            Subject::Bot(bot) => {
+                let named: Vec<Target> = listed
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        ConfigureTarget::Group(group) => Some(Target::Group(*group)),
+                        ConfigureTarget::Bot(name) => Some(Target::Bot(name.clone())),
+                        ConfigureTarget::Own | ConfigureTarget::Settings => None,
+                    })
+                    .collect();
+                if self.resolve(of, &named).contains(&bot.id) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Your `configure` does not reach `{name}`. Ask the person to add `{name}`, \
+                         or a group that holds it, to `configure` in your `[access]` table.",
+                        name = bot.name.as_str()
+                    ))
+                }
+            }
+        }
+    }
+
+    /// Why `maker` may not change the `[access]` table of `target` from `old`
+    /// to `new`, or `Ok`. A bot never gives any bot, itself included, more
+    /// access than it has: each key the change widens must be within the
+    /// maker's own, as for a new bot, and a change that leaves a key as it
+    /// was is not looked at. A change may not make a loop of `reports_to`.
+    pub(crate) fn widening(
+        &self,
+        maker: &BotDecl,
+        target: &BotDecl,
+        old: &Access,
+        new: &Access,
+    ) -> Result<(), String> {
+        self.moved_up(maker, target, old, new)?;
+        for (key, was, now, mine) in [
+            (
+                "talk_to",
+                &old.talk_to,
+                &new.talk_to,
+                self.resolve(maker, &maker.access.talk_to),
+            ),
+            (
+                "delegate_to",
+                &old.delegate_to,
+                &new.delegate_to,
+                self.resolve(maker, &maker.access.delegate_to),
+            ),
+        ] {
+            for added in now.iter().filter(|t| !was.contains(t)) {
+                match added {
+                    Target::Group(group) => {
+                        return Err(format!(
+                            "`{key}` gains the group `{}`: name the bots, because a group would \
+                             mean other bots than the ones you reach",
+                            group.as_str()
+                        ));
+                    }
+                    Target::Bot(bot) => {
+                        if !self
+                            .named(bot.as_str())
+                            .is_some_and(|b| mine.contains(&b.id))
+                        {
+                            return Err(format!(
+                                "`{key}` gains `{}`, which you do not reach that way",
+                                bot.as_str()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if new.escalate && !old.escalate && !maker.access.escalate {
+            return Err("`escalate` would be on, and yours is off".to_owned());
+        }
+        let wider = |key: &str, now_wider: bool, mine_wider: bool| {
+            (now_wider && !mine_wider).then(|| format!("`{key}` would be wider than yours"))
+        };
+        if let Some(why) = wider(
+            "oversee",
+            new.oversee > old.oversee,
+            new.oversee <= maker.access.oversee,
+        )
+        .or_else(|| {
+            wider(
+                "create_bots",
+                new.create_bots > old.create_bots,
+                new.create_bots <= maker.access.create_bots,
+            )
+        })
+        .or_else(|| wider("soul", new.soul > old.soul, new.soul <= maker.access.soul))
+        {
+            return Err(why);
+        }
+        for added in new.configure.iter().filter(|c| !old.configure.contains(c)) {
+            if !self.configure_covers(maker, added) {
+                return Err(format!(
+                    "`configure` gains `{}`, which yours does not reach",
+                    added.as_str()
+                ));
+            }
+        }
+        if let Some(dropped) = maker
+            .access
+            .ask_before
+            .iter()
+            .find(|step| old.ask_before.contains(step) && !new.ask_before.contains(step))
+        {
+            return Err(format!(
+                "`ask_before` would drop `{}`, which yours holds for approval",
+                dropped.as_str()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Why a change of `reports_to` would put the bot somewhere `maker` may
+    /// not: at the top, outside the maker's own tree, or in a loop.
+    fn moved_up(
+        &self,
+        maker: &BotDecl,
+        target: &BotDecl,
+        old: &Access,
+        new: &Access,
+    ) -> Result<(), String> {
+        if new.reports_to != old.reports_to {
+            match &new.reports_to {
+                ReportsTo::Person => {
+                    return Err(
+                        "`reports_to` would be empty, which puts the bot at the top: only the \
+                         person does that"
+                            .to_owned(),
+                    );
+                }
+                ReportsTo::Bot(manager) => {
+                    let below = manager.as_str() == maker.name.as_str()
+                        || self
+                            .named(manager.as_str())
+                            .is_some_and(|m| self.below(maker).contains(&m.id));
+                    if !below {
+                        return Err(format!(
+                            "`reports_to` names `{}`, which is neither you nor a bot below you",
+                            manager.as_str()
+                        ));
+                    }
+                    if self.reports_loop(target, manager.as_str()) {
+                        return Err(format!(
+                            "`reports_to` would make a loop: `{}` is below `{}`",
+                            manager.as_str(),
+                            target.name.as_str()
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the files `maker` may configure include what `entry` says a
+    /// bot may configure, for the bot `target`. A group is never granted,
+    /// since it would mean other bots for the target than for its maker.
+    fn configure_covers(&self, maker: &BotDecl, entry: &ConfigureTarget) -> bool {
+        match entry {
+            ConfigureTarget::Settings => maker.access.configure.contains(entry),
+            // The target's own files: the maker is changing them already.
+            ConfigureTarget::Own => true,
+            ConfigureTarget::Group(_) => false,
+            ConfigureTarget::Bot(name) => self
+                .named(name.as_str())
+                .is_some_and(|bot| self.configure_reach(maker, Subject::Bot(bot)).is_ok()),
+        }
+    }
+
+    /// Whether `target` reporting to `manager` would make a loop.
+    fn reports_loop(&self, target: &BotDecl, manager: &str) -> bool {
+        let changed = Tree::new(self.bots.iter().map(|b| {
+            let manager_of = if b.id == target.id {
+                Some(manager)
+            } else {
+                b.access.reports_to.bot().map(Name::as_str)
+            };
+            (b.name.as_str(), manager_of)
+        }));
+        changed.loop_of(target.name.as_str()).is_some()
     }
 }
 

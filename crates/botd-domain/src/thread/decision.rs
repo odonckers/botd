@@ -68,6 +68,7 @@ pub enum GatedTool {
     HandOffTask,
     Escalate,
     CreateBot,
+    Configure,
 }
 
 impl GatedTool {
@@ -79,6 +80,7 @@ impl GatedTool {
             Self::HandOffTask => "hand_off_task",
             Self::Escalate => "escalate",
             Self::CreateBot => "create_bot",
+            Self::Configure => "configure",
         }
     }
 }

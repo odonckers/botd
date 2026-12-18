@@ -479,7 +479,7 @@ fn keys_nothing_enforces_yet_are_refused_rather_than_read_and_ignored() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     for (name, table) in [
-        ("sessions", "sessions = \"manage\"\n"),
+        ("sessions", "sessions = \"start\"\n"),
         ("configure", "configure = [\"self\"]\n"),
         ("soul", "soul = \"locked\"\n"),
         ("skills", "skills = \"locked\"\n"),
@@ -499,8 +499,8 @@ fn keys_nothing_enforces_yet_are_refused_rather_than_read_and_ignored() {
     );
     let loaded = bots::load(&paths).unwrap();
     let usable: Vec<_> = loaded.bots.iter().map(|b| b.name.as_str()).collect();
-    assert_eq!(usable, ["profiled"], "{loaded:?}");
-    assert_eq!(loaded.problems.len(), 6, "{loaded:?}");
+    assert_eq!(usable, ["configure", "profiled", "soul"], "{loaded:?}");
+    assert_eq!(loaded.problems.len(), 4, "{loaded:?}");
 }
 
 #[test]

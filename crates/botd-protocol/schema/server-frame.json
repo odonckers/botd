@@ -603,6 +603,58 @@
         }
       ]
     },
+    "ConfigOutcome": {
+      "description": "What a change did.",
+      "oneOf": [
+        {
+          "description": "The file was written. `diff` is what changed, in lines that start with\na space, `-` or `+`.",
+          "type": "object",
+          "properties": {
+            "diff": {
+              "type": "string"
+            },
+            "result": {
+              "type": "string",
+              "const": "changed"
+            }
+          },
+          "required": [
+            "result",
+            "diff"
+          ]
+        },
+        {
+          "description": "The file already said so, and nothing was written.",
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string",
+              "const": "unchanged"
+            }
+          },
+          "required": [
+            "result"
+          ]
+        },
+        {
+          "description": "The change waits for the person's yes in the decision queue, which\nholds the whole change.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "result": {
+              "type": "string",
+              "const": "waiting"
+            }
+          },
+          "required": [
+            "result",
+            "decision"
+          ]
+        }
+      ]
+    },
     "ContentHash": {
       "description": "`sha256:` and 64 lowercase hex digits.",
       "type": "string",
@@ -1080,6 +1132,11 @@
           "description": "The activity log cannot be read as the connection's role now: the\ndatabase does not let botd make the role's login, or eight\nquestions from agents are already waiting.",
           "type": "string",
           "const": "log_unavailable"
+        },
+        {
+          "description": "A `configure` change that does not fit the schema, names a file that\nis not there, or would break a rule of the bot files. Nothing was\nwritten. The message says which key and why.",
+          "type": "string",
+          "const": "invalid_config"
         }
       ]
     },
@@ -1342,7 +1399,8 @@
         "message_bot",
         "hand_off_task",
         "escalate",
-        "create_bot"
+        "create_bot",
+        "configure"
       ]
     },
     "Hops": {
@@ -3410,6 +3468,23 @@
           ]
         },
         {
+          "description": "What a `configure` request did.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "configured"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ConfigOutcome"
+            }
+          },
+          "required": [
+            "kind",
+            "outcome"
+          ]
+        },
+        {
           "description": "How many steps a `prune_activity` request deleted.",
           "type": "object",
           "properties": {
@@ -4389,6 +4464,21 @@
           "description": "A line a bot adds to a task's journal from a thought handed to it.",
           "type": "string",
           "const": "note"
+        },
+        {
+          "description": "The key a setting change names.",
+          "type": "string",
+          "const": "setting_key"
+        },
+        {
+          "description": "The value a setting is changed to.",
+          "type": "string",
+          "const": "setting"
+        },
+        {
+          "description": "A bot's soul.",
+          "type": "string",
+          "const": "soul"
         }
       ]
     },

@@ -105,7 +105,7 @@ impl Engine {
         let Some(dir) = caller.directory.dir() else {
             return refuse("This server cannot write bot files.");
         };
-        self.refuse_if_taken(caller, name, dir).await?;
+        self.refuse_if_taken(caller, name, &dir).await?;
         let mode = call.permission_mode.unwrap_or(maker.permission_mode);
         if mode > maker.permission_mode {
             return refuse(format!(
@@ -260,6 +260,10 @@ fn file_of(
                 .and_then(|a| a.create_bots.as_ref())
                 .map_or(CreateBots::No, |c| *c.get()),
             ask_before: held,
+            // A bot made by a bot opens no session and changes nothing, and
+            // asks for its soul to change no sooner than its maker's would.
+            configure: Vec::new(),
+            soul: maker.access.soul,
         },
     })
 }

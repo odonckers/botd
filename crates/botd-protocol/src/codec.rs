@@ -46,6 +46,7 @@ pub const METHODS: &[&str] = &[
     "curate_memory",
     "query_activity",
     "prune_activity",
+    "configure",
     "bot_command",
     "submit_task",
     "read_task",

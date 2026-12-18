@@ -113,9 +113,10 @@ pub struct BotsConfig {
     pub max_hops: Hops,
     /// The steps `[threads] ask_before` holds for every bot.
     pub held: Vec<AskStep>,
-    /// Where the bot files are, so that a bot can write another. Without it
-    /// no bot can.
-    pub dir: Option<PathBuf>,
+    /// The folder of the settings, `$XDG_CONFIG_HOME/botd/`: `config.toml`,
+    /// `bots/`, `profiles/` and the souls under it, so that botd can write
+    /// them for a bot or for the person. Without it nothing can.
+    pub config_dir: Option<PathBuf>,
 }
 
 /// A bot that could not be set up, and why. The others still were.

@@ -180,6 +180,7 @@ impl Rig {
                 thread: THREAD,
                 trusted: false,
                 tools: None,
+                skills: Vec::new(),
             })
             .await
             .expect("opens")
@@ -614,6 +615,7 @@ async fn the_real_cli_reports_it_is_signed_out() {
             thread: THREAD,
             trusted: false,
             tools: None,
+            skills: Vec::new(),
         })
         .await
         .unwrap();

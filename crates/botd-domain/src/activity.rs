@@ -91,6 +91,9 @@ step_kinds! {
     /// A bot's agent asked to reach another bot, or to write one, and its
     /// `[access]` table did not allow it. The summary says which key would.
     BotAccessRefused => "bot.access_refused",
+    /// A setting, a bot's file or a soul was changed, by the person or by a
+    /// bot's agent. The body holds what was changed and its diff.
+    ConfigChanged => "config.changed",
     /// A command the server did not accept.
     CommandRefused => "command.refused",
     /// A prune of the steps.

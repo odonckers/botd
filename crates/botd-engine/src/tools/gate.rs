@@ -32,13 +32,28 @@ impl Engine {
         task: Option<TaskId>,
         what: String,
     ) -> Result<Option<Value>, ToolError> {
+        self.hold(caller, tool, call, task, what, false).await
+    }
+
+    /// Holds the call as [`Engine::gated`] does, and also when `always`: a
+    /// step that waits for the person whatever the bot's file says, as a
+    /// change to access does.
+    pub(super) async fn hold(
+        &self,
+        caller: &Caller,
+        tool: AgentTool,
+        call: &impl Serialize,
+        task: Option<TaskId>,
+        what: String,
+        always: bool,
+    ) -> Result<Option<Value>, ToolError> {
         let Some((step, gated)) = tool.facts().held_as else {
             return Ok(None);
         };
         if let CallKey::Approved(decision) = caller.key {
             return approved_as_read(caller, decision, &what);
         }
-        if !caller.directory.holds(&caller.decl, step) {
+        if !always && !caller.directory.holds(&caller.decl, step) {
             return Ok(None);
         }
         let arguments = serde_json::to_value(call).map_err(|_| ToolError::Unavailable)?;

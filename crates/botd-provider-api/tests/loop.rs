@@ -264,6 +264,7 @@ impl Rig {
                 thread: THREAD,
                 trusted: false,
                 tools,
+                skills: Vec::new(),
             })
             .await
             .expect("opens")
@@ -1319,6 +1320,7 @@ async fn mistral_needs_a_key_and_a_local_server_does_not() {
                 thread: THREAD,
                 trusted: false,
                 tools: None,
+                skills: Vec::new(),
             })
             .await,
         Err(ProviderError::SignInRequired)
@@ -1422,6 +1424,7 @@ async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() 
                 url: format!("http://{}/mcp", fake.addr),
                 token: "thread-token-secret".to_owned(),
             }),
+            skills: Vec::new(),
         })
         .await
         .unwrap();
@@ -1719,6 +1722,7 @@ async fn fetched(
             thread: THREAD,
             trusted: false,
             tools: None,
+            skills: Vec::new(),
         })
         .await
         .unwrap();
@@ -1772,6 +1776,7 @@ async fn one_call(
             thread: THREAD,
             trusted: false,
             tools: None,
+            skills: Vec::new(),
         })
         .await
         .unwrap();
@@ -1897,6 +1902,7 @@ async fn no_key_or_token_reaches_the_model_through_a_tool_result() {
                 url: format!("http://{}/mcp", fake.addr),
                 token: "thread-token-secret".to_owned(),
             }),
+            skills: Vec::new(),
         })
         .await
         .unwrap();

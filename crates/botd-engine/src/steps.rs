@@ -134,6 +134,11 @@ impl Whose {
         }
     }
 
+    /// The bot the thread belongs to, when it has one.
+    pub(crate) const fn bot(&self) -> Option<BotId> {
+        self.bot
+    }
+
     /// Whom the steps are by and for.
     pub(crate) const fn origin(&self) -> &Origin {
         &self.origin

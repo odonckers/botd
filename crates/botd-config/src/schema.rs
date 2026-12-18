@@ -205,7 +205,7 @@ table! {
         /// lacks is shown as unavailable and never emulated.
         permission_mode: PermissionMode = r#""auto""#, Live, Machine;
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
-        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker` and `create_bot`.
+        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `create_bot` and `configure`.
         ask_before: Vec<AskStep> = "[]", Live, Machine;
         /// Where a new thread runs: `project` (the project folder) or `worktree` (a new git
         /// worktree and branch).
@@ -528,8 +528,17 @@ table! {
         /// `no`, `ask` (you see the whole file in the decision queue before it is written) or
         /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
         create_bots: CreateBots = r#""no""#, Live, Machine;
+        /// What it may change through `bot`: `self` (its own file and soul), `settings` (`config.toml`
+        /// and the profiles), bot names, and the groups `manager`, `reports`, `team`, `peers` and
+        /// `all`. A change to any `[access]` table, `ask_before` list or permission mode always waits
+        /// for your yes, and a bot never gives any bot more access than it has.
+        configure: Vec<ConfigureTarget> = "[]", Live, Machine;
+        /// What happens when it changes a soul it may configure: `ask` (the diff waits for your
+        /// yes), `tell` (written at once, and the diff is in `bot log`) or `locked` (only you can
+        /// change it). The setting of the bot whose soul changes decides.
+        soul: SoulPolicy = r#""ask""#, Live, Machine;
         /// Steps that wait for your approval: `message_bot` (which also holds an escalation to a
-        /// bot), `hand_off_task`, `start_worker` and `create_bot`.
+        /// bot), `hand_off_task`, `start_worker`, `create_bot` and `configure`.
         ask_before: Vec<AskStep> = "[]", Live, Machine;
     }
 }

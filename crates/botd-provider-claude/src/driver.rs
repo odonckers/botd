@@ -171,6 +171,7 @@ impl ProviderDriver for ClaudeDriver {
                 bypass: self.bypass,
                 trusted: request.trusted,
                 tools: request.tools,
+                skills: request.skills,
             }))
         })
     }

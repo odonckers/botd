@@ -19,7 +19,7 @@ use botd_provider::domain::{
 use botd_provider::{
     BoxFuture, EnsureThread, ForkThread, OwnedProcess, ProcessLedger, ProgramSpec, ProviderError,
     ProviderEvent, ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus,
-    Stderr, SteerInput, ToolEndpoint, TurnInput,
+    Skill, Stderr, SteerInput, ToolEndpoint, TurnInput,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -27,6 +27,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::cli::{self, Conversation, Version};
+use crate::skills;
 use crate::turn::{Mapper, Step, TurnSignal};
 use crate::wire::{self, Initialized, Line};
 
@@ -50,6 +51,8 @@ pub struct Launch {
     pub trusted: bool,
     /// The botd tool endpoint the thread may call, when it has one.
     pub tools: Option<ToolEndpoint>,
+    /// The skills botd hands the agent, as a plugin the CLI loads.
+    pub skills: Vec<Skill>,
 }
 
 impl Launch {
@@ -295,6 +298,10 @@ impl ClaudeSession {
         let native = NativeThreadRef(session_id.clone());
         let effort = effort_of(&request.model)?;
         no_bypass(&inner.launch, request.permission_mode)?;
+        let plugin = skills::write(request.thread, &inner.launch.skills)
+            .map_err(|e| ProviderError::Failed(format!("writing botd's skills: {e}")))?
+            .map(|dir| skills::plugin_args(&dir))
+            .unwrap_or_default();
         let mut process = inner
             .launch
             .ledger
@@ -311,6 +318,7 @@ impl ClaudeSession {
                 )
                 .into_iter()
                 .chain(inner.launch.endpoint_args())
+                .chain(plugin)
                 .collect(),
                 cwd: inner.launch.cwd.clone(),
                 env: inner.launch.child_env(),
