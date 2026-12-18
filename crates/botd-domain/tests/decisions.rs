@@ -61,6 +61,7 @@ fn raise(
             raise: Raise::Question {
                 task: Some(TASK),
                 options: options.iter().map(|o| (*o).to_owned()).collect(),
+                gate: None,
             },
         },
     )
@@ -423,6 +424,7 @@ fn the_questions_of_a_task_are_withdrawn_when_it_ends() {
             raise: Raise::Question {
                 task: Some(TaskId::from_u128(0x7b)),
                 options: vec![],
+                gate: None,
             },
         },
     )
@@ -490,6 +492,7 @@ fn an_event_about_a_decision_that_does_not_fit_changes_nothing() {
         task: None,
         question: "again".to_owned(),
         options: vec![],
+        gate: None,
     };
     let before = stream.clone();
     assert!(stream.apply(&event, botd_domain::Timestamp(5)).is_err());

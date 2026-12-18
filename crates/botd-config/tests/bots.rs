@@ -345,7 +345,7 @@ fn a_bot_with_no_access_table_reaches_no_other_bot() {
     let loaded = bots::load(&paths).unwrap();
     let access = access_of(&loaded, "plain");
     assert_eq!(access.reports_to.as_str(), "");
-    assert!(access.talk_to.is_empty());
+    assert_eq!(access.talk_to, []);
     assert_eq!(
         access
             .delegate_to
@@ -357,7 +357,7 @@ fn a_bot_with_no_access_table_reaches_no_other_bot() {
     assert!(access.escalate);
     assert_eq!(access.oversee.as_str(), "none");
     assert_eq!(access.create_bots.as_str(), "no");
-    assert!(access.ask_before.is_empty());
+    assert_eq!(access.ask_before, []);
 }
 
 #[test]
@@ -397,7 +397,12 @@ fn an_access_table_is_read_and_checked() {
     let reasons: Vec<_> = loaded
         .problems
         .iter()
-        .map(|p| (p.name.as_ref().map(|n| n.as_str()), p.reason.as_str()))
+        .map(|p| {
+            (
+                p.name.as_ref().map(botd_config::value::Name::as_str),
+                p.reason.as_str(),
+            )
+        })
         .collect();
     assert!(
         reasons

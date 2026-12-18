@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::decision::{DecisionAnswer, DecisionKind};
+use super::decision::{DecisionAnswer, DecisionKind, Gate};
 use crate::id::{
     DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TaskId, TurnId,
 };
@@ -69,6 +69,9 @@ pub enum ThreadEvent {
         question: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         options: Vec<String>,
+        /// The step that waits for the answer, when this is an approval.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gate: Option<Gate>,
     },
     /// The person answered. The `InboxQueued` that carries the answer to the
     /// thread follows in the same batch.

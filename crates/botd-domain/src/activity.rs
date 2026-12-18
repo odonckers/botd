@@ -88,6 +88,9 @@ step_kinds! {
     /// A turn of a bot was given up on: the memory server refused it, and
     /// asking again would not change that.
     BotRememberDropped => "bot.remember_dropped",
+    /// A bot's agent asked to reach another bot, or to write one, and its
+    /// `[access]` table did not allow it. The summary says which key would.
+    BotAccessRefused => "bot.access_refused",
     /// A command the server did not accept.
     CommandRefused => "command.refused",
     /// A prune of the steps.

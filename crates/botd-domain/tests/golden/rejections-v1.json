@@ -182,6 +182,11 @@
     "type": "too_long"
   },
   {
+    "field": "approval",
+    "limit": 22000,
+    "type": "too_long"
+  },
+  {
     "field": "option",
     "limit": 120,
     "type": "too_long"
@@ -211,6 +216,13 @@
     ],
     "task": "00000000-0000-0000-0000-00000000007a",
     "type": "open_subtasks"
+  },
+  {
+    "open": [
+      "00000000-0000-0000-0000-00000000007e"
+    ],
+    "task": "00000000-0000-0000-0000-00000000007a",
+    "type": "handed_off_open"
   },
   {
     "limit": 32,

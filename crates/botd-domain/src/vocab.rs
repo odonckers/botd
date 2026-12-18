@@ -129,8 +129,32 @@ pub enum InboxSource {
     Task { task: TaskId },
     /// A worker thread's turn ended, and this is what it came to.
     WorkerResult { task: TaskId, thread: ThreadId },
-    /// Another thread of the same bot sent a message.
-    Message { from: ThreadId },
+    /// Another thread of the same bot sent a message. `hops` is how many
+    /// bot-to-bot steps led to the turn that sent it.
+    Message {
+        from: ThreadId,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        hops: u32,
+    },
+    /// Another bot sent a message.
+    BotMessage {
+        from: BotId,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        hops: u32,
+    },
+    /// Another bot took a question, a blocker or a result to its manager,
+    /// which is this one.
+    Escalation {
+        from: BotId,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        hops: u32,
+    },
+    /// A task this bot handed to another bot ended.
+    HandedOff {
+        handed: TaskId,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        hops: u32,
+    },
     /// A thought the person handed to the bot, which the bot is to file.
     /// `capture` names it on the bot's stream.
     Capture { capture: InboxId },
@@ -140,15 +164,24 @@ pub enum InboxSource {
     Restart,
 }
 
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+const fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 impl InboxSource {
     /// The task the item is about, if it is about one. An item about a task
     /// that has ended is not worth a turn.
     pub const fn task(&self) -> Option<TaskId> {
         match self {
             Self::Task { task } | Self::WorkerResult { task, .. } => Some(*task),
-            Self::Message { .. } | Self::Restart | Self::Capture { .. } | Self::Answer { .. } => {
-                None
-            }
+            Self::Message { .. }
+            | Self::BotMessage { .. }
+            | Self::Escalation { .. }
+            | Self::HandedOff { .. }
+            | Self::Restart
+            | Self::Capture { .. }
+            | Self::Answer { .. } => None,
         }
     }
 }

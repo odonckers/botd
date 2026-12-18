@@ -165,7 +165,7 @@ fn every_default_in_the_schema_is_valid() {
                 line
             };
             if matches!(kind, FileKind::Bot | FileKind::Profile) {
-                text.push_str("instructions = \"x\"\n");
+                text.insert_str(0, "instructions = \"x\"\n");
             }
             if path.starts_with("scripts.") {
                 text.push_str("command = \"x\"\n");

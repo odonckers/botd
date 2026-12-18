@@ -93,6 +93,7 @@ fn a_command_to_raise_a_decision_carries_what_its_kind_takes() {
         raise: Raise::Question {
             task: Some(TaskId::from_u128(2)),
             options: vec!["yes".to_owned(), "no".to_owned()],
+            gate: None,
         },
     };
     let attention = EngineCommand::RaiseDecision {

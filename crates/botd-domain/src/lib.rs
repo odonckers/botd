@@ -31,7 +31,8 @@ pub use activity::{
     DEFAULT_ROWS, MAX_ROWS, SpanRow, StepKind,
 };
 pub use bot::{
-    Bot, BotCommand, BotEngineCommand, BotEvent, BotStream, Capture, FileAs, Filed, Standing,
+    Bot, BotCommand, BotEngineCommand, BotEvent, BotStream, Capture, FileAs, Filed, HandOff,
+    Handed, Origin, Standing,
 };
 pub use capability::{
     Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,
@@ -60,10 +61,10 @@ pub use text::{
     title_of,
 };
 pub use thread::{
-    Attention, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState, EngineCommand,
-    FirstTurn, InboxEntry, InboxState, Item, MAX_OPEN_DECISIONS, MAX_OPTIONS, NativeBinding, Raise,
-    Request, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase, TurnSettings,
-    Withdraw,
+    APPROVE, Attention, DENY, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState,
+    EngineCommand, FirstTurn, Gate, InboxEntry, InboxState, Item, MAX_OPEN_DECISIONS, MAX_OPTIONS,
+    NativeBinding, Raise, Request, Thread, ThreadCommand, ThreadEvent, ThreadStream, Turn,
+    TurnPhase, TurnSettings, Withdraw,
 };
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,

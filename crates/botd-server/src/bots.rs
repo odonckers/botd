@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_config::bots::{self, BotDeclaration};
-use botd_config::value::Name;
+use botd_config::schema::Access;
+use botd_config::value::{AskStep, Name};
 use botd_config::{Location, XdgPaths};
 use botd_domain::BotId;
 use botd_engine::{BotDecl, Bots, Engine};
-use botd_protocol::ServerInfo;
 use uuid::Uuid;
 
 use crate::info::{Choice, Info, resolve_model};
@@ -43,7 +43,9 @@ pub(crate) fn stamp(paths: &XdgPaths) -> Stamp {
 
 /// Reads every bot file and says what each declares, or `None` when the
 /// directory cannot be listed, which says nothing about any bot.
-pub(crate) fn read(paths: &XdgPaths, info: &ServerInfo) -> Option<Bots> {
+pub(crate) fn read(paths: &XdgPaths, info: &Info) -> Option<Bots> {
+    let held = info.ask_before();
+    let info = info.get();
     let loaded = match bots::load(paths) {
         Ok(loaded) => loaded,
         Err(problem) => {
@@ -62,7 +64,7 @@ pub(crate) fn read(paths: &XdgPaths, info: &ServerInfo) -> Option<Bots> {
         broken.extend(problem.name.as_ref().and_then(|name| bot_name(name).ok()));
     }
     for declaration in &loaded.bots {
-        match declare(paths, info, declaration) {
+        match declare(paths, &info, &held, declaration) {
             Ok(decl) => declared.push(decl),
             Err(reason) => {
                 tracing::warn!(bot = %declaration.name.as_str(), %reason, "a bot is not used");
@@ -76,7 +78,8 @@ pub(crate) fn read(paths: &XdgPaths, info: &ServerInfo) -> Option<Bots> {
 /// A bot with every default filled in, or why it cannot run.
 fn declare(
     paths: &XdgPaths,
-    info: &ServerInfo,
+    info: &botd_protocol::ServerInfo,
+    held: &[AskStep],
     declaration: &BotDeclaration,
 ) -> Result<BotDecl, String> {
     let name = bot_name(&declaration.name)?;
@@ -108,7 +111,21 @@ fn declare(
         permission_mode: chosen.permission_mode,
         soul: declaration.soul.clone(),
         home: paths.bot_home(&declaration.name),
+        access: access_of(declaration, held),
     })
+}
+
+/// What the bot's file lets it do, with the steps `[threads]` holds for
+/// approval added to its own `ask_before`: one list cannot lift what the
+/// other asks for.
+fn access_of(declaration: &BotDeclaration, held: &[AskStep]) -> Access {
+    let mut access = declaration.access.clone();
+    for step in held {
+        if !access.ask_before.contains(step) {
+            access.ask_before.push(*step);
+        }
+    }
+    access
 }
 
 /// Tells the engine what the bot files say, whenever either the files or the
@@ -143,7 +160,7 @@ impl BotFiles {
     /// set up.
     pub(crate) async fn apply(&self) {
         let _turn = self.one_at_a_time.lock().await;
-        if let Some(bots) = read(&self.paths, &self.info.get()) {
+        if let Some(bots) = read(&self.paths, &self.info) {
             self.engine.set_bots(bots).await;
         }
     }
