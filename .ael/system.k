@@ -1011,6 +1011,35 @@ impl.Bind(ref.component("engine").operation("recover")) {
     ]
 }
 
+impl.Bind(ref.invariant("bot_has_one_standing_thread")) {
+    verified_by = [
+        impl.symbol("a_bot_gets_one_standing_thread_that_a_second_set_and_a_restart_keep", file = "crates/botd-engine/tests/bots.rs", purpose = "Setting the same bots again and starting the engine again adds no event and keeps the thread; the thread carries the bot's role, name and home.")
+        impl.symbol("renaming_a_bot_keeps_its_thread_and_a_new_provider_replaces_it", file = "crates/botd-engine/tests/bots.rs", purpose = "A rename under the same id keeps the thread, a new provider instance archives it and opens another, a file that failed to load keeps its bot, and a file that is gone removes the bot and keeps its thread. Telling the new thread its open tasks waits for tasks.")
+        impl.symbol("the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread", file = "crates/botd-server/tests/wire.rs", purpose = "Through the server and the wire, the shell lists chief with its standing thread, and a restart lists the same bot and thread and no second one.")
+        impl.file("crates/botd-domain/tests/bots.rs", purpose = "The bot reducer: a bot is registered first, a standing thread replaces the last and counts generations, and a removed bot comes back with its thread.")
+    ]
+}
+
+impl.Bind(ref.invariant("memory_never_blocks_a_turn")) {
+    verified_by = [
+        impl.symbol("a_turn_does_not_wait_for_memory_that_is_not_there", file = "crates/botd-engine/tests/bots.rs", purpose = "With no memory server answering, the turn still runs, the bot is told its memory could not be reached, and the turn stays owed. The attention item in the decision queue is not built yet.")
+        impl.symbol("a_turn_owed_to_memory_is_recorded_when_the_server_starts_again", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn that could not be recorded is recorded after a restart, once the memory server is back.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("start_bot_turn_with_soul")) {
+    code = [
+        impl.symbol("shape", file = "crates/botd-engine/src/bots.rs", purpose = "Builds a bot's prompt: the soul, the instructions, the priming under a three second deadline with a note when memory was missing, then the event.")
+        impl.symbol("remember_job", file = "crates/botd-engine/src/bots.rs", purpose = "Builds the episode a turn is recorded as; recording is a pending effect that retries until the memory server takes it.")
+        impl.symbol("Engine::set_bots", file = "crates/botd-engine/src/bots.rs", purpose = "Makes each declared bot's stream, home project and standing thread under ids derived from the bot, and removes a stored bot whose file is gone but not one whose file only failed to load.")
+    ]
+    verified_by = [
+        impl.symbol("a_turn_starts_with_the_soul_then_the_instructions_then_memory_then_the_event", file = "crates/botd-engine/tests/bots.rs", purpose = "The provider gets the soul, then the instructions, then the memory marked as evidence, then the event; the turn is recorded as an episode citing what the reply cited; the thread's steps carry the bot's name.")
+        impl.symbol("a_missing_default_soul_is_no_soul_and_a_missing_named_soul_is_an_error", file = "crates/botd-config/tests/bots.rs", purpose = "A missing default soul file is no soul, and a missing file the soul key names is an error that names it.")
+        impl.symbol("a_soul_over_the_limit_is_refused_by_name_and_never_cut", file = "crates/botd-config/tests/bots.rs", purpose = "A soul over 16,000 characters is refused with the file named and is not cut.")
+    ]
+}
+
 impl.Bind(ref.invariant("requests_are_never_auto_answered")) {
     verified_by = [
         impl.symbol("an_approval_waits_until_a_client_answers_it", file = "crates/botd-engine/tests/approval.rs", purpose = "An open approval stays open and unanswered at the fake for five seconds, past the interrupt timeout, and reaches the fake only after a client AnswerRequest.")
