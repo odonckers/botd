@@ -380,6 +380,16 @@ impl Server {
             interrupt_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(60),
             session_idle_timeout: Duration::from_secs(300),
+            max_sessions: config
+                .providers
+                .iter()
+                .map(|(name, instance)| {
+                    (
+                        ProviderInstanceId(name.clone()),
+                        instance.settings.max_sessions.get(),
+                    )
+                })
+                .collect(),
             memory: memory(paths, config),
         })
         .await

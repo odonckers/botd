@@ -93,6 +93,8 @@ pub struct Setup {
     pub interrupt_timeout: Duration,
     pub call_timeout: Duration,
     pub session_idle_timeout: Duration,
+    /// The fake instance's cap on sessions. None leaves it uncapped.
+    pub max_sessions: Option<std::num::NonZeroUsize>,
 }
 
 impl Setup {
@@ -105,6 +107,7 @@ impl Setup {
             interrupt_timeout: Duration::from_secs(1),
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
+            max_sessions: None,
         }
     }
 }
@@ -214,6 +217,11 @@ impl Env {
             interrupt_timeout: setup.interrupt_timeout,
             call_timeout: setup.call_timeout,
             session_idle_timeout: setup.session_idle_timeout,
+            max_sessions: setup
+                .max_sessions
+                .map(|max| (ProviderInstanceId(PROVIDER.to_owned()), max))
+                .into_iter()
+                .collect(),
             memory: Err("no memory in these tests".to_owned()),
         })
         .await

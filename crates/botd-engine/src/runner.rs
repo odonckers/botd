@@ -42,6 +42,7 @@ use tokio::time::Instant;
 
 use crate::Shared;
 use crate::effects::Effect;
+use crate::sessions::Slot;
 
 /// Provider calls carried out in order.
 pub(crate) enum Job {
@@ -167,7 +168,6 @@ struct Live {
     state: SessionState,
 }
 
-#[derive(Clone, Copy)]
 struct SessionState {
     /// The turn started on the session that its provider has not reported
     /// ended.
@@ -178,6 +178,8 @@ struct SessionState {
     ended: bool,
     /// Since when no turn runs on it.
     idle_since: Instant,
+    /// Its place under its instance's cap, given back when it is dropped.
+    slot: Slot,
 }
 
 impl Live {
@@ -249,6 +251,7 @@ impl Runner {
                 .as_ref()
                 .filter(|s| s.state.turn.is_none())
                 .map(|s| s.state.idle_since + self.shared.timeouts.idle);
+            let asked = self.session.as_ref().map(|s| s.state.slot.asked_to_close());
             tokio::select! {
                 biased;
                 next = interrupts.recv() => match next {
@@ -273,6 +276,7 @@ impl Runner {
                     None => break,
                 },
                 () = sleep_until(idle_at), if idle_at.is_some() => self.close().await,
+                () = or_pending(asked) => self.close().await,
             }
         }
         self.close().await;
@@ -382,8 +386,13 @@ impl Runner {
             Some(_) => self.place().await.ok().map(|place| place.trusted),
             None => None,
         };
+        // A session asked to close for another thread's turn takes no
+        // further turn. The claim comes last: it marks the session busy.
         let reusable = self.session.as_ref().is_some_and(|live| {
-            &live.instance == provider && live.takes_turns() && Some(live.trusted) == trusted
+            &live.instance == provider
+                && live.takes_turns()
+                && Some(live.trusted) == trusted
+                && live.state.slot.claim()
         });
         if !reusable {
             self.close().await;
@@ -497,11 +506,14 @@ impl Runner {
             .drivers
             .get(provider)
             .ok_or_else(|| format!("no provider instance `{}`", provider.0))?;
+        // The place first: a turn that cannot open closes no other
+        // thread's idle session for nothing.
         let Place {
             cwd,
             tools,
             trusted,
         } = self.place().await?;
+        let slot = self.shared.sessions.acquire(provider).await;
         let open = driver.open_session(OpenSession { cwd, trusted });
         let session = within(self.shared.timeouts.call, "open_session", open).await?;
         self.session = Some(Live {
@@ -515,6 +527,7 @@ impl Runner {
                 broken: false,
                 ended: false,
                 idle_since: Instant::now(),
+                slot,
             },
         });
         Ok(())
@@ -727,6 +740,7 @@ async fn forward(actor: &mpsc::Sender<Report>, state: &mut SessionState, event: 
         if state.turn == Some(*turn) {
             state.turn = None;
             state.idle_since = Instant::now();
+            state.slot.idle(state.idle_since);
         }
         state.broken |= *disposition == ThreadDisposition::Broken;
     }
@@ -737,6 +751,13 @@ async fn next_event(live: Option<&mut Live>) -> Option<ProviderEvent> {
     match live {
         Some(live) if !live.state.ended => live.events.recv().await,
         _ => std::future::pending().await,
+    }
+}
+
+async fn or_pending(future: Option<impl Future<Output = ()>>) {
+    match future {
+        Some(future) => future.await,
+        None => std::future::pending().await,
     }
 }
 

@@ -25,10 +25,12 @@ mod actor;
 mod effects;
 mod project;
 mod runner;
+mod sessions;
 mod store;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -59,7 +61,10 @@ pub use botd_store::testing;
 // cluster and the database it opens, and what a commit answers.
 pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Target};
 
+pub use crate::sessions::SessionCount;
+
 use crate::actor::Msg;
+use crate::sessions::Sessions;
 use crate::store::StoreHandle;
 
 /// How many committed batches a subscriber may fall behind by before it
@@ -98,6 +103,10 @@ pub struct EngineConfig {
     /// How long a session may go with no turn in flight before it is
     /// closed. The thread's next turn opens a new one.
     pub session_idle_timeout: Duration,
+    /// How many sessions each provider instance runs at once. An instance
+    /// this leaves out has no cap; the server gives every instance its
+    /// `providers.<instance>.max_sessions`.
+    pub max_sessions: BTreeMap<ProviderInstanceId, NonZeroUsize>,
     /// The memory server bots remember through, or why there is none.
     pub memory: Result<MemoryClient, String>,
 }
@@ -235,6 +244,7 @@ pub(crate) struct Shared {
     workdir: PathBuf,
     asks: PathBuf,
     timeouts: Timeouts,
+    sessions: Arc<Sessions>,
     log_id: LogId,
     committed: broadcast::Sender<Arc<[RecordedEvent]>>,
     deltas: broadcast::Sender<Delta>,
@@ -384,6 +394,7 @@ impl Engine {
                     call: config.call_timeout,
                     idle: config.session_idle_timeout,
                 },
+                sessions: Arc::new(Sessions::new(config.max_sessions)),
                 log_id,
                 committed: broadcast::channel(COMMITTED_BUFFER).0,
                 deltas: broadcast::channel(DELTA_BUFFER).0,
@@ -547,6 +558,11 @@ impl Engine {
             botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),
             other => MemoryError::MemoryUnavailable(other.to_string()),
         })
+    }
+
+    /// How many sessions `instance` runs now, and its cap.
+    pub fn sessions(&self, instance: &ProviderInstanceId) -> SessionCount {
+        self.shared.sessions.count(instance)
     }
 
     /// The id of the log this engine writes. A new database has a new one.
