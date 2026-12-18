@@ -52,6 +52,9 @@ pub enum Probe {
 pub struct OpenSession {
     /// The folder the provider works in.
     pub cwd: PathBuf,
+    /// The thread this session serves. The adapter records it with the
+    /// provider process, so the server can tell the thread's own agent.
+    pub thread: ThreadId,
 }
 
 /// How many events a session buffers before its sender waits. Adapters

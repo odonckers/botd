@@ -287,6 +287,7 @@ impl ClaudeSession {
                 cwd: inner.launch.cwd.clone(),
                 env: inner.launch.env.clone(),
                 stderr: Stderr::Kept,
+                thread: Some(request.thread),
             })
             .await
             .map_err(|e| ProviderError::Failed(format!("claude did not start: {e}")))?;

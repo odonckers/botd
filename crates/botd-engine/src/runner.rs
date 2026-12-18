@@ -495,7 +495,10 @@ impl Runner {
             .ok_or_else(|| format!("no provider instance `{}`", provider.0))?;
         let (cwd, tools) = self.place().await?;
         let started = steps::session_opened(self.thread, provider, &cwd);
-        let open = driver.open_session(OpenSession { cwd });
+        let open = driver.open_session(OpenSession {
+            cwd,
+            thread: self.thread,
+        });
         let session = within(self.shared.timeouts.call, "open_session", open).await?;
         self.shared.steps.record(started);
         self.session = Some(Live {
