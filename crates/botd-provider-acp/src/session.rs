@@ -168,12 +168,22 @@ impl Inner {
         disposition: ThreadDisposition,
         usage: Option<&wire::PromptUsage>,
     ) {
+        let turn = self.map(|m| m.active());
         let events = self.map(|m| m.end(outcome, disposition, usage));
         lock(&self.permissions).clear();
+        // Cleared before the end is reported, so the next turn, which the
+        // engine may start once it sees the end, finds `active` its own.
+        // Only this turn's mark is cleared.
+        self.active.send_if_modified(|active| {
+            let ours = turn.is_some() && *active == turn;
+            if ours {
+                *active = None;
+            }
+            ours
+        });
         for event in events {
             self.emit(event).await;
         }
-        self.active.send_replace(None);
     }
 
     async fn shut_down(&self, grace: Duration) {
