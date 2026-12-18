@@ -418,14 +418,16 @@ The pane on the right shows the decisions waiting on you, then a card for each t
 
 On a bot, such as `chief`, the cards are the bot's tasks: open ones first, then the last five it finished. Each task's worker threads sit under the thread that started them, and its subtasks sit under it with their own workers. A plain session has no tasks, so it is its own one task, with the threads it started and the subagents its agent ran under it. A task's chat is its first worker thread, or the bot's own thread before it has one.
 
-| In the task pane  | What it does                                            |
-| ----------------- | ------------------------------------------------------- |
-| `j` `k` `gg` `G`  | Select a decision or a task.                            |
-| enter             | Open a decision's session, or the selected task's menu. |
-| `d`               | Show the task's details: state, plan, changed files.    |
-| `c`               | Open the task's chat with the composer ready.           |
-| `l` `h`           | Show or fold away the task's thread tree.               |
-| esc               | Go back to the conversation.                            |
+The decisions sit oldest first, in one list: a tool approval or question from the provider, marked `!` with its session's title; a question an agent raised, marked `?` with its words; and an item botd raised, such as `! memory unreachable`, which leaves the list once its cause is gone. Enter on an agent's question opens its session with the composer answering it. The composer's top edge shows the question and its numbered options. Type a number or an option to pick it, or any other words to answer in your own; the next message after that is a plain message again.
+
+| In the task pane | What it does                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `j` `k` `gg` `G` | Select a decision or a task.                                                                                      |
+| enter            | Open a decision's session, or the selected task's menu. An agent's question opens with the composer answering it. |
+| `d`              | Show the task's details: state, plan, changed files.                                                              |
+| `c`              | Open the task's chat with the composer ready.                                                                     |
+| `l` `h`          | Show or fold away the task's thread tree.                                                                         |
+| esc              | Go back to the conversation.                                                                                      |
 
 The task menu lists Details, Chat and every thread in the tree. Pick one with `j` `k` and enter, or press `d` or `c`. A thread botd runs opens in the main pane; a subagent opens its details, with what it was asked and what it reported. Taps work too: tap a task to open its menu, or a thread to open it. When the pane has focus, its bottom edge shows which row you are on, as `1 of 3`.
 
