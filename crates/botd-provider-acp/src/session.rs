@@ -19,7 +19,7 @@ use botd_provider::domain::{
 use botd_provider::{
     BoxFuture, EnsureThread, ForkThread, OwnedProcess, ProviderError, ProviderEvent,
     ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus, Stderr,
-    SteerInput, ThreadDisposition, TurnInput, ids,
+    SteerInput, ThreadDisposition, ToolEndpoint, TurnInput, ids,
 };
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
@@ -50,6 +50,8 @@ pub struct Launch {
     pub spawn: Arc<Spawn>,
     pub agent: &'static AcpAgent,
     pub cwd: PathBuf,
+    /// botd's tool endpoint, when the thread has one.
+    pub tools: Option<ToolEndpoint>,
 }
 
 /// The thread the process hosts, and the settings it runs with now.
@@ -417,6 +419,19 @@ impl AcpSession {
             )));
         }
         let cwd = &inner.launch.cwd;
+        let servers = match &inner.launch.tools {
+            None => Vec::new(),
+            Some(endpoint) if init.agent_capabilities.mcp_capabilities.http => {
+                vec![wire::tool_server(&endpoint.url, &endpoint.token)]
+            }
+            Some(_) => {
+                inner.shut_down(Duration::ZERO).await;
+                return Err(ProviderError::Failed(format!(
+                    "{} cannot reach an HTTP MCP server, so it cannot use botd's tools for this thread",
+                    agent.name
+                )));
+            }
+        };
         let (native, opened) = if let Some(NativeThreadRef(native)) = &request.resume {
             let has = &init.agent_capabilities;
             let method = if has.session_capabilities.resume.is_some() {
@@ -431,12 +446,12 @@ impl AcpSession {
                 )));
             };
             let answer = self
-                .open_or_stop(method, wire::existing_session(native, cwd))
+                .open_or_stop(method, wire::existing_session(native, cwd, &servers))
                 .await?;
             (native.clone(), answer)
         } else {
             let answer = self
-                .open_or_stop("session/new", wire::new_session(cwd))
+                .open_or_stop("session/new", wire::new_session(cwd, &servers))
                 .await?;
             let native = answer.session_id.clone().ok_or_else(|| {
                 ProviderError::Failed("the agent opened a session with no id".to_owned())

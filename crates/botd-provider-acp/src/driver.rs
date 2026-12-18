@@ -164,7 +164,7 @@ async fn ask(spawn: &Spawn, scratch: &std::path::Path) -> Result<Found, Missing>
             )));
         }
         match transport
-            .call("session/new", wire::new_session(scratch))
+            .call("session/new", wire::new_session(scratch, &[]))
             .await
         {
             Ok(value) => Ok(Found::Ready {
@@ -293,6 +293,7 @@ impl ProviderDriver for AcpDriver {
                 spawn: Arc::clone(&self.spawn),
                 agent: self.agent,
                 cwd: request.cwd,
+                tools: request.tools,
             }))
         })
     }

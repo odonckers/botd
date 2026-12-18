@@ -63,6 +63,13 @@ pub struct Initialized {
 pub struct AgentCapabilities {
     pub load_session: bool,
     pub session_capabilities: SessionCapabilities,
+    pub mcp_capabilities: McpCapabilities,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct McpCapabilities {
+    pub http: bool,
 }
 
 /// Each member is present, as an object, when the agent has the method.
@@ -254,12 +261,26 @@ pub struct PermissionOption {
 }
 
 /// The parameters of the requests botd makes, so each shape is written once.
-pub fn new_session(cwd: &Path) -> Value {
-    json!({"cwd": cwd, "mcpServers": []})
+pub fn new_session(cwd: &Path, servers: &[Value]) -> Value {
+    json!({"cwd": cwd, "mcpServers": servers})
 }
 
-pub fn existing_session(native: &str, cwd: &Path) -> Value {
-    json!({"sessionId": native, "cwd": cwd, "mcpServers": []})
+pub fn existing_session(native: &str, cwd: &Path, servers: &[Value]) -> Value {
+    json!({"sessionId": native, "cwd": cwd, "mcpServers": servers})
+}
+
+/// The name the agent knows botd's tool endpoint by.
+const TOOL_SERVER: &str = "botd";
+
+/// botd's tool endpoint as an HTTP MCP server. It goes to the agent on its
+/// standard input, inside a request, so the token is on no command line.
+pub fn tool_server(url: &str, token: &str) -> Value {
+    json!({
+        "type": "http",
+        "name": TOOL_SERVER,
+        "url": url,
+        "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}],
+    })
 }
 
 pub fn prompt(native: &str, text: &str) -> Value {

@@ -34,7 +34,7 @@ use botd_provider::domain::{
 };
 use botd_provider::{
     EnsureThread, Environment, OpenSession, Probe, ProcessLedger, ProviderDriver, ProviderError,
-    ProviderEvent, ServerInstanceId, Session, ThreadDisposition, TurnInput,
+    ProviderEvent, ServerInstanceId, Session, ThreadDisposition, ToolEndpoint, TurnInput,
 };
 use botd_provider_acp::Settings;
 use serde_json::{Value, json};
@@ -243,11 +243,20 @@ impl Rig {
     }
 
     async fn open_as(&self, trusted: bool) -> Result<Session, ProviderError> {
+        self.open_with(trusted, None).await
+    }
+
+    async fn open_with(
+        &self,
+        trusted: bool,
+        tools: Option<ToolEndpoint>,
+    ) -> Result<Session, ProviderError> {
         self.driver
             .open_session(OpenSession {
                 cwd: self.dir.path().to_owned(),
                 thread: THREAD,
                 trusted,
+                tools,
             })
             .await
     }
@@ -948,4 +957,49 @@ async fn a_silent_agent_holds_the_driver_for_ten_seconds_at_most() {
     let rig = RigSpec::vibe(vec![silent]).build().await;
     assert!(started.elapsed() < Duration::from_secs(13));
     assert!(rig.driver.capabilities().permission_modes.is_empty());
+}
+
+#[tokio::test]
+async fn botds_tool_endpoint_reaches_the_agent_as_an_mcp_server() {
+    let endpoint = ToolEndpoint {
+        url: "http://127.0.0.1:4100/mcp".to_owned(),
+        token: "tok-secret".to_owned(),
+    };
+    let http = r#"{"loadSession":true,"mcpCapabilities":{"http":true}}"#;
+    let session = format!(
+        "{}expect session/new\nreply {}\n",
+        init(http),
+        vibe_session("sess-1", "ask")
+    );
+    let rig = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask")), session])
+        .build()
+        .await;
+    let Session { runtime, .. } = rig.open_with(false, Some(endpoint.clone())).await.unwrap();
+    runtime.ensure_thread(ensure(ASK, None)).await.unwrap();
+    let opened = rig
+        .received()
+        .into_iter()
+        .rfind(|m| m["method"] == "session/new")
+        .unwrap();
+    assert_eq!(
+        opened["params"]["mcpServers"],
+        json!([{
+            "type": "http",
+            "name": "botd",
+            "url": "http://127.0.0.1:4100/mcp",
+            "headers": [{"name": "Authorization", "value": "Bearer tok-secret"}],
+        }])
+    );
+    assert!(rig.env_of(1).values().all(|v| !v.contains("tok-secret")));
+    runtime.close().await;
+
+    // An agent that cannot reach an HTTP MCP server gets no thread, rather
+    // than a thread that silently lacks botd's tools.
+    let session = init(LOAD);
+    let rig = RigSpec::vibe(vec![discovery(&vibe_session("s", "ask")), session])
+        .build()
+        .await;
+    let Session { runtime, .. } = rig.open_with(false, Some(endpoint)).await.unwrap();
+    let refused = runtime.ensure_thread(ensure(ASK, None)).await.unwrap_err();
+    assert!(refused.to_string().contains("HTTP MCP"), "{refused}");
 }
