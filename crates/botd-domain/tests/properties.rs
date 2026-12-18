@@ -701,7 +701,7 @@ proptest! {
                 permission_mode: PermissionMode::Auto,
                 tools: botd_domain::Tools::all(),
                 origin: botd_domain::ThreadOrigin::Session,
-                ask_before: Vec::new(),
+                ..botd_domain::ThreadSpec::for_test()
             },
             role: botd_domain::ThreadRole::Session,
         };

@@ -43,7 +43,7 @@ pub use bot::{
 pub use capability::{
     Capability, Enforcement, Feature, HarnessCapabilities, Steering, ThreadsPerSession,
 };
-pub use config_change::{ConfigChange, ConfigFile, ConfigOutcome};
+pub use config_change::{CONFIGURE, ConfigChange, ConfigFile, ConfigOutcome};
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use hops::Hops;
 pub use id::{
@@ -62,7 +62,10 @@ pub use origin::{Address, DAEMON_ACCOUNT, DaemonName, DeviceName, MAX_CHAIN, Ori
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;
-pub use sessions::{SessionCall, SessionOutcome, SessionRow};
+pub use sessions::{
+    LIST_SESSIONS, LIST_SESSIONS_LIMIT, OPEN_SESSIONS_LIMIT, START_SESSION, SessionList,
+    SessionRow, SessionStarted, StartSession,
+};
 pub use task::{
     JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome,
     TaskPhase, TaskReport, Worker,

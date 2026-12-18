@@ -565,8 +565,9 @@ table! {
         /// a bot may also message it about a task they share.
         oversee: Oversee = r#""none""#, Live, Machine, ACCESS;
         /// What it may do with plain sessions through `bot`: `none`, `start` (open them with
-        /// `bot new`, in a project it names) or `manage` (also list every plain session with
-        /// `bot sessions`). A session it opens runs in no wider a permission mode than its own.
+        /// `bot new`, in a project it names) or `manage` (also list the newest plain sessions
+        /// with `bot sessions`). A session it opens runs in no wider a permission mode than its
+        /// own, and a bot has at most 3 open at once.
         sessions: Sessions = r#""none""#, Live, Machine, ACCESS;
         /// `no`, `ask` (you see the whole file in the decision queue before it is written) or
         /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
@@ -605,9 +606,9 @@ table! {
         /// Given to the agent ahead of the prompt.
         instructions: String = (!), Live, Machine, Held("it is what an agent is told when a session starts from the preset");
         /// Steps that wait for your approval in every thread a bot starts from the preset, on
-        /// top of its bot's own `ask_before` and `[threads] ask_before`: a worker has
-        /// `start_worker`. The list is read when the thread starts, so a change applies to
-        /// threads started afterwards.
+        /// top of its bot's own `ask_before` and `[threads] ask_before`, and the steps the
+        /// thread that started it holds. The list is read when the thread starts, so a change
+        /// applies to threads started afterwards.
         ask_before: Vec<AskStep> = "[]", Live, Machine, Held("it changes which steps wait for your yes in a thread started from the preset");
         /// `profile/model`.
         model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model a session from the preset runs on, and `bot ask` uses the preset you name in `ask.preset`");

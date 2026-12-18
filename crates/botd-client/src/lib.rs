@@ -16,6 +16,7 @@
 //! dropped before its answer is [`CommandError::OutcomeUnknown`] and is
 //! retried with the same command id.
 
+mod agent;
 mod autostart;
 mod mirror;
 mod tasks;
@@ -28,8 +29,7 @@ use std::time::Duration;
 
 use botd_domain::{
     BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, Sequence, SessionCall, SessionOutcome,
-    ThreadCommand, ThreadId,
+    MemoryCall, Mind, ProjectCommand, ProjectId, Sequence, ThreadCommand, ThreadId,
 };
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
@@ -351,11 +351,10 @@ impl Client {
         }
     }
 
-    /// Changes a setting, a key of a bot's or preset's file, or a bot's soul.
-    /// An operator's change is made as it asks. An agent's is checked against
-    /// its bot's `configure` and may wait in the decision queue for the
-    /// person, which the outcome says. A refusal is an error whose message
-    /// says why.
+    /// Changes a setting, a key of a bot's or preset's file, or a bot's soul,
+    /// as the person asks. Only an operator may; an agent runs the
+    /// `configure` command with [`Client::command`]. A refusal is an error
+    /// whose message says why.
     pub async fn configure(&self, change: ConfigChange) -> Result<ConfigOutcome, CommandError> {
         match self.request(RequestBody::Configure { change }).await? {
             ResponseBody::Configured { outcome } => Ok(outcome),
@@ -363,18 +362,7 @@ impl Client {
         }
     }
 
-    /// Opens a plain session or lists them, as an agent for its bot. The call
-    /// is checked against the bot's `sessions` and may wait in the decision
-    /// queue for the person, which the outcome says. A refusal is an error
-    /// whose message says why.
-    pub async fn sessions(&self, call: SessionCall) -> Result<SessionOutcome, CommandError> {
-        match self.request(RequestBody::Sessions { call }).await? {
-            ResponseBody::Sessions { outcome } => Ok(outcome),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    async fn request(&self, body: RequestBody) -> Result<ResponseBody, CommandError> {
+    pub(crate) async fn request(&self, body: RequestBody) -> Result<ResponseBody, CommandError> {
         let (reply, rx) = oneshot::channel();
         self.commands
             .send(Cmd::Request { body, reply })

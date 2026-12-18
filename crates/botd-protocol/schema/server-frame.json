@@ -2844,6 +2844,23 @@
           ]
         },
         {
+          "description": "A text that is shown on one line holds a control character, such as a\nline break.",
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/TextField"
+            },
+            "type": {
+              "type": "string",
+              "const": "control_character"
+            }
+          },
+          "required": [
+            "type",
+            "field"
+          ]
+        },
+        {
           "description": "A text is longer than its field allows.",
           "type": "object",
           "properties": {
@@ -3495,20 +3512,18 @@
           ]
         },
         {
-          "description": "What a `sessions` request did.",
+          "description": "What an `agent_command` request did: what the tool answered.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
-              "const": "sessions"
+              "const": "command_result"
             },
-            "outcome": {
-              "$ref": "#/$defs/SessionOutcome"
-            }
+            "result": true
           },
           "required": [
             "kind",
-            "outcome"
+            "result"
           ]
         },
         {
@@ -3745,90 +3760,6 @@
         "profiles",
         "defaults",
         "asks"
-      ]
-    },
-    "SessionOutcome": {
-      "description": "What a call did.",
-      "oneOf": [
-        {
-          "description": "The session was opened. Opening the same session again, in the same\nturn, names the same thread.",
-          "type": "object",
-          "properties": {
-            "result": {
-              "type": "string",
-              "const": "started"
-            },
-            "thread": {
-              "$ref": "#/$defs/ThreadId"
-            }
-          },
-          "required": [
-            "result",
-            "thread"
-          ]
-        },
-        {
-          "description": "The call waits for the person's yes in the decision queue, which holds\nthe whole step.",
-          "type": "object",
-          "properties": {
-            "decision": {
-              "$ref": "#/$defs/DecisionId"
-            },
-            "result": {
-              "type": "string",
-              "const": "waiting"
-            }
-          },
-          "required": [
-            "result",
-            "decision"
-          ]
-        },
-        {
-          "description": "The sessions the bot may see.",
-          "type": "object",
-          "properties": {
-            "result": {
-              "type": "string",
-              "const": "listed"
-            },
-            "sessions": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/SessionRow"
-              }
-            }
-          },
-          "required": [
-            "result",
-            "sessions"
-          ]
-        }
-      ]
-    },
-    "SessionRow": {
-      "description": "One plain session in a list.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/ThreadId"
-        },
-        "last_activity_at": {
-          "$ref": "#/$defs/Timestamp"
-        },
-        "project": {
-          "description": "The root of the project the session runs in.",
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "title",
-        "project",
-        "last_activity_at"
       ]
     },
     "ShellChange": {
@@ -4582,6 +4513,11 @@
           "const": "setting_key"
         },
         {
+          "description": "A folder an agent names, as an absolute path.",
+          "type": "string",
+          "const": "path"
+        },
+        {
           "description": "The value a setting is changed to.",
           "type": "string",
           "const": "setting"
@@ -4603,7 +4539,7 @@
         "ask_before": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/GatedTool"
           }
         },
         "created_at": {
@@ -4643,6 +4579,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/NativeBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opened_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
             },
             {
               "type": "null"
@@ -4742,14 +4688,25 @@
           "type": "object",
           "properties": {
             "ask_before": {
-              "description": "The steps the preset the thread started from holds for the person's\nyes, as the preset's `ask_before` named them when the thread started.\nEmpty for a thread that started from no preset, and for every thread\nrecorded before presets held steps.",
+              "description": "The steps held for the person's yes in this thread on top of its\nbot's: what the preset the thread started from holds, and what the\nthread that started it held. Empty for a thread that started from no\npreset and no parent that held any, and for every thread recorded\nbefore presets held steps.",
               "type": "array",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/GatedTool"
               }
             },
             "model": {
               "$ref": "#/$defs/ModelSelection"
+            },
+            "opened_by": {
+              "description": "The bot that opened the thread, for a plain session a bot's agent\nopened. Absent for a session a person opened, and for every thread\nrecorded before bots opened sessions.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BotId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "origin": {
               "$ref": "#/$defs/ThreadOrigin",

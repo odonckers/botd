@@ -607,6 +607,28 @@
       "type": "string",
       "format": "uuid"
     },
+    "GatedTool": {
+      "description": "The tools an agent calls whose step botd can hold for the person's yes.\nEach is the tool's name on the agent tool endpoint.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "start_worker",
+            "start_session",
+            "message_bot",
+            "hand_off_task",
+            "escalate",
+            "create_bot",
+            "configure"
+          ]
+        },
+        {
+          "description": "A step a newer botd wrote, which this one does not know. Its approval\ndoes nothing and says so.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
     "ItemId": {
       "description": "One transcript item: a message, reasoning, a tool call, a file change or a plan.",
       "type": "string",
@@ -1461,20 +1483,23 @@
           ]
         },
         {
-          "description": "Opens a plain session or lists them, as the bot an agent runs for. It\nis an agent's request: the person opens a session with a thread\ncommand. The bot's `sessions` says whether the call is allowed, and its\n`ask_before` whether the person says yes first.",
+          "description": "Runs one command of `bot` as the bot an agent runs for: `configure`,\n`start_session` or `list_sessions`, with the arguments the tool takes.\nIt is an agent's request, answered by the same code the agent tool\nendpoint calls, so a command has the rules and the held steps of the\ntool.",
           "type": "object",
           "properties": {
-            "call": {
-              "$ref": "#/$defs/SessionCall"
+            "arguments": {
+              "default": null
             },
             "method": {
               "type": "string",
-              "const": "sessions"
+              "const": "agent_command"
+            },
+            "tool": {
+              "type": "string"
             }
           },
           "required": [
             "method",
-            "call"
+            "tool"
           ]
         }
       ]
@@ -1505,51 +1530,6 @@
       "type": "integer",
       "format": "uint64",
       "minimum": 0
-    },
-    "SessionCall": {
-      "description": "What an agent asks of plain sessions.",
-      "oneOf": [
-        {
-          "description": "Opens a session on the project at `project`, an absolute folder on\nthe server's machine, and starts it working on `prompt`.",
-          "type": "object",
-          "properties": {
-            "call": {
-              "type": "string",
-              "const": "start"
-            },
-            "project": {
-              "type": "string"
-            },
-            "prompt": {
-              "type": "string"
-            },
-            "title": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "call",
-            "project",
-            "prompt"
-          ]
-        },
-        {
-          "description": "Lists every plain session, newest first.",
-          "type": "object",
-          "properties": {
-            "call": {
-              "type": "string",
-              "const": "list"
-            }
-          },
-          "required": [
-            "call"
-          ]
-        }
-      ]
     },
     "SubscriptionId": {
       "description": "A subscription's id on one connection. The client picks it in the\nsubscribe request, so frames for the subscription can arrive before the\nresponse does.",
@@ -1605,14 +1585,25 @@
           "type": "object",
           "properties": {
             "ask_before": {
-              "description": "The steps the preset the thread started from holds for the person's\nyes, as the preset's `ask_before` named them when the thread started.\nEmpty for a thread that started from no preset, and for every thread\nrecorded before presets held steps.",
+              "description": "The steps held for the person's yes in this thread on top of its\nbot's: what the preset the thread started from holds, and what the\nthread that started it held. Empty for a thread that started from no\npreset and no parent that held any, and for every thread recorded\nbefore presets held steps.",
               "type": "array",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/GatedTool"
               }
             },
             "model": {
               "$ref": "#/$defs/ModelSelection"
+            },
+            "opened_by": {
+              "description": "The bot that opened the thread, for a plain session a bot's agent\nopened. Absent for a session a person opened, and for every thread\nrecorded before bots opened sessions.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BotId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "origin": {
               "$ref": "#/$defs/ThreadOrigin",

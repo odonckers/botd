@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use botd_config::value::AskStep;
 use botd_domain::{
-    Address, BotEngineCommand, BotId, BotStream, CommandId, DecisionId, EngineCommand, Hops,
-    Origin, Rejection, ThreadId, ThreadStream, TurnId,
+    Address, BotEngineCommand, BotId, BotStream, CommandId, DecisionId, EngineCommand, GatedTool,
+    Hops, Origin, Rejection, ThreadId, ThreadStream, TurnId,
 };
 use botd_store::{EventRef, Outcome, ThreadView};
 use tokio::sync::oneshot;
@@ -138,12 +138,21 @@ impl Caller {
     /// `ask_before`, what `[threads]` holds for every bot, and what the
     /// preset the thread started from holds, as it said when the thread
     /// started.
-    pub(super) fn holds(&self, step: AskStep) -> bool {
+    pub(super) fn holds(&self, step: AskStep, gate: GatedTool) -> bool {
         self.directory.holds(&self.decl, step)
             || self
                 .stream
                 .thread()
-                .is_some_and(|t| t.ask_before().iter().any(|held| held == step.as_str()))
+                .is_some_and(|t| t.ask_before().contains(&gate))
+    }
+
+    /// The steps held in this caller's thread on top of its bot's, which a
+    /// thread it starts holds too: a step held for a thread is held for every
+    /// thread below it.
+    pub(super) fn held_here(&self) -> Vec<GatedTool> {
+        self.stream
+            .thread()
+            .map_or_else(Vec::new, |t| t.ask_before().to_vec())
     }
 
     /// An id for what the same call from the same thread is, whatever

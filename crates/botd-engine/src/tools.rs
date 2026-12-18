@@ -35,7 +35,7 @@ mod configure;
 mod create;
 mod decisions;
 mod gate;
-mod preset;
+mod plan;
 mod reach;
 mod session;
 mod step;
@@ -47,7 +47,6 @@ mod tests;
 
 pub(crate) use caller::Caller;
 use caller::open_tasks;
-pub use session::SessionError;
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d74_6f6c_7300_0000_0000_0001);
 
@@ -69,10 +68,12 @@ pub enum AgentTool {
     /// A change to a setting, a bot's file or a soul. It is reached through
     /// `bot`, which the server answers as the bot, and is not on the endpoint.
     Configure,
-    /// Opening a plain session, and listing them. It is reached through
-    /// `bot`, which the server answers as the bot, and is not on the
-    /// endpoint.
+    /// Opening a plain session. It is reached through `bot`, which the
+    /// server answers as the bot, and is not on the endpoint.
     StartSession,
+    /// Listing the plain sessions. It is reached through `bot`, as
+    /// [`AgentTool::StartSession`] is.
+    ListSessions,
 }
 
 /// How an agent reaches a tool.
@@ -98,7 +99,7 @@ struct Facts {
 
 impl AgentTool {
     /// Every tool, in the order the endpoint lists them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::StartWorker,
         Self::MessageThread,
         Self::RaiseDecision,
@@ -113,6 +114,7 @@ impl AgentTool {
         Self::CreateBot,
         Self::Configure,
         Self::StartSession,
+        Self::ListSessions,
     ];
 
     const fn facts(self) -> Facts {
@@ -168,7 +170,7 @@ impl AgentTool {
             Self::Configure => Facts {
                 reach: Reach::Command,
                 ..facts(
-                    "configure",
+                    botd_domain::CONFIGURE,
                     true,
                     Some((AskStep::Configure, GatedTool::Configure)),
                 )
@@ -176,10 +178,14 @@ impl AgentTool {
             Self::StartSession => Facts {
                 reach: Reach::Command,
                 ..facts(
-                    "start_session",
+                    botd_domain::START_SESSION,
                     true,
                     Some((AskStep::StartSession, GatedTool::StartSession)),
                 )
+            },
+            Self::ListSessions => Facts {
+                reach: Reach::Command,
+                ..facts(botd_domain::LIST_SESSIONS, true, None)
             },
         }
     }
@@ -204,10 +210,35 @@ impl AgentTool {
         })
     }
 
+    /// The gates `steps` of an `ask_before` list hold, each once, in the
+    /// order the steps name them. A step holds every tool it is the step of:
+    /// `message_bot` holds an escalation too.
+    pub(crate) fn gates(steps: &[AskStep]) -> Vec<GatedTool> {
+        let mut gates = Vec::new();
+        for step in steps {
+            for tool in Self::ALL {
+                if let Some((held, gate)) = tool.facts().held_as
+                    && held == *step
+                    && !gates.contains(&gate)
+                {
+                    gates.push(gate);
+                }
+            }
+        }
+        gates
+    }
+
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|tool| tool.on_endpoint() && tool.name() == name)
+    }
+
+    /// The tool `bot` reaches under this name, which is on no endpoint.
+    pub fn command(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|tool| !tool.on_endpoint() && tool.name() == name)
     }
 
     pub const fn name(self) -> &'static str {
@@ -276,8 +307,12 @@ impl AgentTool {
                  `configure` reaches. Run through `bot config` and `bot soul`, not on the endpoint."
             }
             Self::StartSession => {
-                "Open a plain session on a project and list sessions, as far as your `sessions` \
-                 reaches. Run through `bot new` and `bot sessions`, not on the endpoint."
+                "Open a plain session on a project, as far as your `sessions` reaches. Run \
+                 through `bot new`, not on the endpoint."
+            }
+            Self::ListSessions => {
+                "List the plain sessions, as far as your `sessions` reaches. Run through \
+                 `bot sessions`, not on the endpoint."
             }
         }
     }
@@ -315,13 +350,13 @@ impl AgentTool {
             Self::RaiseDecision => schema_of::<decisions::RaiseDecision>(),
             Self::WithdrawDecision => schema_of::<decisions::WithdrawDecision>(),
             Self::FileCapture => schema_of::<decisions::FileCapture>(),
-            Self::ListBots => schema_of::<reach::ListBots>(),
+            Self::ListBots | Self::ListSessions => schema_of::<reach::ListBots>(),
             Self::MessageBot => schema_of::<reach::MessageBot>(),
             Self::HandOffTask => schema_of::<reach::HandOffTask>(),
             Self::Escalate => schema_of::<reach::Escalate>(),
             Self::CreateBot => schema_of::<create::CreateBot>(),
             Self::Configure => schema_of::<botd_domain::ConfigChange>(),
-            Self::StartSession => schema_of::<botd_domain::SessionCall>(),
+            Self::StartSession => schema_of::<botd_domain::StartSession>(),
         }
     }
 }
@@ -420,12 +455,21 @@ impl Drop for ToolGrant {
     }
 }
 
-/// Why a tool did not do what it was asked.
+/// Why a tool did not do what it was asked. Each sentence tells the agent
+/// what is wrong and what it can do. The variant says what kind of refusal it
+/// is, which the wire turns into one code for every command of `bot`.
 #[derive(Debug)]
 pub enum ToolError {
-    /// The tool refused. The sentence tells the agent what is wrong and what
-    /// it can do.
+    /// The caller's access, or the kind of thread asking, does not allow it,
+    /// or a limit stops it.
     Refused(String),
+    /// What the call says is not valid: a text over its limit, arguments that
+    /// do not fit the tool.
+    Invalid(String),
+    /// A change to a setting that is not valid, or that a file changed under.
+    InvalidConfig(String),
+    /// The project is not a folder on the server's machine.
+    ProjectNotFound(String),
     /// The engine could not do it now. What failed is in botd's log, not in
     /// what the agent reads.
     Unavailable,
@@ -434,7 +478,10 @@ pub enum ToolError {
 impl fmt::Display for ToolError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused(why) => f.write_str(why),
+            Self::Refused(why)
+            | Self::Invalid(why)
+            | Self::InvalidConfig(why)
+            | Self::ProjectNotFound(why) => f.write_str(why),
             Self::Unavailable => f.write_str("botd could not do that now. Try again in a moment."),
         }
     }
@@ -446,10 +493,10 @@ impl From<crate::configure::ConfigError> for ToolError {
     fn from(error: crate::configure::ConfigError) -> Self {
         use crate::configure::ConfigError;
         match error {
-            ConfigError::Invalid(why)
-            | ConfigError::Usage(why)
-            | ConfigError::Stale(why)
-            | ConfigError::Forbidden(why) => Self::Refused(why),
+            ConfigError::Invalid(why) | ConfigError::Usage(why) | ConfigError::Stale(why) => {
+                Self::InvalidConfig(why)
+            }
+            ConfigError::Forbidden(why) => Self::Refused(why),
             ConfigError::Unavailable => Self::Unavailable,
         }
     }
@@ -506,11 +553,19 @@ impl Engine {
     ) -> Result<Value, ToolError> {
         let seat = self.seat(thread).await?;
         if !seat.audience.allows(tool) {
-            return refuse(format!(
-                "Only the bot's own thread can call `{}`. A worker reports by its last message, \
-                 which the bot reads.",
-                tool.name()
-            ));
+            return refuse(if tool.on_endpoint() {
+                format!(
+                    "Only the bot's own thread can call `{}`. A worker reports by its last \
+                     message, which the bot reads.",
+                    tool.name()
+                )
+            } else {
+                format!(
+                    "This command is the bot's own: a worker cannot run `{}`. Say in your last \
+                     message what should happen, and your bot decides.",
+                    tool.name()
+                )
+            });
         }
         let caller = seat.in_turn(self).await?;
         self.run_tool(&caller, tool, arguments).await
@@ -537,8 +592,13 @@ impl Engine {
                 serde_json::to_value(outcome).map_err(|_| ToolError::Unavailable)
             }
             AgentTool::StartSession => {
-                let outcome = self.session_call(caller, read(tool, arguments)?).await?;
+                let outcome = self.start_session(caller, read(tool, arguments)?).await?;
                 serde_json::to_value(outcome).map_err(|_| ToolError::Unavailable)
+            }
+            AgentTool::ListSessions => {
+                read::<reach::ListBots>(tool, arguments)?;
+                let list = self.list_sessions(caller).await?;
+                serde_json::to_value(list).map_err(|_| ToolError::Unavailable)
             }
             AgentTool::StartWorker => self.start_worker(caller, read(tool, arguments)?).await,
             AgentTool::MessageThread => self.message_thread(caller, read(tool, arguments)?).await,

@@ -10,7 +10,7 @@ use std::time::Duration;
 use botd_client::domain::{
     CommandId, ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
-use botd_client::domain::{SessionCall, SessionOutcome};
+use botd_client::domain::{START_SESSION, SessionStarted, StartSession};
 use botd_client::protocol::{CommandOutcome, Role, ShellSnapshot, ThreadSummary};
 use botd_client::{AutoStart, Client, CommandError, ConnectOptions, SyncState, command_id};
 use botd_config::{Config, Dir, Location, XdgPaths};
@@ -228,6 +228,7 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
                 tools: botd_client::domain::Tools::all(),
                 origin: botd_client::domain::ThreadOrigin::Session,
                 ask_before: Vec::new(),
+                opened_by: None,
             },
         };
         accepted(
@@ -265,25 +266,24 @@ async fn agent_new(
 ) -> Result<(), Failed> {
     let prompt = prompt
         .ok_or_else(|| fail("give the session its first message, as words or on standard input"))?;
-    let call = SessionCall::Start {
+    let call = StartSession {
         project: root.to_string_lossy().into_owned(),
         title,
         prompt,
     };
-    match client.sessions(call).await {
-        Ok(SessionOutcome::Started { thread }) => {
+    match client.command(START_SESSION, &call).await {
+        Ok(SessionStarted::Started { thread }) => {
             println!("{thread}");
             eprintln!("started a session in {}", root.display());
             Ok(())
         }
-        Ok(SessionOutcome::Waiting { decision }) => {
+        Ok(SessionStarted::Waiting { decision }) => {
             println!(
                 "waiting: the session needs the person's yes first, and is decision {decision} \
                  in their queue. Go on with other work: you are told what came of it."
             );
             Ok(())
         }
-        Ok(SessionOutcome::Listed { .. }) => Err(fail("the server listed sessions instead")),
         Err(CommandError::Server { message, .. }) => Err(fail(message)),
         Err(e) => Err(fail(e)),
     }

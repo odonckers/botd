@@ -18,10 +18,10 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::activity;
+use crate::agent_command;
 use crate::captures;
 use crate::configure;
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
-use crate::sessions;
 use crate::tasks;
 
 /// How long a quiet side waits before it sends a heartbeat, unless
@@ -98,9 +98,9 @@ fn no_origin(id: CallId) -> ServerFrame {
 ///
 /// An agent may describe the server and read the activity of its own
 /// thread, which the request handler scopes to the thread the ledger names
-/// for its process. It may also ask to `configure`, which the engine checks
-/// against the access of its bot. It reads nothing else, and changes nothing
-/// but that.
+/// for its process. It may also run a command of `bot` with `agent_command`,
+/// which the engine checks against the access of its bot. It reads nothing
+/// else, and changes nothing but that.
 ///
 /// An observer is a peer the server could not identify. It may read the
 /// event log, as before, but not the activity log, which holds more than
@@ -115,16 +115,15 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::ItemOutput { .. }
         | RequestBody::ReadTask { .. } => reader,
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
-        RequestBody::QueryActivity { .. } | RequestBody::Configure { .. } => {
-            matches!(role, Role::Operator | Role::Agent)
-        }
-        RequestBody::Sessions { .. } => role == Role::Agent,
+        RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
+        RequestBody::AgentCommand { .. } => role == Role::Agent,
         RequestBody::ThreadCommand { .. }
         | RequestBody::ProjectCommand { .. }
         | RequestBody::BotCommand { .. }
         | RequestBody::SubmitTask { .. }
         | RequestBody::Capture { .. }
         | RequestBody::CurateMemory { .. }
+        | RequestBody::Configure { .. }
         | RequestBody::PruneActivity { .. } => role == Role::Operator,
     }
 }
@@ -351,9 +350,10 @@ async fn request(
             id,
             configure::answer(&context.engine, caller, by, change).await,
         ),
-        RequestBody::Sessions { call } => {
-            reply(id, sessions::answer(&context.engine, caller, call).await)
-        }
+        RequestBody::AgentCommand { tool, arguments } => reply(
+            id,
+            agent_command::answer(&context.engine, caller, &tool, arguments).await,
+        ),
         RequestBody::QueryActivity { query } => reply(
             id,
             activity::query(&context.engine, caller, log_turn, query).await,
@@ -705,7 +705,7 @@ mod tests {
     /// A change of settings is made by a person, or by an agent held to its
     /// bot's access; an observer only reads, and a stranger does nothing.
     #[test]
-    fn a_configure_request_is_for_operators_and_agents_alone() {
+    fn a_configure_request_is_for_operators_alone_and_an_agent_uses_the_command() {
         use botd_domain::{ConfigChange, ConfigFile};
         let change = RequestBody::Configure {
             change: ConfigChange::Unset {
@@ -715,11 +715,23 @@ mod tests {
         };
         for (role, may) in [
             (Role::Operator, true),
-            (Role::Agent, true),
+            (Role::Agent, false),
             (Role::Observer, false),
             (Role::Unknown, false),
         ] {
             assert_eq!(allowed(role, &change), may, "{role:?}");
+        }
+        let command = RequestBody::AgentCommand {
+            tool: "configure".to_owned(),
+            arguments: serde_json::json!({}),
+        };
+        for (role, may) in [
+            (Role::Operator, false),
+            (Role::Agent, true),
+            (Role::Observer, false),
+            (Role::Unknown, false),
+        ] {
+            assert_eq!(allowed(role, &command), may, "{role:?}");
         }
     }
 

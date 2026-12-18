@@ -23,7 +23,8 @@ fn the_agent_reference_says_how_to_open_a_session_and_what_it_needs() {
     assert!(reference.status.success());
     let text = String::from_utf8_lossy(&reference.stdout).into_owned();
     for needle in [
-        "Sessions: `bot new`",
+        "Sessions: `bot new [--project <folder>] <prompt>`",
+        "at most 3 open sessions",
         "`sessions` is `start`",
         "`start_session`",
     ] {

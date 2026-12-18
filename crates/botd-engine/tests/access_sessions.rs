@@ -5,11 +5,11 @@ mod support;
 
 use botd_config::BotDocument;
 use botd_config::value::{AskStep, Sessions};
-use botd_domain::{SessionCall, SessionOutcome, ThreadId};
-use botd_engine::{AgentTool, Engine, SessionError, ToolError};
-use serde_json::json;
+use botd_domain::ThreadId;
+use botd_engine::{AgentTool, Engine, ToolError};
+use serde_json::{Value, json};
 use support::configure::{bot, configure, set};
-use support::standing::{in_turn, open_decisions, prompts, running_worker, tool};
+use support::standing::{id_in, open_decisions, prompts, refused, running_worker, tool};
 use support::team::{ALICE, answer, team, team_making, working_task};
 use support::{Env, state_of, wait_until_on};
 
@@ -18,26 +18,21 @@ fn fake_harness() {
     support::fake_harness();
 }
 
-fn start(project: &std::path::Path, prompt: &str) -> SessionCall {
-    SessionCall::Start {
-        project: project.to_string_lossy().into_owned(),
-        title: None,
-        prompt: prompt.to_owned(),
-    }
+fn start(project: &std::path::Path, prompt: &str) -> Value {
+    json!({"project": project.to_string_lossy(), "prompt": prompt})
 }
 
-async fn ask(
-    engine: &Engine,
-    thread: ThreadId,
-    call: SessionCall,
-) -> Result<SessionOutcome, SessionError> {
-    in_turn(engine, thread).await;
-    engine.sessions_for_agent(thread, call).await
+async fn ask(engine: &Engine, thread: ThreadId, call: Value) -> Result<Value, ToolError> {
+    tool(engine, thread, AgentTool::StartSession, call).await
 }
 
-fn started(outcome: Result<SessionOutcome, SessionError>) -> ThreadId {
+async fn list(engine: &Engine, thread: ThreadId) -> Result<Value, ToolError> {
+    tool(engine, thread, AgentTool::ListSessions, json!({})).await
+}
+
+fn started(outcome: Result<Value, ToolError>) -> ThreadId {
     match outcome {
-        Ok(SessionOutcome::Started { thread }) => thread,
+        Ok(answer) if answer["result"] == "started" => id_in(&answer, "thread"),
         other => panic!("a started session, got {other:?}"),
     }
 }
@@ -100,18 +95,12 @@ async fn a_bot_without_sessions_is_refused_and_opens_nothing() {
     .await;
 
     for bot in [alice, bob] {
-        let refused = ask(&engine, bot, start(&shop, "Go.")).await;
-        assert!(
-            matches!(&refused, Err(SessionError::Forbidden(why)) if why.contains("sessions")),
-            "{refused:?}"
-        );
+        let result = ask(&engine, bot, start(&shop, "Go.")).await;
+        assert!(refused(&result, "sessions"), "{result:?}");
     }
     support::wait_no_pending_effects(&engine).await;
-    let listed = engine.sessions_for_agent(alice, SessionCall::List).await;
-    assert!(
-        matches!(listed, Err(SessionError::Forbidden(_))),
-        "{listed:?}"
-    );
+    let listed = list(&engine, alice).await;
+    assert!(matches!(listed, Err(ToolError::Refused(_))), "{listed:?}");
     engine.shutdown().await;
 }
 
@@ -132,19 +121,25 @@ async fn listing_sessions_takes_manage_and_start_is_not_enough() {
     .await;
 
     let session = started(ask(&engine, alice, start(&shop, "Look around.")).await);
-    let refused = ask(&engine, alice, SessionCall::List).await;
-    assert!(
-        matches!(&refused, Err(SessionError::Forbidden(why)) if why.contains("manage")),
-        "{refused:?}"
-    );
-    let Ok(SessionOutcome::Listed { sessions }) = ask(&engine, bob, SessionCall::List).await else {
-        panic!("bob lists sessions");
-    };
-    let row = sessions
+    let result = list(&engine, alice).await;
+    assert!(refused(&result, "manage"), "{result:?}");
+    let listed = list(&engine, bob).await.expect("bob lists sessions");
+    let row = listed["sessions"]
+        .as_array()
+        .unwrap()
         .iter()
-        .find(|s| s.id == session)
+        .find(|s| s["id"] == json!(session))
         .expect("the session is listed");
-    assert!(row.project.ends_with("shop"), "{}", row.project);
+    assert!(row["project"].as_str().unwrap().ends_with("shop"), "{row}");
+    let opened = state_of(&engine, session)
+        .await
+        .thread()
+        .unwrap()
+        .opened_by();
+    assert!(
+        opened.is_some(),
+        "the session records the bot that opened it"
+    );
     engine.shutdown().await;
 }
 
@@ -162,11 +157,25 @@ async fn a_session_needs_a_prompt_and_a_project_that_is_a_folder() {
 
     let missing = ask(&engine, alice, start(&dir.path().join("nowhere"), "Go.")).await;
     assert!(
-        matches!(missing, Err(SessionError::ProjectNotFound(_))),
+        matches!(missing, Err(ToolError::ProjectNotFound(_))),
         "{missing:?}"
     );
     let empty = ask(&engine, alice, start(&shop, "")).await;
-    assert!(matches!(empty, Err(SessionError::Invalid(_))), "{empty:?}");
+    assert!(matches!(empty, Err(ToolError::Invalid(_))), "{empty:?}");
+    // A new line in a field, or a way up out of the folder, is refused
+    // before anything waits or opens.
+    let lines = ask(&engine, alice, start(&shop, "Go.\u{1b}[31m")).await;
+    assert!(matches!(lines, Err(ToolError::Invalid(_))), "{lines:?}");
+    let up = shop.join("..").join("shop");
+    let dots = ask(&engine, alice, start(&up, "Go.")).await;
+    assert!(
+        matches!(
+            dots,
+            Err(ToolError::Invalid(_) | ToolError::ProjectNotFound(_))
+        ),
+        "{dots:?}"
+    );
+    assert_eq!(open_decisions(&engine, alice).await, []);
     engine.shutdown().await;
 }
 
@@ -184,11 +193,10 @@ async fn a_worker_opens_no_session() {
 
     let task = working_task(&engine, ALICE, "alice", 40).await;
     let worker = running_worker(&engine, alice, task).await;
-    let refused = engine.sessions_for_agent(worker, start(&shop, "Go.")).await;
-    assert!(
-        matches!(refused, Err(SessionError::Forbidden(_))),
-        "{refused:?}"
-    );
+    let result = engine
+        .call_tool(worker, AgentTool::StartSession, Some(start(&shop, "Go.")))
+        .await;
+    assert!(matches!(result, Err(ToolError::Refused(_))), "{result:?}");
     engine.shutdown().await;
 }
 
@@ -200,11 +208,11 @@ async fn a_held_session_waits_for_the_person_and_opens_once_when_approved() {
     let table = "[access]\nsessions = \"manage\"\nask_before = [\"start_session\"]\n";
     let (engine, [alice, ..]) = team(&env, dir.path(), [table, "", ""]).await;
 
-    let Ok(SessionOutcome::Waiting { decision }) =
-        ask(&engine, alice, start(&shop, "Fix the checkout test.")).await
-    else {
-        panic!("the session waits");
-    };
+    let waiting = ask(&engine, alice, start(&shop, "Fix the checkout test."))
+        .await
+        .unwrap();
+    assert_eq!(waiting["result"], "waiting");
+    let decision = id_in(&waiting, "decision");
     let open = open_decisions(&engine, alice).await;
     assert_eq!(open.len(), 1, "{open:?}");
     assert_eq!(
@@ -235,10 +243,9 @@ async fn a_denied_session_never_opens() {
     let table = "[access]\nsessions = \"manage\"\nask_before = [\"start_session\"]\n";
     let (engine, [alice, ..]) = team(&env, dir.path(), [table, "", ""]).await;
 
-    let Ok(SessionOutcome::Waiting { decision }) = ask(&engine, alice, start(&shop, "Go.")).await
-    else {
-        panic!("the session waits");
-    };
+    let waiting = ask(&engine, alice, start(&shop, "Go.")).await.unwrap();
+    assert_eq!(waiting["result"], "waiting");
+    let decision = id_in(&waiting, "decision");
     answer(&engine, alice, 71, decision, "deny").await;
     support::wait_no_pending_effects(&engine).await;
     assert_eq!(sessions_of(&engine, alice).await, []);
@@ -258,19 +265,19 @@ async fn a_server_wide_hold_applies_to_a_bot_that_names_none() {
     )
     .await;
     let waiting = ask(&engine, alice, start(&shop, "Go.")).await;
-    assert!(
-        matches!(waiting, Ok(SessionOutcome::Waiting { .. })),
-        "{waiting:?}"
-    );
+    assert_eq!(waiting.unwrap()["result"], "waiting");
     engine.shutdown().await;
 }
 
 /// The ids of the plain sessions `bot` may list, for a bot that manages.
 async fn sessions_of(engine: &Engine, bot: ThreadId) -> Vec<ThreadId> {
-    match ask(engine, bot, SessionCall::List).await {
-        Ok(SessionOutcome::Listed { sessions }) => sessions.into_iter().map(|s| s.id).collect(),
-        other => panic!("a list, got {other:?}"),
-    }
+    let listed = list(engine, bot).await.expect("a list");
+    listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| id_in(s, "id"))
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -313,5 +320,73 @@ async fn a_bot_never_gives_a_bot_more_sessions_than_it_has() {
     // As wide as its own is a change a person approves, like any access.
     let same = configure(&engine, alice, set(&bot("bob"), "access.sessions", "start")).await;
     assert_eq!(same.unwrap()["result"], "waiting");
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_has_at_most_three_open_sessions_and_a_held_one_counts_when_it_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let shop = project(dir.path());
+    let (engine, [alice, ..]) = team(
+        &env,
+        dir.path(),
+        ["[access]\nsessions = \"manage\"\n", "", ""],
+    )
+    .await;
+
+    for n in 0..3 {
+        let prompt = format!("Look at part {n}.");
+        started(ask(&engine, alice, start(&shop, &prompt)).await);
+    }
+    let fourth = ask(&engine, alice, start(&shop, "One more.")).await;
+    assert!(refused(&fourth, "3 sessions"), "{fourth:?}");
+    assert_eq!(open_decisions(&engine, alice).await, []);
+    assert_eq!(sessions_of(&engine, alice).await.len(), 3);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_sessions_is_not_held_by_start_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let table = "[access]\nsessions = \"manage\"\nask_before = [\"start_session\"]\n";
+    let (engine, [alice, ..]) = team(&env, dir.path(), [table, "", ""]).await;
+
+    let listed = list(&engine, alice).await.expect("a list, not a hold");
+    assert_eq!(listed["sessions"], json!([]));
+    assert_eq!(open_decisions(&engine, alice).await, []);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_approval_shows_the_resolved_folder_and_a_folder_that_resolves_elsewhere_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let shop = project(dir.path());
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&shop, &link).unwrap();
+    let table = "[access]\nsessions = \"manage\"\nask_before = [\"start_session\"]\n";
+    let (engine, [alice, ..]) = team(&env, dir.path(), [table, "", ""]).await;
+
+    let waiting = ask(&engine, alice, start(&link, "Go.")).await.unwrap();
+    let decision = id_in(&waiting, "decision");
+    let open = open_decisions(&engine, alice).await;
+    let resolved = shop.canonicalize().unwrap();
+    assert!(
+        open[0].question().contains(&*resolved.to_string_lossy()),
+        "{}",
+        open[0].question()
+    );
+
+    // The approved folder is replaced by a link to another by the time the
+    // person says yes: it resolves elsewhere, so nothing opens.
+    std::fs::rename(&shop, dir.path().join("shop-moved")).unwrap();
+    std::os::unix::fs::symlink(&other, &shop).unwrap();
+    answer(&engine, alice, 72, decision, "approve").await;
+    support::wait_no_pending_effects(&engine).await;
+    assert_eq!(sessions_of(&engine, alice).await, []);
     engine.shutdown().await;
 }

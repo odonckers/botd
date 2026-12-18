@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::hops::Hops;
 use crate::id::{
-    InboxId, ItemId, NativeThreadRef, ProfileId, ProjectId, RequestId, StreamVersion, ThreadId,
-    Timestamp, TurnId,
+    BotId, InboxId, ItemId, NativeThreadRef, ProfileId, ProjectId, RequestId, StreamVersion,
+    ThreadId, Timestamp, TurnId,
 };
 use crate::rejection::Rejection;
 
-use super::{Decision, InboxEntry};
+use super::{Decision, GatedTool, InboxEntry};
 use crate::vocab::{
     ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode, Priming,
     RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnCheckpoint,
@@ -413,7 +413,8 @@ pub struct Thread {
     pub(super) permission_mode: PermissionMode,
     pub(super) tools: Tools,
     pub(super) origin: ThreadOrigin,
-    pub(super) ask_before: Vec<String>,
+    pub(super) ask_before: Vec<GatedTool>,
+    pub(super) opened_by: Option<BotId>,
     pub(super) role: ThreadRole,
     pub(super) native: Option<NativeBinding>,
     pub(super) archived: bool,
@@ -470,10 +471,15 @@ impl Thread {
         self.origin
     }
 
-    /// The steps the preset the thread started from holds for the person's
-    /// yes.
-    pub fn ask_before(&self) -> &[String] {
+    /// The steps held for the person's yes in this thread on top of its
+    /// bot's.
+    pub fn ask_before(&self) -> &[GatedTool] {
         &self.ask_before
+    }
+
+    /// The bot that opened the thread, for a session a bot's agent opened.
+    pub const fn opened_by(&self) -> Option<BotId> {
+        self.opened_by
     }
 
     /// What the thread is for: a session, or part of a bot.
@@ -493,6 +499,7 @@ impl Thread {
             tools: self.tools.clone(),
             origin: self.origin,
             ask_before: self.ask_before.clone(),
+            opened_by: self.opened_by,
         }
     }
 

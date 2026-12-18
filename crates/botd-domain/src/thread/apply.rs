@@ -44,6 +44,7 @@ impl ThreadStream {
                 tools: spec.tools.clone(),
                 origin: spec.origin,
                 ask_before: spec.ask_before.clone(),
+                opened_by: spec.opened_by,
                 role: *role,
                 native: None,
                 archived: false,

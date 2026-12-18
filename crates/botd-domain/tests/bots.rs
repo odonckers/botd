@@ -29,7 +29,7 @@ fn spec(profile: &str) -> ThreadSpec {
         permission_mode: PermissionMode::Auto,
         tools: Tools::all(),
         origin: ThreadOrigin::Session,
-        ask_before: Vec::new(),
+        ..ThreadSpec::for_test()
     }
 }
 

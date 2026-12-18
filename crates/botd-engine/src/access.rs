@@ -18,7 +18,7 @@ use botd_config::schema::Access;
 use botd_config::value::{
     AskStep, ConfigureTarget, CreateBots, Name, Oversee, ReportsTo, Sessions, SoulPolicy, Target,
 };
-use botd_domain::{BotId, BotStream, Hops, PermissionMode, ThreadId};
+use botd_domain::{BotId, BotStream, Hops, ModelSelection, PermissionMode, ProfileId, ThreadId};
 
 use crate::bots::{BotDecl, BotsConfig};
 use crate::configure::Subject;
@@ -32,6 +32,7 @@ pub(crate) struct Directory {
     max_hops: Hops,
     held: Vec<AskStep>,
     permission_mode: PermissionMode,
+    default_model: Option<(ProfileId, ModelSelection)>,
     config_dir: Option<PathBuf>,
 }
 
@@ -108,6 +109,7 @@ impl Directory {
             max_hops: config.max_hops,
             held: config.held.clone(),
             permission_mode: config.permission_mode.unwrap_or(PermissionMode::FullAccess),
+            default_model: config.default_model.clone(),
             config_dir: config.config_dir.clone(),
         }
     }
@@ -138,6 +140,12 @@ impl Directory {
     /// The mode a bot or preset with none of its own runs in.
     pub(crate) const fn default_permission_mode(&self) -> PermissionMode {
         self.permission_mode
+    }
+
+    /// The profile and model a thread with none of its own runs on, from
+    /// `[threads] default_model`, when the server says.
+    pub(crate) fn default_model(&self) -> Option<&(ProfileId, ModelSelection)> {
+        self.default_model.as_ref()
     }
 
     /// The folder of the settings, when this server can write them.

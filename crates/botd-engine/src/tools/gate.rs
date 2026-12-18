@@ -85,7 +85,7 @@ impl Engine {
         if let CallKey::Approved(decision) = caller.key {
             return approved_as_read(caller, decision, &what);
         }
-        if verdict == Verdict::Free && !caller.holds(step) {
+        if verdict == Verdict::Free && !caller.holds(step, gated) {
             return Ok(None);
         }
         let arguments = serde_json::to_value(call).map_err(|_| ToolError::Unavailable)?;
@@ -123,8 +123,7 @@ impl Engine {
     ) -> Result<String, ToolError> {
         let seat = match self.seat(thread).await {
             Ok(seat) => seat,
-            Err(ToolError::Refused(why)) => return Ok(not_done(&why)),
-            Err(unavailable) => return Err(unavailable),
+            Err(error) => return settled(error),
         };
         let Some(tool) = AgentTool::released(gate.tool) else {
             return Ok(not_done("this version of botd does not know that step."));
@@ -134,13 +133,11 @@ impl Engine {
         }
         let caller = match seat.approved(self, decision, gate.hops).await {
             Ok(caller) => caller,
-            Err(ToolError::Refused(why)) => return Ok(not_done(&why)),
-            Err(unavailable) => return Err(unavailable),
+            Err(error) => return settled(error),
         };
         match self.run_tool(&caller, tool, Some(gate.arguments)).await {
             Ok(done) => Ok(format!("Approved, and done: {done}")),
-            Err(ToolError::Refused(why)) => Ok(not_done(&why)),
-            Err(unavailable) => Err(unavailable),
+            Err(error) => settled(error),
         }
     }
 }
@@ -166,6 +163,15 @@ fn approved_as_read(
              Ask again if you still want it.",
         ),
         None => refuse("The person's approval is not on this thread, so nothing was done."),
+    }
+}
+
+/// What the thread reads of a step that was refused when the person approved
+/// it. A step botd could not try is left to be tried again.
+fn settled(error: ToolError) -> Result<String, ToolError> {
+    match error {
+        ToolError::Unavailable => Err(ToolError::Unavailable),
+        refused => Ok(not_done(&refused.to_string())),
     }
 }
 

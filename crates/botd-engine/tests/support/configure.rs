@@ -5,8 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use botd_domain::ConfigChange;
-use botd_engine::{Engine, ToolError};
+use botd_engine::{AgentTool, Engine, ToolError};
 use serde_json::{Value, json};
 
 use super::Env;
@@ -55,7 +54,7 @@ pub async fn configure(
     change: Value,
 ) -> Result<Value, ToolError> {
     super::standing::in_turn(engine, thread).await;
-    let change: ConfigChange = serde_json::from_value(change).unwrap();
-    let outcome = engine.configure_for_agent(thread, change).await?;
-    Ok(serde_json::to_value(outcome).unwrap())
+    engine
+        .call_tool(thread, AgentTool::Configure, Some(change))
+        .await
 }

@@ -193,6 +193,15 @@ pub struct XdgPaths {
     roots: [PathBuf; 5],
 }
 
+/// The file of the preset `name` in the settings folder `config`, which is
+/// [`XdgPaths::dir`] of [`Dir::Config`]. A server that knows only that folder
+/// finds a preset the way `XdgPaths::preset_file` does.
+pub fn preset_file_in(config: &Path, name: &Name) -> PathBuf {
+    config
+        .join(Location::Presets.relative())
+        .join(format!("{}.toml", name.as_str()))
+}
+
 impl XdgPaths {
     /// Resolves the layout from a home directory and an environment lookup.
     ///
@@ -251,8 +260,7 @@ impl XdgPaths {
     }
 
     pub fn preset_file(&self, name: &Name) -> PathBuf {
-        self.path(Location::Presets)
-            .join(format!("{}.toml", name.as_str()))
+        preset_file_in(self.dir(Dir::Config), name)
     }
 
     pub fn workflow_file(&self, name: &Name) -> PathBuf {

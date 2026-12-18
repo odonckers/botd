@@ -142,6 +142,10 @@ pub struct BotsConfig {
     /// `[threads] permission_mode`. Unset, it is read as the widest, so
     /// that nothing relies on it being narrow.
     pub permission_mode: Option<PermissionMode>,
+    /// The profile and model a bot or preset with none of its own runs on,
+    /// from `[threads] default_model` and `default_model_options`. Unset, a
+    /// preset that names none runs on its caller's.
+    pub default_model: Option<(ProfileId, ModelSelection)>,
     /// The folder of the settings, `$XDG_CONFIG_HOME/botd/`: `config.toml`,
     /// `bots/`, `presets/` and the souls under it, so that botd can write
     /// them for a bot or for the person. Without it nothing can.
@@ -269,6 +273,7 @@ impl Engine {
                     tools: Tools::all(),
                     origin: ThreadOrigin::default(),
                     ask_before: Vec::new(),
+                    opened_by: None,
                 },
             },
         )

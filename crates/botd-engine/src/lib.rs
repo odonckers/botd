@@ -35,6 +35,7 @@ mod bots;
 mod captures;
 mod configure;
 mod effects;
+pub mod presets;
 mod projects;
 mod runner;
 mod skill;
@@ -87,7 +88,7 @@ pub use crate::captures::{CaptureRequest, Captured};
 pub use crate::configure::{ConfigError, Folder, Made, Planned};
 pub use crate::steps::ActivityConfig;
 pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};
-pub use crate::tools::{AgentTool, Audience, SessionError, ToolError};
+pub use crate::tools::{AgentTool, Audience, ToolError};
 
 use crate::activity::ActivityLog;
 use crate::actor::Msg;

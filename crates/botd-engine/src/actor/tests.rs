@@ -40,7 +40,7 @@ fn create() -> ThreadCommand {
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_domain::Tools::all(),
             origin: botd_domain::ThreadOrigin::Session,
-            ask_before: Vec::new(),
+            ..botd_domain::ThreadSpec::for_test()
         },
     }
 }
@@ -873,7 +873,7 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
                         permission_mode: PermissionMode::Auto,
                         tools: Tools::all(),
                         origin: ThreadOrigin::default(),
-                        ask_before: Vec::new(),
+                        ..ThreadSpec::for_test()
                     },
                 })
                 .unwrap();

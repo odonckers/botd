@@ -34,14 +34,18 @@ fn a_worker_is_offered_only_the_tools_it_may_call() {
             AgentTool::WithdrawDecision
         ]
     );
-    // `configure` and `start_session` are for a bot's `bot` calls from its
-    // shell, not endpoint tools.
-    for tool in [AgentTool::Configure, AgentTool::StartSession] {
+    // `configure`, `start_session` and `list_sessions` are for a bot's `bot`
+    // calls from its shell, not endpoint tools.
+    for tool in [
+        AgentTool::Configure,
+        AgentTool::StartSession,
+        AgentTool::ListSessions,
+    ] {
         assert!(!Audience::Bot.tools().any(|offered| offered == tool));
     }
     assert_eq!(
         Audience::Bot.tools().count(),
-        AgentTool::ALL.len() - 2,
+        AgentTool::ALL.len() - 3,
         "every other tool is offered to a bot"
     );
     for tool in AgentTool::ALL.into_iter().filter(|tool| tool.on_endpoint()) {

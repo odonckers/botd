@@ -15,6 +15,9 @@ workspace = true
 # JSON Schema for the types the wire protocol carries. The protocol crate
 # turns it on to generate its published schema.
 schema = ["dep:schemars"]
+# Builders for tests: a thread spec that a test overrides field by field, so
+# a new field of the spec touches the builder and not every test.
+testing = []
 
 [dependencies]
 schemars = { version = "1.2.3", optional = true, default-features = false, features = ["derive", "std", "uuid1"] }
@@ -24,3 +27,4 @@ uuid = { version = "1.29.3", default-features = false, features = ["serde"] }
 
 [dev-dependencies]
 proptest = "1.12.0"
+botd-domain = { path = ".", features = ["testing"] }

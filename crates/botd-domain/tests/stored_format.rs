@@ -564,6 +564,7 @@ impl Vocab {
                 TaskNotOpen,
                 OpenSubtasks,
                 HandedOffOpen,
+                ControlCharacter,
                 TooLong,
                 TooManyWorkers,
                 WorkersTooDeep,
@@ -622,7 +623,8 @@ impl Vocab {
                     Note,
                     SettingKey,
                     Setting,
-                    Soul
+                    Soul,
+                    Path
                 }
             );
         }
@@ -790,7 +792,7 @@ fn samples() -> Vec<Event> {
                 permission_mode: PermissionMode::ApprovalRequired,
                 tools: Tools::all(),
                 origin: ThreadOrigin::Session,
-                ask_before: Vec::new(),
+                ..ThreadSpec::for_test()
             },
             role: ThreadRole::Session,
         }),
@@ -805,7 +807,7 @@ fn samples() -> Vec<Event> {
                     permission_mode: PermissionMode::Auto,
                     tools: Tools::all(),
                     origin: ThreadOrigin::Session,
-                    ask_before: Vec::new(),
+                    ..ThreadSpec::for_test()
                 },
                 role: ThreadRole::Standing { bot: BOT },
             },
@@ -829,7 +831,7 @@ fn samples() -> Vec<Event> {
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
                 origin: ThreadOrigin::Session,
-                ask_before: Vec::new(),
+                ..ThreadSpec::for_test()
             },
         }),
         bot(BotEvent::BotRemoved),
@@ -845,7 +847,7 @@ fn samples() -> Vec<Event> {
                     permission_mode: PermissionMode::Auto,
                     tools: [ToolKind::Web, ToolKind::Read].into_iter().collect(),
                     origin: ThreadOrigin::Ask,
-                    ask_before: Vec::new(),
+                    ..ThreadSpec::for_test()
                 },
                 role: ThreadRole::Session,
             },
@@ -1161,7 +1163,7 @@ fn samples() -> Vec<Event> {
                     permission_mode: PermissionMode::Auto,
                     tools: Tools::all(),
                     origin: ThreadOrigin::Session,
-                    ask_before: Vec::new(),
+                    ..ThreadSpec::for_test()
                 },
                 role: ThreadRole::Worker {
                     bot: BOT,
@@ -1181,7 +1183,7 @@ fn samples() -> Vec<Event> {
                     permission_mode: PermissionMode::Auto,
                     tools: Tools::all(),
                     origin: ThreadOrigin::Session,
-                    ask_before: Vec::new(),
+                    ..ThreadSpec::for_test()
                 },
                 role: ThreadRole::Unknown,
             },
@@ -1367,7 +1369,7 @@ fn samples() -> Vec<Event> {
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
                 origin: ThreadOrigin::Session,
-                ask_before: Vec::new(),
+                ..ThreadSpec::for_test()
             },
             first: FirstTurn {
                 turn: turn(0),
@@ -1496,6 +1498,9 @@ fn rejection_samples() -> Vec<Rejection> {
         Rejection::ResultMissing { item: item(1) },
         Rejection::ProgressNotStored { item: item(1) },
         Rejection::EmptyMessage,
+        Rejection::ControlCharacter {
+            field: TextField::Path,
+        },
         Rejection::ProfileNotConfigured {
             profile: ProfileId("claude-personal".to_owned()),
         },
@@ -1545,6 +1550,7 @@ fn rejection_samples() -> Vec<Rejection> {
             (TextField::SettingKey, 200),
             (TextField::Setting, 8_000),
             (TextField::Soul, 16_000),
+            (TextField::Path, 200),
         ]
         .into_iter()
         .map(|(field, limit)| Rejection::TooLong { field, limit }),

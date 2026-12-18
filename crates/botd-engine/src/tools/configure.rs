@@ -13,48 +13,21 @@ use std::fmt::Write as _;
 use botd_config::bots::names_own_soul;
 use botd_config::value::{PermissionMode as FileMode, SoulPolicy};
 use botd_config::{AgentPolicy, BotDocument, FileKind};
-use botd_domain::{APPROVAL_LIMIT, ConfigChange, ConfigFile, ConfigOutcome, StepKind, ThreadId};
+use botd_domain::{APPROVAL_LIMIT, ConfigChange, ConfigFile, ConfigOutcome, StepKind};
 use serde_json::json;
 
 use super::gate::Verdict;
-use super::preset::domain_mode;
 use super::{AgentTool, Caller, ToolError};
 use crate::Engine;
 use crate::configure::{ConfigError, Folder, Planned, Subject};
-
-/// What a refusal of the seat or the turn means to the caller of `bot`.
-fn refusal(error: ToolError) -> ConfigError {
-    match error {
-        ToolError::Refused(why) => ConfigError::Forbidden(why),
-        ToolError::Unavailable => ConfigError::Unavailable,
-    }
-}
+use crate::presets::domain_mode;
 
 impl Engine {
-    /// A bot's change, as the server hands it over from `bot`: the thread
-    /// that runs `bot` is the bot's own, in a turn.
-    pub async fn configure_for_agent(
-        &self,
-        thread: ThreadId,
-        change: ConfigChange,
-    ) -> Result<ConfigOutcome, ConfigError> {
-        let seat = self.seat(thread).await.map_err(refusal)?;
-        if !seat.audience.allows(AgentTool::Configure) {
-            return Err(ConfigError::Forbidden(
-                "This command is the bot's own: a worker cannot change settings. Tell your bot \
-                 what should change, in your last message."
-                    .to_owned(),
-            ));
-        }
-        let caller = seat.in_turn(self).await.map_err(refusal)?;
-        self.configure(&caller, change).await
-    }
-
     pub(super) async fn configure(
         &self,
         caller: &Caller,
         change: ConfigChange,
-    ) -> Result<ConfigOutcome, ConfigError> {
+    ) -> Result<ConfigOutcome, ToolError> {
         let directory = caller.directory.clone();
         let Some(folder) = directory.folder() else {
             return Err(self.refused(
@@ -71,7 +44,7 @@ impl Engine {
             let (folder, asked) = (folder.clone(), change.clone());
             tokio::task::spawn_blocking(move || folder.plan(&asked))
                 .await
-                .map_err(|_| ConfigError::Unavailable)?
+                .map_err(|_| ToolError::Unavailable)?
                 .map_err(|error| self.refused(caller, &change, error))?
         };
         let verdict = judge(caller, subject, &change, &planned, &folder);
@@ -94,20 +67,20 @@ impl Engine {
         }
         if let Some(held) = self
             .hold(caller, AgentTool::Configure, &change, None, what, verdict)
-            .await
-            .map_err(refusal)?
+            .await?
         {
             return Ok(ConfigOutcome::Waiting {
                 decision: held.decision,
             });
         }
-        self.apply_planned(Some(&caller.whose()), &caller.origin, planned)
-            .await
+        Ok(self
+            .apply_planned(Some(&caller.whose()), &caller.origin, planned)
+            .await?)
     }
 
     /// Records that a change was refused, with the file and the key, and
     /// hands the refusal back. The sentence says what would allow it.
-    fn refused(&self, caller: &Caller, change: &ConfigChange, error: ConfigError) -> ConfigError {
+    fn refused(&self, caller: &Caller, change: &ConfigChange, error: ConfigError) -> ToolError {
         let (file, key) = describe(change);
         self.shared.steps.record(
             caller
@@ -118,7 +91,7 @@ impl Engine {
                 )
                 .with_body(json!({"file": file, "key": key})),
         );
-        error
+        error.into()
     }
 }
 
