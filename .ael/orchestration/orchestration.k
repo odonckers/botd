@@ -1243,7 +1243,7 @@ ael.Operation(ref.component("cli"), "log") {
 
 ael.Operation(ref.component("cli"), "backup") {
     title = "bot backup"
-    statement = "Writes a backup of the database and its attachments into a new folder: `database.dump`, a `pg_dump` in PostgreSQL's custom format made with `--no-owner --no-acl` in one snapshot, then `attachments/`, a copy of every attachment file. The folder is `[<path>]`, or `backups/botd-<UTC time>/` under the data directory, and is written under a temporary name and renamed when complete. It refuses a folder that exists. It runs on the machine that holds the database, with the server running or stopped: with the server stopped and the database managed it starts the cluster for the length of the backup, under the server lock, and stops it again. It uses `pg_dump` from the managed cluster's PostgreSQL, or, for `store.database` as a URL, the newest it finds in `store.postgres_bin` or the usual places. The cluster's password reaches `pg_dump` only in its environment, and no output holds a password."
+    statement = "Writes a backup of the database and its attachments into a new folder: `database.dump`, a `pg_dump` in PostgreSQL's custom format made with `--no-owner --no-acl` in one snapshot, then `attachments/`, a copy of every attachment file. The folder is `[<path>]`, or `backups/botd-<UTC time>/` under the data directory, and is written under a temporary name and renamed when complete. It refuses a folder that exists, and a database that holds no store yet. It runs on the machine that holds the database, with the server running or stopped: with the server stopped and the database managed it starts the cluster for the length of the backup, under the server lock, and stops it again. A held server lock counts as a server only when the server answers on its socket. It uses `pg_dump` from the managed cluster's PostgreSQL, or, for `store.database` as a URL, the one of the server's major version, or the oldest newer one, found in `store.postgres_bin` or the usual places. The cluster's password reaches `pg_dump` only in its environment, and no output holds a password."
     interface = ref.interface("xdg_layout")
     effects = ["io", "blocking"]
     pre = ["The database is reachable, or is the managed cluster, which `bot backup` can start because no server holds the lock."]
@@ -1253,7 +1253,7 @@ ael.Operation(ref.component("cli"), "backup") {
     ]
     errors = {
         Exists = "The folder is already there. Nothing is written."
-        NoDatabase = "The managed cluster has not been created yet, or `store.database` cannot be reached. Nothing is written."
+        NoDatabase = "The managed cluster has not been created yet, `store.database` cannot be reached, or the database holds no store. Nothing is written."
         NoPostgresTools = "`pg_dump` was not found, or is older than the server. The message names the directory searched and `store.postgres_bin`."
     }
     satisfies = [ref.requirement("durable_threads"), ref.requirement("xdg_config_and_storage")]
@@ -1261,12 +1261,12 @@ ael.Operation(ref.component("cli"), "backup") {
 
 ael.Operation(ref.component("cli"), "restore") {
     title = "bot restore"
-    statement = "Restores a backup folder into an empty database and copies its attachments into the data directory's `attachments/`. With the managed database it needs no cluster yet, makes one with a new password, loads the dump with `pg_restore --no-owner --no-acl --single-transaction`, and stops it. With `store.database` as a URL it loads the dump into that database, which must hold no tables. It takes the server lock, so it refuses while a server runs, and it never replaces or deletes data. It checks each attachment file against the hash in its name and refuses a backup with a file that does not match."
+    statement = "Restores a backup folder into an empty database and copies its attachments into the data directory's `attachments/`. With the managed database it needs no cluster yet, makes one with a new password, and stops it when it is done. With `store.database` as a URL it loads into that database, which must hold no tables. It copies the attachments, then loads the dump with `pg_restore --no-owner --no-acl --single-transaction`, then takes botd's functions and the advisory locks away from `PUBLIC` again and removes the activity log login's password the dump held. It takes the server lock, and holds it until a failed run has removed what it made, so it refuses while a server runs, and it never replaces or deletes data. It checks each attachment file against the hash in its name and refuses a backup with a file that does not match, and leaves out, with a warning, a name that is not a hash."
     interface = ref.interface("xdg_layout")
     effects = ["io", "blocking"]
     post = ["The database holds what the dump held, or nothing, and the attachment folder holds every file of the backup that matched its name."]
     errors = {
-        NotEmpty = "The managed cluster exists or the database has tables. Nothing is changed."
+        NotEmpty = "The managed data directory holds anything or its password file exists, or the database has tables. Nothing is changed or removed."
         ServerRunning = "A server, a backup or another restore holds the server lock. Nothing is changed."
         BadBackup = "The folder has no `database.dump`, or an attachment does not match its name. The database is left empty."
     }

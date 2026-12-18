@@ -172,7 +172,8 @@ table! {
         /// must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config
         /// --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`,
         /// and uses the first that has all three, the newest version first. `bot backup` and
-        /// `bot restore` also use `pg_dump` and `pg_restore` from that directory.
+        /// `bot restore` also use `pg_dump` and `pg_restore` from that directory, and with a URL
+        /// for `store.database` they look there for the ones of the server's version or newer.
         postgres_bin: MaybePath = r#""""#, Boot, Machine;
         /// `full` flushes each commit to disk before it is acknowledged, so an accepted task
         /// survives a power cut: `synchronous_commit = on`. `normal` is `synchronous_commit =

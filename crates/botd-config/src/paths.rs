@@ -131,7 +131,7 @@ locations! {
         "botd's event log before 0.2, imported once into PostgreSQL and kept.",
         "Yes, once botd has started and imported it. Until then it holds your history.";
     /// What `bot backup` writes by default: one folder for each backup.
-    Backups: Data, "backups", "backups/<time>/",
+    Backups: Data, "backups", "backups/botd-<time>/",
         "What `bot backup` writes: a folder for each backup, with `database.dump` and `attachments/`. See [Back up and restore](./backup.md).",
         "Yes. Keep a copy somewhere else first: a backup beside the data it protects does not survive losing the disk.";
     ServerLock: Data, "server.lock", "server.lock",
