@@ -5,14 +5,17 @@ use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use botd_client::domain::{
     CommandId, ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
 use botd_client::protocol::{CommandOutcome, ShellSnapshot, ThreadSummary};
-use botd_client::{AutoStart, Client, CommandError, ConnectOptions, SyncState, command_id};
-use botd_config::{Config, Dir, Location, XdgPaths};
+use botd_client::{
+    AutoStart, Client, CommandError, ConnectOptions, Host, HostError, SyncState, command_id,
+};
+use botd_config::{Config, Dir, XdgPaths};
 use clap::Args;
 
 use crate::exit;
@@ -66,7 +69,11 @@ pub(crate) fn run_configured(
         Err(e) => return fail(format!("starting the async runtime: {e}")).0,
     };
     runtime.block_on(async {
-        let client = match Client::connect(options(&paths, &config)).await {
+        let options = match options(&paths, &config) {
+            Ok(options) => options,
+            Err(e) => return fail(e).0,
+        };
+        let client = match Client::connect(options).await {
             Ok(client) => client,
             Err(e) => return fail(e).0,
         };
@@ -77,37 +84,48 @@ pub(crate) fn run_configured(
     })
 }
 
-/// The local host's socket, and how to start a server there.
-fn options(paths: &XdgPaths, config: &Config) -> ConnectOptions {
-    let autostart = config
-        .hosts
-        .get("local")
-        .is_none_or(|host| host.settings.autostart)
-        .then(|| {
-            daemon().map(|program| AutoStart {
-                program,
-                args: Vec::new(),
-                // The directories that place the socket, and nothing else of
-                // this process's environment.
-                env: [
-                    "XDG_CONFIG_HOME",
-                    "XDG_DATA_HOME",
-                    "XDG_STATE_HOME",
-                    "XDG_CACHE_HOME",
-                    "XDG_RUNTIME_DIR",
-                ]
-                .iter()
-                .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
-                .collect(),
-                log: Some(paths.dir(Dir::State).join("log/server.log")),
-            })
-        })
-        .flatten();
-    ConnectOptions {
-        socket: paths.path(Location::Socket),
-        autostart,
-        name: format!("bot {}", env!("CARGO_PKG_VERSION")),
+/// The host `--host` named for this run, set once by `main`.
+static HOST: OnceLock<String> = OnceLock::new();
+
+/// Sets the host every command of this run connects to, in place of the
+/// default host.
+pub fn choose_host(name: Option<String>) {
+    if let Some(name) = name {
+        let _ = HOST.set(name);
     }
+}
+
+/// The routes of the chosen host, and how to start a server on a socket
+/// route when none runs.
+fn options(paths: &XdgPaths, config: &Config) -> Result<ConnectOptions, HostError> {
+    let host = Host::pick(config, paths, HOST.get().map(String::as_str))?;
+    Ok(ConnectOptions {
+        autostart: host.autostart.then(|| autostart(paths)).flatten(),
+        routes: host.routes,
+        name: format!("bot {}", env!("CARGO_PKG_VERSION")),
+    })
+}
+
+/// How to start the `botd` installed beside this executable in the
+/// background, when one is.
+pub(crate) fn autostart(paths: &XdgPaths) -> Option<AutoStart> {
+    daemon().map(|program| AutoStart {
+        program,
+        args: Vec::new(),
+        // The directories that place the socket, and nothing else of
+        // this process's environment.
+        env: [
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_RUNTIME_DIR",
+        ]
+        .iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
+        .collect(),
+        log: Some(paths.dir(Dir::State).join("log/server.log")),
+    })
 }
 
 /// The `botd` installed beside this executable, as both are installed

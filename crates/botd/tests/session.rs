@@ -12,7 +12,7 @@ use botd_client::domain::{
     TurnPhase, UserMessage,
 };
 use botd_client::protocol::{CommandOutcome, ThreadStatus};
-use botd_client::{Client, ConnectOptions, Status, SyncState, ThreadMirror, View};
+use botd_client::{Client, ConnectOptions, Route, Status, SyncState, ThreadMirror, View};
 use botd_config::{Location, Sources};
 use botd_engine::HarnessDriver;
 use botd_engine::fake::{FakeDriver, FakeProgram};
@@ -117,7 +117,7 @@ async fn serve_with(
 
 async fn client(home: &Home) -> Client {
     Client::connect(ConnectOptions {
-        socket: home.paths().path(Location::Socket),
+        routes: vec![Route::Socket(home.paths().path(Location::Socket))],
         autostart: None,
         name: "test".to_owned(),
     })
@@ -835,6 +835,55 @@ async fn sessions_lists_a_title_with_no_control_characters() {
     assert!(listed.status.success(), "{err}");
     assert!(out.contains("fix ]0;owned  it now"), "{out:?}");
     assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+
+    stop.send(()).unwrap();
+    served.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_reached_through_a_bridge_sees_the_same_server() {
+    let home = Home::new();
+    let bot = env!("CARGO_BIN_EXE_bot");
+    home.write_config(&format!(
+        r#"[hosts.far]
+routes = [
+  {{ kind = "bridge", command = ["false"] }},
+  {{ kind = "bridge", command = ["{bot}", "bridge"] }},
+]
+
+[hosts.broken]
+routes = [{{ kind = "bridge", command = ["sh", "-c", "echo no route to nas >&2"] }}]
+
+[hosts.local]
+autostart = false
+"#
+    ));
+    let (stop, served) = serve(&home).await;
+
+    // The first route fails, so the second, through `bot bridge`, is used.
+    let bots = home.bot(&["--host", "far", "bots"]);
+    let (out, err) = text(&bots);
+    assert!(bots.status.success(), "{err}");
+    assert!(out.starts_with("chief  idle  "), "{out}");
+
+    // A bridge that fails says what its command printed.
+    let broken = home.bot(&["--host", "broken", "bots"]);
+    assert!(!broken.status.success());
+    assert!(
+        text(&broken).1.contains("no route to nas"),
+        "{}",
+        text(&broken).1
+    );
+
+    let unknown = home.bot(&["--host", "moon", "bots"]);
+    assert!(!unknown.status.success());
+    assert!(
+        text(&unknown)
+            .1
+            .contains("no host `moon` in `[hosts]`; known hosts: broken, far, local"),
+        "{}",
+        text(&unknown).1
+    );
 
     stop.send(()).unwrap();
     served.await.unwrap();

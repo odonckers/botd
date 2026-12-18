@@ -8,6 +8,7 @@ botd installs three programs. `bot` is the one you use: it opens the terminal UI
 A few rules hold for every command:
 
 - `-c table.key=value` sets a [configuration](./configuration.md) key for one run. Repeat it for more keys.
+- `--host <name>` runs the command against a daemon from [`[hosts]`](./configuration.md#hostsname), such as one on another machine, instead of the default host.
 - An id, of a task, session, thread, decision, memory or step, can be given as a prefix of it when the prefix names one thing. Lists print the fewest digits that do, eight at least.
 - A command that takes words (a prompt, a question, a thought) reads them from standard input when you give `-`, or give none and the input is not a terminal.
 - `--json` prints JSON for scripts, where a command has it.
@@ -381,6 +382,21 @@ bot soul edit writer          # opens $EDITOR on a terminal
 ```
 
 Reads and writes a bot's [soul](./souls.md). `show <bot>` prints it. `edit <bot>` reads the new text from standard input when it is not a terminal and opens `$EDITOR` when it is. The change is checked and recorded like any [`bot config`](#bot-config) change, and what happens to it follows the `soul` key of the bot whose soul it is: `ask` waits for your yes in the decision queue, `tell` writes it at once, and `locked` refuses an agent. You are never held to those.
+
+## `bot bridge`
+
+```sh
+ssh nas bot bridge
+```
+
+Copies its standard input and output to the daemon on its own machine, starting it first when none runs and the `local` host's `autostart` allows. You rarely run it yourself: a host's bridge route runs it on the other machine, over SSH or Tailscale SSH, and `bot` on this machine talks to that daemon through it.
+
+```toml
+[hosts.nas]
+routes = [{ kind = "bridge", command = ["ssh", "nas", "bot", "bridge"] }]
+```
+
+Then `bot --host nas` opens the TUI on the daemon on `nas`, and every other command takes `--host nas` too. The bridge reads no frames; the daemon on `nas` sees an operator on its own socket, since SSH already checked who you are. When a bridge fails, `bot` shows what its command printed.
 
 ## `bot help`
 
