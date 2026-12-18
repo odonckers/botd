@@ -14,10 +14,10 @@ The [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) says what 
 | The daemon and its user services | `botd service install` for `botd` and `botmemd`, `botd status`, and `bot` starting the daemon when none runs. | [Install](./install.md) |
 | Sessions | `bot`, `bot new`, `bot attach --session` and `--thread`, and `bot sessions` with `--grep`. | [Install](./install.md#start) |
 | Quick questions | `bot ask`, and resuming any session by id. `tools` in a profile is honored by the Claude Code driver only. | [Ask a quick question](./ask.md) |
-| Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Bots](./bots.md), [Souls](./souls.md) |
-| Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [Tasks](./tasks.md) |
-| Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [Memory](./memory/index.md) |
-| Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [Activity log](./log.md) |
+| Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Talk to and change a bot](./bots.md), [Give a bot a soul](./souls.md) |
+| Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [Hand work to a bot](./tasks.md) |
+| Memory | botmemd, the memory protocol, Priming, and `bot memory` to see and fix what a bot remembers. | [Manage a bot's memory](./memory.md) |
+| Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [Read the activity log](./log.md) |
 | Providers | Claude Code, and Agent Client Protocol agents such as Mistral Vibe. | [Providers](./providers.md) |
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Keys and the look of the TUI](./keys.md) |
 | Project trust | `bot project trust` and `untrust`. | [Install](./install.md#trust-a-project) |
@@ -29,7 +29,7 @@ The [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) says what 
 | --- | --- |
 | Bot access rules (`[access]`), approval gates (`ask_before`) and bots that message one another | [Configuration](./configuration.md#access) |
 | Agents that configure botd with `bot`, and `bot help --agent` | [Set up botd](./setup.md) |
-| `bot soul edit`, `bot soul show` and the `[access] soul` setting | [Souls](./souls.md) |
+| `bot soul edit`, `bot soul show` and the `[access] soul` setting | [Give a bot a soul](./souls.md) |
 | `bot backup` and `bot restore` | |
 
 ## Planned
@@ -54,7 +54,7 @@ Each specification is a draft and can change before botd's first release.
 
 | Specification | Version |
 | --- | --- |
-| [Wire protocol](./protocol/index.md) | 1, draft |
-| [Agent tool endpoint](./protocol/agent-tools.md) | draft |
-| [Priming](./memory/priming.md) | 0.6-draft |
-| [Memory protocol](./memory/protocol.md) | 0.1, draft |
+| [Wire protocol](./specs/wire/index.md) | 1, draft |
+| [Agent tool endpoint](./specs/agent-tools.md) | draft |
+| [Priming](./specs/priming.md) | 0.6-draft |
+| [Memory protocol](./specs/memory.md) | 0.1, draft |

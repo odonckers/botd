@@ -1,5 +1,5 @@
 ---
-title: Using your Claude plan
+title: Use your Claude plan
 description: How botd uses a Claude Free, Pro, Max or Ultra plan within Anthropic's terms, when to use an API key instead, and what botd will never do with your sign-in.
 ---
 
@@ -52,7 +52,7 @@ Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers 
 
 ## The botd tools
 
-A bot's standing thread and its worker threads get an MCP server named `botd`, which holds the tools they call to start workers, message threads and report tasks. botd passes it with `--mcp-config`, and the config names an environment variable, `BOTD_TOOL_TOKEN`, in its `Authorization` header, so the thread's token is in the Claude Code process's environment and never on its command line. Its tools run without asking, because they act only as the thread. [Agent tool endpoint](./protocol/agent-tools.md) lists them. A plain session gets no `botd` server.
+A bot's standing thread and its worker threads get an MCP server named `botd`, which holds the tools they call to start workers, message threads and report tasks. botd passes it with `--mcp-config`, and the config names an environment variable, `BOTD_TOOL_TOKEN`, in its `Authorization` header, so the thread's token is in the Claude Code process's environment and never on its command line. Its tools run without asking, because they act only as the thread. [Agent tool endpoint](./specs/agent-tools.md) lists them. A plain session gets no `botd` server.
 
 ## Claude Code versions
 

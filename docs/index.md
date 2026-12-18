@@ -14,11 +14,16 @@ Agents as a part of your operating system, not an app. botd runs your agents as 
 
 </div>
 
-We think AI agents should be as basic to a computer as files and networks: shared by every program, open to anyone through published protocols, and remembering in a place the people who own the data control. botd is that service. [Why botd is a daemon](./why.md) makes the case.
+botd runs in the background on your machine and drives the coding agents you already have, starting with Claude Code. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. `bot` attaches from any terminal, and anything else can attach through the published protocols.
 
-botd runs in the background on your machine and drives the coding agents you already have, starting with Claude Code. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work.
+## Where to start
 
-`bot` attaches from any terminal, on that machine or another. Or write your own front end: the protocols between the daemon, its front ends and its agents are published here as specifications. [Concepts](./concepts.md) names its parts, [A day with botd](./workflows/index.md) shows how you work with it, and [How botd fits together](./architecture.md) draws the layers and protocols.
+- **Trying botd?** [Install](./install.md) it, then [hand your first task to a bot](./first-task.md).
+- **Deciding whether it is for you?** [Why botd is a daemon](./why.md) makes the case, and [Concepts](./concepts.md) names the parts.
+- **Getting something done?** The [Guides](./guides.md) cover asking quick questions, handing bots work, and reading what they did.
+- **Looking something up?** [Reference](./reference.md) has every setting and key.
+- **Building a front end, a daemon or a memory server?** [Specifications](./specs/index.md) define each protocol botd speaks.
+- **Contributing?** [How botd fits together](./architecture.md) draws the layers, and [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
 
 > **Status: early.** Sessions, bots, tasks and memory work today. [Status](./status.md) says what works and what comes next.
 

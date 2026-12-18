@@ -74,7 +74,7 @@ bot ask "how do I undo a rebase?"            # answers and exits
 bot capture "draft the release notes for 0.2" # hands a bot a thought and exits
 ```
 
-`bot ask` is a plain session with no bot. [Quick questions](../ask.md) covers it. `bot capture` goes to a bot, which files it as a note on a task, a subtask or a task of its own.
+`bot ask` is a plain session with no bot. [Ask a quick question](../ask.md) covers it. `bot capture` goes to a bot, which files it as a note on a task, a subtask or a task of its own.
 
 ## What Rex adds
 

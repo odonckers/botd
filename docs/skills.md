@@ -14,7 +14,7 @@ botd does not invent a format for skills. A skill is an [Agent Skills](https://a
 | Soul | Who the bot is. | `bots/<name>.soul.md` | Every turn. |
 | Instructions | What the bot does. | `instructions` in `bots/<name>.toml` | Every turn. |
 | Skills | How to do one kind of job. | `skills/<skill>/SKILL.md` | The name and description every turn. The rest only when the agent opens it. |
-| Memory | What the bot has learned. | The [memory server](./memory/index.md) | Primed each turn. |
+| Memory | What the bot has learned. | The [memory server](./memory.md) | Primed each turn. |
 
 ## The skills folder
 

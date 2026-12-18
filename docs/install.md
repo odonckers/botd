@@ -30,7 +30,7 @@ Run it again to upgrade. To uninstall, delete the three commands. Read the scrip
 
 ## Install with Homebrew
 
-botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Using your Claude plan](./claude-plan.md) says how botd uses your sign-in.
+botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Use your Claude plan](./claude-plan.md) says how botd uses your sign-in.
 
 ```sh
 brew install odonckers/tap/botd
@@ -68,7 +68,7 @@ Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`.
 cargo +1.99.1 install --locked --git https://github.com/odonckers/botd botd
 ```
 
-The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./memory/botmemd.md) bots remember with.
+The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./botmemd.md) bots remember with.
 
 When another installed package already has a `bot` command, `cargo install` stops and names it. Remove that package with `cargo uninstall`, or add `--force` to replace its command.
 

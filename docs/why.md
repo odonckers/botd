@@ -19,9 +19,9 @@ The agents themselves are the ones you already use, Claude Code first and Codex 
 
 A service is only as open as the way in. Every line between two parts of botd is a published specification or a plain command:
 
-- The [wire protocol](./protocol/index.md) is how front ends talk to the daemon. Anyone can write a new front end, or a new daemon that the existing front ends can attach to.
-- [Priming](./memory/priming.md) and the [memory protocol](./memory/protocol.md) are how bots reach their memory, and how any other client reads and fixes it.
-- The [agent tool endpoint](./protocol/agent-tools.md) is how agents call back into the daemon.
+- The [wire protocol](./specs/wire/index.md) is how front ends talk to the daemon. Anyone can write a new front end, or a new daemon that the existing front ends can attach to.
+- [Priming](./specs/priming.md) and the [memory protocol](./specs/memory.md) are how bots reach their memory, and how any other client reads and fixes it.
+- The [agent tool endpoint](./specs/agent-tools.md) is how agents call back into the daemon.
 
 These specifications live in this repository, beside the code that implements them. A change that a front end or another server could notice goes into the specification first. [How botd fits together](./architecture.md) draws each part and the protocol between them.
 
@@ -36,7 +36,7 @@ In botd, memory is its own service, reached only through the open memory protoco
 - **You can take it with you.** Export a mind, import it elsewhere, or swap botmemd for another memory server by changing one line of config. botd keeps working, because it knows memory only through the protocol.
 - **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](./workflows/machines.md).
 
-[Memory](./memory/index.md) covers how to set this up and how to see or fix what a bot remembers.
+[Manage a bot's memory](./memory.md) covers how to set this up and how to see or fix what a bot remembers.
 
 ## What this asks of botd
 

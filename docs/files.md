@@ -90,7 +90,7 @@ bot files forget <file>           # drop the link; the file stays
 bot files untag [--all]           # remove botd's tags from files
 ```
 
-Agents see each file's current path and state in `read_task`. Front ends get the file records in a task's snapshot, and these events as they happen: `file.linked`, `file.moved`, `file.changed`, `file.lost` and `file.found`. They are written into the [wire protocol](./protocol/frames.md) with the rest of milestone 5's task events.
+Agents see each file's current path and state in `read_task`. Front ends get the file records in a task's snapshot, and these events as they happen: `file.linked`, `file.moved`, `file.changed`, `file.lost` and `file.found`. They are written into the [wire protocol](./specs/wire/frames.md) with the rest of milestone 5's task events.
 
 ## Settings
 

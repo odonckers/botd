@@ -467,7 +467,7 @@ default = "writer"
 
 ### `[ask]`
 
-Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [Quick questions](./ask.md).
+Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [Ask a quick question](./ask.md).
 
 <!-- generated from the schema: config.ask -->
 
@@ -492,7 +492,7 @@ tools = ["web", "read"]
 
 ### `[memory]`
 
-Read by the server at start. Which memory server bots use. See [Memory](./memory/index.md).
+Read by the server at start. Which memory server bots use. See [Manage a bot's memory](./memory.md).
 
 <!-- generated from the schema: config.memory -->
 
@@ -509,7 +509,7 @@ server = "http://127.0.0.1:4673"
 
 ### `[botmemd]`
 
-Read by botmemd at start. How it fills a priming. The formula these keys feed is on the [botmemd](./memory/botmemd.md#how-a-priming-is-filled) page.
+Read by botmemd at start. How it fills a priming. The formula these keys feed is on the [botmemd](./botmemd.md#how-a-priming-is-filled) page.
 
 <!-- generated from the schema: config.botmemd -->
 
@@ -535,7 +535,7 @@ recent_window = "30d"
 
 A bot's `id` keeps its standing thread and its history when you rename the file. botd writes one into chief's file. Without an `id` key, the id comes from the file name, so renaming the file makes a new bot: add `id = "…"` (any lowercase UUID) before you rename one.
 
-A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Souls](./souls.md).
+A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Give a bot a soul](./souls.md).
 
 A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](./skills.md) and [Marketplace](./marketplace.md). Neither is built yet.
 

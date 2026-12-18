@@ -1,5 +1,5 @@
 ---
-title: Quick questions
+title: Ask a quick question
 description: Ask a quick question from the terminal or a launcher with bot ask, keep going when you want, and come back to any session later.
 ---
 

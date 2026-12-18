@@ -33,31 +33,44 @@ export default defineConfig({
     fonts: { display: inter, body: inter, mono: jetbrainsMono },
   },
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
-  // Readers come to learn what botd is and start it, then to see how they
-  // will work with it, then to look things up. The sidebar follows that:
-  // start, workflows, guides, reference, then the project.
+  // The sidebar is sorted by kind of page, so each section can take more
+  // pages without a rename: do something first, then guides by task, the
+  // ideas behind botd, lookups, the protocol specifications, and the project.
+  // The landing page routes each kind of reader to one of them.
   navigation: {
     sidebar: [
-      { label: "Get started", items: ["/concepts", "/why", "/architecture", "/install", "/setup", "/claude-plan"] },
+      { label: "Get started", items: ["/install", "/first-task", "/setup"] },
       {
-        label: "Workflows",
-        items: ["/workflows", "/workflows/rex", "/workflows/terminal", "/workflows/machines"],
-      },
-      { label: "Guides", items: ["/bots", "/tasks", "/providers", "/souls", "/skills", "/marketplace", "/ask", "/files", "/tools", "/log"] },
-      {
-        label: "Reference",
+        label: "Guides",
+        root: "/guides",
         items: [
-          "/configuration",
-          "/keys",
-          { label: "Wire protocol", root: "/protocol", items: ["/protocol/framing", "/protocol/frames", "/protocol/agent-tools"] },
-          { label: "Memory", root: "/memory", items: ["/memory/priming", "/memory/protocol", "/memory/botmemd"] },
+          "/ask",
+          "/bots",
+          "/tasks",
+          "/souls",
+          "/memory",
+          "/log",
+          "/claude-plan",
+          { label: "Ways to work", root: "/workflows", items: ["/workflows/rex", "/workflows/terminal", "/tools"] },
+        ],
+      },
+      { label: "Concepts", root: "/concepts", items: ["/why", "/architecture"] },
+      { label: "Reference", root: "/reference", items: ["/configuration", "/keys", "/providers", "/botmemd"] },
+      {
+        label: "Specifications",
+        root: "/specs",
+        items: [
+          { label: "Wire protocol", root: "/specs/wire", items: ["/specs/wire/framing", "/specs/wire/frames"] },
+          "/specs/agent-tools",
+          "/specs/priming",
+          "/specs/memory",
         ],
       },
       {
         label: "Project",
         items: [
-          "/status",
-        "/brand",
+          { label: "Status", root: "/status", items: ["/workflows/machines", "/files", "/skills", "/marketplace"] },
+          "/brand",
           { label: "Roadmap", href: "https://github.com/odonckers/botd/blob/main/ROADMAP.md" },
           { label: "Contributing", href: "https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md" },
         ],
@@ -70,5 +83,14 @@ export default defineConfig({
   seo: { og: { image: "/social-card.png" } },
   deployment: { site: "https://botd.sh" },
   // Pages that moved keep their old addresses working.
-  redirects: [{ from: "/about", to: "/concepts", status: 301 }],
+  redirects: [
+    { from: "/about", to: "/concepts", status: 301 },
+    { from: "/protocol", to: "/specs/wire", status: 301 },
+    { from: "/protocol/framing", to: "/specs/wire/framing", status: 301 },
+    { from: "/protocol/frames", to: "/specs/wire/frames", status: 301 },
+    { from: "/protocol/agent-tools", to: "/specs/agent-tools", status: 301 },
+    { from: "/memory/priming", to: "/specs/priming", status: 301 },
+    { from: "/memory/protocol", to: "/specs/memory", status: 301 },
+    { from: "/memory/botmemd", to: "/botmemd", status: 301 },
+  ],
 });
