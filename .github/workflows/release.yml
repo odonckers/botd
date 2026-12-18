@@ -209,7 +209,9 @@ jobs:
   # manifests/o/odonckers/botd/<version>/ into a fork of microsoft/winget-pkgs,
   # check it with `winget validate`, and open the pull request. Or run
   # `komac new odonckers.botd --version <version> --urls <x64 zip> <arm64 zip>
-  # --submit` with a GITHUB_TOKEN. Skip this job until that pull request is merged.
+  # --submit` with a GITHUB_TOKEN. The job runs once the repository variable
+  # WINGET_PUBLISHED is `true`, set after that pull request is merged. Komac
+  # checks the manifests it writes before it submits them.
   #
   # WINGET_TOKEN is a classic token with the public_repo scope, from an account
   # that has a fork of microsoft/winget-pkgs. Komac cannot open the pull
@@ -217,6 +219,7 @@ jobs:
   winget:
     name: Submit to winget
     needs: [version, release]
+    if: vars.WINGET_PUBLISHED == 'true'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -225,17 +228,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.tag }}
-      - uses: actions/download-artifact@v8
-        with:
-          path: release
-          merge-multiple: true
-      - name: Check the manifests
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          pip install jsonschema pyyaml
-          .github/scripts/winget.sh "$VERSION" release
-          python3 -I .github/scripts/winget-validate.py "manifests/o/odonckers/botd/$VERSION"
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-binstall
