@@ -26,8 +26,8 @@ use botd_provider::{ProviderEvent, SessionStatus, ThreadDisposition, ids};
 use serde_json::{Value, json};
 
 use crate::wire::{
-    Block, CanUseTool, ControlResponse, Line, StreamDelta, StreamEvent, ToolResult, TurnResult,
-    WireUsage, control_error, control_success,
+    Block, CanUseTool, ControlResponse, Line, StreamDelta, StreamEvent, System, ToolResult,
+    TurnResult, UsageLimit, WireUsage, control_error, control_success,
 };
 
 /// The approval options Claude's permission prompt has, passed through as
@@ -115,6 +115,12 @@ struct Turn {
     /// Tool items still open, by tool use id.
     tools: BTreeMap<String, ToolKind>,
     approvals: BTreeMap<RequestId, Approval>,
+    /// The latest usage limit a retry waited on, for the turn's final
+    /// error to name when it resets.
+    limit: Option<UsageLimit>,
+    /// The account reason of the turn's final API error, in plain words: a
+    /// turn that then fails says this first.
+    account: Option<String>,
 }
 
 /// The mapper of one session, which hosts one thread.
@@ -149,6 +155,22 @@ impl Mapper {
             .filter(|t| t.progress >= Progress::Started)
     }
 
+    /// A retry the CLI made: only its usage limit is kept, since a retry
+    /// that then succeeds says nothing about how the turn ends.
+    fn note_retry(&mut self, limit: Option<UsageLimit>) {
+        if let (Some(turn), Some(limit)) = (self.live(), limit) {
+            turn.limit = Some(limit);
+        }
+    }
+
+    /// The CLI's final error for the turn: its account reason, if it has
+    /// one, is what the turn's failure says first.
+    fn note_error(&mut self, error: Option<&str>) {
+        if let Some(turn) = self.live() {
+            turn.account = account_problem(error.unwrap_or_default(), turn.limit.as_ref());
+        }
+    }
+
     pub fn signal(&self) -> TurnSignal {
         self.turn
             .as_ref()
@@ -172,6 +194,8 @@ impl Mapper {
             blocks: HashMap::new(),
             tools: BTreeMap::new(),
             approvals: BTreeMap::new(),
+            limit: None,
+            account: None,
         });
     }
 
@@ -254,6 +278,10 @@ impl Mapper {
                 command_uuid,
                 state,
             } => self.on_lifecycle(&command_uuid, &state),
+            Line::System(System::ApiRetry { usage_limit }) => {
+                self.note_retry(usage_limit);
+                vec![]
+            }
             Line::ConversationReset => {
                 self.reset = true;
                 vec![]
@@ -278,12 +306,17 @@ impl Mapper {
                 parent_tool_use_id: Some(_),
                 ..
             }
-            // The failure the result reports, worded as a reply.
-            | Line::Assistant {
-                is_api_error_message: true,
-                ..
-            }
+            | Line::System(System::Other)
             | Line::Other => vec![],
+            // The failure the result reports, worded as a reply.
+            Line::Assistant {
+                is_api_error_message: true,
+                error,
+                ..
+            } => {
+                self.note_error(error.as_deref());
+                vec![]
+            }
             Line::StreamEvent { event, .. } => self.on_stream(event),
             Line::Assistant { message, .. } => self.on_assistant(&message.id, message.content),
             Line::User { message, .. } => self.on_tool_results(&message.tool_results()),
@@ -508,7 +541,10 @@ impl Mapper {
             _ if turn.interrupt_requested => TurnOutcome::Interrupted,
             Some(r) if !r.is_error && r.subtype == "success" => TurnOutcome::Completed,
             Some(r) => TurnOutcome::Failed {
-                message: failure(r),
+                message: match &turn.account {
+                    Some(account) => format!("{account}\n\n{}", failure(r)),
+                    None => failure(r),
+                },
             },
             None => TurnOutcome::Failed {
                 message: "Claude Code ended the turn without a result".to_owned(),
@@ -734,6 +770,52 @@ fn suggestion_label(suggestion: &Value) -> String {
         other => format!("apply {other}"),
     };
     format!("Allow, and {change} {scope}")
+}
+
+/// A failed call's cause in plain words, when it is the account's usage or
+/// standing. A passing fault, such as an overloaded server, has none, and a
+/// sign-in failure has none because the CLI's own text already says it.
+fn account_problem(error: &str, limit: Option<&UsageLimit>) -> Option<String> {
+    let text = match error {
+        "billing_error" => {
+            "Anthropic refused this turn for billing: the account has no usage or credit left for it.".to_owned()
+        }
+        "account_on_hold" => "Anthropic has put this Claude account on hold.".to_owned(),
+        "rate_limit" => match limit.filter(|l| l.resets_at.is_some()) {
+            Some(limit) => format!(
+                "The Claude {}usage limit is reached. It resets at {}.",
+                limit
+                    .rate_limit_type
+                    .as_deref()
+                    .map(|kind| format!("{} ", kind.replace('_', "-")))
+                    .unwrap_or_default(),
+                utc(limit.resets_at.unwrap_or_default())
+            ),
+            None => "Claude's rate limit was reached.".to_owned(),
+        },
+        _ => return None,
+    };
+    Some(text)
+}
+
+/// Unix seconds as `2026-12-18 15:00 UTC`.
+fn utc(seconds: i64) -> String {
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Howard Hinnant's days_from_civil, inverted.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year}-{month:02}-{day:02} {:02}:{:02} UTC",
+        rest / 3_600,
+        rest % 3_600 / 60
+    )
 }
 
 fn failure(result: &TurnResult) -> String {
