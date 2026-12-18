@@ -15,10 +15,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use botd_config::bots::{Soul, SoulSource};
+use botd_config::schema::Access;
 use botd_domain::{
     BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, InboxSource,
     ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId,
@@ -73,7 +75,13 @@ pub struct BotDecl {
     pub soul: SoulSource,
     /// The bot's working directory, which its threads run in.
     pub home: PathBuf,
+    /// What the bot's file lets it do beyond its own tasks, with the steps
+    /// `[threads]` holds for approval added to its `ask_before`.
+    pub access: Access,
 }
+
+/// `[bots] max_hops` until the server says otherwise, which is its default.
+const DEFAULT_MAX_HOPS: u32 = 6;
 
 /// The bots the server loaded: the ones whose files declare them, and the
 /// names of the files that exist but could not be used.
@@ -94,9 +102,21 @@ pub struct BotFailure {
 }
 
 /// The declared bots, by id.
-#[derive(Default)]
 pub(crate) struct Registry {
     decls: Mutex<BTreeMap<BotId, BotDecl>>,
+    max_hops: AtomicU32,
+    /// Where the bot files are, so a bot can write another.
+    bots_dir: Mutex<Option<PathBuf>>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            decls: Mutex::default(),
+            max_hops: AtomicU32::new(DEFAULT_MAX_HOPS),
+            bots_dir: Mutex::new(None),
+        }
+    }
 }
 
 impl Registry {
@@ -136,6 +156,27 @@ impl Registry {
             .cloned()
     }
 
+    /// Every declared bot, by id.
+    pub(crate) fn all(&self) -> Vec<BotDecl> {
+        self.decls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn bots_dir(&self) -> Option<PathBuf> {
+        self.bots_dir
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn max_hops(&self) -> u32 {
+        self.max_hops.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn id_of(&self, name: &BotName) -> Option<BotId> {
         self.decls
             .lock()
@@ -147,6 +188,23 @@ impl Registry {
 }
 
 impl Engine {
+    /// Tells the engine where the bot files are, so that `create_bot` can
+    /// write one. Without it no bot can.
+    pub fn set_bots_dir(&self, dir: PathBuf) {
+        *self
+            .shared
+            .bots
+            .bots_dir
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(dir);
+    }
+
+    /// Sets how many bot-to-bot steps one action may cause, from `[bots]
+    /// max_hops`. It applies to the next step a bot takes.
+    pub fn set_max_hops(&self, max_hops: u32) {
+        self.shared.bots.max_hops.store(max_hops, Ordering::Relaxed);
+    }
+
     /// Makes these the bots, and sees that each has what it needs: a stream
     /// that knows its name, a home project and its standing thread. A bot
     /// that is no longer declared is removed, and keeps its history.

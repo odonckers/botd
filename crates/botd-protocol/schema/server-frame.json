@@ -652,6 +652,17 @@
       "description": "Read model of one decision.",
       "type": "object",
       "properties": {
+        "gate": {
+          "description": "The step that waits for the answer, when this is an approval.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Gate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "$ref": "#/$defs/DecisionId"
         },
@@ -837,6 +848,23 @@
               "required": [
                 "cause",
                 "capture"
+              ]
+            },
+            {
+              "description": "A chain of steps between bots passed `max_hops`, and `bot`, the bot\nwhose thread this is, refused the step that would have gone on. The\ncause is over by itself, so the person only dismisses the item.",
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "$ref": "#/$defs/BotId"
+                },
+                "cause": {
+                  "type": "string",
+                  "const": "hop_limit"
+                }
+              },
+              "required": [
+                "cause",
+                "bot"
               ]
             }
           ],
@@ -1272,6 +1300,26 @@
         }
       ]
     },
+    "Gate": {
+      "description": "A step an agent asked for that waits for the person's yes: the tool, by\nits name on the agent tool endpoint, and the arguments the agent sent.\nWhat the step is, shown whole, is the decision's question.",
+      "type": "object",
+      "properties": {
+        "arguments": true,
+        "hops": {
+          "description": "How many bot-to-bot steps led to the turn that asked, which the step\ncarries on when it is done.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ]
+    },
     "InboxEntry": {
       "description": "One item in a thread's inbox.",
       "type": "object",
@@ -1360,11 +1408,16 @@
           ]
         },
         {
-          "description": "Another thread of the same bot sent a message.",
+          "description": "Another thread of the same bot sent a message. `hops` is how many\nbot-to-bot steps led to the turn that sent it.",
           "type": "object",
           "properties": {
             "from": {
               "$ref": "#/$defs/ThreadId"
+            },
+            "hops": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
             },
             "type": {
               "type": "string",
@@ -1374,6 +1427,72 @@
           "required": [
             "type",
             "from"
+          ]
+        },
+        {
+          "description": "Another bot sent a message.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/BotId"
+            },
+            "hops": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "bot_message"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "description": "Another bot took a question, a blocker or a result to its manager,\nwhich is this one.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/BotId"
+            },
+            "hops": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "escalation"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "description": "A task this bot handed to another bot ended.",
+          "type": "object",
+          "properties": {
+            "handed": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "hops": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "handed_off"
+            }
+          },
+          "required": [
+            "type",
+            "handed"
           ]
         },
         {
@@ -2585,6 +2704,30 @@
             "type": {
               "type": "string",
               "const": "open_subtasks"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "open"
+          ]
+        },
+        {
+          "description": "A task is done only when every task it handed to another bot is.",
+          "type": "object",
+          "properties": {
+            "open": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TaskId"
+              }
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "handed_off_open"
             }
           },
           "required": [
@@ -4184,6 +4327,11 @@
           "const": "question"
         },
         {
+          "description": "What an approval waits for: the whole step, so the person sees all of it.",
+          "type": "string",
+          "const": "approval"
+        },
+        {
           "description": "One choice a decision offers.",
           "type": "string",
           "const": "option"
@@ -4536,6 +4684,17 @@
             "decision": {
               "$ref": "#/$defs/DecisionId"
             },
+            "gate": {
+              "description": "The step that waits for the answer, when this is an approval.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Gate"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "options": {
               "type": "array",
               "items": {
@@ -4613,6 +4772,23 @@
                   "required": [
                     "cause",
                     "capture"
+                  ]
+                },
+                {
+                  "description": "A chain of steps between bots passed `max_hops`, and `bot`, the bot\nwhose thread this is, refused the step that would have gone on. The\ncause is over by itself, so the person only dismisses the item.",
+                  "type": "object",
+                  "properties": {
+                    "bot": {
+                      "$ref": "#/$defs/BotId"
+                    },
+                    "cause": {
+                      "type": "string",
+                      "const": "hop_limit"
+                    }
+                  },
+                  "required": [
+                    "cause",
+                    "bot"
                   ]
                 }
               ],

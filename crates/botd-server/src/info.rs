@@ -11,7 +11,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use botd_config::Config;
-use botd_config::value::{ModelOptions, ModelRef, OptionValue, PermissionMode as ModeValue};
+use botd_config::value::{
+    AskStep, ModelOptions, ModelRef, OptionValue, PermissionMode as ModeValue,
+};
 use botd_domain::{ModelId, ModelSelection, PermissionMode, ProviderInstanceId};
 use botd_engine::ProviderDriver;
 use botd_protocol::{ProviderInfo, ServerInfo, ThreadDefaults};
@@ -23,25 +25,40 @@ pub const DEFAULT_MODEL: &str = "default";
 /// The answer of `describe_server`, shared by the connections and the
 /// reloads of the configuration.
 #[derive(Clone)]
-pub(crate) struct Info(Arc<Mutex<ServerInfo>>);
+pub(crate) struct Info(Arc<Mutex<(ServerInfo, Vec<AskStep>)>>);
 
 impl Info {
-    pub(crate) fn new(info: ServerInfo) -> Self {
-        Self(Arc::new(Mutex::new(info)))
+    /// `info`, and the steps `[threads]` holds for approval in every bot.
+    pub(crate) fn new(info: ServerInfo, config: &Config) -> Self {
+        Self(Arc::new(Mutex::new((
+            info,
+            config.threads.ask_before.clone(),
+        ))))
     }
 
     pub(crate) fn get(&self) -> ServerInfo {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .clone()
+    }
+
+    /// The steps `[threads] ask_before` holds in every bot.
+    pub(crate) fn ask_before(&self) -> Vec<AskStep> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .1
             .clone()
     }
 
     /// Takes the keys of `config` that can change while the server runs.
     pub(crate) fn reload(&self, config: &Config) {
-        let mut info = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        info.defaults = defaults(config, &info.providers);
-        info.default_bot = default_bot(config);
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.0.defaults = defaults(config, &held.0.providers);
+        held.0.default_bot = default_bot(config);
+        held.1.clone_from(&config.threads.ask_before);
     }
 }
 

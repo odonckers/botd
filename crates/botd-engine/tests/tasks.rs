@@ -633,7 +633,7 @@ async fn messages_go_between_the_threads_of_one_bot_only() {
         move |s: &botd_domain::ThreadStream| {
             s.thread().is_some_and(|t| {
                 t.inbox().iter().any(|e| {
-                    matches!(e.source(), InboxSource::Message { from } if from == sender)
+                    matches!(e.source(), InboxSource::Message { from, .. } if from == sender)
                         && e.text() == text
                 })
             })

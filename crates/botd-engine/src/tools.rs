@@ -16,24 +16,30 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use botd_config::value::AskStep;
 use botd_domain::{
-    BotEngineCommand, BotId, BotStream, CommandId, EngineCommand, FirstTurn, InboxSource, ItemId,
-    PermissionMode, Rejection, ReportKind, TaskId, TaskReport, TextField, ThreadId, ThreadOrigin,
-    ThreadSpec, TurnId, UserMessage, title_of,
+    BotEngineCommand, BotId, BotStream, CommandId, DecisionId, EngineCommand, FirstTurn,
+    InboxSource, ItemId, PermissionMode, Rejection, ReportKind, TaskId, TaskReport, TextField,
+    ThreadId, ThreadOrigin, ThreadSpec, ThreadStream, TurnId, UserMessage, title_of,
 };
 use botd_store::{Outcome, ThreadView};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::actor::Msg;
+use crate::bots::BotDecl;
+use crate::steps::Whose;
 use crate::{Engine, EngineError, bots, effects, stream};
 
+mod create;
 mod decisions;
+mod gate;
+mod reach;
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d74_6f6c_7300_0000_0000_0001);
 
@@ -47,11 +53,16 @@ pub enum AgentTool {
     RaiseDecision,
     WithdrawDecision,
     FileCapture,
+    ListBots,
+    MessageBot,
+    HandOffTask,
+    Escalate,
+    CreateBot,
 }
 
 impl AgentTool {
     /// Every tool, in the order the endpoint lists them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 12] = [
         Self::StartWorker,
         Self::MessageThread,
         Self::RaiseDecision,
@@ -59,7 +70,36 @@ impl AgentTool {
         Self::CreateSubtask,
         Self::ReportTask,
         Self::FileCapture,
+        Self::ListBots,
+        Self::MessageBot,
+        Self::HandOffTask,
+        Self::Escalate,
+        Self::CreateBot,
     ];
+
+    /// Whether the tool reaches another bot, which only a bot's own thread
+    /// may do.
+    pub const fn reaches_bots(self) -> bool {
+        matches!(
+            self,
+            Self::ListBots
+                | Self::MessageBot
+                | Self::HandOffTask
+                | Self::Escalate
+                | Self::CreateBot
+        )
+    }
+
+    /// The step of a bot's `ask_before` that holds the tool for approval.
+    const fn step(self) -> Option<AskStep> {
+        match self {
+            Self::StartWorker => Some(AskStep::StartWorker),
+            Self::MessageBot => Some(AskStep::MessageBot),
+            Self::HandOffTask => Some(AskStep::HandOffTask),
+            Self::CreateBot => Some(AskStep::CreateBot),
+            _ => None,
+        }
+    }
 
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|tool| tool.name() == name)
@@ -74,6 +114,11 @@ impl AgentTool {
             Self::RaiseDecision => "raise_decision",
             Self::WithdrawDecision => "withdraw_decision",
             Self::FileCapture => "file_capture",
+            Self::ListBots => "list_bots",
+            Self::MessageBot => "message_bot",
+            Self::HandOffTask => "hand_off_task",
+            Self::Escalate => "escalate",
+            Self::CreateBot => "create_bot",
         }
     }
 
@@ -112,6 +157,28 @@ impl AgentTool {
                 "File a thought the person handed you, once: as a `note` on an open task, as a \
                  `subtask` of one, or as a `task` of its own. Do not leave a thought unfiled."
             }
+            Self::ListBots => {
+                "List the other bots: their names, what they do, who they report to, and whether \
+                 you may message them or hand them a task."
+            }
+            Self::MessageBot => {
+                "Send a message to another bot. It reads it in its own thread, framed with who \
+                 sent it. You may message the bots your access names, answer a bot that messaged \
+                 you with `reply_to`, and reach your manager or a bot you oversee about a task \
+                 you share."
+            }
+            Self::HandOffTask => {
+                "Hand a task to another bot, which coordinates it from here. You are told how it \
+                 ends, and a task of yours that you name with `task` is not done until it does."
+            }
+            Self::Escalate => {
+                "Take a question, a blocker or a result to the bot you report to. A bot that \
+                 reports to the person raises a decision for them instead."
+            }
+            Self::CreateBot => {
+                "Write a new bot's file. It reports to you or to a bot below you, and never has \
+                 more access than you. It never replaces a bot that exists."
+            }
         }
     }
 
@@ -149,6 +216,11 @@ impl AgentTool {
             Self::RaiseDecision => schema_of::<decisions::RaiseDecision>(),
             Self::WithdrawDecision => schema_of::<decisions::WithdrawDecision>(),
             Self::FileCapture => schema_of::<decisions::FileCapture>(),
+            Self::ListBots => schema_of::<reach::ListBots>(),
+            Self::MessageBot => schema_of::<reach::MessageBot>(),
+            Self::HandOffTask => schema_of::<reach::HandOffTask>(),
+            Self::Escalate => schema_of::<reach::Escalate>(),
+            Self::CreateBot => schema_of::<create::CreateBot>(),
         }
     }
 }
@@ -181,10 +253,13 @@ impl Audience {
     pub const fn allows(self, tool: AgentTool) -> bool {
         match self {
             Self::Bot => true,
-            Self::Worker(_) => !matches!(
-                tool,
-                AgentTool::CreateSubtask | AgentTool::ReportTask | AgentTool::FileCapture
-            ),
+            Self::Worker(_) => {
+                !(tool.reaches_bots()
+                    || matches!(
+                        tool,
+                        AgentTool::CreateSubtask | AgentTool::ReportTask | AgentTool::FileCapture
+                    ))
+            }
         }
     }
 
@@ -282,7 +357,7 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, ToolError> {
 }
 
 /// What `start_worker` is asked.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 struct StartWorker {
     /// What the worker should do, as a whole assignment.
     prompt: String,
@@ -295,7 +370,7 @@ struct StartWorker {
 }
 
 /// What `message_thread` is asked.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 struct MessageThread {
     /// The thread to message.
     thread: ThreadId,
@@ -348,11 +423,27 @@ struct Caller {
     view: ThreadView,
     state: BotStream,
     audience: Audience,
+    /// The bot's file, as it is now.
+    decl: BotDecl,
+    /// The thread's own stream, which holds its inbox.
+    stream: ThreadStream,
+    /// How many bot-to-bot steps led to the turn the call is made in.
+    hops: u32,
+    /// The approval this call carries out, when the person gave it.
+    released: Option<DecisionId>,
 }
 
 impl Caller {
     fn bot_id(&self) -> BotId {
         self.state.id()
+    }
+
+    /// The steps of this caller's thread, as the log names them.
+    fn whose(&self) -> Whose {
+        self.stream.thread().map_or_else(
+            || Whose::of_thread(self.thread),
+            |t| Whose::new(self.thread, t.role()),
+        )
     }
 }
 
@@ -384,17 +475,31 @@ impl Engine {
                 tool.name()
             ));
         }
+        self.run_tool(&caller, tool, arguments).await
+    }
+
+    /// Does what `tool` is asked, once its audience is checked.
+    async fn run_tool(
+        &self,
+        caller: &Caller,
+        tool: AgentTool,
+        arguments: Option<Value>,
+    ) -> Result<Value, ToolError> {
         match tool {
-            AgentTool::StartWorker => self.start_worker(&caller, read(tool, arguments)?).await,
-            AgentTool::MessageThread => self.message_thread(&caller, read(tool, arguments)?).await,
-            AgentTool::CreateSubtask => self.create_subtask(&caller, read(tool, arguments)?).await,
-            AgentTool::ReportTask => self.report_task(&caller, read(tool, arguments)?).await,
-            AgentTool::RaiseDecision => self.raise_decision(&caller, read(tool, arguments)?).await,
+            AgentTool::ListBots => Ok(self.list_bots(caller, read(tool, arguments)?)),
+            AgentTool::MessageBot => self.message_bot(caller, read(tool, arguments)?).await,
+            AgentTool::HandOffTask => self.hand_off_task(caller, read(tool, arguments)?).await,
+            AgentTool::Escalate => self.escalate(caller, read(tool, arguments)?).await,
+            AgentTool::CreateBot => self.create_bot(caller, read(tool, arguments)?).await,
+            AgentTool::StartWorker => self.start_worker(caller, read(tool, arguments)?).await,
+            AgentTool::MessageThread => self.message_thread(caller, read(tool, arguments)?).await,
+            AgentTool::CreateSubtask => self.create_subtask(caller, read(tool, arguments)?).await,
+            AgentTool::ReportTask => self.report_task(caller, read(tool, arguments)?).await,
+            AgentTool::RaiseDecision => self.raise_decision(caller, read(tool, arguments)?).await,
             AgentTool::WithdrawDecision => {
-                self.withdraw_decision(&caller, read(tool, arguments)?)
-                    .await
+                self.withdraw_decision(caller, read(tool, arguments)?).await
             }
-            AgentTool::FileCapture => self.file_capture(&caller, read(tool, arguments)?).await,
+            AgentTool::FileCapture => self.file_capture(caller, read(tool, arguments)?).await,
         }
     }
 
@@ -438,6 +543,17 @@ impl Engine {
                 caller.view.permission_mode,
             ));
         }
+        let asked = format!(
+            "Start a worker thread for task {task} ({}):\n\n{}",
+            found.title(),
+            call.prompt
+        );
+        if let Some(waiting) = self
+            .gated(caller, AgentTool::StartWorker, &call, Some(task), asked)
+            .await?
+        {
+            return Ok(waiting);
+        }
         let thread = ThreadId::from_uuid(Uuid::now_v7());
         let spec = ThreadSpec {
             project: found.project().unwrap_or(caller.view.project),
@@ -465,6 +581,7 @@ impl Engine {
             parent: caller.thread,
             spec,
             first,
+            hops: caller.hops,
         };
         self.tool_fact(caller, fact).await?;
         Ok(json!({"thread": thread, "task": task}))
@@ -527,7 +644,10 @@ impl Engine {
         let source = call_source(caller, &[text.as_bytes()]);
         let command = EngineCommand::QueueInbox {
             item: effects::inbox_id(thread, "message", source),
-            source: InboxSource::Message { from },
+            source: InboxSource::Message {
+                from,
+                hops: caller.hops,
+            },
             text: framed,
         };
         let id = effects::derived("message", thread, source);
@@ -586,13 +706,14 @@ impl Engine {
                         return Ok(None);
                     };
                     let state: BotStream = r.load(bot)?;
-                    Ok(Some((view, state)))
+                    let stream: ThreadStream = r.load(thread)?;
+                    Ok(Some((view, state, stream)))
                 })
             })
             .await
             .map_err(|_| EngineError::Unavailable)?
             .map_err(EngineError::Store)?;
-        let Some((view, state)) = found else {
+        let Some((view, state, stream)) = found else {
             return refuse("This thread belongs to no bot, so it has no tasks to act on.");
         };
         let audience = match state.bot() {
@@ -612,11 +733,19 @@ impl Engine {
             },
             None => return refuse("This bot no longer exists."),
         };
+        let Some(decl) = self.shared.bots.decl(state.id()) else {
+            return refuse("This bot's file is gone, so it cannot act.");
+        };
+        let hops = turn_hops(&view, &state, &stream, thread);
         Ok(Caller {
             thread,
             view,
             state,
             audience,
+            decl,
+            stream,
+            hops,
+            released: None,
         })
     }
 
@@ -671,6 +800,10 @@ fn refusal(rejection: &Rejection, state: &BotStream) -> ToolError {
 /// another call. Each part comes with its length, so parts cannot run
 /// together into the same call as other parts.
 fn call_source(caller: &Caller, parts: &[&[u8]]) -> Uuid {
+    // A step the person approved is one call, whatever turn it is carried out in.
+    if let Some(decision) = caller.released {
+        return Uuid::new_v5(&NAMESPACE, decision.as_uuid().as_bytes());
+    }
     let turn = caller
         .view
         .active_turn
@@ -682,6 +815,35 @@ fn call_source(caller: &Caller, parts: &[&[u8]]) -> Uuid {
         name.extend_from_slice(part);
     }
     Uuid::new_v5(&NAMESPACE, &name)
+}
+
+/// How many bot-to-bot steps led to the turn `thread` has in flight: what
+/// the inbox item the turn reads says, or, for a worker's first turn, what
+/// the turn that started the worker said. A turn the person started follows
+/// none.
+fn turn_hops(view: &ThreadView, state: &BotStream, stream: &ThreadStream, thread: ThreadId) -> u32 {
+    let carried = view
+        .active_turn
+        .and_then(|(turn, _)| stream.thread()?.carried_source(turn));
+    let bot = state.bot();
+    match carried {
+        Some(
+            InboxSource::Message { hops, .. }
+            | InboxSource::BotMessage { hops, .. }
+            | InboxSource::Escalation { hops, .. }
+            | InboxSource::HandedOff { hops, .. },
+        ) => hops,
+        Some(InboxSource::Task { task }) => bot
+            .and_then(|b| b.task(task))
+            .map_or(0, botd_domain::Task::hops),
+        Some(InboxSource::WorkerResult { thread: worker, .. }) => bot
+            .and_then(|b| b.worker(worker))
+            .map_or(0, |(_, w)| w.hops),
+        Some(InboxSource::Capture { .. } | InboxSource::Answer { .. } | InboxSource::Restart) => 0,
+        None => bot
+            .and_then(|b| b.worker(thread))
+            .map_or(0, |(_, w)| w.hops),
+    }
 }
 
 /// A sentence that lists the bot's open tasks, for a refusal that names a

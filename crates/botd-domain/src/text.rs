@@ -50,6 +50,8 @@ pub enum TextField {
     Message,
     /// What a decision asks.
     Question,
+    /// What an approval waits for: the whole step, so the person sees all of it.
+    Approval,
     /// One choice a decision offers.
     Option,
     /// What the person answers a decision.
@@ -74,7 +76,7 @@ impl TextField {
             | Self::Answer
             | Self::Capture
             | Self::Note => TEXT_LIMIT,
-            Self::Message => INBOX_LIMIT,
+            Self::Message | Self::Approval => INBOX_LIMIT,
         }
     }
 
@@ -89,6 +91,7 @@ impl TextField {
             Self::Reason => "reason",
             Self::Message => "message",
             Self::Question => "question",
+            Self::Approval => "approval",
             Self::Option => "option",
             Self::Answer => "answer",
             Self::Capture => "thought",

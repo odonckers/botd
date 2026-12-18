@@ -37,7 +37,23 @@ impl Actor {
             Subject::Task(task) => bot
                 .task(task)
                 .filter(|t| t.phase() == TaskPhase::Queued)
-                .map(|t| bots::task_item(self.id, t)),
+                .map(|t| {
+                    let mut item = bots::task_item(self.id, t);
+                    if let (Some(origin), EngineCommand::QueueInbox { text, .. }) =
+                        (t.origin(), &mut item)
+                    {
+                        let from = self.shared.bots.decl(origin.bot).map_or_else(
+                            || "another bot".to_owned(),
+                            |d| format!("bot {}", d.name),
+                        );
+                        *text = format!(
+                            "Handed to you by {from} (step {} of a chain of steps between \
+                             bots). It is told how this ends.\n\n{text}",
+                            t.hops()
+                        );
+                    }
+                    item
+                }),
             Subject::Capture(capture) => self
                 .state
                 .thread()

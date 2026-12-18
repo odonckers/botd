@@ -28,6 +28,7 @@
 //! The engine knows providers only through `botd-provider`'s traits and
 //! their declared capabilities.
 
+mod access;
 mod activity;
 mod actor;
 mod bots;

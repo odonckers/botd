@@ -515,6 +515,17 @@ table! {
     }
 }
 
+impl Access {
+    /// What a bot with no `[access]` table may do: nothing beyond its own tasks.
+    ///
+    /// # Panics
+    ///
+    /// Never: every key of the table has a default, which a test checks.
+    pub fn none() -> Self {
+        Self::build(&|_| None).expect("every key of the access table has a default")
+    }
+}
+
 table! {
     /// A profile file, `profiles/<name>.toml`.
     ProfileFile {

@@ -14,7 +14,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{DecisionId, InboxId, TaskId, Timestamp};
+use crate::id::{BotId, DecisionId, InboxId, TaskId, Timestamp};
 use crate::ignored::Ignored;
 use crate::rejection::Rejection;
 use crate::text::TextField;
@@ -40,6 +40,44 @@ pub enum Attention {
     /// The bot read a thought the person handed it and went idle without
     /// filing it.
     CaptureUnfiled { capture: InboxId },
+    /// A chain of steps between bots passed `max_hops`, and `bot`, the bot
+    /// whose thread this is, refused the step that would have gone on. The
+    /// cause is over by itself, so the person only dismisses the item.
+    HopLimit { bot: BotId },
+}
+
+impl Attention {
+    /// What the person may answer, when this is an item they dismiss.
+    pub const fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::HopLimit { .. } => &["ok"],
+            Self::MemoryUnreachable | Self::CaptureUnfiled { .. } => &[],
+        }
+    }
+}
+
+/// A step an agent asked for that waits for the person's yes: the tool, by
+/// its name on the agent tool endpoint, and the arguments the agent sent.
+/// What the step is, shown whole, is the decision's question.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Gate {
+    pub tool: String,
+    pub arguments: serde_json::Value,
+    /// How many bot-to-bot steps led to the turn that asked, which the step
+    /// carries on when it is done.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hops: u32,
+}
+
+/// The option that lets a gated step happen.
+pub const APPROVE: &str = "approve";
+/// The option that refuses it.
+pub const DENY: &str = "deny";
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+const fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// What kind of item waits on the person.
@@ -78,6 +116,10 @@ pub enum Raise {
         task: Option<TaskId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         options: Vec<String>,
+        /// The step the question asks leave for. Its options are
+        /// [`APPROVE`] and [`DENY`], and the question is the whole step.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gate: Option<Gate>,
     },
     Attention {
         #[serde(flatten)]
@@ -101,10 +143,17 @@ impl Raise {
         }
     }
 
-    fn options(&self) -> &[String] {
+    fn options(&self) -> Vec<String> {
         match self {
-            Self::Question { options, .. } => options,
-            Self::Attention { .. } => &[],
+            Self::Question { options, .. } => options.clone(),
+            Self::Attention { cause } => cause.options().iter().map(|o| (*o).to_owned()).collect(),
+        }
+    }
+
+    fn gate(&self) -> Option<&Gate> {
+        match self {
+            Self::Question { gate, .. } => gate.as_ref(),
+            Self::Attention { .. } => None,
         }
     }
 }
@@ -196,6 +245,9 @@ pub struct Decision {
     pub(super) question: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) options: Vec<String>,
+    /// The step that waits for the answer, when this is an approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) gate: Option<Gate>,
     pub(super) raised_at: Timestamp,
     #[serde(flatten)]
     pub(super) state: DecisionState,
@@ -222,6 +274,18 @@ impl Decision {
         &self.options
     }
 
+    /// The step that waits for the person's yes, when this is an approval.
+    pub const fn gate(&self) -> Option<&Gate> {
+        self.gate.as_ref()
+    }
+
+    /// Whether the person gave this approval: it was answered, and the
+    /// answer was to choose [`APPROVE`].
+    pub fn approved(&self) -> bool {
+        self.gate.is_some()
+            && matches!(&self.state, DecisionState::Answered { answer } if is_approval(answer))
+    }
+
     pub const fn raised_at(&self) -> Timestamp {
         self.raised_at
     }
@@ -240,6 +304,7 @@ impl Decision {
             DecisionKind::Question => Raise::Question {
                 task: self.task,
                 options: self.options.clone(),
+                gate: self.gate.clone(),
             },
             DecisionKind::Attention { cause } => Raise::Attention { cause },
         }
@@ -277,7 +342,14 @@ impl Thread {
 }
 
 /// What a question's options and the thread's open questions must hold.
-fn check_question(thread: &Thread, options: &[String]) -> Result<(), Rejection> {
+fn check_question(
+    thread: &Thread,
+    options: &[String],
+    gate: Option<&Gate>,
+) -> Result<(), Rejection> {
+    if gate.is_some() && options != [APPROVE, DENY] {
+        return Err(Rejection::TooManyOptions { limit: 0 });
+    }
     if options.len() > MAX_OPTIONS {
         return Err(Rejection::TooManyOptions { limit: MAX_OPTIONS });
     }
@@ -308,32 +380,50 @@ pub(super) fn raise(
         let same = existing.kind == raise.kind()
             && existing.task == raise.task()
             && existing.question == question
-            && existing.options == raise.options();
+            && existing.options == raise.options()
+            && existing.gate.as_ref() == raise.gate();
         return if same {
             Ok(vec![])
         } else {
             Err(Rejection::AlreadyExists)
         };
     }
-    TextField::Question.require(question)?;
+    match raise.gate() {
+        Some(_) => TextField::Approval.require(question)?,
+        None => TextField::Question.require(question)?,
+    }
     match raise {
         Raise::Attention { cause } if thread.open_attention(*cause).is_some() => {
             return Ok(vec![]);
         }
         Raise::Attention { .. } => {}
-        Raise::Question { options, .. } => check_question(thread, options)?,
+        Raise::Question { options, gate, .. } => check_question(thread, options, gate.as_ref())?,
     }
     Ok(vec![ThreadEvent::DecisionRaised {
         decision,
         kind: raise.kind(),
         task: raise.task(),
         question: question.to_owned(),
-        options: raise.options().to_vec(),
+        options: raise.options(),
+        gate: raise.gate().cloned(),
     }])
+}
+
+/// Whether the person said yes: chose [`APPROVE`], and did not only say it.
+fn is_approval(answer: &DecisionAnswer) -> bool {
+    matches!(answer, DecisionAnswer::Choose { option } if option == APPROVE)
 }
 
 /// What the answer says to the thread that asked.
 fn answer_text(decision: &Decision, answer: &DecisionAnswer) -> String {
+    if decision.gate.is_some() {
+        return format!(
+            "The person did not approve your step (decision {}, \"{}\"): {}. Nothing was done.",
+            decision.id,
+            decision.question.lines().next().unwrap_or(""),
+            answer.said()
+        );
+    }
     format!(
         "The person answered your decision {} (\"{}\"): {}",
         decision.id,
@@ -368,7 +458,7 @@ pub(super) fn answer(
         }
         DecisionState::Open => {}
     }
-    if found.kind != DecisionKind::Question {
+    if found.kind != DecisionKind::Question && found.options.is_empty() {
         return Err(Rejection::DecisionNotAnswerable { decision });
     }
     match answer {
@@ -382,11 +472,18 @@ pub(super) fn answer(
         }
         DecisionAnswer::Text { text } => TextField::Answer.require(text)?,
     }
+    let answered = ThreadEvent::DecisionAnswered {
+        decision,
+        answer: answer.clone(),
+    };
+    // An item botd raised is dismissed, and nobody is told. An approval is
+    // given by a step botd does and then tells the thread of, so its yes
+    // queues nothing here.
+    if found.kind != DecisionKind::Question || (found.gate.is_some() && is_approval(answer)) {
+        return Ok(vec![answered]);
+    }
     Ok(vec![
-        ThreadEvent::DecisionAnswered {
-            decision,
-            answer: answer.clone(),
-        },
+        answered,
         ThreadEvent::InboxQueued {
             item: decision.answer_item(),
             source: InboxSource::Answer { decision },
@@ -447,6 +544,7 @@ pub(super) fn fold(thread: &mut Thread, event: &ThreadEvent, at: Timestamp) -> R
             task,
             question,
             options,
+            gate,
         } => {
             if thread.decision(*decision).is_some() {
                 return Err(Ignored::DecisionExists(*decision));
@@ -457,6 +555,7 @@ pub(super) fn fold(thread: &mut Thread, event: &ThreadEvent, at: Timestamp) -> R
                 task: *task,
                 question: question.clone(),
                 options: options.clone(),
+                gate: gate.clone(),
                 raised_at: at,
                 state: DecisionState::Open,
             });

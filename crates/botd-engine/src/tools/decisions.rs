@@ -25,6 +25,17 @@ pub(super) struct RaiseDecision {
     task: Option<TaskId>,
 }
 
+impl RaiseDecision {
+    /// A question with no options, for a bot's own use of the tool.
+    pub(super) const fn of(question: String, task: Option<TaskId>) -> Self {
+        Self {
+            question,
+            options: None,
+            task,
+        }
+    }
+}
+
 /// What `withdraw_decision` is asked.
 #[derive(Deserialize, JsonSchema)]
 pub(super) struct WithdrawDecision {
@@ -96,7 +107,11 @@ impl Engine {
         let command = EngineCommand::RaiseDecision {
             decision,
             question,
-            raise: Raise::Question { task, options },
+            raise: Raise::Question {
+                task,
+                options,
+                gate: None,
+            },
         };
         let id = effects::derived("raise", caller.thread, source);
         self.thread_fact(caller, caller.thread, id, command).await?;

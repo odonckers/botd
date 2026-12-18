@@ -220,6 +220,7 @@ fn a_workers_decisions_and_activity_reach_its_tasks_summary() {
         parent: STANDING,
         spec: spec(),
         first: first.clone(),
+        hops: 0,
     });
     // The worker is not a thread of the task until it exists.
     assert!(log.tasks().iter().all(|t| t.threads.is_empty()));
@@ -279,6 +280,7 @@ fn working() -> (Log, TurnId) {
         parent: STANDING,
         spec: spec(),
         first: first.clone(),
+        hops: 0,
     });
     log.worker(&EngineCommand::CreateForBot {
         spec: spec(),
@@ -433,6 +435,7 @@ fn ask(log: &mut Log, thread: ThreadId, task: Option<TaskId>) {
             raise: Raise::Question {
                 task,
                 options: vec!["yes".to_owned(), "no".to_owned()],
+                gate: None,
             },
         },
     );
