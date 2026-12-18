@@ -35,6 +35,10 @@ struct State {
     agents: Vec<String>,
     /// The body of every `prime` request, in order.
     primes: Vec<Value>,
+    /// How many `remember` calls still fail as a server that is struggling.
+    remember_failures: usize,
+    /// How long a `prime` call takes to answer.
+    prime_delay: std::time::Duration,
 }
 
 impl State {
@@ -111,6 +115,17 @@ impl FakeMemoryServer {
         lock(&self.state).primes.clone()
     }
 
+    /// Makes the next `n` `remember` calls fail with a server error, as a
+    /// server that is struggling would, and so are tried again.
+    pub fn fail_next_remembers(&self, n: usize) {
+        lock(&self.state).remember_failures = n;
+    }
+
+    /// Makes every `prime` call take `delay` to answer, as a slow server does.
+    pub fn delay_primes(&self, delay: std::time::Duration) {
+        lock(&self.state).prime_delay = delay;
+    }
+
     /// The agent each request named, in order; empty for none.
     pub fn agents(&self) -> Vec<String> {
         lock(&self.state).agents.clone()
@@ -143,6 +158,13 @@ fn memory(id: MemoryId, mind: &str, kind: &str, content: &str, by: &str) -> Memo
         updated_at: "2026-12-17T17:00:00Z".to_owned(),
         payload: json!({}),
     }
+}
+
+/// Whether `text` is a string of 1 to 20,000 characters, which is what the
+/// memory protocol takes as an event's text and a memory's content.
+fn fits(text: &Value) -> bool {
+    text.as_str()
+        .is_some_and(|t| (1..=20_000).contains(&t.chars().count()))
 }
 
 fn reply(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
@@ -182,8 +204,20 @@ async fn serve(state: &Mutex<State>, request: Request<Incoming>) -> Response<Ful
         .map(http_body_util::Collected::to_bytes)
         .unwrap_or_default();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    // A request is noted as it arrives, before a slow `prime` answers.
+    let delay = {
+        let mut state = lock(state);
+        state.agents.push(agent.clone().unwrap_or_default());
+        if path == "/v1/prime" {
+            state.prime_delay
+        } else {
+            std::time::Duration::ZERO
+        }
+    };
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
     let mut state = lock(state);
-    state.agents.push(agent.clone().unwrap_or_default());
     if (method.clone(), path.as_str()) == (Method::GET, "/v1/capabilities") {
         return reply(
             StatusCode::OK,
@@ -234,6 +268,13 @@ async fn serve(state: &Mutex<State>, request: Request<Incoming>) -> Response<Ful
     match call {
         "prime" => {
             state.primes.push(body.clone());
+            if !fits(&body["event"]["text"]) {
+                return refuse(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "`event.text` must be a string of 1 to 20000 characters.",
+                );
+            }
             let items: Vec<Value> = state
                 .memories
                 .iter()
@@ -280,6 +321,21 @@ async fn serve(state: &Mutex<State>, request: Request<Incoming>) -> Response<Ful
             )
         }
         "remember" => {
+            if state.remember_failures > 0 {
+                state.remember_failures -= 1;
+                return refuse(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "unavailable",
+                    "The server is busy.",
+                );
+            }
+            if !fits(&body["content"]) {
+                return refuse(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "`content` must be a string of 1 to 20000 characters.",
+                );
+            }
             let id = state.new_id();
             let kind = body["kind"].as_str().unwrap_or("episode");
             let content = body["content"].as_str().unwrap_or("");
