@@ -2,11 +2,11 @@
 //!
 //! A step that belongs to a command is derived from the events the command
 //! decided and travels in the same batch, so the log never holds the event
-//! without its step or the step without its event ([`Steps::for_events`],
-//! [`Steps::refusal`]). A step that belongs to no command, the prompt sent to
-//! a provider, a wait for the model, a session opening, goes through the
+//! without its step or the step without its event ([`for_events`],
+//! [`refused`]). A step that belongs to no command, the prompt sent to a
+//! provider, a wait for the model, a session opening, goes through the
 //! recorder's queue and reaches the database a moment later
-//! ([`Steps::record`]).
+//! ([`Recorder::record`]).
 //!
 //! Recording never fails a turn and never waits for the database: the
 //! recorder's queue is bounded and drops the oldest steps when it is full.
@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    ItemContent, ItemId, ItemOutcome, ItemResult, ProviderContent, ProviderInstanceId, Rejection,
-    RequestAnswer, RequestDetails, RequestResolution, ThreadEvent, ThreadId, ThreadStream, TurnId,
-    TurnOutcome,
+    CommandId, ItemContent, ItemId, ItemOutcome, ItemResult, ProviderContent, ProviderInstanceId,
+    Rejection, RequestAnswer, RequestDetails, RequestResolution, StreamId, ThreadCommand,
+    ThreadEvent, ThreadId, ThreadStream, TurnId, TurnOutcome,
 };
 use botd_memory::{CallKind, Observation, Observer};
 use botd_provider::ProviderEvent;
@@ -45,11 +45,11 @@ pub struct ActivityConfig {
     /// The largest step body, in bytes, that stays in its row
     /// (`store.inline_limit`).
     pub inline_limit: usize,
-    /// Values to keep out of every step, besides the database password,
-    /// which the engine adds itself: the values of config keys marked
-    /// secret. A thread or device token is added with
-    /// [`Engine::keep_out_of_the_record`](crate::Engine::keep_out_of_the_record)
-    /// once it exists.
+    /// Values to keep out of every step and out of every event a provider
+    /// leads to, besides the database password, which the engine adds
+    /// itself: the values of config keys marked secret, and the values the
+    /// keys that name a credential lead to. A thread or device token
+    /// belongs here once botd mints one; none exists yet.
     pub secrets: Vec<String>,
 }
 
@@ -64,92 +64,55 @@ impl ActivityConfig {
     }
 }
 
-/// The engine's way to record steps. Cloning shares the recorder.
-#[derive(Clone)]
-pub(crate) struct Steps {
-    recorder: Recorder,
+/// Opens the attachment folder and makes the sink the store commits steps
+/// through and the recorder writes them through. The recorder is started
+/// with [`start`] once the store holds the `steps` table.
+pub(crate) fn open_sink(config: &ActivityConfig) -> Result<StepSink, StoreError> {
+    let attachments = Attachments::open(&config.attachments)?;
+    Ok(StepSink::new(attachments, config.inline_limit))
 }
 
-impl Steps {
-    /// Opens the attachment folder and makes the sink the store commits
-    /// steps through and the recorder writes them through. The recorder is
-    /// started with [`Steps::start`] once the store holds the `steps` table.
-    pub(crate) fn sink(config: &ActivityConfig) -> Result<StepSink, StoreError> {
-        let attachments = Attachments::open(&config.attachments)?;
-        Ok(StepSink::new(attachments, config.inline_limit))
+/// Starts the recorder, with the secrets the engine knows of already in it:
+/// the configured ones and the database password.
+pub(crate) fn start(
+    target: &Target,
+    durability: Durability,
+    sink: StepSink,
+    config: &ActivityConfig,
+) -> Result<Recorder, StoreError> {
+    let redactor = Redactor::new();
+    for secret in config.secrets.iter().cloned().chain(target.password()) {
+        redactor.add(&secret);
     }
+    Recorder::start(
+        target,
+        durability,
+        sink,
+        redactor,
+        RecorderSettings::default(),
+    )
+}
 
-    pub(crate) fn start(
-        target: &Target,
-        durability: Durability,
-        sink: StepSink,
-        config: &ActivityConfig,
-    ) -> Result<Self, StoreError> {
-        let redactor = Redactor::new();
-        for secret in config.secrets.iter().cloned().chain(target.password()) {
-            redactor.add(&secret);
-        }
-        let recorder = Recorder::start(
-            target,
-            durability,
-            sink,
-            redactor,
-            RecorderSettings::default(),
-        )?;
-        Ok(Self { recorder })
-    }
+/// The steps the events of one batch stand for, ready to commit with it.
+/// `before` is the stream's state before the batch, which an item's close
+/// needs to know what the item was.
+pub(crate) fn for_events(
+    recorder: &Recorder,
+    thread: ThreadId,
+    before: &ThreadStream,
+    events: &[ThreadEvent],
+) -> Vec<PreparedStep> {
+    let mut opened = BTreeMap::new();
+    events
+        .iter()
+        .flat_map(|event| event_steps(event, before, &mut opened))
+        .map(|step| recorder.prepare(step.on_thread(thread)))
+        .collect()
+}
 
-    pub(crate) fn record(&self, step: NewStep) {
-        self.recorder.record(step);
-    }
-
-    pub(crate) fn redactor(&self) -> &Redactor {
-        self.recorder.redactor()
-    }
-
-    pub(crate) fn set_inline_limit(&self, bytes: usize) {
-        self.recorder.sink().set_inline_limit(bytes);
-    }
-
-    /// Waits until what is queued is written, for at most `limit`.
-    pub(crate) fn flush(&self, limit: Duration) -> bool {
-        self.recorder.flush(limit)
-    }
-
-    /// The observer to give the memory client, so its calls are steps.
-    pub(crate) fn memory_observer(&self) -> Arc<dyn Observer> {
-        Arc::new(MemorySteps(self.clone()))
-    }
-
-    /// The steps the events of one batch stand for, ready to commit with
-    /// it. `before` is the stream's state before the batch, which an item's
-    /// close needs to know what the item was.
-    pub(crate) fn for_events(
-        &self,
-        thread: ThreadId,
-        before: &ThreadStream,
-        events: &[ThreadEvent],
-    ) -> Vec<PreparedStep> {
-        let mut opened = BTreeMap::new();
-        events
-            .iter()
-            .flat_map(|event| event_steps(event, before, &mut opened))
-            .map(|step| self.recorder.prepare(step.on_thread(thread)))
-            .collect()
-    }
-
-    /// The step a command the domain refused leaves. `command` is what the
-    /// client sent, when a client sent it.
-    pub(crate) fn refusal(
-        &self,
-        thread: ThreadId,
-        id: botd_domain::CommandId,
-        command: Option<&Value>,
-        rejection: &Rejection,
-    ) -> PreparedStep {
-        self.recorder
-            .prepare(refused_step(thread, id, command, rejection))
-    }
+/// The observer to give the memory client, so its calls are steps.
+pub(crate) fn memory_observer(recorder: &Recorder) -> Arc<dyn Observer> {
+    Arc::new(MemorySteps(recorder.clone()))
 }
 
 /// The steps one event stands for. `opened` holds the items this batch
@@ -266,26 +229,49 @@ fn item_content(
     }
 }
 
-/// The step for a command refused before the domain decided anything, or a
-/// fact the engine decided that the domain refused.
-pub(crate) fn refused_step(
+/// Why a command was refused.
+pub(crate) enum Refusal<'a> {
+    /// The domain decided it cannot be done now.
+    Rejection(&'a Rejection),
+    /// The command id was already used on another stream.
+    CommandIdTaken { stream: &'a StreamId },
+    /// The command id is in the engine's own space.
+    ReservedId,
+}
+
+/// The step of a refused command. `command` is what a client sent, when a
+/// client sent it; it is serialized here, so a command that is accepted
+/// costs nothing.
+pub(crate) fn refused(
     thread: ThreadId,
-    id: botd_domain::CommandId,
-    command: Option<&Value>,
-    rejection: &Rejection,
+    id: CommandId,
+    command: Option<&ThreadCommand>,
+    refusal: &Refusal<'_>,
+    via: Via,
 ) -> NewStep {
-    NewStep::point("command.refused", format!("refused: {rejection}"))
+    let sent = command.and_then(|c| serde_json::to_value(c).ok());
+    let (summary, why) = match refusal {
+        Refusal::Rejection(rejection) => (
+            format!("refused: {rejection}"),
+            json!({ "rejection": rejection }),
+        ),
+        Refusal::CommandIdTaken { stream } => (
+            format!("refused: command id {id} was already used on {stream}"),
+            json!({ "reason": "command_id_taken", "stream": stream }),
+        ),
+        Refusal::ReservedId => (
+            format!("refused: command id {id} is reserved for the engine"),
+            json!({ "reason": "reserved_command_id" }),
+        ),
+    };
+    let mut body = json!({ "command_id": id, "command": sent });
+    if let (Value::Object(body), Value::Object(why)) = (&mut body, why) {
+        body.extend(why);
+    }
+    NewStep::point("command.refused", summary)
         .on_thread(thread)
-        .via(if command.is_some() {
-            Via::User
-        } else {
-            Via::Daemon
-        })
-        .with_body(json!({
-            "command_id": id,
-            "rejection": rejection,
-            "command": command,
-        }))
+        .via(via)
+        .with_body(body)
 }
 
 /// The span of a turn, which its start and its end both derive.
@@ -421,7 +407,7 @@ fn plural(count: usize, noun: &str) -> String {
 /// reached the provider. It ends with the next sign of life: output, an
 /// item, a request, or the turn's end.
 pub(crate) struct ModelWait {
-    steps: Steps,
+    steps: Recorder,
     thread: ThreadId,
     turn: Option<TurnId>,
     span: Option<SpanId>,
@@ -432,7 +418,7 @@ pub(crate) struct ModelWait {
 }
 
 impl ModelWait {
-    pub(crate) fn new(steps: Steps, thread: ThreadId) -> Self {
+    pub(crate) fn new(steps: Recorder, thread: ThreadId) -> Self {
         Self {
             steps,
             thread,
@@ -539,12 +525,11 @@ impl ModelWait {
 }
 
 /// Memory calls as steps.
-#[derive(Debug)]
-struct MemorySteps(Steps);
+struct MemorySteps(Recorder);
 
-impl std::fmt::Debug for Steps {
+impl std::fmt::Debug for MemorySteps {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Steps")
+        f.write_str("MemorySteps")
     }
 }
 

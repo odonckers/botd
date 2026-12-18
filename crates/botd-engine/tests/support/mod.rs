@@ -95,6 +95,8 @@ pub struct Setup {
     pub session_idle_timeout: Duration,
     /// The memory server, if the test has one.
     pub memory: Option<botd_engine::MemoryClient>,
+    /// Values the activity log and the event log must never hold.
+    pub secrets: Vec<String>,
 }
 
 impl Setup {
@@ -108,6 +110,7 @@ impl Setup {
             call_timeout: Duration::from_secs(10),
             session_idle_timeout: Duration::from_secs(600),
             memory: None,
+            secrets: Vec::new(),
         }
     }
 }
@@ -220,7 +223,10 @@ impl Env {
             memory: setup
                 .memory
                 .ok_or_else(|| "no memory in these tests".to_owned()),
-            activity: ActivityConfig::new(self.root.join("attachments")),
+            activity: ActivityConfig {
+                secrets: setup.secrets,
+                ..ActivityConfig::new(self.root.join("attachments"))
+            },
         })
         .await
         .unwrap()

@@ -47,7 +47,7 @@ use botd_domain::{
     TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
-use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, StoreError, Via};
+use botd_store::{MAX_PAGE, OpenError, Reader, Recorder, StoreError, Via};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
@@ -70,7 +70,6 @@ pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Ta
 pub use crate::steps::ActivityConfig;
 
 use crate::actor::Msg;
-use crate::steps::Steps;
 use crate::store::StoreHandle;
 
 /// How many committed batches a subscriber may fall behind by before it
@@ -253,7 +252,8 @@ pub(crate) struct Shared {
     deltas: broadcast::Sender<Delta>,
     actors: Mutex<Actors>,
     memory: Result<MemoryClient, String>,
-    steps: Steps,
+    /// Where the engine's steps go.
+    steps: Recorder,
 }
 
 /// The thread actors, by thread.
@@ -372,7 +372,7 @@ impl Engine {
         }
         let (database, durability) = (config.database.clone(), config.durability);
         let legacy = config.legacy_database.clone();
-        let sink = Steps::sink(&config.activity).map_err(EngineError::Store)?;
+        let sink = steps::open_sink(&config.activity).map_err(EngineError::Store)?;
         let store = {
             let (database, sink) = (database.clone(), sink.clone());
             tokio::task::spawn_blocking(move || {
@@ -382,11 +382,11 @@ impl Engine {
             .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
             .map_err(EngineError::Open)?
         };
-        let steps = Steps::start(&database, durability, sink, &config.activity)
+        let steps = steps::start(&database, durability, sink, &config.activity)
             .map_err(EngineError::Store)?;
         let memory = config
             .memory
-            .map(|client| client.observed(steps.memory_observer()));
+            .map(|client| client.observed(steps::memory_observer(&steps)));
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -522,19 +522,13 @@ impl Engine {
         command: ThreadCommand,
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
-            self.shared.steps.record(
-                NewStep::point(
-                    "command.refused",
-                    format!("refused: command id {id} is reserved for the engine"),
-                )
-                .on_thread(thread)
-                .via(Via::User)
-                .with_body(serde_json::json!({
-                    "command_id": id,
-                    "reason": "reserved_command_id",
-                    "command": command,
-                })),
-            );
+            self.shared.steps.record(steps::refused(
+                thread,
+                id,
+                Some(&command),
+                &steps::Refusal::ReservedId,
+                Via::User,
+            ));
             return Err(EngineError::ReservedCommandId(id));
         }
         let (reply, rx) = oneshot::channel();
@@ -586,18 +580,10 @@ impl Engine {
         })
     }
 
-    /// Keeps `secret` out of every step recorded from now on, as a thread
-    /// token or a device token must be once it is minted. A value shorter
-    /// than [`botd_store::MIN_SECRET_LEN`] is not kept out, which is
-    /// `false`.
-    pub fn keep_out_of_the_record(&self, secret: &str) -> bool {
-        self.shared.steps.redactor().add(secret)
-    }
-
     /// Sets `store.inline_limit`: the largest step body kept in its row.
     /// It applies to bodies written after this returns.
     pub fn set_inline_limit(&self, bytes: usize) {
-        self.shared.steps.set_inline_limit(bytes);
+        self.shared.steps.sink().set_inline_limit(bytes);
     }
 
     /// Waits until every step recorded so far is in the database, for at

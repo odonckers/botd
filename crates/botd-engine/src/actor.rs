@@ -25,31 +25,28 @@
 //! answers every command with [`EngineError::ThreadStopped`] until the
 //! server restarts.
 
+mod commit;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    Capability, CommandId, EngineCommand, Event, Feature, ItemContent, ProviderInstanceId,
-    RecordedEvent, Rejection, RequestResolution, Sequence, StreamId, StreamVersion, ThreadCommand,
-    ThreadEvent, ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase,
+    Capability, CommandId, EngineCommand, Feature, ItemContent, ProviderInstanceId, Rejection,
+    RequestResolution, ThreadCommand, ThreadId, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome,
+    TurnPhase,
 };
 use botd_provider::{ProviderDriver, ProviderEvent, TurnInput};
-use botd_store::{Batch, CommitError, Decision, NewStep, Outcome, PendingEffect, Via};
+use botd_store::{CommitError, Outcome};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
-use uuid::Uuid;
 
+use self::commit::{Id, decide_all};
 use crate::effects::{self, Effect, Kind, Subject};
 use crate::runner::{Answered, Done, Interrupt, Job, Report, Runner, RunnerHandle};
-use crate::steps;
 use crate::store::CommitFailure;
 use crate::{EngineError, Shared, now};
-
-/// How often a commit whose outcome is unknown is retried under its own id
-/// before the actor stops.
-const STORAGE_RETRIES: u32 = 3;
 
 /// How many reports wait for the actor before the runner waits for room.
 const REPORT_MAILBOX: usize = 256;
@@ -128,38 +125,6 @@ impl From<CommitFailure> for Fatal {
             CommitFailure::Storage => Self::Storage,
             CommitFailure::Refused(e) => Self::Refused(e.to_string()),
         }
-    }
-}
-
-/// A batch's command id, which says whether a refusal is kept in its
-/// receipt.
-#[derive(Clone, Copy)]
-enum Id {
-    /// A client's. A retry under it gets the same answer.
-    Client(CommandId),
-    /// An effect's. Its receipt, refusal or not, completes the effect.
-    Effect(CommandId),
-    /// Derived by the engine for a step it takes again under the same id,
-    /// as starting a turn or recovering one. A kept refusal would answer
-    /// every later attempt at the step.
-    Derived(CommandId),
-    /// Fresh, for a provider or engine fact no one retries.
-    Fresh(CommandId),
-}
-
-impl Id {
-    fn fresh() -> Self {
-        Self::Fresh(CommandId::from_uuid(Uuid::now_v7()))
-    }
-
-    const fn command(self) -> CommandId {
-        match self {
-            Self::Client(id) | Self::Effect(id) | Self::Derived(id) | Self::Fresh(id) => id,
-        }
-    }
-
-    const fn keeps_refusals(self) -> bool {
-        matches!(self, Self::Client(_) | Self::Effect(_))
     }
 }
 
@@ -393,9 +358,8 @@ impl Actor {
         match msg {
             Msg::Client { id, command, reply } => {
                 let shared = Arc::clone(&self.shared);
-                let described = serde_json::to_value(&command).ok();
                 let result = self
-                    .commit_described(Id::Client(id), described.as_ref(), |s| {
+                    .commit(Id::Client(id, &command), |s| {
                         let events = s.decide(&command)?;
                         allowed(s, &command, &shared)?;
                         Ok(events)
@@ -408,20 +372,6 @@ impl Actor {
                     // The client's mistake, refused before anything was
                     // written: the actor's state is still the log's.
                     Err(CommitFailure::Refused(CommitError::CommandIdTaken { stream, .. })) => {
-                        self.shared.steps.record(
-                            NewStep::point(
-                                "command.refused",
-                                format!("refused: command id {id} was already used on {stream}"),
-                            )
-                            .on_thread(self.id)
-                            .via(Via::User)
-                            .with_body(serde_json::json!({
-                                "command_id": id,
-                                "reason": "command_id_taken",
-                                "stream": stream,
-                                "command": described,
-                            })),
-                        );
                         let _ = reply.send(Err(EngineError::CommandIdTaken { stream }));
                     }
                     // The command owes an effect under the client's own id:
@@ -679,189 +629,6 @@ impl Actor {
         }
         Ok(())
     }
-
-    /// Decides with `decide` against the current state and commits the
-    /// result under `id`: the events and the effects they owe, or the
-    /// rejection if `id` keeps refusals. Publishes the events once
-    /// committed and queues the effects.
-    ///
-    /// When the store's outcome is unknown, the state is reloaded from the
-    /// log and the same id is committed again: if the first attempt landed,
-    /// the receipt answers and nothing is decided twice. When the store
-    /// refuses the batch, nothing was written; the state is reloaded and
-    /// the refusal returned for the caller to judge.
-    async fn commit(
-        &mut self,
-        id: Id,
-        decide: impl Fn(&ThreadStream) -> Result<Vec<ThreadEvent>, Rejection>,
-    ) -> Result<Outcome, CommitFailure> {
-        self.commit_described(id, None, decide).await
-    }
-
-    /// [`commit`](Self::commit) for a client's command, with the command as
-    /// the client sent it, which a refusal's step shows.
-    ///
-    /// The steps the events stand for, and the step of a refusal, commit
-    /// with the batch. A refusal the batch does not keep ([`Id::keeps_refusals`])
-    /// is recorded as a step on its own, since no batch carries it.
-    async fn commit_described(
-        &mut self,
-        id: Id,
-        described: Option<&serde_json::Value>,
-        decide: impl Fn(&ThreadStream) -> Result<Vec<ThreadEvent>, Rejection>,
-    ) -> Result<Outcome, CommitFailure> {
-        let command = id.command();
-        let mut unknown = false;
-        for attempt in 0..=STORAGE_RETRIES {
-            let (decision, owed, steps) = match decide(&self.state) {
-                Ok(events) => {
-                    let owed = effects::owed(self.id, &events);
-                    let rows = effects::rows(self.id, &owed);
-                    let steps = self.shared.steps.for_events(self.id, &self.state, &events);
-                    (
-                        Decision::Accept {
-                            events: events.clone(),
-                            effects: rows,
-                        },
-                        Some((events, owed)),
-                        steps,
-                    )
-                }
-                Err(rejection) if !id.keeps_refusals() => {
-                    self.shared
-                        .steps
-                        .record(steps::refused_step(self.id, command, described, &rejection));
-                    return Ok(Outcome::Rejected(rejection));
-                }
-                Err(rejection) => {
-                    let step = self
-                        .shared
-                        .steps
-                        .refusal(self.id, command, described, &rejection);
-                    (Decision::Reject(rejection), None, vec![step])
-                }
-            };
-            let before = self.state.version();
-            let state = std::mem::replace(&mut self.state, ThreadStream::new(self.id));
-            let recorded_at = now();
-            let batch = Batch {
-                command,
-                recorded_at,
-                steps,
-                decision,
-            };
-            let result = self
-                .shared
-                .store
-                .commit(state, batch)
-                .await
-                .map_err(|_| CommitFailure::Storage)?;
-            match result {
-                Ok(committed) => {
-                    self.state = committed.state;
-                    if committed.duplicate {
-                        if unknown {
-                            // The first attempt landed; pick up what it owes.
-                            self.resume_pending().await?;
-                        }
-                    } else if let (Some((events, owed)), Outcome::Accepted { events: seqs }) =
-                        (owed, &committed.outcome)
-                    {
-                        self.publish(command, recorded_at, before, seqs.start, events);
-                        self.todo.extend(owed);
-                    }
-                    return Ok(committed.outcome);
-                }
-                Err(CommitFailure::Storage) => {
-                    tracing::warn!(thread = %self.id, %command, attempt, "a commit failed; retrying under the same id");
-                    unknown = true;
-                    self.reload().await?;
-                    tokio::time::sleep(Duration::from_millis(50 << attempt)).await;
-                }
-                Err(CommitFailure::Refused(e)) => {
-                    tracing::warn!(thread = %self.id, %command, error = %e, "the store refused a batch");
-                    self.reload().await?;
-                    return Err(CommitFailure::Refused(e));
-                }
-            }
-        }
-        Err(CommitFailure::Storage)
-    }
-
-    async fn reload(&mut self) -> Result<(), CommitFailure> {
-        let id = self.id;
-        match self.shared.store.run(move |s| s.read(|r| r.load(id))).await {
-            Ok(Ok(state)) => {
-                self.state = state;
-                Ok(())
-            }
-            _ => Err(CommitFailure::Storage),
-        }
-    }
-
-    /// Queues every pending effect of this thread, and says how many. The
-    /// store keeps one queue for every stream, so it is read page by page
-    /// to the end.
-    async fn resume_pending(&mut self) -> Result<usize, CommitFailure> {
-        let mine = StreamId::Thread(self.id);
-        let mut after = None;
-        let mut found = 0;
-        loop {
-            let page: Vec<PendingEffect> = self
-                .shared
-                .store
-                .run(move |s| s.read(|r| r.pending_effects(after, botd_store::MAX_PAGE)))
-                .await
-                .map_err(|_| CommitFailure::Storage)?
-                .map_err(|_| CommitFailure::Storage)?;
-            let Some(last) = page.last() else {
-                return Ok(found);
-            };
-            after = Some(last.position);
-            for pending in page.iter().filter(|p| p.target == mine) {
-                found += 1;
-                if let Some(effect) = Effect::from_pending(pending) {
-                    self.todo.push_back(effect);
-                } else {
-                    tracing::warn!(
-                        thread = %self.id,
-                        kind = %pending.kind.0,
-                        "left a pending effect this build does not know"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Publishes committed events stamped as the log keeps them, so a
-    /// subscriber folds the same timestamps a later read returns.
-    fn publish(
-        &self,
-        id: CommandId,
-        recorded_at: Timestamp,
-        before: StreamVersion,
-        first: Sequence,
-        events: Vec<ThreadEvent>,
-    ) {
-        let recorded: Arc<[RecordedEvent]> = events
-            .into_iter()
-            .enumerate()
-            .map(|(n, event)| {
-                let n = n as u64;
-                RecordedEvent {
-                    sequence: Sequence(first.0 + n),
-                    version: StreamVersion(before.0 + n + 1),
-                    command: id,
-                    recorded_at,
-                    event: Event::Thread {
-                        thread: self.id,
-                        event,
-                    },
-                }
-            })
-            .collect();
-        let _ = self.shared.committed.send(recorded);
-    }
 }
 
 /// How an effect is carried out.
@@ -981,34 +748,6 @@ fn allowed(
         }
         _ => Ok(()),
     }
-}
-
-/// Decides several facts as one batch, each against the state the earlier
-/// ones lead to.
-///
-/// An event the domain decided but does not apply is a domain bug. The
-/// batch is returned as far as it got, that event included; the store
-/// refuses it, which stops the actor, and the next actor recovers the
-/// thread.
-fn decide_all(
-    state: &ThreadStream,
-    commands: &[EngineCommand],
-) -> Result<Vec<ThreadEvent>, Rejection> {
-    if let [command] = commands {
-        return state.decide_engine(command);
-    }
-    let mut scratch = state.clone();
-    let mut events = Vec::new();
-    for command in commands {
-        for event in scratch.decide_engine(command)? {
-            let applied = scratch.apply(&event, now());
-            events.push(event);
-            if applied.is_err() {
-                return Ok(events);
-            }
-        }
-    }
-    Ok(events)
 }
 
 #[cfg(test)]

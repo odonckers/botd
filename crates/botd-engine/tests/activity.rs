@@ -184,8 +184,12 @@ async fn a_request_is_raised_and_answered_as_one_span() {
 async fn a_secret_is_kept_out_of_every_step() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
-    let (engine, _) = env.start(SCRIPT).await;
-    assert!(engine.keep_out_of_the_record("hunter2-api-key"));
+    let (engine, _) = env
+        .start_setup(Setup {
+            secrets: vec!["hunter2-api-key".to_owned()],
+            ..Setup::new(SCRIPT)
+        })
+        .await;
     create_thread(&engine).await;
     send(&engine, 0, "log in with hunter2-api-key now").await;
     wait_phase(&engine, turn(0), TurnPhase::Completed).await;
@@ -202,6 +206,54 @@ async fn a_secret_is_kept_out_of_every_step() {
         ),
         "0"
     );
+}
+
+/// What a provider prints, a command it runs and what the command prints
+/// are the places a secret from the environment ends up.
+const LEAKY: &str = "
+started
+say The key is hunter2-api-key, keep it safe.
+command curl -H 'x-api-key: hunter2-api-key' https://example.test
+done {\"echo\":\"hunter2-api-key\"}
+complete
+";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_a_provider_prints_never_reaches_the_event_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, _) = env
+        .start_setup(Setup {
+            secrets: vec!["hunter2-api-key".to_owned()],
+            ..Setup::new(LEAKY)
+        })
+        .await;
+    create_thread(&engine).await;
+    send(&engine, 0, "what is the key?").await;
+    let state = wait_phase(&engine, turn(0), TurnPhase::Completed).await;
+    wait_no_pending_effects(&engine).await;
+    engine.shutdown().await;
+
+    let db = env.session();
+    // The reply, the command and its output are in the log, with the key
+    // replaced.
+    assert_eq!(
+        db.scalar("SELECT count(*) FROM events WHERE payload LIKE '%[redacted]%'"),
+        "3"
+    );
+    assert_eq!(
+        db.scalar("SELECT count(*) FROM events WHERE payload LIKE '%hunter2%'"),
+        "0"
+    );
+    assert_eq!(
+        db.scalar(
+            "SELECT count(*) FROM steps WHERE summary || coalesce(body::text, '') LIKE '%hunter2%'"
+        ),
+        "0"
+    );
+    // What the actor holds and the read models hold, which the events
+    // build, have none either.
+    assert!(!format!("{state:?}").contains("hunter2"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
