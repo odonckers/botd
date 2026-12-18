@@ -46,7 +46,8 @@ botmemd.workspace = true
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "signal", "time"] }
 # v7 ids for the projects, threads, turns and items a command creates.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
-# `bot sessions --json`.
+# `bot sessions --json` and `bot log --json`.
+serde = "1.0.230"
 serde_json = "1.0.157"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 

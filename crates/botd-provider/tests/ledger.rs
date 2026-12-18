@@ -89,6 +89,7 @@ fn shell(script: &str) -> ProgramSpec {
         cwd: std::env::temp_dir(),
         env: std::env::vars_os().collect::<Vec<(OsString, OsString)>>(),
         stderr: botd_provider::Stderr::Discarded,
+        thread: None,
     }
 }
 
@@ -481,6 +482,7 @@ fn the_program_gets_exactly_the_environment_it_was_given() {
         cwd: dir.path().to_owned(),
         env: env_of(pairs),
         stderr: botd_provider::Stderr::Kept,
+        thread: None,
     };
     runtime().block_on(async {
         let (out, _) = output(&ledger, env(&[("A", "1")])).await;
@@ -507,6 +509,7 @@ fn a_program_the_gate_would_not_run_is_refused_with_a_reason() {
         cwd: dir.path().to_owned(),
         env: vec![],
         stderr: botd_provider::Stderr::Kept,
+        thread: None,
     };
     runtime().block_on(async {
         for (program, kind, says) in [

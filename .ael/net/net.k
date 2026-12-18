@@ -132,6 +132,8 @@ ael.Operation(ref.component("server"), "serve_requests") {
         ref.component("engine").operation("archive_task")
         ref.component("engine").operation("search_tasks")
         ref.component("engine").operation("curate_memory")
+        ref.component("engine").operation("read_activity")
+        ref.component("engine").operation("prune_activity")
         ref.component("engine").operation("run_script")
         ref.component("engine").operation("fire_routine")
     ]
