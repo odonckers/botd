@@ -267,7 +267,9 @@ impl fmt::Display for ProviderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unsupported => f.write_str("the provider does not support this"),
-            Self::SignInRequired => f.write_str("the provider instance is not signed in"),
+            Self::SignInRequired => f.write_str(
+                "the provider instance is not signed in. Sign in with its CLI, such as `claude`, or give the instance an API key: name a key file in its `env_files`, or pass a variable from botd's own environment with `inherit_env`",
+            ),
             Self::ThreadInUse => f.write_str("another process holds the native thread"),
             Self::SteerDeclined => f.write_str("the provider declined the message mid-turn"),
             Self::InterruptTimeout => f.write_str("the provider did not confirm the interrupt"),
