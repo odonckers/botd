@@ -26,6 +26,9 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `describe_server` | | Asks what the server is and what it offers. |
 | `thread_command` | `thread`, `command_id`, `command` | Sends a command to a thread. |
 | `project_command` | `project`, `command_id`, `command` | Sends a command to a project. |
+| `bot_command` | `bot`, `command_id`, `command` | Sends a command to a bot. See [Tasks](#tasks). |
+| `submit_task` | `command_id`, `prompt`, `bot` (optional), `project` (optional), `title` (optional) | Hands a bot work, which the bot files as a task. See [Tasks](#tasks). |
+| `read_task` | `task` | Reads one task in full. See [Tasks](#tasks). |
 | `item_output` | `thread`, `item` | Fetches the output of a command or tool item, which a thread snapshot leaves out. |
 | `curate_memory` | `bot`, `mind`, `call` | Passes a curation call to the memory server as the bot's agent. See [Curating memory](#curating-memory). |
 | `query_activity` | `query` | Reads the activity log as the connection's role: filtered rows or spans, one row in full, or read-only SQL. See [Reading the activity log](#reading-the-activity-log). |
@@ -35,7 +38,7 @@ A command id the server has already seen returns the first outcome and changes n
 
 A subscription's `target` is one of:
 
-- `{"kind":"shell"}`: the summary of everything, meaning projects, thread summaries and the decision queue. It carries summary changes only, never transcripts.
+- `{"kind":"shell"}`: the summary of everything, meaning projects, thread summaries, tasks and the decision queue. It carries summary changes only, never transcripts.
 - `{"kind":"thread","thread":"…"}`: one thread's latest turns with their items and requests, then every event of the thread.
 
 ### Curating memory
@@ -60,6 +63,24 @@ The server passes the call to the [memory server](../memory/protocol.md) it is c
 | `import` | `files`, each a `path` and its `content` | no | `imported` |
 
 An observer may send the calls that read only. Only an operator may send the others. An agent may send none. A call that is not in the memory server's capabilities fails with `unsupported`, and nothing reaches the memory server. A memory server that is not configured, cannot be reached, or does not answer in time fails the request with `memory_unavailable`.
+
+### Tasks
+
+```json
+{"type":"request","id":13,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","bot":"chief","project":{"kind":"path","path":"/home/me/botd"},"prompt":"Add a --json flag to bot bots."}}
+{"type":"request","id":14,"body":{"method":"read_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}
+{"type":"request","id":15,"body":{"method":"bot_command","bot":"0193a1c0-0d44-5b2e-9f10-4a5b6c7d8e9f","command_id":"01938a6e-8d3c-7a4e-8f52-3b6c7d8e9f01","command":{"command":"cancel_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}}
+```
+
+A task is a described chunk of work that one bot owns. [Tasks](../tasks.md) says what the bot does with it. The server keeps a task on its bot's own stream, so a task's events are the bot's events.
+
+`submit_task` hands the bot work. `bot` is the name of a bot. When it is absent the server uses the bot `describe_server` names as `default_bot`. `project` says where the work happens, and is one of `{"kind":"name","name":"…"}`, the title of a project the server knows (the oldest such project when several share it), and `{"kind":"path","path":"…"}`, an absolute path to a directory on the server's machine. A path names the project whose root it is, and the server opens a project for it when it has none. When `project` is absent the task has no project of its own, and the worker threads the bot starts for it run in the bot's home. `prompt` is the work, in the person's words. `title` is a line to show for the task, and defaults to the first line of the prompt, cut at 120 characters. The answer is `task_submitted`, with the `task` id and the `bot` id. The task id is derived from `command_id`, so a client that sends the request again under the same id gets the same task, and the server files one task. The task starts in the `queued` phase, and the response says nothing about whether the bot has taken it up: the task's phase does, in the shell.
+
+`read_task` answers with a `task` response: `task`, the task's detail, which holds `summary` (the same object the shell carries), `brief` (the prompt), `journal` (each status line the bot reported, as `at` and `line`, oldest first), `outcome` (absent while the task is open, then `{"result":"done","summary":"…"}`, `{"result":"failed","reason":"…"}` or `{"result":"cancelled"}`) and `subtasks` (the ids of the task's direct subtasks).
+
+`bot_command` sends a command to a bot, answered with an `outcome` as `thread_command` is. There is one command, `cancel_task`, with the `task` to cancel. It cancels the task and every open subtask under it, and the bot's open worker threads for them stop their turns. Cancelling a task that is already finished is rejected with `task_finished`. Other rejections are `no_such_task` and `bot_removed`.
+
+An operator may send all three. An observer may send `read_task` only. An agent may send none of them. The requests fail with `no_such_bot` when `bot` names no bot the server has, `no_default_bot` when `bot` is absent and the server has no default bot, `project_not_found` when `project` names no project or a path that is not a directory, and `no_such_task` when `read_task` names no task.
 
 ### Reading the activity log
 
@@ -137,7 +158,9 @@ The server's answer to the client's hello. See [Framing](./framing.md#hello).
 | `subscribed` | `subscribe` | `resumed`: true when the events after `after` follow, false when a snapshot follows. |
 | `unsubscribed` | `unsubscribe` | Nothing. |
 | `server` | `describe_server` | The server, its provider instances, the defaults a new thread takes, and `default_bot`, the name of the bot a client attaches to when the person names none. `default_bot` is the server's `[bots] default` and absent when that is empty. The server may have no bot of that name. The defaults and `default_bot` change when the server's configuration is loaded again. |
-| `outcome` | `thread_command`, `project_command` | `result` is `accepted`, with `events`, the number of events recorded, and `through`, the highest committed sequence after them (absent for an empty log). Or `result` is `rejected`, with the `rejection`. The server keeps a rejection, so a retry under the same id gets it again. |
+| `outcome` | `thread_command`, `project_command`, `bot_command` | `result` is `accepted`, with `events`, the number of events recorded, and `through`, the highest committed sequence after them (absent for an empty log). Or `result` is `rejected`, with the `rejection`. The server keeps a rejection, so a retry under the same id gets it again. |
+| `task_submitted` | `submit_task` | `task`, the id of the task the bot will file, and `bot`, the id of the bot that took it. |
+| `task` | `read_task` | `task`, the task's detail. See [Tasks](#tasks). |
 | `item_output` | `item_output` | `result`, the item's output. Absent when the thread or item is unknown, or the item has no result yet. |
 | `memory` | `curate_memory` | `answer`, what the memory server answered. See below. |
 | `activity` | `query_activity` | `answer`, what the activity log holds for the query. See [Reading the activity log](#reading-the-activity-log). |
@@ -181,6 +204,10 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 | `too_large` | The answer or snapshot does not fit in one frame. |
 | `unsupported` | The memory server does not offer the call, by its capabilities. |
 | `memory_unavailable` | No memory server is configured, or it cannot be reached or did not answer in time. |
+| `no_such_bot` | `submit_task` or `bot_command` names a bot the server does not have. The message lists the bots it has. |
+| `no_default_bot` | `submit_task` named no bot, and the server has no default bot. |
+| `project_not_found` | `submit_task` named a project the server does not know, or a path that is not a directory on the server's machine. |
+| `no_such_task` | `read_task` named a task the server does not have. |
 | `invalid_query` | An activity filter or statement is not valid. The message says which and where. |
 | `not_read_only` | The SQL tried to write or to change its role. Nothing ran. |
 | `timed_out` | The query ran past its statement timeout and was cancelled. |
@@ -203,13 +230,18 @@ A `shell` snapshot's body holds what a front end needs to draw its pickers and q
 | Field | Holds |
 | --- | --- |
 | `projects` | Each project that is not removed: `id`, `title`, `root`, `created_at`. |
-| `threads` | Each thread, archived ones included: `id`, `project`, `title`, `provider`, `model`, `permission_mode`, `tools`, `origin`, `status`, `archived`, `turns`, `queued_turns`, `open_decisions`, `created_at`, `last_activity_at`, and `bot`. |
+| `threads` | Each thread, archived ones included: `id`, `project`, `title`, `provider`, `model`, `permission_mode`, `tools`, `origin`, `status`, `archived`, `turns`, `queued_turns`, `open_decisions`, `created_at`, `last_activity_at`, `bot`, `task` and `parent`. |
+| `tasks` | Each task, finished ones included: `id`, `bot`, `title`, `phase`, `doing`, `parent`, `project`, `open_decisions`, `needs_user`, `threads`, `created_at`, `updated_at`. |
 | `decisions` | Each open provider approval or question, oldest first. |
 | `bots` | Each configured bot: `id`, `name`, `description` (what its file says it is for, empty when it says nothing), and `standing_thread`, the id of its one current standing thread, absent until the server has made it. |
 
 `bot` on a thread summary is the id of the bot the thread belongs to, and is absent for a plain session. A bot's standing thread is the thread whose id is its `standing_thread`. A front end that lists sessions skips every thread with a `bot`. The `thread_created` event, and so a thread snapshot, says it with a `role` of `{"type": "standing", "bot": id}`, and leaves `role` out for a session. A front end shows a bot by the `name` of the entry in `bots` that has its id, so a rename changes one entry and no thread summary.
 
-The shell's changes are `project_upserted`, `project_removed`, `thread_upserted`, `decision_opened`, `decision_closed`, `bot_upserted` (`bot`, the whole entry, which replaces any with its id) and `bot_removed` (`bot`, an id). A bot is removed from the shell when its file is gone and its threads stay in `threads`. A change of a kind a client does not know folds as nothing.
+`task` on a thread summary is the id of the task a worker thread serves, and `parent` is the id of the thread that started it. Both are absent on a session and on a standing thread. A front end draws a task's thread tree from them: the threads whose `task` it is, each under its `parent`. A worker thread has `bot` as well, so a front end that lists sessions skips it. The `thread_created` event says it with a `role` of `{"type": "worker", "bot": id, "task": id, "parent": id}`.
+
+A task summary is derived from the bot's and the task's threads' events, and is never written by a command. `phase` is `queued`, `working`, `done`, `failed` or `cancelled`. `doing` is the latest status line the bot reported while the task is open, and is absent before the first and once the task is finished. `parent` is the id of the task this one is a subtask of. `project` is the id of the project the task's worker threads run in, absent when the task has none. `open_decisions` is the sum of `open_decisions` over the threads of the task, and `needs_user` is true when it is more than zero. `threads` holds the ids of the threads whose `task` it is, in the order they were created. `updated_at` is the time of the task's latest event or of the latest event of one of its threads, to the second.
+
+The shell's changes are `project_upserted`, `project_removed`, `thread_upserted`, `decision_opened`, `decision_closed`, `bot_upserted` (`bot`, the whole entry, which replaces any with its id), `bot_removed` (`bot`, an id), `task_upserted` (`task`, the whole entry, which replaces any with its id) and `task_removed` (`task`, an id). The server sends `task_removed` only when a task is archived, which no version of it does yet, but a front end folds it today. A bot is removed from the shell when its file is gone and its threads stay in `threads`. A change of a kind a client does not know folds as nothing.
 
 ### event
 

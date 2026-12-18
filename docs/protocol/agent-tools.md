@@ -1,0 +1,100 @@
+---
+title: Agent tool endpoint
+description: How an agent in a bot's thread calls back into botd to start worker threads, message threads, create subtasks and report a task, over MCP on a loopback address with one token per thread.
+---
+
+> **Draft specification.** The tools in this page are the first of the endpoint. Tool names and input schemas are only added to, so a client written against this page keeps working. The reference implementation is the `botd-server` crate.
+
+The agent tool endpoint is how an agent calls back into the daemon. It is an [MCP](https://modelcontextprotocol.io) server, served over HTTP on a loopback address. An agent in one of a bot's threads sees it as an MCP server named `botd`, and its tools as `mcp__botd__start_worker` and so on. It is separate from the [wire protocol](./index.md), which connects front ends. [How botd fits together](../architecture.md) shows where it sits.
+
+## Which threads get it
+
+A bot's standing thread and the worker threads under its tasks get the endpoint. A plain session does not, because a session has no bot and no task for a tool to act on.
+
+## Reaching it
+
+The server listens on `127.0.0.1` on a port the operating system picks when the server starts. It never listens on another address. A request that comes in on any other interface cannot reach it.
+
+Each thread has its own bearer token. botd makes the token when the thread's provider session opens, and the token stops working when the session closes. A token acts only as its thread. The server finds the thread from the token and never from anything the request says.
+
+botd gives the endpoint to the provider in the way the provider takes it, and never puts the token on a command line, where another user could read it with `ps`:
+
+- **Claude Code.** An `--mcp-config` argument holds the endpoint's URL and an `Authorization` header that names an environment variable, `Bearer ${BOTD_TOOL_TOKEN}`. The token is in the environment of the provider process.
+
+A request without a token, or with a token that is unknown or void, fails with HTTP status 401, and nothing runs. The refusal does not fail the agent's turn: an agent that cannot reach the endpoint goes on with its other tools, and a turn never waits on one.
+
+## The protocol
+
+The endpoint speaks the MCP streamable HTTP transport in its plainest form: each request is a `POST` to `/mcp` with a JSON-RPC 2.0 message as its body and `Content-Type: application/json`, and each answer is a JSON body. It never answers with a stream. A `GET` fails with HTTP status 405. A body of more than 1 MiB fails with 413.
+
+| Method | What it does |
+| --- | --- |
+| `initialize` | Answers with the protocol version `2025-03-26`, the server's name `botd` and its capabilities, which are `tools` only. |
+| `notifications/initialized` | Answers with HTTP status 202 and no body. Every other notification does the same. |
+| `ping` | Answers with an empty result. |
+| `tools/list` | Lists the tools the thread's token may call, each with its `name`, `description` and `inputSchema`. |
+| `tools/call` | Calls a tool by `name` with its `arguments`. |
+
+A method the endpoint does not know fails with the JSON-RPC error `-32601`. A body that is not JSON-RPC fails with `-32700` or `-32600`.
+
+A tool call answers with a `result` of the MCP tool-result form: `content` holds one `text` item, and `isError` is true when the tool refused. A tool that succeeds puts a JSON object in the text. A tool that refuses puts a sentence for the agent in it, which says what is wrong and what the agent can do. A refusal is never a JSON-RPC error, so it never ends the agent's turn.
+
+## The tools
+
+Every id is a UUID in its usual text form. A tool acts as the thread the token belongs to, in that thread's project, and for a bot's standing thread also in the projects of its open tasks.
+
+### start_worker
+
+Starts a worker thread for a task, and gives it a prompt to work on.
+
+| Argument | Meaning |
+| --- | --- |
+| `prompt` | What the worker should do. It reads this and nothing else of the conversation, so it holds the whole assignment. |
+| `task` | The id of the task the worker serves. A standing thread must name one of its bot's open tasks. A worker may name its own task, and leaves it out. |
+| `title` | A line to show for the thread. Optional. It defaults to the first line of the prompt. |
+| `permission_mode` | The worker's permission mode: `approval_required`, `auto_accept_edits`, `auto` or `full_access`. Optional. It defaults to the caller's, and may not be wider than it. |
+
+The worker runs on the caller's provider instance, with the caller's model and tools, in the task's project, or in the caller's project when the task has none. It has no soul and no priming: a worker takes its instructions from its prompt. The thread is the caller's child, which the shell shows as its `parent`. It answers with `thread`, the new thread's id, and `task`.
+
+When the worker's turn ends, botd tells the thread that started it, in a message of its own: what the worker said last, or why it did not finish. The caller does not poll for it.
+
+It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, and when `permission_mode` is wider than the caller's.
+
+### message_thread
+
+Sends a message to a thread of the same bot.
+
+| Argument | Meaning |
+| --- | --- |
+| `thread` | The id of the thread: the bot's standing thread, or a worker thread of one of its tasks. |
+| `text` | The message. |
+
+The message waits in the thread's inbox until the thread's current turn ends, and then starts a turn of its own, as the next message the thread reads. It answers with `queued: true`. It refuses when the thread belongs to no task of the bot or is the caller's own.
+
+### create_subtask
+
+Files a part of a task as a task of its own.
+
+| Argument | Meaning |
+| --- | --- |
+| `parent` | The id of the task this one is a part of. It must be open. |
+| `title` | A line to show for the subtask. |
+| `brief` | What the subtask is. |
+
+It answers with `task`, the subtask's id. A subtask starts in the `working` phase, in the parent's project. A task is done only when every subtask is. Only a bot's standing thread may call it, and only on its own bot's tasks.
+
+### report_task
+
+Reports a task's progress or end.
+
+| Argument | Meaning |
+| --- | --- |
+| `task` | The id of the task. |
+| `report` | `status` for a line of progress, `done` when the work is complete or `failed` when it cannot be. |
+| `text` | The status line, the summary of what was done, or the reason it failed. |
+
+A `status` report is kept in the task's journal, and the latest one is the `doing` line the shell shows. A `done` report refuses while a subtask is open, and its message lists them. A report on a finished task refuses. Failing a task cancels every open subtask under it. Only a bot's standing thread may call it, and only on its own bot's tasks. It answers with the task's `phase` after the report.
+
+## Not yet
+
+The endpoint will also carry tools to raise a decision, file a capture, attach a file, search and read tasks, run scripts, reach other bots and open sessions. They arrive with the milestones that build what they act on, and the page gains a section for each.
