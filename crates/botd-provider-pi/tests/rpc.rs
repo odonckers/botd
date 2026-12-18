@@ -11,7 +11,9 @@
 //! - `expect <type>` reads a line and requires that command type. Its id
 //!   becomes the one `reply` and `replyerr` answer.
 //! - `reply <json>` answers with that data, `replyerr <message>` refuses.
-//! - `emit <json>` writes a record.
+//! - `emit <json>` writes a record, and `replyraw <json>` a response to the
+//!   expected command with those fields merged in.
+//! - `stderr <text>` writes a line to the error output.
 //! - `expectraw` reads a line that is no command, such as an extension reply.
 //! - `sleep <ms>` waits, `exit <code>` ends the process; a script that runs
 //!   out waits for the end of its input, as pi does.
@@ -120,6 +122,15 @@ fn play(script: &str) -> ! {
                 .to_string(),
             ),
             "emit" => line_out(&parse(arg).to_string()),
+            "replyraw" => {
+                let mut record = json!({"id": id, "type": "response", "command": command});
+                record
+                    .as_object_mut()
+                    .expect("an object")
+                    .extend(parse(arg).as_object().expect("an object").clone());
+                line_out(&record.to_string());
+            }
+            "stderr" => eprintln!("{arg}"),
             "sleep" => std::thread::sleep(Duration::from_millis(arg.parse().expect("ms"))),
             "exit" => std::process::exit(arg.parse().expect("a code")),
             other => panic!("unknown step {other}"),
@@ -1134,6 +1145,26 @@ async fn botds_tool_endpoint_reaches_pi_as_an_extension_with_the_token_in_the_en
     let session = rig.open().await;
     session.runtime.ensure_thread(ensure(None)).await.unwrap();
     assert!(!rig.env_of(1).contains_key("BOTD_TOOLS_TOKEN"));
+}
+
+#[tokio::test]
+async fn a_response_whose_error_is_not_a_string_still_settles_its_call() {
+    let script = format!(
+        "{}expect prompt\nreplyraw {{\"success\":false,\"error\":{{\"code\":7,\"message\":\"nope\"}}}}\n",
+        start("s")
+    );
+    let rig = RigSpec::new(vec![script]).build();
+    let session = started(&rig).await;
+    let why = failure(
+        tokio::time::timeout(WAIT, session.runtime.start_turn(turn("go")))
+            .await
+            .expect("the call is answered")
+            .unwrap_err(),
+    );
+    assert!(
+        why.starts_with("pi refused: ") && why.contains("nope"),
+        "{why}"
+    );
 }
 
 #[tokio::test]

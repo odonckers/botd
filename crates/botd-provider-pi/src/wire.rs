@@ -67,8 +67,21 @@ pub struct Response {
     pub success: bool,
     #[serde(default)]
     pub data: Value,
+    /// Usually a string, but whatever pi sent is kept, so a response with
+    /// another kind of `error` still settles its call.
     #[serde(default)]
-    pub error: Option<String>,
+    pub error: Value,
+}
+
+impl Response {
+    /// What the failure says, or a plain statement when it says nothing.
+    pub fn error_text(&self) -> String {
+        match &self.error {
+            Value::Null => "the command failed".to_owned(),
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        }
+    }
 }
 
 /// A message of the conversation, as `message_start` and `message_end` carry

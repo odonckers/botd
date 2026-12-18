@@ -38,11 +38,7 @@ impl Pending {
                 data,
                 ..
             }) => Ok(data),
-            Ok(response) => Err(CallError::Refused(
-                response
-                    .error
-                    .unwrap_or_else(|| "the command failed".to_owned()),
-            )),
+            Ok(response) => Err(CallError::Refused(response.error_text())),
             Err(_) => Err(CallError::Closed),
         }
     }
