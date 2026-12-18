@@ -316,13 +316,19 @@ impl Origin {
     }
 
     /// Everyone work that starts here acts for: whom this origin acts for,
-    /// then its author, unless the author is the daemon, which only carries
-    /// work for others and is never one it is done for. What a bot that
-    /// answers this origin acts for.
+    /// then its author, unless the author is the daemon (whatever way it writes,
+    /// as the agent of a session with no bot does), which only carries work
+    /// for others and is never one it is done for. An address is in a chain
+    /// once: an author already in it closes a loop, and the chain goes back
+    /// to where that address stood. What a bot that answers this origin acts
+    /// for.
     pub fn chain(&self) -> Vec<Address> {
         let mut chain = self.on_behalf_of.clone();
-        if !matches!(self.via, Via::Daemon) && chain.last() != Some(&self.author) {
-            chain.push(self.author.clone());
+        if self.author.name() != DAEMON_ACCOUNT {
+            match chain.iter().position(|a| a == &self.author) {
+                Some(seen) => chain.truncate(seen + 1),
+                None => chain.push(self.author.clone()),
+            }
         }
         if chain.len() > MAX_CHAIN {
             let keep_from = chain.len() - (MAX_CHAIN - 1);

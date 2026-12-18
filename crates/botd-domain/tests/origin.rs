@@ -109,12 +109,25 @@ fn a_chain_runs_from_the_person_to_the_author() {
 }
 
 #[test]
+fn an_address_is_in_a_chain_once() {
+    let owen = Address::person("owen", &daemon());
+    let first = Origin::tool(bot("chief"), vec![owen.clone()]);
+    let second = Origin::tool(bot("scout"), first.chain());
+    // The chief answers the scout: the loop closes where the chief stood.
+    let back = Origin::tool(bot("chief"), second.chain());
+    assert_eq!(back.chain(), vec![owen, bot("chief")]);
+}
+
+#[test]
 fn the_daemon_is_never_someone_work_is_done_for() {
     let owen = Address::person("owen", &daemon());
     let housekeeping = Origin::daemon(&daemon(), Vec::new());
     assert_eq!(housekeeping.chain(), Vec::new());
     let carried = Origin::daemon(&daemon(), vec![owen.clone()]);
-    assert_eq!(carried.chain(), vec![owen]);
+    assert_eq!(carried.chain(), vec![owen.clone()]);
+    // The agent of a session with no bot writes as the daemon, for the person.
+    let agent = Origin::provider(Address::daemon(&daemon()), vec![owen.clone()]);
+    assert_eq!(agent.chain(), vec![owen]);
 }
 
 #[test]
