@@ -197,6 +197,9 @@ impl Ui {
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_client::domain::Tools::all(),
             origin: botd_client::domain::ThreadOrigin::Session,
+            bot: None,
+            task: None,
+            parent: None,
             status: ThreadStatus::Running,
             archived: false,
             turns: 1,
@@ -234,13 +237,16 @@ impl Ui {
 
 fn created() -> ThreadEvent {
     ThreadEvent::ThreadCreated {
-        project: PROJECT,
-        title: "say hi".to_owned(),
-        provider: provider(),
-        model: model_selection(),
-        permission_mode: PermissionMode::ApprovalRequired,
-        tools: botd_client::domain::Tools::all(),
-        origin: botd_client::domain::ThreadOrigin::Session,
+        spec: botd_client::domain::ThreadSpec {
+            project: PROJECT,
+            title: "say hi".to_owned(),
+            provider: provider(),
+            model: model_selection(),
+            permission_mode: PermissionMode::ApprovalRequired,
+            tools: botd_client::domain::Tools::all(),
+            origin: botd_client::domain::ThreadOrigin::Session,
+        },
+        role: botd_client::domain::ThreadRole::Session,
     }
 }
 
@@ -254,6 +260,7 @@ fn running(prompt: &str) -> Vec<ThreadEvent> {
                 text: prompt.to_owned(),
                 attachments: Vec::new(),
             },
+            carries: None,
         },
         ThreadEvent::TurnStarting {
             turn: TURN,
@@ -1261,4 +1268,199 @@ fn the_conversation_shows_the_threads_its_agent_started_as_a_tree() {
         ui.screen()
     );
     assert!(ui.shows("└ … Review the form  Explore"), "{}", ui.screen());
+}
+
+/// A bot, chief, whose standing thread is the session's thread, with a
+/// task that has two workers, one started by the other, a subtask with a
+/// worker of its own, and a finished task.
+fn with_bot_tasks(ui: &mut Ui) {
+    use botd_client::domain::{BotId, TaskId, TaskPhase};
+    use botd_client::protocol::{BotSummary, TaskSummary};
+    let bot = BotId::from_u128(70);
+    let task =
+        |n: u128, title: &str, phase: TaskPhase, doing: Option<&str>, parent: Option<u128>| {
+            TaskSummary {
+                id: TaskId::from_u128(n),
+                bot,
+                title: title.to_owned(),
+                phase,
+                doing: doing.map(str::to_owned),
+                parent: parent.map(TaskId::from_u128),
+                project: Some(PROJECT),
+                open_decisions: 0,
+                needs_user: false,
+                threads: Vec::new(),
+                created_at: Timestamp(0),
+                updated_at: Timestamp(i64::try_from(n).unwrap()),
+            }
+        };
+    ui.with_session(&running("plan the week"));
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    shell.threads[0].bot = Some(bot);
+    "chief".clone_into(&mut shell.threads[0].title);
+    shell.bots = vec![BotSummary {
+        id: bot,
+        name: "chief".to_owned(),
+        description: String::new(),
+        standing_thread: Some(THREAD),
+    }];
+    let worker = |n: u128, title: &str, task: u128, parent: ThreadId| {
+        let mut t = shell_thread(title);
+        t.id = ThreadId::from_u128(n);
+        t.bot = Some(bot);
+        t.task = Some(TaskId::from_u128(task));
+        t.parent = Some(parent);
+        t
+    };
+    let w1 = worker(81, "Read the login code", 90, THREAD);
+    let w2 = worker(82, "Write the fix", 90, ThreadId::from_u128(81));
+    let w3 = worker(83, "Draft the release note", 91, THREAD);
+    shell.threads.extend([w1, w2, w3]);
+    let mut fix = task(
+        90,
+        "Fix the login page",
+        TaskPhase::Working,
+        Some("running the tests"),
+        None,
+    );
+    fix.threads = vec![ThreadId::from_u128(81), ThreadId::from_u128(82)];
+    let mut note = task(91, "Release note", TaskPhase::Working, None, Some(90));
+    note.threads = vec![ThreadId::from_u128(83)];
+    shell.tasks = vec![
+        fix,
+        note,
+        task(92, "Tidy the docs", TaskPhase::Done, None, None),
+    ];
+    ui.send(Event::Changed);
+}
+
+fn shell_thread(title: &str) -> ThreadSummary {
+    ThreadSummary {
+        id: THREAD,
+        project: PROJECT,
+        title: title.to_owned(),
+        provider: provider(),
+        model: model_selection(),
+        permission_mode: PermissionMode::ApprovalRequired,
+        tools: botd_client::domain::Tools::all(),
+        origin: botd_client::domain::ThreadOrigin::Session,
+        bot: None,
+        task: None,
+        parent: None,
+        status: ThreadStatus::Running,
+        archived: false,
+        turns: 1,
+        queued_turns: 0,
+        open_decisions: 0,
+        created_at: Timestamp(0),
+        last_activity_at: Timestamp(0),
+    }
+}
+
+#[test]
+fn a_bot_shows_its_tasks_with_their_workers_and_subtasks() {
+    let mut ui = Ui::new(120, 30);
+    with_bot_tasks(&mut ui);
+    ui.keys("<down><enter>");
+    let screen = ui.screen();
+    assert!(screen.contains("⠋ Fix the login page"), "{screen}");
+    assert!(screen.contains("running the tests"), "{screen}");
+    assert!(screen.contains("⠋ Read the login code"), "{screen}");
+    assert!(
+        screen.contains("└ ⠋ Write the fix"),
+        "a worker under the one that started it: {screen}"
+    );
+    assert!(screen.contains("⠋ subtask: Release note"), "{screen}");
+    assert!(screen.contains("└ ⠋ Draft the release"), "{screen}");
+    assert!(
+        screen.contains("✓ Tidy the docs"),
+        "a finished task stays below: {screen}"
+    );
+}
+
+#[test]
+fn a_bot_task_opens_its_menu_threads_and_subtasks() {
+    use botd_tui::{CardId, Overlay};
+    let mut ui = Ui::new(120, 30);
+    with_bot_tasks(&mut ui);
+    ui.keys("<down><enter><c-x>l<enter>");
+    assert!(ui.shows("d Details"), "{}", ui.screen());
+    ui.keys("d");
+    assert!(ui.shows("bot     chief"), "{}", ui.screen());
+    assert!(ui.shows("doing   running the tests"), "{}", ui.screen());
+    ui.keys("<esc><enter>");
+    // Details, Chat, then the first worker.
+    ui.keys("jj<enter>");
+    assert_eq!(ui.model.screen, Screen::Thread(ThreadId::from_u128(81)));
+    ui.tap_text("subtask: Release note");
+    assert!(
+        matches!(
+            ui.model.overlay,
+            Some(Overlay::Task {
+                card: CardId::Task(_),
+                ..
+            })
+        ),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("c");
+    assert_eq!(
+        ui.model.screen,
+        Screen::Thread(ThreadId::from_u128(83)),
+        "a subtask's chat is its worker"
+    );
+}
+
+#[test]
+fn the_chat_shows_the_workers_tasks_and_threads_a_bot_reached() {
+    let mut ui = Ui::new(110, 24);
+    let call = |n: u128, name: &str, input: serde_json::Value| ThreadEvent::ItemRecorded {
+        turn: TURN,
+        item: ItemId::from_u128(n),
+        content: ProviderContent::Tool {
+            name: name.to_owned(),
+            input,
+        },
+        outcome: Some(ItemOutcome {
+            status: ClosedStatus::Completed,
+            result: Some(botd_client::domain::ItemResult::Tool {
+                output: serde_json::json!("{\"thread\":\"x\"}"),
+                is_error: false,
+            }),
+        }),
+    };
+    let mut events = running("plan the week");
+    events.push(call(
+        3,
+        "mcp__botd__start_worker",
+        serde_json::json!({"title": "Read the login code", "prompt": "Read it"}),
+    ));
+    events.push(call(
+        4,
+        "mcp__botd__create_subtask",
+        serde_json::json!({"parent": "p", "title": "Release note", "brief": "b"}),
+    ));
+    events.push(call(
+        5,
+        "mcp__botd__message_thread",
+        serde_json::json!({"thread": "t", "text": "Also check the logout page"}),
+    ));
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    let screen = ui.screen();
+    assert!(screen.contains("⑂ reached 3 threads and tasks"), "{screen}");
+    assert!(
+        screen.contains("├ ● started Read the login code"),
+        "{screen}"
+    );
+    assert!(screen.contains("├ ● filed Release note"), "{screen}");
+    assert!(
+        screen.contains("└ ● messaged Also check the logout page"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("{\"thread\""),
+        "a tool's own answer stays out: {screen}"
+    );
 }

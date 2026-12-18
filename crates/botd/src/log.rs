@@ -2,6 +2,7 @@
 //! log. The server answers as the caller: you read everything, and an agent
 //! that runs `bot log` reads only the steps of its own session.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::process::ExitCode;
@@ -16,7 +17,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::session::{Failed, fail, run};
+use crate::session::{Failed, fail, run, try_shell};
+use crate::time::{clock, length};
 
 /// How long `-f` waits between questions.
 const POLL: Duration = Duration::from_secs(1);
@@ -71,7 +73,7 @@ enum Command {
 /// What to list. Every filter given must hold.
 #[derive(Args)]
 struct List {
-    /// Only this bot's steps.
+    /// Only this bot's steps, by its name or its id.
     #[arg(long)]
     bot: Option<String>,
     /// Only this session's steps. A session's id is its thread's.
@@ -212,9 +214,20 @@ pub fn log(args: LogArgs, flags: &[String]) -> ExitCode {
     })
 }
 
-async fn list(client: &Client, args: List) -> Result<(), Failed> {
+async fn list(client: &Client, mut args: List) -> Result<(), Failed> {
+    let names = Names::read(client).await;
+    if let Some(wanted) = args.bot.take() {
+        args.bot = Some(names.id_of(&wanted).unwrap_or_else(|| {
+            // No step holds it, so none is listed; saying why spares a
+            // reader a typo that looks like a quiet bot.
+            eprintln!(
+                "no bot is called {wanted}; a bot the server no longer lists is asked for by its id"
+            );
+            wanted
+        }));
+    }
     if args.follow {
-        return follow(client, &args).await;
+        return follow(client, &args, &names).await;
     }
     let reading = Reading::of(args.order);
     let filter = ActivityFilter {
@@ -223,8 +236,12 @@ async fn list(client: &Client, args: List) -> Result<(), Failed> {
         ..filter_of(&args)
     };
     let (any, next) = match ask(client, ActivityQuery::Filter(Box::new(filter))).await? {
-        ActivityAnswer::Rows { rows, next } => (print_page(rows, reading, args.json)?, next),
-        ActivityAnswer::Spans { spans, next } => (print_page(spans, reading, args.json)?, next),
+        ActivityAnswer::Rows { rows, next } => {
+            (print_page(rows, reading, args.json, &names)?, next)
+        }
+        ActivityAnswer::Spans { spans, next } => {
+            (print_page(spans, reading, args.json, &names)?, next)
+        }
         other => return Err(fail(format!("the server answered with {other:?}"))),
     };
     if !any {
@@ -268,7 +285,7 @@ fn filter_of(args: &List) -> ActivityFilter {
 /// It goes by when a row was written and not by when its step happened. A
 /// step is stamped when it happens and written a moment later, or much later
 /// when the database was away, so a window of recent times would miss it.
-async fn follow(client: &Client, args: &List) -> Result<(), Failed> {
+async fn follow(client: &Client, args: &List, names: &Names) -> Result<(), Failed> {
     let mut last = filter_of(args);
     last.order_by = ActivityOrderBy::Written;
     last.order = ActivityOrder::Desc;
@@ -279,7 +296,7 @@ async fn follow(client: &Client, args: &List) -> Result<(), Failed> {
     };
     rows.reverse();
     let mut cursor = rows.last().map(written_cursor);
-    print_all(&rows, args.json)?;
+    print_all(&rows, args.json, names)?;
     loop {
         tokio::time::sleep(POLL).await;
         // A page at a time, until there is no more.
@@ -298,7 +315,7 @@ async fn follow(client: &Client, args: &List) -> Result<(), Failed> {
             if let Some(row) = rows.last() {
                 cursor = Some(written_cursor(row));
             }
-            print_all(&rows, args.json)?;
+            print_all(&rows, args.json, names)?;
             if !more {
                 break;
             }
@@ -323,8 +340,8 @@ async fn show(client: &Client, id: String, json: bool) -> Result<(), Failed> {
     match ask(client, ActivityQuery::Show { id }).await? {
         ActivityAnswer::Row { row } if json => put(&to_json(&*row)?),
         ActivityAnswer::Span { span } if json => put(&to_json(&*span)?),
-        ActivityAnswer::Row { row } => put(&shown_row(&row)),
-        ActivityAnswer::Span { span } => put(&shown_span(&span)),
+        ActivityAnswer::Row { row } => put(&shown_row(&row, &Names::read(client).await)),
+        ActivityAnswer::Span { span } => put(&shown_span(&span, &Names::read(client).await)),
         other => Err(fail(format!("the server answered with {other:?}"))),
     }
 }
@@ -397,41 +414,50 @@ fn to_json(value: &impl serde::Serialize) -> Result<String, Failed> {
 
 /// A row or a span, which a listing prints a line for, or as JSON.
 trait Line: serde::Serialize {
-    fn line(&self) -> String;
+    fn line(&self, names: &Names) -> String;
 }
 
 impl Line for ActivityRow {
-    fn line(&self) -> String {
-        row_line(self)
+    fn line(&self, names: &Names) -> String {
+        row_line(self, names)
     }
 }
 
 impl Line for SpanRow {
-    fn line(&self) -> String {
-        span_line(self)
+    fn line(&self, names: &Names) -> String {
+        span_line(self, names)
     }
 }
 
-fn print_all<T: Line>(items: &[T], json: bool) -> Result<(), Failed> {
+fn print_all<T: Line>(items: &[T], json: bool, names: &Names) -> Result<(), Failed> {
     for item in items {
-        put(&if json { to_json(item)? } else { item.line() })?;
+        put(&if json {
+            to_json(item)?
+        } else {
+            item.line(names)
+        })?;
     }
     Ok(())
 }
 
 /// Prints a page in the order `reading` reads, and says whether it had
 /// anything.
-fn print_page<T: Line>(mut items: Vec<T>, reading: Reading, json: bool) -> Result<bool, Failed> {
+fn print_page<T: Line>(
+    mut items: Vec<T>,
+    reading: Reading,
+    json: bool,
+    names: &Names,
+) -> Result<bool, Failed> {
     if reading.prints_reversed() {
         items.reverse();
     }
-    print_all(&items, json)?;
+    print_all(&items, json, names)?;
     Ok(!items.is_empty())
 }
 
 /// One line for a step: its short id, the time, a mark for the start or the
 /// end of a span, the kind, whose it is, and what it says.
-fn row_line(row: &ActivityRow) -> String {
+fn row_line(row: &ActivityRow, names: &Names) -> String {
     let mark = match row.phase {
         ActivityPhase::Start => '>',
         ActivityPhase::End => '<',
@@ -442,14 +468,14 @@ fn row_line(row: &ActivityRow) -> String {
         short_id(row.id),
         clock(&row.at),
         row.kind,
-        whose(row.bot.as_deref(), row.thread.as_deref()),
+        whose(row.bot.as_deref(), row.thread.as_deref(), names),
         plain(&row.summary)
     )
 }
 
 /// One line for a span: as a step's, with how long it ran in place of the
 /// mark.
-fn span_line(span: &SpanRow) -> String {
+fn span_line(span: &SpanRow, names: &Names) -> String {
     let ran = match (span.open, span.duration_ms) {
         (false, Some(ms)) => length(ms),
         _ => "open".to_owned(),
@@ -459,14 +485,14 @@ fn span_line(span: &SpanRow) -> String {
         short_id(span.start_id),
         clock(&span.started),
         span.kind,
-        whose(span.bot.as_deref(), span.thread.as_deref()),
+        whose(span.bot.as_deref(), span.thread.as_deref(), names),
         plain(&span.summary)
     )
 }
 
-/// The bot, then the end of the thread's id, or a dash.
-fn whose(bot: Option<&str>, thread: Option<&str>) -> String {
-    match (bot, thread) {
+/// The bot's name, then the end of the thread's id, or a dash.
+fn whose(bot: Option<&str>, thread: Option<&str>, names: &Names) -> String {
+    match (bot.map(|id| names.name(id)), thread) {
         (Some(bot), Some(thread)) => format!("{bot}/{}", short(thread)),
         (Some(bot), None) => bot.to_owned(),
         (None, Some(thread)) => short(thread).to_owned(),
@@ -474,8 +500,56 @@ fn whose(bot: Option<&str>, thread: Option<&str>) -> String {
     }
 }
 
+/// The names of the server's bots by id. A step holds the id of its bot,
+/// which survives a rename; a listing shows the name.
+#[derive(Default)]
+struct Names(BTreeMap<String, String>);
+
+impl Names {
+    /// The bots the server lists. None when it will not say, as it will not
+    /// to an agent, which can still name a bot by its id.
+    async fn read(client: &Client) -> Self {
+        try_shell(client).await.map_or_else(
+            |_| Self::default(),
+            |shell| {
+                Self(
+                    shell
+                        .bots
+                        .iter()
+                        .map(|b| (b.id.to_string(), b.name.clone()))
+                        .collect(),
+                )
+            },
+        )
+    }
+
+    /// What a bot is called in a listing: its name, or the end of its id
+    /// for one the server no longer lists.
+    fn name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.0.get(id).map_or_else(|| short(id), String::as_str)
+    }
+
+    /// A bot in a step shown in full: its name and its id.
+    fn label(&self, id: &str) -> String {
+        self.0
+            .get(id)
+            .map_or_else(|| id.to_owned(), |name| format!("{name} ({id})"))
+    }
+
+    /// The id of the bot `--bot` names, which is given as a name or an id.
+    /// `None` for a name the server does not list.
+    fn id_of(&self, wanted: &str) -> Option<String> {
+        if let Ok(id) = Uuid::parse_str(wanted) {
+            return Some(id.to_string());
+        }
+        self.0
+            .iter()
+            .find_map(|(id, name)| (name == wanted).then(|| id.clone()))
+    }
+}
+
 /// The last eight hex digits of an id, which `bot log show` takes.
-fn short(id: &str) -> &str {
+pub(crate) fn short(id: &str) -> &str {
     let digits = id.bytes().filter(u8::is_ascii_hexdigit).count();
     if digits < 8 {
         return id;
@@ -498,41 +572,10 @@ fn short_id(id: Uuid) -> String {
     short(&id.to_string()).to_owned()
 }
 
-/// An instant as `2026-06-01 12:00:01.234`, in UTC, from the server's RFC
-/// 3339 text. Text of another shape is kept as it is.
-fn clock(at: &ActivityTime) -> String {
-    let at = at.as_str();
-    let Some((date, rest)) = at.split_once('T') else {
-        return at.to_owned();
-    };
-    let time = rest.split(['+', 'Z']).next().unwrap_or(rest);
-    let (whole, fraction) = time.split_once('.').unwrap_or((time, ""));
-    let millis: String = fraction.chars().chain("000".chars()).take(3).collect();
-    format!("{date} {whole}.{millis}")
-}
-
-/// A span's length as its largest two units, such as `250ms`, `1.25s`,
-/// `2m03s` or `1h05m`.
-fn length(ms: f64) -> String {
-    let ms = ms.max(0.0);
-    if ms < 1000.0 {
-        return format!("{ms:.0}ms");
-    }
-    let seconds = ms / 1000.0;
-    if seconds < 60.0 {
-        return format!("{seconds:.2}s");
-    }
-    let whole = Duration::try_from_secs_f64(seconds).map_or(0, |d| d.as_secs());
-    if whole < 3600 {
-        return format!("{}m{:02}s", whole / 60, whole % 60);
-    }
-    format!("{}h{:02}m", whole / 3600, whole % 3600 / 60)
-}
-
 /// Text for a line on a terminal: the control characters a prompt or a
 /// reply may hold, escape sequences among them, become spaces, so what the
 /// log holds cannot move the cursor or retitle the window.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
@@ -548,7 +591,7 @@ fn cell(value: &Value) -> String {
 }
 
 /// A step in full: its fields, then its body as JSON.
-fn shown_row(row: &ActivityRow) -> String {
+fn shown_row(row: &ActivityRow, names: &Names) -> String {
     let mut out = Fields::default();
     out.add("id", Some(&row.id.to_string()));
     out.add("at", Some(row.at.as_str()));
@@ -560,7 +603,10 @@ fn shown_row(row: &ActivityRow) -> String {
         ActivityPhase::Point | ActivityPhase::Unknown => None,
     };
     out.add("phase", phase);
-    out.add("bot", row.bot.as_deref());
+    out.add(
+        "bot",
+        row.bot.as_deref().map(|id| names.label(id)).as_deref(),
+    );
     out.add("session", row.session.as_deref());
     out.add("thread", row.thread.as_deref());
     out.add("task", row.task.as_deref());
@@ -573,7 +619,7 @@ fn shown_row(row: &ActivityRow) -> String {
 }
 
 /// A span in full: its fields, then the bodies of its two ends as JSON.
-fn shown_span(span: &SpanRow) -> String {
+fn shown_span(span: &SpanRow, names: &Names) -> String {
     let mut out = Fields::default();
     out.add("span", Some(&span.span.to_string()));
     out.add("kind", Some(&span.kind));
@@ -581,7 +627,10 @@ fn shown_span(span: &SpanRow) -> String {
     out.add("ended", span.ended.as_ref().map(ActivityTime::as_str));
     let ran = span.duration_ms.map(length);
     out.add("ran", ran.as_deref());
-    out.add("bot", span.bot.as_deref());
+    out.add(
+        "bot",
+        span.bot.as_deref().map(|id| names.label(id)).as_deref(),
+    );
     out.add("session", span.session.as_deref());
     out.add("thread", span.thread.as_deref());
     out.add("task", span.task.as_deref());
@@ -664,29 +713,26 @@ mod tests {
         assert_eq!(short("aaaa-bbbb-cccc"), "bbbb-cccc");
     }
 
+    /// A step holds the id of its bot, which a rename leaves as it is, so the
+    /// flag takes the name or the id and a listing shows the name.
     #[test]
-    fn a_time_reads_to_the_millisecond_in_utc() {
-        let clock = |text: &str| clock(&ActivityTime::parse(text).unwrap());
-        assert_eq!(
-            clock("2026-06-01T12:00:01.234567+00:00"),
-            "2026-06-01 12:00:01.234"
-        );
-        assert_eq!(
-            clock("2026-06-01T12:00:01.5+00:00"),
-            "2026-06-01 12:00:01.500"
-        );
-        assert_eq!(clock("2026-06-01T12:00:01Z"), "2026-06-01 12:00:01.000");
-        assert_eq!(clock("2026-06-01"), "2026-06-01");
-    }
+    fn a_bot_is_asked_for_by_name_or_id_and_listed_by_name() {
+        let id = "00000000-0000-7000-8000-0000000000b1";
+        let gone = "00000000-0000-7000-8000-0000000000c2";
+        let names = Names(BTreeMap::from([(id.to_owned(), "scout".to_owned())]));
+        assert_eq!(names.id_of("scout").as_deref(), Some(id));
+        assert_eq!(names.id_of(id).as_deref(), Some(id));
+        assert_eq!(names.id_of(&id.to_uppercase()).as_deref(), Some(id));
+        // An id the server no longer lists is still one that can be asked for.
+        assert_eq!(names.id_of(gone).as_deref(), Some(gone));
+        assert_eq!(names.id_of("nobody"), None);
+        assert_eq!(Names::default().id_of("scout"), None);
 
-    #[test]
-    fn a_length_uses_its_largest_units() {
-        assert_eq!(length(0.4), "0ms");
-        assert_eq!(length(250.0), "250ms");
-        assert_eq!(length(1250.0), "1.25s");
-        assert_eq!(length(123_000.0), "2m03s");
-        assert_eq!(length(3_900_000.0), "1h05m");
-        assert_eq!(length(-5.0), "0ms");
+        let thread = "11111111-2222-4333-8444-555555555555";
+        assert_eq!(whose(Some(id), Some(thread), &names), "scout/55555555");
+        assert_eq!(whose(Some(id), None, &names), "scout");
+        assert_eq!(whose(Some(gone), None, &names), short(gone));
+        assert_eq!(whose(None, None, &names), "-");
     }
 
     /// What a prompt or a reply holds cannot move the cursor or set the
@@ -694,12 +740,15 @@ mod tests {
     #[test]
     fn control_characters_never_reach_the_terminal() {
         let hostile = "a\u{1b}]0;title\u{7}b\nc\td";
-        let line = row_line(&row(
-            "00000000-0000-8000-8000-0123456789ab",
-            "2026-06-01T12:00:01Z",
-            "prompt.sent",
-            hostile,
-        ));
+        let line = row_line(
+            &row(
+                "00000000-0000-8000-8000-0123456789ab",
+                "2026-06-01T12:00:01Z",
+                "prompt.sent",
+                hostile,
+            ),
+            &Names::default(),
+        );
         assert!(!line.chars().any(char::is_control), "{line:?}");
         assert!(line.ends_with("a ]0;title b c d"), "{line:?}");
         assert_eq!(cell(&json!("x\u{1b}[2Jy")), "x [2Jy");
@@ -717,7 +766,7 @@ mod tests {
         );
         step.phase = ActivityPhase::Start;
         step.thread = Some("11111111-2222-4333-8444-555555555555".to_owned());
-        let line = row_line(&step);
+        let line = row_line(&step, &Names::default());
         assert!(
             line.starts_with("456789ab  2026-06-01 12:00:01.250  > provider.call"),
             "{line}"
@@ -733,13 +782,21 @@ mod tests {
             "start_id": "00000000-0000-8000-8000-0000000000aa",
         }))
         .unwrap();
-        assert!(span_line(&span).contains("2.00s"), "{}", span_line(&span));
+        assert!(
+            span_line(&span, &Names::default()).contains("2.00s"),
+            "{}",
+            span_line(&span, &Names::default())
+        );
         let open = SpanRow {
             open: true,
             duration_ms: None,
             ..span
         };
-        assert!(span_line(&open).contains("open"), "{}", span_line(&open));
+        assert!(
+            span_line(&open, &Names::default()).contains("open"),
+            "{}",
+            span_line(&open, &Names::default())
+        );
     }
 
     #[test]

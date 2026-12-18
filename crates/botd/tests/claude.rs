@@ -639,8 +639,15 @@ async fn an_agent_reads_only_the_log_of_its_own_session() {
     both.sort();
     assert_eq!(threads, both, "each agent read its own thread");
 
-    // The user reads both, and the agents' prune deleted nothing.
-    let output = home.bot(&["log", "sql", "select count(distinct thread) from activity"]);
+    // The user reads both, and the agents' prune deleted nothing. The server
+    // has chief's standing thread as well, which no agent here reads.
+    let output = home.bot(&[
+        "log",
+        "sql",
+        &format!(
+            "select count(distinct thread) from activity where thread in ('{first}', '{second}')"
+        ),
+    ]);
     let (out, err) = text(&output);
     assert!(output.status.success(), "{err}");
     assert_eq!(out.lines().nth(1), Some("2"), "{out}");

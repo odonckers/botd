@@ -12,7 +12,7 @@ use botd_client::domain::{
     ItemId, ProjectCommand, ProjectId, QuestionAnswer, RequestAnswer, RequestDetails,
     ThreadCommand, ThreadId, TurnId, UserMessage,
 };
-use botd_client::protocol::{CommandOutcome, Decision, Role, ShellSnapshot};
+use botd_client::protocol::{CommandOutcome, Decision, Role, ShellSnapshot, ThreadSummary};
 use botd_client::{AutoStart, Client, ConnectOptions, Status, SyncState, command_id};
 use botd_config::{Config, Dir, Location, XdgPaths};
 use clap::Args;
@@ -134,18 +134,24 @@ fn daemon() -> Option<PathBuf> {
 
 /// The shell, once its first snapshot arrived.
 pub(crate) async fn shell(client: &Client) -> Result<ShellSnapshot, Failed> {
+    try_shell(client).await.map_err(fail)
+}
+
+/// The shell as [`shell`] reads it, with the reason in place of a printed
+/// failure, for a caller that can do without it.
+pub(crate) async fn try_shell(client: &Client) -> Result<ShellSnapshot, String> {
     let mut shell = client.subscribe_shell();
     let view = tokio::time::timeout(
         PATIENCE,
         shell.wait_for(|v| v.sync == SyncState::Live || matches!(v.sync, SyncState::Failed(_))),
     )
     .await
-    .map_err(|_| fail("the server sent no shell snapshot"))?
-    .map_err(|_| fail("the connection closed"))?;
+    .map_err(|_| "the server sent no shell snapshot".to_owned())?
+    .map_err(|_| "the connection closed".to_owned())?;
     match (&view.sync, &view.mirror) {
-        (SyncState::Failed(e), _) => Err(fail(e)),
+        (SyncState::Failed(e), _) => Err(e.clone()),
         (_, Some(mirror)) => Ok(mirror.shell.clone()),
-        (_, None) => Err(fail("the server sent no shell snapshot")),
+        (_, None) => Err("the server sent no shell snapshot".to_owned()),
     }
 }
 
@@ -190,13 +196,15 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
             .clone()
             .unwrap_or_else(|| botd_tui::title_from(prompt.as_deref().unwrap_or("")));
         let create = ThreadCommand::Create {
-            project,
-            title,
-            provider,
-            model: info.defaults.model.clone(),
-            permission_mode: info.defaults.permission_mode,
-            tools: botd_client::domain::Tools::all(),
-            origin: botd_client::domain::ThreadOrigin::Session,
+            spec: botd_client::domain::ThreadSpec {
+                project,
+                title,
+                provider,
+                model: info.defaults.model.clone(),
+                permission_mode: info.defaults.permission_mode,
+                tools: botd_client::domain::Tools::all(),
+                origin: botd_client::domain::ThreadOrigin::Session,
+            },
         };
         accepted(
             "starting the session",
@@ -250,6 +258,9 @@ pub(crate) async fn ensure_project(
 
 #[derive(Args)]
 pub struct Attach {
+    /// The bot to open: its standing thread.
+    #[arg(conflicts_with_all = ["session", "thread"])]
+    bot: Option<String>,
     /// The session to open: its id, or a unique prefix of it.
     #[arg(long, value_name = "ID", conflicts_with = "thread")]
     session: Option<String>,
@@ -258,24 +269,28 @@ pub struct Attach {
     thread: Option<String>,
 }
 
-/// `bot attach`: the TUI on the session or thread the command names, or
-/// with the picker open when it names none. A session opens with its own
-/// project as home, so what the instance shows never depends on the
-/// directory it ran in.
+/// `bot attach`: the TUI on the bot, session or thread the command names,
+/// or as bare `bot` opens it when it names none. A session or a bot opens
+/// with its own project as home, so what the instance shows never depends
+/// on the directory it ran in.
 pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
-    let Some(wanted) = args.session.or(args.thread) else {
-        return tui(flags);
+    let target = match (args.bot, args.session, args.thread) {
+        (Some(bot), _, _) => Target::Bot(bot),
+        (None, Some(session), _) => Target::Thread(session, Scope::Sessions),
+        (None, None, Some(thread)) => Target::Thread(thread, Scope::Threads),
+        (None, None, None) => return tui(flags),
     };
     run_configured(flags, async move |client, _, config| {
         let shell = shell(&client).await?;
-        let thread = find(&shell, &wanted)?;
-        let home = shell
-            .threads
-            .iter()
-            .find(|t| t.id == thread)
-            .and_then(|t| shell.project(t.project))
-            .map(|p| p.root.clone())
-            .ok_or_else(|| fail(format!("{thread} has no project")))?;
+        let (thread, home) = match &target {
+            Target::Bot(name) => crate::bots::standing(&shell, name)?,
+            Target::Thread(wanted, scope) => {
+                let thread = find(&shell, wanted, *scope)?;
+                let home = home_of(&shell, thread)
+                    .ok_or_else(|| fail(format!("{thread} has no project")))?;
+                (thread, home)
+            }
+        };
         // Checked after the lookup on purpose, so a script learns whether
         // the id names a session before it learns it needs a terminal.
         if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
@@ -294,24 +309,73 @@ pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
     })
 }
 
-/// The thread whose id is `wanted` or starts with it.
-pub(crate) fn find(shell: &ShellSnapshot, wanted: &str) -> Result<ThreadId, Failed> {
-    let matching: Vec<ThreadId> = shell
-        .threads
-        .iter()
-        .map(|t| t.id)
-        .filter(|id| id.to_string().starts_with(wanted))
-        .collect();
+/// What `bot attach` was asked to open.
+enum Target {
+    Bot(String),
+    Thread(String, Scope),
+}
+
+/// Which threads an id names first. A bot's standing thread is no session,
+/// and its id, made when the server started, may begin as a session's does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// The threads of no bot, then any thread when none of them matches.
+    Sessions,
+    Threads,
+}
+
+impl Scope {
+    fn admits(self, thread: &ThreadSummary) -> bool {
+        self == Self::Threads || thread.bot.is_none()
+    }
+
+    const fn noun(self) -> &'static str {
+        match self {
+            Self::Sessions => "session",
+            Self::Threads => "thread",
+        }
+    }
+}
+
+/// The root of the project the thread runs in, which the TUI takes as home.
+pub(crate) fn home_of(shell: &ShellSnapshot, thread: ThreadId) -> Option<String> {
+    shell
+        .thread(thread)
+        .and_then(|t| shell.project(t.project))
+        .map(|p| p.root.clone())
+}
+
+/// The thread whose id is `wanted` or starts with it. Within `scope` first,
+/// so a prefix a session and a standing thread share names the session, and
+/// among all threads when the scope holds none, so a bot's standing thread
+/// is still reached by its id.
+pub(crate) fn find(shell: &ShellSnapshot, wanted: &str, scope: Scope) -> Result<ThreadId, Failed> {
+    let within = |scope: Scope| -> Vec<ThreadId> {
+        shell
+            .threads
+            .iter()
+            .filter(|t| scope.admits(t))
+            .map(|t| t.id)
+            .filter(|id| id.to_string().starts_with(wanted))
+            .collect()
+    };
+    let mut matching = within(scope);
+    if matching.is_empty() {
+        matching = within(Scope::Threads);
+    }
+    let noun = scope.noun();
     match matching.as_slice() {
         [one] => Ok(*one),
-        [] => Err(fail(format!("no session has the id {wanted}"))),
+        [] => Err(fail(format!("no {noun} has the id {wanted}"))),
         _ => Err(fail(format!(
-            "{wanted} names more than one session; give more of the id"
+            "{wanted} names more than one {noun}; give more of the id"
         ))),
     }
 }
 
-/// Opens the TUI on the local server, starting one if none answers.
+/// Opens the TUI on the local server, starting one if none answers. It
+/// opens on the standing thread of `[bots] default` when that bot exists, and
+/// with the picker open otherwise.
 pub fn tui(flags: &[String]) -> ExitCode {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         return fail("the TUI needs a terminal; use `bot new` or `bot decide` in scripts").0;
@@ -321,12 +385,18 @@ pub fn tui(flags: &[String]) -> ExitCode {
         Err(e) => return fail(e).0,
     };
     run_configured(flags, async move |client, _, config| {
-        botd_tui::run(
-            client,
-            home,
-            botd_tui::Look::from_env(config.tui.border, config.tui.panes),
-        )
-        .await
+        let look = botd_tui::Look::from_env(config.tui.border, config.tui.panes);
+        let bot = match client.describe_server().await.map_err(fail)?.default_bot {
+            Some(default) => {
+                let shell = shell(&client).await?;
+                crate::bots::standing(&shell, &default).ok()
+            }
+            None => None,
+        };
+        match bot {
+            Some((thread, _)) => botd_tui::run_on(client, home, Some(thread), look).await,
+            None => botd_tui::run(client, home, look).await,
+        }
         .map_err(|e| fail(format!("the terminal failed: {e}")))
     })
 }

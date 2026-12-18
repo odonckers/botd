@@ -85,7 +85,7 @@ fn values_a_newer_server_adds_inside_a_frame_decode() {
     let frames = [
         r#"{"type":"error","id":1,"code":"rate_limited","message":"x"}"#,
         r#"{"type":"resync","subscription":1,"reason":"log_compacted"}"#,
-        r#"{"type":"event","subscription":1,"sequence":2,"previous":1,"body":{"kind":"shell","changes":[{"kind":"bot_upserted","bot":{}}]}}"#,
+        r#"{"type":"event","subscription":1,"sequence":2,"previous":1,"body":{"kind":"shell","changes":[{"kind":"notice_posted","notice":{}}]}}"#,
         r#"{"type":"hello","protocol":1,"server":"s","log_id":"0190a000-0000-7000-8000-000000000000","role":"device_admin","heartbeat_ms":10000}"#,
     ];
     for json in frames {
@@ -260,4 +260,67 @@ fn the_activity_requests_read_as_the_frames_page_writes_them() {
             ..
         }
     ));
+}
+
+#[test]
+fn the_task_requests_read_as_the_frames_page_writes_them() {
+    use botd_domain::{BotCommand, BotId, BotName, CommandId, TaskId};
+    use botd_protocol::ProjectSelector;
+    let request = |text: &str| match codec::decode::<ClientFrame>(text.as_bytes()).unwrap() {
+        Decoded::Frame(ClientFrame::Request(RequestFrame { body, .. })) => body,
+        other => panic!("not a request: {other:?}"),
+    };
+    let command = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
+        .parse::<CommandId>()
+        .unwrap();
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":13,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","bot":"chief","project":{"kind":"path","path":"/home/me/botd"},"prompt":"Add a --json flag to bot bots."}}"#
+        ),
+        RequestBody::SubmitTask {
+            command_id: command,
+            prompt: "Add a --json flag to bot bots.".to_owned(),
+            bot: Some(BotName::new("chief").unwrap()),
+            project: Some(ProjectSelector::Path {
+                path: "/home/me/botd".to_owned()
+            }),
+            title: None,
+        }
+    );
+    // Everything but the prompt is optional.
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":1,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","prompt":"x","project":{"kind":"name","name":"botd"},"title":"X"}}"#
+        ),
+        RequestBody::SubmitTask {
+            command_id: command,
+            prompt: "x".to_owned(),
+            bot: None,
+            project: Some(ProjectSelector::Name {
+                name: "botd".to_owned()
+            }),
+            title: Some("X".to_owned()),
+        }
+    );
+    let task = "0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"
+        .parse::<TaskId>()
+        .unwrap();
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":14,"body":{"method":"read_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}"#
+        ),
+        RequestBody::ReadTask { task }
+    );
+    assert_eq!(
+        request(
+            r#"{"type":"request","id":15,"body":{"method":"bot_command","bot":"0193a1c0-0d44-5b2e-9f10-4a5b6c7d8e9f","command_id":"01938a6e-8d3c-7a4e-8f52-3b6c7d8e9f01","command":{"command":"cancel_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}}"#
+        ),
+        RequestBody::BotCommand {
+            bot: "0193a1c0-0d44-5b2e-9f10-4a5b6c7d8e9f"
+                .parse::<BotId>()
+                .unwrap(),
+            command_id: "01938a6e-8d3c-7a4e-8f52-3b6c7d8e9f01".parse().unwrap(),
+            command: BotCommand::CancelTask { task },
+        }
+    );
 }

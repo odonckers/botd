@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 
 use botd_provider::domain::{ModelSelection, PermissionMode, ToolKind, Tools};
+use serde_json::json;
 
 /// The oldest CLI the adapter was checked against. The `command_lifecycle`
 /// lines and the control requests it relies on were read from this version.
@@ -156,6 +157,35 @@ pub fn tool_args(tools: &Tools) -> Vec<OsString> {
     ]
 }
 
+/// The environment variable that holds a session's token for the botd tool
+/// endpoint. The CLI expands it in the endpoint's `Authorization` header, so
+/// the token is in the process's environment and never in its arguments.
+pub const TOOL_TOKEN_ENV: &str = "BOTD_TOOL_TOKEN";
+
+/// The name the CLI knows the endpoint by: its tools are `mcp__botd__*`.
+const TOOL_SERVER: &str = "botd";
+
+/// The flags that give the agent the botd tool endpoint at `url`, and let it
+/// call the endpoint's tools without asking: they act only as the thread
+/// and within its bot. With the tools held to a few kinds, `tool_args` has
+/// already turned the CLI's other MCP servers off, so this is the only one.
+pub fn endpoint_args(url: &str) -> Vec<OsString> {
+    let config = json!({
+        "mcpServers": {
+            TOOL_SERVER: {
+                "type": "http",
+                "url": url,
+                "headers": {"Authorization": format!("Bearer ${{{TOOL_TOKEN_ENV}}}")},
+            }
+        }
+    });
+    vec![
+        "--mcp-config".into(),
+        config.to_string().into(),
+        format!("--allowedTools=mcp__{TOOL_SERVER}").into(),
+    ]
+}
+
 /// The arguments of one session process. No credential is ever among them:
 /// credentials reach the CLI through the instance's environment.
 ///
@@ -270,6 +300,24 @@ mod tests {
         );
         let at = args.iter().position(|a| a == "--effort").expect("--effort");
         assert_eq!(args[at + 1], "high");
+    }
+
+    #[test]
+    fn the_endpoint_is_an_http_server_whose_header_names_the_token_variable() {
+        let args = endpoint_args("http://127.0.0.1:4242/mcp");
+        assert_eq!(args[0], "--mcp-config");
+        let config: serde_json::Value = serde_json::from_str(args[1].to_str().unwrap()).unwrap();
+        assert_eq!(
+            config,
+            json!({"mcpServers": {"botd": {
+                "type": "http",
+                "url": "http://127.0.0.1:4242/mcp",
+                "headers": {"Authorization": "Bearer ${BOTD_TOOL_TOKEN}"},
+            }}})
+        );
+        // Its tools run without asking: they act only as the thread.
+        assert_eq!(args[2], "--allowedTools=mcp__botd");
+        assert_eq!(args.len(), 3);
     }
 
     #[test]

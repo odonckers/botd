@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ContentHash, ItemId, ModelId, ThreadId, TurnId};
+use crate::id::{
+    BotId, ContentHash, ItemId, ModelId, ProjectId, ProviderInstanceId, TaskId, ThreadId, TurnId,
+};
 
 /// How much a provider may do without asking the user.
 ///
@@ -22,6 +24,24 @@ pub enum PermissionMode {
     Auto,
     /// Nothing is asked.
     FullAccess,
+}
+
+impl PermissionMode {
+    /// The name the wire and the config give the mode.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ApprovalRequired => "approval_required",
+            Self::AutoAcceptEdits => "auto_accept_edits",
+            Self::Auto => "auto",
+            Self::FullAccess => "full_access",
+        }
+    }
+}
+
+impl std::fmt::Display for PermissionMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// A kind of tool an agent may use, in botd's own terms. Each provider
@@ -97,6 +117,147 @@ pub enum ThreadOrigin {
     Session,
     /// A quick question asked with `bot ask`.
     Ask,
+}
+
+/// Where an item in a thread's inbox came from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InboxSource {
+    /// A task the bot was handed and has not yet read.
+    Task { task: TaskId },
+    /// A worker thread's turn ended, and this is what it came to.
+    WorkerResult { task: TaskId, thread: ThreadId },
+    /// Another thread of the same bot sent a message.
+    Message { from: ThreadId },
+    /// The bot's standing thread was replaced while it had work open.
+    Restart,
+}
+
+impl InboxSource {
+    /// The task the item is about, if it is about one. An item about a task
+    /// that has ended is not worth a turn.
+    pub const fn task(&self) -> Option<TaskId> {
+        match self {
+            Self::Task { task } | Self::WorkerResult { task, .. } => Some(*task),
+            Self::Message { .. } | Self::Restart => None,
+        }
+    }
+}
+
+/// Where a submitted task's work happens, as a client names it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProjectSelector {
+    /// The title of a project the server knows. The oldest such project
+    /// when several share it.
+    Name { name: String },
+    /// An absolute path to a directory on the server's machine. It names
+    /// the project whose root it is, and the server opens one when there
+    /// is none.
+    Path { path: String },
+}
+
+/// What a thread is for: a session of its own, or part of a bot.
+///
+/// Fixed when the thread is created. A thread of a bot is not a session:
+/// listings of sessions leave it out, and its turns carry what the bot's
+/// declaration adds to them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ThreadRole {
+    /// One agent on one project, with no bot or task.
+    #[default]
+    Session,
+    /// The bot's one standing thread, where the person talks to it.
+    Standing { bot: BotId },
+    /// A thread the bot started for one of its tasks, as the child of
+    /// `parent`. It has no soul and no memory: it takes its instructions
+    /// from its prompt.
+    Worker {
+        bot: BotId,
+        task: TaskId,
+        parent: ThreadId,
+    },
+    /// A role a newer botd wrote, which this one does not know. It is
+    /// listed as no session and acted on as no bot's thread.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ThreadRole {
+    pub const fn is_session(&self) -> bool {
+        matches!(self, Self::Session)
+    }
+
+    /// The bot the thread belongs to, if any: its standing thread or one
+    /// of its workers.
+    pub const fn bot(&self) -> Option<BotId> {
+        match self {
+            Self::Session | Self::Unknown => None,
+            Self::Standing { bot } | Self::Worker { bot, .. } => Some(*bot),
+        }
+    }
+
+    /// The bot whose standing thread this is. Only a standing thread is
+    /// shaped by its bot and remembered in its memory.
+    pub const fn standing_bot(&self) -> Option<BotId> {
+        match self {
+            Self::Standing { bot } => Some(*bot),
+            Self::Session | Self::Worker { .. } | Self::Unknown => None,
+        }
+    }
+
+    /// The task a worker thread serves.
+    pub const fn task(&self) -> Option<TaskId> {
+        match self {
+            Self::Worker { task, .. } => Some(*task),
+            Self::Session | Self::Standing { .. } | Self::Unknown => None,
+        }
+    }
+
+    /// The thread that started this one, for a worker.
+    pub const fn parent(&self) -> Option<ThreadId> {
+        match self {
+            Self::Worker { parent, .. } => Some(*parent),
+            Self::Session | Self::Standing { .. } | Self::Unknown => None,
+        }
+    }
+}
+
+/// What a thread is made of: where it runs, which agent runs it, and how.
+/// Fixed at creation, apart from the model and the permission mode, which
+/// later commands change.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ThreadSpec {
+    pub project: ProjectId,
+    pub title: String,
+    pub provider: ProviderInstanceId,
+    pub model: ModelSelection,
+    pub permission_mode: PermissionMode,
+    /// The kinds of tool the agent may use. Fixed for the thread's life.
+    /// Absent in events recorded before tool kinds existed, which allowed
+    /// every kind.
+    #[serde(default)]
+    pub tools: Tools,
+    #[serde(default)]
+    pub origin: ThreadOrigin,
+}
+
+/// What the memory server offered a bot for one turn, which the turn's
+/// `Remember` call reports back so the server can tell which items the reply
+/// used.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Priming {
+    /// The memory server's id for the decision to prime.
+    pub decision_id: String,
+    /// The refs of the items the priming offered, in the order offered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
 }
 
 /// A model and its per-model options, such as reasoning effort.

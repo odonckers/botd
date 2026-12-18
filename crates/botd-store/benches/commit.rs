@@ -98,16 +98,18 @@ impl Bench {
                 let state = ThreadStream::new(ThreadId::from_u128(t + 1));
                 let created = state
                     .decide(&ThreadCommand::Create {
-                        project: ProjectId::from_u128(2),
-                        title: "bench".to_owned(),
-                        provider: ProviderInstanceId("claude".to_owned()),
-                        model: ModelSelection {
-                            model: ModelId("opus".to_owned()),
-                            options: BTreeMap::new(),
+                        spec: botd_domain::ThreadSpec {
+                            project: ProjectId::from_u128(2),
+                            title: "bench".to_owned(),
+                            provider: ProviderInstanceId("claude".to_owned()),
+                            model: ModelSelection {
+                                model: ModelId("opus".to_owned()),
+                                options: BTreeMap::new(),
+                            },
+                            permission_mode: PermissionMode::ApprovalRequired,
+                            tools: botd_domain::Tools::all(),
+                            origin: botd_domain::ThreadOrigin::Session,
                         },
-                        permission_mode: PermissionMode::ApprovalRequired,
-                        tools: botd_domain::Tools::all(),
-                        origin: botd_domain::ThreadOrigin::Session,
                     })
                     .unwrap();
                 let id = CommandId::from_u128(u128::MAX - t);

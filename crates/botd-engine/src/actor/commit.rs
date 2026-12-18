@@ -107,10 +107,10 @@ impl Actor {
                         self.keep_secrets_out(&mut events)
                             .map_err(CommitFailure::Refused)?;
                     }
-                    let owed = effects::owed(self.id, &events);
-                    let rows = effects::rows(self.id, &owed);
+                    let owed = effects::owed(self.id, self.role(), &self.state, &events);
+                    let rows = effects::rows(&owed);
                     let steps =
-                        steps::for_events(&self.shared.steps, self.id, &self.state, &events);
+                        steps::for_events(&self.shared.steps, self.whose(), &self.state, &events);
                     (
                         Decision::Accept {
                             events: events.clone(),
@@ -122,7 +122,7 @@ impl Actor {
                 }
                 Err(rejection) => {
                     let step = steps::refused(
-                        self.id,
+                        self.whose(),
                         command,
                         id.sent(),
                         &Refusal::Rejection(&rejection),
@@ -158,12 +158,17 @@ impl Actor {
                         if unknown {
                             // The first attempt landed; pick up what it owes.
                             self.resume_pending().await?;
+                            if let Some((_, owed)) = &owed {
+                                self.shared.wake(owed, Some(self.id));
+                            }
                         }
                     } else if let (Some((events, owed)), Outcome::Accepted { events: seqs }) =
                         (owed, &committed.outcome)
                     {
                         self.publish(command, recorded_at, before, seqs.start, events);
-                        self.todo.extend(owed);
+                        self.shared.wake(&owed, Some(self.id));
+                        self.todo
+                            .extend(owed.into_iter().filter(|e| e.target == self.id));
                     }
                     return Ok(committed.outcome);
                 }
@@ -177,7 +182,7 @@ impl Actor {
                     tracing::warn!(thread = %self.id, %command, error = %e, "the store refused a batch");
                     if let (CommitError::CommandIdTaken { stream, .. }, Id::Client(..)) = (&e, id) {
                         self.shared.steps.record(steps::refused(
-                            self.id,
+                            self.whose(),
                             command,
                             id.sent(),
                             &Refusal::CommandIdTaken { stream },

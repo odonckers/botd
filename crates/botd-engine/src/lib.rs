@@ -30,11 +30,15 @@
 
 mod activity;
 mod actor;
+mod bots;
 mod effects;
-mod project;
+mod projects;
 mod runner;
 mod steps;
 mod store;
+mod stream;
+mod tasks;
+mod tools;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -70,7 +74,10 @@ pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Ta
 // Who asks the activity log, and why it may refuse.
 pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
+pub use crate::bots::{BotDecl, BotFailure, Bots};
 pub use crate::steps::ActivityConfig;
+pub use crate::tasks::{SubmitError, Submitted, TaskRequest};
+pub use crate::tools::{AgentTool, Audience, ToolError};
 
 use crate::activity::ActivityLog;
 use crate::actor::Msg;
@@ -114,8 +121,19 @@ pub struct EngineConfig {
     pub session_idle_timeout: Duration,
     /// The memory server bots remember through, or why there is none.
     pub memory: Result<MemoryClient, String>,
+    /// The bots the server loaded, or `None` when the bot files could not be
+    /// read at all, in which case every bot stays as it is. They are known
+    /// before any thread recovers, so a turn a bot has queued is started
+    /// with its soul at boot. [`Engine::start`] sets them up once the
+    /// threads have recovered, and [`Engine::set_bots`] replaces them when
+    /// the files change.
+    pub bots: Option<Bots>,
     /// How the activity log is kept.
     pub activity: ActivityConfig,
+    /// The URL of the agent tool endpoint, on a loopback address, which the
+    /// server serves. A session of a bot's thread is told it and given a
+    /// token for it. `None` gives the agents no endpoint.
+    pub tool_endpoint: Option<String>,
 }
 
 /// Captures turn-end checkpoints. The seam for `botd-vcs`: until it is
@@ -148,6 +166,9 @@ pub struct Boot {
     /// stops, and answers [`EngineError::ThreadStopped`] until the server
     /// restarts.
     pub unrecovered: Vec<Unrecovered>,
+    /// The bots that could not be set up, which the engine has logged. The
+    /// others were.
+    pub bots: Vec<BotFailure>,
 }
 
 /// A thread [`Engine::start`] could not recover, and why.
@@ -170,8 +191,9 @@ pub enum EngineError {
     /// starting again, or the engine is stopping. Retry with the same
     /// command id.
     Unavailable,
-    /// The store refused a batch the engine decided: a bug in the engine.
-    /// The thread's actor starts again.
+    /// The store, or the domain, refused what the engine decided on its own:
+    /// a bug in the engine, or in what it was given. A thread's actor starts
+    /// again after the store refuses its batch.
     Refused(String),
     /// The command id was already used on another stream. Nothing was
     /// written. Send the command again under a new id.
@@ -256,9 +278,15 @@ pub(crate) struct Shared {
     deltas: broadcast::Sender<Delta>,
     actors: Mutex<Actors>,
     memory: Result<MemoryClient, String>,
+    /// The bots the server declared.
+    bots: Arc<bots::Registry>,
     /// Where the engine's steps go.
     steps: Recorder,
     log: Arc<ActivityLog>,
+    /// The agent tool endpoint's URL, and the tokens of the sessions that
+    /// may call it.
+    tool_endpoint: Option<String>,
+    tokens: Arc<tools::Tokens>,
 }
 
 /// The thread actors, by thread.
@@ -351,6 +379,22 @@ impl Shared {
     fn stopping(&self) -> bool {
         self.actors().stopping
     }
+
+    /// Has the actor of each thread an effect is owed to, other than
+    /// `except`, carry it out now. The effect is already pending in the
+    /// store, so an actor that is not reached picks it up when it starts.
+    /// Does not wait for them.
+    fn wake(self: &Arc<Self>, owed: &[effects::Effect], except: Option<ThreadId>) {
+        let targets: BTreeSet<ThreadId> = owed
+            .iter()
+            .map(|e| e.target)
+            .filter(|target| Some(*target) != except)
+            .collect();
+        for target in targets {
+            let (done, _) = oneshot::channel();
+            self.send(target, Msg::Resume { done });
+        }
+    }
 }
 
 /// The engine. Cloning shares it.
@@ -389,9 +433,10 @@ impl Engine {
         };
         let steps = steps::start(&database, durability, sink, &config.activity)
             .map_err(EngineError::Store)?;
+        let bots = Arc::new(bots::Registry::new(config.bots.as_ref()));
         let memory = config
             .memory
-            .map(|client| client.observed(steps::memory_observer(&steps)));
+            .map(|client| client.observed(steps::memory_observer(&steps, Arc::clone(&bots))));
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -420,12 +465,20 @@ impl Engine {
                     slots: HashMap::new(),
                 }),
                 memory,
+                bots,
                 steps,
                 log: Arc::new(ActivityLog::new(database, attachments)),
+                tool_endpoint: config.tool_endpoint,
+                tokens: Arc::default(),
             }),
         };
         match engine.recover(reaped).await {
-            Ok(boot) => Ok((engine, boot)),
+            Ok(mut boot) => {
+                if let Some(bots) = config.bots {
+                    boot.bots = engine.set_bots(bots).await;
+                }
+                Ok((engine, boot))
+            }
             Err(e) => {
                 engine.shutdown().await;
                 Err(e)
@@ -463,7 +516,7 @@ impl Engine {
             after = Some(last.position);
             threads.extend(page.iter().filter_map(|e| match e.target {
                 StreamId::Thread(thread) => Some(thread),
-                StreamId::Project(_) => None,
+                StreamId::Project(_) | StreamId::Bot(_) => None,
             }));
         }
         let mut ready = Vec::with_capacity(threads.len());
@@ -478,6 +531,7 @@ impl Engine {
             recovered: 0,
             effects: 0,
             unrecovered: Vec::new(),
+            bots: Vec::new(),
         };
         for (thread, rx) in ready {
             match rx.await.unwrap_or(Err(EngineError::Unavailable)) {
@@ -529,7 +583,7 @@ impl Engine {
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
             self.shared.steps.record(steps::refused(
-                thread,
+                steps::Whose::of_thread(thread),
                 id,
                 Some(&command),
                 &steps::Refusal::ReservedId,
@@ -561,7 +615,7 @@ impl Engine {
         if self.shared.stopping() {
             return Err(EngineError::Unavailable);
         }
-        project::dispatch(&self.shared, project, id, command).await
+        self.project_fact(project, id, command).await
     }
 
     /// Passes a curation call to the memory server as `bot`'s agent and

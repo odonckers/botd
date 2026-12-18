@@ -43,13 +43,13 @@ export default defineConfig({
         label: "Workflows",
         items: ["/workflows", "/workflows/rex", "/workflows/terminal", "/workflows/machines"],
       },
-      { label: "Guides", items: ["/providers", "/souls", "/skills", "/marketplace", "/ask", "/files", "/tools", "/log"] },
+      { label: "Guides", items: ["/bots", "/tasks", "/providers", "/souls", "/skills", "/marketplace", "/ask", "/files", "/tools", "/log"] },
       {
         label: "Reference",
         items: [
           "/configuration",
           "/keys",
-          { label: "Wire protocol", root: "/protocol", items: ["/protocol/framing", "/protocol/frames"] },
+          { label: "Wire protocol", root: "/protocol", items: ["/protocol/framing", "/protocol/frames", "/protocol/agent-tools"] },
           { label: "Memory", root: "/memory", items: ["/memory/priming", "/memory/protocol", "/memory/botmemd"] },
         ],
       },

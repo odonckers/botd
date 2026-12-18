@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::id::{ItemId, RequestId, TurnId};
+use crate::id::{InboxId, ItemId, RequestId, TaskId, ThreadId, TurnId};
 use crate::thread::TurnPhase;
 
 /// Why `apply` left an event out of the state.
@@ -36,6 +36,16 @@ pub enum Ignored {
     RequestNotOpen(RequestId),
     /// The turn cannot settle while an item or a request of it is still open.
     TurnHasOpenWork(TurnId),
+    InboxItemNotFound(InboxId),
+    InboxItemExists(InboxId),
+    /// A turn carries the item, or delivered it, or it was dropped already.
+    InboxItemNotPending(InboxId),
+    TaskNotFound(TaskId),
+    TaskExists(TaskId),
+    /// The event is not a step the task can take from its phase.
+    TaskNotOpen(TaskId),
+    /// The thread already serves the task, or is not a thread of this bot.
+    WorkerExists(ThreadId),
 }
 
 impl fmt::Display for Ignored {
@@ -56,6 +66,13 @@ impl fmt::Display for Ignored {
             Self::ItemConflict(id) => write!(f, "item {id} conflicts with its recorded state"),
             Self::RequestNotOpen(id) => write!(f, "request {id} is not open"),
             Self::TurnHasOpenWork(id) => write!(f, "turn {id} still has open items or requests"),
+            Self::InboxItemNotFound(id) => write!(f, "inbox item {id} not found"),
+            Self::InboxItemExists(id) => write!(f, "inbox item {id} already exists"),
+            Self::InboxItemNotPending(id) => write!(f, "inbox item {id} is not pending"),
+            Self::TaskNotFound(id) => write!(f, "task {id} not found"),
+            Self::TaskExists(id) => write!(f, "task {id} already exists"),
+            Self::TaskNotOpen(id) => write!(f, "task {id} is not open"),
+            Self::WorkerExists(id) => write!(f, "worker thread {id} already exists"),
         }
     }
 }

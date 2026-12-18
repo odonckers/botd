@@ -50,6 +50,10 @@ env_files = { ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic" }
 
 Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers in its `.mcp.json`, with no trust prompt. botd runs Claude Code in a project you have not trusted without that project's own Claude Code settings, and every project starts untrusted. Read the project's settings, then run `bot project trust` in its folder. [Trust a project](./install.md#trust-a-project) lists what is skipped until you do.
 
+## The botd tools
+
+A bot's standing thread and its worker threads get an MCP server named `botd`, which holds the tools they call to start workers, message threads and report tasks. botd passes it with `--mcp-config`, and the config names an environment variable, `BOTD_TOOL_TOKEN`, in its `Authorization` header, so the thread's token is in the Claude Code process's environment and never on its command line. Its tools run without asking, because they act only as the thread. [Agent tool endpoint](./protocol/agent-tools.md) lists them. A plain session gets no `botd` server.
+
 ## Claude Code versions
 
 botd supports the Claude Code versions it was checked against and refuses newer minor versions until they are checked. Claude Code plans to make `--bare` the default for `-p`, and bare mode does not use your plan. botd raises its version limit only after it confirms that `-p` still uses your sign-in.

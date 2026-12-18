@@ -53,6 +53,8 @@ bot sessions --asks          # only asks
 bot sessions --grep rebase   # only sessions where it was said
 ```
 
+A bot's standing thread is not a session, so it is not listed here. `bot bots` lists the bots.
+
 Every ask, like every session, is in the activity log, so `bot log --session <id>` shows each step it took.
 
 ## From a launcher

@@ -62,6 +62,29 @@ pub struct OpenSession {
     /// project's own agent configuration, such as its hooks and MCP servers,
     /// only when this is true.
     pub trusted: bool,
+    /// The endpoint the agent calls back into the daemon through, when the
+    /// thread has one. An adapter hands it to the provider as the provider
+    /// takes an MCP server, and keeps the token out of every command line.
+    pub tools: Option<ToolEndpoint>,
+}
+
+/// Where an agent reaches the daemon's tools, and the token that says whose
+/// call it is. The token is void once the session closes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ToolEndpoint {
+    /// The URL of the endpoint, on a loopback address.
+    pub url: String,
+    /// The bearer token of the thread the session serves.
+    pub token: String,
+}
+
+impl fmt::Debug for ToolEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ToolEndpoint")
+            .field("url", &self.url)
+            .field("token", &"<redacted>")
+            .finish()
+    }
 }
 
 /// How many events a session buffers before its sender waits. Adapters

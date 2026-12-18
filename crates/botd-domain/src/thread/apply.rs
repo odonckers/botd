@@ -1,13 +1,14 @@
 //! How an event changes a thread.
 
-use crate::id::{ItemId, RequestId, StreamVersion, Timestamp, TurnId};
+use crate::id::{InboxId, ItemId, RequestId, StreamVersion, Timestamp, TurnId};
 use crate::ignored::Ignored;
 use crate::vocab::{
-    ClosedStatus, ItemContent, ItemOutcome, ProviderContent, RequestDetails, RequestResolution,
-    TurnCheckpoint, TurnOutcome, UserMessage,
+    ClosedStatus, InboxSource, ItemContent, ItemOutcome, ProviderContent, RequestDetails,
+    RequestResolution, TurnCheckpoint, TurnOutcome, UserMessage,
 };
 
 use super::decide::accepts_provider_output;
+use super::inbox::{InboxEntry, InboxState};
 use super::state::{Indexed, Item, NativeBinding, Request, Turn, TurnSettings, TurnState};
 use super::{Thread, ThreadEvent, ThreadStream, TurnPhase};
 
@@ -27,28 +28,20 @@ impl ThreadStream {
     /// why. Every event `decide` produces fits the state it was decided against.
     pub fn apply(&mut self, event: &ThreadEvent, at: Timestamp) -> Result<(), Ignored> {
         self.version = self.version.next();
-        if let ThreadEvent::ThreadCreated {
-            project,
-            title,
-            provider,
-            model,
-            permission_mode,
-            tools,
-            origin,
-        } = event
-        {
+        if let ThreadEvent::ThreadCreated { spec, role } = event {
             if self.thread.is_some() {
                 return Err(Ignored::AlreadyCreated);
             }
             self.thread = Some(Thread {
                 id: self.id,
-                project: *project,
-                title: title.clone(),
-                provider: provider.clone(),
-                model: model.clone(),
-                permission_mode: *permission_mode,
-                tools: tools.clone(),
-                origin: *origin,
+                project: spec.project,
+                title: spec.title.clone(),
+                provider: spec.provider.clone(),
+                model: spec.model.clone(),
+                permission_mode: spec.permission_mode,
+                tools: spec.tools.clone(),
+                origin: spec.origin,
+                role: *role,
                 native: None,
                 archived: false,
                 created_at: at,
@@ -56,6 +49,7 @@ impl ThreadStream {
                 turns: Indexed::new(),
                 queue_head: 0,
                 last_started: None,
+                inbox: Vec::new(),
                 items: Indexed::new(),
                 requests: Indexed::new(),
             });
@@ -90,24 +84,17 @@ fn apply_to_thread(
                 native: native.clone(),
             });
         }
+        ThreadEvent::InboxQueued { item, source, text } => {
+            queue_inbox(thread, *item, *source, text)?;
+        }
+        ThreadEvent::InboxDropped { item } => drop_inbox(thread, *item)?,
         ThreadEvent::TurnQueued {
             turn,
             item,
             message,
-        } => queue_turn(thread, *turn, *item, message, v)?,
-        ThreadEvent::TurnCancelled { turn } => {
-            let t = turn_in(&mut thread.turns, *turn, v, |p| p == TurnPhase::Queued)?;
-            t.state = TurnState::Cancelled;
-            let prompt = t.prompt;
-            // The provider never saw the prompt, so it did not complete.
-            if let Some(item) = thread.items.edit(prompt, v) {
-                item.outcome = Some(ItemOutcome {
-                    status: ClosedStatus::Interrupted,
-                    result: None,
-                });
-            }
-            advance_queue(thread);
-        }
+            carries,
+        } => queue_turn(thread, *turn, *item, message, *carries, v)?,
+        ThreadEvent::TurnCancelled { turn } => cancel_turn(thread, *turn, v)?,
         ThreadEvent::TurnStarting {
             turn,
             provider,
@@ -123,6 +110,10 @@ fn apply_to_thread(
             },
             v,
         )?,
+        ThreadEvent::TurnPrimed { turn, priming } => {
+            let t = turn_in(&mut thread.turns, *turn, v, |p| p == TurnPhase::Starting)?;
+            t.priming = Some(priming.clone());
+        }
         ThreadEvent::TurnRunning { turn } => {
             let t = turn_in(&mut thread.turns, *turn, v, |p| p == TurnPhase::Starting)?;
             t.state = TurnState::Running;
@@ -179,6 +170,22 @@ fn apply_to_thread(
     Ok(())
 }
 
+/// Cancels a queued turn: the provider never saw its prompt, so it did not
+/// complete.
+fn cancel_turn(thread: &mut Thread, turn: TurnId, v: StreamVersion) -> Result<(), Ignored> {
+    let t = turn_in(&mut thread.turns, turn, v, |p| p == TurnPhase::Queued)?;
+    t.state = TurnState::Cancelled;
+    let prompt = t.prompt;
+    if let Some(item) = thread.items.edit(prompt, v) {
+        item.outcome = Some(ItemOutcome {
+            status: ClosedStatus::Interrupted,
+            result: None,
+        });
+    }
+    advance_queue(thread);
+    Ok(())
+}
+
 fn settle_turn(
     thread: &mut Thread,
     turn: TurnId,
@@ -197,11 +204,45 @@ fn settle_turn(
     Ok(())
 }
 
+fn queue_inbox(
+    thread: &mut Thread,
+    item: InboxId,
+    source: InboxSource,
+    text: &str,
+) -> Result<(), Ignored> {
+    if thread.inbox_entry(item).is_some() {
+        return Err(Ignored::InboxItemExists(item));
+    }
+    thread.inbox.push(InboxEntry {
+        id: item,
+        source,
+        text: text.to_owned(),
+        carried_by: None,
+        attempts: 0,
+        dropped: false,
+    });
+    Ok(())
+}
+
+fn drop_inbox(thread: &mut Thread, item: InboxId) -> Result<(), Ignored> {
+    let entry = thread
+        .inbox_entry(item)
+        .ok_or(Ignored::InboxItemNotFound(item))?;
+    if thread.inbox_state(entry) != InboxState::Pending {
+        return Err(Ignored::InboxItemNotPending(item));
+    }
+    if let Some(entry) = thread.inbox.iter_mut().rev().find(|e| e.id == item) {
+        entry.dropped = true;
+    }
+    Ok(())
+}
+
 fn queue_turn(
     thread: &mut Thread,
     turn: TurnId,
     item: ItemId,
     message: &UserMessage,
+    carries: Option<InboxId>,
     v: StreamVersion,
 ) -> Result<(), Ignored> {
     if thread.turns.contains(turn) {
@@ -209,6 +250,11 @@ fn queue_turn(
     }
     if thread.items.contains(item) {
         return Err(Ignored::ItemExists(item));
+    }
+    if let Some(id) = carries
+        && thread.inbox_entry(id).is_none()
+    {
+        return Err(Ignored::InboxItemNotFound(id));
     }
     // From the last turn, not the count: a stream read from a snapshot
     // window holds only the latest turns.
@@ -227,13 +273,21 @@ fn queue_turn(
             settings: None,
             interrupt_requested: false,
             ran: false,
+            carries,
             prompt_dropped: false,
             usage: None,
+            priming: None,
             open_items: Vec::new(),
             open_requests: Vec::new(),
         },
         v,
     );
+    if let Some(id) = carries
+        && let Some(entry) = thread.inbox.iter_mut().rev().find(|e| e.id == id)
+    {
+        entry.carried_by = Some(turn);
+        entry.attempts = entry.attempts.saturating_add(1);
+    }
     thread.items.push(
         item,
         Item {

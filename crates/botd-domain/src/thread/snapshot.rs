@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{ItemId, ProjectId, ProviderInstanceId, StreamVersion, ThreadId, Timestamp};
 use crate::vocab::{
-    ItemResult, ModelSelection, PermissionMode, ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome,
+    ItemResult, ModelSelection, PermissionMode, ThreadOrigin, ThreadRole, Tools, TurnCheckpoint,
+    TurnOutcome,
 };
 
+use super::inbox::InboxEntry;
 use super::state::{Indexed, Item, NativeBinding, Request, Thread, ThreadStream, Turn, TurnState};
 
 /// A turn's state on the wire, tagged by `phase`. A running turn with an
@@ -82,6 +84,8 @@ pub(super) struct ThreadForm {
     tools: Tools,
     #[serde(default)]
     origin: ThreadOrigin,
+    #[serde(default, skip_serializing_if = "ThreadRole::is_session")]
+    role: ThreadRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     native: Option<NativeBinding>,
     archived: bool,
@@ -90,6 +94,10 @@ pub(super) struct ThreadForm {
     /// Turns in order. A snapshot may leave out the oldest; the first
     /// turn's `ordinal` says how many came before it.
     turns: Vec<Turn>,
+    /// What the thread was given to read, oldest first. A snapshot may leave
+    /// out the items it delivered long ago.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inbox: Vec<InboxEntry>,
     /// The items of those turns, in the order they were first recorded.
     items: Vec<Item>,
     /// The requests of those turns, in the order they were opened.
@@ -107,11 +115,13 @@ impl From<Thread> for ThreadForm {
             permission_mode: thread.permission_mode,
             tools: thread.tools,
             origin: thread.origin,
+            role: thread.role,
             native: thread.native,
             archived: thread.archived,
             created_at: thread.created_at,
             last_activity_at: thread.last_activity_at,
             turns: thread.turns.as_slice().to_vec(),
+            inbox: thread.inbox,
             items: thread.items.as_slice().to_vec(),
             requests: thread.requests.as_slice().to_vec(),
         }
@@ -153,6 +163,7 @@ impl ThreadForm {
             permission_mode: self.permission_mode,
             tools: self.tools,
             origin: self.origin,
+            role: self.role,
             native: self.native,
             archived: self.archived,
             created_at: self.created_at,
@@ -160,6 +171,7 @@ impl ThreadForm {
             turns: Indexed::from_records(turns, |t| t.id, version),
             queue_head,
             last_started,
+            inbox: self.inbox,
             items: Indexed::from_records(self.items, |i| i.id, version),
             requests: Indexed::from_records(self.requests, |r| r.id, version),
         }
@@ -213,6 +225,17 @@ impl ThreadStream {
         let ours = |turn| kept.iter().any(|t| t.id == turn);
         let mut form = ThreadForm::from(thread.clone_header());
         form.turns = kept.to_vec();
+        form.inbox = thread
+            .inbox()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    thread.inbox_state(e),
+                    super::InboxState::Pending | super::InboxState::InTurn
+                ) || e.carried_by.is_some_and(ours)
+            })
+            .cloned()
+            .collect();
         form.items = thread
             .items()
             .iter()
@@ -281,6 +304,7 @@ impl Thread {
             permission_mode: self.permission_mode,
             tools: self.tools.clone(),
             origin: self.origin,
+            role: self.role,
             native: self.native.clone(),
             archived: self.archived,
             created_at: self.created_at,
@@ -288,6 +312,7 @@ impl Thread {
             turns: Indexed::new(),
             queue_head: 0,
             last_started: None,
+            inbox: Vec::new(),
             items: Indexed::new(),
             requests: Indexed::new(),
         }

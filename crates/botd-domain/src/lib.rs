@@ -11,6 +11,7 @@
 //! ids and timestamps.
 
 mod activity;
+mod bot;
 mod capability;
 mod event;
 mod id;
@@ -19,6 +20,8 @@ mod memory;
 mod project;
 mod read_model;
 mod rejection;
+mod task;
+mod text;
 mod thread;
 mod vocab;
 
@@ -27,14 +30,15 @@ pub use activity::{
     ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, BadCursor, BadTime,
     DEFAULT_ROWS, MAX_ROWS, SpanRow, StepKind,
 };
+pub use bot::{Bot, BotCommand, BotEngineCommand, BotEvent, BotStream, Standing};
 pub use capability::{
     Capability, Enforcement, Feature, ProviderCapabilities, Steering, ThreadsPerSession,
 };
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use id::{
-    CommandId, ContentHash, ItemId, LogId, MemoryId, ModelId, NativeThreadRef,
+    BotId, CommandId, ContentHash, InboxId, ItemId, LogId, MemoryId, ModelId, NativeThreadRef,
     ParseContentHashError, ParseStreamIdError, ProjectId, ProviderInstanceId, RequestId, Sequence,
-    StreamId, StreamVersion, ThreadId, Timestamp, TurnId,
+    StreamId, StreamVersion, TaskId, ThreadId, Timestamp, TurnId,
 };
 pub use ignored::Ignored;
 pub use memory::{
@@ -45,14 +49,19 @@ pub use memory::{
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;
+pub use task::{
+    JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome, TaskPhase,
+    TaskReport, Worker,
+};
+pub use text::{INBOX_LIMIT, LINE_LIMIT, TEXT_LIMIT, TITLE_LIMIT, TextField, title_of};
 pub use thread::{
-    EngineCommand, Item, NativeBinding, Request, Thread, ThreadCommand, ThreadEvent, ThreadStream,
-    Turn, TurnPhase, TurnSettings,
+    EngineCommand, FirstTurn, InboxEntry, InboxState, Item, NativeBinding, Request, Thread,
+    ThreadCommand, ThreadEvent, ThreadStream, Turn, TurnPhase, TurnSettings,
 };
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,
-    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    ProviderContent, Question, QuestionAnswer, RequestAnswer, RequestDetails, RequestOption,
-    RequestResolution, ThreadOrigin, ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage,
-    UserMessage,
+    InboxSource, ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
+    Priming, ProjectSelector, ProviderContent, Question, QuestionAnswer, RequestAnswer,
+    RequestDetails, RequestOption, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec,
+    ToolKind, Tools, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
 };

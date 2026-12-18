@@ -149,15 +149,12 @@ fn a_nul_in_a_thread_title_or_provider_is_refused_too() {
     let t = thread_id(1);
     for field in ["title", "provider"] {
         let mut create = create_thread();
-        let ThreadCommand::Create {
-            title, provider, ..
-        } = &mut create
-        else {
+        let ThreadCommand::Create { spec } = &mut create else {
             unreachable!()
         };
         match field {
-            "title" => title.push('\0'),
-            _ => provider.0.push('\0'),
+            "title" => spec.title.push('\0'),
+            _ => spec.provider.0.push('\0'),
         }
         let created = ThreadStream::new(t).decide(&create);
         let err = store

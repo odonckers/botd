@@ -5,13 +5,16 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::id::{
-    ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, StreamVersion, ThreadId,
-    Timestamp, TurnId,
+    InboxId, ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, StreamVersion,
+    ThreadId, Timestamp, TurnId,
 };
 use crate::rejection::Rejection;
+
+use super::InboxEntry;
 use crate::vocab::{
-    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode,
-    RequestDetails, RequestResolution, ThreadOrigin, Tools, TurnCheckpoint, TurnOutcome, Usage,
+    ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode, Priming,
+    RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnCheckpoint,
+    TurnOutcome, Usage,
 };
 
 /// The phases of `state.engine::thread_run`.
@@ -89,9 +92,15 @@ pub struct Turn {
     pub(super) interrupt_requested: bool,
     /// The provider confirmed it started the turn.
     pub(super) ran: bool,
+    /// The inbox item this turn delivers, if it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) carries: Option<InboxId>,
     /// The provider dropped the prompt without acting on it.
     pub(super) prompt_dropped: bool,
     pub(super) usage: Option<Usage>,
+    /// What the memory server offered the turn, when the turn's bot has memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) priming: Option<Priming>,
     /// Items of this turn still in progress, in the order they opened.
     #[serde(skip)]
     pub(super) open_items: Vec<ItemId>,
@@ -163,6 +172,11 @@ impl Turn {
         self.ran
     }
 
+    /// The inbox item this turn delivers, when its message is one.
+    pub const fn carries(&self) -> Option<InboxId> {
+        self.carries
+    }
+
     /// Whether the provider said it dropped the prompt without acting on it.
     pub const fn prompt_dropped(&self) -> bool {
         self.prompt_dropped
@@ -175,6 +189,11 @@ impl Turn {
     }
 
     /// The latest running total the provider reported.
+    /// What the memory server offered this turn, when it was primed.
+    pub const fn priming(&self) -> Option<&Priming> {
+        self.priming.as_ref()
+    }
+
     pub const fn usage(&self) -> Option<Usage> {
         self.usage
     }
@@ -384,6 +403,7 @@ pub struct Thread {
     pub(super) permission_mode: PermissionMode,
     pub(super) tools: Tools,
     pub(super) origin: ThreadOrigin,
+    pub(super) role: ThreadRole,
     pub(super) native: Option<NativeBinding>,
     pub(super) archived: bool,
     pub(super) created_at: Timestamp,
@@ -395,6 +415,8 @@ pub struct Thread {
     /// The position of the turn that started last. Turns start in queue
     /// order, so it is the only one that can be in flight.
     pub(super) last_started: Option<usize>,
+    /// What the thread has been given to read, oldest first.
+    pub(super) inbox: Vec<InboxEntry>,
     pub(super) items: Indexed<ItemId, Item>,
     pub(super) requests: Indexed<RequestId, Request>,
 }
@@ -433,6 +455,25 @@ impl Thread {
 
     pub const fn origin(&self) -> ThreadOrigin {
         self.origin
+    }
+
+    /// What the thread is for: a session, or part of a bot.
+    pub const fn role(&self) -> ThreadRole {
+        self.role
+    }
+
+    /// What the thread was made of, as it stands: the title, the model and
+    /// the permission mode are the ones it has now.
+    pub fn spec(&self) -> ThreadSpec {
+        ThreadSpec {
+            project: self.project,
+            title: self.title.clone(),
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            permission_mode: self.permission_mode,
+            tools: self.tools.clone(),
+            origin: self.origin,
+        }
     }
 
     /// The provider's name for the thread's conversation, once a provider

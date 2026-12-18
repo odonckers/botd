@@ -26,25 +26,29 @@
 //! server restarts.
 
 mod commit;
+mod inbox;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use botd_domain::{
-    Capability, CommandId, EngineCommand, Feature, ItemContent, ProviderInstanceId, Rejection,
-    RequestResolution, ThreadCommand, ThreadId, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome,
-    TurnPhase,
+    BotEngineCommand, BotId, Capability, CommandId, EngineCommand, Feature, ItemContent,
+    MemoryRefusal, ProviderInstanceId, Rejection, RequestResolution, StepKind, ThreadCommand,
+    ThreadId, ThreadRole, ThreadStream, TurnCheckpoint, TurnId, TurnOutcome, TurnPhase,
 };
 use botd_provider::{ProviderDriver, ProviderEvent, TurnInput};
-use botd_store::{CommitError, Outcome};
+use botd_store::{CommitError, NewStep, Outcome};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use self::commit::{Id, decide_all};
+use self::inbox::Redelivery;
+use crate::bots::{self, REMEMBER_RETRY, RememberJob};
 use crate::effects::{self, Effect, Kind, Subject};
 use crate::runner::{Answered, Done, Interrupt, Job, Report, Runner, RunnerHandle};
+use crate::steps::Whose;
 use crate::store::CommitFailure;
 use crate::{EngineError, Shared, now};
 
@@ -66,28 +70,83 @@ pub(crate) enum Msg {
         command: ThreadCommand,
         reply: oneshot::Sender<Result<Outcome, EngineError>>,
     },
+    /// A fact the engine records on the thread on behalf of a caller that is
+    /// not the thread's own: a message from another thread of the bot.
+    Engine {
+        id: CommandId,
+        command: EngineCommand,
+        reply: oneshot::Sender<Result<Outcome, EngineError>>,
+    },
+    /// Another stream owes this thread something, as a bot's does the
+    /// thread it opens or replaces. Carry out what the thread's pending
+    /// effects say, and answer once that is done.
+    Resume {
+        done: oneshot::Sender<Result<(), EngineError>>,
+    },
     Settled {
         effect: Effect,
         checkpoint: TurnCheckpoint,
+    },
+    /// What the memory server did with a turn.
+    Remembered {
+        effect: Effect,
+        outcome: Remembered,
     },
     Shutdown {
         done: oneshot::Sender<()>,
     },
 }
 
+/// How a call to the memory server for a turn ended.
+pub(crate) enum Remembered {
+    Stored,
+    /// The server refused the turn in a way sending it again cannot mend.
+    /// The turn is given up on, with the reason.
+    Dropped(String),
+    /// The server could not be reached or failed. The effect stays pending
+    /// and is tried again.
+    Retry,
+}
+
+impl Remembered {
+    /// What the memory server's answer to a `remember` means for the turn.
+    ///
+    /// A refusal of the request, or a server that does not offer the call,
+    /// answers the same way every time, so the turn is given up on. A server
+    /// that cannot be reached, fails, or refuses for want of a credential a
+    /// person can still add, gets another try.
+    pub(crate) fn of<T>(answer: &Result<T, botd_memory::Error>) -> Self {
+        match answer {
+            Ok(_) => Self::Stored,
+            Err(botd_memory::Error::Unsupported { call }) => {
+                Self::Dropped(format!("the memory server does not offer `{call}`"))
+            }
+            Err(botd_memory::Error::Refused { code, message })
+                if !matches!(code, MemoryRefusal::Unauthorized | MemoryRefusal::Forbidden) =>
+            {
+                Self::Dropped(message.clone())
+            }
+            Err(_) => Self::Retry,
+        }
+    }
+}
+
 impl Msg {
     /// Answers a message no actor will handle: a client hears to retry.
     pub(crate) fn refuse(self) {
         match self {
-            Self::Client { reply, .. } => {
+            Self::Client { reply, .. } | Self::Engine { reply, .. } => {
                 let _ = reply.send(Err(EngineError::Unavailable));
+            }
+            Self::Resume { done } => {
+                let _ = done.send(Err(EngineError::Unavailable));
             }
             Self::Shutdown { done } => {
                 let _ = done.send(());
             }
             // The store still holds the effect pending; the next actor
             // picks it up.
-            Self::Settled { .. } => {}
+            Self::Settled { .. } | Self::Remembered { .. } => {}
         }
     }
 }
@@ -141,6 +200,8 @@ struct Actor {
     running: BTreeSet<CommandId>,
     /// Checkpoint captures in progress, aborted when the actor stops.
     settling: Vec<AbortHandle>,
+    /// How soon the inbox item that failed to be delivered is tried again.
+    redelivery: Redelivery,
 }
 
 /// Why the actor's loop ended.
@@ -190,6 +251,7 @@ async fn run(
                 todo: VecDeque::new(),
                 running: BTreeSet::new(),
                 settling: Vec::new(),
+                redelivery: Redelivery::default(),
             };
             let outcome = match actor.start_up().await {
                 Ok(started) => {
@@ -293,14 +355,54 @@ async fn stop(
 async fn stopped(control: &mut mpsc::UnboundedReceiver<Msg>, reason: &str) {
     while let Some(msg) = control.recv().await {
         match msg {
-            Msg::Client { reply, .. } => {
+            Msg::Client { reply, .. } | Msg::Engine { reply, .. } => {
                 let _ = reply.send(Err(EngineError::ThreadStopped(reason.to_owned())));
+            }
+            Msg::Resume { done } => {
+                let _ = done.send(Err(EngineError::ThreadStopped(reason.to_owned())));
             }
             Msg::Shutdown { done } => {
                 let _ = done.send(());
                 return;
             }
-            Msg::Settled { .. } => {}
+            Msg::Settled { .. } | Msg::Remembered { .. } => {}
+        }
+    }
+}
+
+/// Answers the caller of a command with how its commit went. A refusal that
+/// is the caller's own mistake, written nowhere and leaving the actor's state
+/// the log's, ends with the answer; any other failure stops the actor.
+fn answer(
+    id: CommandId,
+    result: Result<Outcome, CommitFailure>,
+    reply: oneshot::Sender<Result<Outcome, EngineError>>,
+) -> Result<(), Fatal> {
+    let failure = match result {
+        Ok(outcome) => {
+            let _ = reply.send(Ok(outcome));
+            return Ok(());
+        }
+        Err(failure) => failure,
+    };
+    match failure {
+        CommitFailure::Refused(CommitError::CommandIdTaken { stream, .. }) => {
+            let _ = reply.send(Err(EngineError::CommandIdTaken { stream }));
+            Ok(())
+        }
+        // The command owes an effect under the caller's own id: only an id
+        // in the engine's space does that.
+        CommitFailure::Refused(CommitError::EffectIdTaken(taken)) if taken == id => {
+            let _ = reply.send(Err(EngineError::ReservedCommandId(id)));
+            Ok(())
+        }
+        failure => {
+            let fatal = Fatal::from(failure);
+            let _ = reply.send(Err(match &fatal {
+                Fatal::Storage => EngineError::Unavailable,
+                Fatal::Refused(reason) => EngineError::Refused(reason.clone()),
+            }));
+            Err(fatal)
         }
     }
 }
@@ -365,30 +467,28 @@ impl Actor {
                         Ok(events)
                     })
                     .await;
-                match result {
-                    Ok(outcome) => {
-                        let _ = reply.send(Ok(outcome));
+                answer(id, result, reply)?;
+            }
+            Msg::Engine { id, command, reply } => {
+                let result = self
+                    .commit(Id::Derived(id), |s| s.decide_engine(&command))
+                    .await;
+                answer(id, result, reply)?;
+            }
+            Msg::Resume { done } => {
+                self.resume_pending().await?;
+                self.drain().await?;
+                let _ = done.send(Ok(()));
+            }
+            Msg::Remembered { effect, outcome } => {
+                self.running.remove(&effect.id);
+                match outcome {
+                    Remembered::Stored => self.record_done(effect, &[]).await?,
+                    Remembered::Dropped(why) => {
+                        self.record_dropped(effect, &why);
+                        self.record_done(effect, &[]).await?;
                     }
-                    // The client's mistake, refused before anything was
-                    // written: the actor's state is still the log's.
-                    Err(CommitFailure::Refused(CommitError::CommandIdTaken { stream, .. })) => {
-                        let _ = reply.send(Err(EngineError::CommandIdTaken { stream }));
-                    }
-                    // The command owes an effect under the client's own id:
-                    // only an id in the engine's space does that.
-                    Err(CommitFailure::Refused(CommitError::EffectIdTaken(taken)))
-                        if taken == id =>
-                    {
-                        let _ = reply.send(Err(EngineError::ReservedCommandId(id)));
-                    }
-                    Err(failure) => {
-                        let fatal = Fatal::from(failure);
-                        let _ = reply.send(Err(match &fatal {
-                            Fatal::Storage => EngineError::Unavailable,
-                            Fatal::Refused(reason) => EngineError::Refused(reason.clone()),
-                        }));
-                        return Err(fatal);
-                    }
+                    Remembered::Retry => self.todo.push_back(effect),
                 }
             }
             Msg::Settled { effect, checkpoint } => {
@@ -397,11 +497,35 @@ impl Actor {
                 };
                 self.running.remove(&effect.id);
                 let command = EngineCommand::SettleTurn { turn, checkpoint };
-                self.record_done(effect, Some(command)).await?;
+                self.record_done(effect, &[command]).await?;
             }
             Msg::Shutdown { .. } => {}
         }
         Ok(())
+    }
+
+    /// Whose steps this thread's are.
+    fn whose(&self) -> Whose {
+        Whose::new(self.id, self.role())
+    }
+
+    fn role(&self) -> ThreadRole {
+        self.state
+            .thread()
+            .map_or(ThreadRole::Session, botd_domain::Thread::role)
+    }
+
+    /// Records that a turn will not be remembered, and why.
+    fn record_dropped(&self, effect: Effect, why: &str) {
+        tracing::warn!(thread = %self.id, %why, "a turn was not remembered; the memory server refused it");
+        let mut step = NewStep::point(
+            StepKind::BotRememberDropped,
+            format!("not remembered: {why}"),
+        );
+        if let Subject::Turn(turn) = effect.subject {
+            step = step.in_turn(turn);
+        }
+        self.shared.steps.record(self.whose().attach(step));
     }
 
     async fn on_report(&mut self, report: Report) -> Result<(), Fatal> {
@@ -415,11 +539,21 @@ impl Actor {
                     .await?;
                 let _ = recorded.send(());
             }
+            Report::Primed {
+                turn,
+                priming,
+                recorded,
+            } => {
+                self.record(&EngineCommand::RecordPriming { turn, priming })
+                    .await?;
+                let _ = recorded.send(());
+            }
             Report::Event(event) => self.ingest(event).await?,
             Report::Done { effect, done } => {
                 self.running.remove(&effect.id);
-                let command = self.ended_by(effect, done);
-                self.record_done(effect, command).await?;
+                let commands: Vec<EngineCommand> =
+                    self.ended_by(effect, done).into_iter().collect();
+                self.record_done(effect, &commands).await?;
             }
             Report::Ended { left_open } => {
                 if let Some(turn) = left_open {
@@ -464,6 +598,9 @@ impl Actor {
                 return Ok(());
             }
             let Some(next) = thread.next_queued_turn().map(botd_domain::Turn::id) else {
+                if self.deliver_inbox().await? {
+                    continue;
+                }
                 return Ok(());
             };
             let id = Id::Derived(effects::derived("start", self.id, next.as_uuid()));
@@ -483,11 +620,61 @@ impl Actor {
         if !self.running.insert(effect.id) {
             return Ok(());
         }
-        let Some(handout) = handout(self.id, &self.state, &self.shared.drivers, effect) else {
+        let handed = match (effect.kind, effect.subject) {
+            (Kind::Remember, Subject::Turn(turn)) => {
+                self.remembering(turn).await?.map(Handout::Remember)
+            }
+            (Kind::OpenThread, Subject::Bot(bot)) => self.opening(bot).await?.map(Handout::Facts),
+            (Kind::InboxQueue, Subject::Task(task)) => self
+                .queueing(task)
+                .await?
+                .map(|command| Handout::Facts(vec![command])),
+            (Kind::WorkerResult, Subject::Worker { thread, turn }) => {
+                self.resulting(effect, thread, turn).await?
+            }
+            (Kind::TaskTaken, Subject::Task(task)) => self
+                .role()
+                .standing_bot()
+                .map(|bot| Handout::BotFact(bot, BotEngineCommand::StartTask { task })),
+            (Kind::WorkerStop, Subject::Task(_)) => {
+                Some(Handout::Facts(vec![EngineCommand::StopWork]))
+            }
+            _ => handout(self.id, &self.state, &self.shared.drivers, effect),
+        };
+        let Some(handout) = handed else {
             self.running.remove(&effect.id);
-            self.record_done(effect, None).await?;
+            self.record_done(effect, &[]).await?;
             return Ok(());
         };
+        if matches!(
+            handout,
+            Handout::Job(_) | Handout::Interrupt(_) | Handout::Settle(_) | Handout::Remember(_)
+        ) {
+            self.count_attempt(effect).await;
+        }
+        match handout {
+            Handout::Job(job) => self.runner.job(job),
+            Handout::Interrupt(interrupt) => self.runner.interrupt(interrupt),
+            Handout::Settle(turn) => self.settle(effect, turn),
+            Handout::Remember(job) => self.remember(effect, job),
+            Handout::Facts(commands) => {
+                self.running.remove(&effect.id);
+                self.record_done(effect, &commands).await?;
+            }
+            Handout::BotFact(bot, command) => {
+                self.running.remove(&effect.id);
+                self.record_bot_fact(effect, bot, command).await?;
+            }
+            Handout::Defer => {
+                self.running.remove(&effect.id);
+                self.try_again_later();
+            }
+        }
+        Ok(())
+    }
+
+    /// Counts a try at an effect that a task of its own carries out.
+    async fn count_attempt(&self, effect: Effect) {
         let at = now();
         let counted = self
             .shared
@@ -508,12 +695,41 @@ impl Actor {
                 "could not count an attempt at an effect: the store stopped"
             ),
         }
-        match handout {
-            Handout::Job(job) => self.runner.job(job),
-            Handout::Interrupt(interrupt) => self.runner.interrupt(interrupt),
-            Handout::Settle(turn) => self.settle(effect, turn),
-        }
-        Ok(())
+    }
+
+    /// What the bot's memory is to be told of `turn`, or `None` when there
+    /// is nothing to tell: no memory server, or the turn has no reply.
+    async fn remembering(&self, turn: TurnId) -> Result<Option<RememberJob>, Fatal> {
+        let (Ok(_), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
+            return Ok(None);
+        };
+        let Some(bot) = thread.role().standing_bot() else {
+            return Ok(None);
+        };
+        let name = self.bot_stream(bot).await?.bot().map(|b| b.name().clone());
+        Ok(name.and_then(|name| bots::remember_job(thread, turn, name)))
+    }
+
+    /// Records the turn in the bot's memory on a task of its own, so a slow
+    /// memory server holds up neither the actor nor the runner. A failure
+    /// waits a while and tries again: the effect stays pending until the
+    /// memory server has the turn.
+    fn remember(&mut self, effect: Effect, job: RememberJob) {
+        self.settling.retain(|task| !task.is_finished());
+        let Ok(memory) = self.shared.memory.clone() else {
+            return;
+        };
+        let me = self.me.clone();
+        let task = tokio::spawn(async move {
+            let answer = memory.remember(&job.bot, &job.memory).await;
+            let outcome = Remembered::of(&answer);
+            if let (Remembered::Retry, Err(e)) = (&outcome, &answer) {
+                tracing::warn!(bot = %job.bot, error = %e, "a turn was not remembered; trying again later");
+                tokio::time::sleep(REMEMBER_RETRY).await;
+            }
+            let _ = me.send(Msg::Remembered { effect, outcome });
+        });
+        self.settling.push(task.abort_handle());
     }
 
     /// Captures the turn-end checkpoint on its own task, so a slow capture
@@ -550,16 +766,16 @@ impl Actor {
         Some(self.turn_ended(turn, reason))
     }
 
+    /// Records the facts that carry an effect out, as one batch under the
+    /// effect's own id, which ends it. No facts ends an effect that is no
+    /// longer needed.
     async fn record_done(
         &mut self,
         effect: Effect,
-        command: Option<EngineCommand>,
+        commands: &[EngineCommand],
     ) -> Result<(), Fatal> {
-        self.commit(Id::Effect(effect.id), |s| match &command {
-            Some(command) => s.decide_engine(command),
-            None => Ok(vec![]),
-        })
-        .await?;
+        self.commit(Id::Effect(effect.id), |s| decide_all(s, commands))
+            .await?;
         Ok(())
     }
 
@@ -639,6 +855,15 @@ enum Handout {
     Interrupt(Interrupt),
     /// By a checkpoint task of its own.
     Settle(TurnId),
+    /// By a memory call on a task of its own.
+    Remember(RememberJob),
+    /// By recording facts on the thread's own stream, at once, as one batch.
+    Facts(Vec<EngineCommand>),
+    /// By recording a fact on the bot's stream, at once, under the effect's
+    /// own id.
+    BotFact(BotId, BotEngineCommand),
+    /// By another try after a pause: it could not be done now.
+    Defer,
 }
 
 /// What carrying out `effect` takes, from the thread's state. `None` when
@@ -670,6 +895,7 @@ fn handout(
             Some(Handout::Job(Job::StartTurn {
                 effect,
                 provider: settings.provider,
+                role: thread.role(),
                 input: TurnInput {
                     thread: id,
                     turn,
@@ -704,6 +930,9 @@ fn handout(
             .turn(turn)
             .filter(|t| t.phase() == TurnPhase::Finishing)
             .map(|_| Handout::Settle(turn)),
+        (Kind::ArchiveStanding, Subject::Bot(_)) => {
+            Some(Handout::Facts(vec![EngineCommand::ArchiveReplaced]))
+        }
         _ => None,
     }
 }
@@ -717,14 +946,10 @@ fn allowed(
 ) -> Result<(), Rejection> {
     let current = || state.thread().map(|t| t.provider().clone());
     let (provider, needs) = match command {
-        ThreadCommand::Create {
-            provider,
-            permission_mode,
-            ..
-        } => (
-            Some(provider.clone()),
+        ThreadCommand::Create { spec } => (
+            Some(spec.provider.clone()),
             Some(Capability::PermissionMode {
-                mode: *permission_mode,
+                mode: spec.permission_mode,
             }),
         ),
         ThreadCommand::SetPermissionMode { mode } => {

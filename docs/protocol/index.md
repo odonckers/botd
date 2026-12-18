@@ -21,3 +21,4 @@ The protocol needs only an ordered, reliable byte stream, such as a Unix socket 
 
 - [Framing](./framing.md): how frames are encoded, the hello exchange, heartbeats, and how old and new peers stay compatible.
 - [Frames](./frames.md): every frame type, request method and error code.
+- [Agent tool endpoint](./agent-tools.md): the other protocol, which connects the daemon to its agents.

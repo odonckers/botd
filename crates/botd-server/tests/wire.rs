@@ -19,10 +19,12 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Running {
     _dir: tempfile::TempDir,
-    _db: Option<TestDatabase>,
+    db: Option<TestDatabase>,
     paths: XdgPaths,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
+    /// Applies a configuration loaded again.
+    live: botd_server::LiveKeys,
 }
 
 impl Running {
@@ -33,20 +35,92 @@ impl Running {
     /// A server on `db`, or on the PostgreSQL it runs itself.
     async fn start_on(db: Option<TestDatabase>) -> Self {
         let (dir, paths, config) = setup(db.as_ref(), &[]);
-        let server = Server::start(&paths, &config, |_| Vec::new())
-            .await
-            .unwrap();
+        Self::boot(dir, db, paths, &config, Provider::None).await
+    }
+
+    /// A server with a fake provider instance, which bots need to run on.
+    async fn start_with_provider() -> Self {
+        let db = TestDatabase::new();
+        let (dir, paths, config) = setup(Some(&db), &[]);
+        Self::boot(dir, Some(db), paths, &config, Provider::Idle).await
+    }
+
+    /// A server whose fake provider instance holds each session open, and
+    /// logs the tool endpoint it was given.
+    async fn start_with_held_sessions() -> Self {
+        let db = TestDatabase::new();
+        let (dir, paths, config) = setup(Some(&db), &[]);
+        Self::boot(dir, Some(db), paths, &config, Provider::Held).await
+    }
+
+    /// A server with a fake provider instance and these settings.
+    async fn start_with_flags(flags: &[String]) -> Self {
+        let db = TestDatabase::new();
+        let (dir, paths, config) = setup(Some(&db), flags);
+        Self::boot(dir, Some(db), paths, &config, Provider::Idle).await
+    }
+
+    async fn boot(
+        dir: tempfile::TempDir,
+        db: Option<TestDatabase>,
+        paths: XdgPaths,
+        config: &botd_config::Config,
+        provider: Provider,
+    ) -> Self {
+        let log = fake_log(&paths);
+        let server = Server::start(&paths, config, |ledger| match provider {
+            Provider::None => Vec::new(),
+            Provider::Idle => vec![fake_driver(ledger, None)],
+            Provider::Held => vec![fake_driver(ledger, Some(log))],
+        })
+        .await
+        .unwrap();
+        let live = server.live_keys();
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(server.run(async {
             let _ = stopped.await;
         }));
         Self {
             _dir: dir,
-            _db: db,
+            db,
             paths,
             stop: Some(stop),
             task: Some(task),
+            live,
         }
+    }
+
+    /// Stops the server and starts another on what it left.
+    async fn restart(mut self) -> Self {
+        let _ = self.stop.take().unwrap().send(());
+        self.task.take().unwrap().await.unwrap();
+        let Self {
+            _dir: dir,
+            db,
+            paths,
+            live,
+            ..
+        } = self;
+        // It holds the engine, and the ledger is free only without one.
+        drop(live);
+        let config = botd_config::load(&Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[
+                "store.durability=normal".to_owned(),
+                format!("store.database={}", db.as_ref().unwrap().url()),
+            ],
+            key_names: None,
+        })
+        .unwrap()
+        .config;
+        Self::boot(dir, db, paths, &config, Provider::Idle).await
+    }
+
+    /// The database the server runs on, if the test made one.
+    fn database(&self) -> Option<&TestDatabase> {
+        self.db.as_ref()
     }
 
     async fn stop(mut self) {
@@ -70,6 +144,67 @@ impl Running {
         }
         stream
     }
+}
+
+/// Where the held fake logs, in the server's state directory.
+fn fake_log(paths: &XdgPaths) -> std::path::PathBuf {
+    paths.dir(botd_config::Dir::State).join("fake.log")
+}
+
+/// Which provider instances a server has.
+#[derive(Clone, Copy)]
+enum Provider {
+    None,
+    /// A fake whose process exits at once, so no turn runs on it.
+    Idle,
+    /// A fake whose turns start and never end, so a session stays open and
+    /// holds its token, and which logs the endpoint it was given.
+    Held,
+}
+
+/// Runs this test binary as the fake provider when it was started as one.
+#[test]
+fn fake_provider() {
+    if botd_engine::fake::is_child() {
+        botd_engine::fake::run_child();
+    }
+}
+
+/// A provider instance named `fake`.
+fn fake_driver(
+    ledger: &std::sync::Arc<botd_engine::ProcessLedger>,
+    log: Option<std::path::PathBuf>,
+) -> std::sync::Arc<dyn botd_engine::ProviderDriver> {
+    let (program, script) = match log {
+        Some(_) => (
+            botd_engine::fake::FakeProgram {
+                program: std::env::current_exe().unwrap(),
+                args: [
+                    "fake_provider",
+                    "--exact",
+                    "--nocapture",
+                    "--test-threads=1",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            },
+            "started\nhang",
+        ),
+        None => (
+            botd_engine::fake::FakeProgram {
+                program: "/bin/false".into(),
+                args: Vec::new(),
+            },
+            "",
+        ),
+    };
+    std::sync::Arc::new(botd_engine::fake::FakeDriver::new(
+        botd_domain::ProviderInstanceId("fake".to_owned()),
+        program,
+        script,
+        log,
+        std::sync::Arc::clone(ledger),
+    ))
 }
 
 /// A directory of its own with the XDG layout in it, and the configuration
@@ -725,10 +860,11 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
     }));
     let running = Running {
         _dir: tempfile::tempdir().unwrap(),
-        _db: None,
+        db: None,
         paths,
         stop: Some(stop),
         task: Some(task),
+        live: live.clone(),
     };
     let mut client = running.connect().await;
     // The thread does not exist, so the domain refuses, and the refusal's
@@ -763,9 +899,241 @@ async fn a_reloaded_inline_limit_applies_to_the_next_step() {
 
     refuse(&mut client, 1).await;
     assert_eq!(attached(), "0", "under the default limit the body stays");
-    live.apply(&smaller);
+    live.apply(&smaller).await;
     refuse(&mut client, 2).await;
     assert_eq!(attached(), "1", "the new limit applies to the next step");
+    running.stop().await;
+}
+
+/// Takes the shell subscription and returns its snapshot.
+async fn shell_snapshot(
+    client: &mut UnixStream,
+    subscription: u64,
+) -> botd_protocol::ShellSnapshot {
+    send(
+        client,
+        &request(
+            subscription,
+            RequestBody::Subscribe {
+                subscription: SubscriptionId(subscription),
+                target: Target::Shell,
+                after: None,
+            },
+        ),
+    )
+    .await;
+    let (mut subscribed, mut snapshot) = (false, None);
+    while !subscribed || snapshot.is_none() {
+        match recv(client).await {
+            ServerFrame::Response(_) => subscribed = true,
+            ServerFrame::Snapshot(s) => match s.body {
+                SnapshotBody::Shell(shell) => snapshot = Some(shell),
+                other @ SnapshotBody::Thread(_) => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+    snapshot.unwrap()
+}
+
+/// The first start writes chief, which the shell lists with the standing
+/// thread the bot talks in. A restart finds the same bot and thread, and
+/// writes nothing again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_start_writes_chief_and_a_restart_keeps_its_standing_thread() {
+    let running = Running::start_with_provider().await;
+    let config = running.paths.dir(botd_config::Dir::Config).to_owned();
+    assert!(config.join("bots/chief.toml").is_file());
+    assert!(config.join("bots/chief.soul.md").is_file());
+
+    let mut client = running.connect().await;
+    let shell = shell_snapshot(&mut client, 1).await;
+    let [chief] = shell.bots.as_slice() else {
+        panic!("one bot: {:?}", shell.bots)
+    };
+    assert_eq!(chief.name, "chief");
+    let thread = chief.standing_thread.expect("a standing thread");
+    let summary = shell.thread(thread).expect("the thread is in the shell");
+    assert_eq!(summary.bot, Some(chief.id));
+    assert_eq!(shell.bot_of(thread).map(|b| b.name.as_str()), Some("chief"));
+    drop(client);
+
+    // Edits to the files survive a restart, and nothing is written over them.
+    std::fs::write(config.join("bots/chief.soul.md"), "my own soul\n").unwrap();
+    let running = running.restart().await;
+    assert_eq!(
+        std::fs::read_to_string(config.join("bots/chief.soul.md")).unwrap(),
+        "my own soul\n"
+    );
+    let mut client = running.connect().await;
+    let again = shell_snapshot(&mut client, 1).await;
+    assert_eq!(again.bots, shell.bots, "the same bot, in the same thread");
+    assert_eq!(
+        again.threads.iter().filter(|t| t.bot.is_some()).count(),
+        1,
+        "no second standing thread"
+    );
+    running.stop().await;
+}
+
+/// A bot file added or removed while the server runs changes the shell, and
+/// a file that cannot be used leaves its bot as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_file_changed_while_the_server_runs_changes_the_shell() {
+    let running = Running::start_with_provider().await;
+    let bots = running.paths.path(Location::Bots);
+    let mut client = running.connect().await;
+    let shell = shell_snapshot(&mut client, 1).await;
+    assert_eq!(shell.bots.len(), 1);
+
+    let next = async |client: &mut UnixStream, want: fn(&ShellChange) -> bool| loop {
+        if let ServerFrame::Event(event) = recv(client).await {
+            let botd_protocol::EventBody::Shell(shell) = event.body else {
+                continue;
+            };
+            if let Some(change) = shell.changes.into_iter().find(want) {
+                return change;
+            }
+        }
+    };
+
+    std::fs::write(bots.join("scout.toml"), "instructions = \"Look around.\"\n").unwrap();
+    let ShellChange::BotUpserted { bot } = next(
+        &mut client,
+        |c| matches!(c, ShellChange::BotUpserted { bot } if bot.name == "scout"),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(bot.name, "scout");
+
+    // A typo leaves the bot as it was; fixing it applies from then on.
+    std::fs::write(bots.join("scout.toml"), "instructions = \n").unwrap();
+    std::fs::remove_file(bots.join("chief.toml")).unwrap();
+    let ShellChange::BotRemoved { bot: removed } =
+        next(&mut client, |c| matches!(c, ShellChange::BotRemoved { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(shell.bots[0].id, removed, "chief went with its file");
+    let mut late = running.connect().await;
+    let names: Vec<_> = shell_snapshot(&mut late, 1)
+        .await
+        .bots
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    assert_eq!(names, ["scout"], "scout stayed with its typo");
+    running.stop().await;
+}
+
+/// The shell as the server has it once `check` holds of it, read again
+/// until it does.
+async fn shell_where(
+    running: &Running,
+    check: impl Fn(&botd_protocol::ShellSnapshot) -> bool,
+) -> botd_protocol::ShellSnapshot {
+    let mut last = None;
+    for _ in 0..300 {
+        let mut client = running.connect().await;
+        let shell = shell_snapshot(&mut client, 1).await;
+        if check(&shell) {
+            return shell;
+        }
+        last = Some(shell);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the shell never became what was waited for: {last:?}");
+}
+
+/// What `describe_server` answers.
+async fn describe(running: &Running) -> botd_protocol::ServerInfo {
+    let mut client = running.connect().await;
+    send(&mut client, &request(1, RequestBody::DescribeServer)).await;
+    match recv(&mut client).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Server(info) => info,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A bot whose file says no model takes the configuration's, and a
+/// configuration loaded again changes it for the bot and for the answer of
+/// `describe_server`, with no change to a file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reloaded_default_model_reaches_the_bots_that_take_it() {
+    let running = Running::start_with_provider().await;
+    let (_other, _, reloaded) = setup(
+        running.database(),
+        &[
+            "threads.default_model=fake/another".to_owned(),
+            "threads.permission_mode=full_access".to_owned(),
+            "bots.default=scout".to_owned(),
+        ],
+    );
+    let shell = shell_where(&running, |s| {
+        s.bots
+            .first()
+            .and_then(|b| b.standing_thread)
+            .is_some_and(|t| s.thread(t).is_some())
+    })
+    .await;
+    let thread = shell.bots[0].standing_thread.unwrap();
+    assert_eq!(shell.thread(thread).unwrap().model.model.0, "default");
+    let before = describe(&running).await;
+    assert_eq!(before.defaults.model.model.0, "default");
+    assert_eq!(before.default_bot.as_deref(), Some("chief"));
+
+    running.live.apply(&reloaded).await;
+
+    let after = shell_where(&running, |s| {
+        s.thread(thread)
+            .is_some_and(|t| t.model.model.0 == "another")
+    })
+    .await;
+    assert_eq!(
+        after.thread(thread).unwrap().permission_mode,
+        botd_domain::PermissionMode::FullAccess
+    );
+    let info = describe(&running).await;
+    assert_eq!(info.defaults.model.model.0, "another");
+    assert_eq!(info.default_bot.as_deref(), Some("scout"));
+    running.stop().await;
+}
+
+/// A `bots/` directory that cannot be listed says nothing of the bots, so no
+/// bot is removed for it, and the bots come back to what the files say once
+/// it can.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bots_directory_that_cannot_be_listed_removes_no_bot() {
+    let running = Running::start_with_provider().await;
+    let bots = running.paths.path(Location::Bots);
+    let chief = std::fs::read_to_string(bots.join("chief.toml")).unwrap();
+    let soul = std::fs::read_to_string(bots.join("chief.soul.md")).unwrap();
+    let shell = shell_where(&running, |s| s.bots.len() == 1).await;
+
+    // A file where the directory was lists as nothing and as nothing else:
+    // the failure holds when the tests run as a user that reads anything.
+    std::fs::remove_dir_all(&bots).unwrap();
+    std::fs::write(&bots, "not a directory").unwrap();
+    // The watch looks every couple of seconds; give it two looks.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(shell_where(&running, |_| true).await.bots, shell.bots);
+
+    // Back, with another bot too: the files are the truth again.
+    std::fs::remove_file(&bots).unwrap();
+    std::fs::create_dir(&bots).unwrap();
+    std::fs::write(bots.join("chief.toml"), chief).unwrap();
+    std::fs::write(bots.join("chief.soul.md"), soul).unwrap();
+    std::fs::write(bots.join("scout.toml"), "instructions = \"Look.\"\n").unwrap();
+    let after = shell_where(&running, |s| s.bots.len() == 2).await;
+    assert!(
+        after.bots.iter().any(|b| b.id == shell.bots[0].id),
+        "chief is the bot it was"
+    );
     running.stop().await;
 }
 
@@ -873,4 +1241,633 @@ async fn the_operator_reads_and_prunes_the_activity_log() {
         other => panic!("{other:?}"),
     }
     server.stop().await;
+}
+
+/// One request on its own connection, answered.
+async fn ask(running: &Running, body: RequestBody) -> ServerFrame {
+    let mut client = running.connect().await;
+    send(&mut client, &request(1, body)).await;
+    recv(&mut client).await
+}
+
+fn submit(n: u128, bot: Option<&str>, prompt: &str) -> RequestBody {
+    submit_as(command(n), bot, prompt, None)
+}
+
+fn submit_as(
+    command_id: CommandId,
+    bot: Option<&str>,
+    prompt: &str,
+    project: Option<botd_protocol::ProjectSelector>,
+) -> RequestBody {
+    RequestBody::SubmitTask {
+        command_id,
+        prompt: prompt.to_owned(),
+        bot: bot.map(|b| botd_domain::BotName::new(b).unwrap()),
+        project,
+        title: None,
+    }
+}
+
+fn error_code(frame: &ServerFrame) -> ErrorCode {
+    match frame {
+        ServerFrame::Error(e) => e.code,
+        other => panic!("not an error: {other:?}"),
+    }
+}
+
+fn submitted(frame: ServerFrame) -> (botd_domain::TaskId, botd_domain::BotId) {
+    match frame {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::TaskSubmitted { task, bot } => (task, bot),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A task handed to the default bot shows in the shell and reads back in
+/// full, a retry under the same id files no second, and cancelling it ends
+/// it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_is_filed_listed_read_and_cancelled_over_the_wire() {
+    let running = Running::start_with_provider().await;
+    let mut client = running.connect().await;
+    let shell = shell_snapshot(&mut client, 1).await;
+    assert_eq!(shell.tasks.len(), 0);
+    let chief = shell.bots[0].id;
+
+    // No bot named: the default bot, chief, takes it.
+    send(
+        &mut client,
+        &request(2, submit(1, None, "Add a flag.\n\nTo bot bots.")),
+    )
+    .await;
+    let (task, bot) = loop {
+        match recv(&mut client).await {
+            ServerFrame::Response(r) if r.id == CallId(2) => {
+                break submitted(ServerFrame::Response(r));
+            }
+            ServerFrame::Event(_) => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(bot, chief);
+    assert_eq!(
+        submitted(ask(&running, submit(1, None, "Add a flag.\n\nTo bot bots.")).await),
+        (task, bot)
+    );
+
+    let shell = shell_where(&running, |s| s.task(task).is_some()).await;
+    assert_eq!(shell.tasks.len(), 1, "a retry files nothing more");
+    let listed = shell.task(task).unwrap();
+    assert_eq!(listed.title, "Add a flag.");
+    assert_eq!(listed.bot, chief);
+    assert!(listed.parent.is_none() && listed.project.is_none() && listed.doing.is_none());
+
+    let detail = match ask(&running, RequestBody::ReadTask { task }).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Task { task } => task,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(detail.brief, "Add a flag.\n\nTo bot bots.");
+    assert!(detail.journal.is_empty() && detail.outcome.is_none() && detail.subtasks.is_empty());
+
+    // Cancelled, it ends in the shell and in its detail.
+    let cancel = RequestBody::BotCommand {
+        bot,
+        command_id: command(2),
+        command: botd_domain::BotCommand::CancelTask { task },
+    };
+    match ask(&running, cancel).await {
+        ServerFrame::Response(r) => assert!(
+            matches!(
+                r.body,
+                ResponseBody::Outcome(CommandOutcome::Accepted { events: 1, .. })
+            ),
+            "{r:?}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    let shell = shell_where(&running, |s| {
+        s.task(task)
+            .is_some_and(|t| t.phase == botd_domain::TaskPhase::Cancelled)
+    })
+    .await;
+    assert_eq!(shell.tasks.len(), 1);
+    match ask(&running, RequestBody::ReadTask { task }).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Task { task } => {
+                assert_eq!(task.outcome, Some(botd_protocol::TaskResult::Cancelled));
+            }
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+    running.stop().await;
+}
+
+/// Each way a task request fails has the code the page gives it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_request_that_cannot_be_filed_fails_with_the_code_the_page_names() {
+    let running = Running::start_with_provider().await;
+    let known = submitted(ask(&running, submit(1, Some("chief"), "Real work.")).await).0;
+
+    let nobody = ask(&running, submit(2, Some("nobody"), "Work.")).await;
+    assert_eq!(error_code(&nobody), ErrorCode::NoSuchBot);
+    match nobody {
+        ServerFrame::Error(e) => assert!(e.message.contains("chief"), "{}", e.message),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        error_code(&ask(&running, submit(3, Some("chief"), "   ")).await),
+        ErrorCode::Malformed
+    );
+    // An id another stream used is taken. The same id on the bot's own
+    // stream is a retry, and answers the task it filed.
+    let made = RequestBody::ProjectCommand {
+        project: PROJECT,
+        command_id: command(6),
+        command: ProjectCommand::Create {
+            title: "p".to_owned(),
+            root: "/tmp".to_owned(),
+        },
+    };
+    assert!(matches!(
+        ask(&running, made).await,
+        ServerFrame::Response(_)
+    ));
+    assert_eq!(
+        error_code(&ask(&running, submit(6, Some("chief"), "Work.")).await),
+        ErrorCode::CommandIdTaken
+    );
+    assert_eq!(
+        submitted(ask(&running, submit(1, Some("chief"), "Different work.")).await).0,
+        known
+    );
+    let project = |selector| submit_as(command(4), Some("chief"), "Work.", Some(selector));
+    for selector in [
+        botd_protocol::ProjectSelector::Name {
+            name: "nonesuch".to_owned(),
+        },
+        botd_protocol::ProjectSelector::Path {
+            path: "/no/such/folder".to_owned(),
+        },
+        botd_protocol::ProjectSelector::Path {
+            path: "relative".to_owned(),
+        },
+    ] {
+        assert_eq!(
+            error_code(&ask(&running, project(selector)).await),
+            ErrorCode::ProjectNotFound
+        );
+    }
+    let unknown = RequestBody::ReadTask {
+        task: botd_domain::TaskId::from_u128(0x77),
+    };
+    assert_eq!(
+        error_code(&ask(&running, unknown).await),
+        ErrorCode::NoSuchTask
+    );
+    let strange_bot = RequestBody::BotCommand {
+        bot: botd_domain::BotId::from_u128(0x77),
+        command_id: command(9),
+        command: botd_domain::BotCommand::CancelTask {
+            task: botd_domain::TaskId::from_u128(0x77),
+        },
+    };
+    assert_eq!(
+        error_code(&ask(&running, strange_bot).await),
+        ErrorCode::NoSuchBot
+    );
+    // The engine's own ids are not a client's.
+    let reserved = submit_as(
+        CommandId::from_u128(0x0000_0000_0000_5000_8000_0000_0000_0001),
+        Some("chief"),
+        "Work.",
+        None,
+    );
+    assert_eq!(
+        error_code(&ask(&running, reserved).await),
+        ErrorCode::ReservedCommandId
+    );
+    running.stop().await;
+}
+
+/// With no default bot, a request that names none says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_names_no_bot_needs_a_default_bot() {
+    let running = Running::start_with_flags(&["bots.default=".to_owned()]).await;
+    assert_eq!(
+        error_code(&ask(&running, submit(1, None, "Work.")).await),
+        ErrorCode::NoDefaultBot
+    );
+    // Naming one still works.
+    submitted(ask(&running, submit(1, Some("chief"), "Work.")).await);
+    running.stop().await;
+}
+
+// The agent tool endpoint, as a bot's threads call it.
+
+/// A session the held fake was opened for: the thread, the endpoint it was
+/// given and its token.
+struct Granted {
+    thread: botd_domain::ThreadId,
+    url: String,
+    token: String,
+}
+
+/// What an HTTP request to the endpoint came back with.
+struct Http {
+    status: u16,
+    body: String,
+}
+
+impl Running {
+    /// The sessions the held fake opened with the endpoint, once there are
+    /// `count` of them.
+    async fn granted(&self, count: usize) -> Vec<Granted> {
+        let log = fake_log(&self.paths);
+        for _ in 0..300 {
+            let lines: Vec<Granted> = std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.strip_prefix("sent tools "))
+                .map(|l| {
+                    let mut parts = l.split(' ');
+                    Granted {
+                        thread: parts.next().unwrap().parse().unwrap(),
+                        url: parts.next().unwrap().to_owned(),
+                        token: parts.next().unwrap().to_owned(),
+                    }
+                })
+                .collect();
+            if lines.len() >= count {
+                return lines;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the fake never logged {count} sessions with the endpoint");
+    }
+}
+
+/// One HTTP/1.1 request to `url`, with the body as it is, then the answer
+/// to the end of the connection.
+async fn http(
+    url: &str,
+    token: Option<&str>,
+    method: &str,
+    path: &str,
+    length: usize,
+    body: &[u8],
+) -> Http {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let host = url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split('/').next())
+        .unwrap();
+    let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
+    let auth = token.map_or_else(String::new, |t| format!("Authorization: Bearer {t}\r\n"));
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{auth}\
+         Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(body).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.unwrap();
+    let answer = String::from_utf8(answer).unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    Http {
+        status,
+        body: body.to_owned(),
+    }
+}
+
+/// A JSON-RPC request to the endpoint as `who`: the status and the
+/// message answered, if any.
+async fn rpc(who: &Granted, message: &serde_json::Value) -> (u16, serde_json::Value) {
+    let body = message.to_string();
+    let answer = http(
+        &who.url,
+        Some(&who.token),
+        "POST",
+        "/mcp",
+        body.len(),
+        body.as_bytes(),
+    )
+    .await;
+    let message = if answer.body.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_str(&answer.body).unwrap()
+    };
+    (answer.status, message)
+}
+
+/// A tool called as `who`: whether it refused, and what it said, as JSON
+/// when it did not.
+async fn tool(
+    who: &Granted,
+    name: &str,
+    arguments: serde_json::Value,
+) -> (bool, serde_json::Value) {
+    let message = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    });
+    let (status, answer) = rpc(who, &message).await;
+    assert_eq!(status, 200, "{answer}");
+    let result = &answer["result"];
+    let text = result["content"][0]["text"].as_str().unwrap();
+    let refused = result["isError"].as_bool().unwrap();
+    let said = if refused {
+        serde_json::Value::String(text.to_owned())
+    } else {
+        serde_json::from_str(text).unwrap()
+    };
+    (refused, said)
+}
+
+/// The names `tools/list` gives `who`.
+async fn tool_names(who: &Granted) -> Vec<String> {
+    let (status, answer) = rpc(
+        who,
+        &serde_json::json!({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    answer["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            assert!(t["description"].is_string() && t["inputSchema"]["type"] == "object");
+            t["name"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+/// A task handed to the default bot, once its standing thread has taken it
+/// up, which is when an agent can call a tool.
+async fn held_task(running: &Running) -> (botd_domain::TaskId, Granted) {
+    let (task, _) = submitted(ask(running, submit(1, None, "Add a flag.")).await);
+    let standing = running.granted(1).await.remove(0);
+    shell_where(running, |s| {
+        s.task(task)
+            .is_some_and(|t| t.phase == botd_domain::TaskPhase::Working)
+    })
+    .await;
+    (task, standing)
+}
+
+/// Starts a worker for `task` as `bot`, and answers its thread.
+async fn start_worker(
+    bot: &Granted,
+    task: botd_domain::TaskId,
+    prompt: &str,
+) -> botd_domain::ThreadId {
+    let (refused, said) = tool(
+        bot,
+        "start_worker",
+        serde_json::json!({"task": task, "prompt": prompt}),
+    )
+    .await;
+    assert!(!refused, "{said}");
+    assert_eq!(said["task"], task.to_string());
+    said["thread"].as_str().unwrap().parse().unwrap()
+}
+
+/// The endpoint refuses what it should before it reads a message, and
+/// answers each message as the page says.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tool_endpoint_checks_the_token_the_request_and_the_message() {
+    let running = Running::start_with_held_sessions().await;
+    let (_, bot) = held_task(&running).await;
+    let (url, token) = (bot.url.as_str(), Some(bot.token.as_str()));
+    assert!(
+        url.starts_with("http://127.0.0.1:") && url.ends_with("/mcp"),
+        "{url}"
+    );
+
+    let body = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let post = |token, path| http(url, token, "POST", path, body.len(), body);
+    // The token comes first, whatever else is wrong.
+    assert_eq!(post(None, "/mcp").await.status, 401);
+    assert_eq!(post(Some("not-a-token"), "/mcp").await.status, 401);
+    assert_eq!(post(None, "/elsewhere").await.status, 401);
+    assert_eq!(post(token, "/elsewhere").await.status, 404);
+    assert_eq!(http(url, token, "GET", "/mcp", 0, b"").await.status, 405);
+    assert_eq!(
+        http(url, token, "POST", "/mcp", 1024 * 1024 + 1, b"")
+            .await
+            .status,
+        413
+    );
+    assert_eq!(post(token, "/mcp").await.status, 200);
+
+    let who = &bot;
+    let message = |m: serde_json::Value| async move { rpc(who, &m).await };
+    let (status, answer) = message(serde_json::json!({
+        "jsonrpc": "2.0", "id": "a", "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}},
+    }))
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(answer["id"], "a");
+    assert_eq!(answer["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(answer["result"]["serverInfo"]["name"], "botd");
+    assert!(answer["result"]["capabilities"]["tools"].is_object());
+
+    // A notification, and a response, answer 202 and run nothing.
+    let notified = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    assert_eq!(message(notified).await, (202, serde_json::Value::Null));
+    let unasked = serde_json::json!({"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "start_worker"}});
+    assert_eq!(message(unasked).await.0, 202);
+    let responded = serde_json::json!({"jsonrpc": "2.0", "id": 3, "result": {}});
+    assert_eq!(message(responded).await.0, 202);
+
+    let (status, answer) =
+        message(serde_json::json!({"jsonrpc": "2.0", "id": 4, "method": "ping"})).await;
+    assert_eq!((status, &answer["result"]), (200, &serde_json::json!({})));
+    let (status, answer) =
+        message(serde_json::json!({"jsonrpc": "2.0", "id": 5, "method": "resources/list"})).await;
+    assert_eq!(
+        (status, &answer["error"]["code"]),
+        (200, &serde_json::json!(-32601))
+    );
+    let (status, answer) = message(serde_json::json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "rm_rf"}})).await;
+    assert_eq!(
+        (status, &answer["error"]["code"]),
+        (200, &serde_json::json!(-32602))
+    );
+
+    let bad = |body: &'static str| async move {
+        let answer = http(url, token, "POST", "/mcp", body.len(), body.as_bytes()).await;
+        let message: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+        (answer.status, message["error"]["code"].as_i64().unwrap())
+    };
+    assert_eq!(bad("not json").await, (400, -32700));
+    assert_eq!(
+        bad(r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#).await,
+        (400, -32600)
+    );
+    assert_eq!(bad(r#"{"id":1,"method":"ping"}"#).await, (400, -32600));
+    assert_eq!(
+        bad(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#).await,
+        (400, -32600)
+    );
+    running.stop().await;
+}
+
+/// A bot reports on its task and starts a worker through its tools, and
+/// a call that is not well formed is refused with the argument named.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools() {
+    let running = Running::start_with_held_sessions().await;
+    let (task, bot) = held_task(&running).await;
+    assert_eq!(
+        tool_names(&bot).await,
+        [
+            "start_worker",
+            "message_thread",
+            "create_subtask",
+            "report_task"
+        ]
+    );
+
+    let (refused, said) = tool(
+        &bot,
+        "report_task",
+        serde_json::json!({"task": task, "report": "status", "text": "Reading the code."}),
+    )
+    .await;
+    assert_eq!(
+        (refused, said),
+        (false, serde_json::json!({"phase": "working"}))
+    );
+    shell_where(&running, |s| {
+        s.task(task)
+            .is_some_and(|t| t.doing.as_deref() == Some("Reading the code."))
+    })
+    .await;
+
+    let worker = start_worker(&bot, task, "Edit the parser.\n\nKeep it small.").await;
+    let shell = shell_where(&running, |s| s.threads.iter().any(|t| t.id == worker)).await;
+    let listed = shell.threads.iter().find(|t| t.id == worker).unwrap();
+    assert_eq!((listed.task, listed.parent), (Some(task), Some(bot.thread)));
+    assert_eq!(listed.title, "Edit the parser.");
+
+    // A call whose arguments do not fit says why, and what the tool takes.
+    for (arguments, named) in [
+        (serde_json::json!({}), "missing field `prompt`"),
+        (serde_json::json!({"prompt": 4}), "invalid type"),
+        (serde_json::json!({"prompt": "x", "task": "nope"}), "`task`"),
+        (
+            serde_json::json!({"prompt": "x", "task": task, "permission_mode": "root"}),
+            "unknown variant `root`",
+        ),
+    ] {
+        let (refused, said) = tool(&bot, "start_worker", arguments).await;
+        let said = said.as_str().unwrap();
+        assert!(refused && said.contains(named), "{said}");
+        assert!(said.contains("`prompt` (required)"), "{said}");
+    }
+    running.stop().await;
+}
+
+/// A worker's session has the endpoint too, with the tools a worker may call.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_has_the_tools_a_worker_may_call() {
+    let running = Running::start_with_held_sessions().await;
+    let (task, bot) = held_task(&running).await;
+    let worker = start_worker(&bot, task, "Edit the parser.").await;
+
+    let session = running.granted(2).await.remove(1);
+    assert_eq!(session.thread, worker);
+    assert_eq!(
+        tool_names(&session).await,
+        ["start_worker", "message_thread"]
+    );
+    let (refused, said) = tool(
+        &session,
+        "create_subtask",
+        serde_json::json!({"parent": task, "title": "Part", "brief": "A part."}),
+    )
+    .await;
+    assert!(
+        refused && said.as_str().unwrap().contains("Only the bot's own thread"),
+        "{said}"
+    );
+    let (refused, said) = tool(
+        &session,
+        "message_thread",
+        serde_json::json!({"thread": bot.thread, "text": "Parser edited."}),
+    )
+    .await;
+    assert_eq!(
+        (refused, said),
+        (false, serde_json::json!({"queued": true}))
+    );
+    running.stop().await;
+}
+
+/// A subtask holds its parent open and the refusal says which, and failing
+/// the parent ends the subtask and leaves its worker nothing to start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subtask_holds_its_parent_open_and_failing_the_parent_ends_both() {
+    let running = Running::start_with_held_sessions().await;
+    let (task, bot) = held_task(&running).await;
+    start_worker(&bot, task, "Edit the parser.").await;
+    let worker = running.granted(2).await.remove(1);
+
+    let (refused, said) = tool(
+        &bot,
+        "create_subtask",
+        serde_json::json!({"parent": task, "title": "Part", "brief": "A part."}),
+    )
+    .await;
+    assert!(!refused, "{said}");
+    let subtask: botd_domain::TaskId = said["task"].as_str().unwrap().parse().unwrap();
+    let shell = shell_where(&running, |s| s.task(subtask).is_some()).await;
+    assert_eq!(shell.task(subtask).unwrap().parent, Some(task));
+    let (refused, said) = tool(
+        &bot,
+        "report_task",
+        serde_json::json!({"task": task, "report": "done", "text": "Done."}),
+    )
+    .await;
+    assert!(
+        refused && said.as_str().unwrap().contains(&subtask.to_string()),
+        "{said}"
+    );
+
+    let (refused, said) = tool(
+        &bot,
+        "report_task",
+        serde_json::json!({"task": task, "report": "failed", "text": "Cannot be done."}),
+    )
+    .await;
+    assert_eq!(
+        (refused, said),
+        (false, serde_json::json!({"phase": "failed"}))
+    );
+    shell_where(&running, |s| {
+        s.task(subtask)
+            .is_some_and(|t| t.phase == botd_domain::TaskPhase::Cancelled)
+    })
+    .await;
+    // The worker's session is open until it idles out, and its tools can no
+    // longer start work for a task that has ended.
+    let (refused, said) = tool(
+        &worker,
+        "start_worker",
+        serde_json::json!({"prompt": "More work."}),
+    )
+    .await;
+    assert!(refused, "{said}");
+    running.stop().await;
 }
