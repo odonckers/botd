@@ -33,7 +33,7 @@ ael.Invariant("instances_are_isolated") {
 
 ael.Invariant("profile_sessions_are_capped") {
     title = "Each profile runs a bounded number of sessions"
-    statement = "A profile runs at most `profiles.<profile>.max_sessions` sessions at once, 5 unless the user sets it. A turn that needs a session while its profile is at the cap first closes the profile's longest-idle session; when none is idle, the turn waits, shown as waiting for a session, until one closes. `bot status` shows each profile's running sessions and its cap."
+    statement = "A profile runs at most `profiles.<profile>.max_sessions` sessions at once, 5 unless the user sets it. A turn that needs a session while its profile is at the cap first closes the profile's longest-idle session; when none is idle, the turn waits, shown as waiting for a session, until one closes. `botd status` shows each profile's running sessions and its cap."
     rationale = "A plan's limits assume ordinary, individual use. An always-on daemon with bots, workers and routines can pass that without the user noticing, and a cap keeps it visible and in the user's hands."
     category = "budget"
     scope = [ref.component("engine"), ref.component("config"), ref.component("harness_api")]
