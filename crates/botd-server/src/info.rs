@@ -51,8 +51,9 @@ impl Info {
 pub(crate) fn identity(config: &Config) -> Identity {
     let daemon = match config.server.name.as_str() {
         "" => DaemonName::from_host(&rustix::system::uname().nodename().to_string_lossy()),
-        // The configuration only lets a daemon name through.
-        name => DaemonName::new(name).unwrap_or_else(|_| DaemonName::from_host(name)),
+        // A name that is not tidy is tidied, as the host name is, and the
+        // server starts all the same.
+        name => DaemonName::tidied(name),
     };
     let account = ["USER", "LOGNAME"]
         .iter()
