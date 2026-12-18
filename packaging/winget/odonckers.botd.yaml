@@ -1,0 +1,8 @@
+# Template for .github/scripts/winget.sh. Don't edit the @...@ markers.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/JSON/manifests/v1.28.0/manifest.version.1.28.0.json
+
+PackageIdentifier: odonckers.botd
+PackageVersion: @VERSION@
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.28.0

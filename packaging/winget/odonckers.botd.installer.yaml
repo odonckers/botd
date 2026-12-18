@@ -1,0 +1,26 @@
+# Template for .github/scripts/winget.sh. Don't edit the @...@ markers.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/JSON/manifests/v1.28.0/manifest.installer.1.28.0.json
+
+PackageIdentifier: odonckers.botd
+PackageVersion: @VERSION@
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: bot.exe
+  PortableCommandAlias: bot
+- RelativeFilePath: botd.exe
+  PortableCommandAlias: botd
+- RelativeFilePath: botmemd.exe
+  PortableCommandAlias: botmemd
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: PostgreSQL.PostgreSQL.17
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/odonckers/botd/releases/download/v@VERSION@/botd-windows-x64.zip
+  InstallerSha256: @X64_SHA256@
+- Architecture: arm64
+  InstallerUrl: https://github.com/odonckers/botd/releases/download/v@VERSION@/botd-windows-arm64.zip
+  InstallerSha256: @ARM64_SHA256@
+ManifestType: installer
+ManifestVersion: 1.28.0
