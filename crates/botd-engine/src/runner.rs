@@ -145,12 +145,23 @@ impl RunnerHandle {
     }
 }
 
+/// Where a thread's session runs and what it may load and use.
+struct Place {
+    cwd: PathBuf,
+    tools: Tools,
+    /// Whether the user trusts the thread's project.
+    trusted: bool,
+}
+
 /// The live session and what the runner knows of it.
 struct Live {
     instance: ProviderInstanceId,
     /// The thread's tool kinds, read when the session opened. They never
     /// change, so they hold for every turn the session takes.
     tools: Tools,
+    /// Whether the session loaded its project's own agent configuration.
+    /// A session whose project's trust has changed since is not reused.
+    trusted: bool,
     runtime: Box<dyn ProviderSession>,
     events: mpsc::Receiver<ProviderEvent>,
     state: SessionState,
@@ -367,10 +378,13 @@ impl Runner {
         interrupts: &mut mpsc::UnboundedReceiver<Interrupt>,
     ) -> Step<()> {
         let call = self.shared.timeouts.call;
-        let reusable = self
-            .session
-            .as_ref()
-            .is_some_and(|live| &live.instance == provider && live.takes_turns());
+        let trusted = match &self.session {
+            Some(_) => self.place().await.ok().map(|place| place.trusted),
+            None => None,
+        };
+        let reusable = self.session.as_ref().is_some_and(|live| {
+            &live.instance == provider && live.takes_turns() && Some(live.trusted) == trusted
+        });
         if !reusable {
             self.close().await;
             let opened = tokio::select! {
@@ -428,15 +442,15 @@ impl Runner {
             .await
     }
 
-    /// The folder the thread's sessions run in, and the tool kinds its
-    /// agent may use. The folder is its project's root, or the engine's
-    /// workdir for a thread whose project the log does not hold.
-    /// A thread of the `asks` project runs in a folder of its own, made
-    /// when its first session opens. A root that is not a folder on this
-    /// machine fails the open.
-    async fn place(&self) -> Result<(PathBuf, Tools), String> {
+    /// Where and how the thread's sessions run. The folder is its
+    /// project's root, or the engine's workdir for a thread whose project
+    /// the log does not hold. A thread of the `asks` project runs in a
+    /// folder of its own, made when its first session opens. A root that is
+    /// not a folder on this machine fails the open. Only a project the user
+    /// trusted is trusted: a thread with no project and an ask are not.
+    async fn place(&self) -> Result<Place, String> {
         let thread = self.thread;
-        let (root, tools) = self
+        let (project, tools) = self
             .shared
             .store
             .run(move |s| {
@@ -445,30 +459,36 @@ impl Runner {
                         return Ok((None, Tools::all()));
                     };
                     let project: ProjectStream = r.load(view.project)?;
-                    let root = project.project().map(|p| PathBuf::from(p.root()));
-                    Ok((root, view.tools))
+                    let project = project
+                        .project()
+                        .map(|p| (PathBuf::from(p.root()), p.is_trusted()));
+                    Ok((project, view.tools))
                 })
             })
             .await
             .map_err(|_| "the store stopped".to_owned())?
             .map_err(|e| format!("reading the thread's project: {e}"))?;
-        let cwd = match root {
-            None => self.shared.workdir.clone(),
-            Some(root) if root == self.shared.asks => {
+        let (cwd, trusted) = match project {
+            None => (self.shared.workdir.clone(), false),
+            Some((root, _)) if root == self.shared.asks => {
                 let own = root.join(thread.to_string());
                 std::fs::create_dir_all(&own)
                     .map_err(|e| format!("making the ask's folder {}: {e}", own.display()))?;
-                own
+                (own, false)
             }
-            Some(root) if root.is_dir() => root,
-            Some(root) => {
+            Some((root, trusted)) if root.is_dir() => (root, trusted),
+            Some((root, _)) => {
                 return Err(format!(
                     "the project folder {} is not a folder on this machine",
                     root.display()
                 ));
             }
         };
-        Ok((cwd, tools))
+        Ok(Place {
+            cwd,
+            tools,
+            trusted,
+        })
     }
 
     async fn open(&mut self, provider: &ProviderInstanceId) -> Result<(), String> {
@@ -477,12 +497,17 @@ impl Runner {
             .drivers
             .get(provider)
             .ok_or_else(|| format!("no provider instance `{}`", provider.0))?;
-        let (cwd, tools) = self.place().await?;
-        let open = driver.open_session(OpenSession { cwd });
+        let Place {
+            cwd,
+            tools,
+            trusted,
+        } = self.place().await?;
+        let open = driver.open_session(OpenSession { cwd, trusted });
         let session = within(self.shared.timeouts.call, "open_session", open).await?;
         self.session = Some(Live {
             instance: provider.clone(),
             tools,
+            trusted,
             runtime: session.runtime,
             events: session.events,
             state: SessionState {

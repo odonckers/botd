@@ -497,6 +497,32 @@
           ]
         },
         {
+          "description": "The user trusts the project: a provider session may load the\nproject's own agent configuration, such as its hooks and MCP servers.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "trust"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The user takes trust back.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "untrust"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "type": {

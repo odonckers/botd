@@ -201,6 +201,11 @@ pub fn tool_args(tools: &Tools) -> Vec<OsString> {
 /// `bypass` says whether the CLI may bypass permissions at all: it refuses
 /// to start with `--allow-dangerously-skip-permissions` as root. With the
 /// flag, a running session can switch to `bypassPermissions` later.
+///
+/// `trusted` says whether the user trusts the project. Without trust the CLI
+/// reads only the user's own settings, so the project's settings files,
+/// their hooks and its `.mcp.json` servers stay unloaded. `--bare` would do
+/// that too, but it also drops the plan sign-in.
 pub fn session_args(
     conversation: &Conversation,
     model: &ModelSelection,
@@ -208,6 +213,7 @@ pub fn session_args(
     mode: PermissionMode,
     tools: &Tools,
     bypass: bool,
+    trusted: bool,
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "-p",
@@ -231,6 +237,9 @@ pub fn session_args(
     .collect();
     if bypass {
         args.push("--allow-dangerously-skip-permissions".into());
+    }
+    if !trusted {
+        args.extend(["--setting-sources".into(), "user".into()]);
     }
     if let Some(model) = self::model(model) {
         args.extend(["--model".into(), model.into()]);
@@ -356,6 +365,7 @@ mod tests {
             PermissionMode::ApprovalRequired,
             &Tools::all(),
             false,
+            true,
         );
         let at = args.iter().position(|a| a == "--effort").expect("--effort");
         assert_eq!(args[at + 1], "high");
@@ -409,7 +419,9 @@ mod tests {
         for conversation in &conversations {
             for mode in modes {
                 for tools in &tool_sets {
-                    for bypass in [false, true] {
+                    for (bypass, trusted) in
+                        [(false, false), (false, true), (true, false), (true, true)]
+                    {
                         let args = session_args(
                             conversation,
                             &selection(&[("effort", "high")]),
@@ -417,6 +429,7 @@ mod tests {
                             mode,
                             tools,
                             bypass,
+                            trusted,
                         );
                         for arg in &args {
                             let flag = arg.to_str().unwrap().split('=').next().unwrap();
@@ -440,11 +453,37 @@ mod tests {
                 PermissionMode::ApprovalRequired,
                 &Tools::all(),
                 bypass,
+                true,
             )
         };
         let flag = "--allow-dangerously-skip-permissions";
         assert!(args(true).iter().any(|a| a == flag));
         assert!(!args(false).iter().any(|a| a == flag));
+    }
+
+    #[test]
+    fn only_a_trusted_project_loads_its_own_settings_hooks_and_mcp_servers() {
+        let args = |trusted| {
+            session_args(
+                &Conversation::New {
+                    session_id: "s".to_owned(),
+                },
+                &selection(&[]),
+                None,
+                PermissionMode::ApprovalRequired,
+                &Tools::all(),
+                false,
+                trusted,
+            )
+        };
+        let sources = |args: &[OsString]| {
+            args.windows(2)
+                .filter(|w| w[0] == "--setting-sources")
+                .map(|w| w[1].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sources(&args(false)), ["user"]);
+        assert_eq!(sources(&args(true)), Vec::<OsString>::new());
     }
 
     #[test]

@@ -48,9 +48,7 @@ env_files = { ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic" }
 
 ## Projects you have not trusted
 
-Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers in its `.mcp.json`, with no trust prompt. botd will run Claude Code in a project you have not trusted without that project's own Claude settings, and ask you before it loads them.
-
-> **Not yet available:** project trust is specified and lands in a later release. Until then, open sessions only in projects whose `.claude/settings.json` and `.mcp.json` you have read.
+Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers in its `.mcp.json`, with no trust prompt. botd runs Claude Code in a project you have not trusted without that project's own Claude Code settings, and every project starts untrusted. Read the project's settings, then run `bot project trust` in its folder. [Trust a project](./install.md#trust-a-project) lists what is skipped until you do.
 
 ## Claude Code versions
 
