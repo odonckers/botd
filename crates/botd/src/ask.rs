@@ -565,6 +565,7 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
         let mut threads: Vec<&ThreadSummary> = shell
             .threads
             .iter()
+            .filter(|t| t.bot.is_none())
             .filter(|t| args.archived || !t.archived)
             .filter(|t| !args.asks || t.origin == ThreadOrigin::Ask)
             .filter(|t| project.is_none_or(|p| t.project == p))

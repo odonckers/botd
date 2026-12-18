@@ -250,6 +250,9 @@ pub(crate) async fn ensure_project(
 
 #[derive(Args)]
 pub struct Attach {
+    /// The bot to open: its standing thread.
+    #[arg(conflicts_with_all = ["session", "thread"])]
+    bot: Option<String>,
     /// The session to open: its id, or a unique prefix of it.
     #[arg(long, value_name = "ID", conflicts_with = "thread")]
     session: Option<String>,
@@ -258,24 +261,32 @@ pub struct Attach {
     thread: Option<String>,
 }
 
-/// `bot attach`: the TUI on the session or thread the command names, or
-/// with the picker open when it names none. A session opens with its own
-/// project as home, so what the instance shows never depends on the
-/// directory it ran in.
+/// `bot attach`: the TUI on the bot, session or thread the command names,
+/// or as bare `bot` opens it when it names none. A session or a bot opens
+/// with its own project as home, so what the instance shows never depends
+/// on the directory it ran in.
 pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
-    let Some(wanted) = args.session.or(args.thread) else {
-        return tui(flags);
+    let target = match (args.bot, args.session.or(args.thread)) {
+        (Some(bot), _) => Target::Bot(bot),
+        (None, Some(thread)) => Target::Thread(thread),
+        (None, None) => return tui(flags),
     };
     run_configured(flags, async move |client, _, config| {
         let shell = shell(&client).await?;
-        let thread = find(&shell, &wanted)?;
-        let home = shell
-            .threads
-            .iter()
-            .find(|t| t.id == thread)
-            .and_then(|t| shell.project(t.project))
-            .map(|p| p.root.clone())
-            .ok_or_else(|| fail(format!("{thread} has no project")))?;
+        let (thread, home) = match &target {
+            Target::Bot(name) => crate::bots::standing(&shell, name)?,
+            Target::Thread(wanted) => {
+                let thread = find(&shell, wanted)?;
+                let home = shell
+                    .threads
+                    .iter()
+                    .find(|t| t.id == thread)
+                    .and_then(|t| shell.project(t.project))
+                    .map(|p| p.root.clone())
+                    .ok_or_else(|| fail(format!("{thread} has no project")))?;
+                (thread, home)
+            }
+        };
         // Checked after the lookup on purpose, so a script learns whether
         // the id names a session before it learns it needs a terminal.
         if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
@@ -292,6 +303,12 @@ pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
         .await
         .map_err(|e| fail(format!("the terminal failed: {e}")))
     })
+}
+
+/// What `bot attach` was asked to open.
+enum Target {
+    Bot(String),
+    Thread(String),
 }
 
 /// The thread whose id is `wanted` or starts with it.
@@ -311,7 +328,9 @@ pub(crate) fn find(shell: &ShellSnapshot, wanted: &str) -> Result<ThreadId, Fail
     }
 }
 
-/// Opens the TUI on the local server, starting one if none answers.
+/// Opens the TUI on the local server, starting one if none answers. It
+/// opens on the standing thread of `[bots] default` when that bot exists, and
+/// with the picker open otherwise.
 pub fn tui(flags: &[String]) -> ExitCode {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         return fail("the TUI needs a terminal; use `bot new` or `bot decide` in scripts").0;
@@ -321,12 +340,18 @@ pub fn tui(flags: &[String]) -> ExitCode {
         Err(e) => return fail(e).0,
     };
     run_configured(flags, async move |client, _, config| {
-        botd_tui::run(
-            client,
-            home,
-            botd_tui::Look::from_env(config.tui.border, config.tui.panes),
-        )
-        .await
+        let look = botd_tui::Look::from_env(config.tui.border, config.tui.panes);
+        let default = config.bots.default.as_str();
+        let bot = if default.is_empty() {
+            None
+        } else {
+            let shell = shell(&client).await?;
+            crate::bots::standing(&shell, default).ok()
+        };
+        match bot {
+            Some((thread, _)) => botd_tui::run_on(client, home, Some(thread), look).await,
+            None => botd_tui::run(client, home, look).await,
+        }
         .map_err(|e| fail(format!("the terminal failed: {e}")))
     })
 }
