@@ -20,8 +20,10 @@ use botd_config::value::{self as cv, AskIn, AskMode, Name, ToolClass};
 use botd_config::{Config, XdgPaths, schema::ProfileFile};
 use clap::{Args, ValueEnum};
 
+use crate::decisions::answer;
+use crate::log::plain;
 use crate::session::{
-    Failed, Scope, accepted, answer, ensure_project, fail, find, new_id, project_folder, prompt,
+    Failed, Scope, accepted, ensure_project, fail, find, new_id, project_folder, prompt,
     run_configured, shell,
 };
 
@@ -597,7 +599,7 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
         for t in threads {
-            let project = shell.project(t.project).map_or("?", |p| p.title.as_str());
+            let project = plain(shell.project(t.project).map_or("?", |p| p.title.as_str()));
             let origin = match t.origin {
                 ThreadOrigin::Session => "session",
                 ThreadOrigin::Ask => "ask",
@@ -605,8 +607,8 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
             println!(
                 "{}  {:>4}  {origin:<7}  {project}  {}",
                 t.id,
-                age(now - t.last_activity_at.0),
-                t.title
+                crate::time::age(now - t.last_activity_at.0),
+                plain(&t.title)
             );
         }
         Ok(())
@@ -636,16 +638,5 @@ async fn sessions_saying(client: &Client, text: &str) -> Result<BTreeSet<String>
             }
             other => return Err(fail(format!("the server answered with {other:?}"))),
         }
-    }
-}
-
-/// A duration in milliseconds as its largest whole unit, such as `3h`.
-fn age(ms: i64) -> String {
-    let s = ms.max(0) / 1000;
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m", s / 60),
-        3600..86_400 => format!("{}h", s / 3600),
-        _ => format!("{}d", s / 86_400),
     }
 }

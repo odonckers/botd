@@ -27,7 +27,10 @@ pub trait ProviderDriver: Send + Sync {
     fn capabilities(&self) -> &ProviderCapabilities;
 
     /// Whether the CLI is installed and signed in. Passive: it starts no
-    /// session, no MCP server and no hook, and triggers no sign-in.
+    /// MCP server and no hook, sends no prompt and triggers no sign-in. An
+    /// adapter whose protocol has no other way to learn the sign-in state may
+    /// open a session with no prompt, no MCP server and no project, in an
+    /// empty temporary folder, and end it.
     fn probe(&self) -> BoxFuture<'_, Probe>;
 
     /// Starts a native process or connection.
@@ -59,6 +62,29 @@ pub struct OpenSession {
     /// project's own agent configuration, such as its hooks and MCP servers,
     /// only when this is true.
     pub trusted: bool,
+    /// The endpoint the agent calls back into the daemon through, when the
+    /// thread has one. An adapter hands it to the provider as the provider
+    /// takes an MCP server, and keeps the token out of every command line.
+    pub tools: Option<ToolEndpoint>,
+}
+
+/// Where an agent reaches the daemon's tools, and the token that says whose
+/// call it is. The token is void once the session closes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ToolEndpoint {
+    /// The URL of the endpoint, on a loopback address.
+    pub url: String,
+    /// The bearer token of the thread the session serves.
+    pub token: String,
+}
+
+impl fmt::Debug for ToolEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ToolEndpoint")
+            .field("url", &self.url)
+            .field("token", &"<redacted>")
+            .finish()
+    }
 }
 
 /// How many events a session buffers before its sender waits. Adapters

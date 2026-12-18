@@ -31,11 +31,15 @@
 mod activity;
 mod actor;
 mod bots;
+mod captures;
 mod effects;
+mod projects;
 mod runner;
 mod steps;
 mod store;
 mod stream;
+mod tasks;
+mod tools;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -45,8 +49,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
     ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, ProjectStream, ProviderInstanceId, RecordedEvent,
-    StepKind, StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    MemoryCall, Mind, ProjectCommand, ProjectId, ProviderInstanceId, RecordedEvent, StepKind,
+    StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_provider::{BoxFuture, Reaped};
 use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
@@ -62,7 +66,7 @@ pub use botd_memory::{
 };
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
-pub use botd_provider::{ProcessLedger, ProviderDriver, ServerInstanceId};
+pub use botd_provider::{Environment, ProcessLedger, ProviderDriver, ServerInstanceId};
 #[cfg(feature = "testing")]
 pub use botd_store::testing;
 // What the server needs of the store without depending on it: the managed
@@ -72,7 +76,10 @@ pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Ta
 pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
 pub use crate::bots::{BotDecl, BotFailure, Bots};
+pub use crate::captures::{CaptureRequest, Captured};
 pub use crate::steps::ActivityConfig;
+pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};
+pub use crate::tools::{AgentTool, Audience, ToolError};
 
 use crate::activity::ActivityLog;
 use crate::actor::Msg;
@@ -125,6 +132,10 @@ pub struct EngineConfig {
     pub bots: Option<Bots>,
     /// How the activity log is kept.
     pub activity: ActivityConfig,
+    /// The URL of the agent tool endpoint, on a loopback address, which the
+    /// server serves. A session of a bot's thread is told it and given a
+    /// token for it. `None` gives the agents no endpoint.
+    pub tool_endpoint: Option<String>,
 }
 
 /// Captures turn-end checkpoints. The seam for `botd-vcs`: until it is
@@ -274,6 +285,10 @@ pub(crate) struct Shared {
     /// Where the engine's steps go.
     steps: Recorder,
     log: Arc<ActivityLog>,
+    /// The agent tool endpoint's URL, and the tokens of the sessions that
+    /// may call it.
+    tool_endpoint: Option<String>,
+    tokens: Arc<tools::Tokens>,
 }
 
 /// The thread actors, by thread.
@@ -366,6 +381,22 @@ impl Shared {
     fn stopping(&self) -> bool {
         self.actors().stopping
     }
+
+    /// Has the actor of each thread an effect is owed to, other than
+    /// `except`, carry it out now. The effect is already pending in the
+    /// store, so an actor that is not reached picks it up when it starts.
+    /// Does not wait for them.
+    fn wake(self: &Arc<Self>, owed: &[effects::Effect], except: Option<ThreadId>) {
+        let targets: BTreeSet<ThreadId> = owed
+            .iter()
+            .map(|e| e.target)
+            .filter(|target| Some(*target) != except)
+            .collect();
+        for target in targets {
+            let (done, _) = oneshot::channel();
+            self.send(target, Msg::Resume { done });
+        }
+    }
 }
 
 /// The engine. Cloning shares it.
@@ -439,6 +470,8 @@ impl Engine {
                 bots,
                 steps,
                 log: Arc::new(ActivityLog::new(database, attachments)),
+                tool_endpoint: config.tool_endpoint,
+                tokens: Arc::default(),
             }),
         };
         match engine.recover(reaped).await {
@@ -584,10 +617,7 @@ impl Engine {
         if self.shared.stopping() {
             return Err(EngineError::Unavailable);
         }
-        stream::dispatch::<ProjectStream>(&self.shared, project, id, move |s| {
-            Ok((s.decide(&command)?, Vec::new()))
-        })
-        .await
+        self.project_fact(project, id, command).await
     }
 
     /// Passes a curation call to the memory server as `bot`'s agent and

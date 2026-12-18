@@ -16,6 +16,7 @@ use botd_store::testing::TestDatabase;
 use botd_store::{Batch, Decision, Durability, Store};
 
 use super::*;
+use crate::bots::MemoryFault;
 use crate::{Engine, EngineConfig, NoCheckpoints};
 
 const THREAD: ThreadId = ThreadId::from_u128(0x7);
@@ -97,7 +98,7 @@ fn answered() -> (ThreadStream, Effect) {
         },
     };
     let events = state.decide(&answer).unwrap();
-    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &events)[0];
+    let effect = effects::owed(THREAD, botd_domain::ThreadRole::Session, &state, &events)[0];
     for event in events {
         state.apply(&event, now()).unwrap();
     }
@@ -169,6 +170,7 @@ impl Harness {
             bots: Some(crate::Bots::default()),
             memory: Err("no memory in these tests".to_owned()),
             activity: crate::ActivityConfig::new(dir.path().join("attachments")),
+            tool_endpoint: None,
         })
         .await
         .unwrap();
@@ -201,6 +203,7 @@ impl Harness {
             todo: VecDeque::new(),
             running: BTreeSet::new(),
             settling: Vec::new(),
+            redelivery: super::Redelivery::default(),
         };
         (actor, reports)
     }
@@ -542,6 +545,7 @@ async fn a_turn_on_another_instance_gets_a_session_of_its_own() {
         let turn = TurnId::from_u128(0x100 + n);
         let effect = Effect {
             id: effects::derived("test", THREAD, turn.as_uuid()),
+            target: THREAD,
             kind: Kind::StartTurn,
             subject: Subject::Turn(turn),
         };
@@ -619,6 +623,7 @@ async fn an_interrupt_does_not_drop_an_end_the_provider_already_reported() {
     let runner = Runner::spawn(THREAD, Arc::clone(&harness.engine.shared), reports_tx);
     let effect = |kind| Effect {
         id: effects::derived("test", THREAD, TURN.as_uuid()),
+        target: THREAD,
         kind,
         subject: Subject::Turn(TURN),
     };
@@ -714,16 +719,80 @@ fn a_memory_server_that_will_not_change_its_answer_ends_the_effect() {
     // answer differently later.
     assert!(matches!(
         refused(MemoryRefusal::Unauthorized),
-        Remembered::Retry
+        Remembered::Retry(MemoryFault::Credentials(_))
     ));
     assert!(matches!(
         refused(MemoryRefusal::Forbidden),
-        Remembered::Retry
+        Remembered::Retry(MemoryFault::Credentials(_))
     ));
     assert!(matches!(
         Remembered::of::<()>(&Err(Error::Unavailable("down".to_owned()))),
-        Remembered::Retry
+        Remembered::Retry(MemoryFault::Unreachable)
     ));
+}
+
+/// The item that says the memory server failed the bot is one fact while the
+/// fault stands, however many turns run without memory, and it goes when the
+/// server answers at all, a refusal that ends the turn's remembering included.
+#[tokio::test]
+async fn the_memory_item_is_one_fact_and_goes_when_the_server_answers() {
+    let (harness, _) = Harness::start(tempfile::tempdir().unwrap()).await;
+    let (mut actor, mut reports) = harness.actor(THREAD).await;
+    let create = create();
+    let first = Id::Derived(effects::derived("test", THREAD, TURN.as_uuid()));
+    actor.commit(first, |s| s.decide(&create)).await.unwrap();
+    let open = |actor: &Actor| -> Vec<String> {
+        actor
+            .state
+            .thread()
+            .unwrap()
+            .open_decisions()
+            .map(|d| d.question().to_owned())
+            .collect()
+    };
+
+    actor
+        .memory_missing(&MemoryFault::Unreachable)
+        .await
+        .unwrap();
+    let [question] = &open(&actor)[..] else {
+        panic!("one item: {:?}", open(&actor));
+    };
+    assert!(question.contains("could not be reached"), "{question}");
+    // A turn that follows, whatever the fault, writes nothing more.
+    let version = actor.state.version();
+    actor
+        .memory_missing(&MemoryFault::Credentials("no".to_owned()))
+        .await
+        .unwrap();
+    actor
+        .memory_missing(&MemoryFault::Unreachable)
+        .await
+        .unwrap();
+    assert_eq!(actor.state.version(), version);
+
+    // The server answered, and refused the turn for good: it is there.
+    let effect = Effect::new(THREAD, Kind::Remember, Subject::Turn(TURN));
+    actor
+        .remembered(effect, Remembered::Dropped("no".to_owned()))
+        .await
+        .unwrap();
+    assert_eq!(open(&actor), Vec::<String>::new());
+
+    // A second outage is an item of its own, in the words of its fault.
+    actor
+        .memory_missing(&MemoryFault::Credentials("bad token".to_owned()))
+        .await
+        .unwrap();
+    let [again] = &open(&actor)[..] else {
+        panic!("one item: {:?}", open(&actor));
+    };
+    assert!(
+        again.contains("refused this bot's credentials") && again.contains("bad token"),
+        "{again}"
+    );
+    actor.wind_down(&mut reports).await;
+    harness.engine.shutdown().await;
 }
 
 /// The declaration of a bot commits with the effect that owes its standing
@@ -772,7 +841,7 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
                         steps: vec![],
                         decision: Decision::Accept {
                             events,
-                            effects: owed,
+                            effects: effects::rows(&owed),
                         },
                     },
                 )
@@ -800,4 +869,41 @@ async fn a_standing_thread_a_crash_left_uncreated_is_created_at_the_next_start()
         .unwrap();
     assert!(pending.is_empty(), "{pending:?}");
     harness.engine.shutdown().await;
+}
+
+#[test]
+fn a_commit_refused_for_the_callers_mistake_answers_and_leaves_the_actor_going() {
+    let id = CommandId::from_u128(0xC0);
+    let ask = |failure: CommitFailure| {
+        let (reply, mut rx) = oneshot::channel();
+        let went_on = answer(id, Err(failure), reply).is_ok();
+        (went_on, rx.try_recv().expect("an answer"))
+    };
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::CommandIdTaken {
+        command: id,
+        stream: StreamId::Thread(OTHER),
+    }));
+    assert!(went_on);
+    assert!(
+        matches!(said, Err(EngineError::CommandIdTaken { .. })),
+        "{said:?}"
+    );
+
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::EffectIdTaken(id)));
+    assert!(went_on);
+    assert!(
+        matches!(said, Err(EngineError::ReservedCommandId(_))),
+        "{said:?}"
+    );
+
+    // Another command's effect id is not the caller's mistake, and neither is
+    // a store that failed: both stop the actor, and both say so.
+    let (went_on, said) = ask(CommitFailure::Refused(CommitError::EffectIdTaken(
+        CommandId::from_u128(0xC1),
+    )));
+    assert!(!went_on);
+    assert!(matches!(said, Err(EngineError::Refused(_))), "{said:?}");
+    let (went_on, said) = ask(CommitFailure::Storage);
+    assert!(!went_on);
+    assert!(matches!(said, Err(EngineError::Unavailable)), "{said:?}");
 }

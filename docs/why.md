@@ -19,11 +19,11 @@ The agents themselves are the ones you already use, Claude Code first and Codex 
 
 A service is only as open as the way in. Every line between two parts of botd is a published specification or a plain command:
 
-- The [wire protocol](./protocol/index.md) is how front ends talk to the daemon. Anyone can write a new front end, or a new daemon that the existing front ends can attach to.
-- [Priming](./memory/priming.md) and the [memory protocol](./memory/protocol.md) are how bots reach their memory, and how any other client reads and fixes it.
-- The agent tool endpoint, still being written, is how agents call back into the daemon.
+- The [wire protocol](./specs/wire/index.md) is how front ends talk to the daemon. Anyone can write a new front end, or a new daemon that the existing front ends can attach to.
+- [Priming](./specs/priming.md) and the [memory protocol](./specs/memory.md) are how bots reach their memory, and how any other client reads and fixes it.
+- The [agent tool endpoint](./specs/agent-tools.md) is how agents call back into the daemon.
 
-These specifications live in this repository, beside the code that implements them. A change that a front end or another server could notice goes into the specification first. [How botd fits together](./architecture.md) draws each part and the protocol between them.
+These specifications live in this repository, beside the code that implements them. A change that a front end or another server could notice goes into the specification first. [Layers and protocols](./architecture.md) draws each part and the protocol between them.
 
 ## Memory belongs to whoever owns the data
 
@@ -34,9 +34,9 @@ In botd, memory is its own service, reached only through the open memory protoco
 - **You can read it.** botmemd, the memory server that ships with botd, keeps each memory as a plain Markdown file under `$XDG_DATA_HOME/botd/memory/`. Open it in any editor, search it with `grep`, or back it up with the rest of your files.
 - **Anyone you allow can use it.** Any program that speaks the memory protocol, not only botd, can list, search, edit, pin and forget memories, with a token for each agent.
 - **You can take it with you.** Export a mind, import it elsewhere, or swap botmemd for another memory server by changing one line of config. botd keeps working, because it knows memory only through the protocol.
-- **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](./workflows/machines.md).
+- **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](https://github.com/odonckers/botd/blob/main/plans/machines.md).
 
-[Memory](./memory/index.md) covers how to set this up and how to see or fix what a bot remembers.
+[Bot memory](./botmemd.md) covers the server botd ships, and [`bot memory`](./commands.md#bot-memory) how to see or fix what a bot remembers.
 
 ## What this asks of botd
 
@@ -46,8 +46,9 @@ Treating agents as part of the system shapes how botd is built:
 - **Nothing phones home.** No telemetry. Data leaves your machine only where you send it.
 - **Standard places.** Config, data and state live in the XDG directories under `botd`, where other tools expect to find them.
 - **Your accounts.** botd drives the agents you are already signed in to. It does not resell a model.
+- **Terminal first.** A focused TUI with vim motions, and mouse and tap everywhere. No browser, no Electron, no Node.
 - **Not only for code.** A bot can take on any project in any folder. Git features turn on only where Git is.
 
 ## Where it stands
 
-botd is early. The daemon runs Claude Code sessions today, and botmemd serves memory over the memory protocol. Bots, tasks and links between daemons are being built now. The [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) has the order.
+botd is early. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today, and the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) has the order of the rest.

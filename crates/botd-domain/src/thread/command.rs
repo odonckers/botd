@@ -2,10 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId};
+use super::decision::{DecisionAnswer, Raise, Withdraw};
+use crate::id::{
+    DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId,
+};
 use crate::vocab::{
-    ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent, RequestAnswer,
-    RequestDetails, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent,
+    RequestAnswer, RequestDetails, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
+    UserMessage,
 };
 
 /// What a client asks of a thread.
@@ -50,6 +54,22 @@ pub enum ThreadCommand {
         request: RequestId,
         answer: RequestAnswer,
     },
+    /// Answers a decision an agent raised. The answer is queued in the
+    /// thread's inbox in the same batch, so it reaches the agent whether or
+    /// not the turn that asked is still running.
+    AnswerDecision {
+        decision: DecisionId,
+        answer: DecisionAnswer,
+    },
+}
+
+/// The message a worker thread starts from, and the turn it queues.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FirstTurn {
+    pub turn: TurnId,
+    pub item: ItemId,
+    pub message: UserMessage,
 }
 
 /// What the engine records on a thread: provider facts, settling and recovery.
@@ -61,11 +81,56 @@ pub enum ThreadCommand {
 pub enum EngineCommand {
     /// Creates a thread that belongs to a bot. A client creates only
     /// sessions, with [`ThreadCommand::Create`].
+    ///
+    /// A worker is made with the message it starts from, `first`, queued in
+    /// the same batch, so a worker never exists without its work.
     CreateForBot {
         #[serde(flatten)]
         spec: ThreadSpec,
         role: ThreadRole,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first: Option<FirstTurn>,
     },
+    /// Adds an item to the inbox. Queueing one that is there holds.
+    QueueInbox {
+        item: InboxId,
+        source: InboxSource,
+        text: String,
+    },
+    /// Queues a turn that delivers the oldest inbox item no turn has
+    /// delivered, with the item's text as its message. The caller mints both
+    /// ids, and mints them from the item's attempt, so asking again queues
+    /// no second turn.
+    DeliverInbox {
+        item: InboxId,
+        turn: TurnId,
+        prompt: ItemId,
+    },
+    /// Raises a decision on this thread: a question an agent asked, or an
+    /// attention item botd raises. The caller mints `decision`, so asking
+    /// again raises no second one. An attention item whose cause is already
+    /// open holds.
+    RaiseDecision {
+        decision: DecisionId,
+        question: String,
+        #[serde(flatten)]
+        raise: Raise,
+    },
+    /// The agent that raised the decision no longer needs it. Withdrawing
+    /// one that is withdrawn holds.
+    WithdrawDecision { decision: DecisionId },
+    /// Takes back every open decision `scope` names, as when their task
+    /// ended or the cause of an attention item is gone. A thread with none
+    /// decides to no events.
+    WithdrawDecisions { scope: Withdraw },
+    /// Gives up on an inbox item no turn carries, so it is never read.
+    /// Dropping one that is dropped holds.
+    DropInbox { item: InboxId },
+    /// Ends the thread's work, as when its task ends: each queued turn is
+    /// cancelled, the turn in flight is interrupted, and each inbox item
+    /// no turn carries is dropped. A thread with nothing to stop decides to
+    /// no events.
+    StopWork,
     /// Archives a thread the engine replaced, as a bot's standing thread
     /// that a newer one took the place of. A client archives with
     /// [`ThreadCommand::SetArchived`].

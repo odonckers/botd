@@ -3,7 +3,9 @@
 
 pub mod ask;
 pub mod bots;
+pub mod capture;
 pub mod config;
+pub mod decisions;
 pub mod log;
 pub mod memory;
 pub mod project;
@@ -12,6 +14,8 @@ pub mod serve;
 pub mod service;
 pub mod session;
 pub mod status;
+pub mod tasks;
+pub mod time;
 
 /// Exit codes. Usage errors share clap's code, 2.
 pub mod exit {

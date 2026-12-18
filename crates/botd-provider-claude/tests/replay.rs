@@ -25,10 +25,9 @@ use botd_provider::domain::{
     RequestAnswer, RequestDetails, ThreadId, TurnId, TurnOutcome, UserMessage,
 };
 use botd_provider::{
-    EnsureThread, OpenSession, Probe, ProcessLedger, ProviderDriver, ProviderError, ProviderEvent,
-    ServerInstanceId, Session, ThreadDisposition, TurnInput,
+    EnsureThread, Environment, OpenSession, Probe, ProcessLedger, ProviderDriver, ProviderError,
+    ProviderEvent, ServerInstanceId, Session, ThreadDisposition, TurnInput,
 };
-use botd_provider_claude::Environment;
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::sync::mpsc;
@@ -183,6 +182,7 @@ impl Rig {
                 cwd: self.dir.path().to_owned(),
                 thread: THREAD,
                 trusted: false,
+                tools: None,
             })
             .await
             .expect("opens")
@@ -616,6 +616,7 @@ async fn the_real_cli_reports_it_is_signed_out() {
             cwd: dir.path().to_owned(),
             thread: THREAD,
             trusted: false,
+            tools: None,
         })
         .await
         .unwrap();

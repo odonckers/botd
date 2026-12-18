@@ -1,7 +1,6 @@
-//! `bot new` and `bot decide`, scripted clients of a local server,
+//! `bot new`, a scripted client of a local server,
 //! and bare `bot`, the TUI.
 
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -9,11 +8,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use botd_client::domain::{
-    ItemId, ProjectCommand, ProjectId, QuestionAnswer, RequestAnswer, RequestDetails,
-    ThreadCommand, ThreadId, TurnId, UserMessage,
+    CommandId, ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
-use botd_client::protocol::{CommandOutcome, Decision, Role, ShellSnapshot, ThreadSummary};
-use botd_client::{AutoStart, Client, ConnectOptions, Status, SyncState, command_id};
+use botd_client::protocol::{CommandOutcome, ShellSnapshot, ThreadSummary};
+use botd_client::{AutoStart, Client, CommandError, ConnectOptions, SyncState, command_id};
 use botd_config::{Config, Dir, Location, XdgPaths};
 use clap::Args;
 
@@ -34,18 +32,6 @@ pub struct New {
     /// The first message. Read from standard input when it is not a
     /// terminal and no words are given.
     prompt: Vec<String>,
-}
-
-#[derive(Args)]
-pub struct Decide {
-    /// The decision to answer: its request id, or a unique prefix of it.
-    /// Lists the open decisions when absent.
-    request: Option<String>,
-    /// The answer: an option's id or label, or free text.
-    answer: Vec<String>,
-    /// For a request with several questions: `QUESTION=ANSWER`. Repeatable.
-    #[arg(short = 'a', long = "answer", value_name = "QUESTION=ANSWER")]
-    answers: Vec<String>,
 }
 
 /// A failure, already reported, as the exit code to return.
@@ -165,6 +151,39 @@ pub(crate) fn accepted(
             Err(fail(format!("{what} was refused: {rejection}")))
         }
         Err(e) => Err(fail(format!("{what}: {e}"))),
+    }
+}
+
+/// How many times a command is sent under one id before the person is told.
+const TRIES: u32 = 3;
+/// The wait before a command is sent again.
+const RETRY_PAUSE: Duration = Duration::from_millis(500);
+
+/// Sends a command under `id`, and again under the same id while the
+/// connection drops before the server answers, so a retry stores nothing
+/// twice. A command that still has no answer is reported with the id to give
+/// `--command-id`, so the person can try again the same way.
+pub(crate) async fn retried<T>(
+    what: &str,
+    id: CommandId,
+    send: impl AsyncFn() -> Result<T, CommandError>,
+) -> Result<T, Failed> {
+    let mut tried = 0;
+    loop {
+        tried += 1;
+        match send().await {
+            Ok(done) => return Ok(done),
+            Err(CommandError::OutcomeUnknown | CommandError::NotConnected) if tried < TRIES => {
+                tokio::time::sleep(RETRY_PAUSE).await;
+            }
+            Err(CommandError::OutcomeUnknown) => {
+                return Err(fail(format!(
+                    "{what}: the connection dropped before the server answered; \
+                     run it again with `--command-id {id}` and it is done once"
+                )));
+            }
+            Err(e) => return Err(fail(format!("{what}: {e}"))),
+        }
     }
 }
 
@@ -431,164 +450,49 @@ pub(crate) fn project_folder(given: Option<&Path>) -> Result<PathBuf, String> {
     Ok(botd_config::project_root(&start).unwrap_or(start))
 }
 
-pub fn decide(args: Decide, flags: &[String]) -> ExitCode {
-    run(flags, async move |client| {
-        let shell = shell(&client).await?;
-        let Some(wanted) = args.request.as_deref() else {
-            list(&shell);
-            return Ok(());
-        };
-        if matches!(
-            &*client.status().borrow(),
-            Status::Connected {
-                role: Role::Agent,
-                ..
-            }
-        ) {
-            return Err(fail(
-                "this runs inside a provider session, and an agent cannot answer decisions",
-            ));
-        }
-        let matching: Vec<&Decision> = shell
-            .decisions
-            .iter()
-            .filter(|d| d.request.to_string().starts_with(wanted))
-            .collect();
-        let decision = match matching.as_slice() {
-            [one] => *one,
-            [] => return Err(fail(format!("no open decision has the id {wanted}"))),
-            _ => {
-                return Err(fail(format!(
-                    "{wanted} names more than one decision; give more of the id"
-                )));
-            }
-        };
-        let answer =
-            answer(&decision.details, &args.answer.join(" "), &args.answers).map_err(fail)?;
-        let command = ThreadCommand::AnswerRequest {
-            request: decision.request,
-            answer,
-        };
-        accepted(
-            "answering",
-            client
-                .thread_command(decision.thread, command_id(), command)
-                .await,
-        )?;
-        eprintln!("answered {}", decision.request);
-        Ok(())
-    })
-}
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
 
-fn list(shell: &ShellSnapshot) {
-    if shell.decisions.is_empty() {
-        eprintln!("no decisions are waiting");
-        return;
-    }
-    for decision in &shell.decisions {
-        let thread = shell
-            .thread(decision.thread)
-            .map_or("?", |t| t.title.as_str());
-        let project = shell
-            .project(decision.project)
-            .map_or("?", |p| p.title.as_str());
-        let what = match &decision.details {
-            RequestDetails::Approval {
-                action,
-                summary,
-                options,
-            } => {
-                let options: Vec<&str> = options.iter().map(|o| o.id.as_str()).collect();
-                format!("{action:?} approval: {summary} [{}]", options.join(", ")).to_lowercase()
-            }
-            RequestDetails::Question { questions } => {
-                let prompts: Vec<String> = questions
-                    .iter()
-                    .map(|q| {
-                        let options: Vec<&str> = q.options.iter().map(|o| o.id.as_str()).collect();
-                        if options.is_empty() {
-                            format!("{}: {}", q.id, q.prompt)
-                        } else {
-                            format!("{}: {} [{}]", q.id, q.prompt, options.join(", "))
-                        }
-                    })
-                    .collect();
-                format!("question: {}", prompts.join("; "))
-            }
-        };
-        println!("{}  {project} / {thread}  {what}", decision.request);
-    }
-}
+    use super::*;
 
-/// Builds an answer from the words given, matching option ids and labels.
-pub(crate) fn answer(
-    details: &RequestDetails,
-    text: &str,
-    pairs: &[String],
-) -> Result<RequestAnswer, String> {
-    let pick = |options: &[botd_client::domain::RequestOption], value: &str| {
-        options
-            .iter()
-            .find(|o| o.id == value || o.label.eq_ignore_ascii_case(value))
-            .map(|o| o.id.clone())
-    };
-    let answer = match details {
-        RequestDetails::Approval { options, .. } => {
-            let option = pick(options, text.trim()).ok_or_else(|| {
-                let ids: Vec<&str> = options.iter().map(|o| o.id.as_str()).collect();
-                format!("answer with one of: {}", ids.join(", "))
-            })?;
-            RequestAnswer::Choose { option }
-        }
-        RequestDetails::Question { questions } => {
-            let mut given: BTreeMap<String, String> = BTreeMap::new();
-            for pair in pairs {
-                let (id, value) = pair
-                    .split_once('=')
-                    .ok_or_else(|| format!("`{pair}` is not QUESTION=ANSWER"))?;
-                given.insert(id.to_owned(), value.to_owned());
+    #[tokio::test]
+    async fn a_command_with_no_answer_is_sent_again_under_its_id_and_then_reported() {
+        let id = CommandId::from_u128(0xc1);
+        let sent = Cell::new(0);
+        let done = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            if sent.get() < 3 {
+                Err(CommandError::OutcomeUnknown)
+            } else {
+                Ok("stored")
             }
-            if let [only] = questions.as_slice()
-                && given.is_empty()
-            {
-                given.insert(only.id.clone(), text.to_owned());
-            }
-            let mut answers = BTreeMap::new();
-            for question in questions {
-                let value = given
-                    .get(&question.id)
-                    .ok_or_else(|| format!("no answer for question `{}`", question.id))?;
-                let selected: Option<Vec<String>> = value
-                    .split(',')
-                    .map(|v| pick(&question.options, v.trim()))
-                    .collect();
-                let answer = match selected {
-                    Some(selected) if !question.options.is_empty() => QuestionAnswer {
-                        selected,
-                        text: None,
-                    },
-                    _ if question.free_text || question.options.is_empty() => QuestionAnswer {
-                        selected: Vec::new(),
-                        text: Some(value.clone()),
-                    },
-                    _ => {
-                        let ids: Vec<&str> =
-                            question.options.iter().map(|o| o.id.as_str()).collect();
-                        return Err(format!(
-                            "answer `{}` with one of: {}",
-                            question.id,
-                            ids.join(", ")
-                        ));
-                    }
-                };
-                answers.insert(question.id.clone(), answer);
-            }
-            RequestAnswer::Answers { answers }
-        }
-    };
-    if details.accepts(&answer) {
-        Ok(answer)
-    } else {
-        Err("that answer does not fit the request".to_owned())
+        })
+        .await;
+        assert!(matches!(done, Ok("stored")));
+        assert_eq!(sent.get(), 3);
+
+        // Still no answer after the last try: the person is told the id.
+        let sent = Cell::new(0);
+        let lost: Result<(), Failed> = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            Err(CommandError::OutcomeUnknown)
+        })
+        .await;
+        assert!(lost.is_err());
+        assert_eq!(sent.get(), TRIES);
+
+        // An answer that says no is not sent again.
+        let sent = Cell::new(0);
+        let refused: Result<(), Failed> = retried("sending", id, async || {
+            sent.set(sent.get() + 1);
+            Err(CommandError::Server {
+                code: botd_client::protocol::ErrorCode::Malformed,
+                message: "no".to_owned(),
+            })
+        })
+        .await;
+        assert!(refused.is_err());
+        assert_eq!(sent.get(), 1);
     }
 }

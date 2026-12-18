@@ -1,0 +1,157 @@
+//! A standing thread's side of its bot's memory: telling the memory server
+//! what a turn said, and the item in the person's queue that says the
+//! server failed the bot.
+//!
+//! The item is one per thread while the fault stands. It is raised when a
+//! call fails in a way a person can mend, and goes when the server next
+//! answers this thread.
+
+use botd_domain::{Attention, EngineCommand, Raise, TurnId, Withdraw};
+use uuid::Uuid;
+
+use super::commit::Id;
+use super::{Actor, Fatal, Msg};
+use crate::bots::{self, MemoryFault, REMEMBER_RETRY, RememberJob};
+use crate::effects::{self, Effect};
+
+/// How a call to the memory server for a turn ended.
+pub(crate) enum Remembered {
+    Stored,
+    /// The server refused the turn in a way sending it again cannot mend.
+    /// The turn is given up on, with the reason.
+    Dropped(String),
+    /// The server could not be reached, failed, or refused the bot's
+    /// credentials. The effect stays pending and is tried again.
+    Retry(MemoryFault),
+}
+
+impl Remembered {
+    /// What the memory server's answer to a `remember` means for the turn.
+    ///
+    /// A refusal of the request, or a server that does not offer the call,
+    /// answers the same way every time, so the turn is given up on. A server
+    /// that cannot be reached, fails, or refuses for want of a credential a
+    /// person can still add, gets another try.
+    pub(crate) fn of<T>(answer: &Result<T, botd_memory::Error>) -> Self {
+        match answer {
+            Ok(_) => Self::Stored,
+            Err(error) => match MemoryFault::of(error) {
+                Some(fault) => Self::Retry(fault),
+                None => Self::Dropped(error.to_string()),
+            },
+        }
+    }
+}
+
+impl Actor {
+    /// What the bot's memory is to be told of `turn`, or `None` when there
+    /// is nothing to tell: no memory server, or the turn has no reply.
+    pub(super) async fn remembering(&self, turn: TurnId) -> Result<Option<RememberJob>, Fatal> {
+        let (Ok(_), Some(thread)) = (&self.shared.memory, self.state.thread()) else {
+            return Ok(None);
+        };
+        let Some(bot) = thread.role().standing_bot() else {
+            return Ok(None);
+        };
+        let name = self.bot_stream(bot).await?.bot().map(|b| b.name().clone());
+        Ok(name.and_then(|name| bots::remember_job(thread, turn, name)))
+    }
+
+    /// Records the turn in the bot's memory on a task of its own, so a slow
+    /// memory server holds up neither the actor nor the runner. A failure
+    /// waits a while and tries again: the effect stays pending until the
+    /// memory server has the turn.
+    pub(super) fn remember(&mut self, effect: Effect, job: RememberJob) {
+        self.settling.retain(|task| !task.is_finished());
+        let Ok(memory) = self.shared.memory.clone() else {
+            return;
+        };
+        let me = self.me.clone();
+        let task = tokio::spawn(async move {
+            let answer = memory.remember(&job.bot, &job.memory).await;
+            let outcome = Remembered::of(&answer);
+            if let (Remembered::Retry(_), Err(e)) = (&outcome, &answer) {
+                tracing::warn!(bot = %job.bot, error = %e, "a turn was not remembered; trying again later");
+                tokio::time::sleep(REMEMBER_RETRY).await;
+            }
+            let _ = me.send(Msg::Remembered { effect, outcome });
+        });
+        self.settling.push(task.abort_handle());
+    }
+
+    /// Takes in what the memory server did with a turn. Any answer, a
+    /// refusal that ends the turn's effect included, shows the server is
+    /// there, so what said it was not is no longer true.
+    pub(super) async fn remembered(
+        &mut self,
+        effect: Effect,
+        outcome: Remembered,
+    ) -> Result<(), Fatal> {
+        self.running.remove(&effect.id);
+        match outcome {
+            Remembered::Stored => {
+                self.memory_reached().await?;
+                self.record_done(effect, &[]).await?;
+            }
+            Remembered::Dropped(why) => {
+                self.memory_reached().await?;
+                self.record_dropped(effect, &why);
+                self.record_done(effect, &[]).await?;
+            }
+            Remembered::Retry(fault) => {
+                self.memory_missing(&fault).await?;
+                self.todo.push_back(effect);
+            }
+        }
+        Ok(())
+    }
+
+    /// Raises the item that says the memory server failed the bot, unless
+    /// one is open: a bot that runs a turn a minute while the server is down
+    /// raises one item, and writes nothing more.
+    ///
+    /// The item's ids come from the stream's version, so a second outage
+    /// gets an item of its own and a repeat of this call changes nothing.
+    pub(super) async fn memory_missing(&mut self, fault: &MemoryFault) -> Result<(), Fatal> {
+        if self.state.thread().is_none() || self.memory_item_open() {
+            return Ok(());
+        }
+        let version = Uuid::from_u128(u128::from(self.state.version().0));
+        let id = effects::derived("memory.unreachable", self.id, version);
+        let command = EngineCommand::RaiseDecision {
+            decision: botd_domain::DecisionId::from_uuid(id.as_uuid()),
+            question: fault.sentence(),
+            raise: Raise::Attention {
+                cause: Attention::MemoryUnreachable,
+            },
+        };
+        if let botd_store::Outcome::Rejected(rejection) = self
+            .commit(Id::Derived(id), |s| s.decide_engine(&command))
+            .await?
+        {
+            tracing::warn!(thread = %self.id, %rejection, "the memory item was refused");
+        }
+        Ok(())
+    }
+
+    /// Takes the memory item back: the server answered. Does nothing when
+    /// none is open.
+    pub(super) async fn memory_reached(&mut self) -> Result<(), Fatal> {
+        if !self.memory_item_open() {
+            return Ok(());
+        }
+        let command = EngineCommand::WithdrawDecisions {
+            scope: Withdraw::Attention {
+                cause: Attention::MemoryUnreachable,
+            },
+        };
+        self.record(&command).await
+    }
+
+    fn memory_item_open(&self) -> bool {
+        self.state.thread().is_some_and(|t| {
+            t.open_decisions()
+                .any(|d| d.kind().attention() == Some(Attention::MemoryUnreachable))
+        })
+    }
+}

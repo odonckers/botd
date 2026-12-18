@@ -151,6 +151,17 @@ impl ProviderDriver for FakeDriver {
                 "untrusted"
             };
             super::child::append(self.log.as_deref(), &format!("sent open_session {trust}"));
+            // The endpoint the engine gave the session, and its token, for a
+            // test to call it as the thread.
+            if let Some(tools) = &request.tools {
+                super::child::append(
+                    self.log.as_deref(),
+                    &format!(
+                        "sent tools {} {} {}",
+                        request.thread, tools.url, tools.token
+                    ),
+                );
+            }
             // The test's own environment, so the test binary runs as it
             // would on its own, plus what makes it the fake.
             let mut env: Vec<(OsString, OsString)> = std::env::vars_os().collect();

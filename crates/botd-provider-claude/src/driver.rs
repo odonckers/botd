@@ -16,7 +16,7 @@ use botd_provider::{
 };
 use tokio::io::AsyncReadExt as _;
 
-use crate::cli::{self, Version};
+use crate::cli::Version;
 use crate::session::{ClaudeSession, Launch};
 
 /// How long each probe command may take.
@@ -49,7 +49,7 @@ impl ClaudeDriver {
     pub fn new(
         instance: ProviderInstanceId,
         program: PathBuf,
-        env: &crate::Environment,
+        env: &botd_provider::Environment,
         ledger: Arc<ProcessLedger>,
     ) -> Self {
         let bypass = may_bypass();
@@ -57,7 +57,7 @@ impl ClaudeDriver {
             instance,
             capabilities: capabilities(bypass),
             program,
-            env: cli::child_env(env),
+            env: env.child_env(),
             ledger,
             bypass,
         }
@@ -105,7 +105,8 @@ impl ClaudeDriver {
 /// in a way the adapter does not yet track), rollback, fork and compact
 /// (not implemented), structured questions and plan mode (their tools are
 /// disallowed), subagents (reported only as their parent's tool call), and
-/// MCP tools (botd configures none).
+/// MCP tools (the one server botd configures is its own tool endpoint, for a
+/// bot's threads).
 pub fn capabilities(bypass: bool) -> ProviderCapabilities {
     let mut permission_modes = BTreeSet::from([
         PermissionMode::ApprovalRequired,
@@ -181,6 +182,7 @@ impl ProviderDriver for ClaudeDriver {
                 cwd: request.cwd,
                 bypass: self.bypass,
                 trusted: request.trusted,
+                tools: request.tools,
             }))
         })
     }

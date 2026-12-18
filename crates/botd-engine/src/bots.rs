@@ -20,10 +20,11 @@ use std::time::Duration;
 
 use botd_config::bots::{Soul, SoulSource};
 use botd_domain::{
-    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, ItemContent,
-    ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId, ProjectStream,
-    ProviderContent, ProviderInstanceId, StepKind, Thread, ThreadCommand, ThreadId, ThreadOrigin,
-    ThreadRole, ThreadSpec, Tools, TurnId, UserMessage,
+    BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, InboxSource,
+    ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProjectCommand, ProjectId,
+    ProjectStream, ProviderContent, ProviderInstanceId, StepKind, TEXT_LIMIT, Task, TaskPhase,
+    Thread, ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId,
+    TurnOutcome, UserMessage,
 };
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
 use botd_provider::TurnInput;
@@ -50,6 +51,10 @@ const MEMORY_LIMIT: usize = 20_000;
 /// The most of a memory's content its event may take, so a long message
 /// leaves room for the reply that answers it.
 const EVENT_SHARE: usize = 4_000;
+
+/// The most characters of a worker's last message that go to the bot that
+/// started it.
+const RESULT_LIMIT: usize = 6_000;
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x7479_7433_2d62_6f74_7300_0000_0000_0001);
 
@@ -329,10 +334,7 @@ impl Engine {
         let Some(command) = command else {
             return Ok(project);
         };
-        let outcome = stream::dispatch::<ProjectStream>(&self.shared, project, fresh_id(), {
-            move |s| Ok((s.decide(&command)?, Vec::new()))
-        })
-        .await?;
+        let outcome = self.project_fact(project, fresh_id(), command).await?;
         match outcome {
             Outcome::Accepted { .. } => Ok(project),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
@@ -346,13 +348,7 @@ impl Engine {
     /// owes. A refusal is an error: a bot's own facts are the engine's to
     /// get right.
     async fn dispatch_bot(&self, bot: BotId, command: BotEngineCommand) -> Result<(), EngineError> {
-        let outcome = stream::dispatch::<BotStream>(&self.shared, bot, fresh_id(), move |s| {
-            let events = s.decide(&command)?;
-            let owed = effects::bot_owed(s, &events);
-            Ok((events, owed))
-        })
-        .await?;
-        match outcome {
+        match stream::bot_fact(&self.shared, bot, fresh_id(), move |s| s.decide(&command)).await? {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
                 "the bot's stream refused a fact: {rejection}"
@@ -361,7 +357,7 @@ impl Engine {
     }
 }
 
-fn fresh_id() -> CommandId {
+pub(crate) fn fresh_id() -> CommandId {
     CommandId::from_uuid(Uuid::now_v7())
 }
 
@@ -382,25 +378,203 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-/// The command that creates the standing thread `thread` of `bot`, as the
-/// bot's stream says it is made, or `None` when the bot has since opened
-/// another thread, or none.
-pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<EngineCommand> {
+/// The commands that create the thread `thread` as the bot's stream says it
+/// is made, or `None` when the stream says no such thread.
+///
+/// A standing thread is made with what its bot has open to read: a task that
+/// was filed and not yet read is put in its inbox, and when work was already
+/// under way the thread is told it was restarted. A worker is made with the
+/// message it starts from.
+pub(crate) fn creation(state: &BotStream, thread: ThreadId) -> Option<Vec<EngineCommand>> {
     let bot = state.bot()?;
-    let standing = bot.standing().filter(|s| s.thread == thread)?;
-    Some(EngineCommand::CreateForBot {
-        spec: standing.spec.clone(),
-        role: ThreadRole::Standing { bot: bot.id() },
-    })
+    if let Some(standing) = bot.standing().filter(|s| s.thread == thread) {
+        let mut commands = vec![EngineCommand::CreateForBot {
+            spec: standing.spec.clone(),
+            role: ThreadRole::Standing { bot: bot.id() },
+            first: None,
+        }];
+        commands.extend(
+            bot.open_tasks()
+                .filter(|t| t.phase() == TaskPhase::Queued)
+                .map(|t| task_item(thread, t)),
+        );
+        // A thought the bot did not file is the new thread's to read.
+        commands.extend(
+            bot.unfiled_captures()
+                .into_iter()
+                .map(|c| crate::captures::capture_item(thread, bot, c)),
+        );
+        let working: Vec<&Task> = bot
+            .open_tasks()
+            .filter(|t| t.phase() == TaskPhase::Working)
+            .collect();
+        if !working.is_empty() {
+            commands.push(EngineCommand::QueueInbox {
+                item: effects::inbox_id(thread, "restart", bot.id().as_uuid()),
+                source: InboxSource::Restart,
+                text: restart_text(&working),
+            });
+        }
+        return Some(commands);
+    }
+    let (task, worker) = bot.worker(thread)?;
+    // A task that ended let go of the message its workers start from, and a
+    // worker that was never made has nothing left to be made for.
+    let first = worker.first.clone()?;
+    Some(vec![EngineCommand::CreateForBot {
+        spec: worker.spec.clone(),
+        role: ThreadRole::Worker {
+            bot: bot.id(),
+            task: task.id(),
+            parent: worker.parent,
+        },
+        first: Some(first),
+    }])
+}
+
+/// The command that puts a task in `thread`'s inbox, read as the task it is.
+pub(crate) fn task_item(thread: ThreadId, task: &Task) -> EngineCommand {
+    EngineCommand::QueueInbox {
+        item: effects::inbox_id(thread, "task", task.id().as_uuid()),
+        source: InboxSource::Task { task: task.id() },
+        text: task_text(task),
+    }
+}
+
+/// What a bot reads when it is handed a task.
+fn task_text(task: &Task) -> String {
+    format!(
+        "New task {id}: {title}\n\n{brief}\n\n\
+         This task is yours. Start worker threads for it with start_worker (task \"{id}\"), \
+         split it with create_subtask, report your progress with report_task, and report it \
+         done or failed when it is over. A task is done only when its subtasks are.",
+        id = task.id(),
+        title = task.title(),
+        brief = task.brief(),
+    )
+}
+
+/// What a bot reads when its standing thread was replaced while it had work
+/// under way. It lists the tasks while they fit in what an inbox item may
+/// hold, and says how many it left out.
+fn restart_text(working: &[&Task]) -> String {
+    let opening = "Your thread was restarted, so you have not seen what came before. \
+                   These tasks are still yours and still open:\n";
+    let closing = "\n\nReport on each, and carry on.";
+    // What is left for the list after the lines around it, and the one that
+    // says how many tasks it leaves out.
+    let room = TEXT_LIMIT - opening.len() - closing.len() - 100;
+    let mut list = String::new();
+    let mut listed = 0;
+    for task in working {
+        let mut line = format!("\n- {}: {}", task.id(), task.title());
+        if let Some(doing) = task.doing() {
+            let _ = write!(line, " (last reported: {doing})");
+        }
+        if list.len() + line.len() > room {
+            break;
+        }
+        list.push_str(&line);
+        listed += 1;
+    }
+    let mut text = format!("{opening}{list}");
+    if listed < working.len() {
+        let _ = write!(
+            text,
+            "\n\n{} more are open; `bot tasks` lists them.",
+            working.len() - listed
+        );
+    }
+    text.push_str(closing);
+    text
+}
+
+/// What a bot reads when a worker's turn ends: what the worker said last, or
+/// why it did not finish.
+pub(crate) fn result_text(worker: &Thread, turn: TurnId) -> String {
+    let said = worker
+        .items()
+        .iter()
+        .rev()
+        .filter(|i| i.turn() == turn)
+        .find_map(|i| match i.content() {
+            ItemContent::Provider(ProviderContent::AssistantMessage { text }) => {
+                Some(text.as_str())
+            }
+            _ => None,
+        });
+    let outcome = match worker.turn(turn).and_then(botd_domain::Turn::outcome) {
+        Some(TurnOutcome::Failed { message }) => format!("failed: {message}"),
+        Some(TurnOutcome::Interrupted) => "was interrupted".to_owned(),
+        Some(TurnOutcome::Completed) | None => "finished".to_owned(),
+    };
+    let mut text = format!(
+        "Worker thread {} (\"{}\") {outcome} its turn.",
+        worker.id(),
+        worker.title(),
+    );
+    match said {
+        Some(said) => {
+            let _ = write!(text, "\n\n{}", clip(said, RESULT_LIMIT));
+        }
+        None => text.push_str("\n\nIt said nothing."),
+    }
+    text
 }
 
 /// What the memory server gave a turn: nothing was asked, an answer, or
-/// no answer in time.
+/// no answer.
 pub(crate) enum Memory {
     /// The bot has no memory, or the turn has no text to prime with.
     Off,
     Primed(Box<PrimeAnswer>),
-    Missing,
+    /// The turn runs without its memory. The fault is the server's, and the
+    /// person is to be told, unless the server only did not answer in time
+    /// or answered a refusal that is not about the bot's credentials.
+    Missing(Option<MemoryFault>),
+}
+
+/// How the memory server failed a bot, in a way a person can mend.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum MemoryFault {
+    /// The server could not be reached, or failed.
+    Unreachable,
+    /// The server answered and refused the bot's credentials. The message is
+    /// the server's own sentence.
+    Credentials(String),
+}
+
+/// The most characters of the server's sentence the person is shown.
+const FAULT_SHOWN: usize = 200;
+
+impl MemoryFault {
+    /// The fault a failed call shows. `None` for a server that answered and
+    /// refused for another reason, or does not offer the call: it is not
+    /// down, and sending the call again cannot mend it.
+    pub(crate) fn of(error: &botd_memory::Error) -> Option<Self> {
+        match error {
+            botd_memory::Error::Unavailable(_) => Some(Self::Unreachable),
+            botd_memory::Error::Refused {
+                code: MemoryRefusal::Unauthorized | MemoryRefusal::Forbidden,
+                message,
+            } => Some(Self::Credentials(clip(message, FAULT_SHOWN))),
+            botd_memory::Error::Refused { .. } | botd_memory::Error::Unsupported { .. } => None,
+        }
+    }
+
+    /// What the item in the decision queue says.
+    pub(crate) fn sentence(&self) -> String {
+        match self {
+            Self::Unreachable => "The memory server could not be reached, so this bot ran a turn \
+                 without its memory. This goes when the server answers again."
+                .to_owned(),
+            Self::Credentials(why) => format!(
+                "The memory server refused this bot's credentials ({why}), so this bot ran a turn \
+                 without its memory. Give the bot a token the server accepts. This goes when the \
+                 server answers again."
+            ),
+        }
+    }
 }
 
 impl Memory {
@@ -410,7 +584,7 @@ impl Memory {
                 decision_id: answer.decision_id.clone(),
                 refs: refs_of(answer),
             }),
-            Self::Off | Self::Missing => None,
+            Self::Off | Self::Missing(_) => None,
         }
     }
 }
@@ -419,6 +593,9 @@ impl Memory {
 pub(crate) struct Shaped {
     pub(crate) input: TurnInput,
     pub(crate) priming: Option<Priming>,
+    /// Why the memory server failed the bot, when it did and the person is
+    /// to be told.
+    pub(crate) fault: Option<MemoryFault>,
 }
 
 /// The prompt a bot's turn starts with, and what priming gave it.
@@ -436,6 +613,7 @@ pub(crate) async fn shape(
         return Shaped {
             input,
             priming: None,
+            fault: None,
         };
     };
     let Some(bot) = shared.bots.decl(bot) else {
@@ -443,6 +621,7 @@ pub(crate) async fn shape(
         return Shaped {
             input,
             priming: None,
+            fault: None,
         };
     };
     let (soul, memory) = gather(shared, whose, &bot, &input).await;
@@ -455,6 +634,10 @@ pub(crate) async fn shape(
     Shaped {
         input,
         priming: memory.priming(),
+        fault: match memory {
+            Memory::Missing(fault) => fault,
+            Memory::Off | Memory::Primed(_) => None,
+        },
     }
 }
 
@@ -492,11 +675,13 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
                 Ok(Ok(answer)) => Memory::Primed(Box::new(answer)),
                 Ok(Err(e)) => {
                     tracing::warn!(bot = %bot.name, error = %e, "a turn runs without priming");
-                    Memory::Missing
+                    Memory::Missing(MemoryFault::of(&e))
                 }
+                // A server that is slow is not one that is down: the turn goes
+                // on without its memory and the person is not told.
                 Err(_) => {
                     tracing::warn!(bot = %bot.name, "priming took too long; the turn runs without it");
-                    Memory::Missing
+                    Memory::Missing(None)
                 }
             }
         }
@@ -506,7 +691,7 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
 
 /// At most `limit` characters of `text`, ending in an ellipsis where it was
 /// cut.
-fn clip(text: &str, limit: usize) -> String {
+pub(crate) fn clip(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_owned();
     }
@@ -571,7 +756,7 @@ pub(crate) fn compose(parts: &Parts<'_>) -> String {
                 );
             }
         }
-        Memory::Missing => {
+        Memory::Missing(_) => {
             prompt.push_str("Note: your memory could not be reached for this turn.\n\n");
         }
     }
@@ -672,6 +857,76 @@ mod tests {
             decision_id: "d".to_owned(),
             refs: refs.iter().map(|r| (*r).to_owned()).collect(),
         }
+    }
+
+    /// A bot with `tasks` working tasks, each titled at the longest, and the
+    /// notice its new standing thread reads.
+    fn restart_notice(tasks: u128) -> (String, usize) {
+        let standing = ThreadId::from_u128(0x77);
+        let mut state = BotStream::new(BotId::from_u128(0xb0));
+        let declare = BotEngineCommand::Declare {
+            name: BotName::new("chief").unwrap(),
+            description: String::new(),
+            standing,
+            spec: ThreadSpec {
+                project: ProjectId::from_u128(1),
+                title: "chief".to_owned(),
+                provider: ProviderInstanceId("fake".to_owned()),
+                model: ModelSelection {
+                    model: botd_domain::ModelId("m".to_owned()),
+                    options: BTreeMap::new(),
+                },
+                permission_mode: PermissionMode::Auto,
+                tools: Tools::all(),
+                origin: ThreadOrigin::default(),
+            },
+        };
+        let mut facts = vec![declare];
+        for n in 0..tasks {
+            let task = botd_domain::TaskId::from_u128(0x1000 + n);
+            facts.push(BotEngineCommand::SubmitTask {
+                task,
+                title: "t".repeat(botd_domain::TITLE_LIMIT),
+                brief: "go".to_owned(),
+                project: None,
+            });
+            facts.push(BotEngineCommand::StartTask { task });
+        }
+        for fact in &facts {
+            for event in state.decide(fact).unwrap() {
+                state.apply(&event, botd_domain::Timestamp(1)).unwrap();
+            }
+        }
+        let commands = creation(&state, standing).unwrap();
+        let text = commands
+            .into_iter()
+            .find_map(|c| match c {
+                EngineCommand::QueueInbox {
+                    source: InboxSource::Restart,
+                    text,
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        let listed = text.matches("\n- ").count();
+        (text, listed)
+    }
+
+    #[test]
+    fn a_restart_notice_lists_what_an_inbox_item_holds_and_counts_the_rest() {
+        let (all, listed) = restart_notice(3);
+        assert_eq!(listed, 3);
+        assert!(!all.contains("more are open"), "{all}");
+
+        let (some, listed) = restart_notice(400);
+        assert!(listed > 3 && listed < 400, "{listed}");
+        assert!(some.chars().count() <= botd_domain::INBOX_LIMIT);
+        assert!(
+            some.contains(&format!("{} more are open", 400 - listed)),
+            "{some}"
+        );
+        assert!(some.ends_with("Report on each, and carry on."));
     }
 
     #[test]

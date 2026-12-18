@@ -14,7 +14,7 @@ use crate::info::Info;
 /// How the activity log is kept: where a large body goes, how large is
 /// large, and the secret values that never reach a step or an event.
 pub(crate) fn activity(paths: &XdgPaths, config: &Config) -> ActivityConfig {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = botd_config::home_dir();
     let secrets = config
         .providers
         .values()

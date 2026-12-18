@@ -9,6 +9,7 @@
 //! real child process, for tests of this interface and of the engine.
 
 mod adapter;
+mod env;
 mod event;
 pub mod ids;
 mod process;
@@ -18,11 +19,13 @@ pub mod fake;
 
 pub use adapter::{
     BoxFuture, EnsureThread, ForkThread, OpenSession, Probe, ProviderDriver, ProviderError,
-    ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SteerInput, TurnInput,
+    ProviderSession, RollbackTarget, SESSION_EVENT_BUFFER, Session, SteerInput, ToolEndpoint,
+    TurnInput,
 };
 /// The domain vocabulary the interface is written in, for adapters, which
 /// reach the domain only through this crate.
 pub use botd_domain as domain;
+pub use env::Environment;
 pub use event::{ProviderEvent, SessionStatus, ThreadDisposition};
 
 pub use process::{

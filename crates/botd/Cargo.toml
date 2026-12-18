@@ -34,6 +34,7 @@ pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-x64.tar.gz"
 botd-server.workspace = true
 botd-engine.workspace = true
 botd-provider-claude.workspace = true
+botd-provider-acp.workspace = true
 botd-provider-codex.workspace = true
 botd-store.workspace = true
 botd-tui.workspace = true

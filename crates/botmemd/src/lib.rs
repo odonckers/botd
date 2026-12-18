@@ -1,6 +1,6 @@
 //! botmemd, the memory server that ships with botd. It keeps each memory
 //! as a Markdown file, fills Priming's layers from them, and serves the
-//! memory protocol on an owner-only Unix socket. See `docs/memory/`.
+//! memory protocol on an owner-only Unix socket. See `docs/botmemd.md` and `docs/specs/memory.md`.
 
 mod body;
 mod error;

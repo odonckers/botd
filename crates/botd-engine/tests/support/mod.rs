@@ -6,6 +6,8 @@
 
 #![allow(dead_code, reason = "each test binary uses part of the support")]
 
+pub mod standing;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -137,6 +139,9 @@ pub struct Setup {
     pub bots: botd_engine::Bots,
     /// Values the activity log and the event log must never hold.
     pub secrets: Vec<String>,
+    /// The URL the engine gives the sessions of bot threads as the agent
+    /// tool endpoint.
+    pub tool_endpoint: Option<String>,
 }
 
 impl Setup {
@@ -152,6 +157,7 @@ impl Setup {
             memory: None,
             bots: botd_engine::Bots::default(),
             secrets: Vec::new(),
+            tool_endpoint: None,
         }
     }
 }
@@ -269,6 +275,7 @@ impl Env {
                 secrets: setup.secrets,
                 ..ActivityConfig::new(self.root.join("attachments"))
             },
+            tool_endpoint: setup.tool_endpoint,
         })
         .await
         .unwrap()

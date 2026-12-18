@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::id::{
-    ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, StreamVersion, ThreadId,
-    Timestamp, TurnId,
+    InboxId, ItemId, NativeThreadRef, ProjectId, ProviderInstanceId, RequestId, StreamVersion,
+    ThreadId, Timestamp, TurnId,
 };
 use crate::rejection::Rejection;
+
+use super::{Decision, InboxEntry};
 use crate::vocab::{
     ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode, Priming,
     RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnCheckpoint,
@@ -90,6 +92,9 @@ pub struct Turn {
     pub(super) interrupt_requested: bool,
     /// The provider confirmed it started the turn.
     pub(super) ran: bool,
+    /// The inbox item this turn delivers, if it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) carries: Option<InboxId>,
     /// The provider dropped the prompt without acting on it.
     pub(super) prompt_dropped: bool,
     pub(super) usage: Option<Usage>,
@@ -165,6 +170,11 @@ impl Turn {
     /// first, may never have reached the provider.
     pub const fn reached_running(&self) -> bool {
         self.ran
+    }
+
+    /// The inbox item this turn delivers, when its message is one.
+    pub const fn carries(&self) -> Option<InboxId> {
+        self.carries
     }
 
     /// Whether the provider said it dropped the prompt without acting on it.
@@ -405,6 +415,10 @@ pub struct Thread {
     /// The position of the turn that started last. Turns start in queue
     /// order, so it is the only one that can be in flight.
     pub(super) last_started: Option<usize>,
+    /// What the thread has been given to read, oldest first.
+    pub(super) inbox: Vec<InboxEntry>,
+    /// What the thread asked the person, oldest first.
+    pub(super) decisions: Vec<Decision>,
     pub(super) items: Indexed<ItemId, Item>,
     pub(super) requests: Indexed<RequestId, Request>,
 }

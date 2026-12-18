@@ -1,11 +1,10 @@
 //! How the adapter runs the `claude` CLI: the versions it supports, the
 //! flags it passes and the environment the child gets.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 
 use botd_provider::domain::{ModelSelection, PermissionMode, ToolKind, Tools};
-
-use crate::Environment;
+use serde_json::json;
 
 /// The oldest CLI the adapter was checked against. The `command_lifecycle`
 /// lines and the control requests it relies on were read from this version.
@@ -47,43 +46,6 @@ pub fn unsupported(version: &str) -> String {
     format!(
         "Claude Code {version} is not supported: botd speaks the protocol of {major}.{minor}.{patch} through {top_major}.{top_minor}.x"
     )
-}
-
-/// Variables of a parent agent session that a `claude` started with them
-/// would take for its own: the session's id, its messaging socket and
-/// token, its effort, its background-task and compaction state. Every
-/// `CLAUDE_CODE_*` and `CLAUDE_AGENT_SDK_*` variable is one, unless the
-/// instance's configuration sets it.
-const HOST_SESSION_PREFIXES: [&str; 2] = ["CLAUDE_CODE_", "CLAUDE_AGENT_SDK_"];
-const HOST_SESSION_VARIABLES: [&str; 8] = [
-    "CLAUDECODE",
-    "CLAUDE_EFFORT",
-    "CLAUDE_PID",
-    "CLAUDE_AUTO_BACKGROUND_TASKS",
-    "CLAUDE_AFTER_LAST_COMPACT",
-    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
-    "CLAUDE_ADDITIONAL_DIRECTORIES",
-    "AI_AGENT",
-];
-
-fn from_host_session(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|name| {
-        HOST_SESSION_VARIABLES.contains(&name)
-            || HOST_SESSION_PREFIXES.iter().any(|p| name.starts_with(p))
-    })
-}
-
-/// The child's environment: the inherited variables less any of a parent
-/// agent session's and any the configuration sets, then every configured
-/// variable as written. Nothing is added.
-pub fn child_env(env: &Environment) -> Vec<(OsString, OsString)> {
-    let configured = |name: &OsStr| env.configured.iter().any(|(n, _)| n == name);
-    env.inherited
-        .iter()
-        .filter(|(name, _)| !from_host_session(name) && !configured(name))
-        .chain(&env.configured)
-        .cloned()
-        .collect()
 }
 
 /// The CLI's name for a botd permission mode. Each is a mode the CLI
@@ -195,6 +157,35 @@ pub fn tool_args(tools: &Tools) -> Vec<OsString> {
     ]
 }
 
+/// The environment variable that holds a session's token for the botd tool
+/// endpoint. The CLI expands it in the endpoint's `Authorization` header, so
+/// the token is in the process's environment and never in its arguments.
+pub const TOOL_TOKEN_ENV: &str = "BOTD_TOOL_TOKEN";
+
+/// The name the CLI knows the endpoint by: its tools are `mcp__botd__*`.
+const TOOL_SERVER: &str = "botd";
+
+/// The flags that give the agent the botd tool endpoint at `url`, and let it
+/// call the endpoint's tools without asking: they act only as the thread
+/// and within its bot. With the tools held to a few kinds, `tool_args` has
+/// already turned the CLI's other MCP servers off, so this is the only one.
+pub fn endpoint_args(url: &str) -> Vec<OsString> {
+    let config = json!({
+        "mcpServers": {
+            TOOL_SERVER: {
+                "type": "http",
+                "url": url,
+                "headers": {"Authorization": format!("Bearer ${{{TOOL_TOKEN_ENV}}}")},
+            }
+        }
+    });
+    vec![
+        "--mcp-config".into(),
+        config.to_string().into(),
+        format!("--allowedTools=mcp__{TOOL_SERVER}").into(),
+    ]
+}
+
 /// The arguments of one session process. No credential is ever among them:
 /// credentials reach the CLI through the instance's environment.
 ///
@@ -277,66 +268,6 @@ mod tests {
         assert!(!Version(3, 0, 0).supported());
     }
 
-    fn vars(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
-        pairs
-            .iter()
-            .map(|(n, v)| (OsString::from(n), OsString::from(v)))
-            .collect()
-    }
-
-    fn names(env: &[(OsString, OsString)]) -> Vec<&str> {
-        env.iter().map(|(n, _)| n.to_str().unwrap()).collect()
-    }
-
-    #[test]
-    fn a_parent_sessions_inherited_variables_are_removed_and_the_rest_kept() {
-        let env = Environment {
-            inherited: vars(&[
-                ("CLAUDECODE", "1"),
-                ("CLAUDE_CODE_SESSION_ID", "parent"),
-                ("CLAUDE_CODE_MESSAGING_TOKEN", "secret"),
-                // Not in any fixed list: matched by prefix.
-                ("CLAUDE_CODE_PROJECTS_SESSION", "1"),
-                ("CLAUDE_CODE_MCP_SERVE_CHILD", "1"),
-                ("CLAUDE_AGENT_SDK_CLIENT_APP", "parent"),
-                ("CLAUDE_AUTO_BACKGROUND_TASKS", "true"),
-                ("CLAUDE_CONFIG_DIR", "/home/me/.claude-work"),
-                ("HOME", "/home/me"),
-            ]),
-            configured: Vec::new(),
-        };
-        assert_eq!(names(&child_env(&env)), ["CLAUDE_CONFIG_DIR", "HOME"]);
-    }
-
-    #[test]
-    fn every_variable_the_configuration_sets_is_kept_as_written() {
-        let env = Environment {
-            inherited: vars(&[
-                ("CLAUDECODE", "1"),
-                ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "from the parent"),
-                ("HOME", "/home/me"),
-            ]),
-            configured: vars(&[
-                ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-                ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000"),
-                ("CLAUDE_CODE_OAUTH_TOKEN", "the instance's own"),
-                ("CLAUDE_CONFIG_DIR", "/home/me/.claude-work"),
-            ]),
-        };
-        let child = child_env(&env);
-        assert_eq!(
-            names(&child),
-            [
-                "HOME",
-                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-                "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
-                "CLAUDE_CODE_OAUTH_TOKEN",
-                "CLAUDE_CONFIG_DIR",
-            ]
-        );
-        assert_eq!(child[2].1, "64000");
-    }
-
     fn selection(options: &[(&str, &str)]) -> ModelSelection {
         ModelSelection {
             model: botd_provider::domain::ModelId("opus".to_owned()),
@@ -369,6 +300,24 @@ mod tests {
         );
         let at = args.iter().position(|a| a == "--effort").expect("--effort");
         assert_eq!(args[at + 1], "high");
+    }
+
+    #[test]
+    fn the_endpoint_is_an_http_server_whose_header_names_the_token_variable() {
+        let args = endpoint_args("http://127.0.0.1:4242/mcp");
+        assert_eq!(args[0], "--mcp-config");
+        let config: serde_json::Value = serde_json::from_str(args[1].to_str().unwrap()).unwrap();
+        assert_eq!(
+            config,
+            json!({"mcpServers": {"botd": {
+                "type": "http",
+                "url": "http://127.0.0.1:4242/mcp",
+                "headers": {"Authorization": "Bearer ${BOTD_TOOL_TOKEN}"},
+            }}})
+        );
+        // Its tools run without asking: they act only as the thread.
+        assert_eq!(args[2], "--allowedTools=mcp__botd");
+        assert_eq!(args.len(), 3);
     }
 
     #[test]

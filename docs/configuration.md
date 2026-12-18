@@ -140,7 +140,7 @@ botd does not run as root, because `initdb` refuses to. Start it as a user, or s
 
 If `$XDG_DATA_HOME/botd/botd.db` is there, botd imported its log into an empty database once, with every event, receipt and pending effect and the numbers they had, and rebuilt the read models from it. It does that only while the database holds no log. The file is opened to read and is never changed, and stays where it is.
 
-With a URL, botd connects to your server and starts nothing. It creates its tables in the `public` schema of the database the URL names, so create that database first. It also creates the roles that limit what an agent reads from the [activity log](./log.md#what-an-agent-can-read), which belong to the whole server and carry the log's id in their names, so the user needs `CREATEROLE`. The URL has the form `postgres://user@host[:port]/database`, with the user always named, and botd refuses one that holds a password anywhere, whatever its shape. Write a `:`, `/`, `?`, `@` or `#` in the user name as `%3A`, `%2F`, `%3F`, `%40` or `%23`. Connections are not encrypted yet, so use a socket (`postgres://you@%2Fvar%2Frun%2Fpostgresql/botd`) or a network you trust.
+With a URL, botd connects to your server and starts nothing. It creates its tables in the `public` schema of the database the URL names, so create that database first. It also creates the roles that limit what an agent reads from the [activity log](./commands.md#bot-log), which belong to the whole server and carry the log's id in their names, so the user needs `CREATEROLE`. The URL has the form `postgres://user@host[:port]/database`, with the user always named, and botd refuses one that holds a password anywhere, whatever its shape. Write a `:`, `/`, `?`, `@` or `#` in the user name as `%3A`, `%2F`, `%3F`, `%40` or `%23`. Connections are not encrypted yet, so use a socket (`postgres://you@%2Fvar%2Frun%2Fpostgresql/botd`) or a network you trust.
 
 The activity log's migration also takes away from `PUBLIC`, in the database the URL names and in no other, the right to call the functions that take an advisory lock: `pg_advisory_lock`, `pg_advisory_xact_lock`, their `_shared` forms and their `pg_try_` forms. The right is kept by a superuser and by the functions' owner, so botd and your own tools that run as one are not affected. An agent's question runs as a role of its own, and any role may take any advisory lock by default, so without this an agent could hold a lock for as long as its statement runs. botd's writers take none and are not held up by one: they lock a table no agent can lock. The revoke only closes a door botd does not use. If the user in the URL may not revoke (it is neither a superuser nor the owner of the functions), PostgreSQL refuses, botd skips it and goes on, and nothing else changes. If another program in that database needs advisory locks as an ordinary role, give the right back with `GRANT EXECUTE ON FUNCTION pg_advisory_lock(bigint) TO PUBLIC`, and the same for each of the others.
 
@@ -150,7 +150,7 @@ The same database holds the activity log. botd records each prompt it sends, rep
 
 A step body larger than `inline_limit` is stored as a file in `$XDG_DATA_HOME/botd/attachments/`, named by its content hash, and the row links it. The limit applies to bodies written after it changes. A body whose file cannot be written is lost: its row keeps the summary and a body that says so, and the command it belongs to is not failed.
 
-Read the log with `bot log`, described in the [activity log](./log.md).
+Read the log with `bot log`, described in the [activity log](./commands.md#bot-log).
 
 > **Not yet available.** `bot backup` comes later in milestone 3.
 
@@ -247,19 +247,19 @@ Two instances exist without any configuration: `claude` (driver `claude`) and `c
 
 <!-- generated from the schema: config.providers -->
 
-| Key             | Type                    | Default                 | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------------- | ----------------------- | ----------------------- | ------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `driver`        | string                  | the instance name       | boot    | no             | `claude` or `codex`. Required for any instance not named `claude` or `codex`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `enabled`       | boolean                 | `true`                  | live    | no             | Turn the instance off without deleting its table. Threads on a disabled instance stay readable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `display_name`  | string                  | `""`                    | live    | no             | Label in the model picker. Empty means the instance name.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `binary`        | string                  | `"claude"` or `"codex"` | live    | no             | The executable, as a path or a name looked up on `PATH`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `home`          | string                  | `""`                    | live    | no             | The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: an absolute path or one under `~/`. Empty means the CLI's default. Set it to give an instance its own sign-in.                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `args`          | array of strings        | `[]`                    | live    | no             | Extra arguments for the CLI, one array item per argument. The Claude Code driver does not pass them yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `env`           | table of secret strings | `{}`                    | live    | no             | Environment variables to set. Its values are secret: botd shows the names and redacts every value, in `bot config` output, in logs and on the wire.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `inherit_env`   | array of strings        | `[]`                    | live    | no             | Names of variables to pass through from the server's own environment. Nothing else is passed except the basics (`PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `TERM`, `TMPDIR`) and the proxy and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, in either case, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`). On Windows the basics also hold `SystemRoot`, `SystemDrive`, `USERPROFILE`, `USERNAME`, `APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ProgramFiles`, `TEMP`, `TMP`, `PATHEXT` and `ComSpec`. Names a credential: holds a file path or a variable name, never the credential itself. |
-| `env_files`     | table of strings        | `{}`                    | live    | no             | Variables whose value is read from a file, such as an API key. Never a Claude plan's token: a plan signs in through `claude` itself, and `CLAUDE_CODE_OAUTH_TOKEN` and the CLI's other plan-token variables are refused here, in `env` and in `inherit_env`. The file must be yours, and no other user may read or write it: the instance is not started otherwise. Names a credential: holds a file path or a variable name, never the credential itself.                                                                                                                                                |
-| `hidden_models` | array of strings        | `[]`                    | live    | no             | Model ids to leave out of the model picker.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `idle_timeout`  | duration                | `"5m"`                  | live    | no             | Close a session's process after this long with no turn running. The thread resumes in a new process on the next message. From `10s` to `7d`.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Key             | Type                    | Default                               | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------- | ----------------------- | ------------------------------------- | ------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `driver`        | string                  | the instance name                     | boot    | no             | `claude`, `codex` or `acp`. Required for any instance not named `claude`, `codex` or `mistral`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `enabled`       | boolean                 | `true`                                | live    | no             | Turn the instance off without deleting its table. Threads on a disabled instance stay readable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `display_name`  | string                  | `""`                                  | live    | no             | Label in the model picker. Empty means the instance name.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `binary`        | string                  | `"claude"`, `"codex"` or `"vibe-acp"` | live    | no             | The executable, as a path or a name looked up on `PATH`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `home`          | string                  | `""`                                  | live    | no             | The CLI's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `VIBE_HOME`: an absolute path or one under `~/`. Empty means the CLI's default. Set it to give an instance its own sign-in. An `acp` agent botd does not know has no such variable, so `home` is refused for it.                                                                                                                                                                                                                                                                                                           |
+| `args`          | array of strings        | `[]`                                  | live    | no             | Extra arguments for the CLI, one array item per argument. Only the `acp` driver passes them, to start the agent in its ACP mode, as in `args = ["acp"]`.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `env`           | table of secret strings | `{}`                                  | live    | no             | Environment variables to set. Its values are secret: botd shows the names and redacts every value, in `bot config` output, in logs and on the wire.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `inherit_env`   | array of strings        | `[]`                                  | live    | no             | Names of variables to pass through from the server's own environment. Nothing else is passed except the basics (`PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `TERM`, `TMPDIR`) and the proxy and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, in either case, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`). On Windows the basics also hold `SystemRoot`, `SystemDrive`, `USERPROFILE`, `USERNAME`, `APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ProgramFiles`, `TEMP`, `TMP`, `PATHEXT` and `ComSpec`. Names a credential: holds a file path or a variable name, never the credential itself. |
+| `env_files`     | table of strings        | `{}`                                  | live    | no             | Variables whose value is read from a file, such as an API key. Never a Claude plan's token: a plan signs in through `claude` itself, and `CLAUDE_CODE_OAUTH_TOKEN` and the CLI's other plan-token variables are refused here, in `env` and in `inherit_env`. The file must be yours, and no other user may read or write it: the instance is not started otherwise. Names a credential: holds a file path or a variable name, never the credential itself.                                                                                                                                                |
+| `hidden_models` | array of strings        | `[]`                                  | live    | no             | Model ids to leave out of the model picker.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `idle_timeout`  | duration                | `"5m"`                                | live    | no             | Close a session's process after this long with no turn running. The thread resumes in a new process on the next message. From `10s` to `7d`.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 <!-- end of generated table -->
 
@@ -351,6 +351,20 @@ narrow_below = 80
 tool_calls = "hide_successful"
 ```
 
+#### Borders, spacing and color
+
+`border` sets the lines around each pane, and `panes` how the panes sit together:
+
+- `boxed` draws a box around each pane.
+- `relaxed` draws the same boxes with a space around each one. Below 80 columns it falls back to `boxed`.
+- `compact` draws no boxes, only one line between panes, with each title on the line above its pane.
+
+`border = "none"` draws no lines but keeps the same layout, so each pane's title stays on its top edge and the focused pane still shows in color.
+
+The options bar shows each key in bold cyan and what it does in your terminal's text color, with no background, as lazygit does.
+
+The TUI draws only with your terminal's sixteen named colors and its own foreground and background, so it follows your terminal's theme, light or dark. It never sets a color of its own. To turn color off and keep only bold, dim and reverse, set `NO_COLOR` to any value, as [no-color.org](https://no-color.org) describes.
+
 ### `[keys]`
 
 Read by the client. Bindings are grouped by context: `[keys.global]` applies everywhere, and each panel or overlay has its own context. The key reference that lists every action, its contexts and its default keys is generated from the client and returns with it.
@@ -362,6 +376,97 @@ Read by the client. Bindings are grouped by context: `[keys.global]` applies eve
 | `keys.<context>.<action>` | string or array of strings | the action's default keys | live    | no             | The keys bound to an action in a context. An empty array unbinds the action. |
 
 <!-- end of generated table -->
+
+#### Default keys
+
+The TUI keeps your hands on the keyboard and works the same in every terminal. Its keys come in layers. You only need three ideas to use all of them:
+
+1. **The focused pane owns the keys.** The conversation, the composer and the task pane each have their own keys. The focused pane is drawn in your terminal's cyan, and its title is bold.
+2. **^x moves between panes, from anywhere.** Press ^x, let go, then press a direction, as with tmux's prefix. It works while you type, so you never have to leave insert mode to switch panes.
+3. **The composer is vim.** It starts in insert mode. Esc goes to normal mode, where motions, operators, text objects, visual mode, paste and undo work as in vim.
+
+The options bar at the bottom always lists the keys of the layer you are in, and `^x ?` shows every key. You can tap anything in the bar.
+
+> **Not built yet.** Rebinding keys: the TUI does not read `[keys]` yet, so the keys below are the ones it uses.
+
+#### Moving between panes
+
+Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists the pane keys. The next key does one thing and leaves the prefix:
+
+| After ^x        | What it does                                        |
+| --------------- | --------------------------------------------------- |
+| `h` `j` `k` `l` | Focus the pane to the left, below, above or right.  |
+| arrows          | The same as `h` `j` `k` `l`.                        |
+| `w` or tab      | Focus the next pane.                                |
+| `p` or space    | Switch to a session or bot, or start a session.     |
+| `P` or `:`      | Open the command palette.                           |
+| `t`             | Show or hide the task pane.                         |
+| `?`             | Show every key.                                     |
+| `q`             | Quit `bot`. The daemon and its sessions keep going. |
+| esc, any other  | Leave the prefix and do nothing.                    |
+
+The task pane is on the right and the composer is below the conversation, so `^x l` goes to the tasks, `^x h` comes back, `^x j` goes to the composer and `^x k` goes up to the conversation. At phone width, `^x l` opens the task pane over the conversation and `^x h` closes it.
+
+Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
+
+#### Switching and the command palette
+
+Two lists float over the middle of the screen, as in VS Code:
+
+- **`^x p` switches.** It lists the sessions and bots you can switch to, decisions waiting first, and starts a new session in any project or in a folder you type.
+- **`^x P` runs a command.** It lists every command `bot` has, with its keys and what it does. Type to filter, then press enter to run one. Use it to find a command without learning its keys.
+
+#### The task pane
+
+The pane on the right shows the decisions waiting on you, then a card for each task. A card's top edge shows the task's state and title: a turning spinner while it works, `!` when it waits on you, `○` when idle. Under it is what the task is doing now, such as the command it runs, and then the tree of threads working on it. A thread can start other threads, so the tree can go several levels deep.
+
+On a bot, such as `chief`, the cards are the bot's tasks: open ones first, then the last five it finished. Each task's worker threads sit under the thread that started them, and its subtasks sit under it with their own workers. A plain session has no tasks, so it is its own one task, with the threads it started and the subagents its agent ran under it. A task's chat is its first worker thread, or the bot's own thread before it has one.
+
+The decisions sit oldest first, in one list: a tool approval or question from the provider, marked `!` with its session's title; a question an agent raised, marked `?` with its words; and an item botd raised, such as `! memory unreachable`, which leaves the list once its cause is gone. Enter on an agent's question opens its session with the composer answering it. The composer's top edge shows the question and its numbered options. Type a number or an option to pick it, or any other words to answer in your own; the next message after that is a plain message again.
+
+| In the task pane | What it does                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `j` `k` `gg` `G` | Select a decision or a task.                                                                                      |
+| enter            | Open a decision's session, or the selected task's menu. An agent's question opens with the composer answering it. |
+| `d`              | Show the task's details: state, plan, changed files.                                                              |
+| `c`              | Open the task's chat with the composer ready.                                                                     |
+| `l` `h`          | Show or fold away the task's thread tree.                                                                         |
+| esc              | Go back to the conversation.                                                                                      |
+
+The task menu lists Details, Chat and every thread in the tree. Pick one with `j` `k` and enter, or press `d` or `c`. A thread botd runs opens in the main pane; a subagent opens its details, with what it was asked and what it reported. Taps work too: tap a task to open its menu, or a thread to open it. When the pane has focus, its bottom edge shows which row you are on, as `1 of 3`.
+
+The conversation shows the same tree where the agent reached other threads and tasks: `⑂ started 2 threads`, or `⑂ reached 3 threads and tasks` when it also filed subtasks or messaged threads. Each branch shows the call's state and what it reached, such as `started Read the login code`, `filed Release note` or `messaged Also check the logout page`, and a subagent shows the first line of what it reported.
+
+The spinner is the only thing that moves on screen, and only while a task you can see is working.
+
+#### Writing in the composer
+
+| In insert mode         | What it does                                       |
+| ---------------------- | -------------------------------------------------- |
+| enter                  | Send the message, or answer the open question.     |
+| shift-enter            | Start a new line.                                  |
+| alt-enter or ^j        | Start a new line, in every terminal.               |
+| ^w                     | Delete the word before the cursor.                 |
+| ^u                     | Delete to the start of the line.                   |
+| esc                    | Go to normal mode.                                 |
+| ^c                     | Interrupt the running turn.                        |
+
+Shift-enter needs a terminal that reports it. Kitty, Ghostty, WezTerm, foot and Rex do, through the keyboard protocol they share, and `bot` turns it on when the terminal answers that it has it. Elsewhere, use alt-enter or ^j.
+
+In normal mode, the composer takes vim's keys:
+
+- **Motions**, with counts: `h` `j` `k` `l`, `w` `b` `e` and `W` `B` `E`, `0` `^` `$`, `gg` `G`, and `f` `t` `F` `T` with a character.
+- **Operators** with a motion or a text object: `d` delete, `c` change, `y` copy. `dd`, `cc` and `yy` take whole lines.
+- **Text objects** after an operator or in visual mode: `iw` `aw`, `iW` `aW`, `ip` `ap`, quotes with `i"` `a"`, `i'` and ``i` ``, and brackets with `i(` or `ib`, `i[`, `i{` or `iB`, and `i<`.
+- **Shorthands**: `x` `X`, `D` `C`, `s` `S`, `Y`, `r` with a character, `J` to join lines, and `~` to switch case.
+- **Insert**: `i` `a` `I` `A`, and `o` `O` to open a line below or above.
+- **Paste and undo**: `p` `P` put back what was deleted or copied, `u` undoes and ^r redoes. Everything typed in one stay in insert mode is one change.
+- **Visual mode**: `v` selects characters and `V` whole lines. Move to grow the selection, `o` jumps to its other end, then `d`, `c`, `y`, `p`, `J` or `~` act on it.
+- **Enter** sends, and **esc** drops a count or a half-typed command. Esc does not leave the composer: `^x k` does.
+
+The composer's title shows the mode: `INSERT` in green, `NORMAL` in blue, `VISUAL` in magenta. Keys typed toward a command, such as `2d`, show on the right of its title until the command is done.
+
+> **Not built yet.** `.` to repeat, search with `/`, marks, macros and named registers. Copy and paste stay inside `bot`; the system clipboard is not used yet.
 
 #### Custom keys
 
@@ -471,7 +576,7 @@ default = "writer"
 
 ### `[ask]`
 
-Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [Quick questions](./ask.md).
+Read by the client. How `bot ask` starts a session. An ask is a plain session like any other: it is kept, listed by `bot sessions` and resumed with `bot ask -r` or `bot attach --session`. It goes to no bot, so it gets no priming and files no task. See [`bot ask`](./commands.md#bot-ask).
 
 <!-- generated from the schema: config.ask -->
 
@@ -496,7 +601,7 @@ tools = ["web", "read"]
 
 ### `[memory]`
 
-Read by the server at start. Which memory server bots use. See [Memory](./memory/index.md).
+Read by the server at start. Which memory server bots use. See [`bot memory`](./commands.md#bot-memory).
 
 <!-- generated from the schema: config.memory -->
 
@@ -513,7 +618,7 @@ server = "http://127.0.0.1:4673"
 
 ### `[botmemd]`
 
-Read by botmemd at start. How it fills a priming. The formula these keys feed is on the [botmemd](./memory/botmemd.md#how-a-priming-is-filled) page.
+Read by botmemd at start. How it fills a priming. The formula these keys feed is on the [botmemd](./botmemd.md#how-a-priming-is-filled) page.
 
 <!-- generated from the schema: config.botmemd -->
 
@@ -541,7 +646,7 @@ A bot's `id` keeps its standing thread and its history when you rename the file.
 
 A bot can also have a soul, `bots/<name>.soul.md`, a Markdown file that says how it sounds, what it values and what it will not do. A `soul` key names a shared soul file instead. See [Souls](./souls.md).
 
-A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](./skills.md) and [Marketplace](./marketplace.md). Neither is built yet.
+A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, named by a `skills` key, which the bot loads when a job calls for them. Bots, teams and skills can also come from a marketplace. See [Skills](https://github.com/odonckers/botd/blob/main/plans/skills.md) and [Marketplace](https://github.com/odonckers/botd/blob/main/plans/marketplace.md). Neither is built yet.
 
 <!-- generated from the schema: bot -->
 
@@ -556,6 +661,16 @@ A bot can have skills: Agent Skills folders in `$XDG_CONFIG_HOME/botd/skills/`, 
 | `soul`            | string | `bots/<name>.soul.md`           | The bot's soul file, relative to `$XDG_CONFIG_HOME/botd/`, and under it: no absolute path and no `..`. Empty means no soul. A file named here that does not exist is an error that names it. |
 
 <!-- end of generated table -->
+
+### Changing a bot
+
+botd looks at the `bots/` directory every two seconds and applies an added, edited or removed file without a restart, from the bot's next turn. A bot whose file names no model, options or permission mode takes them from `[threads]`, so a change there reaches it too.
+
+- A file that does not load, or names a provider instance that is not configured, is reported in the server log and leaves its bot as it was. A server that starts while the file is broken runs that bot with no soul and no instructions until it is fixed.
+- A `bots/` directory that cannot be listed changes nothing: no bot is removed because botd could not read the folder.
+- No two files may have the same `id`. botd uses the first, by name, and reports the second with both paths.
+- Change a bot's provider instance and its standing thread is archived and replaced. Changing only the model or the permission mode keeps the same thread.
+- Delete a file and the bot leaves the shell. Its threads and its memory stay.
 
 ### chief
 
@@ -595,7 +710,7 @@ The `[access]` table says what a bot may do beyond its own tasks. With no table,
 | `create_bots` | string           | `"no"`        | `no`, `ask` (you see the whole file in the decision queue before it is written) or `yes`. A new bot reports to its maker or below and never has more access than its maker. |
 | `configure`   | array of strings | `[]`          | What it may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`. A change to any `[access]` table or `ask_before` list always waits for your yes. |
 | `soul`        | string           | `"ask"`       | What happens when the bot changes its own [soul](./souls.md): `ask` (the diff waits for your yes), `tell` (written at once, and you get the diff) or `locked` (only you can change it). |
-| `skills`      | string           | `"ask"`       | What happens when the bot writes or changes a [skill](./skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
+| `skills`      | string           | `"ask"`       | What happens when the bot writes or changes a [skill](https://github.com/odonckers/botd/blob/main/plans/skills.md#bots-that-write-skills): `ask` (the folder waits for your yes), `tell` (a skill with no scripts is written at once, and you get the diff) or `locked`. |
 | `ask_before`  | array of strings | `[]`          | Steps that wait for your approval: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`.                           |
 
 `talk_to` and `delegate_to` take bot names and these groups, worked out from the bot files at each request: `manager`, `reports` (bots that report to this one), `team` (every bot below it), `peers` (bots with the same manager) and `all`.
@@ -711,25 +826,3 @@ botd also reads the XDG base directory variables:
 | `XDG_RUNTIME_DIR` | none             | `botd/` with the socket and the runtime record. Unset, these go to `$XDG_STATE_HOME/botd/run/`. |
 
 <!-- end of generated table -->
-
-## Decisions for the owner
-
-Each line is a choice this draft made, with the alternative.
-
-- `threads.permission_mode` defaults to `auto`, the provider's own automatic mode, which the owner chose. The alternatives are `auto_accept_edits`, `approval_required` and `full_access`.
-- `threads.permission_mode` is not project-scoped, so a cloned repository cannot raise its own agents' access. The alternative is to let a project file only lower it.
-- `client.autostart` from the network spec is `[hosts.<name>].autostart`, because `config_file` names no `[client]` table. The alternative is a `[client]` table.
-- `[notifications]` is read by the client, which sees every event it would notify about. The alternative is a server-side table, which needs a command hook to reach you with no client attached.
-- No notification command hook, because a command such as `curl` to a push service breaks the no-egress rule. The alternative is a `notifications.command` key.
-- Instances `claude` and `codex` exist without configuration. The alternative is that only declared instances exist.
-- Host `local` always exists, and one host may set `default = true`. The alternative is a single `default_host` key outside the `[hosts]` map.
-- Provider `args` is a TOML array. The alternative is a shell-style string.
-- Provider secrets come from `env_files` and `inherit_env`. The alternative is a secret store or keychain references.
-- The worktree folder is fixed under the XDG data directory. The alternative is a `worktrees.directory` key.
-- Automatic worktree removal never removes uncommitted changes, with no setting. The alternative is a `keep_when` choice.
-- Branch naming has two modes, `static` and `generated`. The alternative is a third, `custom`, meaning generated with instructions.
-- `git.fetch_interval` defaults to `"5m"`. The alternative is 30 seconds.
-- `[tui]`, `[keys]` and `[notifications]` keys apply live, because the client watches its own file. The alternative is boot, which makes the settings screen need a restart.
-- `-c table.key=value` is the generic flag for the command-line layer. The alternative is one flag per key.
-- `server.log_retention` and `server.default_device_role` are new keys this draft added.
-- Left out, each could be added later: a title model and title instructions, auto-settling and snoozing threads, resuming threads after a usage limit, MCP servers and disabled skills (the provider CLIs keep their own), continuing interrupted turns after a restart (the spec settles them as interrupted), pulling the base branch, sparse checkout and custom worktree layout commands, scripts that run when a thread settles, pull request merge method, removing agent credits, a bot's maximum number of workers, Claude's auto-compact window, interface language, and hidden thread tags.

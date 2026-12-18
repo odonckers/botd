@@ -6,15 +6,16 @@ use ratatui::crossterm::event::{
 };
 use ratatui::layout::{Position, Rect};
 
-use botd_client::domain::ThreadId;
+use botd_client::domain::{DecisionAnswer, DecisionId, DecisionKind, ThreadId};
+use botd_client::protocol::AgentDecision;
 
 use crate::action::{self, Action, Context, Match, Motion};
 use crate::edit;
 use crate::model::{
     Command, Data, Draft, DraftKey, Effect, Event, Focus, Mode, Model, Overlay, Screen,
 };
-use crate::side::{Hit, MenuPick};
-use crate::tasks::{Card, Target};
+use crate::side::{Hit, MenuPick, Queued};
+use crate::tasks::{Card, CardId, Target};
 use crate::transcript;
 use crate::view::{self, Pick};
 use crate::vim;
@@ -166,13 +167,19 @@ fn settle(model: &mut Model, data: &Data) {
     }
     // A decision that arrives or goes moves the tasks below it; the
     // selection stays on the task it was on.
-    let decisions = data.shell().map_or(0, |s| s.decisions.len());
+    let decisions = crate::side::queue(data.shell()).len();
     if let Some(seen) = model.seen_decisions
         && model.side_selected >= seen
     {
         model.side_selected = model.side_selected + decisions - seen;
     }
     model.seen_decisions = Some(decisions);
+    // An answer waits only while its question is open.
+    if let Some(decision) = model.answering
+        && open_question(data, decision).is_none()
+    {
+        model.answering = None;
+    }
     let choices = crate::side::choices(model, data);
     model.side_selected = model.side_selected.min(choices.saturating_sub(1));
     // A task menu closes with its task, and keeps its selection on a row.
@@ -541,6 +548,32 @@ fn movement(
     }
 }
 
+/// The agent's question with this id, while it waits for an answer.
+pub fn open_question<'a>(data: &Data<'a>, decision: DecisionId) -> Option<&'a AgentDecision> {
+    data.shell()?
+        .agent_decisions
+        .iter()
+        .find(|d| d.decision == decision && d.kind == DecisionKind::Question)
+}
+
+/// An answer typed for a question: one of its options, by number or by
+/// its words, or else the person's own words.
+fn decision_answer(options: &[String], text: &str) -> DecisionAnswer {
+    let picked = text
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| options.get(n.checked_sub(1)?))
+        .or_else(|| options.iter().find(|o| o.eq_ignore_ascii_case(text)));
+    match picked {
+        Some(option) => DecisionAnswer::Choose {
+            option: option.clone(),
+        },
+        None => DecisionAnswer::Text {
+            text: text.to_owned(),
+        },
+    }
+}
+
 fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
     let Some(draft) = model.draft() else {
         return Vec::new();
@@ -554,9 +587,20 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
             let thread = *thread;
             let answer = answerable_request(model, data)
                 .and_then(|r| Some((r.id(), transcript::answer_text(r.details(), &text)?)));
-            let command = match answer {
-                Some((request, answer)) => Command::Answer { request, answer },
-                None => Command::Message(text),
+            let question = model
+                .answering
+                .and_then(|d| open_question(data, d))
+                .filter(|d| d.thread == thread);
+            let command = match (answer, question) {
+                (Some((request, answer)), _) => Command::Answer { request, answer },
+                (None, Some(question)) => {
+                    model.answering = None;
+                    Command::Decide {
+                        decision: question.decision,
+                        answer: decision_answer(&question.options, &text),
+                    }
+                }
+                (None, None) => Command::Message(text),
             };
             Effect::Send { thread, command }
         }
@@ -668,11 +712,15 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
             open(model, row.pick);
         }
         Context::Side => {
-            if let Some(decision) = data
-                .shell()
-                .and_then(|s| s.decisions.get(model.side_selected))
-            {
-                open(model, Pick::Thread(decision.thread));
+            let queue = crate::side::queue(data.shell());
+            if let Some(&queued) = queue.get(model.side_selected) {
+                open(model, Pick::Thread(queued.thread()));
+                if let Queued::Agent(d) = queued
+                    && d.kind == DecisionKind::Question
+                {
+                    model.answering = Some(d.decision);
+                    insert_mode(model);
+                }
             } else if let Some(card) = crate::side::selected_card(model, data) {
                 model.overlay = Some(Overlay::Task {
                     card: card.id,
@@ -694,11 +742,15 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
             match pick {
                 MenuPick::Details => {
                     model.overlay = Some(Overlay::Details {
-                        target: card.root.target,
+                        target: card.id.target(),
                         scroll: 0,
                     });
                 }
-                MenuPick::Chat => chat(model, card.id.chat()),
+                MenuPick::Chat => {
+                    if let Some(thread) = card.chat {
+                        chat(model, thread);
+                    }
+                }
                 MenuPick::Open(target) => open_target(model, target),
             }
         }
@@ -712,15 +764,15 @@ fn task_action(model: &mut Model, action: Action, data: &Data) {
         Action::Details => {
             if let Some(card) = acted_card(model, data) {
                 model.overlay = Some(Overlay::Details {
-                    target: card.root.target,
+                    target: card.id.target(),
                     scroll: 0,
                 });
             }
         }
         Action::Chat => {
             let thread = match model.overlay {
-                Some(Overlay::Details { target, .. }) => Some(details_thread(target)),
-                _ => acted_card(model, data).map(|c| c.id.chat()),
+                Some(Overlay::Details { target, .. }) => details_thread(model, data, target),
+                _ => acted_card(model, data).and_then(|c| c.chat),
             };
             if let Some(thread) = thread {
                 chat(model, thread);
@@ -770,21 +822,29 @@ fn open_target(model: &mut Model, target: Target) {
             model.overlay = None;
             open(model, Pick::Thread(thread));
         }
+        Target::Task(task) => {
+            model.overlay = Some(Overlay::Task {
+                card: CardId::Task(task),
+                selected: 0,
+            });
+        }
         Target::Agent { .. } => {
             model.overlay = Some(Overlay::Details { target, scroll: 0 });
         }
     }
 }
 
-/// The thread a details overlay belongs to.
-const fn details_thread(target: Target) -> ThreadId {
+/// The thread a details overlay's chat is in.
+fn details_thread(model: &Model, data: &Data, target: Target) -> Option<ThreadId> {
     match target {
-        Target::Thread(thread) | Target::Agent { thread, .. } => thread,
+        Target::Thread(thread) | Target::Agent { thread, .. } => Some(thread),
+        Target::Task(task) => crate::tasks::card(model, data, CardId::Task(task))?.chat,
     }
 }
 
 fn open(model: &mut Model, pick: Pick) {
     model.scroll = 0;
+    model.answering = None;
     model.vim = crate::model::Vim::default();
     if !view::is_wide(model) {
         model.side_toggled = false;
@@ -919,7 +979,7 @@ fn tap_side(model: &mut Model, data: &Data, side: Rect, (x, y): (u16, u16)) {
         return;
     }
     let at = first + usize::from(y - inner.y);
-    let decisions = data.shell().map_or(0, |s| s.decisions.len());
+    let decisions = crate::side::queue(data.shell()).len();
     match rows.get(at).and_then(|r| r.hit) {
         Some(Hit::Decision(n)) => {
             model.side_selected = n;

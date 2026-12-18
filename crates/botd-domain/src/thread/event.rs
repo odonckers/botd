@@ -2,10 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TurnId};
+use super::decision::{DecisionAnswer, DecisionKind};
+use crate::id::{
+    DecisionId, InboxId, ItemId, NativeThreadRef, ProviderInstanceId, RequestId, TaskId, TurnId,
+};
 use crate::vocab::{
-    ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent, RequestDetails,
-    RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage, UserMessage,
+    InboxSource, ItemOutcome, ModelSelection, PermissionMode, Priming, ProviderContent,
+    RequestDetails, RequestResolution, ThreadRole, ThreadSpec, TurnCheckpoint, TurnOutcome, Usage,
+    UserMessage,
 };
 
 /// What happened to a thread. Stored forever.
@@ -40,11 +44,51 @@ pub enum ThreadEvent {
         provider: ProviderInstanceId,
         native: NativeThreadRef,
     },
-    /// A user message and the turn it queues.
+    /// Something for the thread to read, held in its inbox until the thread
+    /// is free to. A turn that carries it delivers it.
+    InboxQueued {
+        item: InboxId,
+        source: InboxSource,
+        text: String,
+    },
+    /// The thread gave up on an item before any turn delivered it: its
+    /// turn was cancelled, or what it is about ended. It is never read.
+    InboxDropped {
+        item: InboxId,
+    },
+    /// A question for the person, or an item that needs them to act. It is
+    /// open until [`ThreadEvent::DecisionAnswered`] or
+    /// [`ThreadEvent::DecisionWithdrawn`].
+    DecisionRaised {
+        decision: DecisionId,
+        #[serde(flatten)]
+        kind: DecisionKind,
+        /// The task the decision is about.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<TaskId>,
+        question: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+    },
+    /// The person answered. The `InboxQueued` that carries the answer to the
+    /// thread follows in the same batch.
+    DecisionAnswered {
+        decision: DecisionId,
+        answer: DecisionAnswer,
+    },
+    /// The decision is no longer needed: its agent took it back, its task
+    /// ended, or the cause of an attention item is gone.
+    DecisionWithdrawn {
+        decision: DecisionId,
+    },
+    /// A user message and the turn it queues. A turn that delivers an inbox
+    /// item `carries` it, and its message is the item's text.
     TurnQueued {
         turn: TurnId,
         item: ItemId,
         message: UserMessage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        carries: Option<InboxId>,
     },
     /// A client cancelled a queued turn. It never starts, and the turns
     /// queued after it move up.

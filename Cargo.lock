@@ -127,6 +127,7 @@ dependencies = [
  "botd-config",
  "botd-engine",
  "botd-os",
+ "botd-provider-acp",
  "botd-provider-claude",
  "botd-provider-codex",
  "botd-server",
@@ -186,6 +187,8 @@ dependencies = [
  "botd-provider",
  "botd-store",
  "botd-vcs",
+ "schemars",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -247,6 +250,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "botd-provider-acp"
+version = "0.1.0"
+dependencies = [
+ "botd-provider",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml_edit",
+ "uuid",
+]
+
+[[package]]
 name = "botd-provider-claude"
 version = "0.1.0"
 dependencies = [
@@ -275,6 +291,10 @@ dependencies = [
  "botd-engine",
  "botd-os",
  "botd-protocol",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "rustix",
  "serde",
  "serde_json",

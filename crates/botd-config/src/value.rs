@@ -809,7 +809,7 @@ choice! {
         ConventionalCommits = "conventional_commits",
         Custom = "custom",
     }
-    Driver { Claude = "claude", Codex = "codex" }
+    Driver { Claude = "claude", Codex = "codex", Acp = "acp" }
     Rex { Auto = "auto", Off = "off" }
     Border { Rounded = "rounded", Plain = "plain", Thick = "thick", Double = "double", None = "none" }
     Panes { Relaxed = "relaxed", Boxed = "boxed", Compact = "compact" }
