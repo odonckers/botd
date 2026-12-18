@@ -29,6 +29,6 @@ pub use env::Environment;
 pub use event::{ProviderEvent, SessionStatus, ThreadDisposition};
 
 pub use process::{
-    LedgerEntry, OwnedProcess, ProcessLedger, ProgramSpec, Reaped, STDERR_KEPT, ServerInstanceId,
-    StartTime, Stderr, start_time,
+    AGENT_MARKER, LedgerEntry, OwnedProcess, ProcessLedger, ProgramSpec, Reaped, STDERR_KEPT,
+    ServerInstanceId, StartTime, Stderr, start_time,
 };

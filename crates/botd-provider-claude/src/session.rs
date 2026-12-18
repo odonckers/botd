@@ -109,6 +109,9 @@ struct Inner {
     acks: Mutex<BTreeMap<String, AckSender>>,
     next_id: AtomicU64,
     process: Mutex<Option<OwnedProcess>>,
+    /// The folder of botd's skills the process loaded, removed with the
+    /// session.
+    plugin: Mutex<Option<skills::PluginFolder>>,
     /// Whether a reader task owns the end of the event channel.
     reading: AtomicBool,
     /// What the process wrote to stderr before it exited.
@@ -127,6 +130,7 @@ pub struct ClaudeSession {
 impl Drop for ClaudeSession {
     fn drop(&mut self) {
         drop(lock(&self.inner.process).take());
+        drop(lock(&self.inner.plugin).take());
     }
 }
 
@@ -149,6 +153,7 @@ impl ClaudeSession {
             acks: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
             process: Mutex::new(None),
+            plugin: Mutex::new(None),
             reading: AtomicBool::new(false),
             exit_stderr: Mutex::new(String::new()),
             events: Mutex::new(Some(tx)),
@@ -216,6 +221,7 @@ impl Inner {
         if let Some(process) = process {
             process.terminate(grace).await;
         }
+        drop(lock(&self.plugin).take());
     }
 
     /// Why the process exited, for a call that needed it alive.
@@ -298,10 +304,14 @@ impl ClaudeSession {
         let native = NativeThreadRef(session_id.clone());
         let effort = effort_of(&request.model)?;
         no_bypass(&inner.launch, request.permission_mode)?;
-        let plugin = skills::write(request.thread, &inner.launch.skills)
-            .map_err(|e| ProviderError::Failed(format!("writing botd's skills: {e}")))?
-            .map(|dir| skills::plugin_args(&dir))
+        let folder = skills::write(&inner.launch.ledger, &inner.launch.skills)
+            .map_err(|e| ProviderError::Failed(format!("writing botd's skills: {e}")))?;
+        let plugin = folder
+            .as_ref()
+            .map(|folder| skills::plugin_args(folder.path()))
             .unwrap_or_default();
+        // Kept from here, so it goes with the session however it ends.
+        *lock(&inner.plugin) = folder;
         let mut process = inner
             .launch
             .ledger

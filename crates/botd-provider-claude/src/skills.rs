@@ -1,15 +1,16 @@
 //! Hands botd's skills to Claude Code as a plugin folder.
 //!
 //! The CLI takes skills from a plugin directory given with `--plugin-dir`.
-//! The folder lives under the machine's temporary directory, private to the
-//! user, so that nothing is ever written into the user's project.
+//! The folder is made inside botd's own private folder, which no other user
+//! can enter or pre-create, and is removed when the session that has it
+//! closes, so that nothing is ever written into the user's project or left
+//! in a folder every user shares.
 
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use botd_provider::Skill;
-use botd_provider::domain::ThreadId;
+use botd_provider::{ProcessLedger, Skill};
 
 /// The plugin's name; its skills show as `botd:<skill>`.
 const PLUGIN: &str = "botd";
@@ -19,24 +20,32 @@ pub fn plugin_args(dir: &Path) -> Vec<OsString> {
     vec!["--plugin-dir".into(), dir.into()]
 }
 
-/// The private folder the thread's plugin is written to.
-fn root(thread: ThreadId) -> PathBuf {
-    let uid = rustix::process::geteuid().as_raw();
-    std::env::temp_dir()
-        .join(format!("botd-skills-{uid}"))
-        .join(thread.to_string())
+/// A plugin folder that is removed when it is dropped.
+pub struct PluginFolder(PathBuf);
+
+impl PluginFolder {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
 }
 
-/// Writes `skills` as a plugin for `thread` and returns its folder, or
-/// `None` when there is nothing to hand over. The folder is made again each
-/// time, so it holds exactly these skills.
-pub fn write(thread: ThreadId, skills: &[Skill]) -> io::Result<Option<PathBuf>> {
+impl Drop for PluginFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Writes `skills` as a plugin in a folder of its own, and returns it, or
+/// `None` when there is nothing to hand over. Each call makes a new folder,
+/// so a thread opened twice at once has two.
+pub fn write(ledger: &ProcessLedger, skills: &[Skill]) -> io::Result<Option<PluginFolder>> {
     if skills.is_empty() {
         return Ok(None);
     }
-    let dir = root(thread);
-    write_into(&dir, skills)?;
-    Ok(Some(dir))
+    let dir = ledger.scratch_folder("skills")?;
+    let folder = PluginFolder(dir);
+    write_into(&folder.0, skills)?;
+    Ok(Some(folder))
 }
 
 fn write_into(dir: &Path, skills: &[Skill]) -> io::Result<()> {
@@ -100,6 +109,42 @@ mod tests {
 
     #[test]
     fn no_skills_write_nothing() {
-        assert_eq!(write(ThreadId::from_u128(1), &[]).unwrap(), None);
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger = ProcessLedger::open(
+            &tmp.path().join("ledger"),
+            botd_provider::ServerInstanceId::random(),
+        )
+        .unwrap();
+        assert!(write(&ledger, &[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_folder_is_private_its_own_and_gone_when_dropped() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger = ProcessLedger::open(
+            &tmp.path().join("ledger"),
+            botd_provider::ServerInstanceId::random(),
+        )
+        .unwrap();
+        let skill = Skill {
+            name: "botd".to_owned(),
+            description: "d".to_owned(),
+            body: "b".to_owned(),
+        };
+        let one = write(&ledger, std::slice::from_ref(&skill))
+            .unwrap()
+            .unwrap();
+        let two = write(&ledger, std::slice::from_ref(&skill))
+            .unwrap()
+            .unwrap();
+        assert_ne!(one.path(), two.path());
+        let mode = std::fs::metadata(one.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+        assert!(one.path().starts_with(tmp.path()));
+        let gone = one.path().to_owned();
+        drop(one);
+        assert!(!gone.exists());
+        assert!(two.path().join("skills/botd/SKILL.md").exists());
     }
 }

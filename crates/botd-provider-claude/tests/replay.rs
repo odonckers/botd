@@ -117,213 +117,9 @@ fn play(script: &str) -> ! {
 }
 
 /// One test's stand-in: its folder, ledger and driver.
-struct Rig {
-    dir: TempDir,
-    ledger: Arc<ProcessLedger>,
-    driver: Arc<dyn ProviderDriver>,
-}
-
-impl Rig {
-    fn new(script: &str) -> Self {
-        Self::with(script, &[])
-    }
-
-    fn with(script: &str, extra: &[(&str, &str)]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let wrapper = dir.path().join("claude");
-        std::fs::write(&wrapper, WRAPPER).unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(script);
-        let exe = std::env::current_exe().unwrap();
-        let path = |name: &str| dir.path().join(name).into_os_string();
-        let mut env: Vec<(OsString, OsString)> = vec![
-            ("PATH".into(), "/usr/bin:/bin".into()),
-            (SCRIPT_ENV.into(), fixture.into_os_string()),
-            (LOG_ENV.into(), path("received.jsonl")),
-            ("BOTD_STANDIN_ARGS".into(), path("args")),
-            ("BOTD_STANDIN_EXE".into(), exe.into_os_string()),
-            ("BOTD_STANDIN_VERSION".into(), "2.1.348".into()),
-            ("BOTD_STANDIN_LOGGED_IN".into(), "true".into()),
-            // What a parent Claude Code session exports.
-            ("CLAUDECODE".into(), "1".into()),
-            ("CLAUDE_CODE_SESSION_ID".into(), "parent".into()),
-            ("CLAUDE_CODE_PROJECTS_SESSION".into(), "1".into()),
-        ];
-        for (name, value) in extra {
-            env.retain(|(n, _)| n != name);
-            env.push(((*name).into(), (*value).into()));
-        }
-        let ledger = ProcessLedger::open(&dir.path().join("ledger"), ServerInstanceId::random())
-            .expect("ledger");
-        let driver = botd_provider_claude::driver(
-            ProviderInstanceId("claude".to_owned()),
-            wrapper,
-            &Environment {
-                inherited: env,
-                configured: Vec::new(),
-            },
-            Arc::clone(&ledger),
-        );
-        Self {
-            dir,
-            ledger,
-            driver,
-        }
-    }
-
-    async fn open(&self) -> Session {
-        self.driver
-            .open_session(OpenSession {
-                cwd: self.dir.path().to_owned(),
-                thread: THREAD,
-                trusted: false,
-                tools: None,
-                skills: Vec::new(),
-            })
-            .await
-            .expect("opens")
-    }
-
-    fn args(&self) -> Vec<String> {
-        std::fs::read_to_string(self.dir.path().join("args"))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
-
-    /// What the stand-in read on stdin, one JSON value per line.
-    fn received(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.dir.path().join("received.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap_or_else(|_| Value::String(l.to_owned())))
-            .collect()
-    }
-}
-
-const THREAD: ThreadId = ThreadId::from_u128(7);
-const TURN: TurnId = TurnId::from_u128(1);
-
-fn model(name: &str) -> ModelSelection {
-    ModelSelection {
-        model: ModelId(name.to_owned()),
-        options: BTreeMap::new(),
-    }
-}
-
-fn ensure(resume: Option<&str>) -> EnsureThread {
-    EnsureThread {
-        thread: THREAD,
-        model: model("sonnet"),
-        permission_mode: PermissionMode::ApprovalRequired,
-        tools: botd_provider::domain::Tools::all(),
-        resume: resume.map(|r| NativeThreadRef(r.to_owned())),
-    }
-}
-
-fn turn(text: &str) -> TurnInput {
-    nth_turn(1, text)
-}
-
-fn nth_turn(n: u128, text: &str) -> TurnInput {
-    TurnInput {
-        thread: THREAD,
-        turn: TurnId::from_u128(n),
-        message: UserMessage {
-            text: text.to_owned(),
-            attachments: vec![],
-        },
-        model: model("sonnet"),
-        permission_mode: PermissionMode::ApprovalRequired,
-    }
-}
-
-/// Takes events until one matches, and returns all of them.
-async fn until(
-    events: &mut mpsc::Receiver<ProviderEvent>,
-    done: impl Fn(&ProviderEvent) -> bool,
-) -> Vec<ProviderEvent> {
-    let mut seen = Vec::new();
-    tokio::time::timeout(WAIT, async {
-        while let Some(event) = events.recv().await {
-            let last = done(&event);
-            seen.push(event);
-            if last {
-                return;
-            }
-        }
-        panic!("the channel ended first: {seen:?}");
-    })
-    .await
-    .unwrap_or_else(|_| panic!("timed out"));
-    seen
-}
-
-fn ended(event: &ProviderEvent) -> bool {
-    matches!(event, ProviderEvent::TurnEnded { .. })
-}
-
-fn ended_turn(n: u128) -> impl Fn(&ProviderEvent) -> bool {
-    move |e| matches!(e, ProviderEvent::TurnEnded { turn, .. } if *turn == TurnId::from_u128(n))
-}
-
-/// The assistant text items of the events.
-fn replies(events: &[ProviderEvent]) -> Vec<(TurnId, String)> {
-    events
-        .iter()
-        .filter_map(|e| match e {
-            ProviderEvent::Item {
-                turn,
-                content: ProviderContent::AssistantMessage { text },
-                ..
-            } => Some((*turn, text.clone())),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Runs turn 1, then turn 2, and returns every event of both.
-async fn two_turns(session: &mut Session, second: &str) -> Vec<ProviderEvent> {
-    session.runtime.ensure_thread(ensure(None)).await.unwrap();
-    session
-        .runtime
-        .start_turn(nth_turn(1, "first"))
-        .await
-        .unwrap();
-    let mut events = until(&mut session.events, ended_turn(1)).await;
-    session
-        .runtime
-        .start_turn(nth_turn(2, second))
-        .await
-        .unwrap();
-    events.extend(until(&mut session.events, ended_turn(2)).await);
-    events
-}
-
-/// The answers botd sent to the CLI's control requests.
-fn answers(rig: &Rig) -> Vec<Value> {
-    rig.received()
-        .into_iter()
-        .filter(|v| v["type"] == "control_response")
-        .map(|v| v["response"].clone())
-        .collect()
-}
-
-/// Closes the session and checks the channel ended and no process is left.
-async fn close(rig: &Rig, mut session: Session) {
-    tokio::time::timeout(WAIT, session.runtime.close())
-        .await
-        .expect("close returns");
-    tokio::time::timeout(WAIT, async {
-        while session.events.recv().await.is_some() {}
-    })
-    .await
-    .expect("the channel ends");
-    assert_eq!(rig.ledger.entries().unwrap(), vec![], "a process was left");
-}
+#[path = "replay/rig.rs"]
+mod rig;
+use rig::*;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_runs_through_a_real_process_and_the_child_gets_no_parent_session() {
@@ -944,6 +740,34 @@ async fn effort_is_passed_as_the_clis_flag_and_other_options_are_refused() {
     let at = args.iter().position(|a| a == "--effort").expect("--effort");
     assert_eq!(args[at + 1], "high");
     close(&rig, session).await;
+}
+
+/// The skills botd hands an agent reach the CLI as `--plugin-dir`, in a folder
+/// only its owner can open, and the folder is gone once the session closes.
+#[tokio::test(flavor = "multi_thread")]
+async fn skills_reach_the_cli_as_a_private_plugin_folder_that_goes_with_the_session() {
+    use std::os::unix::fs::MetadataExt as _;
+    let rig = Rig::new("turn.script");
+    let skill = botd_provider::Skill {
+        name: "botd".to_owned(),
+        description: "Use botd.".to_owned(),
+        body: "Text.".to_owned(),
+    };
+    let session = rig.open_with(vec![skill]).await;
+    session.runtime.ensure_thread(ensure(None)).await.unwrap();
+    let args = rig.args();
+    let at = args
+        .iter()
+        .position(|a| a == "--plugin-dir")
+        .expect("--plugin-dir");
+    let folder = PathBuf::from(&args[at + 1]);
+    assert!(
+        folder.starts_with(rig.dir.path().join("ledger")),
+        "{folder:?}"
+    );
+    assert_eq!(std::fs::metadata(&folder).unwrap().mode() & 0o077, 0);
+    close(&rig, session).await;
+    assert!(!folder.exists(), "the folder outlived the session");
 }
 
 /// N2. The CLI refuses to bypass permissions as root, so full access is not

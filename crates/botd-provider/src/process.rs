@@ -64,8 +64,17 @@ pub const STDERR_KEPT: usize = 16 * 1024;
 /// How many set-aside unreadable entries [`ProcessLedger::reap`] keeps.
 const UNREADABLE_KEPT: usize = 16;
 
+/// The variable set, to `1`, in the environment of every process botd runs
+/// for a thread, whatever the provider. A `bot` command that finds it knows
+/// an agent runs it, and does not change files on its own word.
+pub const AGENT_MARKER: &str = "BOTD_AGENT";
+
 /// The line that releases the gate.
 const RELEASE: &[u8] = b"go\n";
+
+/// The folder of the ledger that holds what a session needs for as long as it
+/// runs.
+const SCRATCH: &str = "scratch";
 
 /// The file whose lock marks the folder's live owner.
 const OWNER_LOCK: &str = "owner.lock";
@@ -225,11 +234,36 @@ impl ProcessLedger {
             }
             Err(fs::TryLockError::Error(e)) => return Err(e),
         }
+        // The folder has one owner at a time, so what an earlier server left
+        // in its scratch folder is nobody's.
+        match fs::remove_dir_all(dir.join(SCRATCH)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
         Ok(Arc::new(Self {
             dir: dir.to_owned(),
             server,
             _owner: owner,
         }))
+    }
+
+    /// A new, empty folder for `purpose` inside the ledger's own, which only
+    /// the user can enter, and which no other user can create or replace
+    /// the way a folder under a shared temporary directory can. It is named
+    /// for the caller to remove when it is done, and a server that opens the
+    /// ledger later removes what is left.
+    pub fn scratch_folder(&self, purpose: &str) -> io::Result<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let dir = self
+            .dir
+            .join(SCRATCH)
+            .join(format!("{purpose}-{}", uuid::Uuid::new_v4().simple()));
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        Ok(dir)
     }
 
     pub const fn server(&self) -> ServerInstanceId {
@@ -316,8 +350,12 @@ impl ProcessLedger {
     /// disk) run on a blocking thread. If the returned future is dropped
     /// part way, the program never runs: the process is killed and its
     /// entry removed, at the latest when the blocking step returns.
-    pub async fn spawn(self: &Arc<Self>, spec: ProgramSpec) -> io::Result<OwnedProcess> {
+    pub async fn spawn(self: &Arc<Self>, mut spec: ProgramSpec) -> io::Result<OwnedProcess> {
         check_program(&spec.program)?;
+        if spec.thread.is_some() {
+            spec.env.retain(|(name, _)| name != AGENT_MARKER);
+            spec.env.push((AGENT_MARKER.into(), "1".into()));
+        }
         let program = spec.program.to_string_lossy().into_owned();
         let thread = spec.thread;
         let mut command = Command::new("/bin/sh");

@@ -214,6 +214,24 @@ fn write_entry(dir: &Path, name: &str, pid: i32, start_time: &str) -> serde_json
     entry
 }
 
+/// A program started for a thread knows it is an agent: it is told so by the
+/// environment, whatever the provider.
+#[test]
+fn a_program_for_a_thread_carries_the_agent_marker_and_others_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    runtime().block_on(async {
+        let ledger = ProcessLedger::open(dir.path(), ServerInstanceId::random()).unwrap();
+        let mut spec = shell("echo \"marker=${BOTD_AGENT-unset}\"");
+        spec.env
+            .retain(|(name, _)| name != botd_provider::AGENT_MARKER);
+        let mut plain = ledger.spawn(spec.clone()).await.unwrap();
+        assert_eq!(read_line(&mut plain).await, "marker=unset");
+        spec.thread = Some(botd_provider::domain::ThreadId::from_u128(1));
+        let mut agent = ledger.spawn(spec).await.unwrap();
+        assert_eq!(read_line(&mut agent).await, "marker=1");
+    });
+}
+
 #[test]
 fn closing_a_process_kills_its_whole_group_and_removes_its_entry() {
     let dir = tempfile::tempdir().unwrap();
