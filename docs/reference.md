@@ -3,7 +3,7 @@ title: Reference
 description: "What botd itself does, for lookups mid-task: every command, setting and key, the soul file, each provider, and the memory server botd ships."
 ---
 
-These pages describe botd as it is built, for looking something up while you work. What any implementation of botd's protocols must do is in [Specifications](./specs/index.md).
+These pages describe botd as it is built, for looking something up while you work. What any implementation of botd's protocols must do is in [Protocols](./protocols/index.md#specifications).
 
 - [Commands](./commands.md): every command `bot`, `botd` and `botmemd` take, with what each does and an example.
 - [Configuration](./configuration.md): where botd keeps its files, how settings are layered and reloaded, every setting with its type and default, and the TUI's keys and look.

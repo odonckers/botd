@@ -10,7 +10,7 @@ mode: custom
 
 Agents as a part of your operating system, not an app. botd runs your agents as a service that any front end, program or other agent can reach through open protocols, with memory that belongs to you.
 
-[Install](./install.md) [Why a daemon](./why.md)
+[Install botd](./install.md) [Why a daemon](./why.md)
 
 </div>
 
@@ -18,12 +18,14 @@ botd runs in the background on your machine and drives the coding agents you alr
 
 ## Where to start
 
-- **Trying botd?** [Install](./install.md) it, then [hand your first task to a bot](./first-task.md).
-- **Deciding whether it is for you?** [Why botd is a daemon](./why.md) makes the case, and [Concepts](./concepts.md) names the parts.
-- **Getting something done?** [Working with bots](./working-with-bots.md) shows how a day goes, and [Commands](./commands.md) lists every command `bot` has.
-- **Looking something up?** [Reference](./reference.md) has every setting and key.
-- **Building your own front end, daemon or memory server?** [Build on botd](./build/index.md) starts you off, and the [Specifications](./specs/index.md) define each protocol botd speaks.
-- **Contributing?** [Layers and protocols](./architecture.md) draws the layers, and [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
+The docs have four sections, in the order most readers need them:
+
+- **[Basics](./basics.md)**: install botd, hand a bot its first task, set up your bots, and work with them day to day.
+- **[Architecture](./concepts.md)**: the parts botd is made of, [why it is a daemon](./why.md), and its layers and protocols.
+- **[Reference](./reference.md)**: every command, setting, provider and file, for looking something up.
+- **[Protocols](./protocols/index.md)**: build your own front end, daemon or memory server, and the specifications each one follows.
+
+Contributing? [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
 
 > **Status: early.** Sessions, bots, tasks and memory work today. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works and what comes next.
 

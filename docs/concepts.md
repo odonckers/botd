@@ -1,5 +1,5 @@
 ---
-title: Concepts
+title: Architecture
 description: "The few things botd is made of: the daemon, bots, tasks, threads and sessions, the front ends that attach, and the words the rest of the docs use for them."
 ---
 
@@ -107,6 +107,6 @@ A provider is where a thread's model comes from. botd drives the agents you are 
 
 ## Next
 
-- [Why botd is a daemon](./why.md): the case for agents as a service of the operating system.
+- [Why a daemon](./why.md): the case for agents as a service of the operating system.
 - [Layers and protocols](./architecture.md): how front ends, the daemon, agents and memory connect, and the crates behind them.
-- [Working with bots](./working-with-bots.md): how working with bots feels day to day.
+- [Work with bots](./working-with-bots.md): how working with bots feels day to day.

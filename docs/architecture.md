@@ -44,7 +44,7 @@ flowchart TB
 
 ## Bots, tasks, threads and sessions
 
-The engine runs bots, the tasks handed to them, the threads that do the work, and plain sessions. [Concepts](./concepts.md) draws how they relate and defines each one.
+The engine runs bots, the tasks handed to them, the threads that do the work, and plain sessions. [Architecture](./concepts.md) draws how they relate and defines each one.
 
 ## The protocols
 

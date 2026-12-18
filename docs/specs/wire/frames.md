@@ -1,5 +1,5 @@
 ---
-title: Frames
+title: Wire frames
 description: Every frame type, request method and error code in version 1 of the botd wire protocol, with the fields each one carries and its rules.
 ---
 
@@ -9,7 +9,7 @@ Each section names one frame by its `type`. Fields marked optional are left out 
 
 ### hello
 
-The client's first frame. See [Framing](./framing.md#hello).
+The client's first frame. See [Wire framing](./framing.md#hello).
 
 ### request
 
@@ -73,7 +73,7 @@ An observer may send the calls that read only. Only an operator may send the oth
 {"type":"request","id":15,"body":{"method":"bot_command","bot":"0193a1c0-0d44-5b2e-9f10-4a5b6c7d8e9f","command_id":"01938a6e-8d3c-7a4e-8f52-3b6c7d8e9f01","command":{"command":"cancel_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}}
 ```
 
-A task is a described chunk of work that one bot owns. [Concepts](../../concepts.md#tasks-and-threads) says what the bot does with it. The server keeps a task on its bot's own stream, so a task's events are the bot's events.
+A task is a described chunk of work that one bot owns. [Architecture](../../concepts.md#tasks-and-threads) says what the bot does with it. The server keeps a task on its bot's own stream, so a task's events are the bot's events.
 
 `submit_task` hands the bot work. `bot` is the name of a bot. When it is absent the server uses the bot `describe_server` names as `default_bot`. `project` says where the work happens, and is one of `{"kind":"name","name":"…"}`, the title of a project the server knows (the oldest such project when several share it), and `{"kind":"path","path":"…"}`, an absolute path to a directory on the server's machine. A path names the project whose root it is, and the server opens a project for it when it has none. When `project` is absent the task has no project of its own, and the worker threads the bot starts for it run in the bot's home. `prompt` is the work, in the person's words. `title` is a line to show for the task, and defaults to the first line of the prompt, cut at 120 characters. A title of more than 120 characters, or a prompt of more than 20,000, fails with `malformed`. The answer is `task_submitted`, with the `task` id and the `bot` id. The task id is derived from `command_id`, so a client that sends the request again under the same id gets the same task, and the server files one task. The task starts in the `queued` phase (a task the bot makes when it files a capture, and a subtask, start `working`, since the bot has already taken them), and the response says nothing about whether the bot has taken it up: the task's phase does, in the shell.
 
@@ -162,13 +162,13 @@ Lets the server send `frames` more ephemeral frames on a subscription. The serve
 
 ### heartbeat
 
-See [Framing](./framing.md#heartbeats).
+See [Wire framing](./framing.md#heartbeats).
 
 ## Server to client
 
 ### hello
 
-The server's answer to the client's hello. See [Framing](./framing.md#hello).
+The server's answer to the client's hello. See [Wire framing](./framing.md#hello).
 
 ### response
 
@@ -307,4 +307,4 @@ The server ended a subscription, and the client must take it again from a snapsh
 
 ### heartbeat
 
-See [Framing](./framing.md#heartbeats).
+See [Wire framing](./framing.md#heartbeats).
