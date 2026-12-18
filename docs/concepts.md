@@ -119,6 +119,7 @@ A provider is where a thread's model comes from. botd drives the agents you are 
 | --- | --- |
 | activity log | Every step botd took: prompts, replies, tool calls, waits and decisions, in PostgreSQL. See [`bot log`](./commands.md#bot-log). |
 | agent | The program that does a thread's thinking and work, such as Claude Code. botd drives it and never replaces it. |
+| address | The name of a person or a bot, as `name@daemon`, such as `chief@home-mac`. Every message, event and step names its author by one. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | agent tool endpoint | How an agent in a bot's thread calls back into botd. See [Agent tool endpoint](./specs/agent-tools.md). |
 | bot | A named agent with a soul and a memory, declared in a bot file. |
 | bot file | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`, the file that declares a bot. See [Configuration](./configuration.md#bot-files). |
@@ -129,6 +130,7 @@ A provider is where a thread's model comes from. botd drives the agents you are 
 | decision | A question that waits on you, from an agent or a provider, in the decision queue. Answer with `bot decide`. |
 | front end | Any program that attaches to the daemon, such as `bot` or the Raycast extension. |
 | memory server | The service a bot remembers through, botmemd unless you name another. See [Bot memory](./botmemd.md). |
+| origin | Who wrote an event or a step (its author's address), how it came in, and whom it acts for. botd fills it in, and a client or an agent cannot set it. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | priming | What a bot reads from its memory before each turn. See [Priming](./specs/priming.md). |
 | profile | A named preset for threads: model, instructions, permission mode and tools. See [Configuration](./configuration.md#profile-files). |
 | project | A folder where work happens: a repository, a folder of notes, anything. |

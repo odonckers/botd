@@ -37,6 +37,8 @@ The client picks `id`, and must not reuse it on a connection while that request 
 
 A command id the server has already seen returns the first outcome and changes nothing. A client whose command has an unknown outcome sends it again under the same id.
 
+A request never names its author. The server writes the [origin](#origins) of everything it commits from what it knows of the connection, and ignores an `origin`, `author`, `via` or `on_behalf_of` field a client sends, in a frame or in a command, as it ignores any field it does not know.
+
 A subscription's `target` is one of:
 
 - `{"kind":"shell"}`: the summary of everything, meaning projects, thread summaries, tasks and the decision queue. It carries summary changes only, never transcripts.
@@ -120,7 +122,7 @@ The server answers as the connection's role. An operator reads everything. An ag
 
 | `by` | Fields | What it asks |
 | --- | --- | --- |
-| `filter` | `bot`, `session`, `thread`, `task`, `kind`, `since`, `until`, `grep`, `order`, `order_by`, `limit`, `after`, `select`, all optional | The rows, or the spans `select` names, that match every field given. |
+| `filter` | `bot`, `session`, `thread`, `task`, `from`, `kind`, `since`, `until`, `grep`, `order`, `order_by`, `limit`, `after`, `select`, all optional | The rows, or the spans `select` names, that match every field given. |
 | `show` | `id` | One row in full, or one span when `id` is a span id. |
 | `sql` | `statement`, `limit` (optional) | One read-only SQL statement. |
 
@@ -129,6 +131,7 @@ The fields of `filter`:
 | Field | Meaning |
 | --- | --- |
 | `bot`, `session`, `thread`, `task` | The row has this id. `task` matches nothing until tasks exist. |
+| `from` | The row's [origin](#origins) names this address as its `author`. A row written before origins has no author and never matches. A text that is not an address makes the frame `malformed`. |
 | `kind` | A list of kinds. A row matches when its kind matches any of them. `*` stands for any run of characters, as in `tool.*`. |
 | `since`, `until` | The first and last instant to match. Each is a duration ago (`30s`, `15m`, `2h`, `7d` or `1w`), a date (`2026-12-18`, midnight UTC), or an RFC 3339 instant. Text that is none of these makes the frame `malformed`, and nothing reaches the log. |
 | `grep` | The row's summary or body contains this text, ignoring case. |
@@ -256,7 +259,7 @@ A `shell` snapshot's body holds what a front end needs to draw its pickers and q
 | Field | Holds |
 | --- | --- |
 | `projects` | Each project that is not removed: `id`, `title`, `root`, `created_at`. |
-| `threads` | Each thread, archived ones included: `id`, `project`, `title`, `provider`, `model`, `permission_mode`, `tools`, `origin`, `status`, `archived`, `turns`, `queued_turns`, `open_decisions`, `created_at`, `last_activity_at`, `bot`, `task` and `parent`. |
+| `threads` | Each thread, archived ones included: `id`, `project`, `title`, `provider`, `model`, `permission_mode`, `tools`, `origin` (how the thread began, `session` or `ask`, which is not a message [origin](#origins)), `status`, `archived`, `turns`, `queued_turns`, `open_decisions`, `created_at`, `last_activity_at`, `bot`, `task` and `parent`. |
 | `tasks` | Each task, finished ones included: `id`, `bot`, `title`, `phase`, `doing`, `parent`, `project`, `open_decisions`, `needs_user`, `threads`, `created_at`, `updated_at`. |
 | `decisions` | Each open provider approval or question, oldest first: `request`, `thread`, `project`, `turn`, `details`, `task` (see below) and `raised_at`, the time of the event that opened it. |
 | `agent_decisions` | Each open decision an agent raised, and each open attention item botd raised, oldest first: `decision`, `thread`, `project`, `task` (see below), `kind`, `question`, `options` and `raised_at`. See [Decisions agents raise](#decisions-agents-raise). |
@@ -274,6 +277,27 @@ A task summary is derived from the bot's and the task's threads' events, and is 
 
 The shell's changes are `project_upserted`, `project_removed`, `thread_upserted`, `decision_opened`, `decision_closed`, `agent_decision_opened` (`decision`, the whole entry, which joins the end of `agent_decisions`), `agent_decision_closed` (`decision`, an id), `bot_upserted` (`bot`, the whole entry, which replaces any with its id), `bot_removed` (`bot`, an id), `task_upserted` (`task`, the whole entry, which replaces any with its id) and `task_removed` (`task`, an id). The server sends `task_removed` only when a task is archived, which no version of it does yet, but a front end folds it today. A bot is removed from the shell when its file is gone and its threads stay in `threads`. A change of a kind a client does not know folds as nothing.
 
+### Origins
+
+Every event and every step of the activity log carries an origin, which says who wrote it, how it came in, and whom it acts for. The server fills it in, from what it knows of the connection or the call, and never from a field the sender gave.
+
+```json
+{"author":"owen@home-mac","via":{"type":"device","device":"local"},"on_behalf_of":[]}
+{"author":"chief@home-mac","via":{"type":"tool"},"on_behalf_of":["owen@home-mac"]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `author` | The address of whoever wrote it, as `name@daemon`. A name is 1 to 64 lowercase letters, digits and `-`, and so is a daemon's name. A person's address names the daemon's owner, and a bot's names the bot. The address `botd@<daemon>` stands for the daemon itself, and for the agent of a session that has no bot. `botd` is never a bot's name. |
+| `via` | How it came in, an object whose `type` is one of: `device`, typed in a front end, with `device` naming where (`local` for a front end on the server's own socket); `tool`, the call of a bot's agent to the [agent tool endpoint](../agent-tools.md); `provider`, what a thread's agent wrote or did in its own turn; `daemon`, the server itself acted, as it does when it starts a turn or settles one. A reader skips a `type` it does not know. |
+| `on_behalf_of` | The people and bots the author acts for, the first one a person, in the order the work passed through them. Empty for a person typing and for the daemon's own housekeeping. A bot that answers what a person typed acts for that person. A bot that answers another bot's message acts for the chain that message acted for, and for that bot. |
+
+A fact the server carries from one stream to another, such as a message one bot sent to another or a task it handed over, keeps the origin of the fact it carries: the receiving bot's event names the sending bot as its author, not the daemon. A fact the server adds on its own, such as the start of a turn, has the daemon as its author and acts for the chain of the fact that led to it.
+
+A row written before origins existed has no author. Its step has `{"via":"daemon"}`, `{"via":"user"}` or `{"via":"provider"}`, and its event has `{}`.
+
+`via` will gain `link`, for a message carried by a daemon link, and `routine`, `script` and `webhook`. None of them exists yet.
+
 ### event
 
 ```json
@@ -282,7 +306,7 @@ The shell's changes are `project_upserted`, `project_removed`, `thread_upserted`
 
 One change on a subscription. `sequence` is the log sequence of the event that caused it. `previous` is the sequence of the previous event on this subscription, of its snapshot, or the `after` it resumed from. It is absent when that snapshot was of an empty log. A client whose last applied sequence differs from `previous` has missed an event, and subscribes again.
 
-A thread event's body is the event as the log recorded it: its `version` in the thread's stream from 1, the `command` that caused it, `recorded_at`, the `event`, and `output_elided` when its output was left out because the frame would have been too large.
+A thread event's body is the event as the log recorded it: its `version` in the thread's stream from 1, the `command` that caused it, `recorded_at`, the `event`, its `origin`, and `output_elided` when its output was left out because the frame would have been too large. `origin` is absent on an event written before origins. A shell change and a snapshot carry no origins: a front end that shows who wrote something reads the thread's events.
 
 ### delta
 

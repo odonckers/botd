@@ -244,6 +244,7 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
     let host = |name: &str| config.hosts.get(name).map(|h| &h.settings);
     Some(match parts[..] {
         ["server", "listen"] => format!("{:?}", config.server.listen),
+        ["server", "name"] => config.server.name.as_str().to_owned(),
         ["store", "durability"] => format!("{:?}", config.store.durability),
         ["store", "database"] => format!("{:?}", config.store.database),
         ["store", "postgres_bin"] => format!("{:?}", config.store.postgres_bin),

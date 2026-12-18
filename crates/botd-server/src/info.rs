@@ -51,13 +51,13 @@ pub(crate) fn server_info(
     drivers: &[Arc<dyn ProviderDriver>],
     asks: &Path,
 ) -> ServerInfo {
-    let name = if config.server.name.is_empty() {
+    let name = if config.server.name.as_str().is_empty() {
         rustix::system::uname()
             .nodename()
             .to_string_lossy()
             .into_owned()
     } else {
-        config.server.name.clone()
+        config.server.name.as_str().to_owned()
     };
     let providers: Vec<ProviderInfo> = drivers
         .iter()
