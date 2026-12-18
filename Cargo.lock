@@ -329,6 +329,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "botd-provider-pi"
+version = "0.1.0"
+dependencies = [
+ "botd-provider",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "botd-server"
 version = "0.1.0"
 dependencies = [
