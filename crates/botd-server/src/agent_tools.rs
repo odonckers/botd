@@ -1,5 +1,5 @@
 //! The agent tool endpoint: MCP over HTTP on a loopback address, one bearer
-//! token per thread. `docs/protocol/agent-tools.md` is the specification.
+//! token per thread. `docs/specs/agent-tools.md` is the specification.
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -44,7 +44,7 @@ struct Limits {
     body: Duration,
 }
 
-/// The limits `docs/protocol/agent-tools.md` states.
+/// The limits `docs/specs/agent-tools.md` states.
 const LIMITS: Limits = Limits {
     connections: 64,
     headers: Duration::from_secs(10),

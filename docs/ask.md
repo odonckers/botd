@@ -1,11 +1,11 @@
 ---
-title: Quick questions
+title: Ask a quick question
 description: Ask a quick question from the terminal or a launcher with bot ask, keep going when you want, and come back to any session later.
 ---
 
 Not every question needs a bot. When you want to know how a flag works, what an error means or what a folder holds, `bot ask` answers in the terminal and gets out of the way. It sends nothing to a bot, so nothing is filed as a task and nothing goes into a bot's memory.
 
-> **Not yet available:** `tools` is honored by the Claude adapter; the Codex adapter is not built yet.
+> **Partly built.** `tools` in a profile is honored by the Claude Code driver only, until the Codex driver is built. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ## Ask once
 

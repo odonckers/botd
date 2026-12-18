@@ -19,7 +19,7 @@ Why a daemon? We think AI agents should be a part of the operating system, not s
 
 - **Always running.** One daemon owns your bots, tasks and sessions, and keeps working when nothing is attached.
 - **Agents as a service of the system.** Any person, program or agent can reach your bots, not only the app that started them.
-- **Memory you own.** Memory comes from botmemd, a small memory server that ships with botd, as plain files you can read, move and back up. Any server that speaks the open [Priming](docs/memory/priming.md) standard can replace it.
+- **Memory you own.** Memory comes from botmemd, a small memory server that ships with botd, as plain files you can read, move and back up. Any server that speaks the open [Priming](docs/specs/priming.md) standard can replace it.
 - **Open protocols.** The protocols between the daemon, its front ends and its agents are published specifications. Anyone can write another front end, or another daemon.
 - **Terminal first.** A focused TUI with vim motions, mouse and tap everywhere. No browser, no Electron, no Node.
 - **Your subscriptions.** botd drives the agents you are already signed in to, starting with Claude Code and Codex.
@@ -57,7 +57,7 @@ Install [rustup](https://rustup.rs). The toolchain is pinned in `rust-toolchain.
 cargo build --workspace
 ```
 
-The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./docs/memory/botmemd.md) bots remember with.
+The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./docs/botmemd.md) bots remember with.
 
 ```sh
 cargo install --locked --path crates/botd
