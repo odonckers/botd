@@ -3,7 +3,7 @@ title: Providers
 description: Where a bot's thinking comes from. botd drives a vendor's agent CLI, or runs the agent loop itself against a model API with your key. Mistral comes both ways.
 ---
 
-> **Not yet available.** Claude Code works today. Mistral, ACP agents and API providers arrive in milestone 13. This page is the specification.
+> **Partly available.** Claude Code and ACP agents, Mistral Vibe among them, work today. The `api` driver, and so `mistral-api`, arrives in milestone 13. This page is the specification.
 
 A provider is where a thread's model comes from. A provider instance is one account on one provider, configured as a `[providers.<instance>]` table in `config.toml`. A bot or a profile names a model as `instance/model`, so the same bot can run on Claude Code at work and on Mistral at home.
 
@@ -41,7 +41,7 @@ flowchart LR
 | `acp` | Any [Agent Client Protocol](https://agentclientprotocol.com) agent | The agent's | The agent's own sign-in, or an API key | Mistral Vibe |
 | `api` | Nothing: botd calls the model API | botd's | An API key, or none for a local server | Mistral, then any OpenAI-compatible server |
 
-Instances named `claude`, `codex`, `mistral` and `mistral-api` need no `driver`: botd knows them. Any other name needs one.
+Instances named `claude`, `codex`, `mistral` and `mistral-api` need no `driver`: botd knows them. Any other name needs one, and an `acp` instance needs a `binary` too.
 
 ## Mistral
 
@@ -65,14 +65,14 @@ What botd maps, and how:
 | --- | --- |
 | `approval_required` | the `ask` mode |
 | `auto_accept_edits` | the `accept-edits` mode |
-| `auto` | the `smart-approve` mode |
+| `auto` | the `smart-approve` mode, which Vibe may hide; botd offers it only when the session lists it |
 | `full_access` | the `auto-approve` mode |
-| Model picker | the `model` config option, from the session's own list |
-| A `thinking` model option | the `thinking` config option, where the model has levels |
+| Model | the session's `model` config option, set before each turn |
+| A `thinking` model option | the session's `thought_level` config option, where the model has levels |
 | Interrupt | `session/cancel` |
-| Resume a thread | `session/load` with the recorded session id |
-| Fork | `session/fork` |
-| `tools` | `enabled_tools`, set through Vibe's `VIBE_` settings for the process: `web` is `web_fetch` and `web_search`, `read` is `read_file` and `grep`, `edit` is `edit` and `write_file`, `shell` is `bash` |
+| Resume a thread | `session/resume` where Vibe offers it, else `session/load`, with the recorded session id |
+| Fork | not yet: `session/fork` copies the whole session, and a botd fork may cut at a turn |
+| `tools` | `enabled_tools`, set with `VIBE_ENABLED_TOOLS` for the process, which beats Vibe's user and project config: `web` is `web_fetch` and `web_search`, `read` is `read_file` and `grep`, `edit` is `edit` and `write_file`, `shell` is `bash` |
 | No telemetry | `VIBE_ENABLE_TELEMETRY=false`, always |
 
 Vibe's approval options reach you unchanged, as with every provider. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot runs on an API key.
@@ -99,7 +99,9 @@ binary = "goose"
 args = ["acp"]
 ```
 
-botd learns what the agent can do from its `initialize` reply, and offers nothing else. An agent with no session modes gets the permission modes it can keep. One that cannot load a session cannot resume a thread in a new process, and botd says so on the thread. An agent whose tools botd cannot limit runs only where `tools` lists every kind.
+botd learns what the agent can do when the server starts. It runs the agent once, reads its `initialize` reply, opens one session in an empty folder with no MCP server, and offers nothing the two do not show. So an agent that is not installed or not signed in then offers no permission modes until the server restarts.
+
+An agent with no session modes gets `approval_required`, because ACP agents ask before they act and botd passes every request to you. An agent with modes botd cannot name gets no permission mode, because botd cannot tell what they allow. One that cannot load or resume a session cannot resume a thread in a new process, and botd says so on the thread. An agent whose tools botd cannot limit runs only where `tools` lists every kind. botd advertises no client capability, so the agent reads files and runs commands itself.
 
 For agents botd knows, such as Mistral Vibe, a small table in the adapter maps botd's permission modes, tool kinds and telemetry setting to the agent's own. An agent botd does not know gets only what plain ACP gives.
 
