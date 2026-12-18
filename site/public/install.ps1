@@ -236,6 +236,9 @@ function Install-Botd {
 
         Write-Botd 'a running botd keeps the old version until it restarts'
         Write-Botd "next: run 'bot'. Docs: https://botd.sh"
+        # The version and PostgreSQL probes may have failed on their own;
+        # the install did not.
+        $global:LASTEXITCODE = 0
     } catch {
         Write-Host "botd: $($_.Exception.Message)"
         $global:LASTEXITCODE = 1
