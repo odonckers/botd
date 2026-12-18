@@ -20,7 +20,7 @@ ael.Invariant("capabilities_are_honest") {
     statement = "An adapter declares a capability only when the provider really has it. It never emulates a missing permission mode, plan mode, rollback or steering by other means, and it passes the provider's own approval options through unchanged."
     rationale = "The engine and the client decide what to offer from capabilities alone. An emulated capability behaves differently from the real one in ways the user cannot see."
     category = "consistency"
-    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_api_loop")]
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_pi"), ref.component("provider_api_loop")]
 }
 
 ael.Invariant("instances_are_isolated") {
@@ -28,7 +28,7 @@ ael.Invariant("instances_are_isolated") {
     statement = "Two configured instances of one provider share no session, credential, model catalog or environment. An adapter passes its child process only the environment the instance configured, with inherited variables that would leak a parent agent session removed. No adapter puts a credential or a botd token on a command line, where other local users can read it."
     rationale = "A user with a work account and a personal account must never have a turn run under the wrong one. botd itself often runs inside an agent's shell, whose variables would make a child CLI think it is nested."
     category = "security"
-    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_api_loop")]
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_pi"), ref.component("provider_api_loop")]
 }
 
 ael.Invariant("child_processes_are_owned") {
@@ -42,10 +42,10 @@ ael.Invariant("child_processes_are_owned") {
 ael.Constraint("provider_account_terms") {
     title = "Provider accounts keep their terms"
     statement = "botd drives a provider's plan login only through that provider's unmodified CLI, signed in by the one person who runs the server. An API key the user configured may be used by botd directly, sent only to its instance's `base_url`."
-    description = "A plan login (Claude Free, Pro, Max or Ultra, a ChatGPT plan for Codex, or a Mistral plan signed in through Vibe) serves only the person who signed in. A paired device is that person's own device, never another person's. Other people attach to their own server or to an instance configured with their own API key. A daemon with more than one member runs on an API key or a cloud account its owners hold, never on a plan login. Sign-in happens only through the CLI's own flow, which the user runs; botd never offers a sign-in, and never asks for, reads, copies, stores, logs or forwards an account's session or OAuth token. The configuration reference describes API keys and cloud credentials for an instance, not plan tokens. The adapter runs the CLI as its vendor ships it and keeps the CLI's own system prompt and client identity. The API adapter never uses a plan login: it takes only an API key from the instance's environment, never logs it, never puts it on a command line or in a command's environment, and sends it only to the instance's `base_url`."
+    description = "A plan login (Claude Free, Pro, Max or Ultra, a ChatGPT plan for Codex, or a Mistral plan signed in through Vibe, or any plan a pi instance signs in to) serves only the person who signed in. A paired device is that person's own device, never another person's. Other people attach to their own server or to an instance configured with their own API key. A daemon with more than one member runs on an API key or a cloud account its owners hold, never on a plan login. Sign-in happens only through the CLI's own flow, which the user runs; botd never offers a sign-in, and never asks for, reads, copies, stores, logs or forwards an account's session or OAuth token. The configuration reference describes API keys and cloud credentials for an instance, not plan tokens. The adapter runs the CLI as its vendor ships it and keeps the CLI's own system prompt and client identity. A pi instance signs in through pi's own flow, and botd cannot see which login pi holds, so the docs tell the user that the plan's terms decide whether a third-party agent may use it. The API adapter never uses a plan login: it takes only an API key from the instance's environment, never logs it, never puts it on a command line or in a command's environment, and sends it only to the instance's `base_url`."
     rationale = "Anthropic's terms let a person drive their own signed-in, unmodified Claude Code from scripts, but bar routing plan credentials on behalf of other users, handling plan tokens, and sharing a login. Advertised plan limits assume ordinary, individual use. Breaking these terms can get the user's account suspended without notice."
     category = "policy"
-    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("server"), ref.component("config")]
+    scope = [ref.component("provider_api"), ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_pi"), ref.component("server"), ref.component("config")]
 }
 
 ael.State(ref.component("provider_api"), "session") {
@@ -207,7 +207,7 @@ ael.Decision("speak_the_cli_protocols_directly") {
         drive_the_interactive_tui_in_a_pty = "Scraping a terminal UI is fragile and loses structured approvals, usage and tool data."
     }
     motivated_by = [ref.constraint("rust_only"), ref.constraint("provider_cli_protocols")]
-    governs = [ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_api_loop")]
+    governs = [ref.component("provider_claude"), ref.component("provider_codex"), ref.component("provider_acp"), ref.component("provider_pi"), ref.component("provider_api_loop")]
     assumes = [ref.assumption("claude_stream_json_is_stable_enough"), ref.assumption("claude_transcript_files_are_readable")]
 }
 
@@ -264,6 +264,28 @@ ael.Operation(ref.component("provider_acp"), "run_acp_agent") {
         "A profile's fixed environment, such as the variable that turns an agent's telemetry off, replaces what the instance configures."
     ]
     preserves = [ref.invariant("capabilities_are_honest"), ref.invariant("instances_are_isolated")]
+}
+
+ael.Operation(ref.component("provider_pi"), "run_pi_rpc") {
+    title = "Run pi in its RPC mode"
+    statement = "Runs one `pi --mode rpc` process per thread and exchanges commands, responses and events with it, one JSON object per line, split on line feeds only. A command carries an id and its response repeats it. A turn is a `prompt` that ends at pi's `agent_settled`, not at `agent_end`, because pi can still retry, compact and run queued messages after a run ends."
+    interface = ref.interface("provider_adapter")
+    effects = ["io"]
+    post = [
+        "Only full_access is offered, because pi asks before nothing, and a thread in another mode fails to start. A dialog an extension of the user's opens is dismissed, never answered, and pi opens no request of its own."
+        "Stop sends `clear_queue` and `abort`, and the turn is interrupted when pi settles aborted. Steer sends `steer`, text only. A model is set from the models pi lists, and a `thinking` option is set as pi's thinking level. Compact sends `compact`. Fork and rollback are not offered: pi forks by switching its own process to the copy and names its cut points by entry, which botd's turns do not map to."
+        "A thread's session is a file in a folder botd gives the instance under its data folder, and the thread records pi's session id. A new process opens the file whose name carries that id with `switch_session` and fails when pi lands on another session. A recorded session pi has no file for is replaced by the new session."
+        "pi is given an allowlist of exactly the built-in tools of the kinds the thread allows, so no tool of an extension or of pi's own MCP servers is offered, and pi has no web tool. A thread limited to some kinds of tool loads none of the user's extensions, because an extension could widen the tool set while it runs. The probe starts pi with no session, extension, MCP server or tool, and ends after ten seconds."
+        "A project botd does not trust is started with pi's switch that ignores the project's own settings, extensions, skills and MCP servers. A project botd trusts is left to pi's own trust decision, and pi is never told to approve a project."
+        "pi runs with PI_OFFLINE set, its folder in PI_CODING_AGENT_DIR and no PI_CODING_AGENT, whatever the instance configures. No credential and no token is on a command line."
+        "botd's tool endpoint reaches pi as an HTTP MCP server named `botd`, registered by a small extension file botd writes to a folder only its user can read. The file names the endpoint's URL and the variable that holds the token, so it holds no secret. The token is in pi's environment, and so in its commands', so the instance's configured secrets and the token are replaced in everything pi reports before botd records it. The folder is removed when the session ends."
+    ]
+    preserves = [
+        ref.invariant("capabilities_are_honest")
+        ref.invariant("instances_are_isolated")
+        ref.invariant("every_turn_settles")
+        ref.invariant("child_processes_are_owned")
+    ]
 }
 
 ael.Operation(ref.component("provider_api_loop"), "run_api_loop") {
