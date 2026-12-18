@@ -13,6 +13,7 @@
 mod activity;
 mod bot;
 mod capability;
+mod config_change;
 mod event;
 mod hops;
 mod id;
@@ -41,6 +42,7 @@ pub use bot::{
 pub use capability::{
     Capability, Enforcement, Feature, HarnessCapabilities, Steering, ThreadsPerSession,
 };
+pub use config_change::{ConfigChange, ConfigFile, ConfigOutcome};
 pub use event::{DecodeError, EVENT_SCHEMA_VERSION, Event, RecordedEvent};
 pub use hops::Hops;
 pub use id::{
@@ -64,8 +66,8 @@ pub use task::{
     TaskPhase, TaskReport, Worker,
 };
 pub use text::{
-    APPROVAL_LIMIT, INBOX_LIMIT, LINE_LIMIT, OPTION_LIMIT, QUESTION_LIMIT, TEXT_LIMIT, TITLE_LIMIT,
-    TextField, title_of,
+    APPROVAL_LIMIT, INBOX_LIMIT, LINE_LIMIT, OPTION_LIMIT, QUESTION_LIMIT, SETTING_KEY_LIMIT,
+    SETTING_LIMIT, SOUL_LIMIT, TEXT_LIMIT, TITLE_LIMIT, TextField, title_of,
 };
 pub use thread::{
     APPROVE, Attention, DENY, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState,

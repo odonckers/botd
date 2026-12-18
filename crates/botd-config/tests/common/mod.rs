@@ -80,3 +80,28 @@ pub fn sample(def: &KeyDef) -> String {
         Kind::Binding => r#"["ctrl+k", "g g"]"#.into(),
     }
 }
+
+/// Writes `value` to `key` of the `config.toml` at `path`, and says whether
+/// the file had to be restricted to its owner.
+pub fn set(
+    path: &Path,
+    key: &str,
+    value: &str,
+    waiting: impl FnOnce(),
+) -> Result<bool, botd_config::Error> {
+    let change = botd_config::Change::Set {
+        key: key.to_owned(),
+        value: value.to_owned(),
+    };
+    botd_config::apply(botd_config::FileKind::Config, path, &change, None, waiting)
+        .map(|applied| applied.restricted)
+}
+
+/// Removes `key` from the `config.toml` at `path`, and says whether it held it.
+pub fn unset(path: &Path, key: &str, waiting: impl FnOnce()) -> Result<bool, botd_config::Error> {
+    let change = botd_config::Change::Unset {
+        key: key.to_owned(),
+    };
+    botd_config::apply(botd_config::FileKind::Config, path, &change, None, waiting)
+        .map(|applied| applied.removed)
+}

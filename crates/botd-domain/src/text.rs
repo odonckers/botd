@@ -27,6 +27,15 @@ pub const OPTION_LIMIT: usize = 120;
 /// The longest brief, prompt, summary, reason or message, in characters.
 pub const TEXT_LIMIT: usize = 20_000;
 
+/// The longest key of a setting, in characters.
+pub const SETTING_KEY_LIMIT: usize = 200;
+
+/// The longest value a setting is changed to, in characters.
+pub const SETTING_LIMIT: usize = 8_000;
+
+/// The longest soul, in characters, as [Souls](../../docs/souls.md) says.
+pub const SOUL_LIMIT: usize = 16_000;
+
 /// The longest item in a thread's inbox, in characters: a text of
 /// [`TEXT_LIMIT`] with the lines that frame it.
 pub const INBOX_LIMIT: usize = TEXT_LIMIT + 2_000;
@@ -65,6 +74,12 @@ pub enum TextField {
     Capture,
     /// A line a bot adds to a task's journal from a thought handed to it.
     Note,
+    /// The key a setting change names.
+    SettingKey,
+    /// The value a setting is changed to.
+    Setting,
+    /// A bot's soul.
+    Soul,
 }
 
 impl TextField {
@@ -74,6 +89,9 @@ impl TextField {
             Self::StatusLine => LINE_LIMIT,
             Self::Question => QUESTION_LIMIT,
             Self::Option => OPTION_LIMIT,
+            Self::SettingKey => SETTING_KEY_LIMIT,
+            Self::Setting => SETTING_LIMIT,
+            Self::Soul => SOUL_LIMIT,
             Self::Brief
             | Self::Prompt
             | Self::Summary
@@ -102,6 +120,9 @@ impl TextField {
             Self::Answer => "answer",
             Self::Capture => "thought",
             Self::Note => "note",
+            Self::SettingKey => "setting key",
+            Self::Setting => "setting value",
+            Self::Soul => "soul",
         }
     }
 

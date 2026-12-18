@@ -271,6 +271,7 @@ impl Rig {
                 thread: THREAD,
                 trusted,
                 tools,
+                skills: Vec::new(),
             })
             .await
             .expect("opens")

@@ -1587,7 +1587,7 @@ impl.Bind(ref.component("engine").operation("escalate")) {
 impl.Bind(ref.component("engine").operation("create_bot")) {
     code = [
         impl.symbol("Engine::create_bot", file = "crates/botd-engine/src/tools/create.rs", purpose = "Renders the bot file from the arguments, checks it as the loader reads it and against what the maker may hand on, refuses a name or an identity that was a bot's, holds it for the person when the maker's create_bots is ask or ask_before says so, and writes exactly the approved text through a temporary file and a hard link, never over a file.")
-        impl.symbol("Directory::within", file = "crates/botd-engine/src/access.rs", purpose = "Says why a new bot's access would be wider than its maker's: reports_to, names in talk_to and delegate_to, escalate, oversee, sessions, create_bots and ask_before.")
+        impl.symbol("Directory::check_access", file = "crates/botd-engine/src/access.rs", purpose = "Says why a new bot's access would be wider than its maker's: reports_to, names in talk_to and delegate_to, escalate, oversee, sessions, create_bots and ask_before.")
     ]
     verified_by = [
         impl.symbol("a_bot_writes_another_bots_file_and_never_over_one", file = "crates/botd-engine/tests/access_make.rs", purpose = "The file is written, reads back as a bot file that reports to its maker and reaches no bot, text with quotes and newlines survives, the same call is the same file, and another is refused.")
@@ -1931,5 +1931,49 @@ impl.Bind(ref.component("botmemd").operation("service")) {
     verified_by = [
         impl.symbol("service_install_writes_a_user_unit_for_botd_and_botmemd", file = "crates/botd/tests/session.rs", purpose = "botd service install writes botmemd's unit too, and not when memory.server names another server.")
         impl.symbol("botd_status_shows_botmemd_running_on_its_socket", file = "crates/botd/tests/session.rs", purpose = "botd status shows botmemd's unit, socket and data folder, and running only when its socket answers; a second botmemd exits 4.")
+    ]
+}
+
+impl.Bind(ref.component("engine").operation("configure")) {
+    code = [
+        impl.symbol("Engine::configure_for_agent", file = "crates/botd-engine/src/tools/configure.rs", purpose = "Takes an agent's change through the same pipeline as a tool call: the caller's bot, a turn in flight, the bot's configure reach, the widening and never-for-an-agent refusals, and a hold for the person when the change touches access or anything that can run commands."),
+        impl.symbol("Engine::configure_as_person", file = "crates/botd-engine/src/configure.rs", purpose = "Makes the person's change as asked, checked against the schema, written to the TOML file the person edits, and recorded as a config.changed step with its diff."),
+        impl.symbol("Directory", file = "crates/botd-engine/src/access.rs", purpose = "configure_reach, check_access, configure_covers and outranks: what a bot may change, what would give any bot more than the caller has, and whether a bot has more reach than the caller."),
+    ]
+    verified_by = [
+        impl.symbol("a_bot_with_configure_changes_a_setting_and_the_log_keeps_the_diff", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A bot with configure changes a setting, the diff and the author are in the log, and the same call again changes nothing and logs nothing."),
+        impl.symbol("a_bot_without_configure_is_refused_and_the_refusal_is_logged", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A bot with no configure, and a bot whose configure does not reach the file, are refused, nothing is written, and each refusal is a step."),
+        impl.symbol("a_change_to_access_waits_for_the_person_and_is_made_once_said_yes_to", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change to an access key is an approval holding the diff, writes nothing until the person approves, and is then written once."),
+        impl.symbol("a_bot_never_widens_access_beyond_its_own", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change that gives any bot, itself included, more access than the caller has is refused and raises no decision."),
+        impl.symbol("a_soul_follows_the_policy_of_the_bot_whose_soul_it_is", file = "crates/botd-engine/tests/access_configure.rs", purpose = "tell writes a soul at once, ask waits for the person, locked refuses."),
+        impl.symbol("a_change_that_is_no_valid_setting_is_refused_whole", file = "crates/botd-engine/tests/access_configure.rs", purpose = "An unknown key and a value of the wrong type are refused and nothing is written."),
+        impl.symbol("what_steers_the_persons_next_session_waits_for_their_yes", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A change to ask.run_in, ask.preset, ask.tools or a preset's instructions waits for the person, and never writes before the yes."),
+        impl.symbol("a_key_is_judged_as_the_parser_reads_it", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A quoted or spaced spelling of a never-for-an-agent key is refused as the key it parses to."),
+        impl.symbol("a_diff_never_shows_a_secret_next_to_the_change_or_removed", file = "crates/botd-config/tests/policy.rs", purpose = "A diff redacts a secret line, also on unset and as a context line."),
+        impl.symbol("a_person_changes_what_an_agent_may_not", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A person's change to an access key is made at once and recorded."),
+        impl.symbol("a_configure_request_is_for_operators_and_agents_alone", file = "crates/botd-server/src/connection.rs", purpose = "An observer and an unknown caller cannot send the configure request."),
+        impl.symbol("only_an_operator_is_the_person_and_only_a_known_agent_is_a_bot", file = "crates/botd-server/src/configure.rs", purpose = "A configure request is the person's only from an operator, a bot's only from an agent with a known thread, and an observer or an agent with none changes nothing."),
+        impl.symbol("the_persons_change_is_made_on_the_file_and_a_wrong_one_is_an_invalid_config", file = "crates/botd-server/tests/configure.rs", purpose = "The person's change over the wire is written to the file, and a value the schema refuses is an invalid_config error."),
+        impl.symbol("a_preset_holds_what_bot_ask_runs_with", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A preset's model, model_options and plan, tui.confirm_destructive and a key binding wait for the person."),
+        impl.symbol("another_bots_text_waits_unless_the_bot_is_within_the_askers_reach", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A change to the instructions or model of a bot below the asker with no wider access or mode is written at once; the same change to a bot beside it or with a wider mode waits for the person."),
+        impl.symbol("a_soul_the_person_pointed_elsewhere_does_not_stop_other_edits", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "Only a change that moves a soul to another file is refused; other edits to a bot whose soul points elsewhere are made."),
+        impl.symbol("an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent", file = "crates/botd/tests/cli.rs", purpose = "bot config set run with the marker removed and the runtime folder redirected, under a shell that has the marker, changes no file."),
+        impl.symbol("a_held_server_lock_refuses_the_file_fallback_whatever_the_runtime_folder", file = "crates/botd/tests/cli.rs", purpose = "A server that holds the data directory's lock stops the file fallback although the runtime folder points elsewhere."),
+        impl.symbol("a_peer_marked_as_an_agent_is_never_the_operator", file = "crates/botd-server/src/lib.rs", purpose = "A connecting process that the ledger does not know but whose environment carries the agent marker is an agent with no thread, not the operator."),
+    ]
+    unverified = [impl.Gap { reason = "That `bot config set` run from a real agent's shell is recognised as the agent's bot by its process was not run against a live Claude Code: the engine tests call the same path with a thread, and the manual run uses a process the daemon started." }]
+}
+
+impl.Bind(ref.invariant("access_changes_need_the_user")) {
+    verified_by = [
+        impl.symbol("a_change_to_access_waits_for_the_person_and_is_made_once_said_yes_to", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change to an access key waits for the person and is written only after the person approves."),
+        impl.symbol("a_bot_never_widens_access_beyond_its_own", file = "crates/botd-engine/tests/access_configure.rs", purpose = "A change that would give any bot more access than the asker has is refused."),
+    ]
+}
+
+impl.Bind(ref.requirement("agents_use_bot")) {
+    verified_by = [
+        impl.symbol("help_agent_names_every_command_the_program_has", file = "crates/botd/tests/cli.rs", purpose = "bot help --agent has a section for every command the program lists."),
+        impl.symbol("a_skill_is_written_as_a_plugin_and_nothing_else", file = "crates/botd-harness-claude/src/skills.rs", purpose = "A skill is written as a plugin folder with its manifest and SKILL.md."),
     ]
 }

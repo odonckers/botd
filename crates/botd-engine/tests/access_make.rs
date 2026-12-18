@@ -193,7 +193,7 @@ async fn declare(
     ];
     bots.extend(others.iter().map(|(name, id)| member(root, name, *id, "")));
     let config = BotsConfig {
-        dir: Some(made.to_owned()),
+        config_dir: made.parent().map(std::path::Path::to_owned),
         ..declared(&bots.iter().collect::<Vec<_>>())
     };
     assert!(engine.set_bots(config).await.is_empty());

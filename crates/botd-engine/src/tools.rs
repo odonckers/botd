@@ -31,6 +31,7 @@ use uuid::Uuid;
 use crate::{Engine, EngineError};
 
 mod caller;
+mod configure;
 mod create;
 mod decisions;
 mod gate;
@@ -62,12 +63,25 @@ pub enum AgentTool {
     HandOffTask,
     Escalate,
     CreateBot,
+    /// A change to a setting, a bot's file or a soul. It is reached through
+    /// `bot`, which the server answers as the bot, and is not on the endpoint.
+    Configure,
+}
+
+/// How an agent reaches a tool.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Reach {
+    /// On the agent tool endpoint.
+    Endpoint,
+    /// By running `bot`, which the server answers as the agent's bot.
+    Command,
 }
 
 /// What the endpoint and the engine each need to know about a tool, in one
 /// place: whose it is, and what holds it for the person.
 struct Facts {
     name: &'static str,
+    reach: Reach,
     /// Only the bot's own thread may call it, not a worker.
     bot_only: bool,
     /// The step of a bot's `ask_before` that holds it for approval, and the
@@ -77,7 +91,7 @@ struct Facts {
 
 impl AgentTool {
     /// Every tool, in the order the endpoint lists them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::StartWorker,
         Self::MessageThread,
         Self::RaiseDecision,
@@ -90,6 +104,7 @@ impl AgentTool {
         Self::HandOffTask,
         Self::Escalate,
         Self::CreateBot,
+        Self::Configure,
     ];
 
     const fn facts(self) -> Facts {
@@ -100,6 +115,7 @@ impl AgentTool {
         ) -> Facts {
             Facts {
                 name,
+                reach: Reach::Endpoint,
                 bot_only,
                 held_as,
             }
@@ -139,22 +155,42 @@ impl AgentTool {
                 true,
                 Some((AskStep::CreateBot, GatedTool::CreateBot)),
             ),
+            // Reached through `bot` and the wire protocol, which checks the
+            // same access, so the endpoint does not mirror it.
+            Self::Configure => Facts {
+                reach: Reach::Command,
+                ..facts(
+                    "configure",
+                    true,
+                    Some((AskStep::Configure, GatedTool::Configure)),
+                )
+            },
         }
     }
 
-    /// The tool an approval of `gated` releases.
-    fn released(gated: GatedTool) -> Self {
-        match gated {
+    /// Whether the agent tool endpoint serves the tool.
+    pub const fn on_endpoint(self) -> bool {
+        matches!(self.facts().reach, Reach::Endpoint)
+    }
+
+    /// The tool an approval of `gated` releases, or `None` for a step a newer
+    /// botd wrote that this one does not know.
+    fn released(gated: GatedTool) -> Option<Self> {
+        Some(match gated {
             GatedTool::StartWorker => Self::StartWorker,
             GatedTool::MessageBot => Self::MessageBot,
             GatedTool::HandOffTask => Self::HandOffTask,
             GatedTool::Escalate => Self::Escalate,
             GatedTool::CreateBot => Self::CreateBot,
-        }
+            GatedTool::Configure => Self::Configure,
+            GatedTool::Unknown => return None,
+        })
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tool| tool.name() == name)
+        Self::ALL
+            .into_iter()
+            .find(|tool| tool.on_endpoint() && tool.name() == name)
     }
 
     pub const fn name(self) -> &'static str {
@@ -218,6 +254,10 @@ impl AgentTool {
                 "Write a new bot's file. It reports to you or to a bot below you, and never has \
                  more access than you. It never replaces a bot that exists."
             }
+            Self::Configure => {
+                "Change a setting, a key of a bot's file or a bot's soul, as far as your \
+                 `configure` reaches. Run through `bot config` and `bot soul`, not on the endpoint."
+            }
         }
     }
     /// The names of the tool's arguments, as a sentence part that marks the
@@ -259,6 +299,7 @@ impl AgentTool {
             Self::HandOffTask => schema_of::<reach::HandOffTask>(),
             Self::Escalate => schema_of::<reach::Escalate>(),
             Self::CreateBot => schema_of::<create::CreateBot>(),
+            Self::Configure => schema_of::<botd_domain::ConfigChange>(),
         }
     }
 }
@@ -298,7 +339,9 @@ impl Audience {
     /// The tools a thread of this audience may call, in the order they are
     /// listed.
     pub fn tools(self) -> impl Iterator<Item = AgentTool> {
-        AgentTool::ALL.into_iter().filter(move |t| self.allows(*t))
+        AgentTool::ALL
+            .into_iter()
+            .filter(move |t| t.on_endpoint() && self.allows(*t))
     }
 }
 
@@ -377,6 +420,19 @@ impl fmt::Display for ToolError {
 
 impl std::error::Error for ToolError {}
 
+impl From<crate::configure::ConfigError> for ToolError {
+    fn from(error: crate::configure::ConfigError) -> Self {
+        use crate::configure::ConfigError;
+        match error {
+            ConfigError::Invalid(why)
+            | ConfigError::Usage(why)
+            | ConfigError::Stale(why)
+            | ConfigError::Forbidden(why) => Self::Refused(why),
+            ConfigError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 impl From<EngineError> for ToolError {
     fn from(error: EngineError) -> Self {
         tracing::warn!(%error, "an agent's tool call could not be done");
@@ -454,6 +510,10 @@ impl Engine {
             AgentTool::HandOffTask => self.hand_off_task(caller, read(tool, arguments)?).await,
             AgentTool::Escalate => self.escalate(caller, read(tool, arguments)?).await,
             AgentTool::CreateBot => self.create_bot(caller, read(tool, arguments)?).await,
+            AgentTool::Configure => {
+                let outcome = self.configure(caller, read(tool, arguments)?).await?;
+                serde_json::to_value(outcome).map_err(|_| ToolError::Unavailable)
+            }
             AgentTool::StartWorker => self.start_worker(caller, read(tool, arguments)?).await,
             AgentTool::MessageThread => self.message_thread(caller, read(tool, arguments)?).await,
             AgentTool::CreateSubtask => self.create_subtask(caller, read(tool, arguments)?).await,

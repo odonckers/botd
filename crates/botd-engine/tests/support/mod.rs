@@ -6,6 +6,7 @@
 
 #![allow(dead_code, reason = "each test binary uses part of the support")]
 
+pub mod configure;
 pub mod standing;
 pub mod team;
 

@@ -17,13 +17,41 @@ use super::caller::CallKey;
 use super::{AgentTool, Caller, ToolError, refuse};
 use crate::{Engine, effects};
 
+/// What a step is held for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Verdict {
+    /// Nothing but the bot's own `ask_before` holds it.
+    Free,
+    /// It waits for the person's yes whatever the bot's file says. The
+    /// sentence says why, as the person reads it.
+    Waits(String),
+    /// It is not done, and no yes would make it so.
+    Denied(String),
+}
+
+/// A call that waits for the person, on the decision that holds it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Held {
+    pub(super) decision: DecisionId,
+}
+
+impl Held {
+    /// What the agent reads when its call is held.
+    pub(super) fn reply(self) -> Value {
+        json!({
+            "waiting": true,
+            "decision": self.decision,
+            "note": "The person has to say yes first. Go on with other work: you are told what came of it.",
+        })
+    }
+}
+
 impl Engine {
     /// Holds the call for the person's yes when the bot's file says to, and
-    /// answers what the agent reads: that the step waits, and on which
-    /// decision. `None` when the call goes ahead: the step is not held, or
-    /// the person already approved this very call, in which case the step
-    /// must still read as the person read it. `what` is the whole step, as
-    /// the person reads it.
+    /// says which decision holds it. `None` when the call goes ahead: the
+    /// step is not held, or the person already approved this very call, in
+    /// which case the step must still read as the person read it. `what` is
+    /// the whole step, as the person reads it.
     pub(super) async fn gated(
         &self,
         caller: &Caller,
@@ -31,14 +59,33 @@ impl Engine {
         call: &impl Serialize,
         task: Option<TaskId>,
         what: String,
-    ) -> Result<Option<Value>, ToolError> {
+    ) -> Result<Option<Held>, ToolError> {
+        self.hold(caller, tool, call, task, what, Verdict::Free)
+            .await
+    }
+
+    /// Holds the call as [`Engine::gated`] does, and also when `verdict` says
+    /// it waits whatever the bot's file says, as a change to access does.
+    /// A denied step is refused.
+    pub(super) async fn hold(
+        &self,
+        caller: &Caller,
+        tool: AgentTool,
+        call: &impl Serialize,
+        task: Option<TaskId>,
+        what: String,
+        verdict: Verdict,
+    ) -> Result<Option<Held>, ToolError> {
         let Some((step, gated)) = tool.facts().held_as else {
             return Ok(None);
         };
+        if let Verdict::Denied(why) = verdict {
+            return refuse(why);
+        }
         if let CallKey::Approved(decision) = caller.key {
             return approved_as_read(caller, decision, &what);
         }
-        if !caller.directory.holds(&caller.decl, step) {
+        if verdict == Verdict::Free && !caller.directory.holds(&caller.decl, step) {
             return Ok(None);
         }
         let arguments = serde_json::to_value(call).map_err(|_| ToolError::Unavailable)?;
@@ -61,11 +108,7 @@ impl Engine {
         };
         let id = effects::derived("approve", caller.thread, source);
         self.thread_fact(caller, caller.thread, id, command).await?;
-        Ok(Some(json!({
-            "waiting": true,
-            "decision": decision,
-            "note": "The person has to say yes first. Go on with other work: you are told what came of it.",
-        })))
+        Ok(Some(Held { decision }))
     }
 
     /// Does the step the person approved, as `thread`, and says what came of
@@ -83,7 +126,9 @@ impl Engine {
             Err(ToolError::Refused(why)) => return Ok(not_done(&why)),
             Err(unavailable) => return Err(unavailable),
         };
-        let tool = AgentTool::released(gate.tool);
+        let Some(tool) = AgentTool::released(gate.tool) else {
+            return Ok(not_done("this version of botd does not know that step."));
+        };
         if !seat.audience.allows(tool) {
             return Ok(not_done("this thread may no longer call that tool."));
         }
@@ -107,7 +152,7 @@ fn approved_as_read(
     caller: &Caller,
     decision: DecisionId,
     now: &str,
-) -> Result<Option<Value>, ToolError> {
+) -> Result<Option<Held>, ToolError> {
     let shown = caller
         .stream
         .thread()

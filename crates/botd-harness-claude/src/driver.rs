@@ -171,6 +171,7 @@ impl HarnessDriver for ClaudeDriver {
                 bypass: self.bypass,
                 trusted: request.trusted,
                 tools: request.tools,
+                skills: request.skills,
             }))
         })
     }

@@ -378,6 +378,168 @@
       "type": "string",
       "format": "uuid"
     },
+    "ConfigChange": {
+      "description": "What is asked to change.",
+      "oneOf": [
+        {
+          "description": "Writes a key, reading `value` as the key's type: a string as typed\n(or a quoted TOML string), an array as TOML or comma-separated\nitems, anything else as TOML.",
+          "type": "object",
+          "properties": {
+            "change": {
+              "type": "string",
+              "const": "set"
+            },
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "oneOf": [
+            {
+              "description": "`config.toml`.",
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "const": "settings"
+                }
+              },
+              "required": [
+                "file"
+              ]
+            },
+            {
+              "description": "A bot's file, `bots/<name>.toml`.",
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "const": "bot"
+                },
+                "name": {
+                  "$ref": "#/$defs/BotName"
+                }
+              },
+              "required": [
+                "file",
+                "name"
+              ]
+            },
+            {
+              "description": "A preset file, `presets/<name>.toml`. The name is checked by the\nserver, which knows what a preset may be called.",
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "const": "preset"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file",
+                "name"
+              ]
+            }
+          ],
+          "required": [
+            "change",
+            "key",
+            "value"
+          ]
+        },
+        {
+          "description": "Removes a key, so its default applies.",
+          "type": "object",
+          "properties": {
+            "change": {
+              "type": "string",
+              "const": "unset"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "oneOf": [
+            {
+              "description": "`config.toml`.",
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "const": "settings"
+                }
+              },
+              "required": [
+                "file"
+              ]
+            },
+            {
+              "description": "A bot's file, `bots/<name>.toml`.",
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "const": "bot"
+                },
+                "name": {
+                  "$ref": "#/$defs/BotName"
+                }
+              },
+              "required": [
+                "file",
+                "name"
+              ]
+            },
+            {
+              "description": "A preset file, `presets/<name>.toml`. The name is checked by the\nserver, which knows what a preset may be called.",
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "const": "preset"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file",
+                "name"
+              ]
+            }
+          ],
+          "required": [
+            "change",
+            "key"
+          ]
+        },
+        {
+          "description": "Replaces a bot's soul, the whole text.",
+          "type": "object",
+          "properties": {
+            "bot": {
+              "$ref": "#/$defs/BotName"
+            },
+            "change": {
+              "type": "string",
+              "const": "soul"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "change",
+            "bot",
+            "text"
+          ]
+        }
+      ]
+    },
     "ContentHash": {
       "description": "`sha256:` and 64 lowercase hex digits.",
       "type": "string",
@@ -1279,6 +1441,23 @@
           "required": [
             "method",
             "before"
+          ]
+        },
+        {
+          "description": "Changes a setting, a key of a bot's or preset's file, or a bot's\nsoul, and answers what changed. An operator's change is made as it\nasks. An agent's is checked against its bot's `configure`, and one\nthat touches access waits in the decision queue for the person.\nSetting the same value again changes nothing.",
+          "type": "object",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/ConfigChange"
+            },
+            "method": {
+              "type": "string",
+              "const": "configure"
+            }
+          },
+          "required": [
+            "method",
+            "change"
           ]
         }
       ]

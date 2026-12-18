@@ -34,10 +34,21 @@ fn a_worker_is_offered_only_the_tools_it_may_call() {
             AgentTool::WithdrawDecision
         ]
     );
-    assert_eq!(Audience::Bot.tools().collect::<Vec<_>>(), AgentTool::ALL);
-    for tool in AgentTool::ALL {
+    // `configure` is for a bot's `bot` calls from its shell, not an endpoint tool.
+    assert!(
+        !Audience::Bot
+            .tools()
+            .any(|tool| tool == AgentTool::Configure)
+    );
+    assert_eq!(
+        Audience::Bot.tools().count(),
+        AgentTool::ALL.len() - 1,
+        "every other tool is offered to a bot"
+    );
+    for tool in AgentTool::ALL.into_iter().filter(|tool| tool.on_endpoint()) {
         assert_eq!(AgentTool::named(tool.name()), Some(tool));
     }
+    assert_eq!(AgentTool::named("configure"), None);
     assert_eq!(AgentTool::named("rm"), None);
 }
 

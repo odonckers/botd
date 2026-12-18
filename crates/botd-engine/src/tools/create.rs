@@ -4,7 +4,7 @@
 //! read by the rule of the config key it goes to, the file is written by the
 //! config crate's one writer, checked as the loader will read it and against
 //! the maker's access, and published only where no file is. A new bot never
-//! outranks its maker: see [`crate::access::Directory::within`]. A name is
+//! outranks its maker: see [`crate::access::Directory::check_access`]. A name is
 //! never reused: a bot that was here keeps its history and memory under its
 //! name, and a bot written under it would inherit them.
 
@@ -16,8 +16,8 @@ use botd_config::BotDocument;
 use botd_config::bots::bot_id;
 use botd_config::schema::{Access, BotFile};
 use botd_config::value::{
-    AskStep, CreateBots, Group, ModelRef, Name, Oversee, PermissionMode as FileMode, ReportsTo,
-    Target,
+    AskStep, ConfigureTarget, CreateBots, ModelRef, Name, Oversee, PermissionMode as FileMode,
+    ReportsTo, Target,
 };
 use botd_domain::{BotId, BotName, PermissionMode, TEXT_LIMIT};
 use schemars::JsonSchema;
@@ -96,16 +96,16 @@ impl Engine {
             );
         }
         let name = call.name.get();
-        if Group::reserves(name.as_str()) {
+        if ConfigureTarget::reserves(name.as_str()) {
             return refuse(format!(
                 "`{}` is a name the access keys read as a group of bots, or the bot itself.",
                 name.as_str()
             ));
         }
-        let Some(dir) = caller.directory.dir() else {
+        let Some(dir) = caller.directory.bots_dir() else {
             return refuse("This server cannot write bot files.");
         };
-        self.refuse_if_taken(caller, name, dir).await?;
+        self.refuse_if_taken(caller, name, &dir).await?;
         let mode = call.permission_mode.unwrap_or(maker.permission_mode);
         if mode > maker.permission_mode {
             return refuse(format!(
@@ -136,7 +136,10 @@ impl Engine {
                     .join("; ")
             ))
         })?;
-        if let Err(why) = caller.directory.within(maker, &document.access) {
+        if let Err(why) = caller
+            .directory
+            .check_access(maker, None, None, &document.access)
+        {
             return self.refuse_access(
                 caller,
                 format!("A bot you write may not outrank you: {why}."),
@@ -260,6 +263,10 @@ fn file_of(
                 .and_then(|a| a.create_bots.as_ref())
                 .map_or(CreateBots::No, |c| *c.get()),
             ask_before: held,
+            // A bot made by a bot opens no session and changes nothing, and
+            // asks for its soul to change no sooner than its maker's would.
+            configure: Vec::new(),
+            soul: maker.access.soul,
         },
     })
 }

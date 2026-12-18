@@ -3,7 +3,7 @@
 use toml_edit::{Array, DocumentMut, InlineTable, Table, value};
 
 use crate::build::BotDocument;
-use crate::value::{ModelOptions, OptionValue, Target};
+use crate::value::{ConfigureTarget, ModelOptions, OptionValue, Target};
 
 impl BotDocument {
     /// The file as text, which [`BotDocument::parse`] reads back as this
@@ -39,6 +39,13 @@ impl BotDocument {
         table.insert("escalate", value(access.escalate));
         table.insert("oversee", value(access.oversee.as_str()));
         table.insert("create_bots", value(access.create_bots.as_str()));
+        let configure: Array = access
+            .configure
+            .iter()
+            .map(ConfigureTarget::as_str)
+            .collect();
+        table.insert("configure", value(configure));
+        table.insert("soul", value(access.soul.as_str()));
         let asked: Array = access.ask_before.iter().map(|s| s.as_str()).collect();
         table.insert("ask_before", value(asked));
         root.insert("access", toml_edit::Item::Table(table));

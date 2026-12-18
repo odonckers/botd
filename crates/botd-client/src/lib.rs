@@ -27,8 +27,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use botd_domain::{
-    BotName, CommandId, ItemId, ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ProjectCommand,
-    ProjectId, Sequence, ThreadCommand, ThreadId,
+    BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId, MemoryAnswer,
+    MemoryCall, Mind, ProjectCommand, ProjectId, Sequence, ThreadCommand, ThreadId,
 };
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
@@ -333,6 +333,18 @@ impl Client {
     pub async fn prune_activity(&self, before: ActivityBound) -> Result<u64, CommandError> {
         match self.request(RequestBody::PruneActivity { before }).await? {
             ResponseBody::Pruned { steps } => Ok(steps),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Changes a setting, a key of a bot's or preset's file, or a bot's soul.
+    /// An operator's change is made as it asks. An agent's is checked against
+    /// its bot's `configure` and may wait in the decision queue for the
+    /// person, which the outcome says. A refusal is an error whose message
+    /// says why.
+    pub async fn configure(&self, change: ConfigChange) -> Result<ConfigOutcome, CommandError> {
+        match self.request(RequestBody::Configure { change }).await? {
+            ResponseBody::Configured { outcome } => Ok(outcome),
             other => Err(unexpected(&other)),
         }
     }
