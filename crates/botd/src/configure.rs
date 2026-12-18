@@ -5,19 +5,16 @@
 //! asking, from the process the connection comes from, so a bot's agent is
 //! held to the bot's `[access]` and every change is a step in `bot log` with
 //! its diff. With none running, only the person can be asking, so the change
-//! is made on the files, as `bot config set` always did.
+//! is made on the files, by the same planner the server uses.
 
 use std::process::ExitCode;
 
-use botd_client::domain::{BotName, ConfigChange, ConfigFile, ConfigOutcome};
+use botd_client::domain::{ConfigChange, ConfigOutcome};
 use botd_client::{Client, CommandError, ConnectOptions};
-use botd_config::value::Name;
-use botd_config::{Change, Error, FileKind, Location, XdgPaths, bots, diff};
+use botd_config::{Location, XdgPaths, bots};
+use botd_engine::{AGENT_MARKER, ConfigError, Folder};
 
 use crate::exit;
-
-/// The variable botd sets in the environment of an agent it runs for a bot.
-const AGENT_TOKEN: &str = "BOTD_TOOL_TOKEN";
 
 /// How a change ended, as the command reports it.
 pub(crate) fn make(paths: &XdgPaths, change: &ConfigChange) -> ExitCode {
@@ -25,19 +22,49 @@ pub(crate) fn make(paths: &XdgPaths, change: &ConfigChange) -> ExitCode {
         Some(Ok(outcome)) => report(&outcome),
         Some(Err(CommandError::Server { message, .. })) => refused(&message),
         Some(Err(error)) => refused(&error.to_string()),
-        // An agent of a bot is held to its bot's access by the server, and
-        // only the server can tell it from the person: with none answering,
-        // the change is not made rather than made on the files unchecked.
-        None if std::env::var_os(AGENT_TOKEN).is_some() => refused(
-            "no botd server answered, and a change from an agent is made through the server",
-        ),
-        None => on_files(paths, change),
+        None => match files_allowed(paths) {
+            Ok(()) => on_files(paths, change),
+            Err(why) => refused(&why),
+        },
     }
 }
 
 fn refused(message: &str) -> ExitCode {
     eprintln!("bot: {message}");
     ExitCode::from(exit::FAILURE)
+}
+
+/// Whether the change may be made on the files: only the person can be
+/// asking when no server answers. An agent botd runs is held to its bot's
+/// access by the server alone, so one that finds none, or finds one it
+/// cannot reach, changes nothing.
+fn files_allowed(paths: &XdgPaths) -> Result<(), String> {
+    if std::env::var_os(AGENT_MARKER).is_some() {
+        return Err(
+            "no botd server answered, and a change from an agent is made through the server"
+                .to_owned(),
+        );
+    }
+    if let Some(pid) = live_server(paths) {
+        return Err(format!(
+            "a botd server is running (process {pid}) but did not answer on its socket, so \
+             nothing is changed on the files behind it"
+        ));
+    }
+    Ok(())
+}
+
+/// The process the runtime record names, when it is alive.
+fn live_server(paths: &XdgPaths) -> Option<i32> {
+    let text = std::fs::read_to_string(paths.path(Location::RuntimeRecord)).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pid = i32::try_from(record.get("pid")?.as_i64()?).ok()?;
+    let pid_t = rustix::process::Pid::from_raw(pid)?;
+    // A process another user owns is alive too, and answers "not permitted".
+    match rustix::process::test_kill_process(pid_t) {
+        Ok(()) | Err(rustix::io::Errno::PERM) => Some(pid),
+        Err(_) => None,
+    }
 }
 
 /// Tells what the change did, for a person and for an agent.
@@ -78,107 +105,54 @@ fn via_server(
 
 /// The change made on the files, which only the person can ask for here.
 fn on_files(paths: &XdgPaths, change: &ConfigChange) -> ExitCode {
-    let made: Result<(ConfigOutcome, Option<std::path::PathBuf>), Failure> = match change {
-        ConfigChange::Set { file, key, value } => keyed(
-            paths,
-            file,
-            &Change::Set {
-                key: key.clone(),
-                value: value.clone(),
-            },
-        ),
-        ConfigChange::Unset { file, key } => {
-            keyed(paths, file, &Change::Unset { key: key.clone() })
+    let loaded = match bots::load(paths) {
+        Ok(loaded) => loaded,
+        Err(problem) => {
+            return refused(&format!("{}: {}", problem.path.display(), problem.reason));
         }
-        ConfigChange::Soul { bot, text } => soul(paths, bot, text)
-            .map(|outcome| (outcome, None))
-            .map_err(Failure::Plain),
     };
+    let folder = Folder::new(
+        paths.dir(botd_config::Dir::Config),
+        loaded.bots.iter().map(|bot| {
+            (
+                bot.name.as_str().to_owned(),
+                bot.soul.path().map(std::path::Path::to_owned),
+            )
+        }),
+    );
+    // Another change may land between the plan and the write; a person's
+    // change is planned again on what the file says then.
+    let mut made = Err(ConfigError::Unavailable);
+    for _ in 0..50 {
+        made = folder
+            .plan(change)
+            .and_then(|planned| planned.make(|| eprintln!("waiting for another change to finish")));
+        if !matches!(made, Err(ConfigError::Stale(_))) {
+            break;
+        }
+    }
     match made {
-        Ok((outcome, restricted)) => {
-            if let Some(file) = restricted {
+        Ok(made) => {
+            if let Some(file) = made.restricted() {
                 eprintln!(
                     "{} was readable by other users; it is now readable only by you",
                     file.display()
                 );
             }
-            report(&outcome)
+            report(&made.outcome())
         }
-        Err(Failure::Plain(message)) => refused(&message),
-        Err(Failure::Config(error)) => {
-            eprintln!("{error}");
-            ExitCode::from(crate::config::exit_for(&error))
+        Err(ConfigError::Usage(message)) => {
+            eprintln!("{message}");
+            ExitCode::from(exit::USAGE)
         }
-    }
-}
-
-/// Why a change on the files was not made.
-enum Failure {
-    /// The change or a file is not valid, or could not be written.
-    Config(Error),
-    Plain(String),
-}
-
-fn keyed(
-    paths: &XdgPaths,
-    file: &ConfigFile,
-    change: &Change,
-) -> Result<(ConfigOutcome, Option<std::path::PathBuf>), Failure> {
-    let (kind, path) = match file {
-        ConfigFile::Settings => (FileKind::Config, paths.path(Location::ConfigFile)),
-        ConfigFile::Bot { name } => {
-            let name = Name::new(name.as_str()).map_err(Failure::Plain)?;
-            (FileKind::Bot, paths.bot_file(&name))
+        Err(
+            ConfigError::Invalid(message)
+            | ConfigError::Forbidden(message)
+            | ConfigError::Stale(message),
+        ) => {
+            eprintln!("{message}");
+            ExitCode::from(exit::INVALID_CONFIG)
         }
-        ConfigFile::Profile { name } => {
-            let name = Name::new(name).map_err(Failure::Plain)?;
-            (FileKind::Profile, paths.profile_file(&name))
-        }
-    };
-    if kind != FileKind::Config && !path.is_file() {
-        return Err(Failure::Plain(format!(
-            "there is no file {}",
-            path.display()
-        )));
-    }
-    let applied = botd_config::apply(kind, &path, change, || {
-        eprintln!("waiting for another change to finish");
-    })
-    .map_err(Failure::Config)?;
-    let restricted = applied.restricted.then_some(path);
-    Ok((
-        outcome(&applied.before, &applied.after, applied.secret),
-        restricted,
-    ))
-}
-
-fn soul(paths: &XdgPaths, bot: &BotName, text: &str) -> Result<ConfigOutcome, String> {
-    let loaded = bots::load(paths)
-        .map_err(|problem| format!("{}: {}", problem.path.display(), problem.reason))?;
-    let declared = loaded
-        .bots
-        .iter()
-        .find(|b| b.name.as_str() == bot.as_str())
-        .ok_or_else(|| format!("there is no bot called {bot}"))?;
-    let path = declared
-        .soul
-        .path()
-        .ok_or_else(|| format!("{bot} has no soul: its `soul` key is empty"))?;
-    let (before, after) =
-        botd_config::replace_text(path, text, || {}).map_err(|e| e.to_string())?;
-    Ok(outcome(&before, &after, false))
-}
-
-fn outcome(before: &str, after: &str, secret: bool) -> ConfigOutcome {
-    if before == after {
-        ConfigOutcome::Unchanged
-    } else if secret {
-        ConfigOutcome::Changed {
-            diff: "(the value is a secret and is not shown)\n".to_owned(),
-        }
-    } else {
-        ConfigOutcome::Changed {
-            diff: diff::unified(before, after),
-        }
+        Err(ConfigError::Unavailable) => refused("botd could not do that now."),
     }
 }

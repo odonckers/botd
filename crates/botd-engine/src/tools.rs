@@ -68,10 +68,20 @@ pub enum AgentTool {
     Configure,
 }
 
+/// How an agent reaches a tool.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Reach {
+    /// On the agent tool endpoint.
+    Endpoint,
+    /// By running `bot`, which the server answers as the agent's bot.
+    Command,
+}
+
 /// What the endpoint and the engine each need to know about a tool, in one
 /// place: whose it is, and what holds it for the person.
 struct Facts {
     name: &'static str,
+    reach: Reach,
     /// Only the bot's own thread may call it, not a worker.
     bot_only: bool,
     /// The step of a bot's `ask_before` that holds it for approval, and the
@@ -105,6 +115,7 @@ impl AgentTool {
         ) -> Facts {
             Facts {
                 name,
+                reach: Reach::Endpoint,
                 bot_only,
                 held_as,
             }
@@ -144,31 +155,36 @@ impl AgentTool {
                 true,
                 Some((AskStep::CreateBot, GatedTool::CreateBot)),
             ),
-            Self::Configure => facts(
-                "configure",
-                true,
-                Some((AskStep::Configure, GatedTool::Configure)),
-            ),
+            // Reached through `bot` and the wire protocol, which checks the
+            // same access, so the endpoint does not mirror it.
+            Self::Configure => Facts {
+                reach: Reach::Command,
+                ..facts(
+                    "configure",
+                    true,
+                    Some((AskStep::Configure, GatedTool::Configure)),
+                )
+            },
         }
     }
 
-    /// Whether the agent tool endpoint serves the tool. `Configure` is
-    /// reached through `bot` and the wire protocol, which checks the same
-    /// access, so the endpoint does not mirror it.
+    /// Whether the agent tool endpoint serves the tool.
     pub const fn on_endpoint(self) -> bool {
-        !matches!(self, Self::Configure)
+        matches!(self.facts().reach, Reach::Endpoint)
     }
 
-    /// The tool an approval of `gated` releases.
-    fn released(gated: GatedTool) -> Self {
-        match gated {
+    /// The tool an approval of `gated` releases, or `None` for a step a newer
+    /// botd wrote that this one does not know.
+    fn released(gated: GatedTool) -> Option<Self> {
+        Some(match gated {
             GatedTool::StartWorker => Self::StartWorker,
             GatedTool::MessageBot => Self::MessageBot,
             GatedTool::HandOffTask => Self::HandOffTask,
             GatedTool::Escalate => Self::Escalate,
             GatedTool::CreateBot => Self::CreateBot,
             GatedTool::Configure => Self::Configure,
-        }
+            GatedTool::Unknown => return None,
+        })
     }
 
     pub fn named(name: &str) -> Option<Self> {
@@ -404,6 +420,19 @@ impl fmt::Display for ToolError {
 
 impl std::error::Error for ToolError {}
 
+impl From<crate::configure::ConfigError> for ToolError {
+    fn from(error: crate::configure::ConfigError) -> Self {
+        use crate::configure::ConfigError;
+        match error {
+            ConfigError::Invalid(why)
+            | ConfigError::Usage(why)
+            | ConfigError::Stale(why)
+            | ConfigError::Forbidden(why) => Self::Refused(why),
+            ConfigError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 impl From<EngineError> for ToolError {
     fn from(error: EngineError) -> Self {
         tracing::warn!(%error, "an agent's tool call could not be done");
@@ -481,7 +510,10 @@ impl Engine {
             AgentTool::HandOffTask => self.hand_off_task(caller, read(tool, arguments)?).await,
             AgentTool::Escalate => self.escalate(caller, read(tool, arguments)?).await,
             AgentTool::CreateBot => self.create_bot(caller, read(tool, arguments)?).await,
-            AgentTool::Configure => self.configure(caller, read(tool, arguments)?).await,
+            AgentTool::Configure => {
+                let outcome = self.configure(caller, read(tool, arguments)?).await?;
+                serde_json::to_value(outcome).map_err(|_| ToolError::Unavailable)
+            }
             AgentTool::StartWorker => self.start_worker(caller, read(tool, arguments)?).await,
             AgentTool::MessageThread => self.message_thread(caller, read(tool, arguments)?).await,
             AgentTool::CreateSubtask => self.create_subtask(caller, read(tool, arguments)?).await,

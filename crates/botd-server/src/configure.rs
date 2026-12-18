@@ -6,7 +6,7 @@
 //! it for the person where the table says so, and writes it by the bot.
 
 use botd_domain::{ConfigChange, Origin};
-use botd_engine::{Engine, ToolError};
+use botd_engine::{ConfigError, Engine};
 use botd_protocol::{ErrorCode, ResponseBody};
 
 use crate::Caller;
@@ -23,7 +23,7 @@ pub(crate) async fn answer(
         (Caller::Operator, Some(by)) => engine
             .configure_as_person(by, change)
             .await
-            .map_err(|why| (ErrorCode::InvalidConfig, why))?,
+            .map_err(|e| code(&e))?,
         (
             Caller::Agent {
                 thread: Some(thread),
@@ -32,10 +32,7 @@ pub(crate) async fn answer(
         ) => engine
             .configure_for_agent(thread, change)
             .await
-            .map_err(|error| match error {
-                ToolError::Refused(why) => (ErrorCode::Forbidden, why),
-                ToolError::Unavailable => (ErrorCode::Unavailable, error.to_string()),
-            })?,
+            .map_err(|e| code(&e))?,
         _ => {
             return Err((
                 ErrorCode::Forbidden,
@@ -44,4 +41,45 @@ pub(crate) async fn answer(
         }
     };
     Ok(ResponseBody::Configured { outcome })
+}
+
+/// The wire code that says what kind of failure `error` is: a change that is
+/// not valid is `invalid_config` whoever asked, and one the asker's access
+/// does not allow is `forbidden`.
+fn code(error: &ConfigError) -> (ErrorCode, String) {
+    let code = match &error {
+        ConfigError::Invalid(_) | ConfigError::Usage(_) | ConfigError::Stale(_) => {
+            ErrorCode::InvalidConfig
+        }
+        ConfigError::Forbidden(_) => ErrorCode::Forbidden,
+        ConfigError::Unavailable => ErrorCode::Unavailable,
+    };
+    (code, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_refusal_has_its_own_wire_code_whoever_asked() {
+        let code_of = |error: ConfigError| code(&error).0;
+        assert_eq!(
+            code_of(ConfigError::Invalid("x".to_owned())),
+            ErrorCode::InvalidConfig
+        );
+        assert_eq!(
+            code_of(ConfigError::Usage("x".to_owned())),
+            ErrorCode::InvalidConfig
+        );
+        assert_eq!(
+            code_of(ConfigError::Stale("x".to_owned())),
+            ErrorCode::InvalidConfig
+        );
+        assert_eq!(
+            code_of(ConfigError::Forbidden("x".to_owned())),
+            ErrorCode::Forbidden
+        );
+        assert_eq!(code_of(ConfigError::Unavailable), ErrorCode::Unavailable);
+    }
 }

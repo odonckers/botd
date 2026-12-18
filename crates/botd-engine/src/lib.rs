@@ -70,7 +70,9 @@ pub use botd_memory::{
 };
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
-pub use botd_provider::{Environment, ProcessLedger, ProviderDriver, ServerInstanceId};
+pub use botd_provider::{
+    AGENT_MARKER, Environment, ProcessLedger, ProviderDriver, ServerInstanceId,
+};
 #[cfg(feature = "testing")]
 pub use botd_store::testing;
 // What the server needs of the store without depending on it: the managed
@@ -81,6 +83,7 @@ pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
 pub use crate::bots::{BotDecl, BotFailure, BotsConfig};
 pub use crate::captures::{CaptureRequest, Captured};
+pub use crate::configure::{ConfigError, Folder, Made, Planned};
 pub use crate::steps::ActivityConfig;
 pub use crate::tasks::{Handed, SubmitError, Submitted, TaskRequest};
 pub use crate::tools::{AgentTool, Audience, ToolError};

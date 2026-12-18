@@ -1,8 +1,10 @@
 //! The botd skill: what an agent that botd runs is taught about botd.
 //!
 //! It is built from the bot's declaration each time a session opens, so it
-//! says what the bot may do now. It points at `bot help --agent` for the
-//! commands, which the CLI generates, and so it never lists them itself.
+//! says what the bot may do when the session opens: a change to the bot's
+//! file applies from the next session. It points at `bot help --agent` for
+//! the commands and for how access works, which the CLI generates, and so it
+//! never lists commands or states the rules itself.
 
 use std::fmt::Write as _;
 
@@ -14,10 +16,19 @@ use crate::bots::BotDecl;
 /// The skill's name.
 const NAME: &str = "botd";
 
-/// The botd skill for a thread of `bot`, or for a plain session.
-pub(crate) fn botd(bot: Option<&BotDecl>) -> Skill {
+/// The botd skill for a thread of `bot`, or for a plain session. A worker
+/// of a bot changes no settings, so its skill says so and nothing else.
+pub(crate) fn botd(bot: Option<&BotDecl>, worker: bool) -> Skill {
     let mut body = String::from(INTRO);
     match bot {
+        Some(bot) if worker => {
+            let _ = write!(
+                body,
+                "\n## You\n\nYou are a worker of the bot `{}`. You cannot change botd's \
+                 settings: say in your last message what should change, and the bot decides.\n",
+                bot.name
+            );
+        }
         Some(bot) => {
             let _ = write!(
                 body,
@@ -32,7 +43,9 @@ pub(crate) fn botd(bot: Option<&BotDecl>) -> Skill {
              You cannot change botd's settings.\n",
         ),
     }
-    body.push_str(OUTRO);
+    if !worker {
+        body.push_str(OUTRO);
+    }
     Skill {
         name: NAME.to_owned(),
         description: "How to use the `bot` command to work with botd and, if your access allows, \
@@ -50,17 +63,10 @@ table before it runs. A refusal names the key that would allow it. Do not look f
 around a refusal; ask the person.\n";
 
 const OUTRO: &str = "\n## Changing settings\n\n\
-- `bot config set <key> <value>` and `bot config unset <key>` change `config.toml`. Add \
-`--bot <name>` to change a bot's file or `--profile <name>` for a profile.\n\
-- `bot soul show <bot>` and `bot soul edit <bot>` read and write a bot's soul. \
-`bot soul edit` reads the new text from standard input.\n\
-- A change to any `[access]` table, `ask_before` list or permission mode always waits for the \
-person's yes in the decision queue. The command prints the decision's id and returns. Do not \
-retry it; tell the person what is waiting, and carry on with other work.\n\
-- You can never widen your own access, or another bot's, beyond what you hold yourself.\n\
-- Every change you make is in `bot log` with its diff and your name.\n\
-- botd's files are the files the person edits. Never edit them with a shell command: \
-`bot config` checks the change, and a file written by hand is not.\n";
+`bot config set`, `bot config unset` and `bot soul edit` change botd's files. What waits for \
+the person's yes, and what you may never change, is in `bot help --agent`. Every change you \
+make is in `bot log` with its diff and your name. Never edit botd's files with a shell \
+command: `bot config` checks the change, and a file written by hand is not.\n";
 
 /// What the bot's access allows, in words.
 fn reach(access: &Access) -> String {
@@ -102,7 +108,7 @@ mod tests {
 
     #[test]
     fn a_plain_session_is_told_it_cannot_configure() {
-        let skill = botd(None);
+        let skill = botd(None, false);
         assert_eq!(skill.name, "botd");
         assert!(skill.body.contains("bot help --agent"));
         assert!(skill.body.contains("cannot change botd's settings"));
@@ -110,6 +116,21 @@ mod tests {
 
     #[test]
     fn the_skill_never_lists_commands() {
-        assert!(!botd(None).body.contains("bot new"));
+        assert!(!botd(None, false).body.contains("bot new"));
+    }
+
+    #[test]
+    fn a_worker_is_told_it_cannot_change_settings_and_gets_no_how_to() {
+        let bot = crate::bots::BotDecl::for_tests("scout");
+        let skill = botd(Some(&bot), true);
+        assert!(skill.body.contains("worker of the bot `scout`"));
+        assert!(skill.body.contains("cannot change botd's settings"));
+        assert!(!skill.body.contains("bot config set"));
+        let own = botd(Some(&bot), false);
+        assert!(own.body.contains("bot config set"));
+        assert!(
+            !own.body.contains("always waits"),
+            "the rules are said once"
+        );
     }
 }

@@ -131,7 +131,7 @@ pub(crate) fn exit_for(error: &Error) -> u8 {
     match error {
         Error::Invalid(_) if error.is_argument_error() => exit::USAGE,
         Error::Invalid(_) => exit::INVALID_CONFIG,
-        Error::NoHome | Error::Io { .. } => exit::FAILURE,
+        Error::NoHome | Error::Io { .. } | Error::Changed(_) => exit::FAILURE,
     }
 }
 

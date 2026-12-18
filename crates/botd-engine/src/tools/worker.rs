@@ -113,11 +113,11 @@ impl Engine {
             found.title(),
             call.prompt
         );
-        if let Some(waiting) = self
+        if let Some(held) = self
             .gated(caller, AgentTool::StartWorker, &call, Some(task), asked)
             .await?
         {
-            return Ok(waiting);
+            return Ok(held.reply());
         }
         // A worker the person approved is the same worker each time the step
         // is tried, so a try after one that died halfway starts no second.

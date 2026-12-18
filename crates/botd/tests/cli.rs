@@ -408,7 +408,7 @@ fn an_agent_with_no_server_to_answer_changes_nothing_on_the_files() {
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_RUNTIME_DIR", home.join("run"))
-        .env("BOTD_TOOL_TOKEN", "a-thread-token")
+        .env("BOTD_AGENT", "1")
         .current_dir(home)
         .output()
         .unwrap();
@@ -418,5 +418,32 @@ fn an_agent_with_no_server_to_answer_changes_nothing_on_the_files() {
         "{}",
         stderr(&run)
     );
+    assert!(!home.join("config/botd/config.toml").exists());
+}
+
+/// A server whose record names a live process but does not answer on its
+/// socket is not a reason to change the files behind it.
+#[test]
+fn a_live_server_record_without_an_answer_refuses_the_file_fallback() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let runtime = home.join("run/botd");
+    fs::create_dir_all(&runtime).unwrap();
+    fs::write(
+        runtime.join("server.json"),
+        format!("{{\"pid\":{}}}", std::process::id()),
+    )
+    .unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_bot"))
+        .args(["config", "set", "tui.mouse", "false"])
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_RUNTIME_DIR", home.join("run"))
+        .current_dir(home)
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(stderr(&run).contains("is running"), "{}", stderr(&run));
     assert!(!home.join("config/botd/config.toml").exists());
 }

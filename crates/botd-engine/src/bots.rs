@@ -82,6 +82,30 @@ pub struct BotDecl {
 }
 
 impl BotDecl {
+    /// A bot called `name` with no soul and no access, for unit tests.
+    #[cfg(test)]
+    pub(crate) fn for_tests(name: &str) -> Self {
+        use botd_domain::{ModelId, ProviderInstanceId};
+        Self {
+            id: BotId::from_uuid(uuid::Uuid::new_v5(
+                &uuid::Uuid::NAMESPACE_OID,
+                name.as_bytes(),
+            )),
+            name: BotName::new(name).expect("a test bot has a valid name"),
+            description: String::new(),
+            instructions: String::new(),
+            provider: ProviderInstanceId("fake".to_owned()),
+            model: ModelSelection {
+                model: ModelId("m".to_owned()),
+                options: std::collections::BTreeMap::new(),
+            },
+            permission_mode: PermissionMode::Auto,
+            soul: botd_config::bots::SoulSource::none(),
+            home: PathBuf::from("/nonexistent"),
+            access: Access::none(),
+        }
+    }
+
     /// The bot as it stands while its file cannot be read: its persona and
     /// its place in the tree stay, and what it may do beyond its own tasks
     /// is the least there is, so a file edited into one that does not load
@@ -113,6 +137,10 @@ pub struct BotsConfig {
     pub max_hops: Hops,
     /// The steps `[threads] ask_before` holds for every bot.
     pub held: Vec<AskStep>,
+    /// The mode a bot or profile with none of its own runs in, from
+    /// `[threads] permission_mode`. Unset, it is read as the widest, so
+    /// that nothing relies on it being narrow.
+    pub permission_mode: Option<PermissionMode>,
     /// The folder of the settings, `$XDG_CONFIG_HOME/botd/`: `config.toml`,
     /// `bots/`, `profiles/` and the souls under it, so that botd can write
     /// them for a bot or for the person. Without it nothing can.

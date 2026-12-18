@@ -602,7 +602,7 @@ impl Runner {
         let started = steps::session_opened(whose, provider, &cwd);
         let decl = whose.bot().and_then(|bot| self.shared.bots.decl(bot));
         let open = driver.open_session(OpenSession {
-            skills: vec![crate::skill::botd(decl.as_ref())],
+            skills: vec![crate::skill::botd(decl.as_ref(), whose.is_worker())],
             cwd,
             trusted,
             thread: self.thread,

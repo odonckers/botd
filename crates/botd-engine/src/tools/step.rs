@@ -88,8 +88,8 @@ impl Engine {
             asked,
             step,
         } = plan;
-        if let Some(waiting) = self.gated(caller, tool, &arguments, task, asked).await? {
-            return Ok(waiting);
+        if let Some(held) = self.gated(caller, tool, &arguments, task, asked).await? {
+            return Ok(held.reply());
         }
         let hops = if step.is_a_hop() {
             self.next_hop(caller).await?

@@ -112,6 +112,9 @@ pub(crate) fn start(
 pub(crate) struct Whose {
     thread: ThreadId,
     bot: Option<BotId>,
+    /// Whether the thread is a worker of the bot, which does not change
+    /// settings.
+    worker: bool,
     origin: Origin,
 }
 
@@ -120,6 +123,7 @@ impl Whose {
         Self {
             thread,
             bot: role.bot(),
+            worker: matches!(role, ThreadRole::Worker { .. }),
             origin,
         }
     }
@@ -130,8 +134,14 @@ impl Whose {
         Self {
             thread,
             bot: None,
+            worker: false,
             origin,
         }
+    }
+
+    /// Whether the thread is a worker of its bot.
+    pub(crate) const fn is_worker(&self) -> bool {
+        self.worker
     }
 
     /// The bot the thread belongs to, when it has one.

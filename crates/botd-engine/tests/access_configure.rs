@@ -4,59 +4,17 @@
 
 mod support;
 
-use std::path::{Path, PathBuf};
-
 use botd_domain::{ConfigChange, ConfigFile, ConfigOutcome, DecisionId};
-use botd_engine::{AgentTool, Engine, ToolError};
-use serde_json::{Value, json};
+use botd_engine::ToolError;
+use serde_json::json;
 use support::Env;
-use support::standing::{id_in, open_decisions, refused, tool};
-use support::team::{answer, steps, team_with};
+use support::configure::{bot, bot_file, config_dir, configure, set, settings, team};
+use support::standing::{id_in, open_decisions, refused};
+use support::team::{answer, steps};
 
 #[test]
 fn fake_provider() {
     support::fake_provider();
-}
-
-fn config_dir(root: &Path) -> PathBuf {
-    root.join("config").join("botd")
-}
-
-fn bot_file(root: &Path, name: &str) -> String {
-    std::fs::read_to_string(config_dir(root).join("bots").join(format!("{name}.toml"))).unwrap()
-}
-
-async fn team(env: &Env, root: &Path, tables: [&str; 3]) -> (Engine, [botd_domain::ThreadId; 3]) {
-    let dir = config_dir(root);
-    team_with(env, root, tables, move |config| {
-        config.config_dir = Some(dir);
-    })
-    .await
-}
-
-fn set(file: &Value, key: &str, value: &str) -> Value {
-    let mut change = json!({"change": "set", "key": key, "value": value});
-    change
-        .as_object_mut()
-        .unwrap()
-        .extend(file.as_object().unwrap().clone());
-    change
-}
-
-fn settings() -> Value {
-    json!({"file": "settings"})
-}
-
-fn bot(name: &str) -> Value {
-    json!({"file": "bot", "name": name})
-}
-
-async fn configure(
-    engine: &Engine,
-    thread: botd_domain::ThreadId,
-    change: Value,
-) -> Result<Value, ToolError> {
-    tool(engine, thread, AgentTool::Configure, change).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -139,7 +97,7 @@ async fn a_change_to_access_waits_for_the_person_and_is_made_once_said_yes_to() 
     )
     .await
     .unwrap();
-    assert_eq!(waiting["waiting"], true, "{waiting}");
+    assert_eq!(waiting["result"], "waiting", "{waiting}");
     assert_eq!(
         bot_file(dir.path(), "bob"),
         before,
@@ -224,7 +182,7 @@ async fn a_soul_follows_the_policy_of_the_bot_whose_soul_it_is() {
     );
     // `ask` waits for the person.
     let waiting = configure(&engine, bob, write("bob")).await.unwrap();
-    assert_eq!(waiting["waiting"], true);
+    assert_eq!(waiting["result"], "waiting");
     assert!(!soul("bob").exists());
     // `locked` is the person's alone.
     let locked = configure(&engine, carol, write("carol")).await;
