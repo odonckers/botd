@@ -288,27 +288,54 @@ async fn subtasks_and_workers_are_shown_under_what_started_them() {
         "create_subtask",
         &json!({"parent": task, "title": "The first part", "brief": "A part."}),
     );
-    let second = agent.call(
-        "create_subtask",
-        &json!({"parent": task, "title": "The second part", "brief": "Another part."}),
-    );
     agent.call(
         "start_worker",
         &json!({"task": task, "prompt": "Edit the parser."}),
     );
-    let listed = until(&home, &["tasks"], "The second part");
+    let listed = until(&home, &["tasks"], "The first part");
     let lines: Vec<&str> = listed.lines().collect();
-    assert_eq!(lines.len(), 3, "{listed}");
+    assert_eq!(lines.len(), 2, "{listed}");
     assert!(lines[0].contains("Build it."), "{listed}");
-    for (line, title) in [(lines[1], "The first part"), (lines[2], "The second part")] {
-        assert!(line.starts_with("  ") && line.contains(title), "{listed}");
-    }
-    // Ids made together start alike, so the list shows more of them, and what
-    // it shows names the task.
-    for (line, made, title) in [
-        (lines[1], &subtask, "The first part"),
-        (lines[2], &second, "The second part"),
-    ] {
+    assert!(
+        lines[1].starts_with("  ") && lines[1].contains("The first part"),
+        "{listed}"
+    );
+    let shown = until(&home, &["task", &task.to_string()], "Edit the parser.");
+    assert!(
+        shown.contains(&format!(
+            "subtasks\n  {}",
+            &subtask["task"].as_str().unwrap()[..8]
+        )),
+        "{shown}"
+    );
+    stop(served).await;
+}
+
+/// Ids a bot makes together start alike, so the list shows more digits of them,
+/// and what it shows names the task.
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_made_together_are_shown_with_enough_digits_to_name_each() {
+    let home = Home::new();
+    let served = serve(&home).await;
+    let task = run(&home, &["Build", "it."]);
+    let agent = home.agent();
+    until(&home, &["tasks"], "working");
+
+    let made: Vec<(Value, &str)> = ["The first part", "The second part"]
+        .into_iter()
+        .map(|title| {
+            let made = agent.call(
+                "create_subtask",
+                &json!({"parent": task, "title": title, "brief": "A part."}),
+            );
+            (made, title)
+        })
+        .collect();
+    let listed = until(&home, &["tasks"], "The second part");
+    let lines: Vec<&str> = listed.lines().skip(1).collect();
+    assert_eq!(lines.len(), 2, "{listed}");
+    for ((made, title), line) in made.iter().zip(lines) {
+        assert!(line.contains(title), "{listed}");
         let shown = line.split_whitespace().next().unwrap();
         assert!(
             made["task"]
@@ -323,12 +350,6 @@ async fn subtasks_and_workers_are_shown_under_what_started_them() {
             "{shown}"
         );
     }
-    let shown = until(&home, &["task", &task.to_string()], "Edit the parser.");
-    assert!(shown.contains("subtasks\n  "), "{shown}");
-    assert!(
-        shown.contains("The first part") && shown.contains("The second part"),
-        "{shown}"
-    );
     stop(served).await;
 }
 

@@ -1251,6 +1251,7 @@ impl.Bind(ref.component("cli").operation("tasks")) {
     verified_by = [
         impl.symbol("a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line", file = "crates/botd/tests/tasks.rs", purpose = "bot tasks lists a task with its bot, title and what it is doing, bot task reads it in full and as JSON, and --cancel ends it.")
         impl.symbol("subtasks_and_workers_are_shown_under_what_started_them", file = "crates/botd/tests/tasks.rs", purpose = "A subtask is indented under its parent, and a worker is listed under its task.")
+        impl.symbol("tasks_made_together_are_shown_with_enough_digits_to_name_each", file = "crates/botd/tests/tasks.rs", purpose = "Tasks whose ids start alike are listed with enough digits that bot task names each one.")
     ]
     unverified = [impl.Gap { reason = "Search, attaching an artifact, and archiving or unarchiving are not built. Artifacts are not shown, because none exist." }]
 }
