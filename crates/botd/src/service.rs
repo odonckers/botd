@@ -49,7 +49,10 @@ impl Unit {
         if cfg!(target_os = "macos") {
             home.join(format!("Library/LaunchAgents/{}.plist", self.label()))
         } else if cfg!(windows) {
-            config().join(format!("botd/tasks/{}.xml", self.name()))
+            config()
+                .join("botd")
+                .join("tasks")
+                .join(format!("{}.xml", self.name()))
         } else {
             config().join(format!("systemd/user/{}.service", self.name()))
         }

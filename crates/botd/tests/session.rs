@@ -427,7 +427,7 @@ fn service_install_writes_a_user_unit_for_botd_and_botmemd() {
         if cfg!(target_os = "macos") {
             home.path().join("Library/LaunchAgents")
         } else if cfg!(windows) {
-            home.path().join("config/botd/tasks")
+            home.path().join("config").join("botd").join("tasks")
         } else {
             home.path().join("config/systemd/user")
         }
