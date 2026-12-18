@@ -357,12 +357,29 @@ fn cannot_look(target: &Target, e: &postgres::Error) -> BackupError {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write as _;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
     use super::{BackupError, Tools, clear_session};
     use crate::target::Target;
+
+    /// Writes a program `sh` can run. `sh` writes it, not this process: a
+    /// file this process has open for writing is open as well in every child
+    /// another test thread forks meanwhile, and running it then fails with
+    /// "Text file busy".
+    fn write_program(path: &Path, text: &str) {
+        let mut sh = Command::new("sh")
+            .args(["-c", r#"cat > "$0" && chmod 755 "$0""#])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = sh.stdin.take().unwrap();
+        stdin.write_all(text.as_bytes()).unwrap();
+        drop(stdin);
+        assert!(sh.wait().unwrap().success(), "sh wrote {}", path.display());
+    }
 
     /// A directory with `pg_dump` and `pg_restore` programs that say they
     /// are of `major`, and run nothing.
@@ -370,13 +387,10 @@ mod tests {
         let dir = root.join(major.to_string());
         std::fs::create_dir(&dir).unwrap();
         for name in ["pg_dump", "pg_restore"] {
-            let path = dir.join(name);
-            std::fs::write(
-                &path,
-                format!("#!/bin/sh\necho '{name} (PostgreSQL) {major}.2'\n"),
-            )
-            .unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(
+                &dir.join(name),
+                &format!("#!/bin/sh\necho '{name} (PostgreSQL) {major}.2'\n"),
+            );
         }
         dir
     }

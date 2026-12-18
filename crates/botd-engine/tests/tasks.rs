@@ -764,10 +764,16 @@ async fn a_bot_thread_gets_a_token_that_lasts_as_long_as_its_session() {
     let (worker, _) = start_worker(&engine, standing, call("Wait.", Some(task)))
         .await
         .unwrap();
-    wait_until_on(&engine, worker, "the worker's turn to run", |s| {
-        s.thread().is_some_and(|t| t.in_flight_turn().is_some())
-    })
-    .await;
+    // A turn is in flight from the moment it starts, before its session is
+    // opened and given the endpoint; it runs once the provider confirms it.
+    for thread in [standing, worker] {
+        wait_until_on(&engine, thread, "the turn to run", |s| {
+            s.thread()
+                .and_then(|t| t.in_flight_turn())
+                .is_some_and(|t| t.phase() == botd_domain::TurnPhase::Running)
+        })
+        .await;
+    }
 
     let lines = tool_lines(&env);
     assert_eq!(lines.len(), 2, "{lines:?}");
@@ -1021,7 +1027,14 @@ async fn a_message_queued_before_a_task_is_cancelled_is_never_read() {
     assert_eq!(state.turns().len(), 1, "{:?}", state.turns());
     assert_eq!(state.inbox_state(&state.inbox()[0]), InboxState::Dropped);
     // A worker whose task ended takes no more calls, and nobody may message it.
-    let late = message(&engine, worker, standing, "Still here?").await;
+    // It is called as it is, in no turn: `message` would start one first.
+    let late = engine
+        .call_tool(
+            worker,
+            AgentTool::MessageThread,
+            Some(json!({"thread": standing, "text": "Still here?"})),
+        )
+        .await;
     assert!(refused(&late, "stopped"), "{late:?}");
     let to_it = message(&engine, standing, worker, "Wake up.").await;
     assert!(refused(&to_it, "not a worker"), "{to_it:?}");
