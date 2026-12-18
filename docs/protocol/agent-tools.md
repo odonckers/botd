@@ -1,6 +1,6 @@
 ---
 title: Agent tool endpoint
-description: How an agent in a bot's thread calls back into botd, over MCP on a loopback address with a token per thread, to start workers, raise decisions, file captures, make subtasks and report a task.
+description: How an agent in a bot's thread calls back into botd, over MCP on loopback with a token per thread, to start workers, raise decisions, file captures and report.
 ---
 
 > **Draft specification.** The tools in this page are the first of the endpoint. Tool names and input schemas are only added to, so a client written against this page keeps working. The reference implementation is the `botd-server` crate.
