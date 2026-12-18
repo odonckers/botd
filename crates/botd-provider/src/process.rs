@@ -69,6 +69,51 @@ const UNREADABLE_KEPT: usize = 16;
 /// an agent runs it, and does not change files on its own word.
 pub const AGENT_MARKER: &str = "BOTD_AGENT";
 
+/// Whether the process `pid`, or a process above it, was started with
+/// [`AGENT_MARKER`] in its environment, as `/proc` reads it: an agent that
+/// removes the variable from its own `bot` command still has the shell it
+/// ran in above it. Where there is no `/proc`, it is `false`.
+pub fn runs_under_agent(pid: i32) -> bool {
+    let mut at = pid;
+    // A bound, in case a chain read while processes exit loops.
+    for _ in 0..64 {
+        if at <= 1 {
+            return false;
+        }
+        if environ_has_marker(at) {
+            return true;
+        }
+        match parent_of(at) {
+            Some(up) => at = up,
+            None => return false,
+        }
+    }
+    false
+}
+
+fn environ_has_marker(pid: i32) -> bool {
+    let Ok(environ) = fs::read(format!("/proc/{pid}/environ")) else {
+        return false;
+    };
+    let marker = format!("{AGENT_MARKER}=1");
+    environ
+        .split(|byte| *byte == 0)
+        .any(|entry| entry == marker.as_bytes())
+}
+
+/// A process's parent, where `/proc` says.
+pub fn parent_of(pid: i32) -> Option<i32> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name is in parentheses and may hold anything; the fields
+    // after its last `)` are the state and then the parent.
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
 /// The line that releases the gate.
 const RELEASE: &[u8] = b"go\n";
 

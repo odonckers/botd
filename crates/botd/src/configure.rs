@@ -7,12 +7,14 @@
 //! its diff. With none running, only the person can be asking, so the change
 //! is made on the files, by the same planner the server uses.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use botd_client::domain::{ConfigChange, ConfigOutcome};
 use botd_client::{Client, CommandError, ConnectOptions};
 use botd_config::{Location, XdgPaths, bots};
-use botd_engine::{AGENT_MARKER, ConfigError, Folder};
+use botd_engine::{AGENT_MARKER, ConfigError, Folder, runs_under_agent};
+use botd_server::server_runs;
 
 use crate::exit;
 
@@ -38,20 +40,71 @@ fn refused(message: &str) -> ExitCode {
 /// asking when no server answers. An agent botd runs is held to its bot's
 /// access by the server alone, so one that finds none, or finds one it
 /// cannot reach, changes nothing.
+///
+/// An agent is known by the marker in its environment or in that of a process
+/// above it, and a server by the lock it holds and by its runtime record, each
+/// looked for where the agent's own environment says and where it does not:
+/// under the account's home directory and in `/run/user/<uid>`. An agent that
+/// can run a shell can still edit the files directly; this keeps a `bot`
+/// command from doing it for it by accident or by a redirected variable.
 fn files_allowed(paths: &XdgPaths) -> Result<(), String> {
-    if std::env::var_os(AGENT_MARKER).is_some() {
+    if std::env::var_os(AGENT_MARKER).is_some()
+        || runs_under_agent(std::process::id().cast_signed())
+    {
         return Err(
             "no botd server answered, and a change from an agent is made through the server"
                 .to_owned(),
         );
     }
-    if let Some(pid) = live_server(paths) {
-        return Err(format!(
-            "a botd server is running (process {pid}) but did not answer on its socket, so \
-             nothing is changed on the files behind it"
-        ));
+    for places in std::iter::once(paths.clone()).chain(account_paths()) {
+        if let Some(pid) = live_server(&places) {
+            return Err(format!(
+                "a botd server is running (process {pid}) but did not answer on its socket, so \
+                 nothing is changed on the files behind it"
+            ));
+        }
+        if server_runs(&places) {
+            return Err(
+                "a botd server holds the lock on this data directory but did not answer on its \
+                 socket, so nothing is changed on the files behind it"
+                    .to_owned(),
+            );
+        }
     }
     Ok(())
+}
+
+/// The folders botd uses when the environment names none of its own: under
+/// the account's home directory, which the password database says and an
+/// environment variable does not, and with the runtime directory the login
+/// manager makes.
+fn account_paths() -> Vec<XdgPaths> {
+    let uid = rustix::process::getuid().as_raw();
+    let Some(home) = account_home(uid) else {
+        return Vec::new();
+    };
+    let run = PathBuf::from(format!("/run/user/{uid}"));
+    [None, Some(run)]
+        .into_iter()
+        .filter_map(|run| {
+            XdgPaths::resolve(&home, |name| {
+                run.as_ref()
+                    .filter(|_| name == "XDG_RUNTIME_DIR")
+                    .map(|run| run.clone().into_os_string())
+            })
+            .ok()
+        })
+        .collect()
+}
+
+/// The home directory of `uid` in the password database.
+fn account_home(uid: u32) -> Option<PathBuf> {
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    passwd.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split(':').collect();
+        let home = PathBuf::from(fields.get(5)?);
+        (fields.get(2)?.parse::<u32>().ok()? == uid && home.is_absolute()).then_some(home)
+    })
 }
 
 /// The process the runtime record names, when it is alive.

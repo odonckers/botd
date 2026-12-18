@@ -71,7 +71,8 @@ pub use botd_memory::{
 #[cfg(feature = "fake")]
 pub use botd_provider::fake;
 pub use botd_provider::{
-    AGENT_MARKER, Environment, ProcessLedger, ProviderDriver, ServerInstanceId,
+    AGENT_MARKER, Environment, ProcessLedger, ProviderDriver, ServerInstanceId, parent_of,
+    runs_under_agent,
 };
 #[cfg(feature = "testing")]
 pub use botd_store::testing;

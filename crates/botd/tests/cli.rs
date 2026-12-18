@@ -447,3 +447,57 @@ fn a_live_server_record_without_an_answer_refuses_the_file_fallback() {
     assert!(stderr(&run).contains("is running"), "{}", stderr(&run));
     assert!(!home.join("config/botd/config.toml").exists());
 }
+
+/// An agent that takes the marker off one command, and points the runtime
+/// folder somewhere else, is still known by the shell above that command.
+#[test]
+fn an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let run = Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "env -u BOTD_AGENT XDG_RUNTIME_DIR={} {} config set tui.mouse false",
+            home.join("elsewhere").display(),
+            env!("CARGO_BIN_EXE_bot")
+        ))
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("BOTD_AGENT", "1")
+        .current_dir(home)
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(
+        stderr(&run).contains("through the server"),
+        "{}",
+        stderr(&run)
+    );
+    assert!(!home.join("config/botd/config.toml").exists());
+}
+
+/// A server that holds the data directory's lock is found where the
+/// environment does not point the runtime folder.
+#[test]
+fn a_held_server_lock_refuses_the_file_fallback_whatever_the_runtime_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let data = home.join("data/botd");
+    fs::create_dir_all(&data).unwrap();
+    let lock = fs::File::create(data.join("server.lock")).unwrap();
+    lock.lock().unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_bot"))
+        .args(["config", "set", "tui.mouse", "false"])
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_RUNTIME_DIR", home.join("elsewhere"))
+        .current_dir(home)
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(stderr(&run).contains("holds the lock"), "{}", stderr(&run));
+    assert!(!home.join("config/botd/config.toml").exists());
+}
