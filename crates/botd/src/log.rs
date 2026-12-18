@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use botd_client::protocol::{
     ActivityAnswer, ActivityBound, ActivityCursor, ActivityFilter, ActivityOrder, ActivityOrderBy,
-    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, SpanRow,
+    ActivityPhase, ActivityQuery, ActivityRow, ActivitySelect, ActivityTime, Address, SpanRow,
 };
 use botd_client::{Client, CommandError};
 use clap::{Args, Subcommand, ValueEnum};
@@ -89,6 +89,9 @@ struct List {
     /// `harness.*`. Repeatable: a step matches any one.
     #[arg(long, value_name = "PATTERN")]
     kind: Vec<String>,
+    /// Only steps this address wrote, as `owen@home-mac` or `chief@home-mac`.
+    #[arg(long, value_name = "ADDRESS")]
+    from: Option<Address>,
     /// Only steps since a duration ago (30s, 15m, 2h, 7d, 1w), a date or an
     /// RFC 3339 instant.
     #[arg(long, value_name = "WHEN", conflicts_with = "follow")]
@@ -266,6 +269,7 @@ fn filter_of(args: &List) -> ActivityFilter {
         thread: args.thread.clone(),
         task: args.task.clone(),
         kind: args.kind.clone(),
+        from: args.from.clone(),
         since: args.since.clone(),
         until: args.until.clone(),
         grep: args.grep.clone(),

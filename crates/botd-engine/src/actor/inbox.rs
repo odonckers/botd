@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use botd_domain::{
     BotEngineCommand, BotId, BotStream, CommandId, EngineCommand, InboxId, InboxSource, InboxState,
-    TaskId, ThreadId, ThreadRole, ThreadStream, TurnId,
+    Origin, TaskId, ThreadId, ThreadRole, ThreadStream, TurnId,
 };
 use botd_store::Outcome;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::commit::Id;
+use super::commit::{Id, Who};
 use super::{Actor, Fatal, Handout, Msg};
 use crate::effects::{self, Effect};
 use crate::{EngineError, bots, stream};
@@ -73,10 +73,18 @@ impl Actor {
             return Ok(false);
         };
         let (item, tried) = (entry.id(), entry.attempts());
+        // What the daemon does with the item acts for whoever queued it.
+        let chain = self
+            .shared
+            .chain_of(self.id, botd_store::EventRef::InboxQueued(item))
+            .await?;
         if self.moot(entry.source()).await? {
             let id = Id::Derived(effects::derived("inbox.drop", self.id, item.as_uuid()));
             let command = EngineCommand::DropInbox { item };
-            return match self.commit(id, |s| s.decide_engine(&command)).await? {
+            return match self
+                .commit(id, Who::DaemonFor(chain), |s| s.decide_engine(&command))
+                .await?
+            {
                 Outcome::Accepted { events } => Ok(events.start != events.end),
                 Outcome::Rejected(rejection) => {
                     tracing::error!(thread = %self.id, item = %item, %rejection, "an inbox item was not dropped");
@@ -94,7 +102,9 @@ impl Actor {
         let (id, turn, prompt) = effects::delivery(self.id, item, tried);
         let command = EngineCommand::DeliverInbox { item, turn, prompt };
         match self
-            .commit(Id::Derived(id), |s| s.decide_engine(&command))
+            .commit(Id::Derived(id), Who::DaemonFor(chain), |s| {
+                s.decide_engine(&command)
+            })
             .await?
         {
             Outcome::Accepted { events } => {
@@ -173,7 +183,7 @@ impl Actor {
     /// another try.
     pub(super) async fn resulting(
         &self,
-        effect: Effect,
+        effect: &Effect,
         worker: ThreadId,
         turn: TurnId,
     ) -> Result<Option<Handout>, Fatal> {
@@ -231,7 +241,7 @@ impl Actor {
             return Ok(Some(Handout::Facts(vec![command])));
         }
         let id = effects::derived("relay", to, effect.id.as_uuid());
-        Ok(self.relay(to, id, command).await)
+        Ok(self.relay(to, id, command, effect.origin.clone()).await)
     }
 
     /// Hands a fact to another thread's actor, under `id`, and waits for its
@@ -242,9 +252,18 @@ impl Actor {
         to: ThreadId,
         id: CommandId,
         command: EngineCommand,
+        origin: Origin,
     ) -> Option<Handout> {
         let (reply, rx) = oneshot::channel();
-        self.shared.send(to, Msg::Engine { id, command, reply });
+        self.shared.send(
+            to,
+            Msg::Engine {
+                id,
+                command,
+                origin,
+                reply,
+            },
+        );
         match rx.await {
             Ok(Ok(Outcome::Accepted { .. })) => None,
             Ok(Ok(Outcome::Rejected(rejection))) => {
@@ -259,12 +278,15 @@ impl Actor {
     /// so the record and the end of the effect are one commit.
     pub(super) async fn record_bot_fact(
         &self,
-        effect: Effect,
+        effect: &Effect,
         bot: BotId,
         command: BotEngineCommand,
     ) -> Result<(), Fatal> {
-        let outcome =
-            stream::bot_fact(&self.shared, bot, effect.id, move |s| s.decide(&command)).await;
+        let origin = effect.origin.clone();
+        let outcome = stream::bot_fact(&self.shared, bot, effect.id, origin, move |s| {
+            s.decide(&command)
+        })
+        .await;
         match outcome {
             Ok(_) => Ok(()),
             Err(EngineError::Unavailable) => Err(Fatal::Storage),

@@ -400,6 +400,9 @@ pub struct ActivityFilter {
     /// Matches nothing until tasks exist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
+    /// The author of the row's origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<crate::Address>,
     /// Kinds, with `*` for any run of characters. A row matches any one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kind: Vec<String>,

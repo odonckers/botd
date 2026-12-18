@@ -27,15 +27,7 @@ pub struct BotName(String);
 
 impl BotName {
     pub fn new(name: &str) -> Result<Self, String> {
-        let shaped = (1..=64).contains(&name.len())
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !shaped {
-            return Err(format!(
-                "`{name}` is not a bot name: 1 to 64 lowercase letters, digits and `-`"
-            ));
-        }
+        crate::name::check("a bot name", name)?;
         if name == "person" {
             return Err("`person` names the person's mind, not a bot".to_owned());
         }

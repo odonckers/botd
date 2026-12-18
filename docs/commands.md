@@ -237,6 +237,7 @@ Every filter you give must hold. A time is a duration ago (`30s`, `15m`, `2h`, `
 | `--session <id>` | This session's steps. A session's id is its thread's. |
 | `--thread <id>` | This thread's steps, by its full id. |
 | `--task <id>` | This task's steps. |
+| `--from <address>` | Steps and events whose author is this address, as `owen@home-mac` or `chief@home-mac`. See [Who wrote a step](#who-wrote-a-step). A row written before origins has no author, and `--from` never matches it. |
 | `--kind <pattern>` | This kind, where `*` matches any run of characters. Repeatable. |
 | `--since <when>`, `--until <when>` | Steps from or up to this time. |
 | `--grep <text>` | Steps whose summary or body holds the text, ignoring case. |
@@ -263,11 +264,28 @@ The kinds:
 | `log.pruned`, `log.dropped` | A prune, or steps dropped while the database was away. |
 | `event.<type>` | A domain event, such as `event.turn_settled`. |
 
+### Who wrote a step
+
+Every step and every event has an `origin`, which botd fills in and nothing a client or an agent sends can change. It holds the `author`, an address of the form `name@daemon`; `via`, how the row came in; and `on_behalf_of`, the people and bots the author acts for, a person first. The [wire protocol](./specs/wire/frames.md#origins) defines the three.
+
+```sh
+bot log --from owen@home-mac --kind 'event.*'
+bot log --from chief@home-mac
+```
+
+The first prints what you typed. The second prints what the bot `chief` wrote or did, as an agent in its threads, with a tool call, or when another bot's message reached it. `bot log show` prints a row's `origin` with the rest of its fields. In SQL the author is `origin->>'author'` and the chain is `origin->'on_behalf_of'`:
+
+```sh
+bot log sql "select origin->>'author' as author, count(*) from activity group by 1 order by 2 desc"
+```
+
+A daemon's name is [`[server] name`](./configuration.md#server), and its default is the machine's host name. Either is tidied into a name an address can hold: lowercased, any character other than a letter, digit or `-` made `-`, `-` trimmed from the ends, and at most 64 characters kept, so a name that is not tidy still starts the server. A person's name is the name of the account that runs botd. A bot's is its file's name, and no bot is named `botd` or for you. The agent of a session, which has no bot, is written as `botd@<daemon>`, acting for you. Rows written before this version have no author: a step has only `{"via":"user"}`, `{"via":"daemon"}` or `{"via":"harness"}`, and an event has `{}`. `--from` is answered from an index on the author, over events and steps alike, and is quick on a large log. The device of an origin is `local` for every front end on the server's own socket, and names a paired device when devices can pair.
+
 **Who reads what.** You read everything. An agent that runs `bot log` from its shell reads only its own session's steps and events; botd tells which session by the harness process the connection comes from, and refuses with `forbidden` when it cannot tell. The agent of a bot's standing thread reads that thread's steps and events, as any session's agent does. If the bot's `oversee` key names bots, the agent reads as the bot instead: the steps of the bot, all its threads included, and of every bot it oversees, and no events, which name a thread and no bot. A bot that oversees a bot that oversees a third does not read the third, and a worker thread's agent reads its own thread only. The access is read at the time of the request, so an edit to `oversee` applies to the next `bot log`. PostgreSQL enforces this with a role per session, and one for each bot, that sees only its rows, in a read-only transaction stopped after 10 seconds. An agent cannot prune. botd needs a database user that can create roles; for your own server, grant `CREATEROLE` to the user in [`store.database`](./configuration.md#store).
 
 **Limits.** A statement runs at most 10 seconds. An answer holds at most 8 MiB. Agents' questions take turns, eight at once, and never hold up yours.
 
-> **Partly built.** `--task` matches nothing until tasks record their steps, and a step does not yet record which device or bot caused it. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Partly built.** `--task` matches nothing until tasks record their steps. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ### `bot log show`
 

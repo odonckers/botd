@@ -3,6 +3,7 @@
 
 mod support;
 
+use botd_store::testing::origin;
 use std::time::Duration;
 
 use botd_domain::{
@@ -173,8 +174,8 @@ async fn a_request_is_raised_and_answered_as_one_span() {
         ["approval wanted: Run cargo test? / false"]
     );
     assert_eq!(
-        db.scalar("SELECT origin->>'via' FROM steps WHERE kind = 'decision.answered'"),
-        "user"
+        db.scalar("SELECT origin->'via'->>'type' FROM steps WHERE kind = 'decision.answered'"),
+        "device"
     );
     // The model is not waited on while a person is.
     assert_eq!(
@@ -330,7 +331,10 @@ async fn reading_and_pruning_the_log_leave_a_write_in_flight_alone() {
     };
     assert_eq!(row.body.unwrap()["output"]["result"]["output"], output);
     assert!(inflight.exists(), "a read removed a write in flight");
-    engine.prune_activity("1d".parse().unwrap()).await.unwrap();
+    engine
+        .prune_activity(origin(), "1d".parse().unwrap())
+        .await
+        .unwrap();
     assert!(inflight.exists(), "a prune removed a write in flight");
     engine.shutdown().await;
 }
@@ -354,6 +358,7 @@ async fn a_refused_command_is_a_step_once_however_often_it_is_sent() {
         .dispatch(
             THREAD,
             reserved,
+            origin(),
             ThreadCommand::SetArchived { archived: true },
         )
         .await;
@@ -365,6 +370,7 @@ async fn a_refused_command_is_a_step_once_however_often_it_is_sent() {
         .dispatch(
             other,
             command(0),
+            origin(),
             ThreadCommand::Create {
                 spec: botd_domain::ThreadSpec {
                     project: support::PROJECT,
@@ -437,7 +443,12 @@ async fn a_memory_call_is_a_span_for_the_bot() {
             .is_empty()
     );
     engine
-        .curate_memory(&scout, Mind::Bot, MemoryCall::List(MemoryQuery::default()))
+        .curate_memory(
+            origin(),
+            &scout,
+            Mind::Bot,
+            MemoryCall::List(MemoryQuery::default()),
+        )
         .await
         .unwrap();
 

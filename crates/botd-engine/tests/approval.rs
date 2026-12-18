@@ -3,6 +3,7 @@
 
 mod support;
 
+use botd_store::testing::origin;
 use std::time::Duration;
 
 use botd_domain::{CommandId, RequestAnswer, ThreadCommand, TurnOutcome, TurnPhase};
@@ -53,6 +54,7 @@ async fn an_approval_waits_until_a_client_answers_it() {
         .dispatch(
             THREAD,
             CommandId::from_u128(0xA1),
+            origin(),
             ThreadCommand::AnswerRequest {
                 request,
                 answer: RequestAnswer::Choose {

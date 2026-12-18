@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use botd_domain::{CommandId, ItemId, ProjectCommand, ProjectId, ThreadId};
+use botd_domain::{CommandId, ItemId, Origin, ProjectCommand, ProjectId, ThreadId};
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
@@ -68,6 +68,29 @@ pub(crate) struct Context {
     pub(crate) heartbeat: Duration,
 }
 
+impl Caller {
+    /// The origin of what this connection changes. Only an operator may
+    /// change anything, and an operator is the user, on the server's own
+    /// socket, so the origin is the owner typing on the local device. It is
+    /// made once, when the connection is accepted, from who the peer is
+    /// and nothing a frame says.
+    fn origin(self, identity: &botd_domain::Identity) -> Option<Origin> {
+        matches!(self, Self::Operator).then(|| identity.local_origin())
+    }
+}
+
+/// The error for a request the connection's role allowed through `allowed`
+/// but that carries no origin: a state change on a connection that is no
+/// operator's. `allowed` makes this unreachable; it answers instead of
+/// panicking should the two drift.
+fn no_origin(id: CallId) -> ServerFrame {
+    error(
+        id,
+        ErrorCode::Forbidden,
+        "this connection cannot change anything".to_owned(),
+    )
+}
+
 /// Whether `role` may send `request`. Every request is listed, so a new
 /// one is refused to everyone until someone decides who may send it.
 ///
@@ -107,12 +130,13 @@ pub(crate) async fn serve(
     caller: Caller,
 ) {
     let conn = context.next.fetch_add(1, Ordering::Relaxed);
+    let by = caller.origin(context.engine.identity());
     let (outbox, inbox) = Outbox::new();
     // One task, so aborting the connection stops both halves.
     // Requests end with the connection's task, as when the server stops.
     let mut requests = tokio::task::JoinSet::new();
     let reading = async {
-        read(&context, conn, reader, &outbox, caller, &mut requests).await;
+        read(&context, conn, reader, &outbox, (caller, by), &mut requests).await;
         // A client that closed its side still gets the answers in flight.
         while requests.join_next().await.is_some() {}
         let _ = context.hub.send(hub::Msg::Disconnect { conn });
@@ -190,7 +214,7 @@ async fn read(
     conn: ConnId,
     mut reader: impl AsyncRead + Unpin,
     outbox: &Outbox,
-    caller: Caller,
+    (caller, by): (Caller, Option<Origin>),
     requests: &mut tokio::task::JoinSet<()>,
 ) {
     let silence = context.heartbeat * 3;
@@ -248,8 +272,10 @@ async fn read(
                 };
                 let (context, outbox) = (Arc::clone(context), outbox.clone());
                 let log_turn = Arc::clone(&log_turn);
+                let by = by.clone();
                 requests.spawn(async move {
-                    let frame = request(&context, conn, &outbox, caller, &log_turn, id, body).await;
+                    let frame =
+                        request(&context, conn, &outbox, (caller, by), &log_turn, id, body).await;
                     outbox.send(frame).await;
                     drop(permit);
                 });
@@ -264,7 +290,7 @@ async fn request(
     context: &Context,
     conn: ConnId,
     outbox: &Outbox,
-    caller: Caller,
+    (caller, by): (Caller, Option<Origin>),
     log_turn: &tokio::sync::Mutex<()>,
     id: CallId,
     body: RequestBody,
@@ -312,17 +338,31 @@ async fn request(
         RequestBody::DescribeServer => respond(ResponseBody::Server(context.info.get())),
         RequestBody::ItemOutput { thread, item } => item_output(context, id, thread, item).await,
         RequestBody::CurateMemory { bot, mind, call } => {
-            match context.engine.curate_memory(&bot, mind, call).await {
-                Ok(answer) => respond(ResponseBody::Memory { answer }),
-                Err(e) => error(id, memory_code(&e), e.to_string()),
-            }
+            curate(context, id, by, bot, mind, call).await
         }
         RequestBody::QueryActivity { query } => reply(
             id,
             activity::query(&context.engine, caller, log_turn, query).await,
         ),
+        body @ (RequestBody::PruneActivity { .. }
+        | RequestBody::ThreadCommand { .. }
+        | RequestBody::SubmitTask { .. }
+        | RequestBody::Capture { .. }
+        | RequestBody::BotCommand { .. }
+        | RequestBody::ProjectCommand { .. }) => match by {
+            Some(by) => change(context, id, by, body).await,
+            None => no_origin(id),
+        },
+        RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
+    }
+}
+
+/// What a request that changes something does, for `by`, the origin the
+/// connection was accepted with.
+async fn change(context: &Context, id: CallId, by: Origin, body: RequestBody) -> ServerFrame {
+    match body {
         RequestBody::PruneActivity { before } => {
-            reply(id, activity::prune(&context.engine, before).await)
+            reply(id, activity::prune(&context.engine, by, before).await)
         }
         RequestBody::ThreadCommand {
             thread,
@@ -330,7 +370,10 @@ async fn request(
             command,
         } => answer(
             id,
-            context.engine.dispatch(thread, command_id, command).await,
+            context
+                .engine
+                .dispatch(thread, command_id, by, command)
+                .await,
         ),
         RequestBody::SubmitTask {
             command_id,
@@ -338,24 +381,52 @@ async fn request(
             bot,
             project,
             title,
-        } => tasks::submit(context, id, command_id, prompt, bot, project, title).await,
-        RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
+        } => {
+            let draft = tasks::Draft {
+                prompt,
+                bot,
+                project,
+                title,
+            };
+            tasks::submit(context, id, by, command_id, draft).await
+        }
         RequestBody::Capture {
             command_id,
             text,
             bot,
             project,
-        } => captures::capture(context, id, command_id, text, bot, project).await,
+        } => captures::capture(context, id, by, command_id, text, bot, project).await,
         RequestBody::BotCommand {
             bot,
             command_id,
             command,
-        } => tasks::command(context, id, bot, command_id, command).await,
+        } => tasks::command(context, id, by, bot, command_id, command).await,
         RequestBody::ProjectCommand {
             project,
             command_id,
             command,
-        } => project_command(context, id, project, command_id, command).await,
+        } => project_command(context, id, by, project, command_id, command).await,
+        _ => no_origin(id),
+    }
+}
+
+/// Reads or changes a bot's memory. Reading is open to a reader, who has no
+/// origin of its own, so what it does is the daemon's.
+async fn curate(
+    context: &Context,
+    id: CallId,
+    by: Option<Origin>,
+    bot: botd_domain::BotName,
+    mind: botd_domain::Mind,
+    call: botd_domain::MemoryCall,
+) -> ServerFrame {
+    let acting = by.unwrap_or_else(|| context.engine.identity().daemon_origin(&[]));
+    match context.engine.curate_memory(acting, &bot, mind, call).await {
+        Ok(answer) => ServerFrame::Response(ResponseFrame {
+            id,
+            body: ResponseBody::Memory { answer },
+        }),
+        Err(e) => error(id, memory_code(&e), e.to_string()),
     }
 }
 
@@ -380,6 +451,7 @@ async fn item_output(context: &Context, id: CallId, thread: ThreadId, item: Item
 async fn project_command(
     context: &Context,
     id: CallId,
+    by: Origin,
     project: ProjectId,
     command_id: CommandId,
     command: ProjectCommand,
@@ -397,7 +469,7 @@ async fn project_command(
         id,
         context
             .engine
-            .dispatch_project(project, command_id, command)
+            .dispatch_project(project, command_id, by, command)
             .await,
     )
 }

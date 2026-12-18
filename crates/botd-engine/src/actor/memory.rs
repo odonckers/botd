@@ -9,7 +9,7 @@
 use botd_domain::{Attention, EngineCommand, Raise, TurnId, Withdraw};
 use uuid::Uuid;
 
-use super::commit::Id;
+use super::commit::{Id, Who};
 use super::{Actor, Fatal, Msg};
 use crate::bots::{self, MemoryFault, REMEMBER_RETRY, RememberJob};
 use crate::effects::{self, Effect};
@@ -67,6 +67,7 @@ impl Actor {
             return;
         };
         let me = self.me.clone();
+        let memory = memory.acting(effect.origin.clone());
         let task = tokio::spawn(async move {
             let answer = memory.remember(&job.bot, &job.memory).await;
             let outcome = Remembered::of(&answer);
@@ -91,12 +92,12 @@ impl Actor {
         match outcome {
             Remembered::Stored => {
                 self.memory_reached().await?;
-                self.record_done(effect, &[]).await?;
+                self.record_done(&effect, &[]).await?;
             }
             Remembered::Dropped(why) => {
                 self.memory_reached().await?;
-                self.record_dropped(effect, &why);
-                self.record_done(effect, &[]).await?;
+                self.record_dropped(&effect, &why);
+                self.record_done(&effect, &[]).await?;
             }
             Remembered::Retry(fault) => {
                 self.memory_missing(&fault).await?;
@@ -126,7 +127,7 @@ impl Actor {
             },
         };
         if let botd_store::Outcome::Rejected(rejection) = self
-            .commit(Id::Derived(id), |s| s.decide_engine(&command))
+            .commit(Id::Derived(id), Who::Daemon, |s| s.decide_engine(&command))
             .await?
         {
             tracing::warn!(thread = %self.id, %rejection, "the memory item was refused");

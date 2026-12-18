@@ -76,7 +76,7 @@ ael.Invariant("members_reach_only_what_bots_allow") {
 
 ael.State(ref.component("server"), "identity") {
     title = "The daemon's name and key"
-    statement = "The daemon's name, set by `[daemon] name` and by default the machine's host name, and its key pair. The public key's fingerprint is shown by `botd status`, and the private key is an owner-only file beside the server's TLS key."
+    statement = "The daemon's name, set by `[server] name` and by default the machine's host name, and its key pair. The public key's fingerprint is shown by `botd status`, and the private key is an owner-only file beside the server's TLS key."
     form = "store"
     persistence = "disk"
     access = "owner_only"
@@ -177,8 +177,8 @@ ael.Operation(ref.component("server"), "manage_members") {
 # ---- Config -------------------------------------------------------------------
 
 ael.Config(ref.component("server"), "daemon_name") {
-    title = "daemon.name"
-    statement = "The name after the `@` in every address on this daemon. Changing it after the daemon has linked to others breaks those links until they are made again."
+    title = "server.name"
+    statement = "The name after the `@` in every address on this daemon, which is also the name clients show for the server: lowercase letters, digits and `-`, at most 64. Empty means the machine's host name, lowercased and cut at its first `.`. Changing it changes every address on the daemon, and after the daemon has linked to others it breaks those links until they are made again."
     set_at = "boot"
 }
 

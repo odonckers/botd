@@ -93,6 +93,7 @@ fn recorded(sequence: u64, version: u64, event: Event) -> RecordedEvent {
         version: StreamVersion(version),
         command: CommandId::from_u128(u128::from(sequence)),
         recorded_at: Timestamp(1_700_000_000_000),
+        origin: None,
         event,
     }
 }
@@ -155,6 +156,7 @@ fn the_read_model_folds_streams_in_sequence_and_reports_duplicates_and_gaps() {
 fn thread_event(sequence: u64, version: u64, at: i64, event: ThreadEvent) -> RecordedEvent {
     RecordedEvent {
         recorded_at: Timestamp(at),
+        origin: None,
         ..recorded(
             sequence,
             version,
@@ -241,6 +243,7 @@ fn threads_and_projects_carry_when_they_were_created_and_last_changed() {
     let mut model = ReadModel::default();
     model.apply(&RecordedEvent {
         recorded_at: Timestamp(5),
+        origin: None,
         ..recorded(
             1,
             1,

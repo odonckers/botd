@@ -13,7 +13,6 @@ use botd_domain::{
     Attention, BotEngineCommand, BotId, BotName, DecisionId, EngineCommand, HandOffSpec, Hops,
     InboxId, InboxSource, Raise, TaskId, ThreadId,
 };
-use botd_store::NewStep;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -238,11 +237,9 @@ impl Engine {
         logged: String,
         told: String,
     ) -> Result<T, ToolError> {
-        self.shared.steps.record(
-            caller
-                .whose()
-                .attach(NewStep::point(StepKind::BotAccessRefused, logged)),
-        );
+        self.shared
+            .steps
+            .record(caller.whose().point(StepKind::BotAccessRefused, logged));
         refuse(told)
     }
 

@@ -20,11 +20,11 @@ use botd_domain::{
     ApprovalAction, Attachment, Attention, BotEvent, BotId, Capability, ClosedStatus, ContentHash,
     DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecodeError, EVENT_SCHEMA_VERSION,
     Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, Gate, GatedTool, HandOffSpec,
-    HarnessContent, Hops, InboxId, InboxSource, ItemOutcome, ItemResult, NativeThreadRef, Origin,
-    PermissionMode, Priming, ProfileId, ProjectEvent, Question, QuestionAnswer, Rejection,
-    RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId, TaskOutcome,
-    TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind, Tools,
-    TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
+    HandedFrom, HarnessContent, Hops, InboxId, InboxSource, ItemOutcome, ItemResult,
+    NativeThreadRef, PermissionMode, Priming, ProfileId, ProjectEvent, Question, QuestionAnswer,
+    Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId,
+    TaskOutcome, TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind,
+    Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -1379,7 +1379,7 @@ fn samples() -> Vec<Event> {
         }),
         bot(BotEvent::TaskReceived {
             task: TaskId::from_u128(0x7e),
-            origin: Origin {
+            handed_from: HandedFrom {
                 bot: BotId::from_u128(0xb1),
                 chain: vec![BotId::from_u128(0xb1)],
             },

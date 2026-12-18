@@ -361,6 +361,11 @@
       "description": "An instant: a date, or a date and a time with an offset, as RFC 3339 has\nit. Whether the date exists is the database's to say.",
       "type": "string"
     },
+    "Address": {
+      "description": "The name of a person or a bot at a daemon, `name@daemon`.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,64}@[a-z0-9-]{1,64}$"
+    },
     "AgentDecision": {
       "description": "One item of the decision queue that is not a harness request: a decision\nan agent raised with its `raise_decision` tool, or an attention item botd\nraised to say something needs the person.",
       "type": "object",
@@ -932,6 +937,11 @@
         "subscription",
         "delta"
       ]
+    },
+    "DeviceName": {
+      "description": "Where a front end runs, as an origin names it.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,64}$"
     },
     "Enforcement": {
       "description": "Who enforces a thread's permission mode.",
@@ -2254,6 +2264,30 @@
     "NativeThreadRef": {
       "description": "The harness's own name for a thread's conversation, which the adapter\nneeds to resume it in a new process: a session id, a thread id, or for\nsome harnesses a file path. Opaque outside the adapter that issued it.",
       "type": "string"
+    },
+    "Origin": {
+      "description": "Where a fact came from: who wrote it, how it came in, and whom the\nauthor acts for.\n\nOnly the daemon makes one, from what it authenticated, through\n`Identity`. The fields are private and the constructors keep them\nconsistent: the author is never in its own `on_behalf_of`, the daemon is\nnever in it, an address is in it once, and it is never longer than\n`MAX_CHAIN`.",
+      "type": "object",
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/Address"
+        },
+        "on_behalf_of": {
+          "description": "The people and bots the author acts for, a person first, in the\norder the work passed through them. Empty for a person typing and for\nthe daemon's own housekeeping.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Address"
+          }
+        },
+        "via": {
+          "$ref": "#/$defs/Via"
+        }
+      },
+      "required": [
+        "author",
+        "via"
+      ]
     },
     "PermissionMode": {
       "description": "How much a harness may do without asking the user.\n\nA harness that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
@@ -5216,6 +5250,17 @@
           "$ref": "#/$defs/ThreadEvent",
           "default": null
         },
+        "origin": {
+          "description": "Who wrote the event, how it came in and whom it acts for. Absent for\nan event written before origins existed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Origin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "output_elided": {
           "description": "The event's command or tool output was left out, because the frame\nwould have been too large: a command's output is empty and a tool's\nnull. Fetch it with `item_output`.",
           "type": "boolean"
@@ -5905,6 +5950,80 @@
       },
       "required": [
         "text"
+      ]
+    },
+    "Via": {
+      "description": "How a fact came in.",
+      "oneOf": [
+        {
+          "description": "Typed in a front end, on a device.",
+          "type": "object",
+          "properties": {
+            "device": {
+              "$ref": "#/$defs/DeviceName"
+            },
+            "type": {
+              "type": "string",
+              "const": "device"
+            }
+          },
+          "required": [
+            "type",
+            "device"
+          ]
+        },
+        {
+          "description": "An agent's call to the agent tool endpoint.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "tool"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "What a thread's agent wrote or did in its own turn.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "harness"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The daemon itself acted.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "daemon"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A way a newer daemon wrote that this one cannot name. Only read.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
       ]
     }
   }

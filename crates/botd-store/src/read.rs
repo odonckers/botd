@@ -1,7 +1,7 @@
 //! Reads, all inside one read transaction, all bounded.
 
 use botd_domain::{
-    BotId, CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection,
+    BotId, CommandId, Event, ItemContent, ItemId, ItemResult, ItemStatus, ModelSelection, Origin,
     PermissionMode, ProfileId, ProjectId, RecordedEvent, RequestDetails, RequestId,
     RequestResolution, Sequence, StreamId, StreamVersion, ThreadId, ThreadOrigin, Timestamp, Tools,
     TurnCheckpoint, TurnId, TurnOutcome, TurnPhase, TurnSettings, Usage,
@@ -132,7 +132,7 @@ impl Reader<'_> {
         limit: usize,
     ) -> Result<Vec<RecordedEvent>, StoreError> {
         let rows = self.tx.query(
-            "SELECT sequence, stream, version, command_id, recorded_at, schema_version, payload
+            "SELECT sequence, stream, version, command_id, recorded_at, schema_version, payload, origin::text
              FROM events WHERE sequence > $1 ORDER BY sequence LIMIT $2",
             params![int(after.map_or(0, |s| s.0))?, self::limit(limit)],
         )?;
@@ -170,7 +170,7 @@ impl Reader<'_> {
     ) -> Result<Vec<PendingEffect>, StoreError> {
         let rows = self.tx.query(
             "SELECT position, command_id, source_command, target, kind, schema_version, payload,
-                 created_at, attempts, last_attempt_at, last_error
+                 created_at, attempts, last_attempt_at, last_error, origin::text
              FROM pending_effects WHERE position > $1 ORDER BY position LIMIT $2",
             params![int(after.map_or(0, |p| p.0))?, self::limit(limit)],
         )?;
@@ -187,6 +187,7 @@ impl Reader<'_> {
                 attempts: u32_at(row, 8)?,
                 last_attempt_at: row.try_get::<_, Option<i64>>(9)?.map(Timestamp),
                 last_error: row.try_get(10)?,
+                origin: parse_origin(row, 11)?,
             })
         })
     }
@@ -507,6 +508,14 @@ fn collect<T>(
     rows.iter().map(read).collect()
 }
 
+/// The origin in column `at`, `None` when it is null or this build cannot
+/// read it, as one a newer daemon wrote: the row itself still reads.
+pub(crate) fn parse_origin(row: &Row, at: usize) -> Result<Option<Origin>, StoreError> {
+    Ok(row
+        .try_get::<_, Option<String>>(at)?
+        .and_then(|text| serde_json::from_str(&text).ok()))
+}
+
 fn recorded_event(row: &Row) -> Result<RecordedEvent, StoreError> {
     let sequence = Sequence(u64_at(row, 0)?);
     let stream: StreamId = parse(row, 1)?;
@@ -518,6 +527,9 @@ fn recorded_event(row: &Row) -> Result<RecordedEvent, StoreError> {
         version: StreamVersion(u64_at(row, 2)?),
         command: parse(row, 3)?,
         recorded_at: Timestamp(row.try_get(4)?),
+        // An origin this build cannot read, as a newer daemon wrote it,
+        // reads as none: the event itself still folds.
+        origin: parse_origin(row, 7)?,
         event,
     })
 }
@@ -545,7 +557,7 @@ pub(crate) fn stream_events(
     limit: usize,
 ) -> Result<Vec<RecordedEvent>, StoreError> {
     let rows = db.query(
-        "SELECT sequence, stream, version, command_id, recorded_at, schema_version, payload
+        "SELECT sequence, stream, version, command_id, recorded_at, schema_version, payload, origin::text
          FROM events WHERE stream = $1 AND version > $2 ORDER BY version LIMIT $3",
         params![stream.to_string(), int(after.0)?, self::limit(limit)],
     )?;

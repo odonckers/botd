@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use botd_domain::{
-    BotStream, CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, ProjectStream, Sequence,
-    StreamId, StreamVersion, ThreadStream, Timestamp,
+    BotStream, CommandId, EVENT_SCHEMA_VERSION, Event, Ignored, LogId, Origin, ProjectStream,
+    Sequence, StreamId, StreamVersion, ThreadStream, Timestamp,
 };
 use postgres::{Client, Transaction};
 use uuid::Uuid;
@@ -415,11 +415,14 @@ fn commit_batch<S: Stream>(
             state.write_changed(db, actual)?;
             let end = append_events(
                 db,
-                stream,
-                actual,
-                start,
-                &command,
-                batch.recorded_at,
+                &Append {
+                    stream,
+                    after: actual,
+                    start,
+                    command: &command,
+                    at: batch.recorded_at,
+                    origin: &batch.origin,
+                },
                 encoded,
             )?;
             add_effects(db, &command, batch.recorded_at, effects)?;
@@ -506,24 +509,34 @@ fn event_type(payload: &serde_json::Value) -> Result<String, String> {
     }
 }
 
-/// Inserts the encoded events of an accepted batch from sequence `start` and
-/// its receipt, and returns the sequence after the last event.
+/// Where an accepted batch's events go and what every one of them carries:
+/// the batch's command, time and origin.
+struct Append<'a> {
+    stream: StreamId,
+    /// The version the stream is at, after which the events go.
+    after: StreamVersion,
+    /// The sequence of the first event.
+    start: u64,
+    command: &'a str,
+    at: Timestamp,
+    origin: &'a Origin,
+}
+
+/// Inserts the encoded events of an accepted batch and its receipt, and
+/// returns the sequence after the last event.
 fn append_events(
     db: &mut Transaction<'_>,
-    stream: StreamId,
-    from: StreamVersion,
-    start: u64,
-    command: &str,
-    at: Timestamp,
+    put: &Append<'_>,
     events: Vec<(String, String)>,
 ) -> Result<u64, CommitError> {
-    let stream = stream.to_string();
-    let mut next = start;
-    for (version, (kind, payload)) in (from.0 + 1..).zip(events) {
+    let (stream, command, at) = (put.stream.to_string(), put.command, put.at);
+    let origin = json(put.origin)?;
+    let mut next = put.start;
+    for (version, (kind, payload)) in (put.after.0 + 1..).zip(events) {
         db.execute(
             "INSERT INTO events (sequence, stream, version, command_id, recorded_at,
-                 schema_version, type, payload)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                 schema_version, type, payload, origin)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb)",
             params![
                 int(next)?,
                 stream,
@@ -532,7 +545,8 @@ fn append_events(
                 at.0,
                 int4(EVENT_SCHEMA_VERSION)?,
                 kind,
-                payload
+                payload,
+                origin
             ],
         )?;
         next += 1;
@@ -541,7 +555,7 @@ fn append_events(
         "INSERT INTO command_receipts (command_id, stream, recorded_at, first_sequence,
              end_sequence)
          VALUES ($1, $2, $3, $4, $5)",
-        params![command, stream, at.0, int(start)?, int(next)?],
+        params![command, stream, at.0, int(put.start)?, int(next)?],
     )?;
     Ok(next)
 }
@@ -567,8 +581,8 @@ fn add_effects(
         }
         db.execute(
             "INSERT INTO pending_effects (command_id, source_command, target, kind,
-                 schema_version, payload, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                 schema_version, payload, created_at, origin)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb)",
             params![
                 id,
                 source,
@@ -576,7 +590,8 @@ fn add_effects(
                 effect.kind.0,
                 int4(effect.schema_version)?,
                 json(&effect.payload)?,
-                at.0
+                at.0,
+                json(&effect.origin)?
             ],
         )?;
     }

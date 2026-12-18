@@ -49,16 +49,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use botd_domain::{
-    ActivityAnswer, ActivityBound, ActivityQuery, BotName, CommandId, Delta, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProfileId, ProjectCommand, ProjectId, RecordedEvent, StepKind, StreamId,
-    ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
+    ActivityAnswer, ActivityBound, ActivityQuery, Address, BotName, CommandId, Delta, LogId,
+    MemoryAnswer, MemoryCall, Mind, Origin, ProfileId, ProjectCommand, ProjectId, RecordedEvent,
+    StepKind, StreamId, ThreadCommand, ThreadId, Timestamp, TurnCheckpoint, TurnId,
 };
 use botd_harness::{BoxFuture, Reaped};
-use botd_store::{MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError, Via};
+use botd_store::{EventRef, MAX_PAGE, NewStep, OpenError, Reader, Recorder, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 // The types the engine's own API takes and returns, so a caller builds an
 // engine and reads its answers without naming the crates below it.
+pub use botd_domain::Identity;
 #[cfg(feature = "fake")]
 pub use botd_harness::fake;
 pub use botd_harness::{Environment, HarnessDriver, ProcessLedger, ServerInstanceId};
@@ -96,6 +97,8 @@ const DELTA_BUFFER: usize = 1024;
 
 /// What the engine needs to start.
 pub struct EngineConfig {
+    /// The daemon's name and its owner.
+    pub identity: Identity,
     /// The PostgreSQL database that holds the log.
     pub database: Target,
     /// The SQLite `botd.db` that botd wrote before 0.2. If the file is there
@@ -290,6 +293,7 @@ pub(crate) struct Shared {
     /// may call it.
     tool_endpoint: Option<String>,
     tokens: Arc<tools::Tokens>,
+    identity: Identity,
 }
 
 /// The thread actors, by thread.
@@ -308,6 +312,23 @@ enum Slot {
 }
 
 impl Shared {
+    /// Whom the work an event of `thread` leads to acts for: the chain of
+    /// that event's origin, which is the person or bot that sent what the
+    /// thread is working on.
+    pub(crate) async fn chain_of(
+        &self,
+        thread: ThreadId,
+        event: EventRef,
+    ) -> Result<Vec<Address>, EngineError> {
+        let origin = self
+            .store
+            .run(move |s| s.read(|r| r.origin_of(thread, event)))
+            .await
+            .map_err(|_| EngineError::Unavailable)?
+            .map_err(EngineError::Store)?;
+        Ok(self.identity.acting_for(origin.as_ref()))
+    }
+
     fn actors(&self) -> std::sync::MutexGuard<'_, Actors> {
         // Nothing panics while holding the lock, and the table stays
         // consistent if something did.
@@ -434,12 +455,22 @@ impl Engine {
             .map_err(|e| EngineError::Ledger(std::io::Error::other(e)))?
             .map_err(EngineError::Open)?
         };
-        let steps = steps::start(&database, durability, sink, &config.activity)
-            .map_err(EngineError::Store)?;
+        let steps = steps::start(
+            &database,
+            durability,
+            sink,
+            &config.activity,
+            config.identity.daemon_origin(&[]),
+        )
+        .map_err(EngineError::Store)?;
         let bots = Arc::new(bots::Registry::new(config.bots.as_ref()));
-        let memory = config
-            .memory
-            .map(|client| client.observed(steps::memory_observer(&steps, Arc::clone(&bots))));
+        let memory = config.memory.map(|client| {
+            client.observed(steps::memory_observer(
+                &steps,
+                Arc::clone(&bots),
+                config.identity.clone(),
+            ))
+        });
         let log_id = store
             .run(|s| s.log_id())
             .await
@@ -473,6 +504,7 @@ impl Engine {
                 log: Arc::new(ActivityLog::new(database, attachments)),
                 tool_endpoint: config.tool_endpoint,
                 tokens: Arc::default(),
+                identity: config.identity,
             }),
         };
         match engine.recover(reaped).await {
@@ -487,6 +519,11 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+
+    /// Who this daemon is.
+    pub fn identity(&self) -> &Identity {
+        &self.shared.identity
     }
 
     /// Starts an actor for every thread with a turn in flight, a pending
@@ -582,20 +619,28 @@ impl Engine {
         &self,
         thread: ThreadId,
         id: CommandId,
+        origin: Origin,
         command: ThreadCommand,
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
             self.shared.steps.record(steps::refused(
-                steps::Whose::of_thread(thread),
+                &steps::Whose::of_thread(thread, origin),
                 id,
                 Some(&command),
                 &steps::Refusal::ReservedId,
-                Via::User,
             ));
             return Err(EngineError::ReservedCommandId(id));
         }
         let (reply, rx) = oneshot::channel();
-        self.shared.send(thread, Msg::Client { id, command, reply });
+        self.shared.send(
+            thread,
+            Msg::Client {
+                id,
+                command,
+                origin,
+                reply,
+            },
+        );
         rx.await.map_err(|_| EngineError::Unavailable)?
     }
 
@@ -610,6 +655,7 @@ impl Engine {
         &self,
         project: ProjectId,
         id: CommandId,
+        origin: Origin,
         command: ProjectCommand,
     ) -> Result<Outcome, EngineError> {
         if effects::is_derived(id) {
@@ -618,7 +664,7 @@ impl Engine {
         if self.shared.stopping() {
             return Err(EngineError::Unavailable);
         }
-        self.project_fact(project, id, command).await
+        self.project_fact(project, id, origin, command).await
     }
 
     /// Passes a curation call to the memory server as `bot`'s agent and
@@ -626,6 +672,7 @@ impl Engine {
     /// call is the caller's to enforce.
     pub async fn curate_memory(
         &self,
+        origin: Origin,
         bot: &BotName,
         mind: Mind,
         call: MemoryCall,
@@ -637,10 +684,14 @@ impl Engine {
             .map_err(|why| MemoryError::MemoryUnavailable(why.clone()))?;
         // The client answers a refusal of the call itself as
         // `MemoryAnswer::Refused`; one left here refused the capabilities.
-        memory.curate(bot, mind, call).await.map_err(|e| match e {
-            botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),
-            other => MemoryError::MemoryUnavailable(other.to_string()),
-        })
+        memory
+            .acting(origin)
+            .curate(bot, mind, call)
+            .await
+            .map_err(|e| match e {
+                botd_memory::Error::Unsupported { call } => MemoryError::Unsupported(call),
+                other => MemoryError::MemoryUnavailable(other.to_string()),
+            })
     }
 
     /// Answers a request for the activity log as `viewer`: the user reads
@@ -658,7 +709,11 @@ impl Engine {
     /// or an RFC 3339 instant, and the body files no step left links, and
     /// records that it did. Returns how many steps. Never deletes an event.
     /// Only an operator may ask.
-    pub async fn prune_activity(&self, before: ActivityBound) -> Result<u64, ActivityError> {
+    pub async fn prune_activity(
+        &self,
+        origin: Origin,
+        before: ActivityBound,
+    ) -> Result<u64, ActivityError> {
         let log = Arc::clone(&self.shared.log);
         let asked = match &before {
             ActivityBound::Ago(_) => format!("more than {before} ago"),
@@ -667,21 +722,19 @@ impl Engine {
         let pruned = tokio::task::spawn_blocking(move || log.prune(&before))
             .await
             .map_err(|e| ActivityError::Unavailable(format!("the prune did not finish: {e}")))??;
-        self.shared.steps.record(
-            NewStep::point(
-                StepKind::LogPruned,
-                format!(
-                    "pruned {} steps and {} body files recorded {asked}{}",
-                    pruned.steps,
-                    pruned.bodies,
-                    match pruned.left {
-                        0 => String::new(),
-                        left => format!("; {left} could not be removed and stay queued"),
-                    }
-                ),
-            )
-            .via(Via::User),
-        );
+        self.shared.steps.record(NewStep::point(
+            origin,
+            StepKind::LogPruned,
+            format!(
+                "pruned {} steps and {} body files recorded {asked}{}",
+                pruned.steps,
+                pruned.bodies,
+                match pruned.left {
+                    0 => String::new(),
+                    left => format!("; {left} could not be removed and stay queued"),
+                }
+            ),
+        ));
         Ok(pruned.steps)
     }
 

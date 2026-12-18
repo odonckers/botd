@@ -3,6 +3,7 @@
 
 mod support;
 
+use botd_store::testing::origin;
 use std::time::Duration;
 
 use botd_domain::{
@@ -37,6 +38,7 @@ async fn commands_after_shutdown_are_unavailable() {
         .dispatch(
             THREAD,
             command(100),
+            origin(),
             ThreadCommand::Rename {
                 title: "later".to_owned(),
             },
@@ -47,6 +49,7 @@ async fn commands_after_shutdown_are_unavailable() {
         .dispatch(
             ThreadId::from_u128(0x8),
             command(101),
+            origin(),
             ThreadCommand::Rename {
                 title: "later".to_owned(),
             },
@@ -97,7 +100,7 @@ async fn a_command_the_profile_does_not_allow_is_rejected() {
         mode: PermissionMode::AutoAcceptEdits,
     };
     let refused = engine
-        .dispatch(THREAD, command(200), mode.clone())
+        .dispatch(THREAD, command(200), origin(), mode.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -111,7 +114,10 @@ async fn a_command_the_profile_does_not_allow_is_rejected() {
     );
     // Kept in the receipt: the same id answers the same.
     assert_eq!(
-        engine.dispatch(THREAD, command(200), mode).await.unwrap(),
+        engine
+            .dispatch(THREAD, command(200), origin(), mode)
+            .await
+            .unwrap(),
         refused
     );
 
@@ -143,6 +149,7 @@ async fn a_thread_whose_actor_stopped_recovers_as_at_boot() {
         engine.dispatch(
             THREAD,
             CommandId::from_u128(0xF1),
+            origin(),
             ThreadCommand::Rename {
                 title: "renamed".to_owned(),
             },
@@ -253,6 +260,7 @@ async fn a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on() {
         .dispatch(
             THREAD,
             CommandId::from_u128(0xF0),
+            origin(),
             ThreadCommand::Rename {
                 title: "x".to_owned(),
             },
@@ -271,6 +279,7 @@ async fn a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on() {
         .dispatch(
             THREAD,
             CommandId::from_u128(0xF1),
+            origin(),
             ThreadCommand::Rename {
                 title: "x".to_owned(),
             },
@@ -287,6 +296,7 @@ async fn a_command_id_used_on_another_thread_is_refused_and_the_turn_runs_on() {
         .dispatch(
             THREAD,
             command(300),
+            origin(),
             ThreadCommand::Interrupt { turn: turn(0) },
         )
         .await
@@ -334,6 +344,7 @@ async fn bind_while_committing(
                 .dispatch(
                     THREAD,
                     command(300),
+                    origin(),
                     ThreadCommand::Rename {
                         title: "renamed".to_owned(),
                     },
@@ -417,6 +428,7 @@ async fn a_store_failure_while_a_binding_waits_unread_restarts_the_thread() {
             engine.dispatch(
                 THREAD,
                 command(301),
+                origin(),
                 ThreadCommand::Rename {
                     title: "again".to_owned(),
                 },
@@ -467,7 +479,12 @@ async fn a_command_under_an_id_the_engine_derives_is_refused_and_the_turn_runs_o
         wait_phase(&engine, turn(n), TurnPhase::Running).await;
         let forged = engine_id("harness.interrupt", turn(n).as_uuid());
         let refused = engine
-            .dispatch(THREAD, forged, ThreadCommand::Interrupt { turn: turn(n) })
+            .dispatch(
+                THREAD,
+                forged,
+                origin(),
+                ThreadCommand::Interrupt { turn: turn(n) },
+            )
             .await;
         assert!(refused.is_err(), "{refused:?}");
 
@@ -475,6 +492,7 @@ async fn a_command_under_an_id_the_engine_derives_is_refused_and_the_turn_runs_o
             .dispatch(
                 THREAD,
                 command(310 + u128::from(n)),
+                origin(),
                 ThreadCommand::Rename {
                     title: format!("turn {n}"),
                 },
@@ -492,6 +510,7 @@ async fn a_command_under_an_id_the_engine_derives_is_refused_and_the_turn_runs_o
             .dispatch(
                 THREAD,
                 command(320 + u128::from(n)),
+                origin(),
                 ThreadCommand::Interrupt { turn: turn(n) },
             )
             .await

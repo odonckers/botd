@@ -29,7 +29,7 @@ use botd_domain::{
 };
 use botd_harness::TurnInput;
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
-use botd_store::{NewStep, Outcome};
+use botd_store::Outcome;
 use serde_json::json;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -311,7 +311,8 @@ impl Engine {
         thread: ThreadId,
         command: ThreadCommand,
     ) -> Result<(), EngineError> {
-        match self.dispatch(thread, fresh_id(), command).await? {
+        let origin = self.shared.identity.daemon_origin(&[]);
+        match self.dispatch(thread, fresh_id(), origin, command).await? {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
                 "the standing thread of {} refused its new settings: {rejection}",
@@ -348,7 +349,10 @@ impl Engine {
         let Some(command) = command else {
             return Ok(project);
         };
-        let outcome = self.project_fact(project, fresh_id(), command).await?;
+        let origin = self.shared.identity.daemon_origin(&[]);
+        let outcome = self
+            .project_fact(project, fresh_id(), origin, command)
+            .await?;
         match outcome {
             Outcome::Accepted { .. } => Ok(project),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
@@ -362,7 +366,12 @@ impl Engine {
     /// owes. A refusal is an error: a bot's own facts are the engine's to
     /// get right.
     async fn dispatch_bot(&self, bot: BotId, command: BotEngineCommand) -> Result<(), EngineError> {
-        match stream::bot_fact(&self.shared, bot, fresh_id(), move |s| s.decide(&command)).await? {
+        let origin = self.shared.identity.daemon_origin(&[]);
+        match stream::bot_fact(&self.shared, bot, fresh_id(), origin, move |s| {
+            s.decide(&command)
+        })
+        .await?
+        {
             Outcome::Accepted { .. } => Ok(()),
             Outcome::Rejected(rejection) => Err(EngineError::Refused(format!(
                 "the bot's stream refused a fact: {rejection}"
@@ -458,10 +467,10 @@ pub(crate) fn creation(
 /// steps between bots it came.
 pub(crate) fn task_item(thread: ThreadId, task: &Task, directory: &Directory) -> EngineCommand {
     let mut text = task_text(task);
-    if let Some(origin) = task.origin() {
+    if let Some(from) = task.handed_from() {
         text = format!(
             "Handed to you by {} (step {} of {}). It reads how this ends.\n\n{text}",
-            named_bot(directory, origin.bot),
+            named_bot(directory, from.bot),
             task.hops(),
             directory.max_hops()
         );
@@ -645,7 +654,7 @@ pub(crate) struct Shaped {
 pub(crate) async fn shape(
     shared: &Shared,
     role: ThreadRole,
-    whose: Whose,
+    whose: &Whose,
     mut input: TurnInput,
 ) -> Shaped {
     let ThreadRole::Standing { bot } = role else {
@@ -681,7 +690,12 @@ pub(crate) async fn shape(
 }
 
 /// Reads the bot's soul and asks its memory server to prime the turn.
-async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput) -> (Soul, Memory) {
+async fn gather(
+    shared: &Shared,
+    whose: &Whose,
+    bot: &BotDecl,
+    input: &TurnInput,
+) -> (Soul, Memory) {
     let source = bot.soul.clone();
     let soul = tokio::task::spawn_blocking(move || source.read())
         .await
@@ -689,9 +703,9 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
     if let Soul::Refused(reason) = &soul {
         tracing::warn!(bot = %bot.name, %reason, "a turn runs with no soul");
         shared.steps.record(
-            whose.attach(
-                NewStep::point(StepKind::BotSoulRefused, reason.clone()).in_turn(input.turn),
-            ),
+            whose
+                .point(StepKind::BotSoulRefused, reason.clone())
+                .in_turn(input.turn),
         );
     }
     let text = &input.message.text;
@@ -710,7 +724,14 @@ async fn gather(shared: &Shared, whose: Whose, bot: &BotDecl, input: &TurnInput)
                 budget: Budget::default(),
                 standing_hash: None,
             };
-            match tokio::time::timeout(PRIMING_DEADLINE, memory.prime(&bot.name, &request)).await {
+            match tokio::time::timeout(
+                PRIMING_DEADLINE,
+                memory
+                    .acting(whose.origin().clone())
+                    .prime(&bot.name, &request),
+            )
+            .await
+            {
                 Ok(Ok(answer)) => Memory::Primed(Box::new(answer)),
                 Ok(Err(e)) => {
                     tracing::warn!(bot = %bot.name, error = %e, "a turn runs without priming");

@@ -32,6 +32,7 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | --- | --- |
 | ACP agent | A harness that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Mistral Vibe. Its profiles set `harness = "acp"`. See [ACP agents](./harnesses.md#acp-agents). |
 | activity log | Every step botd took: prompts, replies, tool calls, waits and decisions, in PostgreSQL. See [`bot log`](./commands.md#bot-log). |
+| address | The name of a person or a bot, as `name@daemon`, such as `chief@home-mac`. Every message, event and step names its author by one. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | agent | A model at work inside a harness: what reads a message, calls tools and answers. A thread's agent runs in the thread's harness. |
 | agent tool endpoint | How an agent in a bot's thread calls back into botd. See [Agent tool endpoint](./specs/agent-tools.md). |
 | bot | A named agent with a soul and a memory, declared in a bot file. |
@@ -46,6 +47,7 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | harness | The program that runs an agent: Claude Code, Codex, pi, an ACP agent, or the botd harness. See [Harnesses](./harnesses.md). |
 | memory server | The service a bot remembers through, botmemd unless you name another. See [Bot memory](./botmemd.md). |
 | model | What a harness runs a turn on, named as `profile/model`, such as `claude/opus`. |
+| origin | Who wrote an event or a step (its author's address), how it came in, and whom it acts for. botd fills it in, and a client or an agent cannot set it. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | preset | A named starting point for a worker thread: model, instructions, permission mode and tools. See [Preset files](./configuration.md#preset-files). |
 | priming | What a bot reads from its memory before each turn. See [Priming](./specs/priming.md). |
 | profile | One setup of one harness, with its own sign-in and settings, set as `[profiles.<profile>]`. Two profiles share no sign-in, session or environment. See [Configuration](./configuration.md#profilesprofile). |

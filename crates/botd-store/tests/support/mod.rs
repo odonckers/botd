@@ -65,6 +65,11 @@ pub fn message(text: &str) -> UserMessage {
     }
 }
 
+/// Who the tests' commands are by: the person who runs the daemon, typing.
+pub fn origin() -> botd_domain::Origin {
+    botd_store::testing::origin()
+}
+
 /// A batch with the decision `decide` returned and no effects.
 pub fn batch<E>(
     command: CommandId,
@@ -74,6 +79,7 @@ pub fn batch<E>(
     Batch {
         command,
         recorded_at: Timestamp(at),
+        origin: origin(),
         steps: vec![],
         decision: match decided {
             Ok(events) => Decision::Accept {
@@ -92,6 +98,7 @@ pub fn effect(command: CommandId, target: StreamId) -> NewEffect {
         kind: EffectKind("test.deliver".to_owned()),
         schema_version: 1,
         payload: serde_json::json!({ "source": target.to_string() }),
+        origin: origin(),
     }
 }
 

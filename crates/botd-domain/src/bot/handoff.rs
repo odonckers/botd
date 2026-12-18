@@ -22,7 +22,7 @@ use super::{Bot, BotEvent};
 /// Where a task a bot received came from.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct Origin {
+pub struct HandedFrom {
     /// The bot that handed it over, and will read how it ended.
     pub bot: BotId,
     /// Every bot the task passed through on the way here, the one that
@@ -79,8 +79,8 @@ impl Bot {
     /// task on to: every bot an open task it received came from.
     pub fn chain_of_open_tasks(&self) -> Vec<BotId> {
         let mut chain: Vec<BotId> = Vec::new();
-        for origin in self.open_tasks().filter_map(|t| t.origin.as_ref()) {
-            for bot in std::iter::once(&origin.bot).chain(&origin.chain) {
+        for from in self.open_tasks().filter_map(|t| t.handed_from.as_ref()) {
+            for bot in std::iter::once(&from.bot).chain(&from.chain) {
                 if !chain.contains(bot) {
                     chain.push(*bot);
                 }
@@ -129,13 +129,13 @@ impl Bot {
     pub(super) fn receive(
         &self,
         task: TaskId,
-        origin: &Origin,
+        from: &HandedFrom,
         title: &str,
         brief: &str,
         hops: Hops,
     ) -> Result<Vec<BotEvent>, Rejection> {
         if let Some(existing) = self.tasks.get(&task) {
-            let same = existing.origin.as_ref() == Some(origin)
+            let same = existing.handed_from.as_ref() == Some(from)
                 && existing.filed_as(None, title, brief)
                 && existing.hops == hops;
             return if same {
@@ -153,7 +153,7 @@ impl Bot {
         check_new_task(title, brief)?;
         Ok(vec![BotEvent::TaskReceived {
             task,
-            origin: origin.clone(),
+            handed_from: from.clone(),
             title: title.to_owned(),
             brief: brief.to_owned(),
             hops,
@@ -204,14 +204,14 @@ impl Bot {
             }
             BotEvent::TaskReceived {
                 task,
-                origin,
+                handed_from: from,
                 title,
                 brief,
                 hops,
             } => {
                 let mut received =
                     Task::new(*task, None, title, brief, None, TaskPhase::Queued, at);
-                received.origin = Some(origin.clone());
+                received.handed_from = Some(from.clone());
                 received.hops = *hops;
                 self.add_task(received)?;
             }

@@ -32,6 +32,7 @@ mod error;
 mod import;
 mod log;
 mod meta;
+mod origins;
 mod read;
 mod record;
 mod redact;
@@ -43,7 +44,7 @@ mod target;
 pub mod testing;
 mod url;
 
-pub use activity::{DEFAULT_INLINE_LIMIT, NewStep, Phase, PreparedStep, SpanId, StepSink, Via};
+pub use activity::{DEFAULT_INLINE_LIMIT, NewStep, Phase, PreparedStep, SpanId, StepSink};
 pub use attachments::{Attachments, Copied};
 pub use backup::{BackupError, EmptyDatabase, Find, Tools, ensure_empty, ensure_store};
 pub use batch::{
@@ -55,6 +56,7 @@ pub use connection::Durability;
 pub use error::{CommitError, ErrorKind, FormatPart, OpenError, StoreError};
 pub use import::Imported;
 pub use log::{LogError, LogReader, MAX_ANSWER_BYTES, Pruned, STATEMENT_TIMEOUT_MS, Viewer};
+pub use origins::EventRef;
 pub use read::{
     BotView, ItemView, MAX_PAGE, ProjectView, Reader, RequestView, ResultSummary, ThreadView,
     TurnView,

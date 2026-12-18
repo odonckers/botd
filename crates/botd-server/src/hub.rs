@@ -573,6 +573,7 @@ fn thread_record(recorded: &RecordedEvent, event: &ThreadEvent) -> Option<Thread
         version: recorded.version,
         command: recorded.command,
         recorded_at: recorded.recorded_at,
+        origin: recorded.origin.clone(),
         event: Some(event.clone()),
         output_elided: false,
     };

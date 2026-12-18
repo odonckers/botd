@@ -179,7 +179,10 @@ impl Engine {
                 name.as_str()
             ));
         }
-        if BotName::new(name.as_str()).is_err() {
+        let allowed = BotName::new(name.as_str())
+            .map_err(|_| ())
+            .and_then(|bot| self.shared.identity.bot(&bot).map_err(|_| ()));
+        if allowed.is_err() {
             return refuse(format!("`{}` is not a name a bot may have.", name.as_str()));
         }
         let wanted = name.as_str().to_owned();

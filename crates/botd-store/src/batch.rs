@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use botd_domain::{CommandId, Rejection, Sequence, StreamId, Timestamp};
+use botd_domain::{CommandId, Origin, Rejection, Sequence, StreamId, Timestamp};
 
 use crate::activity::PreparedStep;
 
@@ -12,6 +12,9 @@ pub struct Batch<E> {
     pub command: CommandId,
     /// The committing caller's clock, stamped on every event of the batch.
     pub recorded_at: Timestamp,
+    /// Who wrote the command's events, kept with each of them. The caller
+    /// takes it from what the daemon authenticated, never from the command.
+    pub origin: Origin,
     pub decision: Decision<E>,
     /// Steps that belong to this command, written in the same transaction,
     /// whether it is accepted or rejected. A duplicate command writes none,
@@ -85,6 +88,9 @@ pub struct NewEffect {
     /// upcast a payload an earlier one wrote.
     pub schema_version: u32,
     pub payload: serde_json::Value,
+    /// Who the work the effect carries out acts for: the origin of the batch
+    /// that owes it, or the daemon's origin for the chain of that batch.
+    pub origin: Origin,
 }
 
 /// Where a pending effect is in the order effects were added. Never reused.
@@ -107,4 +113,7 @@ pub struct PendingEffect {
     pub attempts: u32,
     pub last_attempt_at: Option<Timestamp>,
     pub last_error: Option<String>,
+    /// The origin the effect was added with, `None` for one added before
+    /// origins existed.
+    pub origin: Option<Origin>,
 }

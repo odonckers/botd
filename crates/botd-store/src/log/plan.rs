@@ -130,6 +130,10 @@ impl Listing {
                 conditions.push(format!("{column} = ${n}"));
             }
         }
+        if let Some(author) = &filter.from {
+            let n = params.push(Param::Text(author.to_string()));
+            conditions.push(format!("origin->>'author' = ${n}"));
+        }
         if !filter.kind.is_empty() {
             let patterns = filter.kind.iter().map(|k| like_pattern(k, true)).collect();
             let n = params.push(Param::Texts(patterns));
@@ -348,6 +352,23 @@ mod tests {
                 Param::Text("%50\\%%".into()),
                 Param::Int(6),
             ])
+        );
+    }
+
+    #[test]
+    fn from_asks_for_the_author_the_daemon_wrote() {
+        let listing = list(ActivityFilter {
+            from: Some("owen@home-mac".parse().unwrap()),
+            ..ActivityFilter::default()
+        });
+        assert_eq!(
+            listing.from,
+            "FROM activity WHERE origin->>'author' = $1 \
+             ORDER BY activity.at ASC, activity.id ASC LIMIT $2"
+        );
+        assert_eq!(
+            listing.params,
+            Params(vec![Param::Text("owen@home-mac".into()), Param::Int(101)])
         );
     }
 

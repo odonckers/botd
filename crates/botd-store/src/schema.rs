@@ -9,7 +9,7 @@
 /// Version of the durable tables (the log, receipts, pending effects, steps,
 /// meta), kept in `meta` under `schema_version`. Changed only by appending to
 /// [`MIGRATIONS`].
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
@@ -112,6 +112,7 @@ CREATE TABLE pending_effects (
 "#,
     STEPS_MIGRATION,
     READERS_MIGRATION,
+    ORIGINS_MIGRATION,
 ];
 
 /// Version 2: the activity log. `steps` holds the finer steps that are not
@@ -225,6 +226,56 @@ FROM steps s
 LEFT JOIN steps e ON e.span = s.span AND e.phase = 'end'
 WHERE s.phase = 'start';
 "#;
+
+/// Version 4: who wrote each event.
+///
+/// An event's `origin` is `jsonb` in the shape of `botd_domain::Origin`: its
+/// author's address, how it came in, and whom it acts for. It is a column and
+/// not part of the payload, so no payload changes and the event schema stays
+/// as it was. An event written before this version has none, and the
+/// `activity` view shows it as `{}`. A pending effect keeps the origin of the
+/// batch that owes it in a column of its own. A step's `origin` is already
+/// `jsonb`. The view is made again to read the column.
+const ORIGINS_MIGRATION: &str = r"
+ALTER TABLE events ADD COLUMN IF NOT EXISTS origin jsonb;
+ALTER TABLE pending_effects ADD COLUMN IF NOT EXISTS origin jsonb;
+
+-- The expressions the `activity` view shows and `--from` filters on, so a
+-- filter on a log of millions of rows is an index scan.
+CREATE INDEX IF NOT EXISTS events_author ON events ((coalesce(origin, '{}'::jsonb)->>'author'));
+CREATE INDEX IF NOT EXISTS steps_author ON steps ((origin->>'author'));
+
+-- The events whose origin says whom a turn, an inbox item or a held step
+-- acts for, newest first in a stream.
+CREATE INDEX IF NOT EXISTS events_origin_roots ON events (stream, type, version DESC)
+    WHERE type IN ('turn_queued', 'turn_starting', 'inbox_queued', 'decision_raised');
+
+DROP VIEW IF EXISTS activity;
+
+CREATE VIEW activity WITH (security_invoker = true) AS
+SELECT id, at, bot, session, thread, task, turn, kind, phase, span, origin, summary,
+       body, body_attachment, coalesce(written_at, at) AS written
+FROM steps
+UNION ALL
+SELECT botd_event_uuid(e.sequence),
+       to_timestamp(e.recorded_at / 1000.0),
+       NULL::text,
+       botd_stream_thread(e.stream),
+       botd_stream_thread(e.stream),
+       NULL::text,
+       e.doc->>'turn',
+       'event.' || e.type,
+       'point',
+       NULL::uuid,
+       coalesce(e.origin, '{}'::jsonb),
+       left(e.payload, 200),
+       e.doc,
+       NULL::text,
+       coalesce(e.written_at, to_timestamp(e.recorded_at / 1000.0))
+FROM (SELECT events.*,
+             CASE WHEN position('\u0000' IN payload) > 0 THEN NULL ELSE payload::jsonb END AS doc
+      FROM events) e;
+";
 
 /// Version 3: who may read the activity log.
 ///

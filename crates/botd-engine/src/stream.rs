@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use botd_domain::{
-    BotEvent, BotId, BotStream, CommandId, Event, RecordedEvent, Rejection, Sequence,
+    BotEvent, BotId, BotStream, CommandId, Event, Origin, RecordedEvent, Rejection, Sequence,
     StreamVersion, Timestamp,
 };
 use botd_store::{Batch, CommitError, Decision, Outcome, Stream};
@@ -29,6 +29,7 @@ pub(crate) async fn dispatch<S>(
     shared: &Arc<Shared>,
     id: S::Id,
     command: CommandId,
+    origin: Origin,
     decide: impl FnOnce(&S) -> Decided<S::Event> + Send + 'static,
 ) -> Result<Outcome, EngineError>
 where
@@ -37,6 +38,7 @@ where
     S::Event: Send + 'static,
 {
     let recorded_at = now();
+    let stored = origin.clone();
     let (before, published, owed, committed) = shared
         .store
         .run(move |store| {
@@ -56,6 +58,7 @@ where
             let batch = Batch {
                 command,
                 recorded_at,
+                origin: stored,
                 steps: vec![],
                 decision,
             };
@@ -83,7 +86,15 @@ where
     if let (false, Outcome::Accepted { events: seqs }) = (duplicate, &outcome)
         && !published.is_empty()
     {
-        publish(shared, command, recorded_at, before, seqs.start, published);
+        publish(
+            shared,
+            command,
+            recorded_at,
+            &origin,
+            before,
+            seqs.start,
+            published,
+        );
         shared.wake(&owed, None);
     }
     Ok(outcome)
@@ -96,11 +107,18 @@ pub(crate) async fn bot_fact(
     shared: &Arc<Shared>,
     bot: BotId,
     id: CommandId,
+    origin: Origin,
     decide: impl FnOnce(&BotStream) -> Result<Vec<BotEvent>, Rejection> + Send + 'static,
 ) -> Result<Outcome, EngineError> {
-    dispatch::<BotStream>(shared, bot, id, move |state| {
+    let identity = shared.identity.clone();
+    let acting_origin = origin.clone();
+    dispatch::<BotStream>(shared, bot, id, origin, move |state| {
         let events = decide(state)?;
-        let owed = effects::bot_owed(state, &events);
+        let acting = effects::Acting {
+            identity: &identity,
+            origin: &acting_origin,
+        };
+        let owed = effects::bot_owed(state, &events, &acting);
         Ok((events, owed))
     })
     .await
@@ -110,6 +128,7 @@ fn publish(
     shared: &Shared,
     command: CommandId,
     recorded_at: Timestamp,
+    origin: &Origin,
     before: StreamVersion,
     first: Sequence,
     events: Vec<Event>,
@@ -121,6 +140,7 @@ fn publish(
             version: StreamVersion(before.0 + n + 1),
             command,
             recorded_at,
+            origin: Some(origin.clone()),
             event,
         })
         .collect();

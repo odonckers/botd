@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use botd_domain::{
     BotName, MemoryAnswer, MemoryCall, MemoryExport, MemoryId, MemoryRefusal, MemoryServerInfo,
-    Mind,
+    Mind, Origin,
 };
 use hyper::{Method, StatusCode};
 use serde::Deserialize;
@@ -99,6 +99,7 @@ pub struct Client {
     deadlines: Deadlines,
     capabilities: Arc<OnceCell<MemoryServerInfo>>,
     observer: Option<Arc<dyn Observer>>,
+    acting: Option<Origin>,
 }
 
 impl Client {
@@ -115,6 +116,7 @@ impl Client {
             deadlines,
             capabilities: Arc::default(),
             observer: None,
+            acting: None,
         })
     }
 
@@ -124,6 +126,16 @@ impl Client {
     pub fn observed(mut self, observer: Arc<dyn Observer>) -> Self {
         self.observer = Some(observer);
         self
+    }
+
+    /// The same client, whose calls its observer reports as made for `by`.
+    /// The server is never told.
+    #[must_use]
+    pub fn acting(&self, by: Origin) -> Self {
+        Self {
+            acting: Some(by),
+            ..self.clone()
+        }
     }
 
     /// What the server offers, asked of it the first time and kept. A
@@ -216,7 +228,7 @@ impl Client {
         let watch = self
             .observer
             .as_ref()
-            .map(|observer| Watch::begin(observer, kind, bot, input));
+            .map(|observer| Watch::begin(observer, kind, bot, self.acting.as_ref(), input));
         let answer = call.await;
         if let Some(watch) = watch {
             watch.finish(match &answer {

@@ -9,6 +9,7 @@ use botd_domain::{
     ProjectSelector, Rejection, TaskPhase, ThreadCommand,
 };
 use botd_engine::{AgentTool, BotDecl, CaptureRequest, EngineError, Handed, SubmitError};
+use botd_store::testing::origin;
 use serde_json::json;
 use support::standing::{
     HANGS, SAYS, SAYS_THEN_HANGS, bot_state, declared, id_in, open_decisions, prompts, refused,
@@ -49,7 +50,11 @@ async fn a_thought_is_stored_then_read_by_the_standing_thread_with_what_to_do_wi
     let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
 
     let captured = engine
-        .capture(command(2), thought("The changelog needs a security note."))
+        .capture(
+            command(2),
+            origin(),
+            thought("The changelog needs a security note."),
+        )
         .await
         .unwrap();
     assert_eq!(captured.bot, bot.id);
@@ -83,16 +88,16 @@ async fn handing_over_the_same_thought_again_stores_it_once() {
     let env = Env::new(dir.path());
     let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
     let first = engine
-        .capture(command(1), thought("Buy milk."))
+        .capture(command(1), origin(), thought("Buy milk."))
         .await
         .unwrap();
     let again = engine
-        .capture(command(1), thought("Buy milk."))
+        .capture(command(1), origin(), thought("Buy milk."))
         .await
         .unwrap();
     assert_eq!(first, again);
     let other = engine
-        .capture(command(2), thought("Buy milk."))
+        .capture(command(2), origin(), thought("Buy milk."))
         .await
         .unwrap();
     assert_ne!(other.capture, first.capture);
@@ -116,11 +121,11 @@ async fn a_thought_for_no_bot_or_with_no_words_is_refused() {
         ..thought("hello")
     };
     assert!(matches!(
-        engine.capture(command(1), nobody).await,
+        engine.capture(command(1), origin(), nobody).await,
         Err(SubmitError::NoSuchBot { .. })
     ));
     assert!(matches!(
-        engine.capture(command(2), thought("  ")).await,
+        engine.capture(command(2), origin(), thought("  ")).await,
         Err(SubmitError::Rejected {
             what: Handed::Thought,
             rejection: Rejection::EmptyMessage
@@ -128,7 +133,7 @@ async fn a_thought_for_no_bot_or_with_no_words_is_refused() {
     ));
     assert!(matches!(
         engine
-            .capture(command(3), thought(&"x".repeat(20_001)))
+            .capture(command(3), origin(), thought(&"x".repeat(20_001)))
             .await,
         Err(SubmitError::Rejected {
             what: Handed::Thought,
@@ -142,13 +147,13 @@ async fn a_thought_for_no_bot_or_with_no_words_is_refused() {
         ..thought("hello")
     };
     assert!(matches!(
-        engine.capture(command(4), lost).await,
+        engine.capture(command(4), origin(), lost).await,
         Err(SubmitError::ProjectNotFound(_))
     ));
     let reserved =
         botd_domain::CommandId::from_uuid(uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"x"));
     assert!(matches!(
-        engine.capture(reserved, thought("hello")).await,
+        engine.capture(reserved, origin(), thought("hello")).await,
         Err(SubmitError::Engine(EngineError::ReservedCommandId(_)))
     ));
     engine.shutdown().await;
@@ -161,15 +166,15 @@ async fn a_thought_is_filed_as_a_note_a_subtask_or_a_task() {
     let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
     let note = engine
-        .capture(command(2), thought("Mention the fix."))
+        .capture(command(2), origin(), thought("Mention the fix."))
         .await
         .unwrap();
     let part = engine
-        .capture(command(3), thought("Also update the docs."))
+        .capture(command(3), origin(), thought("Also update the docs."))
         .await
         .unwrap();
     let own = engine
-        .capture(command(4), thought("Water the plants."))
+        .capture(command(4), origin(), thought("Water the plants."))
         .await
         .unwrap();
 
@@ -246,6 +251,7 @@ async fn a_task_made_from_a_thought_runs_in_the_project_it_named() {
     let captured = engine
         .capture(
             command(1),
+            origin(),
             CaptureRequest {
                 project: Some(selector),
                 ..thought("Look at the build.")
@@ -277,7 +283,7 @@ async fn filing_again_the_same_way_answers_the_same_task_and_another_way_is_refu
     let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
     let captured = engine
-        .capture(command(2), thought("A thought."))
+        .capture(command(2), origin(), thought("A thought."))
         .await
         .unwrap();
     let file = |filing: &str| {
@@ -324,7 +330,7 @@ async fn filing_names_a_capture_and_a_task_that_are_the_bots() {
     let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
     let task = working_task(&engine, bot.id, 1, "Cut the release.").await;
     let captured = engine
-        .capture(command(2), thought("A thought."))
+        .capture(command(2), origin(), thought("A thought."))
         .await
         .unwrap();
     let file = |arguments| tool(&engine, standing, AgentTool::FileCapture, arguments);
@@ -361,7 +367,7 @@ async fn a_worker_cannot_file_a_thought() {
     let task = working_task(&engine, bot.id, 1, "One.").await;
     let worker = running_worker(&engine, standing, task).await;
     let captured = engine
-        .capture(command(2), thought("A thought."))
+        .capture(command(2), origin(), thought("A thought."))
         .await
         .unwrap();
     let attempt = tool(
@@ -385,7 +391,7 @@ async fn a_thought_the_bot_reads_and_does_not_file_needs_the_person_until_it_is_
     let env = Env::new(dir.path());
     let (engine, bot, standing) = started(&env, SAYS_THEN_HANGS, dir.path()).await;
     let captured = engine
-        .capture(command(1), thought("Call the dentist."))
+        .capture(command(1), origin(), thought("Call the dentist."))
         .await
         .unwrap();
 
@@ -440,7 +446,7 @@ async fn a_thought_filed_before_the_bot_reads_it_is_never_read() {
     // The bot is busy with a task that never ends its turn.
     working_task(&engine, bot.id, 1, "Never finish.").await;
     let captured = engine
-        .capture(command(2), thought("Not now."))
+        .capture(command(2), origin(), thought("Not now."))
         .await
         .unwrap();
     let waiting = wait_until_on(&engine, standing, "the thought to wait", |s| {
@@ -473,6 +479,7 @@ async fn a_thought_filed_before_the_bot_reads_it_is_never_read() {
         .dispatch(
             standing,
             command(3),
+            origin(),
             ThreadCommand::Interrupt { turn: busy },
         )
         .await
@@ -496,7 +503,7 @@ async fn a_thought_handed_over_as_the_server_stops_is_read_once_after_it_restart
     let env = Env::new(dir.path());
     let (engine, bot, standing) = started(&env, SAYS, dir.path()).await;
     let captured = engine
-        .capture(command(1), thought("Survive a restart."))
+        .capture(command(1), origin(), thought("Survive a restart."))
         .await
         .unwrap();
     engine.shutdown().await;
@@ -539,11 +546,11 @@ async fn a_replaced_standing_thread_is_handed_the_thoughts_not_yet_filed() {
     let (engine, bot, old) = started(&env, HANGS, dir.path()).await;
     working_task(&engine, bot.id, 1, "Never finish.").await;
     let waiting = engine
-        .capture(command(2), thought("Still unfiled."))
+        .capture(command(2), origin(), thought("Still unfiled."))
         .await
         .unwrap();
     let filed = engine
-        .capture(command(3), thought("Already filed."))
+        .capture(command(3), origin(), thought("Already filed."))
         .await
         .unwrap();
     tool(

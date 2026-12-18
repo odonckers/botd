@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use botd_domain::{StepKind, ThreadId, TurnId};
+use botd_domain::{Origin, StepKind, ThreadId, TurnId};
 use postgres::GenericClient;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -90,30 +90,6 @@ impl Default for SpanId {
     }
 }
 
-/// How a step came about, as far as botd knows today. A later change defines
-/// origins fully; the column is one `jsonb` so that change adds no table.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Via {
-    /// botd did it on its own: a boot, a timeout, a session it opened.
-    Daemon,
-    /// A person did it through a client.
-    User,
-    /// A harness's agent did it.
-    Harness,
-}
-
-impl Via {
-    fn origin(self) -> Value {
-        json!({
-            "via": match self {
-                Self::Daemon => "daemon",
-                Self::User => "user",
-                Self::Harness => "harness",
-            }
-        })
-    }
-}
-
 /// A step as its caller describes it.
 #[derive(Clone, Debug)]
 pub struct NewStep {
@@ -127,12 +103,18 @@ pub struct NewStep {
     thread: Option<ThreadId>,
     turn: Option<TurnId>,
     task: Option<String>,
-    via: Via,
+    origin: Origin,
     body: Option<Value>,
 }
 
 impl NewStep {
-    fn new(kind: StepKind, phase: Phase, span: Option<SpanId>, summary: impl Into<String>) -> Self {
+    fn new(
+        origin: Origin,
+        kind: StepKind,
+        phase: Phase,
+        span: Option<SpanId>,
+        summary: impl Into<String>,
+    ) -> Self {
         Self {
             id: Uuid::now_v7(),
             at: SystemTime::now(),
@@ -144,24 +126,25 @@ impl NewStep {
             thread: None,
             turn: None,
             task: None,
-            via: Via::Daemon,
+            origin,
             body: None,
         }
     }
 
-    /// A step that happens at one moment. `summary` is one line.
-    pub fn point(kind: StepKind, summary: impl Into<String>) -> Self {
-        Self::new(kind, Phase::Point, None, summary)
+    /// A step by `origin` that happens at one moment. `summary` is one line.
+    /// Every step is by someone, so every constructor takes who.
+    pub fn point(origin: Origin, kind: StepKind, summary: impl Into<String>) -> Self {
+        Self::new(origin, kind, Phase::Point, None, summary)
     }
 
     /// The first row of a span.
-    pub fn start(kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
-        Self::new(kind, Phase::Start, Some(span), summary)
+    pub fn start(origin: Origin, kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
+        Self::new(origin, kind, Phase::Start, Some(span), summary)
     }
 
     /// The last row of a span. Its kind is usually the start's.
-    pub fn end(kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
-        Self::new(kind, Phase::End, Some(span), summary)
+    pub fn end(origin: Origin, kind: StepKind, span: SpanId, summary: impl Into<String>) -> Self {
+        Self::new(origin, kind, Phase::End, Some(span), summary)
     }
 
     /// The thread the step belongs to. Every thread is a session of its own
@@ -182,12 +165,6 @@ impl NewStep {
     #[must_use]
     pub fn for_bot(mut self, bot: impl Into<String>) -> Self {
         self.bot = Some(bot.into());
-        self
-    }
-
-    #[must_use]
-    pub const fn via(mut self, via: Via) -> Self {
-        self.via = via;
         self
     }
 
@@ -226,11 +203,16 @@ impl NewStep {
             kind: self.kind,
             phase: self.phase,
             span: self.span.map(SpanId::as_uuid),
-            origin: self.via.origin().to_string(),
+            origin: origin_json(&self.origin),
             summary: text(&self.summary),
             body,
         }
     }
+}
+
+/// An origin as the `origin` column keeps it.
+fn origin_json(origin: &Origin) -> String {
+    serde_json::to_string(origin).unwrap_or_else(|_| "{}".to_owned())
 }
 
 /// A step ready to write: its secrets redacted and its body encoded. Only a
@@ -275,7 +257,13 @@ impl PreparedStep {
     }
 
     /// The step the writer records when it dropped some, in place of them.
-    pub(crate) fn dropped(count: u64, first: SystemTime, last: SystemTime, reason: &str) -> Self {
+    pub(crate) fn dropped(
+        origin: &Origin,
+        count: u64,
+        first: SystemTime,
+        last: SystemTime,
+        reason: &str,
+    ) -> Self {
         let secs = |t: SystemTime| {
             t.duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0.0, |d| d.as_secs_f64())
@@ -291,7 +279,7 @@ impl PreparedStep {
             kind: StepKind::LogDropped,
             phase: Phase::Point,
             span: None,
-            origin: Via::Daemon.origin().to_string(),
+            origin: origin_json(origin),
             summary: format!("dropped {count} steps: {reason}"),
             body: Some(
                 json!({
