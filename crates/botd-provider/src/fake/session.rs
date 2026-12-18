@@ -116,6 +116,13 @@ impl ProviderDriver for FakeDriver {
 
     fn open_session(&self, request: OpenSession) -> BoxFuture<'_, Result<Session, ProviderError>> {
         Box::pin(async move {
+            // What the engine said of the project, for a test to read.
+            let trust = if request.trusted {
+                "trusted"
+            } else {
+                "untrusted"
+            };
+            super::child::append(self.log.as_deref(), &format!("sent open_session {trust}"));
             // The test's own environment, so the test binary runs as it
             // would on its own, plus what makes it the fake.
             let mut env: Vec<(OsString, OsString)> = std::env::vars_os().collect();

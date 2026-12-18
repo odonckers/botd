@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use botd::{ask, config, memory, session};
+use botd::{ask, config, memory, project, session};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -38,6 +38,9 @@ enum Command {
     Decide(session::Decide),
     /// See and fix what a bot remembers.
     Memory(memory::MemoryArgs),
+    /// Trust a project, or take trust back.
+    #[command(subcommand)]
+    Project(project::Command),
 }
 
 fn main() -> ExitCode {
@@ -51,5 +54,6 @@ fn main() -> ExitCode {
         Some(Command::Sessions(args)) => ask::sessions(&args, &cli.config),
         Some(Command::Decide(args)) => session::decide(args, &cli.config),
         Some(Command::Memory(args)) => memory::memory(args, &cli.config),
+        Some(Command::Project(command)) => project::run_command(command, &cli.config),
     }
 }

@@ -167,6 +167,7 @@ impl ProviderDriver for ClaudeDriver {
                 ledger: Arc::clone(&self.ledger),
                 cwd: request.cwd,
                 bypass: self.bypass,
+                trusted: request.trusted,
             }))
         })
     }

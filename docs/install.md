@@ -98,6 +98,22 @@ To start a session from a script:
 bot new "explain this repository"
 ```
 
+## Trust a project
+
+A session runs Claude Code without the project's own Claude Code settings until you trust the project. botd ignores the project's `.claude/settings.json` and `.claude/settings.local.json`, their hooks, and the MCP servers in its `.mcp.json`. A cloned repository cannot run code as you before you have read it. Your own settings in `~/.claude` still load.
+
+After you read the project's settings, trust it from its folder:
+
+```sh
+bot project trust
+```
+
+`bot project trust PATH` trusts the project at `PATH` instead. The project must already exist on the server, so start a session in it first. Trust applies to sessions that open after you give it; a session that is already open keeps what it loaded. To take trust back, run `bot project untrust`.
+
+botd does not yet ask you in the decision queue when an untrusted project has its own settings. Trust a project with `bot project trust`.
+
+## Run the daemon
+
 `bot` starts `botd` in the background when none is running. To run the daemon as a user service instead:
 
 ```sh

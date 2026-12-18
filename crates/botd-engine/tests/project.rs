@@ -147,7 +147,7 @@ fn uuid_v5() -> uuid::Uuid {
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_thread_of_the_asks_project_runs_in_a_folder_of_its_own() {
+async fn a_thread_of_the_asks_project_runs_untrusted_in_a_folder_of_its_own() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
     let asks = env.asks();
@@ -162,6 +162,15 @@ async fn a_thread_of_the_asks_project_runs_in_a_folder_of_its_own() {
         .await
         .unwrap();
     assert!(matches!(created, Outcome::Accepted { .. }), "{created:?}");
+    // Trusting the asks project trusts no ask: each ask's folder is new.
+    engine
+        .dispatch_project(
+            PROJECT,
+            CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0007),
+            ProjectCommand::Trust,
+        )
+        .await
+        .unwrap();
     create_thread(&engine).await;
     send(&engine, 0, "hi").await;
     wait_phase(&engine, turn(0), TurnPhase::Completed).await;
@@ -170,5 +179,76 @@ async fn a_thread_of_the_asks_project_runs_in_a_folder_of_its_own() {
     let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
     let own = asks.join(THREAD.to_string());
     assert_eq!(cwd, own.canonicalize().unwrap());
+    assert_eq!(opened(&env, 1).await, ["untrusted"]);
+    engine.shutdown().await;
+}
+
+/// Waits until the fake logged the open of `n` sessions, and returns what
+/// each said of the project's trust.
+async fn opened(env: &Env, n: usize) -> Vec<String> {
+    let until = std::time::Instant::now() + support::PATIENCE;
+    loop {
+        let opens: Vec<String> = env
+            .log_lines()
+            .into_iter()
+            .filter_map(|l| l.strip_prefix("sent open_session ").map(str::to_owned))
+            .collect();
+        if opens.len() >= n {
+            return opens;
+        }
+        assert!(std::time::Instant::now() < until, "{:?}", env.log_lines());
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_project_the_user_trusted_opens_trusted_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let root = dir.path().join("demo");
+    std::fs::create_dir(&root).unwrap();
+    let (engine, _) = env.start(SCRIPT).await;
+    let created = engine
+        .dispatch_project(
+            PROJECT,
+            CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0005),
+            create(root.to_str().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(created, Outcome::Accepted { .. }), "{created:?}");
+
+    // A new project is untrusted.
+    create_thread(&engine).await;
+    send(&engine, 0, "hi").await;
+    wait_phase(&engine, turn(0), TurnPhase::Completed).await;
+    assert_eq!(opened(&env, 1).await, ["untrusted"]);
+
+    // Once the user trusts it, the next session opens trusted.
+    let trusted = engine
+        .dispatch_project(
+            PROJECT,
+            CommandId::from_u128(0x7000_0000_0000_7000_8000_0000_0000_0006),
+            ProjectCommand::Trust,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(trusted, Outcome::Accepted { .. }), "{trusted:?}");
+    let other = botd_domain::ThreadId::from_u128(0x8);
+    support::create_other(&engine, other, support::command(1)).await;
+    support::send_on(&engine, other, support::command(200), 0, "hi").await;
+    assert_eq!(opened(&env, 2).await, ["untrusted", "trusted"]);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_with_no_project_opens_an_untrusted_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, _) = env.start(SCRIPT).await;
+    create_thread(&engine).await;
+    send(&engine, 0, "hi").await;
+    wait_phase(&engine, turn(0), TurnPhase::Completed).await;
+    assert_eq!(opened(&env, 1).await, ["untrusted"]);
     engine.shutdown().await;
 }
