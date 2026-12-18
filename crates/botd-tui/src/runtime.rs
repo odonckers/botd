@@ -321,13 +321,15 @@ async fn start(
     };
     let thread = ThreadId::from_uuid(new_id());
     let create = ThreadCommand::Create {
-        project,
-        title,
-        provider,
-        model: server.defaults.model,
-        permission_mode: server.defaults.permission_mode,
-        tools: botd_client::domain::Tools::all(),
-        origin: botd_client::domain::ThreadOrigin::Session,
+        spec: botd_client::domain::ThreadSpec {
+            project,
+            title,
+            provider,
+            model: server.defaults.model,
+            permission_mode: server.defaults.permission_mode,
+            tools: botd_client::domain::Tools::all(),
+            origin: botd_client::domain::ThreadOrigin::Session,
+        },
     };
     accepted(
         "starting the session",

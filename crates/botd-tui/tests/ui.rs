@@ -235,13 +235,15 @@ impl Ui {
 
 fn created() -> ThreadEvent {
     ThreadEvent::ThreadCreated {
-        project: PROJECT,
-        title: "say hi".to_owned(),
-        provider: provider(),
-        model: model_selection(),
-        permission_mode: PermissionMode::ApprovalRequired,
-        tools: botd_client::domain::Tools::all(),
-        origin: botd_client::domain::ThreadOrigin::Session,
+        spec: botd_client::domain::ThreadSpec {
+            project: PROJECT,
+            title: "say hi".to_owned(),
+            provider: provider(),
+            model: model_selection(),
+            permission_mode: PermissionMode::ApprovalRequired,
+            tools: botd_client::domain::Tools::all(),
+            origin: botd_client::domain::ThreadOrigin::Session,
+        },
         role: botd_client::domain::ThreadRole::Session,
     }
 }

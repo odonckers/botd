@@ -6,7 +6,7 @@ use botd_client::domain::ThreadId;
 use botd_client::protocol::{BotSummary, ShellSnapshot, ThreadStatus};
 use clap::Args;
 
-use crate::session::{Failed, fail, run_configured, shell};
+use crate::session::{Failed, fail, home_of, run, shell};
 
 #[derive(Args)]
 pub struct Bots {
@@ -30,18 +30,13 @@ pub(crate) fn standing(shell: &ShellSnapshot, name: &str) -> Result<(ThreadId, S
             "{name} has no standing thread yet; the server makes it when it starts"
         ))
     })?;
-    let home = shell
-        .threads
-        .iter()
-        .find(|t| t.id == thread)
-        .and_then(|t| shell.project(t.project))
-        .map(|p| p.root.clone())
+    let home = home_of(shell, thread)
         .ok_or_else(|| fail(format!("{name}'s standing thread has no project")))?;
     Ok((thread, home))
 }
 
 pub fn list(args: &Bots, flags: &[String]) -> ExitCode {
-    run_configured(flags, async move |client, _, config| {
+    run(flags, async move |client| {
         let shell = shell(&client).await?;
         if args.json {
             let json = serde_json::to_string_pretty(&shell.bots)
@@ -52,8 +47,9 @@ pub fn list(args: &Bots, flags: &[String]) -> ExitCode {
         if shell.bots.is_empty() {
             eprintln!("no bots; add a file to the bots directory");
         }
+        let default = client.describe_server().await.map_err(fail)?.default_bot;
         for bot in &shell.bots {
-            let mark = if config.bots.default.as_str() == bot.name {
+            let mark = if default.as_deref() == Some(bot.name.as_str()) {
                 " (default)"
             } else {
                 ""
