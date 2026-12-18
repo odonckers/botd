@@ -675,6 +675,15 @@ ael.Operation(ref.component("cli"), "memory") {
     satisfies = [ref.requirement("see_and_fix_memory")]
 }
 
+ael.Operation(ref.component("cli"), "memory_check") {
+    title = "bot memory check"
+    statement = "Checks a memory server, the one `memory.server` names or a socket or loopback URL given, against the memory protocol and the promises of Priming a client can see from outside. It sends every call the server lists with good and bad input, and reports each rule as passed, failed or skipped, exiting nonzero when one fails. It acts only as the agent `botd-check`, and forgets what it wrote when the server offers `forget`."
+    interface = ref.interface("memory_protocol")
+    effects = ["io"]
+    preserves = [ref.invariant("botd_knows_memory_only_by_protocol")]
+    satisfies = [ref.requirement("see_and_fix_memory")]
+}
+
 ael.Config(ref.component("engine"), "default_bot") {
     title = "bots.default"
     statement = "The bot that receives a task when none is named."
