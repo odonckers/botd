@@ -1102,17 +1102,20 @@ impl.Bind(ref.invariant("bot_has_one_standing_thread")) {
 
 impl.Bind(ref.component("engine").state("decision")) {
     code = [
-        impl.symbol("Decision", file = "crates/botd-domain/src/thread/decision.rs", purpose = "One decision on its thread's stream: its kind (a question an agent raised, or an attention item botd raised with its cause), the task it names, its question and options, and whether it is open, answered or withdrawn.")
+        impl.symbol("Decision", file = "crates/botd-domain/src/thread/decision.rs", purpose = "One decision on its thread's stream: its kind (a question an agent raised, or an attention item botd raised with its cause), the task it names, its question and options, the time it was raised, and whether it is open, answered or withdrawn.")
+        impl.symbol("Raise", file = "crates/botd-domain/src/thread/decision.rs", purpose = "What is raised, and only what its kind takes: a question, which may name a task and offer options, or an attention item with its cause.")
         impl.symbol("answer", file = "crates/botd-domain/src/thread/decision.rs", purpose = "Answers an open question with one of its options or words of the person's own, and queues the answer for the thread in the same batch. The same answer again holds, and a different one is refused with how the decision ended. An attention item has no answer.")
         impl.symbol("withdraw", file = "crates/botd-domain/src/thread/decision.rs", purpose = "Takes back a decision, once, for the thread that raised it. An answered decision and an attention item cannot be taken back this way.")
         impl.symbol("withdraw_where", file = "crates/botd-domain/src/thread/decision.rs", purpose = "Takes back every open decision a scope names: the questions of a task that ended, or the attention items of a cause that is gone.")
-        impl.symbol("agent_decisions", file = "crates/botd-server/src/summary.rs", purpose = "The shell's queue entry for each open decision of a thread, so the queue holds each one once and drops it when it ends.")
+        impl.symbol("agent_decisions", file = "crates/botd-server/src/summary.rs", purpose = "The shell's queue entry for each open decision of a thread, with the task it counts for and the time it was raised, so the queue holds each one once and drops it when it ends.")
     ]
     verified_by = [
         impl.file("crates/botd-domain/tests/decisions.rs", purpose = "The decisions of a thread: raised once and held on a retry, answered with an option or words, answered once, bounded in question, options and number, withdrawn when their task ends or their thread stops, and attention items listed once per cause.")
-        impl.symbol("a_decision_an_agent_raised_is_queued_counted_and_leaves_when_answered", file = "crates/botd-server/src/summary.rs", purpose = "A decision enters the shell's queue when it is raised, counts on its thread and its task, and leaves when it is answered.")
-        impl.symbol("an_attention_item_is_queued_with_its_cause_and_belongs_to_no_task", file = "crates/botd-server/src/summary.rs", purpose = "An attention item is queued with its cause, counts on its thread and no task, and leaves when its cause is gone.")
-        impl.symbol("a_workers_question_counts_for_its_task_and_goes_when_it_is_withdrawn", file = "crates/botd-server/src/summary.rs", purpose = "A worker's question counts for its task and leaves the queue when it is withdrawn.")
+        impl.file("crates/botd-domain/tests/queue_rules.rs", purpose = "A text that must say something is refused as empty before it is refused as long, a turn says where its message came from, a command to raise a decision carries what its kind takes, and a journal line is a status unless it says it is a note.")
+        impl.symbol("a_finished_task_counts_none_of_its_workers_questions_while_they_are_still_queued", file = "crates/botd-server/src/summary/tests.rs", purpose = "A task that ended counts no decision of its worker, though the question stays in the queue until the effect that takes it back runs.")
+        impl.symbol("a_decision_an_agent_raised_is_queued_counted_and_leaves_when_answered", file = "crates/botd-server/src/summary/tests.rs", purpose = "A decision enters the shell's queue when it is raised, counts on its thread and its task, and leaves when it is answered.")
+        impl.symbol("an_attention_item_is_queued_with_its_cause_and_belongs_to_no_task", file = "crates/botd-server/src/summary/tests.rs", purpose = "An attention item is queued with its cause, counts on its thread and no task, and leaves when its cause is gone.")
+        impl.symbol("a_workers_question_counts_for_its_task_and_goes_when_it_is_withdrawn", file = "crates/botd-server/src/summary/tests.rs", purpose = "A worker's question counts for its task and leaves the queue when it is withdrawn.")
         impl.file("crates/botd-protocol/tests/decisions.rs", purpose = "The shell's queue folds an opened decision at the end once and a closed one away, reads as the frames page writes it, and a snapshot from a server before it reads with none.")
     ]
 }
@@ -1121,8 +1124,10 @@ impl.Bind(ref.component("engine").operation("raise_decision")) {
     code = [
         impl.symbol("Engine::raise_decision", file = "crates/botd-engine/src/tools/decisions.rs", purpose = "Records a question on the calling thread's stream under an id derived from the call, so a retry answers the first, and returns at once. A worker names only its own task, and the bot any open task of its own.")
         impl.symbol("Engine::withdraw_decision", file = "crates/botd-engine/src/tools/decisions.rs", purpose = "Takes back a question of the calling thread, once. It refuses an answered decision, an attention item and a thread's other threads' decisions.")
-        impl.symbol("Actor::memory_missing", file = "crates/botd-engine/src/actor/decisions.rs", purpose = "Raises the attention item that a turn ran without its memory, once while it is open.")
-        impl.symbol("Actor::memory_reached", file = "crates/botd-engine/src/actor/decisions.rs", purpose = "Takes the memory attention item out of the queue when a priming or a recording reaches the memory server.")
+        impl.symbol("Actor::memory_missing", file = "crates/botd-engine/src/actor/memory.rs", purpose = "Raises the attention item that a priming or a recording found the memory server unreachable or refusing the bot's credentials, once while one is open and with no command written for a turn that finds it open. A server that is only slow raises nothing.")
+        impl.symbol("Actor::memory_reached", file = "crates/botd-engine/src/actor/memory.rs", purpose = "Takes the memory attention item out of the queue when the memory server next answers for the thread, whether it took the memory or refused it for good.")
+        impl.symbol("Actor::refused_beforehand", file = "crates/botd-engine/src/actor/decisions.rs", purpose = "Refuses a question that names a task which is no longer open, on the bot's stream when the command is committed, so a task that ended after the tool read it takes no question.")
+        impl.symbol("Actor::archiving", file = "crates/botd-engine/src/actor/decisions.rs", purpose = "Before a replaced standing thread is archived, asks its open questions again on its successor under ids derived from the old ones, and waits while the successor is not there.")
     ]
     verified_by = [
         impl.symbol("a_decision_is_durable_when_the_call_returns_and_its_answer_reaches_the_thread", file = "crates/botd-engine/tests/decisions.rs", purpose = "A decision is in the thread's stream when the call returns, with the agent not held up, and the answer is read by the thread in a turn of its own.")
@@ -1132,30 +1137,36 @@ impl.Bind(ref.component("engine").operation("raise_decision")) {
         impl.symbol("a_decision_is_taken_back_once_and_only_by_the_thread_that_raised_it", file = "crates/botd-engine/tests/decisions.rs", purpose = "A decision is withdrawn once and only by the thread that raised it.")
         impl.symbol("a_decision_is_a_step_of_the_activity_log", file = "crates/botd-engine/tests/decisions.rs", purpose = "A decision raised and answered are steps of the activity log.")
         impl.symbol("a_turn_that_ran_without_its_memory_puts_an_item_in_the_queue", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn that ran without its memory puts an attention item in the queue.")
-        impl.symbol("a_decision_an_agent_raised_is_answered_over_the_wire", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, a question reaches the shell's queue and its task's count.")
+        impl.symbol("a_slow_memory_server_does_not_put_an_item_in_the_queue", file = "crates/botd-engine/tests/bots.rs", purpose = "A memory server that answers too late for the priming deadline puts no item in the queue.")
+        impl.symbol("a_memory_server_that_refuses_the_bots_token_says_so_in_the_item", file = "crates/botd-engine/tests/bots.rs", purpose = "A memory server that does not know the bot's token puts an item in the queue that says the credentials were refused.")
+        impl.symbol("the_memory_item_is_one_fact_and_goes_when_the_server_answers", file = "crates/botd-engine/src/actor/tests.rs", purpose = "The memory item is one fact however many turns find the server down, and a recording that is stored or dropped takes it away.")
+        impl.symbol("a_replaced_standing_thread_asks_its_open_questions_again_on_the_new_one", file = "crates/botd-engine/tests/decisions.rs", purpose = "The open questions of a replaced standing thread are open on the new one before the old is archived, and an answer reaches the new thread.")
+        impl.symbol("two_questions_whose_options_run_together_are_two_questions", file = "crates/botd-engine/tests/decisions.rs", purpose = "Two calls whose options run together when joined are two questions, because each part of a call's identity is length-prefixed.")
+        impl.symbol("a_decision_an_agent_raised_is_answered_over_the_wire", file = "crates/botd-server/tests/captures.rs", purpose = "Through the endpoint, a question reaches the shell's queue and its task's count.")
     ]
 }
 
 impl.Bind(ref.component("engine").operation("answer_decision")) {
     code = [
-        impl.symbol("answer_decision", file = "crates/botd-server/src/captures.rs", purpose = "Answers a decision of a thread as the thread's own command, so a retry under the same id gets the first outcome.")
-        impl.symbol("Actor::decision_effect", file = "crates/botd-engine/src/actor/decisions.rs", purpose = "Carries out what a decision owes: the thought a capture hands the standing thread, the questions of an ended task taken back, and the check of a thought the bot read.")
+        impl.symbol("answer", file = "crates/botd-domain/src/thread/decision.rs", purpose = "Answers an open question on the thread's stream, as the thread's own command so a retry under the same id gets the first outcome, and queues the answer for the thread in the same batch.")
+        impl.symbol("allowed", file = "crates/botd-server/src/connection.rs", purpose = "Lets an operator send a thread command, the answer to a decision among them, and refuses an observer, an agent and an unknown peer.")
     ]
     verified_by = [
         impl.symbol("a_decision_is_durable_when_the_call_returns_and_its_answer_reaches_the_thread", file = "crates/botd-engine/tests/decisions.rs", purpose = "An answer is recorded with the inbox item that carries it, and the thread reads it.")
         impl.symbol("a_decision_survives_a_restart_and_its_answer_still_reaches_the_thread", file = "crates/botd-engine/tests/decisions.rs", purpose = "A decision stays open across a restart, and an answer given after it reaches the thread.")
         impl.symbol("a_worker_asks_about_its_own_task_and_its_answer_reaches_the_worker", file = "crates/botd-engine/tests/decisions.rs", purpose = "A worker's question is answered on the worker's thread and read by the worker.")
         impl.symbol("the_person_answers_only_what_is_open_and_a_choice_is_one_of_the_options", file = "crates/botd-engine/tests/decisions.rs", purpose = "An answer to a decision that is answered, withdrawn or unknown is refused with how it ended, and a choice must be one of the options.")
-        impl.symbol("a_decision_an_agent_raised_is_answered_over_the_wire", file = "crates/botd-server/tests/wire.rs", purpose = "Through the wire, an answer closes the decision in the queue, the same answer again holds, and a different one is refused.")
-        impl.symbol("thoughts_and_answers_are_sent_by_operators_alone", file = "crates/botd-server/src/connection.rs", purpose = "An operator answers a decision, and an observer, an agent and an unknown peer cannot.")
+        impl.symbol("a_decision_an_agent_raised_is_answered_over_the_wire", file = "crates/botd-server/tests/captures.rs", purpose = "Through the wire, an answer closes the decision in the queue, the same answer again holds, and a different one is refused.")
+        impl.symbol("thoughts_and_answers_are_sent_by_operators_alone", file = "crates/botd-server/src/connection.rs", purpose = "An operator answers a decision with a thread command, and an observer, an agent and an unknown peer cannot.")
     ]
-    unverified = [impl.Gap { reason = "A second answer to a decision is refused only when it differs from the first. The same answer again holds and changes nothing, as for a provider request, so that a client that lost the outcome can send it again under a new command id. An answer to a provider request is not an `answer_decision`: it keeps `thread_command` with `answer_request`, and the queue is the two lists, `decisions` and `agent_decisions`." }]
+    unverified = [impl.Gap { reason = "A second answer to a decision is refused only when it differs from the first. The same answer again holds and changes nothing, as for a provider request, so that a client that lost the outcome can send it again under a new command id. The answer is the `answer_decision` thread command, sent with `thread_command` as an answer to a provider request is sent with `answer_request`, and the queue is the two lists, `decisions` and `agent_decisions`. There is no request of its own for it." }]
 }
 
 impl.Bind(ref.component("engine").operation("capture")) {
     code = [
         impl.symbol("Engine::capture", file = "crates/botd-engine/src/captures.rs", purpose = "Stores a thought on the bot's stream under a capture id derived from the command id, with the effect that puts it in the standing thread's inbox, and answers once it is committed.")
         impl.symbol("capture", file = "crates/botd-server/src/captures.rs", purpose = "Takes the capture request, names the default bot when none is named, and maps what the engine refused to the wire's codes.")
+        impl.symbol("queue_capture", file = "crates/botd-engine/src/captures.rs", purpose = "Puts a capture in a standing thread's inbox once: not again when the thread already holds it, and not when the bot has filed it.")
     ]
     verified_by = [
         impl.symbol("a_thought_is_stored_then_read_by_the_standing_thread_with_what_to_do_with_it", file = "crates/botd-engine/tests/captures.rs", purpose = "A thought is read by the standing thread with how to file it and the open tasks it may go to.")
@@ -1163,8 +1174,11 @@ impl.Bind(ref.component("engine").operation("capture")) {
         impl.symbol("a_thought_for_no_bot_or_with_no_words_is_refused", file = "crates/botd-engine/tests/captures.rs", purpose = "An unknown bot, no words, too many words, an unknown project and a reserved command id are refused, and nothing is stored.")
         impl.symbol("a_thought_handed_over_as_the_server_stops_is_read_once_after_it_restarts", file = "crates/botd-engine/tests/captures.rs", purpose = "A thought stored as the server stops is in the standing thread's inbox after a restart and is read once.")
         impl.symbol("a_replaced_standing_thread_is_handed_the_thoughts_not_yet_filed", file = "crates/botd-engine/tests/captures.rs", purpose = "A new standing thread is handed the thoughts the old one did not file, and only those.")
-        impl.symbol("a_thought_is_stored_over_the_wire_and_filed_by_the_bot", file = "crates/botd-server/tests/wire.rs", purpose = "Through the wire, a thought handed to the default bot is stored once however often it is sent.")
-        impl.symbol("a_thought_that_cannot_be_stored_fails_with_the_code_the_page_names", file = "crates/botd-server/tests/wire.rs", purpose = "An unknown bot, an empty or long thought, an unknown project, a reserved id and no default bot fail with the codes the page names.")
+        impl.symbol("a_thread_made_after_the_capture_does_not_queue_it_a_second_time", file = "crates/botd-engine/src/captures.rs", purpose = "A thread that already holds a capture in its inbox is not handed it again.")
+        impl.symbol("a_capture_a_thread_does_not_hold_is_queued_until_the_bot_files_it", file = "crates/botd-engine/src/captures.rs", purpose = "A capture a thread does not hold is queued for it, until the bot files it.")
+        impl.symbol("the_list_of_open_tasks_is_counted_in_characters_and_says_what_it_left_out", file = "crates/botd-engine/src/captures.rs", purpose = "The open tasks a thought lists are counted in characters, and what did not fit is said.")
+        impl.symbol("a_thought_is_stored_over_the_wire_and_filed_by_the_bot", file = "crates/botd-server/tests/captures.rs", purpose = "Through the wire, a thought handed to the default bot is stored once however often it is sent.")
+        impl.symbol("a_thought_that_cannot_be_stored_fails_with_the_code_the_page_names", file = "crates/botd-server/tests/captures.rs", purpose = "An unknown bot, an empty or long thought, an unknown project, a reserved id and no default bot fail with the codes the page names.")
         impl.file("crates/botd-domain/tests/captures.rs", purpose = "The bot stream's captures: stored once with their words and project, bounded, listed unfiled oldest first, and dropped from the list when filed.")
     ]
     unverified = [impl.Gap { reason = "The capture and its inbox item are not in one commit: the commit that stores the capture also holds the pending effect that puts the item in the standing thread's inbox, as for a task, so a crash between the two loses neither. A reply to a bot that has no standing thread yet is `unavailable`, which can be sent again." }]
@@ -1183,39 +1197,45 @@ impl.Bind(ref.component("engine").operation("file_capture")) {
         impl.symbol("filing_names_a_capture_and_a_task_that_are_the_bots", file = "crates/botd-engine/tests/captures.rs", purpose = "A capture or a task that is not the bot's, or a task that is not open, is refused.")
         impl.symbol("a_worker_cannot_file_a_thought", file = "crates/botd-engine/tests/captures.rs", purpose = "A worker's token does not list the tool, and calling it is refused.")
         impl.symbol("a_thought_filed_before_the_bot_reads_it_is_never_read", file = "crates/botd-engine/tests/captures.rs", purpose = "A thought filed before the bot reads it is dropped from the inbox.")
-        impl.symbol("a_thought_is_stored_over_the_wire_and_filed_by_the_bot", file = "crates/botd-server/tests/wire.rs", purpose = "Through the endpoint, the bot files a thought as a task and the shell lists it.")
+        impl.symbol("a_thought_is_stored_over_the_wire_and_filed_by_the_bot", file = "crates/botd-server/tests/captures.rs", purpose = "Through the endpoint, the bot files a thought as a task and the shell lists it.")
     ]
 }
 
 impl.Bind(ref.component("cli").operation("capture")) {
-    code = [impl.symbol("capture", file = "crates/botd/src/capture.rs", purpose = "bot capture: reads the thought from the words or standard input, names the bot and the project, hands the thought over, prints the capture's id and says which bot took it.")]
+    code = [impl.symbol("capture", file = "crates/botd/src/capture.rs", purpose = "bot capture: reads the thought from the words or standard input, names the bot and the project, hands the thought over under a command id that is the person's own or minted once and reused when the connection drops, prints the capture's id and says which bot took it.")]
     verified_by = [
         impl.symbol("a_thought_is_handed_over_from_the_command_line_and_the_bot_files_it", file = "crates/botd/tests/decisions.rs", purpose = "bot capture prints the capture's id and says which bot took it, takes the thought from standard input for `-`, and the bot files it.")
         impl.symbol("a_thought_that_cannot_be_handed_over_says_why", file = "crates/botd/tests/decisions.rs", purpose = "No thought, an unknown bot and an unknown project each fail with the reason and print no id.")
+        impl.symbol("a_command_id_makes_a_second_try_of_a_thought_or_an_answer_do_nothing_more", file = "crates/botd/tests/decisions.rs", purpose = "A thought sent again under the id it was first sent under is stored once, a thought with no id is another thought, and an id that is not one is refused.")
+        impl.symbol("a_command_with_no_answer_is_sent_again_under_its_id_and_then_reported", file = "crates/botd/src/session.rs", purpose = "A command whose connection drops is sent again under the same id, and when it still has no answer the id is reported for the person to try again with.")
     ]
-    unverified = [impl.Gap { reason = "bot capture takes no command id, so after a dropped connection the retry is a new thought, though the server stores one thought for the same command id. A host other than the local one is not reached." }]
+    unverified = [impl.Gap { reason = "A host other than the local one is not reached." }]
 }
 
 impl.Bind(ref.component("cli").operation("decide")) {
     code = [
-        impl.symbol("decide", file = "crates/botd/src/decisions.rs", purpose = "bot decide: lists the decision queue, a provider's requests then the decisions of agents and the attention items, each with its id, where it came from and what it asks, and answers one by the start of its id. An agent's decision takes an option or words, an attention item has no answer, and it refuses inside a provider session.")
+        impl.symbol("decide", file = "crates/botd/src/decisions.rs", purpose = "bot decide: lists the decision queue as one list, oldest first, each item with its id, where it came from and what it asks, and answers one by the start of its id, under a command id that is the person's own or minted once and reused when the connection drops. An agent's decision takes an option or words, an attention item has no answer, and it refuses inside a provider session.")
     ]
     verified_by = [
         impl.symbol("a_decision_is_told_listed_and_answered_from_the_command_line", file = "crates/botd/tests/decisions.rs", purpose = "A decision is listed with its question, options and task, answered by the start of its id with an option in any case, and leaves the list.")
         impl.symbol("an_item_that_needs_attention_is_listed_and_has_no_answer", file = "crates/botd/tests/decisions.rs", purpose = "An attention item is listed as needing attention, and answering it is refused.")
         impl.symbol("a_line_of_the_queue_holds_no_control_character", file = "crates/botd/src/decisions.rs", purpose = "What an agent wrote in a question, an option, a title or a summary prints with control characters as spaces.")
         impl.symbol("an_answer_is_an_option_whatever_its_case_and_words_otherwise", file = "crates/botd/src/decisions.rs", purpose = "Words that are an option, in any case, answer with the option, and other words are the person's own.")
+        impl.symbol("the_queue_is_one_list_oldest_first", file = "crates/botd/src/decisions.rs", purpose = "A provider's requests and the decisions of agents are one list, ordered by the time each was raised.")
+        impl.symbol("a_task_lists_what_the_server_says_waits_for_it_and_nothing_once_it_ended", file = "crates/botd/src/decisions.rs", purpose = "A task lists the items whose task the server named, and none once the task ended.")
+        impl.symbol("a_command_id_makes_a_second_try_of_a_thought_or_an_answer_do_nothing_more", file = "crates/botd/tests/decisions.rs", purpose = "An answer sent under an id gets through once, and a second try under it finds the decision answered already.")
     ]
-    unverified = [impl.Gap { reason = "The queue lists a provider's requests before the decisions of agents rather than merging them by age, because a provider request has no time on the wire. bot decide takes no command id. That it refuses inside a provider session is checked by the server's role for the peer, and no test runs it from inside one." }]
+    unverified = [impl.Gap { reason = "That it refuses inside a provider session is checked by the server's role for the peer, and no test runs it from inside one. A second try under the same command id after the answer got through finds no open decision and says it is likely answered already, since the shell lists only open ones, rather than reporting the first outcome again." }]
 }
 
 impl.Bind(ref.invariant("decision_queue_is_complete")) {
     verified_by = [
         impl.file("crates/botd-domain/tests/decisions.rs", purpose = "A decision is open until it is answered or withdrawn, and ends once.")
-        impl.symbol("a_decision_an_agent_raised_is_queued_counted_and_leaves_when_answered", file = "crates/botd-server/src/summary.rs", purpose = "A decision is in the queue once, counts on its thread and its task, and leaves when it is answered.")
+        impl.symbol("a_decision_an_agent_raised_is_queued_counted_and_leaves_when_answered", file = "crates/botd-server/src/summary/tests.rs", purpose = "A decision is in the queue once, counts on its thread and its task, and leaves when it is answered.")
         impl.symbol("the_decisions_of_a_task_are_withdrawn_when_it_ends", file = "crates/botd-engine/tests/decisions.rs", purpose = "The questions of an ended task leave the queue.")
         impl.symbol("a_thought_the_bot_reads_and_does_not_file_needs_the_person_until_it_is_filed", file = "crates/botd-engine/tests/captures.rs", purpose = "A thought the bot read and left unfiled is an attention item until it is filed.")
         impl.symbol("a_turn_that_ran_without_its_memory_puts_an_item_in_the_queue", file = "crates/botd-engine/tests/bots.rs", purpose = "A memory server that cannot be reached is an attention item.")
+        impl.symbol("a_memory_server_that_refuses_the_bots_token_says_so_in_the_item", file = "crates/botd-engine/tests/bots.rs", purpose = "A memory server that refuses the bot's credentials is an attention item that says so.")
         impl.symbol("an_item_that_needs_attention_is_listed_and_has_no_answer", file = "crates/botd/tests/decisions.rs", purpose = "The command line lists attention items with the rest of the queue.")
     ]
     unverified = [impl.Gap { reason = "The kinds that are built are a provider approval, a provider question, a decision an agent raised, a capture still unfiled after its bot went idle, and a memory server that cannot be reached. A plan awaiting approval, a project command or script awaiting approval, a project awaiting trust, a provider that needs sign-in, a forced interrupt, a half-failed revert, a failed routine run, and a task still open after its bot went idle are not in the queue, because the things they come from are not built or the TUI raises them." }]
@@ -1225,6 +1245,7 @@ impl.Bind(ref.invariant("durable_decisions_outlive_processes")) {
     verified_by = [
         impl.symbol("a_decision_survives_a_restart_and_its_answer_still_reaches_the_thread", file = "crates/botd-engine/tests/decisions.rs", purpose = "A decision stays open across a restart, and an answer given after it is read by the thread.")
         impl.symbol("a_decision_is_durable_when_the_call_returns_and_its_answer_reaches_the_thread", file = "crates/botd-engine/tests/decisions.rs", purpose = "The answer reaches the thread whether or not the turn that raised the decision is running.")
+        impl.symbol("a_replaced_standing_thread_asks_its_open_questions_again_on_the_new_one", file = "crates/botd-engine/tests/decisions.rs", purpose = "A question open on a standing thread that is replaced stays open on the new thread, and its answer reaches it.")
     ]
 }
 
@@ -1241,6 +1262,7 @@ impl.Bind(ref.invariant("memory_never_blocks_a_turn")) {
     verified_by = [
         impl.symbol("an_interrupt_during_the_wait_for_priming_ends_the_turn_without_the_wait", file = "crates/botd-engine/tests/bots.rs", purpose = "An interrupt while the turn waits for the memory server's priming ends the turn at once.")
         impl.symbol("a_turn_does_not_wait_for_memory_that_is_not_there", file = "crates/botd-engine/tests/bots.rs", purpose = "With no memory server answering, the turn still runs, the bot is told its memory could not be reached, and the turn stays owed.")
+        impl.symbol("a_slow_memory_server_does_not_put_an_item_in_the_queue", file = "crates/botd-engine/tests/bots.rs", purpose = "A memory server that is slow to prime does not stop the turn and puts no attention item in the queue.")
         impl.symbol("a_turn_that_ran_without_its_memory_puts_an_item_in_the_queue", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn that ran without its memory puts an attention item in the decision queue, which has no answer.")
         impl.symbol("the_memory_item_is_raised_once_and_leaves_the_queue_when_memory_is_reached", file = "crates/botd-engine/tests/bots.rs", purpose = "A second turn without memory raises no second item, and the next turn that reaches the memory server takes the item out of the queue.")
         impl.symbol("a_turn_owed_to_memory_is_recorded_when_the_server_starts_again", file = "crates/botd-engine/tests/bots.rs", purpose = "A turn that could not be recorded is recorded after a restart, once the memory server is back.")
@@ -1271,8 +1293,8 @@ impl.Bind(ref.component("engine").state("task")) {
     verified_by = [
         impl.file("crates/botd-domain/tests/tasks.rs", purpose = "The bot stream's tasks: a submitted task is queued until the bot starts it, a report keeps a journal, a finished task takes no more reports, a parent is done only when every subtask is, failing or cancelling a task cancels what is below it, removing a bot fails its open tasks, and a worker is started once for an open task.")
         impl.file("crates/botd-protocol/tests/shell.rs", purpose = "The shell's task summaries fold by id, and a snapshot from a server before tasks reads with none.")
-        impl.symbol("a_task_is_listed_as_it_is_filed_reported_and_ended", file = "crates/botd-server/src/summary.rs", purpose = "The shell lists a task from the bot's events: its phase, the line it is doing, its subtasks' parent and its threads.")
-        impl.symbol("a_workers_events_that_only_move_the_time_are_kept_but_not_sent", file = "crates/botd-server/src/summary.rs", purpose = "A worker's events that change only when its task was last active reach the next snapshot but are not sent as a change.")
+        impl.symbol("a_task_is_listed_as_it_is_filed_reported_and_ended", file = "crates/botd-server/src/summary/tests.rs", purpose = "The shell lists a task from the bot's events: its phase, the line it is doing, its subtasks' parent and its threads.")
+        impl.symbol("a_workers_events_that_only_move_the_time_are_kept_but_not_sent", file = "crates/botd-server/src/summary/tests.rs", purpose = "A worker's events that change only when its task was last active reach the next snapshot but are not sent as a change.")
     ]
 }
 
@@ -1424,8 +1446,8 @@ impl.Bind(ref.invariant("work_is_traceable_to_a_task")) {
     verified_by = [
         impl.symbol("a_worker_is_started_once_for_an_open_task_and_found_by_its_thread", file = "crates/botd-domain/tests/tasks.rs", purpose = "A worker thread is recorded once, for one open task of the bot, and found by its thread.")
         impl.symbol("a_worker_is_created_with_the_message_it_starts_from", file = "crates/botd-domain/tests/tasks.rs", purpose = "A worker thread carries its bot, its task and the thread that started it from its first event.")
-        impl.symbol("a_workers_decisions_and_activity_reach_its_tasks_summary", file = "crates/botd-server/src/summary.rs", purpose = "A worker thread's summary names its task and parent, and its task's summary lists it.")
-        impl.symbol("the_standing_threads_decisions_count_while_it_works_the_task", file = "crates/botd-server/src/summary.rs", purpose = "A task needs the user while the bot's standing thread has a decision open in a turn that reads it, and not after the task ends.")
+        impl.symbol("a_workers_decisions_and_activity_reach_its_tasks_summary", file = "crates/botd-server/src/summary/tests.rs", purpose = "A worker thread's summary names its task and parent, and its task's summary lists it.")
+        impl.symbol("the_standing_threads_decisions_count_while_it_works_the_task", file = "crates/botd-server/src/summary/tests.rs", purpose = "A task needs the user while the bot's standing thread has a decision open in a turn that reads it, and not after the task ends.")
         impl.symbol("a_worker_runs_with_no_soul_and_its_result_reaches_the_bot", file = "crates/botd-engine/tests/tasks.rs", purpose = "A worker records the task it serves and the thread that started it.")
     ]
     unverified = [impl.Gap { reason = "A task's artifacts and open decisions are not built, and a thread an agent starts through a tool other than start_worker does not exist yet." }]

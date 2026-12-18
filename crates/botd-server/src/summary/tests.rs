@@ -516,6 +516,24 @@ fn a_workers_question_counts_for_its_task_and_goes_when_it_is_withdrawn() {
 }
 
 #[test]
+fn a_finished_task_counts_none_of_its_workers_questions_while_they_are_still_queued() {
+    let (mut log, _) = working();
+    ask(&mut log, WORKER, Some(TASK));
+    log.tasks();
+    log.bot(&BotEngineCommand::ReportTask {
+        task: TASK,
+        report: TaskReport::Done {
+            summary: "Built.".to_owned(),
+        },
+    });
+    let [ended] = log.tasks().try_into().expect("one upsert");
+    assert_eq!((ended.open_decisions, ended.needs_user), (0, false));
+    let snapshot = log.shell.snapshot();
+    assert_eq!(snapshot.agent_decisions.len(), 1, "taken back by an effect");
+    assert_eq!(snapshot.agent_decisions[0].task, Some(TASK));
+}
+
+#[test]
 fn an_attention_item_is_queued_with_its_cause_and_belongs_to_no_task() {
     let mut log = standing_log();
     log.standing(&EngineCommand::RaiseDecision {
