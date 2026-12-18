@@ -74,7 +74,7 @@ function Get-BotdUserPath {
 
 # Writes the user's PATH to HKCU. It keeps the value's type, so %VARS% in it
 # still expand, which [Environment]::SetEnvironmentVariable would not.
-function Set-BotdUserPath {
+function Save-BotdUserPath {
     param([string]$Value)
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     try {
@@ -213,7 +213,7 @@ function Install-Botd {
         if (-not (Test-BotdPathHas (Get-BotdUserPath) $dir)) {
             $user = (Get-BotdUserPath).TrimEnd(';')
             if ($user) { $user = "$user;$dir" } else { $user = $dir }
-            Set-BotdUserPath $user
+            Save-BotdUserPath $user
             Write-Botd "added $dir to your user PATH. New terminals will find the commands."
         }
         if (-not (Test-BotdPathHas $env:Path $dir)) {
