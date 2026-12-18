@@ -12,7 +12,7 @@
 //! So every derived id names its thread as well as its source.
 
 use botd_domain::{
-    CommandId, RequestId, RequestResolution, StreamId, ThreadEvent, ThreadId, TurnId,
+    CommandId, RequestId, RequestResolution, StreamId, ThreadEvent, ThreadId, ThreadRole, TurnId,
 };
 use botd_store::{EffectKind, NewEffect, PendingEffect};
 use serde_json::json;
@@ -26,7 +26,13 @@ const PAYLOAD_VERSION: u32 = 1;
 /// and purpose always give the same id, a version 5 UUID: every id the
 /// engine derives is one, and no client may use one ([`is_derived`]).
 pub(crate) fn derived(purpose: &str, thread: ThreadId, source: Uuid) -> CommandId {
-    let mut name = thread.as_uuid().as_bytes().to_vec();
+    derived_in(purpose, thread.as_uuid(), source)
+}
+
+/// Like [`derived`], for a step that belongs to something other than a
+/// thread, such as a bot, whose id then stands where the thread's does.
+pub(crate) fn derived_in(purpose: &str, scope: Uuid, source: Uuid) -> CommandId {
+    let mut name = scope.as_bytes().to_vec();
     name.extend_from_slice(source.as_bytes());
     name.extend_from_slice(purpose.as_bytes());
     CommandId::from_uuid(Uuid::new_v5(&NAMESPACE, &name))
@@ -50,6 +56,8 @@ pub(crate) enum Kind {
     Answer,
     /// `TurnFinishing`: capture the turn-end checkpoint and settle.
     Settle,
+    /// `TurnSettled` on a bot's thread: record the turn in the bot's memory.
+    Remember,
 }
 
 impl Kind {
@@ -59,13 +67,20 @@ impl Kind {
             Self::Interrupt => "provider.interrupt",
             Self::Answer => "provider.answer",
             Self::Settle => "turn.settle",
+            Self::Remember => "memory.remember",
         }
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        [Self::StartTurn, Self::Interrupt, Self::Answer, Self::Settle]
-            .into_iter()
-            .find(|k| k.name() == name)
+        [
+            Self::StartTurn,
+            Self::Interrupt,
+            Self::Answer,
+            Self::Settle,
+            Self::Remember,
+        ]
+        .into_iter()
+        .find(|k| k.name() == name)
     }
 }
 
@@ -130,8 +145,8 @@ impl Effect {
 /// The effects a batch of events owes.
 ///
 /// A turn that finishes and settles in the same batch, as recovery does it,
-/// owes no settle.
-pub(crate) fn owed(thread: ThreadId, events: &[ThreadEvent]) -> Vec<Effect> {
+/// owes no settle. A turn that settles on a bot's thread owes its memory.
+pub(crate) fn owed(thread: ThreadId, role: ThreadRole, events: &[ThreadEvent]) -> Vec<Effect> {
     let settled_here = |turn: &TurnId| {
         events
             .iter()
@@ -157,6 +172,9 @@ pub(crate) fn owed(thread: ThreadId, events: &[ThreadEvent]) -> Vec<Effect> {
             )),
             ThreadEvent::TurnFinishing { turn, .. } if !settled_here(turn) => {
                 Some(Effect::new(thread, Kind::Settle, Subject::Turn(*turn)))
+            }
+            ThreadEvent::TurnSettled { turn, .. } if role.bot().is_some() => {
+                Some(Effect::new(thread, Kind::Remember, Subject::Turn(*turn)))
             }
             _ => None,
         })

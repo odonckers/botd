@@ -41,6 +41,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::Shared;
+use crate::bots;
 use crate::effects::Effect;
 use crate::steps::{self, ModelWait};
 
@@ -443,6 +444,8 @@ impl Runner {
         // The wait for the model begins as the prompt goes out, so the
         // provider's first events, which flow while this call is in
         // flight, end it.
+        // A bot's turn starts with its soul, its instructions and its memory.
+        let input = bots::shape(&self.shared, input).await;
         let sent = steps::prompt_sent(self.thread, &input);
         if let Some(live) = self.session.as_mut() {
             live.state.wait.prompted(input.turn);
