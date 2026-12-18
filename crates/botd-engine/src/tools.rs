@@ -158,8 +158,8 @@ impl AgentTool {
                  `subtask` of one, or as a `task` of its own. Do not leave a thought unfiled."
             }
             Self::ListBots => {
-                "List the other bots: their names, what they do, who they report to, and whether \
-                 you may message them or hand them a task."
+                "List the bots you may reach: their names, what they do, and what you may do \
+                 with each: message it, hand it a task, escalate to it or oversee it."
             }
             Self::MessageBot => {
                 "Send a message to another bot. It reads it in its own thread, framed with who \

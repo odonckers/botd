@@ -575,11 +575,7 @@ fn an_approval_offers_approve_and_deny_and_keeps_its_step() {
     assert_eq!(found.gate(), Some(&gate()));
     assert!(!found.approved());
     // The same approval again holds.
-    assert!(
-        raise_gated(&mut stream, 1, &[APPROVE, DENY])
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(raise_gated(&mut stream, 1, &[APPROVE, DENY]), Ok(vec![]));
 }
 
 #[test]

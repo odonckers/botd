@@ -1,25 +1,37 @@
 //! The activity log requests: who a caller reads as, and the error a failed
 //! read is told as.
 
-use botd_domain::{ActivityBound, ActivityQuery};
+use botd_domain::{ActivityBound, ActivityQuery, ThreadId};
 use botd_engine::{ActivityError, ActivityViewer, Engine};
 use botd_protocol::{ErrorCode, ResponseBody};
 
 use crate::Caller;
 
-/// Who a caller reads the log as. The operator reads everything. An agent
-/// reads its own session, and the agent of a bot's standing thread reads as
-/// the bot when the bot oversees others, which the engine works out from the
-/// bot's file at the time of the request. An agent whose thread is unknown
-/// and an observer read nothing: `None`.
-pub(crate) async fn viewer(engine: &Engine, caller: Caller) -> Option<ActivityViewer> {
+/// Whose rows a caller reads, before the engine says as whom.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Reads {
+    Everything,
+    Thread(ThreadId),
+}
+
+/// The operator reads everything and an agent the rows of its thread. An
+/// agent whose thread is unknown and an observer read nothing: `None`.
+fn reads(caller: Caller) -> Option<Reads> {
     match caller {
-        Caller::Operator => Some(ActivityViewer::Admin),
-        Caller::Agent { thread } => match thread {
-            Some(thread) => Some(engine.activity_viewer(thread).await),
-            None => None,
-        },
+        Caller::Operator => Some(Reads::Everything),
+        Caller::Agent { thread } => thread.map(Reads::Thread),
         Caller::Observer => None,
+    }
+}
+
+/// Who a caller reads the log as. An agent reads its own session, and the
+/// agent of a bot's standing thread reads as the bot when the bot oversees
+/// others, which the engine works out from the bot's file at the time of
+/// the request.
+async fn viewer(engine: &Engine, caller: Caller) -> Option<ActivityViewer> {
+    match reads(caller)? {
+        Reads::Everything => Some(ActivityViewer::Admin),
+        Reads::Thread(thread) => Some(engine.activity_viewer(thread).await),
     }
 }
 
@@ -77,6 +89,22 @@ pub(crate) fn code(error: &ActivityError) -> ErrorCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The operator reads everything and an agent its own thread. Anyone
+    /// else, and an agent the ledger names no thread for, reads nothing.
+    #[test]
+    fn a_caller_reads_as_its_role_says() {
+        let thread = ThreadId::from_u128(0xabc);
+        assert_eq!(reads(Caller::Operator), Some(Reads::Everything));
+        assert_eq!(
+            reads(Caller::Agent {
+                thread: Some(thread)
+            }),
+            Some(Reads::Thread(thread))
+        );
+        assert_eq!(reads(Caller::Agent { thread: None }), None);
+        assert_eq!(reads(Caller::Observer), None);
+    }
 
     #[test]
     fn each_failure_has_a_code_of_its_own() {
