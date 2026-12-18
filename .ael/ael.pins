@@ -877,6 +877,11 @@
         }
       },
       "verifier_symbols": {
+        "crates::botd::src::tasks::tests::text_an_agent_wrote_is_printed_with_its_control_characters_as_spaces": {
+          "file": "crates/botd/src/tasks.rs",
+          "signature_hash": "25826895d8680dc0763b389d408a6541cfedaa40ad2020f4b14906573aa06596",
+          "body_hash": "397a0b4a088532bd297f4a588c40f08403031feff0abf3cf34cf8688fc225131"
+        },
         "crates::botd::tests::tasks::a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line": {
           "file": "crates/botd/tests/tasks.rs",
           "signature_hash": "5a4d420f12c88b34b8d4bc6cca7e68f40e623f4397538f7dda2988a726e98b16",
@@ -886,6 +891,11 @@
           "file": "crates/botd/tests/tasks.rs",
           "signature_hash": "998227a7b9c2bede4de5e75d1f17c6bb12d959061029778dfd311d121bd32092",
           "body_hash": "72871bf4927b04cf6d8cf4abf375bbb9edfdaeb41775652df5f9af0e3362a043"
+        },
+        "crates::botd::tests::tasks::waiting_prints_a_line_the_bot_says_twice_each_time_it_says_it": {
+          "file": "crates/botd/tests/tasks.rs",
+          "signature_hash": "2e157743df653b78a6f9337d06161bd610def564909ffdd2e7d9ba4f2f87f54e",
+          "body_hash": "eb2aa37f3165ea0b81d663397a321569aa443a3a48becfeff768732ec3ae3ae9"
         },
         "crates::botd::tests::tasks::waiting_prints_what_the_bot_reports_and_ends_by_the_outcome": {
           "file": "crates/botd/tests/tasks.rs",

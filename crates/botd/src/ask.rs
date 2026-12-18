@@ -605,7 +605,7 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
             println!(
                 "{}  {:>4}  {origin:<7}  {project}  {}",
                 t.id,
-                age(now - t.last_activity_at.0),
+                crate::time::age(now - t.last_activity_at.0),
                 t.title
             );
         }
@@ -636,16 +636,5 @@ async fn sessions_saying(client: &Client, text: &str) -> Result<BTreeSet<String>
             }
             other => return Err(fail(format!("the server answered with {other:?}"))),
         }
-    }
-}
-
-/// A duration in milliseconds as its largest whole unit, such as `3h`.
-fn age(ms: i64) -> String {
-    let s = ms.max(0) / 1000;
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m", s / 60),
-        3600..86_400 => format!("{}h", s / 3600),
-        _ => format!("{}d", s / 86_400),
     }
 }
