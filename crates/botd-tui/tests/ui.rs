@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 
 use botd_client::domain::{
-    ApprovalAction, ClosedStatus, ItemId, ItemOutcome, LogId, ModelId, ModelSelection,
-    PermissionMode, ProjectId, ProviderContent, ProviderInstanceId, RequestAnswer, RequestDetails,
-    RequestId, RequestOption, ThreadEvent, ThreadId, ThreadStream, Timestamp, TurnCheckpoint,
-    TurnId, TurnOutcome, UserMessage,
+    ApprovalAction, Attention, ClosedStatus, DecisionAnswer, DecisionId, DecisionKind, ItemId,
+    ItemOutcome, LogId, ModelId, ModelSelection, PermissionMode, ProjectId, ProviderContent,
+    ProviderInstanceId, RequestAnswer, RequestDetails, RequestId, RequestOption, ThreadEvent,
+    ThreadId, ThreadStream, Timestamp, TurnCheckpoint, TurnId, TurnOutcome, UserMessage,
 };
 use botd_client::protocol::{
-    Decision, ProjectSummary, Role, ShellSnapshot, ThreadStatus, ThreadSummary,
+    AgentDecision, Decision, ProjectSummary, Role, ShellSnapshot, ThreadStatus, ThreadSummary,
 };
 use botd_client::{ShellMirror, Status, Streaming, SyncState, ThreadMirror, View};
 use botd_tui::{Command, Data, Effect, Event, Model, Screen};
@@ -1466,5 +1466,114 @@ fn the_chat_shows_the_workers_tasks_and_threads_a_bot_reached() {
     assert!(
         !screen.contains("{\"thread\""),
         "a tool's own answer stays out: {screen}"
+    );
+}
+
+fn raised(n: u128, thread: ThreadId, kind: DecisionKind, question: &str, at: i64) -> AgentDecision {
+    AgentDecision {
+        decision: DecisionId::from_u128(n),
+        thread,
+        project: PROJECT,
+        task: None,
+        kind,
+        question: question.to_owned(),
+        options: if kind == DecisionKind::Question {
+            vec!["ship it".to_owned(), "wait".to_owned()]
+        } else {
+            Vec::new()
+        },
+        raised_at: Timestamp(at),
+    }
+}
+
+#[test]
+fn the_queue_holds_agent_questions_and_attention_items_oldest_first() {
+    let mut ui = Ui::new(120, 30);
+    ui.with_session(&running("say hi"));
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    let mut request = decision(THREAD);
+    request.raised_at = Timestamp(2_000);
+    shell.decisions.push(request);
+    shell.agent_decisions.push(raised(
+        1,
+        THREAD,
+        DecisionKind::Attention {
+            cause: Attention::MemoryUnreachable,
+        },
+        "",
+        3_000,
+    ));
+    shell.agent_decisions.push(raised(
+        2,
+        THREAD,
+        DecisionKind::Question,
+        "Ship the release?",
+        1_000,
+    ));
+    let screen = ui.screen();
+    let at = |text: &str| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}:\n{screen}"))
+    };
+    assert!(at("? Ship the release?") < at("! say hi"), "{screen}");
+    assert!(at("! say hi") < at("! memory unreachable"), "{screen}");
+}
+
+#[test]
+fn an_agent_question_is_answered_from_the_composer_by_option_or_words() {
+    let mut ui = Ui::new(120, 30);
+    ui.with_session(&running("say hi"));
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    shell.agent_decisions.push(raised(
+        2,
+        THREAD,
+        DecisionKind::Question,
+        "Ship the release?",
+        1_000,
+    ));
+    // Enter on the question opens its thread with the composer answering.
+    ui.keys("<down><enter><c-x>l<enter>");
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+    assert!(
+        ui.shows("? Ship the release?  1 ship it · 2 wait"),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("2<enter>");
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Decide {
+                decision: DecisionId::from_u128(2),
+                answer: DecisionAnswer::Choose {
+                    option: "wait".to_owned()
+                },
+            },
+        }]
+    );
+    // One answer only: the next message is a message.
+    ui.keys("again<enter>");
+    assert_eq!(
+        ui.effects[1],
+        Effect::Send {
+            thread: THREAD,
+            command: Command::Message("again".to_owned()),
+        }
+    );
+    // Words of the person's own are an answer too.
+    ui.keys("<esc><c-x>l<enter>after the tests<enter>");
+    assert_eq!(
+        ui.effects[2],
+        Effect::Send {
+            thread: THREAD,
+            command: Command::Decide {
+                decision: DecisionId::from_u128(2),
+                answer: DecisionAnswer::Text {
+                    text: "after the tests".to_owned()
+                },
+            },
+        }
     );
 }
