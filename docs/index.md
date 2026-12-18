@@ -25,6 +25,6 @@ botd runs in the background on your machine and drives the coding agents you alr
 - **Building your own front end, daemon or memory server?** [Build on botd](./build/index.md) starts you off, and the [Specifications](./specs/index.md) define each protocol botd speaks.
 - **Contributing?** [How botd fits together](./architecture.md) draws the layers, and [CONTRIBUTING.md](https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md) says how to send a change.
 
-> **Status: early.** Sessions, bots, tasks and memory work today. [Status](./status.md) says what works and what comes next.
+> **Status: early.** Sessions, bots, tasks and memory work today. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works and what comes next.
 
-botd is under the MIT license. See [LICENSE](https://github.com/odonckers/botd/blob/main/LICENSE). The [brand page](./brand.md) has the botd mark and how to use it.
+botd is under the MIT license. See [LICENSE](https://github.com/odonckers/botd/blob/main/LICENSE). The [brand page](https://github.com/odonckers/botd/blob/main/BRAND.md) has the botd mark and how to use it.

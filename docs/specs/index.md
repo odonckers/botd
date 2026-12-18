@@ -14,4 +14,4 @@ These pages say what any implementation must do. What botd itself does, its comm
 | [Priming](./priming.md) | The daemon and a memory server | 0.6-draft | botmemd and botd |
 | [Memory protocol](./memory.md) | Anyone and a memory server | 0.1, draft | botmemd and the `botd-memory` crate |
 
-Every specification is a draft until botd's first release, and can change before then. Daemon links and shared bots get specifications of their own in milestone 10. See [Status](../status.md).
+Every specification is a draft until botd's first release, and can change before then. Daemon links and shared bots get specifications of their own in milestone 10. See [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status).

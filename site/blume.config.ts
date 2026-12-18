@@ -35,8 +35,8 @@ export default defineConfig({
   markdown: { code: { theme: { light: ansiLight, dark: ansiDark } } },
   // The sidebar is sorted by kind of page, so each section can take more
   // pages without a rename: do something first, then guides by task, the
-  // ideas behind botd, lookups, building your own part of botd on its
-  // protocols, and the project.
+  // ideas behind botd, lookups, and building your own part of botd on its
+  // protocols. Status, plans and the brand live in the repository.
   // The landing page routes each kind of reader to one of them.
   navigation: {
     sidebar: [
@@ -77,15 +77,6 @@ export default defineConfig({
           },
         ],
       },
-      {
-        label: "Project",
-        items: [
-          { label: "Status", root: "/status", items: ["/workflows/machines", "/files", "/skills", "/marketplace"] },
-          "/brand",
-          { label: "Roadmap", href: "https://github.com/odonckers/botd/blob/main/ROADMAP.md" },
-          { label: "Contributing", href: "https://github.com/odonckers/botd/blob/main/CONTRIBUTING.md" },
-        ],
-      },
     ],
   },
   // Nothing is recorded: no analytics, so no "was this helpful" rating.
@@ -97,6 +88,12 @@ export default defineConfig({
   redirects: [
     { from: "/about", to: "/concepts", status: 301 },
     { from: "/claude-plan", to: "/providers#claude", status: 301 },
+    { from: "/status", to: "https://github.com/odonckers/botd/blob/main/ROADMAP.md#status", status: 301 },
+    { from: "/files", to: "https://github.com/odonckers/botd/blob/main/plans/files.md", status: 301 },
+    { from: "/skills", to: "https://github.com/odonckers/botd/blob/main/plans/skills.md", status: 301 },
+    { from: "/marketplace", to: "https://github.com/odonckers/botd/blob/main/plans/marketplace.md", status: 301 },
+    { from: "/workflows/machines", to: "https://github.com/odonckers/botd/blob/main/plans/machines.md", status: 301 },
+    { from: "/brand", to: "https://github.com/odonckers/botd/blob/main/BRAND.md", status: 301 },
     { from: "/keys", to: "/configuration#default-keys", status: 301 },
     { from: "/protocol", to: "/specs/wire", status: 301 },
     { from: "/protocol/framing", to: "/specs/wire/framing", status: 301 },

@@ -5,7 +5,7 @@ description: "Run botd on more than one machine: a bot on an always-on home serv
 
 A daemon on your laptop sleeps when the lid closes. A daemon on a home server or a NAS does not, so its bots keep working through the night. botd is built for both: every front end can attach to any daemon it is allowed into, and daemons can be linked so their bots work together.
 
-> **Planned for milestones 7 and 10.** Attaching to another machine comes in milestone 7, and linked daemons and shared bots in milestone 10. Today `bot` reaches the daemon on its own machine. [Status](../status.md) has the rest.
+> **Planned for milestones 7 and 10.** Attaching to another machine comes in milestone 7, and linked daemons and shared bots in milestone 10. Today `bot` reaches the daemon on its own machine. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ## A laptop and a home server
 
@@ -53,7 +53,7 @@ routes = [
 ]
 ```
 
-`bot` tries the routes in order. The bridge runs `bot bridge` on the server over your existing SSH and copies bytes to its local socket. The TCP route needs pairing first: run `bot pair` on the server, then `bot host add` with the code on the laptop. botd pins the server's certificate and keeps a device token, so it does not rely on Tailscale or your LAN being set up right. [`[hosts.<name>]`](../configuration.md#hostsname) lists every key.
+`bot` tries the routes in order. The bridge runs `bot bridge` on the server over your existing SSH and copies bytes to its local socket. The TCP route needs pairing first: run `bot pair` on the server, then `bot host add` with the code on the laptop. botd pins the server's certificate and keeps a device token, so it does not rely on Tailscale or your LAN being set up right. [`[hosts.<name>]`](../docs/configuration.md#hostsname) lists every key.
 
 ## Who sent what
 
@@ -96,4 +96,4 @@ flowchart TB
 - **One thread, many front ends.** Everyone subscribed to a shared bot's thread sees the same messages with the same authors as they arrive.
 - **The team's account.** A shared daemon runs its bots on an API key or a cloud account the team holds. botd refuses to run a shared bot on one person's plan login.
 
-[How botd fits together](../architecture.md) shows the protocols each of these steps uses.
+[How botd fits together](../docs/architecture.md) shows the protocols each of these steps uses.

@@ -34,7 +34,7 @@ In botd, memory is its own service, reached only through the open memory protoco
 - **You can read it.** botmemd, the memory server that ships with botd, keeps each memory as a plain Markdown file under `$XDG_DATA_HOME/botd/memory/`. Open it in any editor, search it with `grep`, or back it up with the rest of your files.
 - **Anyone you allow can use it.** Any program that speaks the memory protocol, not only botd, can list, search, edit, pin and forget memories, with a token for each agent.
 - **You can take it with you.** Export a mind, import it elsewhere, or swap botmemd for another memory server by changing one line of config. botd keeps working, because it knows memory only through the protocol.
-- **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](./workflows/machines.md).
+- **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](https://github.com/odonckers/botd/blob/main/plans/machines.md).
 
 [Manage a bot's memory](./memory.md) covers how to set this up and how to see or fix what a bot remembers.
 
@@ -51,4 +51,4 @@ Treating agents as part of the system shapes how botd is built:
 
 ## Where it stands
 
-botd is early. [Status](./status.md) says what works today, and the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) has the order of the rest.
+botd is early. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today, and the [roadmap](https://github.com/odonckers/botd/blob/main/ROADMAP.md) has the order of the rest.

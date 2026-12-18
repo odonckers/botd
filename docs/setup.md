@@ -3,7 +3,7 @@ title: Set up botd
 description: "Three ways to set botd up: talk to chief, its default bot; have your own coding agent run bot commands; or edit the TOML files by hand."
 ---
 
-> **Partly built.** Talking to chief works, but chief cannot change settings until the `bot` commands that do it, and `bot help --agent`, are built later in milestone 3. Until then, edit the files, as the last section says. [Status](./status.md) has the rest.
+> **Partly built.** Talking to chief works, but chief cannot change settings until the `bot` commands that do it, and `bot help --agent`, are built later in milestone 3. Until then, edit the files, as the last section says. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Mistral and model APIs, including local models, are on the way; see [Providers](./providers.md). Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
 

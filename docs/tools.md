@@ -5,7 +5,7 @@ description: The terminal tools we suggest beside botd, for diffs, Git, Markdown
 
 botd lives in your terminal next to the tools you already use. It does not draw its own diff viewer, Git client or Markdown reader. Good ones exist, and you have probably picked yours. Instead, `bot` opens the tool you name, in the right directory, for the thread you are looking at.
 
-> **Partly built.** The suggestions below work today on their own. The `[tools]` settings that open them from `bot` come in milestone 4. [Status](./status.md) has the rest.
+> **Partly built.** The suggestions below work today on their own. The `[tools]` settings that open them from `bot` come in milestone 4. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ## How botd uses them
 
@@ -40,7 +40,7 @@ The command runs in the directory of the thread on screen, its worktree when it 
 
 ## Markdown
 
-Bots write plans, notes and reports in Markdown, and a task links to each file its work touched, even after you move it. See [Files a task touched](./files.md).
+Bots write plans, notes and reports in Markdown, and a task links to each file its work touched, even after you move it. See [Files a task touched](https://github.com/odonckers/botd/blob/main/plans/files.md).
 
 | Tool | Why |
 | --- | --- |
