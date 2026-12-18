@@ -111,15 +111,15 @@ fn declare(
         permission_mode: chosen.permission_mode,
         soul: declaration.soul.clone(),
         home: paths.bot_home(&declaration.name),
-        access: access_of(declaration, held),
+        access: access_of(&declaration.access, held),
     })
 }
 
 /// What the bot's file lets it do, with the steps `[threads]` holds for
 /// approval added to its own `ask_before`: one list cannot lift what the
 /// other asks for.
-fn access_of(declaration: &BotDeclaration, held: &[AskStep]) -> Access {
-    let mut access = declaration.access.clone();
+fn access_of(declared: &Access, held: &[AskStep]) -> Access {
+    let mut access = declared.clone();
     for step in held {
         if !access.ask_before.contains(step) {
             access.ask_before.push(*step);
@@ -163,5 +163,46 @@ impl BotFiles {
         if let Some(bots) = read(&self.paths, &self.info) {
             self.engine.set_bots(bots).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use botd_config::BotDocument;
+
+    use super::*;
+
+    fn declared(table: &str) -> Access {
+        BotDocument::parse(
+            Path::new("x.toml"),
+            &format!("instructions = \"x\"\n{table}"),
+        )
+        .unwrap()
+        .access
+    }
+
+    #[test]
+    fn the_steps_threads_holds_are_added_to_the_ones_a_bot_file_holds() {
+        let own = declared("[access]\nask_before = [\"send\", \"message_bot\"]\n");
+        let merged = access_of(&own, &[AskStep::MessageBot, AskStep::CreateBot]);
+        assert_eq!(
+            merged.ask_before,
+            [AskStep::Send, AskStep::MessageBot, AskStep::CreateBot]
+        );
+        // Nothing else of the table changes.
+        assert_eq!(merged.talk_to, own.talk_to);
+        assert_eq!(merged.create_bots, own.create_bots);
+    }
+
+    #[test]
+    fn a_bot_file_cannot_lift_a_step_threads_holds() {
+        let none = declared("");
+        assert_eq!(
+            access_of(&none, &[AskStep::RunScript]).ask_before,
+            [AskStep::RunScript]
+        );
+        assert_eq!(access_of(&none, &[]).ask_before, []);
     }
 }

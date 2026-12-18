@@ -69,11 +69,21 @@ pub(super) enum EscalateKind {
     Result,
 }
 
+impl EscalateKind {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Question => "question",
+            Self::Blocker => "blocker",
+            Self::Result => "result",
+        }
+    }
+}
+
 /// What `escalate` is asked.
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub(super) struct Escalate {
-    /// What kind of thing this is.
-    kind: EscalateKind,
+    /// What kind of thing this is. A question when left out.
+    kind: Option<EscalateKind>,
     /// What your manager reads: what you need, or what you found.
     text: String,
     /// The task it is about.
@@ -132,9 +142,9 @@ impl Engine {
             .bot()
             .and_then(|b| b.standing())
             .map_or(caller.thread, |s| s.thread);
-        let decision = DecisionId::from_uuid(
-            effects::derived("hop_limit", standing, caller.bot_id().as_uuid()).as_uuid(),
-        );
+        // A new item each time one is dismissed, and none while one is open:
+        // the thread holds a cause once while it is open.
+        let decision = DecisionId::from_uuid(Uuid::now_v7());
         let command = EngineCommand::RaiseDecision {
             decision,
             question: format!(
@@ -147,12 +157,8 @@ impl Engine {
                 cause: Attention::HopLimit { bot },
             },
         };
-        let id = effects::derived(
-            "hop_limit",
-            standing,
-            Uuid::from_u128(u128::from(caller.state.version().0)),
-        );
-        self.thread_fact(caller, standing, id, command).await?;
+        self.thread_fact(caller, standing, crate::bots::fresh_id(), command)
+            .await?;
         self.refuse_access(
             caller,
             format!(
@@ -175,7 +181,9 @@ impl Engine {
         }
     }
 
-    /// Lists the other bots and what the caller may do with each.
+    /// Lists the bots the caller may reach in any way, and what it may do
+    /// with each. A bot it may not reach is not listed, so the list is not a
+    /// way to learn which bots exist.
     pub(super) fn list_bots(&self, caller: &Caller, _: ListBots) -> Value {
         let directory = self.directory();
         let me = caller.me();
@@ -189,19 +197,33 @@ impl Engine {
             .all()
             .iter()
             .filter(|b| b.id != me.id)
-            .map(|b| {
-                json!({
-                    "bot": b.name.as_str(),
-                    "description": b.description,
-                    "reports_to": b.access.reports_to.as_str(),
-                    "message": talk.contains(&b.id),
-                    "hand_off": delegate.contains(&b.id),
-                    "manager": manager == Some(b.id),
-                    "overseen": overseen.contains(&b.id),
+            .filter_map(|b| {
+                let may: Vec<&str> = [
+                    (talk.contains(&b.id), "message"),
+                    (delegate.contains(&b.id), "hand_off"),
+                    (manager == Some(b.id) && me.access.escalate, "escalate"),
+                    (overseen.contains(&b.id), "oversee"),
+                ]
+                .into_iter()
+                .filter_map(|(yes, what)| yes.then_some(what))
+                .collect();
+                (!may.is_empty()).then(|| {
+                    json!({
+                        "name": b.name.as_str(),
+                        "description": b.description,
+                        "may": may,
+                    })
                 })
             })
             .collect();
-        json!({"bots": bots})
+        let reports_to = me.access.reports_to.as_str();
+        json!({
+            "you": {
+                "name": me.name.as_str(),
+                "reports_to": (!reports_to.is_empty()).then_some(reports_to),
+            },
+            "bots": bots,
+        })
     }
 
     /// Sends a message to another bot's thread.
@@ -242,8 +264,11 @@ impl Engine {
             &[target.name.as_str().as_bytes(), call.text.as_bytes()],
         );
         let item = effects::inbox_id(thread, "bot_message", source);
+        let about = call
+            .task
+            .map_or_else(String::new, |t| format!(" about task {t}"));
         let framed = format!(
-            "Message from bot {} (message {item}, step {step} of {max}):\n\n{}",
+            "Message from bot {}{about} (message {item}, step {step} of {max}):\n\n{}",
             caller.decl.name, call.text
         );
         let command = EngineCommand::QueueInbox {
@@ -402,19 +427,27 @@ impl Engine {
             return refuse(format!("The {rejection}."));
         }
         let directory = self.directory();
+        let kind = call.kind.unwrap_or(EscalateKind::Question);
         let Some(manager) = directory.manager_of(caller.me()) else {
             // It reports to the person, so the person is the one to ask.
-            let question = format!("{} ({:?}): {}", caller.decl.name, call.kind, call.text);
+            let question = format!("{} ({}): {}", caller.decl.name, kind.word(), call.text);
             let raised = RaiseDecision::of(question, call.task);
             return self.raise_decision(caller, raised).await;
         };
+        let own_task = |task| {
+            caller
+                .state
+                .bot()
+                .is_some_and(|b| b.open_task(task).is_ok())
+        };
+        if let Some(task) = call.task.filter(|t| !own_task(*t)) {
+            return refuse(format!(
+                "Task {task} is not one of this bot's open tasks, so it cannot be escalated."
+            ));
+        }
         let step = self.next_hop(caller).await?;
         let thread = self.peer_standing(manager.id).await?;
-        let kind = match call.kind {
-            EscalateKind::Question => "question",
-            EscalateKind::Blocker => "blocker",
-            EscalateKind::Result => "result",
-        };
+        let kind = kind.word();
         let source = call_source(caller, &[kind.as_bytes(), call.text.as_bytes()]);
         let item = effects::inbox_id(thread, "escalation", source);
         let max = self.shared.bots.max_hops();
