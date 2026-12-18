@@ -181,7 +181,7 @@ Hands a task to another bot, which coordinates it, and gets the outcome back.
 | `title` | A line to show for the task. Optional. It defaults to the first line of the brief. |
 | `task` | The id of an open task of the caller's bot that this one is a part of. Optional. |
 
-The new task is the receiving bot's, in the `queued` phase, with no project, and it waits in the receiving bot's inbox like a task the person filed, framed as `Handed to you by bot <name> (step <n> of <max_hops>):` and then the brief. It belongs to the receiving bot, which coordinates it from its own thread and reports on it as on any task of its own. The call answers with `task`, the new task's id, and `bot`.
+The new task is the receiving bot's, in the `queued` phase, with no project, and it waits in the receiving bot's inbox like a task the person filed, framed as `Handed to you by bot <name> (step <n> of <max_hops>). It reads how this ends.` and then the task as any task is shown. It belongs to the receiving bot, which coordinates it from its own thread and reports on it as on any task of its own. The call answers with `task`, the new task's id, and `bot`.
 
 When the new task is done, failed or cancelled, the bot that handed it off reads what came of it in its inbox, as `The task you handed to bot <name> (<title>) ended, done: <summary>`, `failed: <reason>` or `cancelled`. A task that `task` names cannot be reported done while a task handed off from it is open. Failing or cancelling a task does not end the tasks it handed off: they go on, and the person or the receiving bot ends them as it ends any task. A task cannot be handed to a bot that any open task of the caller came through, so a task never goes round in a loop, and not to the caller itself.
 

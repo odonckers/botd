@@ -465,7 +465,8 @@ async fn a_task_handed_to_a_bot_comes_back_with_its_outcome() {
     )
     .await;
     assert!(
-        read.text().contains("Handed to you by bot alice"),
+        read.text()
+            .contains("Handed to you by bot alice (step 1 of "),
         "{}",
         read.text()
     );

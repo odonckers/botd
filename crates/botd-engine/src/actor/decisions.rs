@@ -47,9 +47,9 @@ impl Actor {
                             |d| format!("bot {}", d.name),
                         );
                         *text = format!(
-                            "Handed to you by {from} (step {} of a chain of steps between \
-                             bots). It is told how this ends.\n\n{text}",
-                            t.hops()
+                            "Handed to you by {from} (step {} of {}). It reads how this ends.\n\n{text}",
+                            t.hops(),
+                            self.shared.bots.max_hops()
                         );
                     }
                     item
