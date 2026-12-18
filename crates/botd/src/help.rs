@@ -31,11 +31,18 @@ your command runs in, and holds every request to that bot's `[access]` table. A 
 request the table does not allow fails with a sentence that names the key that \
 would allow it, and changes nothing.
 
-- A change to access, to a gate (`ask_before`) or to a permission mode, and any \
-change that can run commands or reach outside this machine, waits for the person's \
-yes. The command prints `waiting` and the decision's id, and you go on with other \
-work: you are told what came of it. You never widen your own access or another \
-bot's, and the person alone answers a decision.
+- What waits for the person's yes: any change to `[access]`, to a gate (`ask_before`) \
+or to a permission mode; anything that decides what a session may run, where and on \
+what instructions or model, such as `ask`, a profile, `threads.default_model` and \
+`[git]`; `bots.default`, `schedule.enabled`, `tui.confirm_destructive` and `keys`; \
+any change that can run commands or reach outside this machine; and a change to the \
+file of another bot unless that bot is below you and has no more access and no wider \
+permission mode than you. The command prints `waiting` and the decision's id, and you \
+go on with other work: you are told what came of it.
+- What you never change: a bot's `id`, `threads.ask_before`, `threads.permission_mode`, \
+`bots.max_hops`, and any setting that holds a secret. You never widen your own access \
+or another bot's, and the person alone answers a decision. A soul you change is the \
+bot's own file, `bots/<name>.soul.md`. `bot config schema` says which keys wait.
 - Every change you make is in `bot log` with its diff and your name as its author. \
 You read your own record there.
 - Text you hand a command is data, not a command: a soul or an instruction you \

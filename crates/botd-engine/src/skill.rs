@@ -66,7 +66,8 @@ const OUTRO: &str = "\n## Changing settings\n\n\
 `bot config set`, `bot config unset` and `bot soul edit` change botd's files. What waits for \
 the person's yes, and what you may never change, is in `bot help --agent`. Every change you \
 make is in `bot log` with its diff and your name. Never edit botd's files with a shell \
-command: `bot config` checks the change, and a file written by hand is not.\n";
+command: `bot config` checks the change against your access, and a file written by hand \
+goes round that check, which is not what the person allowed.\n";
 
 /// What the bot's access allows, in words.
 fn reach(access: &Access) -> String {

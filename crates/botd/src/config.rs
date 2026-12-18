@@ -99,26 +99,8 @@ pub fn run(command: Command, flags: &[String]) -> ExitCode {
             return ExitCode::from(exit::FAILURE);
         }
     };
-    let command = match command {
-        Command::Set { file, key, value } => {
-            let change = ConfigChange::Set {
-                file: file.file(),
-                key,
-                value,
-            };
-            return crate::configure::make(&paths, &change);
-        }
-        Command::Unset { file, key } => {
-            let change = ConfigChange::Unset {
-                file: file.file(),
-                key,
-            };
-            return crate::configure::make(&paths, &change);
-        }
-        other => other,
-    };
-    match execute(command, flags) {
-        Ok(()) => ExitCode::SUCCESS,
+    match execute(&paths, command, flags) {
+        Ok(code) => code,
         Err(error) => {
             eprintln!("{error}");
             ExitCode::from(exit_for(&error))
@@ -135,9 +117,23 @@ pub(crate) fn exit_for(error: &Error) -> u8 {
     }
 }
 
-fn execute(command: Command, flags: &[String]) -> Result<(), Error> {
-    let paths = XdgPaths::from_env()?;
+fn execute(paths: &XdgPaths, command: Command, flags: &[String]) -> Result<ExitCode, Error> {
     match command {
+        Command::Set { file, key, value } => {
+            let change = ConfigChange::Set {
+                file: file.file(),
+                key,
+                value,
+            };
+            return Ok(crate::configure::make(paths, &change));
+        }
+        Command::Unset { file, key } => {
+            let change = ConfigChange::Unset {
+                file: file.file(),
+                key,
+            };
+            return Ok(crate::configure::make(paths, &change));
+        }
         Command::Path { kind: Some(kind) } => println!("{}", paths.dir(dir(kind)).display()),
         Command::Path { kind: None } => {
             for kind in DirKind::value_variants() {
@@ -149,21 +145,19 @@ fn execute(command: Command, flags: &[String]) -> Result<(), Error> {
             }
         }
         Command::Get { key } => {
-            let effective = load(&paths, flags)?;
+            let effective = load(paths, flags)?;
             for diagnostic in &effective.project_rejected {
                 eprintln!("warning: {diagnostic}");
             }
             let setting = effective.get(&key).map_err(|d| Error::Invalid(vec![d]))?;
             println!("{setting}");
         }
-        // `run` sends these to the server or the files before it gets here.
-        Command::Set { .. } | Command::Unset { .. } => {}
         Command::Check { file: Some(file) } => {
             botd_config::check_file(&file)?;
             println!("{}: ok", file.display());
         }
         Command::Check { file: None } => {
-            let effective = load(&paths, flags)?;
+            let effective = load(paths, flags)?;
             if !effective.project_rejected.is_empty() {
                 return Err(Error::Invalid(effective.project_rejected));
             }
@@ -182,7 +176,7 @@ fn execute(command: Command, flags: &[String]) -> Result<(), Error> {
             }
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Loads every layer, with the project found from the working directory.
