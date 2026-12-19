@@ -26,7 +26,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Notifications | The daemon tells the front end in use when something waits on you, else the system's notifications, a command such as ntfy, or a signed webhook, in `[notify]`. The TUI reports focus and shows what it is sent; any front end can report presence or register as a notifier over the wire. | [Configuration](./docs/configuration.md#notify), [Notifications](./docs/specs/wire/notifications.md) |
 | Where the files are | `bot paths` prints every directory and file botd uses on this machine, as text or JSON. | [`bot paths`](./docs/commands.md#bot-paths) |
 | Backup | `bot backup` and `bot restore`. | [`bot backup`](./docs/commands.md#bot-backup) |
-| The botd skill in each harness | Claude Code, the botd harness, ACP agents and pi get the botd skill, each the way it takes it and never written into your project. | [Harnesses](./docs/harnesses.md#the-botd-skill) |
+| The botd skill in each harness | Claude Code, Bitloop, ACP agents and pi get the botd skill, each the way it takes it and never written into your project. | [Harnesses](./docs/harnesses.md#the-botd-skill) |
 | Agents using `bot` | `bot config set` and `unset` on settings, bot files and presets, and `bot soul show` and `edit`, from a bot's agent, checked against its `[access]` (`configure`, `soul`) with approvals for access changes; the built-in botd skill; and `bot help --agent`. The skill is handed to Claude Code only so far. | [Set up your bots](./docs/setup.md), [Access](./docs/configuration.md#access) |
 | Memory | botmemd, the memory protocol, Priming, `bot memory` to see and fix what a bot remembers, and `bot memory check` to test a memory server. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
@@ -34,7 +34,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [`bot project`](./docs/commands.md#bot-project) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
-| External tools | `[tools]` for diff, Git, Markdown and files, opened with `^x d`, `g`, `m` and `f`; outside Rex they take the whole screen until they exit. | [Configuration](./docs/configuration.md#tools) |
+| External tools | `[tools]` for diff, Git, Markdown, files and a terminal browser, opened with `^x d`, `g`, `m`, `f` and `b`; outside Rex they take the whole screen until they exit. | [Configuration](./docs/configuration.md#tools) |
 | Rex | Tab names, status in the tab, resume after a restart, ctrl-t for a new tab, tools in a split and a capture key. | [Work with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
 | Docker | `docker/compose.yaml` runs botd, its PostgreSQL and botmemd on a NAS or any machine with Docker, reached over a bridge into the container. The image is published from the next release on. | [Run botd in Docker](./docs/docker.md) |
 | Remote attach over a bridge | `bot --host <name>` through a host's bridge route, such as `ssh nas bot bridge`. | [`bot bridge`](./docs/commands.md#bot-bridge) |
@@ -43,9 +43,9 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Milestone | Docs |
 | --- | --- | --- |
-| The TUI as `botui` in its own repo, botd-tui, botmemd as botd-mem in its own, and `bot` folded into `botd` | After 0.2.0 | [The split](./plans/split.md) |
-| A terminal browser in `[tools]` | 4 | [Work with bots](./docs/working-with-bots.md#your-own-tools) |
+| The TUI as `botui` in its own repo, botd-tui, botmemd as botd-mem, Bitloop as botd-harness, each in its own repo, and `bot` folded into `botd` | After 0.2.0 | [The split](./plans/split.md) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
+| Task order: a task that starts or finishes after another | 5 | [Task order](./plans/task-order.md) |
 | Routines, webhooks and scripts | 6 | |
 | Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |
 | Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
@@ -66,6 +66,7 @@ Each specification is a draft and can change before botd's first release.
 | [Agent tool endpoint](./docs/specs/agent-tools.md) | draft |
 | [Priming](./docs/specs/priming.md) | 0.6-draft |
 | [Memory protocol](./docs/specs/memory.md) | 0.1, draft |
+| [Conversation files](./docs/specs/conversation.md) | 1, draft |
 
 ## The shape
 
@@ -240,13 +241,14 @@ Some work has no command line: a web app with no API, a form, a desktop program.
 
 ## Harnesses
 
-A bot thinks through a harness: the agent loop that runs its model and its tools. botd runs its own loop on a provider you choose, and that is the main way. It can also wrap a harness someone else ships, for one person on their own machine. A thread that names no model takes the first profile on botd's own harness. See [Harnesses](docs/harnesses.md) and the [Glossary](docs/glossary.md).
+A bot thinks through a harness: the agent loop that runs its model and its tools. botd runs its own loop on a provider you choose, and that is the main way. It can also wrap a harness someone else ships, for one person on their own machine. A thread that names no model takes the first profile on Bitloop. See [Harnesses](docs/harnesses.md) and the [Glossary](docs/glossary.md).
 
-- **The botd harness, botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. It becomes a library named [Bitloop](./plans/bitloop.md), so other programs, such as a phone app, can run the same loop. With `harness = "botd"`, botd keeps the conversation in its store, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Fireworks AI, OpenRouter, Ollama and other local models.
+- **Bitloop, botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. It becomes a library named [Bitloop](./plans/bitloop.md), so other programs, such as a phone app, can run the same loop. With `harness = "bitloop"`, botd keeps the conversation in its store, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Fireworks AI, OpenRouter, Ollama and other local models.
 
 - **An agent CLI, driven as its vendor ships it.** Claude Code and Codex through their own protocols, and any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com) through the `acp` harness. Mistral Vibe is the first ACP agent. Plan logins stay in their CLI.
 - **pi, wrapped like the others.** `harness = "pi"` drives [pi](https://github.com/badlogic/pi-mono) through its RPC mode, for its many inference providers.
-- **Mistral both ways.** The `mistral` profile drives `vibe-acp`. A profile with `harness = "botd"` and `provider = "mistral"` calls the Mistral API with the key file in `[providers.mistral]`.
+- **Bitloop, botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. Its loop is a library of its own, the `bitloop` crate ([Bitloop](./plans/bitloop.md)), so other programs, such as a phone app, can run the same loop. With `harness = "bitloop"`, botd keeps the conversation in its store, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Ollama and other local models.
+- **Mistral both ways.** The `mistral` profile drives `vibe-acp`. A profile with `harness = "bitloop"` and `provider = "mistral"` calls the Mistral API with the key file in `[providers.mistral]`.
 
 ## Milestones
 
@@ -297,7 +299,7 @@ You start with chief, set up more bots by talking to it, and hand them work from
 - Approval gates with `ask_before`, in bot files, presets and `[threads]`.
 - Addresses and origins from the start: every event, step, message, decision and artifact names its author by address, how it came in, and whom it acts for, so shared bots later need no change to the store.
 
-### 4. Living in the terminal
+### Done: 4. Living in the terminal
 
 You keep a tab per bot, and your own tools open beside it.
 
@@ -312,8 +314,9 @@ You keep a tab per bot, and your own tools open beside it.
 
 ### 5. Artifacts and the archive
 
-Work stays attached to its task, and finished tasks stay searchable.
+Work stays attached to its task, tasks run in the order they name, and finished tasks stay searchable.
 
+- Task order: `start_after` and `finish_after` links between a bot's tasks, the gates they hold on workers, hand-offs and reports, the message to the bot when a task is free, the `order_task` tool and wire command, and `bot run --after` and `bot task order`. See [Task order](plans/task-order.md).
 - Artifacts: files, pull and merge requests, branches, commits and links, attached by bots and by `bot task attach`.
 - File links that follow a file when it moves: path, the operating system's file ID, a botd tag in extended attributes and a content fingerprint, folder watching for open tasks, and `bot files`. botd keeps no copies. See [Files a task touched](plans/files.md).
 - Optional forge settings that refresh the state of GitHub and GitLab pull requests.
@@ -391,7 +394,7 @@ You can run any bot or session on Mistral, through Mistral Vibe or straight agai
 - The `acp` harness: one adapter for Agent Client Protocol agents, with capabilities read from each agent's `initialize` reply, and a mapping table for agents botd knows.
 - Mistral Vibe through `vibe-acp`: permission modes, models, `thinking`, resume, fork, `tools` and telemetry off, and the `mistral` profile known by name.
 - The `pi` harness through `pi --mode rpc`, with sessions in a folder botd gives each profile and `full_access` only.
-- The botd harness, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
-- botd's own tools for the botd harness, by kind, with commands in the process ledger, and `search` scripts for `web`.
+- Bitloop, modeled on pi: the agent loop, the conversation as a JSONL file in botd's data folder, steer, rollback, fork and compact, and approvals through the decision queue. Built.
+- botd's own tools for Bitloop, by kind, with commands in the process ledger, and `search` scripts for `web`.
 - The `mistral` and `openai` APIs, token counts per turn, and `[providers.mistral]` known by name. Built. The adapter reads each API's model list, but the harness interface has no call to show it in the picker yet.
-- The spec changes: the `harness_acp`, `harness_pi` and `harness_botd` components, `no_unsolicited_egress` widened to the model APIs of configured providers, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.
+- The spec changes: the `harness_acp`, `harness_pi` and `harness_botd` (now `harness_bitloop`) components, `no_unsolicited_egress` widened to the model APIs of configured providers, and the account-terms constraint reworded so plan logins stay in their CLI and API keys may be used directly.

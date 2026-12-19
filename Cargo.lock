@@ -118,6 +118,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "bitloop"
+version = "0.2.0"
+dependencies = [
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "bitloop-tools"
+version = "0.2.0"
+dependencies = [
+ "globset",
+ "ignore",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -161,13 +189,13 @@ dependencies = [
 
 [[package]]
 name = "botd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-client",
  "botd-config",
  "botd-engine",
  "botd-harness-acp",
- "botd-harness-botd",
+ "botd-harness-bitloop",
  "botd-harness-claude",
  "botd-harness-codex",
  "botd-harness-pi",
@@ -189,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "botd-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-config",
  "botd-domain",
@@ -202,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "botd-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-domain",
  "libc",
@@ -214,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "botd-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-domain",
  "proptest",
@@ -226,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "botd-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-config",
  "botd-domain",
@@ -245,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "botd-harness"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-domain",
  "rustix",
@@ -258,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "botd-harness-acp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-harness",
  "serde",
@@ -270,14 +298,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "botd-harness-botd"
-version = "0.1.0"
+name = "botd-harness-bitloop"
+version = "0.2.0"
 dependencies = [
+ "bitloop",
+ "bitloop-tools",
  "botd-harness",
  "futures-util",
- "globset",
- "ignore",
- "regex",
  "reqwest",
  "serde",
  "serde_json",
@@ -289,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "botd-harness-claude"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-harness",
  "rustix",
@@ -302,14 +329,14 @@ dependencies = [
 
 [[package]]
 name = "botd-harness-codex"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-harness",
 ]
 
 [[package]]
 name = "botd-harness-pi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-harness",
  "serde",
@@ -321,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "botd-memory"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-domain",
  "bytes",
@@ -340,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "botd-memory-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -357,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "botd-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-domain",
  "schemars",
@@ -368,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "botd-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-config",
  "botd-domain",
@@ -392,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "botd-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-domain",
  "botd-store",
@@ -410,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "botd-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "botd-client",
@@ -426,14 +453,14 @@ dependencies = [
 
 [[package]]
 name = "botd-vcs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-domain",
 ]
 
 [[package]]
 name = "botmemd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "botd-config",
  "botd-memory-server",

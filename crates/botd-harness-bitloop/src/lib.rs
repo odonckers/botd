@@ -1,29 +1,24 @@
-//! Harness adapter that runs the agent loop itself, against a model API.
+//! Harness adapter that runs Bitloop, botd's own agent loop, against a
+//! model API.
 //!
-//! No vendor CLI runs. The adapter keeps each conversation as a JSONL file
-//! in botd's data folder, sends it to the model's chat completions API with
-//! the user's API key, runs the tools the model calls and loops until the
-//! model answers without a tool call, or the turn is interrupted. The loop
-//! is modeled on pi's: one small loop, a handful of tools, a short system
-//! prompt and nothing hidden.
+//! No vendor CLI runs. The adapter keeps each conversation as a Bitloop
+//! conversation file in botd's data folder, and runs each turn with
+//! [`bitloop::run_turn`]. What ties the loop to botd is here: the harness
+//! driver and session, the tools and their kinds, the system prompt and
+//! skills, botd's tool endpoint, approvals through the decision queue, and
+//! the process ledger.
 //!
 //! The loop runs as tasks inside the server. Every `bash` command is a child
 //! process in a group of its own, recorded in the server's process ledger
 //! like any harness process, and killed on interrupt and on close.
 
 mod catalog;
-mod conversation;
+mod conversations;
 mod driver;
-mod fetch;
-mod files;
-mod guard;
 mod mcp;
-mod models;
-mod redact;
 mod run;
 mod session;
 mod turn;
-mod wire;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,28 +26,10 @@ use std::sync::Arc;
 use botd_harness::domain::ProfileId;
 use botd_harness::{Environment, HarnessDriver, ProcessLedger};
 
-pub use models::Model;
+pub use bitloop::{Api, Model};
 pub use turn::needs_approval as asks_before;
 
-/// The wire format a provider's API speaks.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Api {
-    /// Mistral's chat completions API.
-    Mistral,
-    /// Any OpenAI-compatible chat completions server.
-    Openai,
-}
-
-impl Api {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Mistral => "mistral",
-            Self::Openai => "openai",
-        }
-    }
-}
-
-/// What a `botd` profile needs to reach its provider.
+/// What a `bitloop` profile needs to reach its provider.
 pub struct Settings {
     /// The provider's wire format.
     pub api: Api,
@@ -86,16 +63,16 @@ pub struct Settings {
 /// The model id a thread asks for when it names none.
 pub const DEFAULT_MODEL: &str = "default";
 
-/// The driver of one configured `botd` profile. Fails when the settings
+/// The driver of one configured `bitloop` profile. Fails when the settings
 /// cannot work, such as a proxy address that is not a URL.
 pub fn driver(
     profile: ProfileId,
     settings: Settings,
     ledger: Arc<ProcessLedger>,
 ) -> Result<Arc<dyn HarnessDriver>, String> {
-    Ok(Arc::new(driver::BotdDriver::new(
+    Ok(Arc::new(driver::BitloopDriver::new(
         profile, settings, ledger,
     )?))
 }
 
-pub use driver::BotdDriver;
+pub use driver::BitloopDriver;

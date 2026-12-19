@@ -461,25 +461,37 @@ pub fn command_rows(model: &Model, data: &Data, query: &str) -> Vec<PickerRow> {
     rows
 }
 
-/// The picker's rows for a tool that opens a file: the thread's changed
-/// files that match the query, then the query as a path of its own.
+/// The picker's rows for a tool that opens a file or a link: the thread's
+/// changed files or its links that match the query, then the query itself.
 fn file_rows(model: &Model, data: &Data, kind: ToolKind, query: &str) -> Vec<PickerRow> {
     let query = query.trim();
     let lower = query.to_lowercase();
-    let files = crate::tools::changed_files(model, data);
+    let (files, found, typed) = if kind == ToolKind::Browser {
+        (
+            crate::tools::links(model, data),
+            "in this thread",
+            "open this address",
+        )
+    } else {
+        (
+            crate::tools::changed_files(model, data),
+            "changed in this thread",
+            "open this path",
+        )
+    };
     let mut rows: Vec<PickerRow> = files
         .iter()
         .filter(|f| f.to_lowercase().contains(&lower))
         .map(|f| PickerRow {
             label: f.clone(),
-            detail: "changed in this thread".to_owned(),
+            detail: found.to_owned(),
             pick: Pick::File(kind, f.clone()),
         })
         .collect();
     if !query.is_empty() && !files.iter().any(|f| f == query) {
         rows.push(PickerRow {
             label: query.to_owned(),
-            detail: "open this path".to_owned(),
+            detail: typed.to_owned(),
             pick: Pick::File(kind, query.to_owned()),
         });
     }
@@ -954,6 +966,7 @@ fn picker_box(
             match picker.list {
                 List::Sessions => " Sessions ",
                 List::Commands => " Commands ",
+                List::Files(ToolKind::Browser) => " Links ",
                 List::Files(_) => " Files ",
             },
             theme::accent().add_modifier(ratatui::style::Modifier::BOLD),

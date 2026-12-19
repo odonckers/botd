@@ -10,7 +10,7 @@ use botd_harness::Skill;
 use botd_harness::domain::{ToolKind, Tools};
 use serde_json::json;
 
-use crate::wire::ToolDef;
+use bitloop::ToolDef;
 
 fn def(name: &str, description: &str, parameters: serde_json::Value) -> ToolDef {
     ToolDef {

@@ -21,10 +21,12 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::conversation::{self, Conversation};
+use bitloop::Conversation;
+use bitloop_tools::redact::Redactor;
+
+use crate::conversations;
 use crate::driver::Config;
 use crate::mcp::{Mcp, McpTool};
-use crate::redact::Redactor;
 use crate::turn::{self, TurnCtx};
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -56,7 +58,12 @@ pub struct Inner {
 
 pub struct ThreadState {
     pub id: ThreadId,
-    pub conversation: Mutex<Conversation>,
+    /// The conversation's id, which botd records for the thread.
+    pub native: NativeThreadRef,
+    /// The conversation file.
+    pub path: std::path::PathBuf,
+    /// The conversation, which a running turn takes and gives back.
+    pub conversation: Mutex<Option<Conversation>>,
     pub settings: Mutex<ThreadSettings>,
     pub active: Mutex<Option<Arc<Active>>>,
 }
@@ -85,11 +92,11 @@ pub struct Steer {
     pub open: bool,
 }
 
-pub struct BotdSession {
+pub struct BitloopSession {
     inner: Arc<Inner>,
 }
 
-impl BotdSession {
+impl BitloopSession {
     pub fn new(config: Arc<Config>, request: OpenSession, tx: mpsc::Sender<HarnessEvent>) -> Self {
         let redactor = match &request.tools {
             Some(endpoint) => config.redactor.with([endpoint.token.as_str()]),
@@ -117,7 +124,7 @@ impl BotdSession {
 
 /// Ending the session without closing it ends every task, which kills any
 /// command's process group.
-impl Drop for BotdSession {
+impl Drop for BitloopSession {
     fn drop(&mut self) {
         self.inner.root.cancel();
         for task in lock(&self.inner.tasks).drain(..) {
@@ -141,7 +148,17 @@ impl Inner {
     }
 
     fn conversation_path(&self, id: &str) -> std::path::PathBuf {
-        conversation::file_of(&self.config.data_dir, &self.config.profile, id)
+        conversations::file_of(&self.config.data_dir, &self.config.profile, id)
+    }
+}
+
+impl ThreadState {
+    /// The conversation, unless a turn has it.
+    fn conversation<T>(&self, f: impl FnOnce(&mut Conversation) -> T) -> Result<T, HarnessError> {
+        lock(&self.conversation)
+            .as_mut()
+            .map(f)
+            .ok_or_else(|| failed("a turn is running: interrupt it first"))
     }
 }
 
@@ -159,7 +176,7 @@ fn blocking<T: Send + 'static>(
     })
 }
 
-impl HarnessSession for BotdSession {
+impl HarnessSession for BitloopSession {
     fn ensure_thread(
         &self,
         request: EnsureThread,
@@ -179,8 +196,7 @@ impl HarnessSession for BotdSession {
             };
             if let Ok(known) = inner.thread(request.thread) {
                 *lock(&known.settings) = settings;
-                let native = lock(&known.conversation).native_ref();
-                return Ok(native);
+                return Ok(known.native.clone());
             }
             let conversation = {
                 let thread = request.thread;
@@ -188,11 +204,11 @@ impl HarnessSession for BotdSession {
                 let config = Arc::clone(&inner.config);
                 blocking(move || {
                     let file =
-                        |id: &str| conversation::file_of(&config.data_dir, &config.profile, id);
+                        |id: &str| conversations::file_of(&config.data_dir, &config.profile, id);
                     if let Some(native) = resume {
                         // The id names a file, so it must be a plain one: a
                         // recorded id with a path in it is a broken thread.
-                        if !conversation::is_plain_id(&native.0) {
+                        if !bitloop::conversation::is_plain_id(&native.0) {
                             return Err(failed(format!(
                                 "the conversation {:?} cannot be resumed: it is not a conversation id",
                                 native.0
@@ -206,15 +222,17 @@ impl HarnessSession for BotdSession {
                         })
                     } else {
                         let id = uuid::Uuid::new_v4().simple().to_string();
-                        Conversation::create(file(&id), &id, thread).map_err(failed)
+                        Conversation::create(file(&id), &id, &thread.to_string()).map_err(failed)
                     }
                 })
                 .await?
             };
-            let native = conversation.native_ref();
+            let native = NativeThreadRef(conversation.id().to_owned());
             let state = Arc::new(ThreadState {
                 id: request.thread,
-                conversation: Mutex::new(conversation),
+                native: native.clone(),
+                path: conversation.path().to_owned(),
+                conversation: Mutex::new(Some(conversation)),
                 settings: Mutex::new(settings),
                 active: Mutex::new(None),
             });
@@ -361,9 +379,11 @@ impl HarnessSession for BotdSession {
             }
             let turn = match target {
                 RollbackTarget::ThreadStart => None,
-                RollbackTarget::Turn(turn) => Some(turn),
+                RollbackTarget::Turn(turn) => Some(turn.to_string()),
             };
-            lock(&thread.conversation).rollback(turn).map_err(failed)
+            thread
+                .conversation(|c| c.rollback(turn.as_deref()))?
+                .map_err(failed)
         })
     }
 
@@ -377,8 +397,8 @@ impl HarnessSession for BotdSession {
                 return Err(failed("a turn is running: interrupt it first"));
             }
             let source = match known {
-                Some(known) => lock(&known.conversation).path().to_owned(),
-                None => conversation::find_by_thread(
+                Some(known) => known.path.clone(),
+                None => conversations::find_by_thread(
                     &inner.config.data_dir,
                     &inner.config.profile,
                     request.source,
@@ -395,11 +415,11 @@ impl HarnessSession for BotdSession {
                     .fork(
                         inner.conversation_path(&id),
                         &id,
-                        request.target,
-                        request.up_to,
+                        &request.target.to_string(),
+                        request.up_to.map(|t| t.to_string()).as_deref(),
                     )
                     .map_err(failed)?;
-                Ok(fork.native_ref())
+                Ok(NativeThreadRef(fork.id().to_owned()))
             })
             .await
         })
@@ -411,7 +431,7 @@ impl HarnessSession for BotdSession {
             if lock(&state.active).is_some() {
                 return Err(failed("a turn is running: interrupt it first"));
             }
-            let history = lock(&state.conversation).context();
+            let history = state.conversation(|c| c.context())?;
             if history.is_empty() {
                 return Err(failed("there is nothing to compact"));
             }
@@ -419,7 +439,9 @@ impl HarnessSession for BotdSession {
             let summary = turn::summarize(&self.inner, &model, history)
                 .await
                 .map_err(failed)?;
-            lock(&state.conversation).summarize(summary).map_err(failed)
+            state
+                .conversation(|c| c.summarize(summary))?
+                .map_err(failed)
         })
     }
 

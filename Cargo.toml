@@ -8,7 +8,9 @@ members = [
     "crates/botd-harness-claude",
     "crates/botd-harness-acp",
     "crates/botd-harness-pi",
-    "crates/botd-harness-botd",
+    "crates/bitloop",
+    "crates/bitloop-tools",
+    "crates/botd-harness-bitloop",
     "crates/botd-harness-codex",
     "crates/botd-vcs",
     "crates/botd-memory",
@@ -23,7 +25,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -33,24 +35,26 @@ homepage = "https://botd.sh"
 # Path dependencies between members. Which crate may depend on which is set by
 # `uses` and `forbids` in .ael/system.k and enforced by `ael check`.
 [workspace.dependencies]
-botd-domain = { path = "crates/botd-domain", version = "0.1.0" }
-botd-config = { path = "crates/botd-config", version = "0.1.0" }
-botd-store = { path = "crates/botd-store", version = "0.1.0" }
-botd-harness = { path = "crates/botd-harness", version = "0.1.0" }
-botd-harness-claude = { path = "crates/botd-harness-claude", version = "0.1.0" }
-botd-harness-acp = { path = "crates/botd-harness-acp", version = "0.1.0" }
-botd-harness-pi = { path = "crates/botd-harness-pi", version = "0.1.0" }
-botd-harness-botd = { path = "crates/botd-harness-botd", version = "0.1.0" }
-botd-harness-codex = { path = "crates/botd-harness-codex", version = "0.1.0" }
-botd-vcs = { path = "crates/botd-vcs", version = "0.1.0" }
-botd-memory = { path = "crates/botd-memory", version = "0.1.0" }
-botd-memory-server = { path = "crates/botd-memory-server", version = "0.1.0" }
-botd-engine = { path = "crates/botd-engine", version = "0.1.0" }
-botd-protocol = { path = "crates/botd-protocol", version = "0.1.0" }
-botd-server = { path = "crates/botd-server", version = "0.1.0" }
-botd-client = { path = "crates/botd-client", version = "0.1.0" }
-botd-tui = { path = "crates/botd-tui", version = "0.1.0" }
-botmemd = { path = "crates/botmemd", version = "0.1.0" }
+botd-domain = { path = "crates/botd-domain", version = "0.2.0" }
+botd-config = { path = "crates/botd-config", version = "0.2.0" }
+botd-store = { path = "crates/botd-store", version = "0.2.0" }
+botd-harness = { path = "crates/botd-harness", version = "0.2.0" }
+botd-harness-claude = { path = "crates/botd-harness-claude", version = "0.2.0" }
+botd-harness-acp = { path = "crates/botd-harness-acp", version = "0.2.0" }
+botd-harness-pi = { path = "crates/botd-harness-pi", version = "0.2.0" }
+bitloop = { path = "crates/bitloop", version = "0.2.0" }
+bitloop-tools = { path = "crates/bitloop-tools", version = "0.2.0" }
+botd-harness-bitloop = { path = "crates/botd-harness-bitloop", version = "0.2.0" }
+botd-harness-codex = { path = "crates/botd-harness-codex", version = "0.2.0" }
+botd-vcs = { path = "crates/botd-vcs", version = "0.2.0" }
+botd-memory = { path = "crates/botd-memory", version = "0.2.0" }
+botd-memory-server = { path = "crates/botd-memory-server", version = "0.2.0" }
+botd-engine = { path = "crates/botd-engine", version = "0.2.0" }
+botd-protocol = { path = "crates/botd-protocol", version = "0.2.0" }
+botd-server = { path = "crates/botd-server", version = "0.2.0" }
+botd-client = { path = "crates/botd-client", version = "0.2.0" }
+botd-tui = { path = "crates/botd-tui", version = "0.2.0" }
+botmemd = { path = "crates/botmemd", version = "0.2.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

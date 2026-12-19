@@ -9,7 +9,7 @@ key_file = "~/.config/botd/keys/mistral"
 model = "mistral-medium-latest"
 
 [profiles.mistral-api]
-harness = "botd"
+harness = "bitloop"
 provider = "mistral"
 
 # Or any OpenAI-compatible service, such as Fireworks AI, with its key in
@@ -21,5 +21,5 @@ provider = "mistral"
 # model = "accounts/fireworks/models/<model>"
 #
 # [profiles.fireworks]
-# harness = "botd"
+# harness = "bitloop"
 # provider = "fireworks"

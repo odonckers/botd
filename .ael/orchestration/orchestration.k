@@ -40,6 +40,12 @@ ael.Requirement("tasks_hold_their_work") {
     rationale = "The user wants to see what a piece of work produced from the task itself, and any agent must be able to pick a task up cold from its record."
 }
 
+ael.Requirement("tasks_wait_on_each_other") {
+    title = "Tasks can wait on each other"
+    statement = "A task can name other tasks of its bot that it comes after, each with what it waits for: to start only once the other task is done, or to be worked on beside it but finish only once the other task is done. A bot, the user and any front end set and remove these links, and see what each task waits on. When a task that others wait on is done, the bot is told which tasks are now free."
+    rationale = "Real work comes in order, such as a stack of pull requests where each merges after the one below it. The coordinator must be able to say so in the task record itself, so that threads run in parallel where they can and never finish out of order."
+}
+
 ael.Requirement("finished_work_stays_searchable") {
     title = "Finished work stays searchable"
     statement = "A task that has finished is archived: it leaves the active views but keeps its subtasks, journal, artifacts, outcome and threads, read-only. The user, any front end and the bot's own agents can search the archive and read any archived task."
@@ -98,6 +104,14 @@ ael.Invariant("parent_finishes_after_subtasks") {
     title = "A parent task finishes after its subtasks"
     statement = "A task can be reported done only when every subtask is done, failed or cancelled. Cancelling or failing a task cancels its open subtasks. A subtask belongs to the same bot as its parent, and its parent can never be one of its own subtasks."
     rationale = "A parent marked done with live subtasks under it would tell the user the work is over while agents still work on it."
+    category = "consistency"
+    scope = [ref.component("engine"), ref.component("domain")]
+}
+
+ael.Invariant("tasks_finish_in_order") {
+    title = "Tasks start and finish in the order they name"
+    statement = "A task that starts after another has no worker thread, and hands off no part of itself, until that task is done, and the same holds for every task below it. A task that finishes after another can be reported done only once that task is done. Links join tasks of one bot, never a task and its own ancestor or subtask, and never form a loop. A task the link names that fails or is cancelled leaves the waiting task waiting, and tells its bot, which decides what happens next."
+    rationale = "An order the daemon does not hold is only a note. A loop, or a link to a task that can no longer be done, would leave work stuck with nothing to say why."
     category = "consistency"
     scope = [ref.component("engine"), ref.component("domain")]
 }
@@ -385,6 +399,28 @@ ael.Operation(ref.component("engine"), "create_subtask") {
     }
     preserves = [ref.invariant("parent_finishes_after_subtasks"), ref.invariant("work_is_traceable_to_a_task")]
     satisfies = [ref.requirement("tasks_hold_their_work")]
+}
+
+ael.Operation(ref.component("engine"), "order_task") {
+    title = "Order a task after another"
+    statement = "Adds or removes a link that makes a task start after, or finish after, another task of the same bot, for the bot's standing thread through the agent tool endpoint or for the user through the wire protocol. A link can also be given when a task or subtask is made."
+    interface = ref.interface("agent_tools")
+    calls = [ref.component("store").operation("commit")]
+    writes = [ref.component("engine").state("task"), ref.component("engine").state("bot")]
+    pre = ["The task is open, and the task it names is the same bot's and is not failed or cancelled."]
+    post = [
+        "The task's summary lists what it comes after and what it still waits on."
+        "Adding a link that exists, or removing one that does not, records nothing."
+        "When a task is done, its bot's standing thread is told each task that no longer waits."
+    ]
+    errors = {
+        NoSuchTask = "A task is not one of this bot's tasks."
+        TaskFinished = "The task to order is done, failed, cancelled or archived."
+        OrderLoop = "The link would make a loop, or join a task to its own ancestor or subtask."
+        TooManyLinks = "The task already comes after 16 tasks."
+    }
+    preserves = [ref.invariant("tasks_finish_in_order"), ref.invariant("single_writer_per_stream")]
+    satisfies = [ref.requirement("tasks_wait_on_each_other")]
 }
 
 ael.Operation(ref.component("engine"), "attach_artifact") {

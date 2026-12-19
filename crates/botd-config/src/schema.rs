@@ -218,7 +218,7 @@ table! {
     /// `[threads]`. Read by the server. Applies to new threads.
     Threads {
         /// `profile/model`, such as `mistral/mistral-medium-latest`. Empty means the first enabled
-        /// profile and its own default model: profiles on the `botd` harness first, then `acp`,
+        /// profile and its own default model: profiles on Bitloop first, then `acp`,
         /// `pi`, `claude` and `codex`, each harness's profiles by name.
         default_model: ModelRef = r#""""#, Live, Project, Held("it changes the model every new thread runs on");
         /// Model options by id, such as `effort = "high"`. Each harness lists its options in the
@@ -226,7 +226,7 @@ table! {
         default_model_options: ModelOptions = "{}", Live, Project, Held("it changes the options of the model every new thread runs on");
         /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the harness
         /// lacks is shown as unavailable and never emulated. The default asks before every command,
-        /// and botd's own harness, Claude Code and most ACP agents have it. botd's own harness has
+        /// and Bitloop, Claude Code and most ACP agents have it. Bitloop has
         /// no `auto`, which is the harness's own judgement of what to ask.
         permission_mode: PermissionMode = r#""auto_accept_edits""#, Live, Machine, Never(EVERY_BOT);
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
@@ -290,7 +290,7 @@ table! {
     /// and settings.
     ProfileTable {
         /// The harness the profile runs: `claude` (Claude Code), `codex`, `pi`, `acp` (any Agent
-        /// Client Protocol agent) or `botd` (botd's own harness, which needs a `provider`). Required for
+        /// Client Protocol agent) or `bitloop` (Bitloop, botd's own agent loop, which needs a `provider`). Required for
         /// any profile not named `claude`, `codex`, `pi` or `mistral`.
         harness: HarnessKind = (? "the profile name"), Boot, Machine, OUTSIDE;
         /// Turn the profile off without deleting its table. Threads on a disabled profile stay
@@ -298,7 +298,7 @@ table! {
         enabled: bool = "true", Live, Machine, OUTSIDE;
         /// Label in the model picker. Empty means the profile name.
         display_name: String = r#""""#, Live, Machine, OUTSIDE;
-        /// The harness's executable, as a path or a name looked up on `PATH`. The `botd` harness
+        /// The harness's executable, as a path or a name looked up on `PATH`. Bitloop
         /// runs none.
         binary: String = (? r#"`"claude"`, `"codex"`, `"pi"` or `"vibe-acp"`"#), Live, Machine, OUTSIDE;
         /// The harness's own config directory, passed as `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
@@ -322,15 +322,15 @@ table! {
         /// The file must be yours, and no other user may read or write it: the profile is not
         /// started otherwise.
         env_files: std::collections::BTreeMap<String, CredentialPath> = "{}", Live, Machine, OUTSIDE, credential;
-        /// The provider a `botd` profile sends its model calls to: the name of a
-        /// `[providers.<provider>]` table. Required for the `botd` harness, and refused for any
+        /// The provider a `bitloop` profile sends its model calls to: the name of a
+        /// `[providers.<provider>]` table. Required for Bitloop, and refused for any
         /// other, whose harness reaches its own models.
         provider: NameRef = r#""""#, Boot, Machine, OUTSIDE;
-        /// A script that gives a `botd` profile's `web` tools a search: it gets the query as its
+        /// A script that gives a `bitloop` profile's `web` tools a search: it gets the query as its
         /// one argument and prints the results. Empty means the profile has `fetch` and no
         /// `search`. An absolute path or one under `~/`.
         search: MaybePath = r#""""#, Boot, Machine, OUTSIDE;
-        /// Hosts a `botd` profile's `fetch` may reach although they are on this machine or its
+        /// Hosts a `bitloop` profile's `fetch` may reach although they are on this machine or its
         /// network: names or addresses, with no scheme or port, as in
         /// `["docs.internal", "10.0.0.7"]`. `fetch` refuses loopback, private, shared
         /// (`100.64.0.0/10`), link-local, unspecified and multicast addresses, so a page the model
@@ -353,7 +353,7 @@ table! {
 
 table! {
     /// `[providers.<provider>]`. Read by the server. One inference provider and your API key for
-    /// it, which the `botd` harness sends its model calls to: Mistral, Fireworks AI, a model
+    /// it, which Bitloop sends its model calls to: Mistral, Fireworks AI, a model
     /// server on your own network, or any other.
     ProviderTable {
         /// The provider's wire format: `mistral` (Mistral's chat completions) or `openai` (any
@@ -450,6 +450,8 @@ table! {
         markdown: String = (? "not set"), Live, Machine, OUTSIDE;
         /// A file manager, such as `yazi`.
         files: String = (? "not set"), Live, Machine, OUTSIDE;
+        /// A terminal browser for a link in the thread, such as `carbonyl {url}`.
+        browser: String = (? "not set"), Live, Machine, OUTSIDE;
     }
 }
 

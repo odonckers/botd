@@ -1,4 +1,4 @@
-//! The models an API profile offers, from its own `/models` route.
+//! The models a provider offers, from its own `/models` route.
 
 use serde_json::Value;
 
