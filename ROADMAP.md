@@ -23,6 +23,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [`bot run`](./docs/commands.md#bot-run) |
 | Bots working together | `[access]` rules, `max_hops`, `ask_before` approvals answered with `bot decide`, and the agent tools `list_bots`, `message_bot`, `hand_off_task`, `escalate` and `create_bot`. | [Access](./docs/configuration.md#access), [Bots working together](./docs/concepts.md#bots-working-together) |
 | Plain sessions for bots | `sessions` in `[access]`: a bot opens plain sessions with `bot new` (at most three open at a time) and lists the newest hundred with `bot sessions`, in no wider a permission mode than its own. With `sessions = "start"` it reads, messages and stops the sessions it opened with `bot session show`, `send` and `stop`, and with `manage` any plain session. `start_session`, `read_session`, `message_session` and `stop_session` in `ask_before` hold each step. `ask_before` in a preset holds steps in the workers a bot starts from it with `preset` in `start_worker`. | [Access](./docs/configuration.md#access), [Presets](./docs/configuration.md#preset-files) |
+| Notifications | The daemon tells the front end in use when something waits on you, else the system's notifications, a command such as ntfy, or a signed webhook, in `[notify]`. The TUI reports focus and shows what it is sent; any front end can report presence or register as a notifier over the wire. | [Configuration](./docs/configuration.md#notify), [Notifications](./docs/specs/wire/notifications.md) |
 | Where the files are | `bot paths` prints every directory and file botd uses on this machine, as text or JSON. | [`bot paths`](./docs/commands.md#bot-paths) |
 | Backup | `bot backup` and `bot restore`. | [`bot backup`](./docs/commands.md#bot-backup) |
 | The botd skill in each harness | Claude Code, the botd harness, ACP agents and pi get the botd skill, each the way it takes it and never written into your project. | [Harnesses](./docs/harnesses.md#the-botd-skill) |
@@ -43,7 +44,6 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Feature | Milestone | Docs |
 | --- | --- | --- |
 | A terminal browser in `[tools]` | 4 | [Work with bots](./docs/working-with-bots.md#your-own-tools) |
-| Notifications from the daemon | 4 | [Configuration](./docs/configuration.md#notify) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
 | Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |
