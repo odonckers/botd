@@ -59,6 +59,19 @@ impl Bot {
             .collect()
     }
 
+    /// The other tasks whose [`waiting_on`](Self::waiting_on) can change
+    /// when `task` does: the tasks below it, which take its start links, and
+    /// the tasks that come after it, with the tasks below them.
+    pub fn held_through(&self, task: TaskId) -> BTreeSet<TaskId> {
+        let mut found = self.below(task);
+        for after in self.before(task) {
+            found.insert(after);
+            found.extend(self.below(after));
+        }
+        found.remove(&task);
+        found
+    }
+
     /// Refuses when `task` may not yet do what `step` holds back: start
     /// work, for [`OrderKind::StartAfter`], or finish, for
     /// [`OrderKind::FinishAfter`], which every link holds back.

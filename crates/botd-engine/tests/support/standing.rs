@@ -97,6 +97,7 @@ pub fn declared(bots: &[&BotDecl]) -> BotsConfig {
 
 pub fn request(prompt: &str) -> TaskRequest {
     TaskRequest {
+        after: Vec::new(),
         bot: BotName::new("chief").unwrap(),
         prompt: prompt.to_owned(),
         title: None,

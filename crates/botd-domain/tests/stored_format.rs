@@ -337,6 +337,7 @@ impl Vocab {
                         BotMessage,
                         Escalation,
                         HandedOff,
+                        TaskOrder,
                         Capture,
                         Answer,
                         Restart
@@ -1250,6 +1251,12 @@ fn samples() -> Vec<Event> {
             },
             text: "The task you handed over ended.".to_owned(),
             hops: Hops::new(1),
+        }),
+        thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b8),
+            source: InboxSource::TaskOrder { task: TASK },
+            text: "Task 2 (docs) can start now: task 1 (tidy) is done.".to_owned(),
+            hops: Hops::ZERO,
         }),
         thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b3),

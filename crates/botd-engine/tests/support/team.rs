@@ -87,6 +87,7 @@ pub async fn team_scripted(
 /// Files a task for `bot` and waits until it works.
 pub async fn working_task(engine: &Engine, bot: BotId, name: &str, n: u128) -> TaskId {
     let request = TaskRequest {
+        after: Vec::new(),
         bot: BotName::new(name).unwrap(),
         prompt: format!("Work {n}."),
         title: None,

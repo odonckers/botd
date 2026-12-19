@@ -302,3 +302,53 @@ async fn the_bot_and_the_project_are_named_as_the_page_says() {
     failed(&[], "no prompt");
     stop(served).await;
 }
+
+/// A task handed over after another waits on it, says so, and stops waiting
+/// when the link is taken away or the other task is done.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_comes_after_another_from_the_command_line() {
+    let home = Home::new();
+    let served = serve(&home).await;
+    let first = run(&home, &["Merge", "the", "first."]);
+    let first_prefix = first.to_string()[..8].to_owned();
+    let output = home.bot(&[
+        "run",
+        "--finish-after",
+        &first_prefix,
+        "Merge",
+        "the",
+        "second.",
+    ]);
+    let (out, err) = text(&output);
+    assert!(output.status.success(), "{err}");
+    let second: TaskId = out.trim().parse().unwrap();
+    let second_prefix = second.to_string()[..8].to_owned();
+
+    let shown = until(&home, &["task", &second_prefix], "waits    to finish on");
+    assert!(shown.contains(&first_prefix), "{shown}");
+    assert!(shown.contains("finish_after"), "{shown}");
+    let (out, _) = text(&home.bot(&["task", &first_prefix]));
+    assert!(
+        out.contains("before") && out.contains(&second_prefix[..6]),
+        "{out}"
+    );
+
+    let unlinked = home.bot(&["task", &second_prefix, "--not-after", &first_prefix]);
+    let (_, err) = text(&unlinked);
+    assert!(unlinked.status.success(), "{err}");
+    assert!(err.contains("no longer comes after"), "{err}");
+    let (out, _) = text(&home.bot(&["task", &second_prefix]));
+    assert!(!out.contains("waits"), "{out}");
+
+    let linked = home.bot(&["task", &second_prefix, "--after", &first_prefix]);
+    let (_, err) = text(&linked);
+    assert!(linked.status.success(), "{err}");
+    assert!(err.contains("starts after"), "{err}");
+    until(&home, &["task", &second_prefix], "waits    to start on");
+
+    // A link back would make a loop, and is refused with why.
+    let looped = home.bot(&["task", &first_prefix, "--after", &second_prefix]);
+    assert!(!looped.status.success());
+    assert!(text(&looped).1.contains("loop"), "{}", text(&looped).1);
+    stop(served).await;
+}

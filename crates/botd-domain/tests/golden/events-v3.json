@@ -1061,6 +1061,19 @@
   },
   {
     "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b8",
+      "source": {
+        "task": "00000000-0000-0000-0000-00000000007a",
+        "type": "task_order"
+      },
+      "text": "Task 2 (docs) can start now: task 1 (tidy) is done.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 3,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
       "item": "00000000-0000-0000-0000-0000000001b3",
       "source": {
         "type": "restart"

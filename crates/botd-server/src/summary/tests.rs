@@ -347,6 +347,8 @@ fn a_workers_events_that_only_move_the_time_are_kept_but_not_sent() {
     );
     assert_eq!(
         TaskSummary {
+            after: Vec::new(),
+            waiting_on: Vec::new(),
             updated_at: before.updated_at,
             ..after.clone()
         },

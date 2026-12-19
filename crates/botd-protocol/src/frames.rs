@@ -5,7 +5,7 @@ use botd_domain::{
     ConfigChange, ConfigOutcome, Delta, HarnessCapabilities, InboxId, ItemId, ItemResult, LogId,
     MemoryAnswer, MemoryCall, Mind, ModelSelection, Origin, PermissionMode, ProfileId,
     ProjectCommand, ProjectId, ProjectSelector, Rejection, Sequence, StreamVersion, TaskId,
-    ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    TaskLink, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -124,6 +124,9 @@ pub enum RequestBody {
         /// A line to show for the task. Absent means the prompt's first line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        /// The bot's tasks the new one comes after.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        after: Vec<TaskLink>,
     },
     /// Reads one task in full.
     ReadTask { task: TaskId },

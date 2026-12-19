@@ -16,6 +16,7 @@ pub(crate) struct Draft {
     pub(crate) bot: Option<BotName>,
     pub(crate) project: Option<ProjectSelector>,
     pub(crate) title: Option<String>,
+    pub(crate) after: Vec<botd_domain::TaskLink>,
 }
 
 /// Hands a bot the work. A request that names no bot goes to the server's
@@ -32,6 +33,7 @@ pub(crate) async fn submit(
         bot,
         project,
         title,
+        after,
     } = draft;
     let named = match bot {
         Some(bot) => bot,
@@ -45,6 +47,7 @@ pub(crate) async fn submit(
         prompt,
         title,
         project,
+        after,
     };
     match context.engine.submit_task(command, by, request).await {
         Ok(submitted) => ServerFrame::Response(ResponseFrame {

@@ -1296,6 +1296,8 @@ fn with_bot_tasks(ui: &mut Ui) {
     let task =
         |n: u128, title: &str, phase: TaskPhase, doing: Option<&str>, parent: Option<u128>| {
             TaskSummary {
+                after: Vec::new(),
+                waiting_on: Vec::new(),
                 id: TaskId::from_u128(n),
                 bot,
                 title: title.to_owned(),
