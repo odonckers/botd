@@ -393,9 +393,9 @@ fn new_tab(model: &mut Model, data: &Data) -> Vec<Effect> {
 }
 
 /// Runs a tool for the thread on screen, or first opens the list of files
-/// to run it on.
+/// or links to run it on.
 fn open_tool(model: &mut Model, data: &Data, kind: ToolKind) -> Vec<Effect> {
-    if !crate::tools::needs_file(model, kind) {
+    if !crate::tools::needs_pick(model, kind) {
         return crate::tools::launch(model, data, kind, None)
             .map(Effect::Tool)
             .into_iter()

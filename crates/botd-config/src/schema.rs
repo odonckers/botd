@@ -450,6 +450,8 @@ table! {
         markdown: String = (? "not set"), Live, Machine, OUTSIDE;
         /// A file manager, such as `yazi`.
         files: String = (? "not set"), Live, Machine, OUTSIDE;
+        /// A terminal browser for a link in the thread, such as `carbonyl {url}`.
+        browser: String = (? "not set"), Live, Machine, OUTSIDE;
     }
 }
 

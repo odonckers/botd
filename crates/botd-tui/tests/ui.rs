@@ -1618,6 +1618,7 @@ fn a_tool_opens_in_the_threads_folder_only_where_it_can_run() {
         git: Some("lazygit".to_owned()),
         markdown: Some("leaf --watch {file}".to_owned()),
         files: None,
+        browser: None,
     };
     let root = ui.shell.mirror.as_ref().unwrap().shell.projects[0]
         .root
@@ -1680,6 +1681,43 @@ fn a_tool_opens_in_the_threads_folder_only_where_it_can_run() {
     ui.keys("<c-x>g<c-x>m");
     assert_eq!(ui.effects.len(), 4, "{:?}", ui.effects);
     assert_eq!(ui.model.overlay, None);
+}
+
+#[test]
+fn the_browser_opens_a_link_from_the_thread_even_when_its_folder_is_elsewhere() {
+    use botd_tui::{Folder, Launch, Tools};
+    let mut ui = Ui::new(120, 30);
+    let mut events = running("say hi");
+    events.push(ThreadEvent::ItemRecorded {
+        turn: TURN,
+        item: ItemId::from_u128(3),
+        content: HarnessContent::AssistantMessage {
+            text: "The fix is in [the PR](https://github.com/o/r/pull/9). See https://botd.sh/x."
+                .to_owned(),
+        },
+        outcome: None,
+    });
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    ui.model.tools = Tools {
+        browser: Some("carbonyl {url}".to_owned()),
+        ..Tools::default()
+    };
+    let root = ui.shell.mirror.as_ref().unwrap().shell.projects[0]
+        .root
+        .clone();
+    ui.model.folders.insert(root, Folder::Absent);
+    ui.keys("<c-x>b");
+    assert!(ui.shows(" Links "), "{}", ui.screen());
+    assert!(ui.shows("https://github.com/o/r/pull/9"), "{}", ui.screen());
+    ui.keys("<down><enter>");
+    assert_eq!(
+        ui.effects,
+        [Effect::Tool(Launch {
+            command: "carbonyl 'https://botd.sh/x'".to_owned(),
+            folder: ui.model.home.clone(),
+        })]
+    );
 }
 
 #[test]

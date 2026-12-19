@@ -144,9 +144,10 @@ diff     = "ydiff -s"
 git      = "lazygit"
 markdown = "leaf --watch {file}"
 files    = "yazi"
+browser  = "carbonyl {url}"
 ```
 
-`^x d`, `^x g`, `^x m` and `^x f` open them. `{file}` is a file you pick from the ones the thread changed, or any path you type, and `{base}` the commit the thread started from. A terminal browser comes later in milestone 4. An unset tool hides the action that uses it. Our suggestions, all free and terminal-only:
+`^x d`, `^x g`, `^x m`, `^x f` and `^x b` open them. `{file}` is a file you pick from the ones the thread changed, or any path you type, and `{base}` the commit the thread started from. `{url}` is a link you pick from the thread, newest first, or any address you type; the browser opens even when the thread's folder is on another machine. An unset tool hides the action that uses it. Our suggestions, all free and terminal-only:
 
 | Job | Tools |
 | --- | --- |
