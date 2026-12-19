@@ -13,7 +13,7 @@
 //! is recorded in the bot's memory afterwards, as a pending effect.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -72,6 +72,10 @@ pub struct BotDecl {
     pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
+    /// The bot's file names no model, so its workers take the defaults of
+    /// the project they serve (see [`ProjectModels`]) and the thread of the
+    /// bot itself takes the server's.
+    pub follows_defaults: bool,
     pub soul: SoulSource,
     /// The bot's working directory, which its threads run in.
     pub home: PathBuf,
@@ -100,6 +104,7 @@ impl BotDecl {
                 options: std::collections::BTreeMap::new(),
             },
             permission_mode: PermissionMode::Auto,
+            follows_defaults: false,
             soul: botd_config::bots::SoulSource::none(),
             home: PathBuf::from("/nonexistent"),
             access: Access::none(),
@@ -154,9 +159,15 @@ pub struct BotFailure {
     pub error: EngineError,
 }
 
+/// The profile and model a new thread takes in the project whose root is
+/// the path, from the server's configuration with that project's folder
+/// entries and `.botd.toml` applied. `None` when the server cannot say.
+pub type ProjectModels = Arc<dyn Fn(&Path) -> Option<(ProfileId, ModelSelection)> + Send + Sync>;
+
 /// The directory of the declared bots, as the server last said it is.
 pub(crate) struct Registry {
     current: Mutex<Arc<Directory>>,
+    project_models: Mutex<Option<ProjectModels>>,
 }
 
 impl Registry {
@@ -164,7 +175,22 @@ impl Registry {
         let directory = Directory::new(&config.cloned().unwrap_or_default(), None);
         Self {
             current: Mutex::new(Arc::new(directory)),
+            project_models: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn set_project_models(&self, models: ProjectModels) {
+        *self
+            .project_models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(models);
+    }
+
+    pub(crate) fn project_models(&self) -> Option<ProjectModels> {
+        self.project_models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Makes `config` the bots. A bot named in `config.broken` that is not

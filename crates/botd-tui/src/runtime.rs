@@ -297,16 +297,19 @@ async fn start(
     projects: &[ProjectSummary],
 ) -> Result<ThreadId, String> {
     // Asked each time: the defaults are live configuration.
+    let root = resolve(root)?;
+    let root_text = root.to_string_lossy().into_owned();
+    // The folder's settings may pick the profile, so ask for the project's.
     let server = client
-        .describe_server()
+        .describe_server_for(Some(botd_client::domain::ProjectSelector::Path {
+            path: root_text.clone(),
+        }))
         .await
         .map_err(|e| format!("asking the server for its defaults failed: {e}"))?;
     let profile = server
         .defaults
         .profile
         .ok_or("the server has no profile to run a session on")?;
-    let root = resolve(root)?;
-    let root_text = root.to_string_lossy().into_owned();
     let project = if let Some(known) = projects.iter().find(|p| Path::new(&p.root) == root) {
         known.id
     } else {

@@ -122,14 +122,21 @@ impl Engine {
         // A worker the person approved is the same worker each time the step
         // is tried, so a try after one that died halfway starts no second.
         let thread = ThreadId::from_uuid(caller.mint("worker"));
+        let project = found.project().unwrap_or(caller.view.project);
+        // A bot whose file names no model starts the workers of a project
+        // on the model its folder gives it, as a session there would.
+        let (profile, model) = self
+            .project_model(&caller.decl, project)
+            .await
+            .unwrap_or_else(|| (caller.view.profile.clone(), caller.view.model.clone()));
         let spec = ThreadSpec {
-            project: found.project().unwrap_or(caller.view.project),
+            project,
             title: call
                 .title
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| title_of(&call.prompt)),
-            profile: caller.view.profile.clone(),
-            model: caller.view.model.clone(),
+            profile,
+            model,
             permission_mode: mode,
             tools: caller.view.tools.clone(),
             origin: ThreadOrigin::Session,

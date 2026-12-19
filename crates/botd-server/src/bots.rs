@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use botd_config::bots::{self, BotDeclaration};
-use botd_config::value::{AskStep, Name};
+use botd_config::value::{AskStep, ModelRef, Name};
 use botd_config::{Config, Location, XdgPaths};
 use botd_domain::{BotId, Hops, Identity, PermissionMode};
 use botd_engine::{BotDecl, BotsConfig, Engine};
@@ -146,6 +146,7 @@ fn declare(
         profile,
         model: chosen.model,
         permission_mode: chosen.permission_mode,
+        follows_defaults: file.model.as_ref().and_then(ModelRef::parts).is_none(),
         soul: declaration.soul.clone(),
         home: paths.bot_home(&declaration.name),
         access: declaration.access.clone(),

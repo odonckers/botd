@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use botd_config::Config;
 use botd_config::value::{ModelOptions, ModelRef, OptionValue, PermissionMode as ModeValue};
+use botd_config::{Config, Sources, XdgPaths};
 use botd_domain::{DaemonName, ModelId, ModelSelection, PermissionMode, ProfileId};
 use botd_engine::{HarnessDriver, Identity};
 use botd_protocol::{ProfileInfo, ServerInfo, ThreadDefaults};
@@ -85,6 +85,44 @@ pub(crate) fn server_info(
         asks: asks.to_string_lossy().into_owned(),
         default_bot: default_bot(config),
     }
+}
+
+/// The defaults a new thread in the project at `root` takes: the server's
+/// configuration loaded again with the project, so the `[[folders]]` entries
+/// that hold it and its `.botd.toml` apply, over the profiles the server has.
+/// The layers are read from the files each time, so a change shows at once.
+pub(crate) fn project_defaults(
+    paths: &XdgPaths,
+    flags: &[String],
+    root: &Path,
+    profiles: &[ProfileInfo],
+) -> Result<ThreadDefaults, String> {
+    let env: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    let effective = botd_config::load(&Sources {
+        paths,
+        project_root: Some(root),
+        env: &env,
+        flags,
+        key_names: None,
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(defaults(&effective.config, profiles))
+}
+
+/// What a bot's worker in a project takes, as the engine asks for it: the
+/// profile and model of [`project_defaults`], or nothing when they cannot be
+/// read, and the worker then keeps its bot's.
+pub(crate) fn project_models(
+    paths: XdgPaths,
+    flags: Vec<String>,
+    info: Info,
+) -> botd_engine::ProjectModels {
+    Arc::new(move |root: &Path| {
+        let defaults = project_defaults(&paths, &flags, root, &info.get().profiles).ok()?;
+        Some((defaults.profile?, defaults.model))
+    })
 }
 
 /// `bots.default`, which is empty when no bot is the default.
@@ -202,6 +240,48 @@ mod tests {
             permission_mode: None,
         };
         assert_eq!(resolve_model(&said, &fallback()), fallback());
+    }
+
+    #[test]
+    fn a_project_takes_the_model_of_its_folder_and_its_own_file_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let paths = XdgPaths::resolve(&root, |name| {
+            name.strip_prefix("XDG_")
+                .map(|n| root.join(n.to_lowercase()).into_os_string())
+        })
+        .unwrap();
+        let work = root.join("work");
+        let (shop, own, play) = (work.join("shop"), work.join("own"), root.join("play"));
+        for folder in [&shop, &own, &play] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(
+            own.join(".botd.toml"),
+            "[threads]\ndefault_model = \"personal/haiku\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(paths.dir(botd_config::Dir::Config)).unwrap();
+        std::fs::write(
+            paths.path(botd_config::Location::ConfigFile),
+            format!(
+                "[threads]\ndefault_model = \"personal/opus\"\n\n\
+                 [[folders]]\npath = \"{}\"\n[folders.threads]\ndefault_model = \"work/opus\"\n",
+                work.display()
+            ),
+        )
+        .unwrap();
+        let of = |project: &Path| {
+            let found = project_defaults(&paths, &[], project, &[]).unwrap();
+            (found.profile.unwrap().0, found.model.model.0)
+        };
+        assert_eq!(of(&shop), ("work".to_owned(), "opus".to_owned()));
+        assert_eq!(of(&own), ("personal".to_owned(), "haiku".to_owned()));
+        assert_eq!(of(&play), ("personal".to_owned(), "opus".to_owned()));
+        // A flag stays over every file.
+        let flags = ["threads.default_model=flag/m".to_owned()];
+        let found = project_defaults(&paths, &flags, &shop, &[]).unwrap();
+        assert_eq!(found.profile, Some(ProfileId("flag".to_owned())));
     }
 
     #[test]
