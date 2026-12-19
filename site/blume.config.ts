@@ -55,6 +55,7 @@ export default defineConfig({
           "/specs/agent-tools",
           "/specs/priming",
           "/specs/memory",
+          "/specs/conversation",
         ],
       },
     ],

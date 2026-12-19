@@ -65,7 +65,7 @@ The loop is modeled on pi's: one small loop, a handful of tools, a short system 
 
 ### Where the conversation lives
 
-The adapter may not reach botd's store, so it keeps each conversation as a file of its own, in botd's data folder: `$XDG_DATA_HOME/botd/conversations/<profile>/<id>.jsonl`. It is plain JSONL you can read, in the shape pi keeps its sessions. Every line is an entry with an id and the id of its parent, and the newest line is the end of the conversation. A line marks where each botd turn starts. The thread's native reference is the conversation's id.
+The adapter may not reach botd's store, so it keeps each conversation as a file of its own, in botd's data folder: `$XDG_DATA_HOME/botd/conversations/<profile>/<id>.jsonl`. It is plain JSONL you can read, in the shape pi keeps its sessions, and [Conversation files](./specs/conversation.md) specifies it. Every line is an entry with an id and the id of its parent, and the newest line is the end of the conversation. A line marks where each botd turn starts. The thread's native reference is the conversation's id.
 
 Every thread operation is real, not emulated:
 
