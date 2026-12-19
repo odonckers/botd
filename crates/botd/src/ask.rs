@@ -128,6 +128,7 @@ pub fn ask(args: Ask, flags: &[String]) -> ExitCode {
                 home.to_string_lossy().into_owned(),
                 Some(thread),
                 look,
+                botd_tui::Tools::from_config(&config.tools),
             )
             .await
             .map_err(|e| fail(format!("the terminal failed: {e}")));

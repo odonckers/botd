@@ -13,6 +13,7 @@ mod runtime;
 mod side;
 mod tasks;
 mod theme;
+mod tools;
 mod transcript;
 mod update;
 mod view;
@@ -26,5 +27,6 @@ pub use model::{
 pub use runtime::{run, run_on};
 pub use tasks::{CardId, Target};
 pub use theme::Look;
+pub use tools::{Folder, Launch, ToolKind, Tools};
 pub use update::{title_from, update};
 pub use view::render;

@@ -267,6 +267,7 @@ pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
                 || (spec.action == Action::Interrupt && !turn_in_flight(model, data))
                 || (spec.action == Action::ToggleSide && model.screen == Screen::Empty)
                 || (spec.action == Action::Compose && model.draft_key().is_none())
+                || matches!(spec.action, Action::Tool(kind) if crate::tools::launch(model, data, kind).is_none())
             {
                 continue;
             }
@@ -338,7 +339,7 @@ pub struct PickerRow {
 /// in each other project, and one in a folder typed as the query.
 pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
     let query = match &model.overlay {
-        Some(Overlay::Picker(p)) if p.commands => return command_rows(&p.query),
+        Some(Overlay::Picker(p)) if p.commands => return command_rows(model, data, &p.query),
         Some(Overlay::Picker(p)) => p.query.trim(),
         _ => "",
     };
@@ -423,13 +424,14 @@ const PALETTE: [Context; 4] = [
 /// The command palette's rows for its query: every action of the table
 /// with a label in the options bar, once each, matched on its label, name
 /// and description.
-pub fn command_rows(query: &str) -> Vec<PickerRow> {
+pub fn command_rows(model: &Model, data: &Data, query: &str) -> Vec<PickerRow> {
     let lower = query.trim().to_lowercase();
     let mut rows: Vec<PickerRow> = Vec::new();
     for context in PALETTE {
         for spec in ACTIONS.iter().filter(|s| s.context == context) {
             let Some(label) = spec.bar else { continue };
             if matches!(spec.action, Action::Panes | Action::Cancel)
+                || matches!(spec.action, Action::Tool(kind) if crate::tools::launch(model, data, kind).is_none())
                 || rows
                     .iter()
                     .any(|r| matches!(r.pick, Pick::Run(_, a) if a == spec.action))

@@ -1580,3 +1580,64 @@ fn an_agent_question_is_answered_from_the_composer_by_option_or_words() {
         }
     );
 }
+
+#[test]
+fn a_tool_opens_in_the_threads_folder_only_where_it_can_run() {
+    use botd_tui::{Folder, Launch, Tools};
+    let mut ui = Ui::new(120, 30);
+    ui.with_session(&running("say hi"));
+    ui.keys("<down><enter>");
+    ui.keys("<c-x>");
+    assert!(!ui.shows("git"), "no tool is set: {}", ui.screen());
+    ui.keys("<esc>");
+
+    ui.model.tools = Tools {
+        diff: Some("git diff {base} | ydiff -s".to_owned()),
+        git: Some("lazygit".to_owned()),
+        markdown: Some("leaf --watch {file}".to_owned()),
+        files: None,
+    };
+    let root = ui.shell.mirror.as_ref().unwrap().shell.projects[0]
+        .root
+        .clone();
+    ui.model.folders.insert(root.clone(), Folder::Plain);
+    ui.keys("<c-x>");
+    assert!(ui.shows("diff"), "{}", ui.screen());
+    assert!(!ui.shows("git "), "git needs a repository: {}", ui.screen());
+    assert!(
+        !ui.shows("markdown"),
+        "{{file}} waits for a picked file: {}",
+        ui.screen()
+    );
+    ui.keys("<esc>");
+
+    ui.model.folders.insert(root.clone(), Folder::Git);
+    ui.keys("<c-x>g");
+    assert_eq!(
+        ui.effects,
+        [Effect::Tool(Launch {
+            command: "lazygit".to_owned(),
+            folder: root.clone(),
+        })]
+    );
+    ui.keys("<c-x>d");
+    assert_eq!(
+        ui.effects[1],
+        Effect::Tool(Launch {
+            command: "git diff HEAD | ydiff -s".to_owned(),
+            folder: root.clone(),
+        })
+    );
+    ui.keys("<c-x>Prepository");
+    assert!(
+        ui.shows("tools.git"),
+        "the palette finds it: {}",
+        ui.screen()
+    );
+    ui.keys("<esc>");
+
+    // A folder that is not on this machine has no tools.
+    ui.model.folders.insert(root, Folder::Absent);
+    ui.keys("<c-x>g");
+    assert_eq!(ui.effects.len(), 2, "{:?}", ui.effects);
+}

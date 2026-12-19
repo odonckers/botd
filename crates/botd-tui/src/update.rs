@@ -390,6 +390,12 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         Action::Details | Action::Chat | Action::Fold | Action::Unfold => {
             task_action(model, action, data);
         }
+        Action::Tool(kind) => {
+            return crate::tools::launch(model, data, kind)
+                .map(Effect::Tool)
+                .into_iter()
+                .collect();
+        }
         Action::ToggleSide => {
             model.side_toggled = !model.side_toggled;
             if view::side_visible(model) && !view::is_wide(model) {
@@ -617,6 +623,7 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
     if let Some(key) = match &effect {
         Effect::Start { root, .. } => Some(DraftKey::New(root.clone())),
         Effect::Send { thread, .. } => Some(DraftKey::Thread(*thread)),
+        Effect::Tool(_) => None,
     } {
         model.drafts.remove(&key);
     }
