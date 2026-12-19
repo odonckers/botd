@@ -23,7 +23,7 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | --- | --- | --- |
 | `subscribe` | `subscription`, `target`, `after` (optional) | Starts a subscription. The client picks the subscription id, so frames for it can arrive before the response. Without `after`, or when the server cannot resume from it, a snapshot follows. Otherwise only the events after `after` follow. |
 | `unsubscribe` | `subscription` | Ends a subscription. No frame for it follows the response. |
-| `describe_server` | | Asks what the server is and what it offers. |
+| `describe_server` | `project` (optional) | Asks what the server is and what it offers. With `project`, the defaults it answers are the ones a new thread in that project takes. See [Defaults by project](#defaults-by-project). |
 | `thread_command` | `thread`, `command_id`, `command` | Sends a command to a thread. |
 | `project_command` | `project`, `command_id`, `command` | Sends a command to a project. |
 | `bot_command` | `bot`, `command_id`, `command` | Sends a command to a bot. See [Tasks](#tasks). |
@@ -76,6 +76,18 @@ An observer may send the calls that read only. Only an operator may send the oth
 `change` is one of: `{"change":"set","file":…,"key":…,"value":…}`, `{"change":"unset","file":…,"key":…}` or `{"change":"soul","bot":…,"text":…}`. `file` is `{"file":"settings"}` for `config.toml`, `{"file":"bot","name":…}` for a bot's file or `{"file":"preset","name":…}` for a preset. `value` is read as the key's type, as `bot config set` reads it. A `key` is at most 200 characters, a `value` 8,000 and a soul 16,000. The answer is `configured` with an `outcome` of `{"result":"changed","diff":…}`, `{"result":"unchanged"}` or `{"result":"waiting","decision":…}`: the change waits for the person's yes in the [decision queue](#decisions-agents-raise) and the file is not written. A change that is not valid, such as an unknown key, a value of the wrong type or a file that is not there, fails with `invalid_config` and the message says why, naming the file and line when it can.
 
 An operator may send it, and the server makes the change as asked. An agent may send it too, only when the server can tell the process it comes from is one it started for a thread: then it is that thread's bot acting, held to the bot's `[access]` as [the agent tools](../agent-tools.md#changes-through-bot) say, and a call the bot's access does not allow fails with `forbidden` and the key that would allow it. An observer may not. Every change writes a `config.changed` step, with the file, the key and the diff in its body, and the [origin](#origins) is the person's for an operator and the bot's, `via` `tool`, for an agent's.
+
+### Defaults by project
+
+```json
+{"type":"request","id":8,"body":{"method":"describe_server","project":{"kind":"path","path":"/home/me/work/shop"}}}
+```
+
+A new thread takes its profile, model, model options and permission mode from the server's configuration, and a configuration can set the first three for one project: a `[[folders]]` entry of `config.toml` holds the projects under its folder, and a project's own `.botd.toml` sets keys for itself. `describe_server` answers the global `defaults` unless it names a project. `project` has the shape of `submit_task`'s: `{"kind":"name","name":"…"}`, the title of a project the server knows (the oldest such project when several share it), or `{"kind":"path","path":"…"}`, an absolute path to a directory on the server's machine.
+
+With `project`, the `defaults` in the response are the ones a new thread in that project takes. The server layers `config.toml`, the `[[folders]]` entries that hold the project's root from the widest to the narrowest, and the project's `.botd.toml`, project-scoped keys only. A `.botd.toml` the server rejects is ignored, as it is when a thread starts. Environment variables and the flags the server was started with apply over all of them. The server reads the files for each request, so a change to one shows in the next answer. Nothing else in the response changes, and a path that no project has yet opens no project. The answer is `project_not_found` when `project` names a project the server does not know or a path that is not a directory on the server's machine, and `internal` when the configuration does not load.
+
+A client that starts a thread in a project asks with `project` and takes `defaults` from the answer. A server that does not know the field ignores it and answers its global defaults, so a client can send it to any server.
 
 ### Tasks
 
@@ -195,7 +207,7 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | --- | --- | --- |
 | `subscribed` | `subscribe` | `resumed`: true when the events after `after` follow, false when a snapshot follows. |
 | `unsubscribed` | `unsubscribe` | Nothing. |
-| `server` | `describe_server` | The server, its profiles (`profiles`, each with its `profile` name and the `capabilities` of its harness), the defaults a new thread takes (`defaults`, with its `profile`), and `default_bot`, the name of the bot a client attaches to when the person names none. `default_bot` is the server's `[bots] default` and absent when that is empty. The server may have no bot of that name. The defaults and `default_bot` change when the server's configuration is loaded again. |
+| `server` | `describe_server` | The server, its profiles (`profiles`, each with its `profile` name and the `capabilities` of its harness), the defaults a new thread takes (`defaults`, with its `profile`), and `default_bot`, the name of the bot a client attaches to when the person names none. `default_bot` is the server's `[bots] default` and absent when that is empty. The server may have no bot of that name. The defaults and `default_bot` change when the server's configuration is loaded again. With `project` in the request, `defaults` are the project's. |
 | `outcome` | `thread_command`, `project_command`, `bot_command` | `result` is `accepted`, with `events`, the number of events recorded, and `through`, the highest committed sequence after them (absent for an empty log). Or `result` is `rejected`, with the `rejection`. The server keeps a rejection, so a retry under the same id gets it again. |
 | `task_submitted` | `submit_task` | `task`, the id of the task the bot will file, and `bot`, the id of the bot that took it. |
 | `task` | `read_task` | `task`, the task's detail. See [Tasks](#tasks). |
