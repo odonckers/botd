@@ -24,13 +24,14 @@ pub(crate) struct Tls {
 }
 
 /// The certificate and key in `dir`, made there first when there is none.
-/// The key file is readable by its owner only, and one that others may read
-/// is refused.
+/// A missing certificate is made again from the key that is there; a new key
+/// is made only when there is none. The key file is readable by its owner
+/// only, and one that others may read is refused.
 pub(crate) fn load_or_create(dir: &Path, name: &str) -> Result<Tls, ServeError> {
     private_dir(dir)?;
     let (key_path, cert_path) = (dir.join(KEY), dir.join(CERT));
-    if !key_path.exists() || !cert_path.exists() {
-        create(&key_path, &cert_path, name)?;
+    if !key_path.exists() {
+        create(&key_path, &cert_path, name, None)?;
     }
     let mode = fs::metadata(&key_path)
         .map_err(io_error(format!("reading {}", key_path.display())))?
@@ -49,6 +50,11 @@ pub(crate) fn load_or_create(dir: &Path, name: &str) -> Result<Tls, ServeError> 
             error: std::io::Error::other(e.to_string()),
         }
     };
+    if !cert_path.exists() {
+        let pem = fs::read_to_string(&key_path)
+            .map_err(io_error(format!("reading {}", key_path.display())))?;
+        create(&key_path, &cert_path, name, Some(&pem))?;
+    }
     let cert = CertificateDer::from_pem_file(&cert_path).map_err(bad(&cert_path))?;
     let key = PrivateKeyDer::from_pem_file(&key_path).map_err(bad(&key_path))?;
     let fingerprint = Fingerprint::of(&cert);
@@ -66,17 +72,30 @@ pub(crate) fn load_or_create(dir: &Path, name: &str) -> Result<Tls, ServeError> 
     })
 }
 
-/// Makes a self-signed certificate for `name` and its key, the key first and
-/// owner-only. A client pins the certificate, so its name and dates are not
-/// checked.
-fn create(key_path: &Path, cert_path: &Path, name: &str) -> Result<(), ServeError> {
-    let made =
-        rcgen::generate_simple_self_signed(vec![name.to_owned()]).map_err(|e| ServeError::Io {
-            what: "making the server's TLS certificate".to_owned(),
-            error: std::io::Error::other(e.to_string()),
-        })?;
-    write(key_path, made.signing_key.serialize_pem().as_bytes(), 0o600)?;
-    write(cert_path, made.cert.pem().as_bytes(), 0o644)?;
+/// Makes a self-signed certificate for `name`, signed by the key in `key`,
+/// or by a new key written first and owner-only. A client pins the
+/// certificate, so its name and dates are not checked.
+fn create(
+    key_path: &Path,
+    cert_path: &Path,
+    name: &str,
+    key: Option<&str>,
+) -> Result<(), ServeError> {
+    let failed = |e: rcgen::Error| ServeError::Io {
+        what: "making the server's TLS certificate".to_owned(),
+        error: std::io::Error::other(e.to_string()),
+    };
+    let signing_key = if let Some(pem) = key {
+        rcgen::KeyPair::from_pem(pem).map_err(failed)?
+    } else {
+        let made = rcgen::KeyPair::generate().map_err(failed)?;
+        write(key_path, made.serialize_pem().as_bytes(), 0o600)?;
+        made
+    };
+    let cert = rcgen::CertificateParams::new(vec![name.to_owned()])
+        .and_then(|params| params.self_signed(&signing_key))
+        .map_err(failed)?;
+    write(cert_path, cert.pem().as_bytes(), 0o644)?;
     tracing::info!(cert = %cert_path.display(), "made the server's TLS certificate");
     Ok(())
 }

@@ -13,7 +13,9 @@ Every TCP connection is TLS 1.3. The server presents a self-signed certificate t
 
 A client does not check the certificate's name, issuer or dates. It checks one thing: the certificate's **fingerprint**, the SHA-256 of its DER bytes, must equal the fingerprint it pinned when it paired. A fingerprint is written as 64 lowercase hexadecimal digits.
 
-When the fingerprints differ, the client closes the connection before it sends its hello, so the token never reaches the other end, and tells the person to pair again. The server's certificate changes only when its key file is deleted.
+When the fingerprints differ, the client closes the connection before it sends its hello, so the token never reaches the other end, and tells the person to pair again.
+
+The server makes its certificate again only when the certificate file is missing: from the key that is there, or from a new key when the key file is missing too. A fingerprint covers the certificate, not the key, so every device must pair again after either.
 
 ## The hello on TCP
 
@@ -25,7 +27,15 @@ The client's hello carries one of two fields. A device that has paired sends `to
 
 A device that is pairing sends `pair` instead. See [Pairing](#pairing).
 
-The server answers nothing until the hello has authenticated, and then answers as for any connection, with the device's `role` in its hello. A hello on TCP with no `token` and no `pair`, with both, or with a token that is unknown or revoked, gets an `unauthenticated` error after a fixed delay of one second, and the connection closes. A server ignores `token` and `pair` on the local socket and on a bridge.
+The server answers nothing until the hello has authenticated, and then answers as for any connection, with the device's `role` in its hello. A first frame that is not a hello, or a hello with no `token` and no `pair`, with both, or with a token that is unknown or revoked, gets an `unauthenticated` error after a fixed delay of one second, and the connection closes. A hello whose `protocol` the server does not speak gets `version_mismatch` only when its credential is good, without using up a pairing code; otherwise it is refused as any other. A server ignores `token` and `pair` on the local socket and on a bridge.
+
+Before a connection has authenticated, the server bounds what it costs:
+
+- The TLS handshake and the hello must both arrive within 10 seconds of the connection opening.
+- The hello may be at most 4096 bytes. A longer one is not read.
+- At most 64 TCP connections may be waiting to authenticate at once. The server closes one past that as soon as it accepts it.
+
+A connection that breaks one of these closes with no answer.
 
 A device token is `bdt_` followed by 64 lowercase hexadecimal digits, 32 random bytes. The server keeps only the SHA-256 of a token, never the token. A client keeps its tokens in a file readable by its owner only, and neither side writes a token to a log.
 
@@ -54,7 +64,12 @@ A server in the middle that presented its own certificate fails at step 4, becau
 | `paired.token` | The device token. |
 | `paired.proof` | The server's proof, below. A client that finds it wrong discards the token and fails the pairing. |
 
-A failed proof gets an `invalid_code` error after a fixed delay of one second, and the connection closes. After ten failed proofs since the last code was made, the server voids every open code, so guessing needs a new code from the person.
+A failed proof gets an `invalid_code` error after a fixed delay of one second, and the connection closes. The server counts failed proofs by source address, an IPv4 address or an IPv6 /64:
+
+- After ten failed proofs from one source, the server refuses that source's pairing hellos, right or wrong, with `invalid_code` and the same delay, until five minutes after its first failure. Other sources, such as the person's own device, still pair.
+- After 1000 failed proofs since the last code was made, from any sources, the server voids every open code, so guessing needs a new code from the person.
+
+A code has 80 bits, so 1000 guesses find it with a chance below one in 10<sup>21</sup>.
 
 ### Proofs
 
@@ -99,7 +114,7 @@ These requests travel on any connection, the local socket included.
 {"type":"response","id":3,"body":{"kind":"pairing_code","code":"7KQ2-M9XD-4TRB-HC0W","fingerprint":"3b0c…","addresses":["100.101.102.103:7443"],"role":"observer","expires_at":1780308301123,"notice":"…"}}
 ```
 
-Makes a one-time code. `role` is `operator` or `observer`, and defaults to `[server] default_device_role`. `label`, optional, names the device that pairs with the code, tidied into a device name. The answer holds the `code`, the server's certificate `fingerprint`, the `addresses` it listens on as bound, the `role`, `expires_at` in milliseconds since the Unix epoch, and `notice`, a sentence to show the person: that the device runs turns on the daemon's accounts and is for their use alone.
+Makes a one-time code. `role` is `operator` or `observer`, and defaults to `[server] default_device_role`. `label`, optional, names the device that pairs with the code, tidied into a device name. The answer holds the `code`, the server's certificate `fingerprint`, the `addresses` it listens on as bound, the `role`, `expires_at` in milliseconds since the Unix epoch, and `notice`, text to show the person. For an operator code it says that the device has full control: it can change settings, run work as the daemon's user and pair other devices, on the daemon's accounts and keys, so it is for the person's own use alone, and that an observer code gives read-only access, such as for a child's tablet. For an observer code it says that the device can read and change nothing.
 
 An operator only. It fails with `not_listening` when `[server] listen` is empty.
 
@@ -110,7 +125,7 @@ An operator only. It fails with `not_listening` when `[server] listen` is empty.
 {"type":"response","id":4,"body":{"kind":"devices","devices":[{"device":"owens-iphone","label":"owens-iphone","member":"owen@nas","role":"operator","paired_at":1780308001123,"last_seen":1780309001123,"connections":1}]}}
 ```
 
-Each paired device: its `device` name, its `label`, the `member` it belongs to, its `role`, `paired_at`, `last_seen` (absent until it first connects after pairing) and `connections`, how many of its connections are open now. Never a token or its hash.
+Each paired device: its `device` name, its `label`, the `member` it belongs to, its `role`, `paired_at`, `last_seen` (absent until it first connects after pairing; the server writes it to disk at most once a minute, so after a crash it can be up to a minute old) and `connections`, how many of its connections are open now. Never a token or its hash.
 
 An operator or an observer.
 

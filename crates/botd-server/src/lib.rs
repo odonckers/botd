@@ -690,15 +690,18 @@ impl Server {
         let mut connections = tokio::task::JoinSet::new();
         let mut tcp = tokio::task::JoinSet::new();
         if let Some(tls) = &self.tls {
+            let unauthenticated = Arc::new(tokio::sync::Semaphore::new(MAX_UNAUTHENTICATED));
             for listener in self.tcp {
                 tcp.spawn(accept_tcp(
                     listener,
                     tls.acceptor.clone(),
                     tls.fingerprint,
                     Arc::clone(&context),
+                    Arc::clone(&unauthenticated),
                 ));
             }
         }
+        let last_seen = tokio::spawn(flush_last_seen(Arc::clone(&context.devices)));
         loop {
             while connections.try_join_next().is_some() {}
             tokio::select! {
@@ -719,6 +722,10 @@ impl Server {
         // Each acceptor holds its own connections, which end with it.
         tcp.shutdown().await;
         connections.shutdown().await;
+        last_seen.abort();
+        let _ = last_seen.await;
+        let devices = Arc::clone(&context.devices);
+        let _ = tokio::task::spawn_blocking(move || devices.flush()).await;
         bot_files.abort();
         // They hold the engine until they are gone.
         let _ = bot_files.await;
@@ -891,24 +898,41 @@ async fn listen(
     Ok((listeners, Some(tls)))
 }
 
+/// How many TCP connections may be between their accept and an
+/// authenticated hello at once, across every listener. One past it is
+/// closed as soon as it is accepted.
+const MAX_UNAUTHENTICATED: usize = 64;
+/// How long a TCP connection has from its accept to finish the TLS
+/// handshake and send its hello.
+const TCP_HELLO_WITHIN: Duration = Duration::from_secs(10);
+/// How often when devices were last seen is written to disk.
+const LAST_SEEN_EVERY: Duration = Duration::from_mins(1);
+
 /// Accepts TLS connections on one listener until it is aborted, and with
-/// it every connection it accepted.
+/// it every connection it accepted. `unauthenticated` holds the places for
+/// connections that have not authenticated yet.
 async fn accept_tcp(
     listener: TcpListener,
     acceptor: tokio_rustls::TlsAcceptor,
     fingerprint: botd_protocol::pairing::Fingerprint,
     context: Arc<connection::Context>,
+    unauthenticated: Arc<tokio::sync::Semaphore>,
 ) {
     let mut connections = tokio::task::JoinSet::new();
     loop {
         while connections.try_join_next().is_some() {}
         match listener.accept().await {
             Ok((stream, peer)) => {
+                let Ok(permit) = Arc::clone(&unauthenticated).try_acquire_owned() else {
+                    tracing::debug!(%peer, "too many connections are authenticating: closed one");
+                    continue;
+                };
                 let _ = stream.set_nodelay(true);
                 let (acceptor, context) = (acceptor.clone(), Arc::clone(&context));
+                let deadline = tokio::time::Instant::now() + TCP_HELLO_WITHIN;
                 connections.spawn(async move {
-                    let silence = context.heartbeat * 3;
-                    let tls = match tokio::time::timeout(silence, acceptor.accept(stream)).await {
+                    let tls = match tokio::time::timeout_at(deadline, acceptor.accept(stream)).await
+                    {
                         Ok(Ok(tls)) => tls,
                         Ok(Err(error)) => {
                             return tracing::debug!(%peer, %error, "a TLS handshake failed");
@@ -916,8 +940,13 @@ async fn accept_tcp(
                         Err(_) => return tracing::debug!(%peer, "a TLS handshake timed out"),
                     };
                     let (reader, writer) = tokio::io::split(tls);
-                    let peer = connection::Peer::Tcp { fingerprint };
-                    connection::serve(context, reader, writer, peer).await;
+                    let tcp = connection::Peer::Tcp(connection::Tcp {
+                        fingerprint,
+                        from: peer.ip(),
+                        deadline,
+                        permit,
+                    });
+                    connection::serve(context, reader, writer, tcp).await;
                 });
             }
             Err(error) => {
@@ -925,6 +954,18 @@ async fn accept_tcp(
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
+    }
+}
+
+/// Writes when devices were last seen every [`LAST_SEEN_EVERY`], off the
+/// async threads, until it is aborted.
+async fn flush_last_seen(devices: Arc<devices::Devices>) {
+    let mut every = tokio::time::interval(LAST_SEEN_EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let devices = Arc::clone(&devices);
+        let _ = tokio::task::spawn_blocking(move || devices.flush()).await;
     }
 }
 

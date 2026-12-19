@@ -443,3 +443,111 @@ async fn what_an_operator_device_changes_names_the_device_as_its_origin() {
     assert_eq!(origin["via"]["device"], "test-phone", "{origin}");
     running.stop().await;
 }
+
+#[tokio::test]
+async fn nothing_but_a_refusal_answers_a_peer_before_it_authenticates() {
+    let running = listening().await;
+    // A first frame that is not a hello.
+    let (code, waited) = refused(&running, &ClientFrame::Heartbeat).await;
+    assert_eq!(code, ErrorCode::Unauthenticated);
+    assert!(waited >= Duration::from_millis(900));
+    // Another protocol, with a token the server does not know.
+    let unknown = DeviceToken(format!("bdt_{}", "0".repeat(64)));
+    let older = ClientFrame::Hello(ClientHello {
+        protocol: PROTOCOL_VERSION + 1,
+        client: "tcp test".to_owned(),
+        token: Some(unknown),
+        pair: None,
+    });
+    let (code, _) = refused(&running, &older).await;
+    assert_eq!(code, ErrorCode::Unauthenticated);
+    // The same, with a good token, is told the versions.
+    let code = code_for(&running).await;
+    let token = pair(&running, &code).await.paired.unwrap().token;
+    let newer = ClientFrame::Hello(ClientHello {
+        protocol: PROTOCOL_VERSION + 1,
+        client: "tcp test".to_owned(),
+        token: Some(token),
+        pair: None,
+    });
+    let (code, _) = refused(&running, &newer).await;
+    assert_eq!(code, ErrorCode::VersionMismatch);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_hello_too_large_to_be_one_is_closed_unanswered() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let running = listening().await;
+    let (mut stream, _) = tls(&running).await;
+    stream
+        .write_all(&(64 * 1024u32).to_be_bytes())
+        .await
+        .unwrap();
+    stream.write_all(&[b' '; 1024]).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut rest = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
+    assert!(read.is_ok(), "the connection stayed open");
+    assert!(rest.is_empty(), "{rest:?}");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn connections_that_have_not_authenticated_are_capped() {
+    let running = listening().await;
+    let mut held = Vec::new();
+    for _ in 0..64 {
+        held.push(TcpStream::connect(address(&running)).await.unwrap());
+    }
+    // Let the server accept every one of them.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .unwrap()
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(Seen::default()) as Arc<dyn ServerCertVerifier>)
+    .with_no_client_auth();
+    let tcp = TcpStream::connect(address(&running)).await.unwrap();
+    let over = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from("botd").unwrap(), tcp)
+        .await;
+    assert!(over.is_err(), "a connection past the cap was served");
+    drop(held);
+    // The places come back as the held connections close.
+    let served = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (mut stream, _) = tls(&running).await;
+            send_on(&mut stream, &hello(None, None)).await;
+            if let Ok(Ok(Some(_))) = tokio::time::timeout(
+                Duration::from_secs(2),
+                codec::read::<ServerFrame>(&mut stream),
+            )
+            .await
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(served.is_ok(), "the cap did not free up");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_missing_certificate_is_made_again_from_the_key() {
+    let running = listening().await;
+    let dir = running.paths.path(Location::ServerTls);
+    let key = std::fs::read(dir.join("key.pem")).unwrap();
+    std::fs::remove_file(dir.join("cert.pem")).unwrap();
+    let running = running
+        .restart_with(&[r#"server.listen=["127.0.0.1:0"]"#.to_owned()])
+        .await;
+    assert_eq!(std::fs::read(dir.join("key.pem")).unwrap(), key);
+    let code = code(&running, None).await;
+    let (_, seen) = tls(&running).await;
+    assert_eq!(code.fingerprint, seen.to_string());
+    running.stop().await;
+}

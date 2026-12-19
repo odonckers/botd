@@ -1,6 +1,7 @@
 //! One client connection: the hello exchange, the role table, requests,
 //! and the writer that drains the connection's queue.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -12,19 +13,19 @@ use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::pairing::Fingerprint;
 use botd_protocol::{
-    CallId, ClientFrame, CommandOutcome, DeviceRole, ErrorCode, ErrorFrame, PROTOCOL_VERSION,
-    ProfileSessions, RequestBody, RequestFrame, ResponseBody, ResponseFrame, ResyncFrame,
-    ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
+    CallId, ClientFrame, ClientHello, CommandOutcome, DeviceRole, ErrorCode, ErrorFrame,
+    PROTOCOL_VERSION, ProfileSessions, RequestBody, RequestFrame, ResponseBody, ResponseFrame,
+    ResyncFrame, ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
-use tokio::time::timeout;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::activity;
 use crate::agent_command;
 use crate::captures;
 use crate::configure;
-use crate::devices::{Devices, REFUSAL_DELAY};
+use crate::devices::{self, Devices, REFUSAL_DELAY};
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
 use crate::tasks;
 
@@ -32,6 +33,10 @@ use crate::tasks;
 /// [`Server::heartbeat`](crate::Server::heartbeat) sets another interval.
 /// A side that hears nothing for three intervals closes the connection.
 pub const HEARTBEAT: Duration = Duration::from_secs(10);
+
+/// The largest hello a TCP peer may send before it authenticated: room for
+/// a token or a proof, a client name and a device name.
+const MAX_TCP_HELLO: u32 = 4 * 1024;
 
 /// How many requests of one connection may be in flight. Past it the
 /// server stops reading the connection until one is answered, so a client
@@ -85,9 +90,20 @@ pub(crate) enum Peer {
     /// The local socket, or a bridge to it, whose peer the server read from
     /// its process.
     Local(Caller),
-    /// A TLS connection, which authenticates in its hello. `fingerprint` is
-    /// the server's own certificate's, which a pairing proof covers.
-    Tcp { fingerprint: Fingerprint },
+    /// A TLS connection, which authenticates in its hello.
+    Tcp(Tcp),
+}
+
+/// A TCP connection that has not authenticated yet.
+pub(crate) struct Tcp {
+    /// The server's own certificate's, which a pairing proof covers.
+    pub(crate) fingerprint: Fingerprint,
+    pub(crate) from: IpAddr,
+    /// When the hello must have arrived, counted from the accept.
+    pub(crate) deadline: Instant,
+    /// One of the server's places for connections that have not
+    /// authenticated, given back once this one has.
+    pub(crate) permit: OwnedSemaphorePermit,
 }
 
 impl Caller {
@@ -212,55 +228,46 @@ async fn greet(
     outbox: &Outbox,
     (peer, revoked): (Peer, &Arc<Notify>),
 ) -> Option<(Caller, Option<Origin>)> {
-    let silence = context.heartbeat * 3;
-    let hello = match timeout(silence, codec::read::<ClientFrame>(reader)).await {
-        Ok(Ok(Some(Decoded::Frame(ClientFrame::Hello(hello))))) => hello,
-        Ok(Ok(None) | Err(_)) | Err(_) => return None,
-        Ok(Ok(Some(_))) => {
-            let message = "the first frame must be a hello".to_owned();
-            outbox.send(fail(ErrorCode::HelloRequired, message)).await;
-            return None;
-        }
-    };
-    if hello.protocol != PROTOCOL_VERSION {
-        let older = if hello.protocol < PROTOCOL_VERSION {
-            "update the client"
-        } else {
-            "update the server"
-        };
-        let message = format!(
-            "the client speaks protocol {} and the server {PROTOCOL_VERSION}: {older}",
-            hello.protocol
-        );
-        outbox.send(fail(ErrorCode::VersionMismatch, message)).await;
-        return None;
-    }
     let identity = context.engine.identity();
     let (caller, by, paired) = match peer {
-        Peer::Local(caller) => (caller, caller.origin(identity), None),
-        Peer::Tcp { fingerprint } => match context.devices.authenticate(&hello, &fingerprint) {
-            Ok(device) => {
-                context
-                    .devices
-                    .attach(&device.device, conn, Arc::clone(revoked));
-                let (caller, by) = match device.role {
-                    DeviceRole::Operator => (
-                        Caller::Operator,
-                        Some(identity.device_origin(device.device.clone())),
-                    ),
-                    DeviceRole::Observer => (Caller::Observer, None),
-                };
-                tracing::debug!(conn, device = %device.device, "a device authenticated");
-                (caller, by, device.paired)
-            }
-            Err((code, message)) => {
-                // The same wait for every refusal, so a guess learns nothing
-                // from the time it took and costs a second.
-                tokio::time::sleep(REFUSAL_DELAY).await;
+        Peer::Local(caller) => {
+            let silence = context.heartbeat * 3;
+            let hello = match timeout(silence, codec::read::<ClientFrame>(reader)).await {
+                Ok(Ok(Some(Decoded::Frame(ClientFrame::Hello(hello))))) => hello,
+                Ok(Ok(None) | Err(_)) | Err(_) => return None,
+                Ok(Ok(Some(_))) => {
+                    let message = "the first frame must be a hello".to_owned();
+                    outbox.send(fail(ErrorCode::HelloRequired, message)).await;
+                    return None;
+                }
+            };
+            if let Some((code, message)) = mismatch(&hello) {
                 outbox.send(fail(code, message)).await;
                 return None;
             }
-        },
+            (caller, caller.origin(identity), None)
+        }
+        Peer::Tcp(tcp) => {
+            let device = authenticate(context, conn, reader, revoked, &tcp).await;
+            drop(tcp.permit);
+            let device = match device {
+                Ok(device) => device,
+                Err(refusal) => {
+                    if let Some((code, message)) = refusal {
+                        outbox.send(fail(code, message)).await;
+                    }
+                    return None;
+                }
+            };
+            let (caller, by) = match device.role {
+                DeviceRole::Operator => (
+                    Caller::Operator,
+                    Some(identity.device_origin(device.device.clone())),
+                ),
+                DeviceRole::Observer => (Caller::Observer, None),
+            };
+            (caller, by, device.paired)
+        }
     };
     #[expect(
         clippy::redundant_closure_for_method_calls,
@@ -271,7 +278,7 @@ async fn greet(
         outbox.send(fail(ErrorCode::NotReady, message)).await;
         return None;
     };
-    tracing::debug!(conn, client = %hello.client, role = ?caller.role(), "a client connected");
+    tracing::debug!(conn, role = ?caller.role(), "a client connected");
     outbox
         .send(ServerFrame::Hello(ServerHello {
             protocol: PROTOCOL_VERSION,
@@ -284,6 +291,78 @@ async fn greet(
         }))
         .await;
     Some((caller, by))
+}
+
+/// What ends a connection whose hello speaks another protocol.
+fn mismatch(hello: &ClientHello) -> Option<devices::Refusal> {
+    if hello.protocol == PROTOCOL_VERSION {
+        return None;
+    }
+    let older = if hello.protocol < PROTOCOL_VERSION {
+        "update the client"
+    } else {
+        "update the server"
+    };
+    let message = format!(
+        "the client speaks protocol {} and the server {PROTOCOL_VERSION}: {older}",
+        hello.protocol
+    );
+    Some((ErrorCode::VersionMismatch, message))
+}
+
+/// Reads a TCP peer's hello, small and before its deadline, and
+/// authenticates it. Nothing is answered before it authenticated: a peer
+/// that sends anything else, or a credential that fails, is refused after
+/// [`REFUSAL_DELAY`], and a protocol mismatch is reported only to a hello
+/// that would have authenticated. `Err(None)` closes with no answer.
+async fn authenticate(
+    context: &Arc<Context>,
+    conn: ConnId,
+    reader: &mut (impl AsyncRead + Unpin),
+    revoked: &Arc<Notify>,
+    tcp: &Tcp,
+) -> Result<devices::Authenticated, Option<devices::Refusal>> {
+    let read = timeout_at(
+        tcp.deadline,
+        codec::read_limited::<ClientFrame>(reader, MAX_TCP_HELLO),
+    )
+    .await;
+    let hello = match read {
+        Ok(Ok(Some(Decoded::Frame(ClientFrame::Hello(hello))))) => hello,
+        Ok(Ok(None) | Err(_)) | Err(_) => return Err(None),
+        Ok(Ok(Some(_))) => return Err(Some(refused(devices::unauthenticated()).await)),
+    };
+    if let Some(mismatch) = mismatch(&hello) {
+        let recognized = context
+            .devices
+            .recognizes(&hello, &tcp.fingerprint, tcp.from);
+        return Err(Some(match recognized {
+            Ok(()) => mismatch,
+            Err(refusal) => refused(refusal).await,
+        }));
+    }
+    let caller = devices::Caller {
+        from: tcp.from,
+        conn,
+        close: Arc::clone(revoked),
+    };
+    match context
+        .devices
+        .authenticate(&hello, &tcp.fingerprint, caller)
+    {
+        Ok(device) => {
+            tracing::debug!(conn, client = %hello.client, device = %device.device, "a device authenticated");
+            Ok(device)
+        }
+        Err(refusal) => Err(Some(refused(refusal).await)),
+    }
+}
+
+/// A refusal, after the same wait for every one, so a guess learns nothing
+/// from the time it took and costs a second.
+async fn refused(refusal: devices::Refusal) -> devices::Refusal {
+    tokio::time::sleep(REFUSAL_DELAY).await;
+    refusal
 }
 
 async fn read(

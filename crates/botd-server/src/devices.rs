@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,14 +16,19 @@ use botd_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use subtle::ConstantTimeEq as _;
 use tokio::sync::Notify;
 
 use crate::hub::ConnId;
 
 /// How long a pairing code works.
 pub(crate) const CODE_LIFETIME: Duration = Duration::from_mins(5);
-/// How many failed proofs void every open code.
-const MAX_FAILURES: u32 = 10;
+/// How many failed proofs one address may make in a code's lifetime before
+/// its pairing hellos are refused unread.
+const PEER_FAILURES: u32 = 10;
+/// How many failed proofs, from any addresses, void every open code. With
+/// 80-bit codes, this many guesses find one with a chance below 1 in 10^21.
+const MAX_FAILURES: u32 = 1000;
 /// How long a refused hello waits before it is answered.
 pub(crate) const REFUSAL_DELAY: Duration = Duration::from_secs(1);
 
@@ -54,9 +60,14 @@ pub(crate) struct Devices {
 
 struct State {
     records: BTreeMap<DeviceName, Record>,
+    /// A `last_seen` changed since the file was written.
+    unsaved: bool,
     /// Kept in memory only: a restart voids every open code.
     codes: Vec<Code>,
+    /// Failed proofs since the last code was made.
     failures: u32,
+    /// Failed proofs by source, each counted from its first failure.
+    strikes: HashMap<Source, (u32, Instant)>,
     default_role: DeviceRole,
     listening: Option<Listening>,
     /// Each device's open connections, with what closes them.
@@ -93,6 +104,35 @@ struct Code {
 /// Why a request about devices failed.
 pub(crate) type Refusal = (ErrorCode, String);
 
+/// Where failed proofs are counted from: an IPv4 address, or an IPv6 /64,
+/// which one host usually holds whole.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Source(IpAddr);
+
+impl Source {
+    fn of(ip: IpAddr) -> Self {
+        Self(match ip.to_canonical() {
+            IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
+            v4 @ IpAddr::V4(_) => v4,
+        })
+    }
+}
+
+/// A TCP connection's hello: who sent it and what closes the connection
+/// once it authenticated.
+pub(crate) struct Caller {
+    pub(crate) from: IpAddr,
+    pub(crate) conn: ConnId,
+    pub(crate) close: Arc<Notify>,
+}
+
+/// What a hello's credential matched.
+enum Matched {
+    Device(DeviceName),
+    /// The open code at this index.
+    Code(usize),
+}
+
 impl Devices {
     /// The registry in `path`, empty when the file is missing. A file that
     /// others may read is refused.
@@ -114,8 +154,10 @@ impl Devices {
             lifetime: CODE_LIFETIME,
             state: Mutex::new(State {
                 records,
+                unsaved: false,
                 codes: Vec::new(),
                 failures: 0,
+                strikes: HashMap::new(),
                 default_role,
                 listening: None,
                 live: HashMap::new(),
@@ -169,82 +211,140 @@ impl Devices {
             addresses: listening.addresses,
             role,
             expires_at,
-            notice: format!(
-                "A device paired with this code acts as {member} on {daemon}: it runs turns on this \
-                 daemon's harness accounts and inference keys. Pair it only for {member}'s own use.",
-                member = self.member,
-                daemon = self.daemon,
-            ),
+            notice: notice(role, &self.member, &self.daemon),
         })
     }
 
     /// Authenticates a hello on TCP: a device's token, or a pairing proof
-    /// for the certificate `fingerprint`. The caller waits before it answers
-    /// a refusal.
+    /// for the certificate `fingerprint`, which uses up the code. Under the
+    /// same lock it records the connection, so a revoke that follows closes
+    /// it. The caller waits before it answers a refusal.
     pub(crate) fn authenticate(
         &self,
         hello: &ClientHello,
         fingerprint: &Fingerprint,
+        caller: Caller,
     ) -> Result<Authenticated, Refusal> {
-        let unauthenticated = || {
-            (
-                ErrorCode::Unauthenticated,
-                "this device is not paired with the server, or was revoked: pair it again"
-                    .to_owned(),
-            )
+        let mut guard = self.state();
+        let state = &mut *guard;
+        let matched = self.check(state, hello, fingerprint, caller.from)?;
+        let authenticated = match matched {
+            Matched::Device(device) => {
+                let record = state.records.get_mut(&device).ok_or_else(unauthenticated)?;
+                // Written at most once a minute, by `flush`.
+                record.last_seen = Some(Timestamp(now_ms()));
+                state.unsaved = true;
+                Authenticated {
+                    role: record.role,
+                    device,
+                    paired: None,
+                }
+            }
+            Matched::Code(at) => {
+                let pair = hello.pair.as_ref().ok_or_else(unauthenticated)?;
+                self.pair(state, at, pair.name.as_deref(), fingerprint)?
+            }
         };
+        state
+            .live
+            .entry(authenticated.device.clone())
+            .or_default()
+            .push((caller.conn, caller.close));
+        Ok(authenticated)
+    }
+
+    /// Whether a hello would authenticate, without using up its code or
+    /// recording anything but a failure: for a hello the server answers
+    /// only with the protocol versions.
+    pub(crate) fn recognizes(
+        &self,
+        hello: &ClientHello,
+        fingerprint: &Fingerprint,
+        from: IpAddr,
+    ) -> Result<(), Refusal> {
+        self.check(&mut self.state(), hello, fingerprint, from)
+            .map(drop)
+    }
+
+    fn check(
+        &self,
+        state: &mut State,
+        hello: &ClientHello,
+        fingerprint: &Fingerprint,
+        from: IpAddr,
+    ) -> Result<Matched, Refusal> {
         match (&hello.token, &hello.pair) {
             (Some(token), None) => {
                 let hash = sha256_hex(token.0.as_bytes());
-                let mut state = self.state();
-                let record = state
-                    .records
-                    .values_mut()
-                    .find(|r| r.token_sha256 == hash)
-                    .ok_or_else(unauthenticated)?;
-                record.last_seen = Some(Timestamp(now_ms()));
-                let (device, role) = (record.device.clone(), record.role);
-                // Only when it was seen is lost if this fails.
-                if let Err(e) = self.save(&state) {
-                    tracing::warn!("recording when {device} was last seen: {e}");
+                // Every record is compared, each in constant time.
+                let mut found = None;
+                for record in state.records.values() {
+                    if bool::from(record.token_sha256.as_bytes().ct_eq(hash.as_bytes())) {
+                        found = Some(record.device.clone());
+                    }
                 }
-                Ok(Authenticated {
-                    device,
-                    role,
-                    paired: None,
-                })
+                found.map(Matched::Device).ok_or_else(unauthenticated)
             }
-            (None, Some(pair)) => self.pair(&pair.proof, pair.name.as_deref(), fingerprint),
+            (None, Some(pair)) => self
+                .find_code(state, &pair.proof, fingerprint, Source::of(from))
+                .map(Matched::Code),
             _ => Err(unauthenticated()),
         }
     }
 
-    fn pair(
+    /// The open code `proof` was made from. A source with too many failures
+    /// is refused before its proof is tried.
+    fn find_code(
         &self,
+        state: &mut State,
         proof: &str,
-        name: Option<&str>,
         fingerprint: &Fingerprint,
-    ) -> Result<Authenticated, Refusal> {
-        let mut state = self.state();
-        let now = Instant::now();
-        state.codes.retain(|c| c.expires > now);
-        let Some(at) = state
-            .codes
-            .iter()
-            .position(|c| pairing::verify(&c.normal, fingerprint, Side::Client, proof))
-        else {
-            state.failures += 1;
-            if state.failures >= MAX_FAILURES {
-                tracing::warn!("{MAX_FAILURES} failed pairing attempts: every open code is void");
-                state.codes.clear();
-                state.failures = 0;
-            }
-            return Err((
+        source: Source,
+    ) -> Result<usize, Refusal> {
+        let invalid = || {
+            (
                 ErrorCode::InvalidCode,
                 "the pairing code is wrong, used or expired: make a new one with `bot pair`"
                     .to_owned(),
-            ));
+            )
         };
+        let now = Instant::now();
+        state.codes.retain(|c| c.expires > now);
+        state
+            .strikes
+            .retain(|_, (_, since)| now.duration_since(*since) < self.lifetime);
+        if state
+            .strikes
+            .get(&source)
+            .is_some_and(|(n, _)| *n >= PEER_FAILURES)
+        {
+            return Err(invalid());
+        }
+        if let Some(at) = state
+            .codes
+            .iter()
+            .position(|c| pairing::verify(&c.normal, fingerprint, Side::Client, proof))
+        {
+            return Ok(at);
+        }
+        state.strikes.entry(source).or_insert((0, now)).0 += 1;
+        state.failures += 1;
+        if state.failures >= MAX_FAILURES {
+            tracing::warn!("{MAX_FAILURES} failed pairing attempts: every open code is void");
+            state.codes.clear();
+            state.failures = 0;
+        }
+        Err(invalid())
+    }
+
+    /// Uses up the open code at `at` and records a device for it.
+    fn pair(
+        &self,
+        state: &mut State,
+        at: usize,
+        name: Option<&str>,
+        fingerprint: &Fingerprint,
+    ) -> Result<Authenticated, Refusal> {
         let code = state.codes.remove(at);
         let label = code
             .label
@@ -265,7 +365,7 @@ impl Devices {
                 last_seen: None,
             },
         );
-        if let Err(e) = self.save(&state) {
+        if let Err(e) = self.save(state) {
             state.records.remove(&device);
             return Err(internal(e));
         }
@@ -311,7 +411,7 @@ impl Devices {
                 format!("no paired device is called `{device}`"),
             ));
         };
-        if let Err(e) = self.save(&state) {
+        if let Err(e) = self.save(&mut state) {
             state.records.insert(device.clone(), record);
             return Err(internal(e));
         }
@@ -323,15 +423,6 @@ impl Devices {
         Ok(u32::try_from(live.len()).unwrap_or(u32::MAX))
     }
 
-    /// Records an open connection of `device`, which `close` ends.
-    pub(crate) fn attach(&self, device: &DeviceName, conn: ConnId, close: Arc<Notify>) {
-        self.state()
-            .live
-            .entry(device.clone())
-            .or_default()
-            .push((conn, close));
-    }
-
     /// Forgets a connection that ended, whichever device it was.
     pub(crate) fn detach(&self, conn: ConnId) {
         let mut state = self.state();
@@ -341,7 +432,20 @@ impl Devices {
         });
     }
 
-    fn save(&self, state: &State) -> Result<(), String> {
+    /// Writes when each device was last seen, if that changed since the
+    /// file was last written. It blocks on the disk.
+    pub(crate) fn flush(&self) {
+        let mut state = self.state();
+        if !state.unsaved {
+            return;
+        }
+        if let Err(e) = self.save(&mut state) {
+            // Only when devices were seen is lost.
+            tracing::warn!("recording when devices were last seen: {e}");
+        }
+    }
+
+    fn save(&self, state: &mut State) -> Result<(), String> {
         let file = File {
             devices: state.records.values().cloned().collect(),
         };
@@ -350,29 +454,57 @@ impl Devices {
         if let Some(dir) = self.path.parent() {
             crate::private_dir(dir).map_err(|e| e.to_string())?;
         }
-        crate::tls::write(&self.path, text.as_bytes(), 0o600).map_err(|e| e.to_string())
+        crate::tls::write(&self.path, text.as_bytes(), 0o600).map_err(|e| e.to_string())?;
+        state.unsaved = false;
+        Ok(())
     }
 }
 
-/// The registry file, empty when it is missing.
+/// The registry file, empty when it is missing. It must belong to the
+/// server's user and be readable by no one else.
 fn read(path: &Path) -> Result<File, String> {
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt as _;
     let shown = path.display();
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(File::default()),
         Err(e) => return Err(format!("{shown}: {e}")),
     };
-    let mode = std::fs::metadata(path)
-        .map_err(|e| format!("{shown}: {e}"))?
-        .permissions()
-        .mode();
-    if mode & 0o077 != 0 {
+    let meta = file.metadata().map_err(|e| format!("{shown}: {e}"))?;
+    if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
         return Err(format!(
-            "{shown} may be read by others: make it readable by its owner only (chmod 600)"
+            "{shown} must be yours and readable only by you; fix it with `chmod 600 {shown}`"
         ));
     }
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .map_err(|e| format!("{shown}: {e}"))?;
     serde_json::from_str(&text).map_err(|e| format!("{shown}: {e}"))
+}
+
+/// What the person making a code is told about the device it pairs.
+fn notice(role: DeviceRole, member: &Address, daemon: &str) -> String {
+    match role {
+        DeviceRole::Operator => format!(
+            "A device paired with this code is an operator: it acts as {member} on {daemon} with \
+             full control. It can change settings, run work as the daemon's user, and pair other \
+             devices, on this daemon's harness accounts and inference keys. Pair it only for \
+             {member}'s own use. For read-only access, such as a child's tablet, make an observer \
+             code instead (`bot pair --role observer`)."
+        ),
+        DeviceRole::Observer => format!(
+            "A device paired with this code is an observer: it can read what {daemon} shows \
+             {member}, and change nothing."
+        ),
+    }
+}
+
+pub(crate) fn unauthenticated() -> Refusal {
+    (
+        ErrorCode::Unauthenticated,
+        "this device is not paired with the server, or was revoked: pair it again".to_owned(),
+    )
 }
 
 /// A device name from `label` that no device has, and never `local`.
@@ -461,6 +593,18 @@ mod tests {
         }
     }
 
+    fn from(ip: &str) -> Caller {
+        Caller {
+            from: ip.parse().unwrap(),
+            conn: 0,
+            close: Arc::new(Notify::new()),
+        }
+    }
+
+    fn phone() -> Caller {
+        from("100.64.0.2")
+    }
+
     fn proof(code: &str, fingerprint: &Fingerprint) -> PairRequest {
         let code = pairing::normalize_code(code).unwrap();
         PairRequest {
@@ -477,16 +621,16 @@ mod tests {
         let code = devices.create_code(None, None).unwrap();
         assert_eq!(code.role, DeviceRole::Operator);
         let paired = devices
-            .authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp)
+            .authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, phone())
             .unwrap();
         let p = paired.paired.unwrap();
         assert_eq!(p.device.as_str(), "owen-s-iphone");
         let normal = pairing::normalize_code(&code.code).unwrap();
         assert!(pairing::verify(&normal, &fp, Side::Server, &p.proof));
-        let again = devices.authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp);
+        let again = devices.authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, phone());
         assert_eq!(again.err().map(|e| e.0), Some(ErrorCode::InvalidCode));
         let by_token = devices
-            .authenticate(&hello(Some(p.token.clone()), None), &fp)
+            .authenticate(&hello(Some(p.token.clone()), None), &fp, phone())
             .unwrap();
         assert_eq!(by_token.device, p.device);
         // The registry holds the hash, never the token, and is owner-only.
@@ -502,13 +646,13 @@ mod tests {
         let reopened = super::tests::devices(dir.path());
         assert!(
             reopened
-                .authenticate(&hello(Some(p.token), None), &fp)
+                .authenticate(&hello(Some(p.token), None), &fp, phone())
                 .is_ok()
         );
     }
 
     #[test]
-    fn a_proof_for_another_certificate_fails_and_ten_failures_void_the_codes() {
+    fn a_proof_for_another_certificate_fails_and_ten_failures_shut_out_only_their_address() {
         let dir = tempfile::tempdir().unwrap();
         let devices = devices(dir.path());
         let fp = Fingerprint::of(b"cert");
@@ -516,14 +660,128 @@ mod tests {
         let code = devices
             .create_code(Some(DeviceRole::Observer), Some("tablet".into()))
             .unwrap();
-        let refused = devices.authenticate(&hello(None, Some(proof(&code.code, &middle))), &fp);
+        let attacker = || from("2001:db8::1");
+        let refused = devices.authenticate(
+            &hello(None, Some(proof(&code.code, &middle))),
+            &fp,
+            attacker(),
+        );
         assert_eq!(refused.err().map(|e| e.0), Some(ErrorCode::InvalidCode));
         for _ in 0..9 {
             let wrong = Some(proof("0000-0000-0000-0000", &fp));
-            assert!(devices.authenticate(&hello(None, wrong), &fp).is_err());
+            assert!(
+                devices
+                    .authenticate(&hello(None, wrong), &fp, attacker())
+                    .is_err()
+            );
         }
-        let late = devices.authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp);
+        // The same /64 is refused even with the right proof, and nothing is
+        // used up.
+        let right = || hello(None, Some(proof(&code.code, &fp)));
+        let shut = devices.authenticate(&right(), &fp, from("2001:db8::99"));
+        assert_eq!(shut.err().map(|e| e.0), Some(ErrorCode::InvalidCode));
+        // The owner's phone, elsewhere, still pairs with the open code.
+        let paired = devices.authenticate(&right(), &fp, phone()).unwrap();
+        assert_eq!(paired.role, DeviceRole::Observer);
+    }
+
+    #[test]
+    fn a_thousand_failures_from_any_addresses_void_every_open_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = devices(dir.path());
+        let fp = Fingerprint::of(b"cert");
+        let code = devices.create_code(None, None).unwrap();
+        for n in 0..MAX_FAILURES {
+            let wrong = Some(proof("0000-0000-0000-0000", &fp));
+            let ip = format!("10.{}.{}.1", n / 256, n % 256);
+            assert!(
+                devices
+                    .authenticate(&hello(None, wrong), &fp, from(&ip))
+                    .is_err()
+            );
+        }
+        let late = devices.authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, phone());
         assert_eq!(late.err().map(|e| e.0), Some(ErrorCode::InvalidCode));
+    }
+
+    #[test]
+    fn last_seen_is_kept_in_memory_until_it_is_flushed() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = devices(dir.path());
+        let fp = Fingerprint::of(b"cert");
+        let code = devices.create_code(None, None).unwrap();
+        let token = devices
+            .authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, phone())
+            .unwrap()
+            .paired
+            .unwrap()
+            .token;
+        let path = dir.path().join("server/devices.json");
+        let before = std::fs::read_to_string(&path).unwrap();
+        devices
+            .authenticate(&hello(Some(token), None), &fp, phone())
+            .unwrap();
+        assert!(devices.list()[0].last_seen.is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        devices.flush();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("last_seen")
+        );
+    }
+
+    #[test]
+    fn a_connection_that_authenticates_is_closed_by_a_revoke_that_follows() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = devices(dir.path());
+        let fp = Fingerprint::of(b"cert");
+        let code = devices.create_code(None, None).unwrap();
+        let close = Arc::new(Notify::new());
+        let caller = Caller {
+            close: Arc::clone(&close),
+            ..phone()
+        };
+        let device = devices
+            .authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, caller)
+            .unwrap()
+            .device;
+        assert_eq!(devices.revoke(&device), Ok(1));
+        // The permit `revoke` left is there to take.
+        let closed = close.notified();
+        tokio::pin!(closed);
+        assert!(closed.as_mut().enable());
+    }
+
+    #[test]
+    fn the_notice_says_what_an_operator_can_do_and_how_to_pair_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = devices(dir.path());
+        let operator = devices.create_code(None, None).unwrap().notice;
+        for words in [
+            "change settings",
+            "run work as the daemon's user",
+            "pair other devices",
+            "--role observer",
+        ] {
+            assert!(operator.contains(words), "{operator}");
+        }
+        let observer = devices
+            .create_code(Some(DeviceRole::Observer), None)
+            .unwrap()
+            .notice;
+        assert!(observer.contains("change nothing"), "{observer}");
+    }
+
+    #[test]
+    fn a_registry_others_may_read_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        std::fs::write(&path, "{\"devices\":[]}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read(&path).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(read(&path).is_ok());
     }
 
     #[test]
@@ -537,7 +795,7 @@ mod tests {
             hello(Some(token.clone()), None),
             hello(Some(token), Some(proof("0000-0000-0000-0000", &fp))),
         ] {
-            let refused = devices.authenticate(&h, &fp);
+            let refused = devices.authenticate(&h, &fp, phone());
             assert_eq!(refused.err().map(|e| e.0), Some(ErrorCode::Unauthenticated));
         }
     }
@@ -550,7 +808,7 @@ mod tests {
         let fp = Fingerprint::of(b"cert");
         let code = devices.create_code(None, None).unwrap();
         std::thread::sleep(Duration::from_millis(40));
-        let late = devices.authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp);
+        let late = devices.authenticate(&hello(None, Some(proof(&code.code, &fp))), &fp, phone());
         assert_eq!(late.err().map(|e| e.0), Some(ErrorCode::InvalidCode));
     }
 
