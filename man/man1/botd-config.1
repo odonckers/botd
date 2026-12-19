@@ -1,0 +1,42 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-config 1 "" botd "botd manual"
+.SH NAME
+botd\-config \- Read, change and check configuration
+.SH SYNOPSIS
+\fBbotd config\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Read, change and check configuration
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+botd\-config\-path(1)
+Print a botd directory, or all five
+.TP
+botd\-config\-get(1)
+Print a key\*(Aqs effective value and the layer it came from
+.TP
+botd\-config\-set(1)
+Validate a value, then write it to config.toml, or to a bot or preset file, in place
+.TP
+botd\-config\-unset(1)
+Remove a key from config.toml, or from a bot or preset file, so its default applies
+.TP
+botd\-config\-check(1)
+Validate the configuration, or one config, bot, preset or .botd.toml file
+.TP
+botd\-config\-schema(1)
+Print the schema
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

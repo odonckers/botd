@@ -1,4 +1,4 @@
-//! `bot pair`, `bot host add` and `bot devices`: pairing a device with a
+//! `botd pair`, `botd host add` and `botd devices`: pairing a device with a
 //! daemon over TCP, and seeing and revoking the devices paired with one.
 
 use std::process::ExitCode;
@@ -42,7 +42,7 @@ enum RoleArg {
 #[derive(Subcommand)]
 pub enum HostCommand {
     /// Add a daemon on another machine to `[hosts]` as `NAME`: pair with it
-    /// over TCP from the pairing URI `bot pair` printed there, or reach it
+    /// over TCP from the pairing URI `botd pair` printed there, or reach it
     /// over SSH with `--ssh`.
     Add(HostAdd),
 }
@@ -50,11 +50,11 @@ pub enum HostCommand {
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("how").required(true).args(["uri", "ssh"])))]
 pub struct HostAdd {
-    /// The name of the host in `[hosts]`, as `bot --host NAME` takes it.
+    /// The name of the host in `[hosts]`, as `botd --host NAME` takes it.
     name: String,
     /// The pairing URI, `botd-pair://<host>:<port>?code=…&fp=…`.
     uri: Option<String>,
-    /// Reach the daemon with `ssh <SSH> bot bridge` in place of pairing.
+    /// Reach the daemon with `ssh <SSH> botd bridge` in place of pairing.
     #[arg(long, value_name = "HOST")]
     ssh: Option<String>,
     /// What the daemon calls this device. Defaults to this machine's host
@@ -76,12 +76,12 @@ pub struct Devices {
 enum DevicesCommand {
     /// Forget a device and close its connections. It must pair again.
     Revoke {
-        /// The device's name, as `bot devices` lists it.
+        /// The device's name, as `botd devices` lists it.
         device: String,
     },
 }
 
-/// `bot pair`: makes a one-time code and prints it with its pairing URI and
+/// `botd pair`: makes a one-time code and prints it with its pairing URI and
 /// a QR code of the URI.
 pub fn pair_device(args: &Pair, flags: &[String]) -> ExitCode {
     let role = args.role.map(|r| match r {
@@ -168,11 +168,11 @@ fn host_name() -> String {
         .into_owned()
 }
 
-/// `bot host add`: pairs with the daemon the URI names, keeps what pairing
+/// `botd host add`: pairs with the daemon the URI names, keeps what pairing
 /// gave in the credentials file, and adds a TCP route to `[hosts.<name>]`.
 pub fn host(command: HostCommand, flags: &[String]) -> ExitCode {
     let HostCommand::Add(args) = command;
-    let (paths, config) = match crate::serve::load("bot", flags) {
+    let (paths, config) = match crate::serve::load("botd", flags) {
         Ok((paths, effective)) => (paths, effective.config),
         Err(code) => return code,
     };
@@ -189,12 +189,12 @@ pub fn host(command: HostCommand, flags: &[String]) -> ExitCode {
     }
     if let Some(ssh) = &args.ssh {
         let route = format!(
-            r#"{{ kind = "bridge", command = ["ssh", {}, "bot", "bridge"] }}"#,
+            r#"{{ kind = "bridge", command = ["ssh", {}, "botd", "bridge"] }}"#,
             quoted(ssh)
         );
         let code = add_route(&paths, &config, &args.name, &route);
         if code == ExitCode::SUCCESS {
-            println!("`bot --host {}` connects over `ssh {ssh}`.", args.name);
+            println!("`botd --host {}` connects over `ssh {ssh}`.", args.name);
         }
         return code;
     }
@@ -236,7 +236,7 @@ pub fn host(command: HostCommand, flags: &[String]) -> ExitCode {
         "an operator"
     };
     println!(
-        "Paired with {} as `{}`, {role}. `bot --host {}` connects over TCP.",
+        "Paired with {} as `{}`, {role}. `botd --host {}` connects over TCP.",
         paired.server, paired.credential.device, args.name
     );
     ExitCode::SUCCESS
@@ -286,7 +286,7 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| format!("\"{text}\""))
 }
 
-/// `bot devices`: lists the paired devices, or revokes one.
+/// `botd devices`: lists the paired devices, or revokes one.
 pub fn devices(args: Devices, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
         if let Some(DevicesCommand::Revoke { device }) = args.command {
@@ -301,7 +301,7 @@ pub fn devices(args: Devices, flags: &[String]) -> ExitCode {
             return Ok(());
         }
         if devices.is_empty() {
-            eprintln!("No device is paired. `bot pair` makes a code to pair one.");
+            eprintln!("No device is paired. `botd pair` makes a code to pair one.");
         }
         for d in devices {
             let role = match d.role {

@@ -396,7 +396,6 @@ async fn a_second_server_with_another_data_directory_leaves_a_live_socket_alone(
         project_root: None,
         env: &[],
         flags: &["store.durability=normal".to_owned()],
-        key_names: None,
     })
     .unwrap()
     .config;

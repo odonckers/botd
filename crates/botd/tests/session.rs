@@ -1,4 +1,4 @@
-//! The server, the client runtime and `bot new`, `bot decide` and
+//! The server, the client runtime and `botd new`, `botd decide` and
 //! `botd` together, on a temporary XDG tree, with the fake harness
 //! as a real child process.
 
@@ -40,10 +40,6 @@ complete
 ";
 
 impl Home {
-    fn bot(&self, args: &[&str]) -> Output {
-        self.run(env!("CARGO_BIN_EXE_bot"), args)
-    }
-
     fn botd(&self, args: &[&str]) -> Output {
         self.run(env!("CARGO_BIN_EXE_botd"), args)
     }
@@ -85,7 +81,6 @@ async fn serve_with(
         project_root: None,
         env: &[],
         flags: &[],
-        key_names: None,
     })
     .unwrap()
     .config;
@@ -165,7 +160,7 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
     std::fs::create_dir(&project).unwrap();
     let (stop, served) = serve(&home).await;
 
-    let new = home.bot(&[
+    let new = home.botd(&[
         "new",
         "--project",
         project.to_str().unwrap(),
@@ -224,8 +219,8 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
     assert_eq!(view.sync, SyncState::Live);
     drop(view);
 
-    // `bot decide` lists it and answers it by a prefix of its id.
-    let listed = home.bot(&["decide"]);
+    // `botd decide` lists it and answers it by a prefix of its id.
+    let listed = home.botd(&["decide"]);
     let (out, err) = text(&listed);
     assert!(listed.status.success(), "{err}");
     assert!(out.contains(&request.to_string()), "{out}");
@@ -234,10 +229,10 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
         "{out}"
     );
     let prefix = &request.to_string()[..8];
-    let wrong = home.bot(&["decide", prefix, "maybe"]);
+    let wrong = home.botd(&["decide", prefix, "maybe"]);
     assert!(!wrong.status.success());
     assert!(text(&wrong).1.contains("allow, deny"), "{}", text(&wrong).1);
-    let answered = home.bot(&["decide", prefix, "allow"]);
+    let answered = home.botd(&["decide", prefix, "allow"]);
     assert!(answered.status.success(), "{}", text(&answered).1);
 
     // The turn settles with the fake's reply, in both mirrors.
@@ -267,7 +262,7 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
     .unwrap();
 
     // A second session on the same folder reuses the project.
-    let again = home.bot(&["new", "--project", project.to_str().unwrap()]);
+    let again = home.botd(&["new", "--project", project.to_str().unwrap()]);
     assert!(again.status.success(), "{}", text(&again).1);
     let view = tokio::time::timeout(
         PATIENCE,
@@ -318,7 +313,7 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_person_who_runs_bot_session_with_a_server_up_is_pointed_to_attach_and_ask() {
+async fn a_person_who_runs_botd_session_with_a_server_up_is_pointed_to_botui_and_ask() {
     let home = Home::new();
     let (stop, task) = serve(&home).await;
     let id = "4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b";
@@ -331,11 +326,11 @@ async fn a_person_who_runs_bot_session_with_a_server_up_is_pointed_to_attach_and
         if args[1] == "send" {
             args.push("hello");
         }
-        let out = home.bot(&args);
+        let out = home.botd(&args);
         let (stdout, stderr) = text(&out);
         assert!(!out.status.success(), "{args:?}: {stdout}");
         assert!(
-            stderr.contains("for a bot's agent") && stderr.contains("bot attach --session"),
+            stderr.contains("for a bot's agent") && stderr.contains("botui attach --session"),
             "{args:?}: {stderr}"
         );
     }
@@ -373,88 +368,32 @@ async fn an_idle_client_stays_connected() {
     served.await.unwrap();
 }
 
+/// The first start gives the person chief, `botd bots` lists it, and chief's
+/// standing thread is no session: `botd sessions` leaves it out.
 #[tokio::test(flavor = "multi_thread")]
-async fn attach_finds_a_session_by_a_prefix_of_its_id() {
-    let home = Home::new();
-    let project = home.path().join("demo");
-    std::fs::create_dir(&project).unwrap();
-    let (stop, served) = serve(&home).await;
-
-    let new = home.bot(&["new", "--project", project.to_str().unwrap(), "hello"]);
-    let (out, err) = text(&new);
-    assert!(new.status.success(), "{err}");
-    let thread = out.trim().to_owned();
-
-    let unknown = home.bot(&["attach", "--session", "ffffffff"]);
-    assert!(!unknown.status.success());
-    assert!(
-        text(&unknown).1.contains("no session has the id ffffffff"),
-        "{}",
-        text(&unknown).1
-    );
-
-    // Found by its prefix, then refused only because a test has no terminal.
-    let found = home.bot(&["attach", "--session", &thread[..8]]);
-    assert!(!found.status.success());
-    let (_, err) = text(&found);
-    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
-
-    let both = home.bot(&["attach", "--session", "a", "--thread", "b"]);
-    assert_eq!(both.status.code(), Some(2), "{}", text(&both).1);
-
-    stop.send(()).unwrap();
-    served.await.unwrap();
-}
-
-/// The first start gives the person chief, `bot bots` lists it, and chief's
-/// standing thread is no session: `bot sessions` leaves it out and
-/// `bot attach` opens it by the bot's name.
-#[tokio::test(flavor = "multi_thread")]
-async fn bots_lists_chief_and_attach_finds_its_standing_thread() {
+async fn bots_lists_chief_and_sessions_leaves_its_standing_thread_out() {
     let home = Home::new();
     let (stop, served) = serve(&home).await;
 
-    let bots = home.bot(&["bots"]);
+    let bots = home.botd(&["bots"]);
     let (out, err) = text(&bots);
     assert!(bots.status.success(), "{err}");
     assert!(out.starts_with("chief  idle  "), "{out}");
     assert!(out.contains("(default)"), "{out}");
 
-    let json = home.bot(&["bots", "--json"]);
+    let json = home.botd(&["bots", "--json"]);
     let listed: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(listed.len(), 1);
     let thread = listed[0]["standing_thread"].as_str().unwrap().to_owned();
     assert!(out.contains(&thread), "{out}");
 
-    let sessions = home.bot(&["sessions"]);
+    let sessions = home.botd(&["sessions"]);
     assert!(
         text(&sessions).1.contains("no sessions"),
         "{}",
         text(&sessions).1
     );
     assert_eq!(text(&sessions).0, "");
-
-    let unknown = home.bot(&["attach", "scout"]);
-    assert!(!unknown.status.success());
-    let (_, err) = text(&unknown);
-    assert!(
-        err.contains("no bot is called scout; the bots are chief"),
-        "{err}"
-    );
-
-    // Found by the bot's name, then refused only because a test has no
-    // terminal. The command it points a script to takes the same id.
-    let found = home.bot(&["attach", "chief"]);
-    assert!(!found.status.success());
-    let (_, err) = text(&found);
-    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
-    let by_id = home.bot(&["attach", "--session", &thread]);
-    assert!(!by_id.status.success());
-    let (_, err) = text(&by_id);
-    assert!(err.contains(&format!("bot ask -r {thread}")), "{err}");
-
-    let clash = home.bot(&["attach", "chief", "--thread", "b"]);
-    assert_eq!(clash.status.code(), Some(2), "{}", text(&clash).1);
 
     stop.send(()).unwrap();
     served.await.unwrap();
@@ -474,7 +413,7 @@ async fn botd_status_shows_each_profiles_sessions_and_its_cap() {
         status()
     );
 
-    let new = home.bot(&["new", "--project", project.to_str().unwrap(), "hello"]);
+    let new = home.botd(&["new", "--project", project.to_str().unwrap(), "hello"]);
     assert!(new.status.success(), "{}", text(&new).1);
     let mut shell = client(&home).await.subscribe_shell();
     tokio::time::timeout(
@@ -501,7 +440,7 @@ async fn botd_status_shows_each_profiles_sessions_and_its_cap() {
 #[test]
 fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
     let home = Home::new();
-    let listed = home.bot(&["decide"]);
+    let listed = home.botd(&["decide"]);
     let (out, err) = text(&listed);
     assert!(listed.status.success(), "{err}");
     assert!(out.is_empty(), "{out}");
@@ -512,7 +451,7 @@ fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
         serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
     let pid = record["pid"].as_i64().unwrap();
 
-    let second = home.botd(&[]);
+    let second = home.botd(&["serve"]);
     assert_eq!(second.status.code(), Some(4), "{}", text(&second).1);
     assert!(text(&second).1.contains("another botd server is running"));
 
@@ -666,7 +605,7 @@ async fn a_snapshot_leaves_output_out_and_it_is_fetched_on_demand() {
         "started\ncommand cat big\ndone {output}\ncomplete\n---\nstarted\ncommand cat big\ndone {output}\ncomplete\n"
     );
     let (stop, served) = serve_with(&home, &script, botd_server::HEARTBEAT).await;
-    let new = home.bot(&["new", "--project", project.to_str().unwrap(), "cat it"]);
+    let new = home.botd(&["new", "--project", project.to_str().unwrap(), "cat it"]);
     assert!(new.status.success(), "{}", text(&new).1);
     let thread: ThreadId = text(&new).0.trim().parse().unwrap();
     let client = client(&home).await;
@@ -751,7 +690,7 @@ async fn a_thread_too_large_for_a_frame_fails_alone() {
     std::fs::create_dir(&project).unwrap();
     let (stop, served) = serve(&home).await;
     let client = client(&home).await;
-    let new = home.bot(&["new", "--project", project.to_str().unwrap()]);
+    let new = home.botd(&["new", "--project", project.to_str().unwrap()]);
     assert!(new.status.success(), "{}", text(&new).1);
     let thread: ThreadId = text(&new).0.trim().parse().unwrap();
 
@@ -854,36 +793,36 @@ async fn a_project_runs_with_its_own_agent_config_only_once_trusted() {
         serve_with(&home, "started\nsay hi\ncomplete\n", botd_server::HEARTBEAT).await;
 
     // A folder the server has no project for is refused.
-    let refused = home.bot(&["project", "trust", folder]);
+    let refused = home.botd(&["project", "trust", folder]);
     let (_, err) = text(&refused);
     assert!(!refused.status.success());
     assert!(err.contains("is not a project"), "{err}");
 
     // A new project is untrusted.
-    let new = home.bot(&["new", "--project", folder, "hi"]);
+    let new = home.botd(&["new", "--project", folder, "hi"]);
     assert!(new.status.success(), "{}", text(&new).1);
     assert_eq!(opened(&home, 1).await, ["untrusted"]);
 
-    let trust = home.bot(&["project", "trust", folder]);
+    let trust = home.botd(&["project", "trust", folder]);
     let (out, err) = text(&trust);
     assert!(trust.status.success(), "{err}");
     assert!(out.starts_with("trusted "), "{out}");
-    let again = home.bot(&["project", "trust", folder]);
+    let again = home.botd(&["project", "trust", folder]);
     assert!(
         text(&again).0.contains("already trusted"),
         "{:?}",
         text(&again)
     );
 
-    let new = home.bot(&["new", "--project", folder, "hi"]);
+    let new = home.botd(&["new", "--project", folder, "hi"]);
     assert!(new.status.success(), "{}", text(&new).1);
     assert_eq!(opened(&home, 2).await, ["untrusted", "trusted"]);
 
-    let untrust = home.bot(&["project", "untrust", folder]);
+    let untrust = home.botd(&["project", "untrust", folder]);
     let (out, err) = text(&untrust);
     assert!(untrust.status.success(), "{err}");
     assert!(out.starts_with("stopped trusting "), "{out}");
-    let new = home.bot(&["new", "--project", folder, "hi"]);
+    let new = home.botd(&["new", "--project", folder, "hi"]);
     assert!(new.status.success(), "{}", text(&new).1);
     assert_eq!(
         opened(&home, 3).await,
@@ -895,7 +834,7 @@ async fn a_project_runs_with_its_own_agent_config_only_once_trusted() {
 }
 
 /// A title and a project title are the person's or an agent's words, so
-/// `bot sessions` prints them without the controls that move a cursor.
+/// `botd sessions` prints them without the controls that move a cursor.
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_lists_a_title_with_no_control_characters() {
     let home = Home::new();
@@ -904,7 +843,7 @@ async fn sessions_lists_a_title_with_no_control_characters() {
     let (stop, served) = serve(&home).await;
 
     let hostile = "fix\u{1b}]0;owned\u{7} it\rnow";
-    let new = home.bot(&[
+    let new = home.botd(&[
         "new",
         "--project",
         project.to_str().unwrap(),
@@ -913,7 +852,7 @@ async fn sessions_lists_a_title_with_no_control_characters() {
         "hello",
     ]);
     assert!(new.status.success(), "{}", text(&new).1);
-    let listed = home.bot(&["sessions"]);
+    let listed = home.botd(&["sessions"]);
     let (out, err) = text(&listed);
     assert!(listed.status.success(), "{err}");
     assert!(out.contains("fix ]0;owned  it now"), "{out:?}");
@@ -926,7 +865,7 @@ async fn sessions_lists_a_title_with_no_control_characters() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_reached_through_a_bridge_sees_the_same_server() {
     let home = Home::new();
-    let bot = env!("CARGO_BIN_EXE_bot");
+    let bot = env!("CARGO_BIN_EXE_botd");
     home.write_config(&format!(
         r#"[hosts.far]
 routes = [
@@ -943,14 +882,14 @@ autostart = false
     ));
     let (stop, served) = serve(&home).await;
 
-    // The first route fails, so the second, through `bot bridge`, is used.
-    let bots = home.bot(&["--host", "far", "bots"]);
+    // The first route fails, so the second, through `botd bridge`, is used.
+    let bots = home.botd(&["--host", "far", "bots"]);
     let (out, err) = text(&bots);
     assert!(bots.status.success(), "{err}");
     assert!(out.starts_with("chief  idle  "), "{out}");
 
     // A bridge that fails says what its command printed.
-    let broken = home.bot(&["--host", "broken", "bots"]);
+    let broken = home.botd(&["--host", "broken", "bots"]);
     assert!(!broken.status.success());
     assert!(
         text(&broken).1.contains("no route to nas"),
@@ -959,7 +898,7 @@ autostart = false
     );
 
     // A folder here means nothing there, and some commands act here only.
-    let new = home.bot(&["--host", "far", "new", "hello"]);
+    let new = home.botd(&["--host", "far", "new", "hello"]);
     assert!(!new.status.success());
     assert!(
         text(&new)
@@ -968,7 +907,7 @@ autostart = false
         "{}",
         text(&new).1
     );
-    let config = home.bot(&["--host", "far", "config", "check"]);
+    let config = home.botd(&["--host", "far", "config", "check"]);
     assert!(!config.status.success());
     assert!(
         text(&config).1.contains("works on this machine only"),
@@ -976,7 +915,7 @@ autostart = false
         text(&config).1
     );
 
-    let unknown = home.bot(&["--host", "moon", "bots"]);
+    let unknown = home.botd(&["--host", "moon", "bots"]);
     assert!(!unknown.status.success());
     assert!(
         text(&unknown)

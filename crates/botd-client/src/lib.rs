@@ -5,7 +5,7 @@
 //! [`Client::connect`] opens the first [`Route`] that answers: the local
 //! socket, starting a server first when none answers and
 //! [`ConnectOptions::autostart`] says how, or a bridge command such as
-//! `ssh nas bot bridge` that reaches a server on another machine. The connection
+//! `ssh nas botd bridge` that reaches a server on another machine. The connection
 //! then lives in a background task that reconnects with capped, jittered
 //! backoff when the stream drops or goes silent, and resubscribes every
 //! open [`Subscription`] with its mirror's cursor. A mirror is a snapshot
@@ -117,7 +117,7 @@ impl fmt::Display for ConnectError {
             Self::CertificateChanged(changed) => changed.fmt(f),
             Self::AuthFailed { message } => write!(
                 f,
-                "the server did not take this device's token: {message}. Pair again with `bot host add`"
+                "the server did not take this device's token: {message}. Pair again with `botd host add`"
             ),
             Self::PairingFailed { message } => write!(f, "pairing failed: {message}"),
         }

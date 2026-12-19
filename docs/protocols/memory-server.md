@@ -14,7 +14,7 @@ Serve HTTP/1.1 with JSON bodies on one of the ways in that [Transport](../specs/
 
 ## 2. Say what you offer
 
-Answer `GET /v1/capabilities` with the versions you follow and the calls you serve, as [Capabilities](../specs/memory.md#capabilities) says. botd needs `prime` and `remember`. A call you leave out answers `501`, and `bot memory` hides it.
+Answer `GET /v1/capabilities` with the versions you follow and the calls you serve, as [Capabilities](../specs/memory.md#capabilities) says. botd needs `prime` and `remember`. A call you leave out answers `501`, and `botd memory` hides it.
 
 ## 3. Answer a priming
 
@@ -33,25 +33,25 @@ Set `memory.server` in `config.toml` to your socket's path or your loopback URL,
 server = "/run/user/1000/mymemory.sock"
 ```
 
-For a TCP server, give botd each bot's token with `bot memory login <bot>`. [`bot memory`](../commands.md#bot-memory) covers the client side.
+For a TCP server, give botd each bot's token with `botd memory login <bot>`. [`botd memory`](../commands.md#botd-memory) covers the client side.
 
 ## 6. Check it
 
 Run the protocol's checks against your server:
 
 ```sh
-bot memory check /run/user/1000/mymemory.sock
+botd memory check /run/user/1000/mymemory.sock
 ```
 
-It sends every call you list, with good input and bad, and prints each rule as `pass`, `FAIL` or `skip` with one line of why. It exits 1 when a rule fails, so it can run in your server's tests. It writes only as the agent `botd-check`, and forgets what it wrote when you offer `forget`. [`bot memory check`](../commands.md#bot-memory-check) lists every rule.
+It sends every call you list, with good input and bad, and prints each rule as `pass`, `FAIL` or `skip` with one line of why. It exits 1 when a rule fails, so it can run in your server's tests. It writes only as the agent `botd-check`, and forgets what it wrote when you offer `forget`. [`botd memory check`](../commands.md#botd-memory-check) lists every rule.
 
 Then send a message to a bot, and read the steps botd took:
 
 ```sh
-bot log
+botd log
 ```
 
-A turn your server primed and recorded shows no memory steps marked as failed or dropped. `bot memory list <bot>` reads the bot's mind back through your server, for the calls you offer.
+A turn your server primed and recorded shows no memory steps marked as failed or dropped. `botd memory list <bot>` reads the bot's mind back through your server, for the calls you offer.
 
 ## Build it in Rust
 

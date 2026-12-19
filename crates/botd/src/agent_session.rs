@@ -1,5 +1,5 @@
-//! What a bot's agent does with plain sessions through `bot`: `bot new`,
-//! `bot sessions` and `bot session show`, `send` and `stop`. Each is one
+//! What a bot's agent does with plain sessions through `botd`: `botd new`,
+//! `botd sessions` and `botd session show`, `send` and `stop`. Each is one
 //! `agent_command` request to the server, which checks it against the bot's
 //! access and may hold it for the person.
 
@@ -33,7 +33,7 @@ pub enum Command {
 
 #[derive(Args)]
 pub struct Show {
-    /// The session's id, whole, as `bot sessions` prints it.
+    /// The session's id, whole, as `botd sessions` prints it.
     session: ThreadId,
     /// How many messages at most, from 1 to 50.
     #[arg(long, value_name = "N")]
@@ -45,7 +45,7 @@ pub struct Show {
 
 #[derive(Args)]
 pub struct Send {
-    /// The session's id, whole, as `bot sessions` prints it.
+    /// The session's id, whole, as `botd sessions` prints it.
     session: ThreadId,
     /// The message. Read from standard input for `-`, or when it is not a
     /// terminal and no words are given.
@@ -54,11 +54,11 @@ pub struct Send {
 
 #[derive(Args)]
 pub struct Stop {
-    /// The session's id, whole, as `bot sessions` prints it.
+    /// The session's id, whole, as `botd sessions` prints it.
     session: ThreadId,
 }
 
-/// Runs the command of `bot` that `tool` names and reads its answer as `T`.
+/// Runs the command of `botd` that `tool` names and reads its answer as `T`.
 /// A refusal is a failure whose message is the sentence the server gave.
 pub(crate) async fn agent_command<T: DeserializeOwned>(
     client: &Client,
@@ -82,7 +82,7 @@ pub(crate) fn print_waiting(decision: DecisionId) {
     );
 }
 
-/// `bot new` from a bot's agent: the server opens the session as the bot,
+/// `botd new` from a bot's agent: the server opens the session as the bot,
 /// if the bot's `sessions` allows it and the person says yes where its
 /// `ask_before` says so. The session runs in no wider a mode than the bot.
 pub(crate) async fn new(
@@ -108,7 +108,7 @@ pub(crate) async fn new(
     Ok(())
 }
 
-/// `bot sessions` from a bot's agent: the server lists the plain sessions
+/// `botd sessions` from a bot's agent: the server lists the plain sessions
 /// the bot's `sessions` lets it see, which are all of them or none.
 pub(crate) async fn list(client: &Client, json: bool) -> Result<(), Failed> {
     let SessionList { sessions } =
@@ -152,8 +152,8 @@ pub fn session(command: Command, flags: &[String]) -> ExitCode {
     run(flags, async move |client| {
         if client.role() != Role::Agent {
             return Err(fail(
-                "`bot session` is for a bot's agent. Open a session with `bot attach --session \
-                 <id>`, or send a message and read the reply with `bot ask -r <id>`",
+                "`botd session` is for a bot's agent. Open a session in botui with `botui attach --session \
+                 <id>`, or send a message and read the reply with `botd ask -r <id>`",
             ));
         }
         match (command, message) {

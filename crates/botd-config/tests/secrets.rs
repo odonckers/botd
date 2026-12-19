@@ -46,7 +46,6 @@ fn load(paths: &XdgPaths, env: &[(&str, &str)], flags: &[String]) -> Result<Effe
         project_root: None,
         env: &env,
         flags,
-        key_names: None,
     })
 }
 

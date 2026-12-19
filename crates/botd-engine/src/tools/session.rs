@@ -1,5 +1,5 @@
 //! `start_session` and `list_sessions`: a bot's agent opens a plain session
-//! on a project, or lists the plain sessions, through `bot`.
+//! on a project, or lists the plain sessions, through `botd`.
 //!
 //! What the bot may do is its `sessions` key: `start` opens sessions and
 //! `manage` also lists them. A session a bot opens is an ordinary plain
@@ -194,7 +194,7 @@ impl Engine {
                 caller,
                 tool,
                 ToolError::Refused(format!(
-                    "No plain session has the id {id}. `bot sessions` lists them."
+                    "No plain session has the id {id}. `botd sessions` lists them."
                 )),
             ),
         }

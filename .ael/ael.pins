@@ -1725,7 +1725,7 @@
           "signature_hash": "747c82eeae1cec1ef95228ce597bad1cab2cad8496ac77728829850d6b38f3da",
           "body_hash": "ee8cc9b846521f21274128eba2c249e247dc4004e8e0ab2dc25eed9db04bcd41"
         },
-        "crates::botd::tests::session::a_person_who_runs_bot_session_with_a_server_up_is_pointed_to_attach_and_ask": {
+        "crates::botd::tests::session::a_person_who_runs_botd_session_with_a_server_up_is_pointed_to_botui_and_ask": {
           "file": "crates/botd/tests/session.rs",
           "signature_hash": "93c07a72cfe5f2a3b3b8cc0e9191d40836bb70b92d001348e1e6a70106366310",
           "body_hash": "0f3050f77c06187439404020212cf9ca8fcbcc5b9d125ef212a2a89513c67c43"

@@ -17,7 +17,6 @@ members = [
     "crates/botd-protocol",
     "crates/botd-server",
     "crates/botd-client",
-    "crates/botd-tui",
     "crates/botd",
 ]
 
@@ -52,7 +51,6 @@ botd-engine = { path = "crates/botd-engine", version = "0.2.0" }
 botd-protocol = { path = "crates/botd-protocol", version = "0.2.0" }
 botd-server = { path = "crates/botd-server", version = "0.2.0" }
 botd-client = { path = "crates/botd-client", version = "0.2.0" }
-botd-tui = { path = "crates/botd-tui", version = "0.2.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

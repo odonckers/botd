@@ -1,5 +1,4 @@
-//! The botd package: the `botd` daemon and the `bot` command, which share
-//! the code here.
+//! The botd package: the `botd` daemon and its command line, one binary.
 
 pub mod agent_session;
 pub mod ask;

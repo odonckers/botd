@@ -20,7 +20,6 @@ field_changed component.memory forbids[component.harness_bitloop]
 field_changed component.protocol forbids[component.harness_bitloop]
 field_changed component.server forbids[component.harness_bitloop]
 field_changed component.store forbids[component.harness_bitloop]
-field_changed component.tui forbids[component.harness_bitloop]
 field_changed component.vcs forbids[component.harness_bitloop]
 field_changed invariant.capabilities_are_honest scope
 field_changed invariant.instances_are_isolated scope
@@ -36,3 +35,49 @@ entity_removed operation.botmemd::service
 field_changed component.memory_server_package forbids[component.botmemd]
 field_changed operation.server::manage_members errors
 field_changed operation.server::manage_members post
+entity_removed assumption.rex_status_sequence_is_stable
+entity_removed component.rex
+entity_removed component.tui
+entity_removed config.tui::border
+entity_removed config.tui::panes
+entity_removed config.tui::rex
+entity_removed config.tui::tools
+entity_removed decision.focused_layout
+entity_removed decision.model_update_view
+entity_removed decision.rex_by_detection
+entity_removed decision.tools_are_the_users_own
+entity_removed invariant.every_action_is_in_the_action_table
+entity_removed invariant.no_literal_colors
+entity_removed invariant.optional_terminal_features_degrade
+entity_removed invariant.terminal_is_restored
+entity_removed invariant.ui_state_changes_only_in_update
+entity_removed invariant.view_is_fixed_by_its_command
+entity_removed operation.tui::attach
+entity_removed operation.tui::drive_terminal
+entity_removed operation.tui::open_tool
+entity_removed operation.tui::render
+entity_removed operation.tui::update
+entity_removed requirement.any_terminal_rex_first
+entity_removed requirement.lives_beside_terminal_tools
+entity_removed requirement.terminal_native_client
+entity_removed requirement.usable_at_phone_width
+entity_removed state.tui::app_model
+field_changed component.client forbids[component.tui]
+field_changed component.config forbids[component.tui]
+field_changed component.domain forbids[component.tui]
+field_changed component.engine forbids[component.tui]
+field_changed component.harness_acp forbids[component.tui]
+field_changed component.harness_api forbids[component.tui]
+field_changed component.harness_claude forbids[component.tui]
+field_changed component.harness_codex forbids[component.tui]
+field_changed component.harness_pi forbids[component.tui]
+field_changed component.memory forbids[component.tui]
+field_changed component.protocol forbids[component.tui]
+field_changed component.server forbids[component.tui]
+field_changed component.store forbids[component.tui]
+field_changed component.vcs forbids[component.tui]
+field_changed invariant.clients_see_only_the_wire scope
+field_changed invariant.engine_is_harness_blind scope
+field_changed operation.cli::ask post
+field_changed operation.cli::backup pre
+field_changed operation.client::connect post

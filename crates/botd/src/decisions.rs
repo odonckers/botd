@@ -1,4 +1,4 @@
-//! `bot decide`: the queue of what waits on you, and answering an item of it.
+//! `botd decide`: the queue of what waits on you, and answering an item of it.
 //!
 //! The queue is a harness's approvals and questions, the decisions agents
 //! raised with `raise_decision`, and the items botd raised to say something

@@ -34,7 +34,7 @@ fn a_worker_is_offered_only_the_tools_it_may_call() {
             AgentTool::WithdrawDecision
         ]
     );
-    // `configure`, `start_session` and `list_sessions` are for a bot's `bot`
+    // `configure`, `start_session` and `list_sessions` are for a bot's `botd`
     // calls from its shell, not endpoint tools.
     for tool in [
         AgentTool::Configure,

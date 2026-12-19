@@ -248,7 +248,6 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
         ["store", "durability"] => format!("{:?}", config.store.durability),
         ["store", "database"] => format!("{:?}", config.store.database),
         ["store", "postgres_bin"] => format!("{:?}", config.store.postgres_bin),
-        ["tui", "rex"] => format!("{:?}", config.tui.rex),
         ["profiles", name, "harness"] => format!("{:?}", config.profiles.get(name)?.harness),
         ["profiles", name, "provider"] => {
             format!("{:?}", config.profiles.get(name)?.settings.provider)

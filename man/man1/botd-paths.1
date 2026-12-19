@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-paths 1 "" botd "botd manual"
+.SH NAME
+botd\-paths \- Show where botd\*(Aqs files are on this machine
+.SH SYNOPSIS
+\fBbotd paths\fR [\fB\-c \fR] [\fB\-\-json\fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Show where botd\*(Aqs files are on this machine
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-json\fR
+Print JSON
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

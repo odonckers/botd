@@ -1,4 +1,4 @@
-//! `bot project`, which changes what the server holds about a project.
+//! `botd project`, which changes what the server holds about a project.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -44,7 +44,7 @@ pub fn run_command(command: Command, flags: &[String]) -> ExitCode {
             .find(|p| Path::new(&p.root) == root)
             .ok_or_else(|| {
                 fail(format!(
-                    "{} is not a project on this server; start a session there with `bot new` first",
+                    "{} is not a project on this server; start a session there with `botd new` first",
                     root.display()
                 ))
             })?;

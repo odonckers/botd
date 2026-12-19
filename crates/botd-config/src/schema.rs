@@ -1,7 +1,7 @@
 //! The schema: every key of every file, declared once.
 //!
 //! Each `table!` block declares a Rust struct and, from the same lines, the
-//! [`KeyDef`] list that validation, `bot config`, the JSON Schema and the docs
+//! [`KeyDef`] list that validation, `botd config`, the JSON Schema and the docs
 //! page read. [`CONFIG`], [`PROJECT`], [`BOT`] and [`PRESET`] arrange the
 //! tables into the shape of each file.
 
@@ -164,7 +164,7 @@ table! {
     Server {
         /// TCP addresses to listen on with TLS, in addition to the local socket, such as
         /// `"0.0.0.0:7443"` or a tailnet address. Empty means no TCP listener. A device pairs
-        /// with `bot pair` before it can connect.
+        /// with `botd pair` before it can connect.
         listen: Vec<HostPort> = "[]", Boot, Machine, OUTSIDE;
         /// The daemon's name, the part after the `@` in every address on this daemon, such as
         /// `home-mac` in `chief@home-mac`, and the name clients show for this server. Empty
@@ -175,7 +175,7 @@ table! {
         /// Changing it changes the address of every person and bot on the daemon.
         name: String = r#""""#, Boot, Machine, OUTSIDE;
         /// The role a newly paired device gets: `operator` (can do everything) or `observer`
-        /// (can read, cannot change anything). `bot pair --role` overrides it.
+        /// (can read, cannot change anything). `botd pair --role` overrides it.
         default_device_role: DeviceRole = r#""operator""#, Live, Machine, OUTSIDE;
         /// Keep the machine from sleeping while any turn is running.
         keep_awake: bool = "true", Live, Machine, OUTSIDE;
@@ -200,8 +200,8 @@ table! {
         /// The directory with `initdb`, `postgres` and `pg_ctl` for the managed database, which
         /// must be PostgreSQL 16 or newer. Empty means botd looks on `PATH`, where `pg_config
         /// --bindir` points, in `/usr/lib/postgresql/*/bin` and in Homebrew's `postgresql@*/bin`,
-        /// and uses the first that has all three, the newest version first. `bot backup` and
-        /// `bot restore` also use `pg_dump` and `pg_restore` from that directory, and with a URL
+        /// and uses the first that has all three, the newest version first. `botd backup` and
+        /// `botd restore` also use `pg_dump` and `pg_restore` from that directory, and with a URL
         /// for `store.database` they look there for the ones of the server's version or newer.
         postgres_bin: MaybePath = r#""""#, Boot, Machine, OUTSIDE;
         /// `full` flushes each commit to disk before it is acknowledged, so an accepted task
@@ -388,94 +388,9 @@ table! {
 }
 
 table! {
-    /// `[tui]`. Read by the client.
-    Tui {
-        /// Rex integration: `auto` uses Rex when `REX_BLOCK` is set.
-        /// `off` never uses it.
-        rex: Rex = r#""auto""#, Boot, Machine, Free;
-        /// Capture mouse clicks and scrolling. Turn it off to let the terminal select text.
-        mouse: bool = "true", Live, Machine, Free;
-        /// The lines drawn around the conversation, the composer and the task pane: `rounded`,
-        /// `plain`, `thick`, `double`, or `none` for no lines at all.
-        border: Border = r#""rounded""#, Live, Machine, Free;
-        /// How the panes sit together: `boxed` draws a box around each pane, `relaxed` adds a
-        /// space around each box, and `compact` draws only one line between panes.
-        panes: Panes = r#""boxed""#, Live, Machine, Free;
-        /// `wide` (panels side by side), `narrow` (one panel at a time with a tab bar), or `auto`.
-        layout: Layout = r#""auto""#, Live, Machine, Free;
-        /// With `layout = "auto"`, use the narrow layout when the terminal is narrower than this
-        /// many columns.
-        narrow_below: u16 = "100", Live, Machine, Free;
-        /// Tool calls in the transcript: `show_all`, `hide_successful` or `hide_all`.
-        tool_calls: ToolCalls = r#""show_all""#, Live, Machine, Free;
-        /// `unified` or `split` (old and new side by side, in the wide layout only).
-        diff_layout: DiffLayout = r#""unified""#, Live, Machine, Free;
-        /// Hide changes that only touch whitespace.
-        diff_ignore_whitespace: bool = "false", Live, Machine, Free;
-        /// Wrap long lines in the transcript. Off, long lines scroll sideways.
-        word_wrap: bool = "true", Live, Machine, Free;
-        /// `24h` or `12h`.
-        time_format: TimeFormat = r#""24h""#, Live, Machine, Free;
-        /// Order threads within a project by `updated` or `created`.
-        thread_sort: ThreadSort = r#""updated""#, Live, Machine, Free;
-        /// Ask before deleting a thread, reverting a checkpoint or cancelling a task.
-        confirm_destructive: bool = "true", Live, Machine, Held("it turns off the question before something is deleted, reverted or cancelled");
-    }
-}
-
-/// `keys.<context>.<action>`. Read by the client. A leaf of a map, not a
-/// table, so it is declared directly.
-pub const BINDING: KeyDef = KeyDef {
-    name: "<action>",
-    kind: <KeyBinding as ConfigValue>::KIND,
-    default: DefaultValue::Described("the action's default keys"),
-    applies: Applies::Live,
-    scope: Scope::Machine,
-    names_credential: false,
-    agent: Held("a binding can hide or remap the keys you rely on"),
-    doc: "The keys bound to an action in a context. An empty array unbinds the action.",
-};
-
-table! {
-    /// `[tools]`. Read by the client. The command line the TUI runs for each kind of tool, in the
-    /// folder of the thread on screen: in a split beside it under Rex, and elsewhere in the whole
-    /// terminal until the tool exits. `{file}` is a file you pick from the ones the thread
-    /// changed, or any path you type, and `{base}` the revision its changes start from. A tool that is not set has no action. The
-    /// editor is `$VISUAL` or `$EDITOR`.
-    Tools {
-        /// A diff viewer for the thread's changes, such as `git diff {base} | ydiff -s`.
-        diff: String = (? "not set"), Live, Machine, OUTSIDE;
-        /// A Git client, such as `lazygit`. Offered only in a Git repository.
-        git: String = (? "not set"), Live, Machine, OUTSIDE;
-        /// A Markdown reader, such as `leaf --watch {file}`.
-        markdown: String = (? "not set"), Live, Machine, OUTSIDE;
-        /// A file manager, such as `yazi`.
-        files: String = (? "not set"), Live, Machine, OUTSIDE;
-        /// A terminal browser for a link in the thread, such as `carbonyl {url}`.
-        browser: String = (? "not set"), Live, Machine, OUTSIDE;
-    }
-}
-
-table! {
-    /// `[notifications]`. Read by the client.
-    Notifications {
-        /// What to notify about: `decision` (something waits on you), `task_finished`,
-        /// `task_failed`, `turn_finished`, `turn_failed`.
-        events: Vec<NotifiedEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine, OUTSIDE;
-        /// Ring the terminal bell.
-        bell: bool = "true", Live, Machine, OUTSIDE;
-        /// Show an operating system notification, through `osascript` on macOS or `notify-send`
-        /// on Linux.
-        desktop: bool = "false", Live, Machine, OUTSIDE;
-        /// Do not notify about the thread that is on screen.
-        skip_when_visible: bool = "true", Live, Machine, OUTSIDE;
-    }
-}
-
-table! {
     /// `[notify]`. Read by the server.
     Notify {
-        /// What to notify about, as in `[notifications]`: `decision`, `task_finished`,
+        /// What to notify about: `decision`, `task_finished`,
         /// `task_failed`, `turn_finished`, `turn_failed`.
         events: Vec<NotifiedEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine, OUTSIDE;
         /// How long a focused front end may go without input before it counts as idle.
@@ -503,7 +418,7 @@ table! {
 table! {
     /// `[bots]`. Read by the server.
     Bots {
-        /// The bot that plain `bot`, `bot run` and `bot capture` use when none is named.
+        /// The bot that `botd run` and `botd capture` use when none is named.
         /// `chief` is the bot botd writes on first start. Empty means each command must
         /// name one. The name is checked against `bots/` when it is used, not when the
         /// file loads.
@@ -517,22 +432,22 @@ table! {
 }
 
 table! {
-    /// `[ask]`. Read by the client. How `bot ask` starts a session.
+    /// `[ask]`. Read by the client. How `botd ask` starts a session.
     Ask {
         /// After the first reply: `once` prints it and exits, `continue` waits in the terminal for
-        /// another question, `tui` opens the session in the TUI.
+        /// another question.
         mode: AskMode = r#""once""#, Live, Machine, Free;
         /// Where an ask runs: `scratch` (a folder of its own under botd's data directory) or
-        /// `here` (the project around the current directory, as `bot new` finds it).
-        run_in: AskIn = r#""scratch""#, Live, Machine, Held("it changes where your next `bot ask` runs");
+        /// `here` (the project around the current directory, as `botd new` finds it).
+        run_in: AskIn = r#""scratch""#, Live, Machine, Held("it changes where your next `botd ask` runs");
         /// A preset whose model, options, instructions, permission mode and tools an ask uses
         /// instead of the keys below. Empty means the keys below.
-        preset: NameRef = r#""""#, Live, Machine, Held("it changes which preset your next `bot ask` runs with");
+        preset: NameRef = r#""""#, Live, Machine, Held("it changes which preset your next `botd ask` runs with");
         /// `profile/model`.
-        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model your next `bot ask` runs on");
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model your next `botd ask` runs on");
         /// Model options by id.
-        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Held("it changes the model your next `bot ask` runs on");
-        /// The kinds of tool an ask may use, as in a preset. `bot ask --here` adds `read`.
+        model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Held("it changes the model your next `botd ask` runs on");
+        /// The kinds of tool an ask may use, as in a preset. `botd ask --here` adds `read`.
         tools: Vec<ToolClass> = r#"["web"]"#, Live, Machine, TOOLS;
         /// Given to the agent ahead of the first question.
         instructions: String = r#""Answer briefly, in plain text that reads well in a terminal.""#, Live, Machine, Held("it is what an agent is told when you ask");
@@ -545,7 +460,7 @@ table! {
         /// Where the memory server is: `botd-mem` (its socket in this machine's runtime
         /// directory), the path of a Unix socket, or an `http://` or `https://` URL. `off`
         /// turns memory off. Over TCP the address must be HTTPS unless it is loopback. Tokens
-        /// for a server over TCP are not config: `bot memory login <bot>` stores them in
+        /// for a server over TCP are not config: `botd memory login <bot>` stores them in
         /// `client/memory-tokens.toml`.
         server: MemoryServer = r#""botd-mem""#, Boot, Machine, OUTSIDE;
     }
@@ -557,7 +472,7 @@ table! {
         /// The bot's stable id, which keeps its standing thread and its history when the file is
         /// renamed. Without it the id comes from the file name. No two files may have one id.
         id: Uuid = (? "derived from the name"), Live, Machine, Never("the id makes a bot the bot it is, with its history and memory");
-        /// Shown beside the bot in the TUI and in `bot run --help`.
+        /// Shown beside the bot in front ends and in `botd run --help`.
         description: String = r#""""#, Live, Machine, Free;
         /// Standing instructions, given to the agent ahead of everything else in its thread.
         instructions: String = (!), Live, Machine, Free;
@@ -592,12 +507,12 @@ table! {
         /// that bot about a task they share. A bot that reports to you escalates as a decision in
         /// your queue.
         escalate: bool = "true", Live, Machine, ACCESS;
-        /// Whose steps in `bot log` it may read: `none`, `reports` or `team`. A bot that oversees
+        /// Whose steps in `botd log` it may read: `none`, `reports` or `team`. A bot that oversees
         /// a bot may also message it about a task they share.
         oversee: Oversee = r#""none""#, Live, Machine, ACCESS;
-        /// What it may do with plain sessions through `bot`: `none`, `start` (open them with
-        /// `bot new`, in a project it names, and read, message and stop the ones it opened) or
-        /// `manage` (also list the newest plain sessions with `bot sessions`, and read, message
+        /// What it may do with plain sessions through `botd`: `none`, `start` (open them with
+        /// `botd new`, in a project it names, and read, message and stop the ones it opened) or
+        /// `manage` (also list the newest plain sessions with `botd sessions`, and read, message
         /// and stop any plain session). A session it opens runs in no wider a permission mode
         /// than its own, and a bot has at most 3 open at once. A message into a session that
         /// runs wider than the bot, in permission mode or tools, waits for your yes.
@@ -605,13 +520,13 @@ table! {
         /// `no`, `ask` (you see the whole file in the decision queue before it is written) or
         /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
         create_bots: CreateBots = r#""no""#, Live, Machine, ACCESS;
-        /// What it may change through `bot`: `self` (its own file and soul), `settings` (`config.toml`
+        /// What it may change through `botd`: `self` (its own file and soul), `settings` (`config.toml`
         /// and the presets), bot names, and the groups `manager`, `reports`, `team`, `peers` and
         /// `all`. A change to any `[access]` table, `ask_before` list or permission mode always waits
         /// for your yes, and a bot never gives any bot more access than it has.
         configure: Vec<ConfigureTarget> = "[]", Live, Machine, ACCESS;
         /// What happens when it changes a soul it may configure: `ask` (the diff waits for your
-        /// yes), `tell` (written at once, and the diff is in `bot log`) or `locked` (only you can
+        /// yes), `tell` (written at once, and the diff is in `botd log`) or `locked` (only you can
         /// change it). The setting of the bot whose soul changes decides.
         soul: SoulPolicy = r#""ask""#, Live, Machine, ACCESS;
         /// Steps that wait for your approval: `message_bot` (which also holds an escalation to a
@@ -645,7 +560,7 @@ table! {
         /// applies to threads started afterwards.
         ask_before: Vec<AskStep> = "[]", Live, Machine, Held("it changes which steps wait for your yes in a thread started from the preset");
         /// `profile/model`.
-        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model a session from the preset runs on, and `bot ask` uses the preset you name in `ask.preset`");
+        model: ModelRef = (? "`threads.default_model`"), Live, Machine, Held("it changes the model a session from the preset runs on, and `botd ask` uses the preset you name in `ask.preset`");
         /// Model options by id.
         model_options: ModelOptions = (? "`threads.default_model_options`"), Live, Machine, Held("it changes the options of the model a session from the preset runs on");
         /// As in `[threads]`.
@@ -774,21 +689,6 @@ pub const CONFIG: Node = Node::Table {
                 of: &keys(Host::KEYS),
             },
         ),
-        ("tui", keys(Tui::KEYS)),
-        (
-            "keys",
-            Node::Map {
-                placeholder: "<context>",
-                names: NameRule::Ident,
-                of: &Node::Map {
-                    placeholder: "<action>",
-                    names: NameRule::Any,
-                    of: &Node::Leaf(&BINDING),
-                },
-            },
-        ),
-        ("tools", keys(Tools::KEYS)),
-        ("notifications", keys(Notifications::KEYS)),
         ("notify", keys(Notify::KEYS)),
         ("schedule", keys(Schedule::KEYS)),
         ("bots", keys(Bots::KEYS)),

@@ -1,4 +1,4 @@
-//! `bot capture` and `bot decide`, and `bot run --wait` showing what a task
+//! `botd capture` and `botd decide`, and `botd run --wait` showing what a task
 //! waits on, against a real server whose fake harness holds each turn open.
 //! The test plays the agent: it calls the tool endpoint with the token the
 //! fake logged for the bot's thread, as the bot would.
@@ -120,7 +120,7 @@ async fn a_thought_that_cannot_be_handed_over_says_why() {
 }
 
 /// A thought filed as a note on a task is a line of its journal that
-/// `bot task` shows as a note, and `--wait` does not print as progress.
+/// `botd task` shows as a note, and `--wait` does not print as progress.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_note_is_shown_by_bot_task_and_is_not_progress() {
     let home = Home::new();
@@ -148,7 +148,7 @@ async fn a_note_is_shown_by_bot_task_and_is_not_progress() {
 }
 
 /// A decision an agent raised for a task is told by `--wait`, listed by
-/// `bot decide` and answered by the start of its id with an option in any
+/// `botd decide` and answered by the start of its id with an option in any
 /// case. What the agent wrote reaches the terminal as words.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_decision_is_told_listed_and_answered_from_the_command_line() {

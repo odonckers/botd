@@ -603,7 +603,7 @@ ael.State(ref.component("store"), "steps") {
 ael.Invariant("activity_reads_are_scoped") {
     title = "A bot reads only its own record"
     statement = "A query from a bot's agent runs on a connection logged in as that bot's own database role, in a read-only transaction with a statement timeout and a row limit, and row-level security on the event and step tables shows it only rows of its own bot and of the bots its `oversee` reaches. A plain session's agent sees only its own session's rows. Only the user reads everything."
-    rationale = "Bots must not stumble into each other's history. Enforcing it in the database, rather than in botd's query code, keeps it true for any query, including raw SQL. It is protection against mistakes and the `bot` path; an agent with unrestricted file access runs as the user and needs the harness's sandbox to keep it out of botd's data directory."
+    rationale = "Bots must not stumble into each other's history. Enforcing it in the database, rather than in botd's query code, keeps it true for any query, including raw SQL. It is protection against mistakes and the `botd` path; an agent with unrestricted file access runs as the user and needs the harness's sandbox to keep it out of botd's data directory."
     category = "security"
     scope = [ref.component("store"), ref.component("server")]
 }

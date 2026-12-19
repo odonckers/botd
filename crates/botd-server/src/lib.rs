@@ -192,7 +192,7 @@ pub fn server_runs(paths: &XdgPaths) -> bool {
 
 /// Where the database is and how to reach it, from `store.database`. Nothing
 /// is started or connected, so a command that works on the database without
-/// a server, such as `bot backup`, asks for this and decides what to do.
+/// a server, such as `botd backup`, asks for this and decides what to do.
 pub enum DatabaseSpec {
     /// The cluster botd runs under the data directory.
     Managed(ClusterSpec),

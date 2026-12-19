@@ -53,7 +53,7 @@ ael.Invariant("remote_connections_are_authenticated_and_encrypted") {
 ael.Invariant("local_socket_is_owner_only") {
     title = "The local socket is owner-only"
     statement = "The Unix socket and its directory are accessible only to the user who runs the server. A connection on it needs no token. The server reads the peer's process id from the socket: a peer that belongs to a harness process group the server started is treated as that thread's agent, with no operator rights: each of its wire requests is checked against the access of its bot, or of its session for a plain session, it reads only its own record, and it can never answer a decision. Any other peer is an operator."
-    rationale = "Other local users must not reach the socket. Agents run as the same user and can run `bot`, so without the peer check an agent could answer its own approvals and empty the decision queue. An agent in full-access mode can still act as the user in other ways, and the docs must say so."
+    rationale = "Other local users must not reach the socket. Agents run as the same user and can run `botd`, so without the peer check an agent could answer its own approvals and empty the decision queue. An agent in full-access mode can still act as the user in other ways, and the docs must say so."
     category = "security"
     scope = [ref.component("server")]
 }
@@ -226,10 +226,10 @@ ael.Flow("pair_a_device") {
     title = "Pair a device over TCP"
     statement = "How a client on another machine becomes a trusted device without a relay."
     mode = "pipeline"
-    trigger = "The user runs `bot pair` on the server machine or picks Pair device in a connected client."
+    trigger = "The user runs `botd pair` on the server machine or picks Pair device in a connected client."
     steps = [
         ael.Step(ref.component("server").operation("manage_devices")) { action = "Create a one-time code and show it with the server's address, as text and as a QR code." }
-        "On the other machine the user runs `bot host add` with the address and the code."
+        "On the other machine the user runs `botd host add` with the address and the code."
         ael.Step(ref.component("client").operation("connect")) { action = "Open TLS and send a proof computed from the code and the fingerprint of the certificate the client saw, never the code itself." }
         ael.Step(ref.component("server").operation("manage_devices")) { action = "Check the proof against its own certificate, so a server in the middle that presented another certificate fails, then issue a device token." }
         "The client saves the host entry, the pinned certificate and the token."
@@ -271,7 +271,7 @@ ael.Operation(ref.component("client"), "connect") {
     writes = [ref.component("client").state("mirror")]
     effects = ["io"]
     post = [
-        "A local host with no server running starts one in the background and waits for its socket, when auto-start is enabled. The started server is detached from the terminal, takes its environment from the user's login shell and not from the process that started it, and reads no `BOTD_*` variable it was not explicitly given. `bot bridge` follows the same rule."
+        "A local host with no server running starts one in the background and waits for its socket, when auto-start is enabled. The started server is detached from the terminal, takes its environment from the user's login shell and not from the process that started it, and reads no `BOTD_*` variable it was not explicitly given. `botd bridge` follows the same rule."
         "Reconnecting never resends a command on its own. A command whose outcome is unknown is reported as such and can be retried with the same id."
         "The mirror's state and its cursor advance together, only after an event has been applied."
     ]
@@ -311,7 +311,7 @@ ael.Decision("home_server_is_a_user_service") {
 
 ael.Decision("one_protocol_over_any_byte_stream") {
     title = "One protocol over any byte stream"
-    statement = "The protocol needs only an ordered, reliable byte stream. The server offers three: a Unix socket, the standard input and output of `bot bridge`, and TLS over TCP."
+    statement = "The protocol needs only an ordered, reliable byte stream. The server offers three: a Unix socket, the standard input and output of `botd bridge`, and TLS over TCP."
     rationale = "Every way of reaching another machine the user already has (SSH, Rex host commands, a tailnet, a LAN) can carry a byte stream. Making that the only requirement means botd adds no network machinery of its own for most of them."
     rejected_alternatives = {
         websocket_and_http = "Made for browsers. It adds an HTTP stack, ticket exchange for sockets that cannot set headers, and frame splitting, none of which a terminal client needs. A browser front end can later be served by a WebSocket listener that carries the same frames."
@@ -337,7 +337,7 @@ ael.Decision("protocols_are_specifications") {
 
 ael.Decision("bridge_command_is_the_default_remote_route") {
     title = "A bridge command is the default remote route"
-    statement = "A host entry may name a command whose standard input and output become the connection, by default `ssh <host> bot bridge`. The bridge connects to the remote machine's local socket and copies bytes. The same mechanism carries a Rex host command or any other tool that can run a remote process."
+    statement = "A host entry may name a command whose standard input and output become the connection, by default `ssh <host> botd bridge`. The bridge connects to the remote machine's local socket and copies bytes. The same mechanism carries a Rex host command or any other tool that can run a remote process."
     rationale = "SSH already gives the user authentication, encryption and reachability to their home machine, and the remote server needs no open port. botd inherits all of it by writing no network code."
     rejected_alternatives = {
         tcp_pairing_only = "Forces the user to open a port and manage a second set of credentials when they already have SSH."

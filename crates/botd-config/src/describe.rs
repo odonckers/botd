@@ -187,13 +187,6 @@ fn kind_schema(kind: Kind) -> Json {
                 ),
             ])
         }
-        Kind::Binding => obj([(
-            "oneOf",
-            Json::Arr(vec![
-                obj([("type", s("string"))]),
-                kind_schema(Kind::List(StrRule::Any)),
-            ]),
-        )]),
     }
 }
 
@@ -390,7 +383,7 @@ fn meaning(def: &KeyDef) -> String {
     }
     if def.kind.holds_secrets() {
         text.push_str(
-            " Its values are secret: botd shows the names and redacts every value, in `bot config` output, in logs and on the wire.",
+            " Its values are secret: botd shows the names and redacts every value, in `botd config` output, in logs and on the wire.",
         );
     }
     if let Some(note) = def.agent.note() {

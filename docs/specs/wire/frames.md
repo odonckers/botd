@@ -33,7 +33,7 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `item_output` | `thread`, `item` | Fetches the output of a command or tool item, which a thread snapshot leaves out. |
 | `curate_memory` | `bot`, `mind`, `call` | Passes a curation call to the memory server as the bot's agent. See [Curating memory](#curating-memory). |
 | `query_activity` | `query` | Reads the activity log as the connection's role: filtered rows or spans, one row in full, or read-only SQL. See [Reading the activity log](#reading-the-activity-log). |
-| `agent_command` | `tool`, `arguments` | An agent runs one of the commands of `bot` as the bot it runs for. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
+| `agent_command` | `tool`, `arguments` | An agent runs one of the commands of `botd` as the bot it runs for. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 | `prune_activity` | `before` | Deletes the steps recorded before an instant, which is a duration ago, a date or an RFC 3339 instant, and the body files no step or event names any more. Never events. An operator only. See [Reading the activity log](#reading-the-activity-log). |
 | `report_presence` | `presence`, `viewing` (optional) | Tells the server whether this front end is in use. See [Wire notifications](./notifications.md#presence). |
 | `register_notifier` | `events` (optional) | Registers the connection to receive notifications when no front end is in use. See [Wire notifications](./notifications.md#notifier-registration). |
@@ -80,7 +80,7 @@ An observer may send the calls that read only. Only an operator may send the oth
 {"type":"request","id":9,"body":{"method":"configure","change":{"change":"set","file":"bot","name":"writer","key":"description","value":"Drafts posts."}}}
 ```
 
-`change` is one of: `{"change":"set","file":…,"key":…,"value":…}`, `{"change":"unset","file":…,"key":…}` or `{"change":"soul","bot":…,"text":…}`. `file` is `{"file":"settings"}` for `config.toml`, `{"file":"bot","name":…}` for a bot's file or `{"file":"preset","name":…}` for a preset. `value` is read as the key's type, as `bot config set` reads it. A `key` is at most 200 characters, a `value` 8,000 and a soul 16,000. The answer is `configured` with an `outcome` of `{"result":"changed","diff":…}`, `{"result":"unchanged"}` or `{"result":"waiting","decision":…}`: the change waits for the person's yes in the [decision queue](#decisions-agents-raise) and the file is not written. A change that is not valid, such as an unknown key, a value of the wrong type or a file that is not there, fails with `invalid_config` and the message says why, naming the file and line when it can.
+`change` is one of: `{"change":"set","file":…,"key":…,"value":…}`, `{"change":"unset","file":…,"key":…}` or `{"change":"soul","bot":…,"text":…}`. `file` is `{"file":"settings"}` for `config.toml`, `{"file":"bot","name":…}` for a bot's file or `{"file":"preset","name":…}` for a preset. `value` is read as the key's type, as `botd config set` reads it. A `key` is at most 200 characters, a `value` 8,000 and a soul 16,000. The answer is `configured` with an `outcome` of `{"result":"changed","diff":…}`, `{"result":"unchanged"}` or `{"result":"waiting","decision":…}`: the change waits for the person's yes in the [decision queue](#decisions-agents-raise) and the file is not written. A change that is not valid, such as an unknown key, a value of the wrong type or a file that is not there, fails with `invalid_config` and the message says why, naming the file and line when it can.
 
 An operator may send it, and the server makes the change as asked. An agent and an observer may not: an agent changes settings with the [`configure` command](#commands-of-a-bots-agent). Every change writes a `config.changed` step, with the file, the key and the diff in its body, and the [origin](#origins) is the person's for an operator and the bot's, `via` `tool`, for an agent's.
 
@@ -99,7 +99,7 @@ A client that starts a thread in a project asks with `project` and takes `defaul
 ### Tasks
 
 ```json
-{"type":"request","id":13,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","bot":"chief","project":{"kind":"path","path":"/home/me/botd"},"prompt":"Add a --json flag to bot bots."}}
+{"type":"request","id":13,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","bot":"chief","project":{"kind":"path","path":"/home/me/botd"},"prompt":"Add a --json flag to botd bots."}}
 {"type":"request","id":14,"body":{"method":"read_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}
 {"type":"request","id":15,"body":{"method":"bot_command","bot":"0193a1c0-0d44-5b2e-9f10-4a5b6c7d8e9f","command_id":"01938a6e-8d3c-7a4e-8f52-3b6c7d8e9f01","command":{"command":"cancel_task","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a01"}}}
 ```
@@ -120,7 +120,7 @@ An operator may send all three. An observer may send `read_task` only. An agent 
 {"type":"request","id":16,"body":{"method":"capture","command_id":"01938a6e-9e4d-7b5f-a063-4c7d8e9f0a12","text":"the export button does nothing on Safari","bot":"chief","project":{"kind":"name","name":"botd"}}}
 ```
 
-A capture is a thought handed to a bot without saying where it belongs. The bot reads it and files it as a note in the journal of an open task, as a subtask of one, or as a task of its own, and the capture records where it went. [`bot capture`](../../commands.md#bot-capture) says what the person sees.
+A capture is a thought handed to a bot without saying where it belongs. The bot reads it and files it as a note in the journal of an open task, as a subtask of one, or as a task of its own, and the capture records where it went. [`botd capture`](../../commands.md#botd-capture) says what the person sees.
 
 `capture` hands the bot the thought. `bot` and `project` mean what they do in `submit_task`. `text` is the thought, in the person's words, of at most 20,000 characters. A text that is empty or over the limit fails with `malformed`. The answer is `capture_stored`, with the `capture` id and the `bot` id. The capture id is derived from `command_id`, so a client that sends the request again under the same id gets the same capture, and the server stores one. The capture is in its bot's set of unfiled captures from the commit that stores it, and the response says nothing about whether the bot has read it. A capture that names a `project` keeps it, and the task the bot files it as runs there.
 
@@ -132,10 +132,10 @@ An operator may send it. An observer and an agent may not. It fails with the cod
 {"type":"request","id":18,"body":{"method":"agent_command","tool":"start_session","arguments":{"project":"/home/user/code/shop","title":"Fix the checkout test","prompt":"Find why checkout_total fails on Safari and fix it."}}}
 {"type":"request","id":19,"body":{"method":"agent_command","tool":"list_sessions","arguments":{}}}
 {"type":"request","id":21,"body":{"method":"agent_command","tool":"message_session","arguments":{"session":"4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b","text":"Also check the Firefox build."}}}
-{"type":"request","id":20,"body":{"method":"agent_command","tool":"configure","arguments":{"change":"set","file":"settings","key":"tui.mouse","value":"false"}}}
+{"type":"request","id":20,"body":{"method":"agent_command","tool":"configure","arguments":{"change":"set","file":"settings","key":"schedule.missed","value":"false"}}}
 ```
 
-An agent runs a command of `bot` as the bot it runs for. `tool` names one of the [tools that `bot` reaches](../agent-tools.md#tools-through-bot): `configure`, `start_session`, `list_sessions`, `read_session`, `message_session` or `stop_session`. `arguments` is the object the tool takes, as the agent tool endpoint would take it, and the tool is the same one: the server answers it as the bot's own thread, through the same code the endpoint calls, so a command has the same rules, refusals and held steps whichever way an agent reaches it. A tool that is on the endpoint is not a command: naming one fails with `malformed`.
+An agent runs a command of `botd` as the bot it runs for. `tool` names one of the [tools that `botd` reaches](../agent-tools.md#tools-through-botd): `configure`, `start_session`, `list_sessions`, `read_session`, `message_session` or `stop_session`. `arguments` is the object the tool takes, as the agent tool endpoint would take it, and the tool is the same one: the server answers it as the bot's own thread, through the same code the endpoint calls, so a command has the same rules, refusals and held steps whichever way an agent reaches it. A tool that is on the endpoint is not a command: naming one fails with `malformed`.
 
 The answer is `command_result` with the tool's `result`, the object the tool answers with: for `configure` the `outcome` of the change (`changed`, `unchanged` or `waiting`), for `start_session` `{"result":"started","thread":…}` or `{"result":"waiting","decision":…}`, for `list_sessions` `{"sessions":[…]}`, for `read_session` `{"result":"read","session":{…},"messages":[…],"omitted":n}`, for `message_session` `{"result":"queued"}` and for `stop_session` `{"result":"stopped"}` or `{"result":"nothing_to_stop"}`. The three that reach a session answer `{"result":"waiting","decision":…}` when `ask_before` holds them, as `start_session` does. A call the person must say yes to first answers `waiting` with the `decision`, and the step is done when the person approves, with access checked again.
 
@@ -164,7 +164,7 @@ The server rejects an answer, and keeps the rejection: `no_such_decision` when t
 {"type":"request","id":12,"body":{"method":"prune_activity","before":"2026-01-01"}}
 ```
 
-The server answers as the connection's role. An operator reads everything. An agent reads only the rows of its own session, or of its own bot and the bots it oversees. The [activity log](../../commands.md#bot-log) describes the rows and what the commands print. `query.by` names the form:
+The server answers as the connection's role. An operator reads everything. An agent reads only the rows of its own session, or of its own bot and the bots it oversees. The [activity log](../../commands.md#botd-log) describes the rows and what the commands print. `query.by` names the form:
 
 | `by` | Fields | What it asks |
 | --- | --- | --- |
@@ -325,7 +325,7 @@ A `shell` snapshot's body holds what a front end needs to draw its pickers and q
 
 `bot` on a thread summary is the id of the bot the thread belongs to, and is absent for a plain session. A bot's standing thread is the thread whose id is its `standing_thread`. A front end that lists sessions skips every thread with a `bot`. The `thread_created` event, and so a thread snapshot, says it with a `role` of `{"type": "standing", "bot": id}`, and leaves `role` out for a session. A front end shows a bot by the `name` of the entry in `bots` that has its id, so a rename changes one entry and no thread summary.
 
-`open_decisions` on a thread summary counts the thread's open harness requests, and its open decisions and attention items too. `decisions` and `agent_decisions` together are the decision queue: everything that waits on the person is in one of them, once, and leaves it when it is answered, withdrawn or expired. A front end that shows one queue lists both, and answers an entry of `decisions` with `thread_command` as `answer_request`, and one of `agent_decisions` as `answer_decision`. A client that has not learned `agent_decisions` shows none of the second kind, and the person answers them with `bot decide`.
+`open_decisions` on a thread summary counts the thread's open harness requests, and its open decisions and attention items too. `decisions` and `agent_decisions` together are the decision queue: everything that waits on the person is in one of them, once, and leaves it when it is answered, withdrawn or expired. A front end that shows one queue lists both, and answers an entry of `decisions` with `thread_command` as `answer_request`, and one of `agent_decisions` as `answer_decision`. A client that has not learned `agent_decisions` shows none of the second kind, and the person answers them with `botd decide`.
 
 The `task` of an entry of `decisions` or `agent_decisions` is the task the entry waits for, and is absent when it belongs to none. The server works it out once, when the entry opens: a decision names its task, a request or decision on a worker thread is the task the worker serves, and a request on a bot's standing thread is the task of the item the turn that asked was reading. An attention item belongs to no task. A front end that lists what a task waits on filters the entries by `task`, and gets the same count the task's `open_decisions` holds.
 

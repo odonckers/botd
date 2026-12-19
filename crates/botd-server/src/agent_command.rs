@@ -1,4 +1,4 @@
-//! `agent_command`: a bot's agent runs a command of `bot`.
+//! `agent_command`: a bot's agent runs a command of `botd`.
 //!
 //! The agent is known by the thread of the harness process its connection
 //! comes from, so the call is the bot's own. The server does no checking of
@@ -34,7 +34,7 @@ pub(crate) async fn answer(
     let Some(tool) = AgentTool::command(tool) else {
         return Err((
             ErrorCode::Malformed,
-            format!("`{tool}` is not a command of `bot`."),
+            format!("`{tool}` is not a command of `botd`."),
         ));
     };
     match engine.call_tool(thread, tool, Some(arguments)).await {

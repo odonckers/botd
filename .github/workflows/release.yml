@@ -10,7 +10,7 @@
 #
 # The rest runs from that tag:
 #
-# 3. Builds bot and botd for macOS and Linux, on Intel and Arm, and
+# 3. Builds botd for macOS and Linux, on Intel and Arm, and
 #    packs each build with the manual pages in man/.
 # 4. Creates the GitHub release with the archives and notes from git-cliff.
 # 5. Waits for a second approval of the `release` environment.
@@ -107,13 +107,11 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cd target/release
-          strip bot botd
-          for bin in bot botd; do
-            ./"$bin" --version | grep -F "$VERSION"
-          done
+          strip botd
+          ./botd --version | grep -F "$VERSION"
           # The manual pages, generated from the commands and checked by
           # crates/botd/tests/man.rs, go in as man/man1/.
-          tar -czf "$GITHUB_WORKSPACE/botd-$TARGET.tar.gz" bot botd -C "$GITHUB_WORKSPACE" man
+          tar -czf "$GITHUB_WORKSPACE/botd-$TARGET.tar.gz" botd -C "$GITHUB_WORKSPACE" man
           cd "$GITHUB_WORKSPACE"
           shasum -a 256 "botd-$TARGET.tar.gz" > "botd-$TARGET.tar.gz.sha256"
       - uses: actions/upload-artifact@v7

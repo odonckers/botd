@@ -11,7 +11,7 @@ botd is our attempt at that service. It is a daemon, not an app, for the same re
 
 When an agent lives inside one app, only that app can use it. You cannot start a task in your terminal, check on it from a launcher and hand it to another agent, because each of those is a different silo with its own copy of the agent.
 
-botd turns that around. One daemon per machine owns your bots, their tasks and their sessions, and keeps working when nothing is attached. It runs as a user service, through launchd or systemd, like any other part of the system. Front ends come and go: the `bot` TUI, a one-line `bot ask`, the [Raycast extension](https://github.com/odonckers/botd-raycast), a script, or another agent. They all see the same bots and the same work, and several can attach at once.
+botd turns that around. One daemon per machine owns your bots, their tasks and their sessions, and keeps working when nothing is attached. It runs as a user service, through launchd or systemd, like any other part of the system. Front ends come and go: the [botui](https://github.com/odonckers/botd-tui) TUI, a one-line `botd ask`, the [Raycast extension](https://github.com/odonckers/botd-raycast), a script, or another agent. They all see the same bots and the same work, and several can attach at once.
 
 ## Your own inference, your own system
 
@@ -48,7 +48,7 @@ In botd, memory is its own service, reached only through the open memory protoco
 - **You can take it with you.** Export a mind, import it elsewhere, or swap botd-mem for another memory server by changing one line of config. botd keeps working, because it knows memory only through the protocol.
 - **An organization keeps its own.** A team runs its own daemon and memory server, so the memory of shared bots stays with the team that owns the data, not with a vendor and not on one person's laptop. See [Working across machines](https://github.com/odonckers/botd/blob/main/plans/machines.md).
 
-[botd-mem](https://github.com/odonckers/botd-mem) is the server botd uses by default, and [`bot memory`](./commands.md#bot-memory) how to see or fix what a bot remembers.
+[botd-mem](https://github.com/odonckers/botd-mem) is the server botd uses by default, and [`botd memory`](./commands.md#botd-memory) how to see or fix what a bot remembers.
 
 ## What this asks of botd
 
@@ -58,7 +58,7 @@ Treating agents as part of the system shapes how botd is built:
 - **Nothing phones home.** No telemetry. Data leaves your machine only where you send it.
 - **Standard places.** Config, data and state live in the XDG directories under `botd`, where other tools expect to find them.
 - **Your inference.** botd calls the provider you configure, with your key. It does not resell a model, and it never routes another person's work through your plan login.
-- **Terminal first.** A focused TUI with vim motions, and mouse and tap everywhere. No browser, no Electron, no Node.
+- **Terminal first.** A focused TUI, botui, with vim motions, and mouse and tap everywhere. No browser, no Electron, no Node.
 - **Not only for code.** A bot can take on any project in any folder. Git features turn on only where Git is.
 
 ## Where it stands

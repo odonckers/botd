@@ -1,4 +1,4 @@
-//! `bot memory`: see and fix what a bot remembers, through the server's
+//! `botd memory`: see and fix what a bot remembers, through the server's
 //! `curate_memory`, and store a bot's token for a memory server over TCP.
 
 use std::fmt::Write as _;
@@ -214,7 +214,7 @@ impl Curator {
                 code: MemoryRefusal::Unauthorized,
                 message,
             } => Err(fail(format!(
-                "{message} (a memory server over TCP needs `bot memory login {bot}`)"
+                "{message} (a memory server over TCP needs `botd memory login {bot}`)"
             ))),
             MemoryAnswer::Refused { message, .. } => Err(fail(message)),
             answer => Ok(answer),
@@ -333,7 +333,7 @@ impl Curator {
             return Ok(());
         }
         for file in &refused {
-            eprintln!("bot: {}: {}", file.path, file.message);
+            eprintln!("botd: {}: {}", file.path, file.message);
         }
         Err(fail(format!("{} files were not imported", refused.len())))
     }

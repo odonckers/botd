@@ -385,7 +385,7 @@ impl Folder {
 
 fn no_such(what: &str, name: &str) -> ConfigError {
     ConfigError::invalid(format!(
-        "There is no {what} file called `{name}`, and `bot config` only changes a file that is there."
+        "There is no {what} file called `{name}`, and `botd config` only changes a file that is there."
     ))
 }
 
@@ -478,24 +478,28 @@ mod tests {
     #[test]
     fn a_change_is_refused_when_the_file_is_not_what_it_was_planned_on() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("config.toml"), "[tui]\nmouse = true\n").unwrap();
+        std::fs::write(
+            tmp.path().join("config.toml"),
+            "[schedule]\nmissed = \"run_once\"\n",
+        )
+        .unwrap();
         let folder = Folder::new(tmp.path(), []);
         let change = ConfigChange::Set {
             file: ConfigFile::Settings,
-            key: "tui.mouse".to_owned(),
-            value: "false".to_owned(),
+            key: "schedule.missed".to_owned(),
+            value: "skip".to_owned(),
         };
         let planned = folder.plan(&change).unwrap();
         std::fs::write(
             tmp.path().join("config.toml"),
-            "[tui]\nmouse = true\nborder = \"plain\"\n",
+            "[schedule]\nmissed = \"run_once\"\ntimezone = \"UTC\"\n",
         )
         .unwrap();
         assert!(matches!(planned.make(|| {}), Err(ConfigError::Stale(_))));
         assert!(
             std::fs::read_to_string(tmp.path().join("config.toml"))
                 .unwrap()
-                .contains("border")
+                .contains("timezone")
         );
     }
 }

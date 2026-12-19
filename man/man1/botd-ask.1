@@ -1,0 +1,48 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-ask 1 "" botd "botd manual"
+.SH NAME
+botd\-ask \- Ask a quick question, as a session of its own
+.SH SYNOPSIS
+\fBbotd ask\fR [\fB\-c \fR] [\fB\-\-continue\fR] [\fB\-\-host\fR] [\fB\-r\fR|\fB\-\-resume\fR] [\fB\-\-mode\fR] [\fB\-\-here\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIQUESTION\fR] 
+.SH DESCRIPTION
+Ask a quick question, as a session of its own
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-continue\fR
+Continue the newest session `botd ask` started
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-r\fR, \fB\-\-resume\fR \fI<ID>\fR
+Continue any session: its id, or a unique prefix of it
+.TP
+\fB\-\-mode\fR \fI<MODE>\fR
+What follows the first reply. Defaults to `[ask] mode`
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+once: Print the reply and exit
+.IP \(bu 2
+continue: Wait in the terminal for the next question
+.RE
+.TP
+\fB\-\-here\fR
+Ask in the project around the current directory, and let the agent read files there
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIQUESTION\fR]
+The question. Read from standard input when it is not a terminal and no words are given
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

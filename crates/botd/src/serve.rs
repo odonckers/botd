@@ -18,7 +18,7 @@ use crate::exit;
 /// What a harness process gets from the server's own environment without
 /// the profile naming it: the login basics, and the machine's proxy and
 /// certificate settings, without which a harness behind a proxy cannot
-/// reach its API. The `XDG_*` directories go too, so that a `bot` command
+/// reach its API. The `XDG_*` directories go too, so that a `botd` command
 /// the agent runs finds the same socket, configuration and data as this
 /// server does.
 const BASICS: [&str; 20] = [
@@ -525,7 +525,6 @@ mod tests {
             project_root: None,
             env: &[],
             flags: &[],
-            key_names: None,
         })
         .unwrap();
         let ledger = ProcessLedger::open(
@@ -561,7 +560,6 @@ mod tests {
             project_root: None,
             env: &[],
             flags: &[],
-            key_names: None,
         })
         .unwrap();
         let mut files = credentials(&effective.config).files;
@@ -597,7 +595,6 @@ mod tests {
             project_root: None,
             env: &[],
             flags: &[],
-            key_names: None,
         })
         .unwrap();
         let secrets = credentials(&effective.config).secrets;

@@ -1,4 +1,4 @@
-//! A home folder for the tests that run a server and `bot` together: every
+//! A home folder for the tests that run a server and `botd` together: every
 //! XDG directory under one temporary directory, and a database of its own
 //! that the home's config names, so each test's server has a fresh log and
 //! the tests do not start a PostgreSQL apiece.

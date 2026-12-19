@@ -10,8 +10,8 @@ botd is one daemon in the middle of a few open protocols. Front ends attach to i
 ```mermaid
 flowchart TB
   subgraph front["Front ends: what you attach with"]
-    tui["bot, the TUI"]
-    cli["bot run, bot ask, bot capture"]
+    tui["botui, the TUI"]
+    cli["botd run, botd ask, botd capture"]
     raycast["Raycast extension"]
     yours["a front end you write"]
   end
@@ -40,7 +40,7 @@ flowchart TB
   engine -- "checkpoints and worktrees" --> git
 ```
 
-- **Front ends** show what the daemon holds and send it your requests. The TUI and the command line are both `bot`. Several can attach at once, from this machine or another. None of them keeps state of its own: close one and nothing stops.
+- **Front ends** show what the daemon holds and send it your requests. The TUI is [botui](https://github.com/odonckers/botd-tui), and the command line is `botd`. Several can attach at once, from this machine or another. None of them keeps state of its own: close one and nothing stops.
 - **The daemon** owns every bot, task, thread and session. Its server takes connections and sends each front end the events it follows. Its engine runs the work. Its store keeps the event log that everything else is rebuilt from.
 - **Below the daemon** are the programs it drives and never replaces: the harnesses you are signed in to, the model APIs the botd harness calls, the memory server, the database and Git. Git is used only where a project has it.
 
@@ -103,7 +103,6 @@ flowchart LR
     cmp_protocol["protocol"]
     cmp_server["server"]
     cmp_store["store"]
-    cmp_tui["tui"]
     cmp_vcs["vcs"]
   end
   subgraph outside["outside botd"]
@@ -115,7 +114,6 @@ flowchart LR
     cmp_model_5f_api["model_api"]
     cmp_pi_5f_cli["pi_cli"]
     cmp_postgres["postgres"]
-    cmp_rex["rex"]
   end
   cmp_cli --> cmp_client
   cmp_cli --> cmp_engine
@@ -129,7 +127,6 @@ flowchart LR
   cmp_cli --> cmp_memory_5f_server_5f_package
   cmp_cli --> cmp_server
   cmp_cli --> cmp_store
-  cmp_cli --> cmp_tui
   cmp_client -->|"via wire_protocol"| cmp_protocol
   cmp_engine -->|"via harness_adapter"| cmp_harness_5f_api
   cmp_engine --> cmp_memory
@@ -149,17 +146,15 @@ flowchart LR
   cmp_server --> cmp_engine
   cmp_server -->|"via wire_protocol"| cmp_protocol
   cmp_store --> cmp_postgres
-  cmp_tui --> cmp_client
-  cmp_tui --> cmp_rex
   cmp_vcs --> cmp_git_5f_cli
 ```
 
 <!-- end of generated diagram -->
 
 - **domain** holds the shared types: ids, events and the reducers that fold events into state. Every other crate depends on it, and it depends on nothing.
-- **protocol** is the wire protocol's frames and their JSON Schema. **server** speaks it to front ends, and **client** speaks it for `bot`.
+- **protocol** is the wire protocol's frames and their JSON Schema. **server** speaks it to front ends, and **client** speaks it for `botd`.
 - **engine** runs bots, tasks and turns. It reaches agents only through **harness_api**, the interface that every harness adapter implements: **harness_claude**, **harness_codex**, **harness_acp** and **harness_botd**, the botd harness.
 - **store** keeps the event log, **memory** is the client for the memory server, **vcs** runs Git for checkpoints and worktrees, and **config** reads and checks the TOML files.
-- **cli** builds the `botd` and `bot` binaries and is the one place that wires adapters into the engine. **memory_server_package**, `botd-memory-server`, is the package any Rust memory server can build on. [botd-mem](https://github.com/odonckers/botd-mem), the default memory server, is built on it in its own repository and shares no code with botd.
+- **cli** builds the `botd` binary and is the one place that wires adapters into the engine. **memory_server_package**, `botd-memory-server`, is the package any Rust memory server can build on. [botd-mem](https://github.com/odonckers/botd-mem), the default memory server, is built on it in its own repository and shares no code with botd.
 
 To explore the spec yourself, install [ael](https://github.com/0xff-ai/ael) and run `ael map` for every part and its rules, or `ael inspect --mermaid <component>` for one part and its neighbors.

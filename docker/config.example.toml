@@ -25,6 +25,6 @@ provider = "mistral"
 # provider = "fireworks"
 
 # Let phones and other machines connect over TCP with TLS, after pairing
-# with `bot pair`. Publish the port in compose.yaml too.
+# with `botd pair`. Publish the port in compose.yaml too.
 # [server]
 # listen = ["0.0.0.0:7443"]

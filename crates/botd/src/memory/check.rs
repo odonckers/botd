@@ -1,4 +1,4 @@
-//! `bot memory check`: runs the memory protocol's checks against a server
+//! `botd memory check`: runs the memory protocol's checks against a server
 //! and prints each rule, passed, failed or skipped, with why.
 
 use std::fmt::Write as _;
@@ -17,7 +17,7 @@ use crate::session::fail;
 const DEADLINE: Duration = Duration::from_secs(10);
 
 pub fn run(server: Option<String>, json: bool, flags: &[String]) -> ExitCode {
-    let (paths, effective) = match crate::serve::load("bot", flags) {
+    let (paths, effective) = match crate::serve::load("botd", flags) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };

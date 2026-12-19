@@ -1,6 +1,6 @@
-//! `bot log`: read what botd did, step by step, from the server's activity
+//! `botd log`: read what botd did, step by step, from the server's activity
 //! log. The server answers as the caller: you read everything, and an agent
-//! that runs `bot log` reads only the steps of its own session.
+//! that runs `botd log` reads only the steps of its own session.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -553,7 +553,7 @@ impl Names {
     }
 }
 
-/// The last eight hex digits of an id, which `bot log show` takes.
+/// The last eight hex digits of an id, which `botd log show` takes.
 pub(crate) fn short(id: &str) -> &str {
     let digits = id.bytes().filter(u8::is_ascii_hexdigit).count();
     if digits < 8 {

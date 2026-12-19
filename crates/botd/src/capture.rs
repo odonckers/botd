@@ -1,4 +1,4 @@
-//! `bot capture`: handing a bot a thought, which it files.
+//! `botd capture`: handing a bot a thought, which it files.
 
 use std::process::ExitCode;
 
@@ -30,7 +30,7 @@ pub struct Capture {
     thought: Vec<String>,
 }
 
-/// `bot capture`: stores the thought with a bot and prints the capture's id.
+/// `botd capture`: stores the thought with a bot and prints the capture's id.
 pub fn capture(args: &Capture, flags: &[String]) -> ExitCode {
     let text = match crate::session::prompt(&args.thought) {
         Ok(Some(text)) => text,

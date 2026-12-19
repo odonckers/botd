@@ -67,19 +67,19 @@ pub enum AgentTool {
     Escalate,
     CreateBot,
     /// A change to a setting, a bot's file or a soul. It is reached through
-    /// `bot`, which the server answers as the bot, and is not on the endpoint.
+    /// `botd`, which the server answers as the bot, and is not on the endpoint.
     Configure,
-    /// Opening a plain session. It is reached through `bot`, which the
+    /// Opening a plain session. It is reached through `botd`, which the
     /// server answers as the bot, and is not on the endpoint.
     StartSession,
-    /// Listing the plain sessions. It is reached through `bot`, as
+    /// Listing the plain sessions. It is reached through `botd`, as
     /// [`AgentTool::StartSession`] is.
     ListSessions,
-    /// Reading a plain session, through `bot`.
+    /// Reading a plain session, through `botd`.
     ReadSession,
-    /// Sending a message into a plain session, through `bot`.
+    /// Sending a message into a plain session, through `botd`.
     MessageSession,
-    /// Stopping a plain session's work, through `bot`.
+    /// Stopping a plain session's work, through `botd`.
     StopSession,
 }
 
@@ -88,7 +88,7 @@ pub enum AgentTool {
 enum Reach {
     /// On the agent tool endpoint.
     Endpoint,
-    /// By running `bot`, which the server answers as the agent's bot.
+    /// By running `botd`, which the server answers as the agent's bot.
     Command,
 }
 
@@ -141,7 +141,7 @@ impl AgentTool {
                 held_as,
             }
         }
-        /// A tool reached through `bot` and the wire protocol, which checks
+        /// A tool reached through `botd` and the wire protocol, which checks
         /// the same access, so the endpoint does not mirror it.
         const fn command(name: &'static str, held_as: Option<(AskStep, GatedTool)>) -> Facts {
             Facts {
@@ -256,7 +256,7 @@ impl AgentTool {
             .find(|tool| tool.on_endpoint() && tool.name() == name)
     }
 
-    /// The tool `bot` reaches under this name, which is on no endpoint.
+    /// The tool `botd` reaches under this name, which is on no endpoint.
     pub fn command(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -333,27 +333,27 @@ impl AgentTool {
             }
             Self::Configure => {
                 "Change a setting, a key of a bot's file or a bot's soul, as far as your \
-                 `configure` reaches. Run through `bot config` and `bot soul`, not on the endpoint."
+                 `configure` reaches. Run through `botd config` and `botd soul`, not on the endpoint."
             }
             Self::StartSession => {
                 "Open a plain session on a project, as far as your `sessions` reaches. Run \
-                 through `bot new`, not on the endpoint."
+                 through `botd new`, not on the endpoint."
             }
             Self::ListSessions => {
                 "List the plain sessions, as far as your `sessions` reaches. Run through \
-                 `bot sessions`, not on the endpoint."
+                 `botd sessions`, not on the endpoint."
             }
             Self::ReadSession => {
                 "Read the latest messages of a plain session, as far as your `sessions` reaches. \
-                 Run through `bot session show`, not on the endpoint."
+                 Run through `botd session show`, not on the endpoint."
             }
             Self::MessageSession => {
                 "Send a message into a plain session, as far as your `sessions` reaches. Run \
-                 through `bot session send`, not on the endpoint."
+                 through `botd session send`, not on the endpoint."
             }
             Self::StopSession => {
                 "Stop a plain session's work, as far as your `sessions` reaches. Run through \
-                 `bot session stop`, not on the endpoint."
+                 `botd session stop`, not on the endpoint."
             }
         }
     }
@@ -502,7 +502,7 @@ impl Drop for ToolGrant {
 
 /// Why a tool did not do what it was asked. Each sentence tells the agent
 /// what is wrong and what it can do. The variant says what kind of refusal it
-/// is, which the wire turns into one code for every command of `bot`.
+/// is, which the wire turns into one code for every command of `botd`.
 #[derive(Debug)]
 pub enum ToolError {
     /// The caller's access, or the kind of thread asking, does not allow it,

@@ -304,7 +304,7 @@ impl Devices {
         let invalid = || {
             (
                 ErrorCode::InvalidCode,
-                "the pairing code is wrong, used or expired: make a new one with `bot pair`"
+                "the pairing code is wrong, used or expired: make a new one with `botd pair`"
                     .to_owned(),
             )
         };
@@ -491,7 +491,7 @@ fn notice(role: DeviceRole, member: &Address, daemon: &str) -> String {
              full control. It can change settings, run work as the daemon's user, and pair other \
              devices, on this daemon's harness accounts and inference keys. Pair it only for \
              {member}'s own use. For read-only access, such as a child's tablet, make an observer \
-             code instead (`bot pair --role observer`)."
+             code instead (`botd pair --role observer`)."
         ),
         DeviceRole::Observer => format!(
             "A device paired with this code is an observer: it can read what {daemon} shows \

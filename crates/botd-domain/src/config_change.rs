@@ -95,10 +95,10 @@ mod tests {
             (
                 ConfigChange::Set {
                     file: ConfigFile::Settings,
-                    key: "tui.mouse".to_owned(),
-                    value: "false".to_owned(),
+                    key: "schedule.missed".to_owned(),
+                    value: "skip".to_owned(),
                 },
-                json!({"change": "set", "file": "settings", "key": "tui.mouse", "value": "false"}),
+                json!({"change": "set", "file": "settings", "key": "schedule.missed", "value": "skip"}),
             ),
             (
                 ConfigChange::Unset {

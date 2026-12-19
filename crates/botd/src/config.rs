@@ -1,10 +1,10 @@
-//! `bot config`.
+//! `botd config`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use botd_client::domain::{BotName, ConfigChange, ConfigFile};
-use botd_config::{Dir, Error, FileKind, KeyNames, Location, Sources, XdgPaths, describe};
+use botd_config::{Dir, Error, FileKind, Location, Sources, XdgPaths, describe};
 use clap::{Args, Subcommand, ValueEnum};
 
 use crate::exit;
@@ -204,14 +204,7 @@ pub fn load(paths: &XdgPaths, flags: &[String]) -> Result<botd_config::Effective
         project_root: project_root.as_deref(),
         env: &env,
         flags,
-        key_names: key_names(),
     })
-}
-
-/// The TUI's action table, against which `[keys]` names are checked. The TUI
-/// has no action table yet, so every name is accepted until it does.
-fn key_names() -> Option<KeyNames<'static>> {
-    None
 }
 
 fn dir(kind: DirKind) -> Dir {

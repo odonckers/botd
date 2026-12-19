@@ -41,7 +41,6 @@ const LAYOUT: &[(Location, &str, &str)] = &[
     ),
     (Location::Logs, "XDG_STATE_HOME", "log"),
     (Location::ProcessLedger, "XDG_STATE_HOME", "processes.toml"),
-    (Location::TuiState, "XDG_STATE_HOME", "tui.toml"),
     (Location::Cache, "XDG_CACHE_HOME", ""),
     (Location::Socket, "XDG_RUNTIME_DIR", "server.sock"),
     (Location::RuntimeRecord, "XDG_RUNTIME_DIR", "server.json"),

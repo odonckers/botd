@@ -108,7 +108,7 @@ ael.State(ref.component("server"), "links") {
 
 ael.Operation(ref.component("server"), "manage_links") {
     title = "Link and unlink daemons"
-    statement = "Creates a one-time link code, exchanges a presented code for a link between two daemons, lists links with `bot links`, and removes them. Linking works like pairing a device: the two daemons prove the code against each other's TLS certificates and daemon keys, pin both, and each issues the other a link token."
+    statement = "Creates a one-time link code, exchanges a presented code for a link between two daemons, lists links with `botd links`, and removes them. Linking works like pairing a device: the two daemons prove the code against each other's TLS certificates and daemon keys, pin both, and each issues the other a link token."
     interface = ref.interface("wire_protocol")
     writes = [ref.component("server").state("links")]
     effects = ["io"]
@@ -210,7 +210,7 @@ ael.Flow("link_two_daemons") {
 ael.Decision("addresses_are_name_at_daemon") {
     title = "Addresses are `name@daemon`, backed by the daemon's key"
     statement = "A person or bot is named `name@daemon`. The daemon part is a name its owner chose, made unique by the key it is pinned with wherever it is linked or paired."
-    rationale = "People read and type these addresses in bot files, access rules and `bot log` filters, so they must be short and plain. The key, not the name, carries the trust, so no registry or certificate authority is needed."
+    rationale = "People read and type these addresses in bot files, access rules and `botd log` filters, so they must be short and plain. The key, not the name, carries the trust, so no registry or certificate authority is needed."
     rejected_alternatives = {
         bare_key_fingerprints = "Unreadable in a bot file or a log, and no one can tell two bots apart by sight."
         uuids_per_person_and_bot = "Unique but meaningless, and still needs a way to say which daemon holds them."

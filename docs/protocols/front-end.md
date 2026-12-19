@@ -137,7 +137,7 @@ working: reading the folder
 done
 ```
 
-The same task shows in `bot tasks`, in the TUI and in every other front end attached to botd, because they all read the same shell.
+The same task shows in `botd tasks`, in botui and in every other front end attached to botd, because they all read the same shell.
 
 ## What you built
 

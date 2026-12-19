@@ -12,7 +12,8 @@ The framing behind it: agents should be a part of the operating system, not shut
 - **Bots, tasks and sessions.** A bot is a named agent with memory. A task is a described chunk of work; the bot it is handed to coordinates it and starts as many threads as it needs. A session is one agent on one project, with no bot or task.
 - **Memory.** Bots remember through a memory server, botd-mem by default, reached with Priming and the memory protocol. Both are specified in `docs/specs/`, and souls in `docs/souls.md`, so a bot's declaration, its soul and its memory are all defined here.
 - **Protocols.** The wire protocol and the agent tool endpoint are open specifications. A change a front end or another server could observe is written into the specification first.
-- **TUI.** `bot`, the ratatui client and command line that connects to a local or remote server. Rex is the first-class terminal. Every other terminal must work with standard sequences.
+- **Command line.** `botd` is one binary: `botd serve` runs the daemon, and every other subcommand is a client of it, built on `botd-client`. A bare `botd` prints help.
+- **TUI.** `botui`, the ratatui client, lives in [odonckers/botd-tui](https://github.com/odonckers/botd-tui) and is built only on `botd-client`. This repository holds no front end.
 - **Storage and config.** XDG directories under the name `botd`. The store format is botd's own. Every config key is documented in the config spec.
 
 ## Rules
@@ -20,8 +21,6 @@ The framing behind it: agents should be a part of the operating system, not shut
 - Rust only. No Node, no Electron, no web or mobile front ends in this repository. Other front ends belong outside it, built on the published protocols.
 - The docs site in `site/` is the one exception: a Blume build (Astro underneath) that renders `docs/` for botd.sh; its config is `site/blume.config.ts` and its colors are in `site/theme.css`. Node builds it and never ships with botd.
 - No telemetry. Nothing leaves the machine unless the user configures it.
-- The TUI has no colors of its own. It draws with the terminal's palette.
-- The TUI is focused: one bot or session in the main pane, its tasks on the right, and a picker that floats over the middle to switch. No sidebar on the left. It keeps a context options bar, `?` for keys, mouse and tap everywhere, and is usable at phone width. Navigation uses vim motions.
 - Harness adapters share one interface designed for every harness. The botd harness comes first; adapters that wrap an agent CLI come after it, in docs and in the default order.
 - Commit messages and pull request titles follow Conventional Commits. See `CONTRIBUTING.md`.
 

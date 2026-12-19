@@ -4,13 +4,16 @@
 .SH NAME
 botd \- A backing daemon for bots that anyone can attach to.
 .SH SYNOPSIS
-\fBbotd\fR [\fB\-c \fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIsubcommands\fR]
+\fBbotd\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
 A backing daemon for bots that anyone can attach to.
 .SH OPTIONS
 .TP
 \fB\-c\fR \fI<KEY=VALUE>\fR
 Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
@@ -19,11 +22,83 @@ Print help
 Print version
 .SH SUBCOMMANDS
 .TP
+botd\-serve(1)
+Run the server in the foreground
+.TP
 botd\-service(1)
 Install the server as a user service
 .TP
 botd\-status(1)
 Show whether botd is installed and running, where its socket and data are, which memory server it uses and whether that answers, and each profile\*(Aqs sessions
+.TP
+botd\-config(1)
+Read, change and check configuration
+.TP
+botd\-new(1)
+Start a session on a project and print its id
+.TP
+botd\-ask(1)
+Ask a quick question, as a session of its own
+.TP
+botd\-sessions(1)
+List sessions, newest first
+.TP
+botd\-session(1)
+Read, message and stop a plain session. For a bot\*(Aqs agent
+.TP
+botd\-bots(1)
+List the bots and what each is doing
+.TP
+botd\-run(1)
+Hand a bot work. It files the work as a task and starts threads for it
+.TP
+botd\-capture(1)
+Hand a bot a thought. It files the thought as a note, a subtask or a task
+.TP
+botd\-tasks(1)
+List the tasks, as a tree
+.TP
+botd\-task(1)
+Read one task in full, or cancel it
+.TP
+botd\-decide(1)
+List the decisions waiting on you, or answer one
+.TP
+botd\-memory(1)
+See and fix what a bot remembers
+.TP
+botd\-log(1)
+Read what botd did, step by step: prompts, replies, tool calls, waits for the model, decisions and refusals
+.TP
+botd\-backup(1)
+Copy the database and its attachments into a new folder
+.TP
+botd\-restore(1)
+Restore a backup into an empty database
+.TP
+botd\-paths(1)
+Show where botd\*(Aqs files are on this machine
+.TP
+botd\-project(1)
+Trust a project, or take trust back
+.TP
+botd\-soul(1)
+Read or change a bot\*(Aqs soul
+.TP
+botd\-bridge(1)
+Copy standard input and output to this machine\*(Aqs daemon. A client on another machine runs it over SSH, as a host\*(Aqs bridge route
+.TP
+botd\-pair(1)
+Make a one\-time code that pairs a device with the daemon over TCP, and print it with a QR code
+.TP
+botd\-host(1)
+Pair this machine with a daemon over TCP and add it to `[hosts]`
+.TP
+botd\-devices(1)
+List the devices paired over TCP, or revoke one
+.TP
+botd\-help(1)
+Explain a command. `\-\-agent` prints the reference an agent reads
 .SH "EXIT STATUS"
 .TP
 0
@@ -41,6 +116,6 @@ A configuration file or variable does not match the schema.
 4
 Another botd holds the profile's lock.
 .SH "SEE ALSO"
-.BR bot (1)
+
 .PP
 The documentation at https://botd.sh.

@@ -31,7 +31,7 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | Term | Meaning |
 | --- | --- |
 | ACP agent | A harness that speaks the [Agent Client Protocol](https://agentclientprotocol.com), such as Mistral Vibe. Its profiles set `harness = "acp"`. See [ACP agents](./harnesses.md#acp-agents). |
-| activity log | Every step botd took: prompts, replies, tool calls, waits and decisions, in PostgreSQL. See [`bot log`](./commands.md#bot-log). |
+| activity log | Every step botd took: prompts, replies, tool calls, waits and decisions, in PostgreSQL. See [`botd log`](./commands.md#botd-log). |
 | address | The name of a person or a bot, as `name@daemon`, such as `chief@home-mac`. Every message, event and step names its author by one. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | agent | A model at work inside a harness: what reads a message, calls tools and answers. A thread's agent runs in the thread's harness. |
 | agent tool endpoint | How an agent in a bot's thread calls back into botd. See [Agent tool endpoint](./specs/agent-tools.md). |
@@ -39,11 +39,11 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | bot file | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`, the file that declares a bot. See [Configuration](./configuration.md#bot-files). |
 | botd harness | The harness botd ships: botd's own agent loop, also a library other programs can link. botd itself holds the conversation, runs the tools and asks you before it acts, and sends the model calls to a provider. Its profiles set `harness = "botd"`. See [The botd harness](./harnesses.md#the-botd-harness). |
 | botd-mem | The memory server botd uses by default, in its own repository. See [botd-mem](https://github.com/odonckers/botd-mem). |
-| capture | A thought you hand a bot with `bot capture`. The bot files it as a note, a subtask or a task. |
+| capture | A thought you hand a bot with `botd capture`. The bot files it as a note, a subtask or a task. |
 | chief | The bot botd writes on its first start, and the default bot. |
 | daemon | `botd`, the long-lived process that owns all the work. |
-| decision | A question that waits on you, from an agent or a harness, in the decision queue. Answer with `bot decide`. |
-| front end | Any program that attaches to the daemon, such as `bot` or the Raycast extension. |
+| decision | A question that waits on you, from an agent or a harness, in the decision queue. Answer with `botd decide`. |
+| front end | Any program that attaches to the daemon, such as [botui](https://github.com/odonckers/botd-tui) or the Raycast extension. |
 | harness | The program that runs an agent: Claude Code, Codex, pi, an ACP agent, or the botd harness. See [Harnesses](./harnesses.md). |
 | memory server | The service a bot remembers through, botd-mem unless you name another. See [botd-mem](https://github.com/odonckers/botd-mem). |
 | model | What a harness runs a turn on, named as `profile/model`, such as `claude/opus`. |

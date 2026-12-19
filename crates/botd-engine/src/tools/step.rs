@@ -282,7 +282,7 @@ impl Engine {
             decision,
             question: format!(
                 "A chain of steps between bots reached {max} steps, the limit in `max_hops`, and \
-                 {} refused to go on. Look at `bot log`, and dismiss this with `bot decide` once \
+                 {} refused to go on. Look at `botd log`, and dismiss this with `botd decide` once \
                  you have.",
                 caller.decl.name
             ),

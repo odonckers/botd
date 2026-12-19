@@ -36,7 +36,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    command: ["botd"]
+    command: ["botd", "serve"]
     depends_on: [botd-mem]
     # For phones and paired TCP: set [server] listen = ["0.0.0.0:7443"] in
     # config.toml, then publish the port on your tailnet address only.

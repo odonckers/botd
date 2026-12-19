@@ -13,7 +13,7 @@ botd can also wrap agent programs that bring their own loop and sign-in: Claude 
 
 A **profile** is one setup of one harness, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Mistral at home and on another provider at work. When nothing names a model, a thread takes the first profile on the botd harness, then an ACP agent, pi, Claude Code and Codex, in that order. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three words.
 
-Every harness sits behind the same [harness interface](./architecture.md). The engine, the TUI and every front end see the same threads, turns, approvals and events, whichever harness a thread runs in.
+Every harness sits behind the same [harness interface](./architecture.md). The engine and every front end see the same threads, turns, approvals and events, whichever harness a thread runs in.
 
 ```mermaid
 flowchart LR
@@ -55,7 +55,7 @@ botd hands every agent it runs a built-in `botd` skill, built for the session wh
 | `pi` | In the first prompt of a new session, ahead of your message. A resumed session already has it, but a resume that finds pi's session file gone starts a new session, and that one is given it. |
 | `codex` | Not built: the harness is not built yet. It arrives with the Codex harness in milestone 8, through Codex's own instructions mechanism outside your project. |
 
-A harness with no way to hand a skill over is given none, and botd never falls back to writing a file into your project. An agent without the skill still has `bot help --agent`, which holds the same rules.
+A harness with no way to hand a skill over is given none, and botd never falls back to writing a file into your project. An agent without the skill still has `botd help --agent`, which holds the same rules.
 
 ## The botd harness
 
@@ -88,7 +88,7 @@ botd's own tools, one set for every model, one kind each. `tools` in a profile, 
 | `shell` | `bash` |
 | `web` | `fetch`, and `search` where a search script is configured |
 
-The agent tool endpoint's tools (`bot` commands, `message_bot`, memory and the rest) reach the model whatever the kinds. The loop is a small MCP client over HTTP for the endpoint: it lists the tools when the thread's first turn starts and offers them as `botd__<name>`. They run without asking, as they do for Claude Code. The endpoint is on this machine, so it is reached without any proxy, and its token never passes through one. If the endpoint does not answer, the turn fails and says so. Skills are not built yet, so the loop offers none.
+The agent tool endpoint's tools (`botd` commands, `message_bot`, memory and the rest) reach the model whatever the kinds. The loop is a small MCP client over HTTP for the endpoint: it lists the tools when the thread's first turn starts and offers them as `botd__<name>`. They run without asking, as they do for Claude Code. The endpoint is on this machine, so it is reached without any proxy, and its token never passes through one. If the endpoint does not answer, the turn fails and says so. Skills are not built yet, so the loop offers none.
 
 Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any harness process. An interrupt, or closing the session, kills the group, and anything a command left running ends with the command. Its environment is the profile's, and never holds the API key: a command never sees the key. Standard error joins standard output, and the model gets the last 2000 lines or 50 KiB. `read`, `grep` and `find` give the first 2000 lines or 50 KiB, and say how to ask for more.
 
@@ -238,7 +238,7 @@ path = "~/work"
 default_model = "claude-work/opus"
 ```
 
-A new session in a project under `~/work` now takes `claude-work/opus`, and so the work login. A session anywhere else takes the personal one. This holds for a session you start with `bot new` or from the TUI, for a `bot ask` that runs in a project (`--here`, or `[ask] run_in = "here"`) when `[ask]` and its preset name no model, and for a worker a bot starts on a task in the project when the bot's file names no model or model options. The server asks for the project's settings when the thread starts, so an edit to `config.toml` or to a project's `.botd.toml` applies to the next thread.
+A new session in a project under `~/work` now takes `claude-work/opus`, and so the work login. A session anywhere else takes the personal one. This holds for a session you start with `botd new` or from the TUI, for a `botd ask` that runs in a project (`--here`, or `[ask] run_in = "here"`) when `[ask]` and its preset name no model, and for a worker a bot starts on a task in the project when the bot's file names no model or model options. The server asks for the project's settings when the thread starts, so an edit to `config.toml` or to a project's `.botd.toml` applies to the next thread.
 
 A thread already running keeps its profile, and you can pick another model in the model picker. A project can choose a model in its own `.botd.toml`, which wins over the folder. A bot whose file names a model keeps it everywhere, and a bot's own standing thread takes `[threads] default_model`, as it has no project. See [Settings by folder](./configuration.md#settings-by-folder-folders) for the rules.
 
@@ -246,7 +246,7 @@ Both logins are yours, so this stays within [one person per plan](#one-person-pe
 
 ### Projects you have not trusted
 
-Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers in its `.mcp.json`, with no trust prompt. botd runs Claude Code in a project you have not trusted without that project's own Claude Code settings, and every project starts untrusted. Read the project's settings, then run `bot project trust` in its folder. [`bot project`](./commands.md#bot-project) lists what is skipped until you do.
+Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers in its `.mcp.json`, with no trust prompt. botd runs Claude Code in a project you have not trusted without that project's own Claude Code settings, and every project starts untrusted. Read the project's settings, then run `botd project trust` in its folder. [`botd project`](./commands.md#botd-project) lists what is skipped until you do.
 
 ### The botd tools
 
@@ -298,7 +298,7 @@ botd checks three things Vibe could otherwise get past it:
 - **Project trust.** Vibe keeps its own list of trusted folders. When botd does not trust a project and Vibe does, botd refuses to open the session and says which entry to change.
 - **Sign-in at start.** botd learns Vibe's modes when the server starts, waiting 10 seconds at most. A Vibe that is signed out or silent then is logged as degraded and offers no permission mode until botd restarts.
 
-Vibe's approval options reach you unchanged, as with every harness. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot runs on an API key.
+Vibe's approval options reach you unchanged, as with every harness. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot is run on an API key.
 
 For the Mistral API itself, with no CLI, use the botd harness: see [Providers](#providers).
 
@@ -361,7 +361,7 @@ For agents botd knows, such as Mistral Vibe, a small table in the adapter maps b
 ## Accounts and terms
 
 - **Plan logins stay in their harness.** A Claude, ChatGPT or Mistral plan is signed in to through the vendor's own CLI, by the one person who runs the server. botd drives that harness unmodified and never touches the plan's tokens. The botd harness never uses a plan login.
-- **API keys are yours to use directly.** The botd harness sends a provider's key only to that provider's `base_url`, read from its `key_file`. It never appears on a command line or in `bot log`.
+- **API keys are yours to use directly.** The botd harness sends a provider's key only to that provider's `base_url`, read from its `key_file`. It never appears on a command line or in `botd log`.
 - **Shared bots run on keys.** A daemon with more than one member runs its bots on API keys or cloud accounts its owners hold, through any harness.
 - **Nothing else leaves the machine.** The botd harness sends requests only to the configured `base_url`, to the pages a thread you gave `web` fetches, and, for `search`, through your search script. The key goes only to `base_url`, and botd's own tool endpoint, which is on this machine, is reached without any proxy so its token never passes through one. It reports nothing to anyone.
 

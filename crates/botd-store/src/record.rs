@@ -4,7 +4,7 @@
 //! writer thread, with a connection of its own, takes the queue in batches
 //! and inserts each batch in one statement, in a transaction that holds the
 //! write lock like any other writer's. The order rows commit in is then the
-//! order of their `written_at`, which `bot log -f` follows, and a prune never
+//! order of their `written_at`, which `botd log -f` follows, and a prune never
 //! meets a body file whose row is not yet written. A step has its id from the
 //! moment it is described and the insert skips an id it has, so a batch tried
 //! again after a failure whose outcome is unknown leaves one row per step.

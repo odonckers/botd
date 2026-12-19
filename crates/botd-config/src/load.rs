@@ -1,6 +1,6 @@
 //! Reading files: the schema walk over each document, and the layers in order.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use toml_edit::{Document, Item, Key, TableLike, Value};
@@ -13,7 +13,6 @@ use crate::paths::{Location, XdgPaths};
 use crate::read::{Links, read_text};
 #[allow(clippy::wildcard_imports)]
 use crate::schema::*;
-use crate::value::Name;
 
 /// The kinds of file the schema describes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,8 +83,24 @@ pub(crate) fn parse_key(key: &str) -> Result<KeyPath, Diagnostic> {
         })
 }
 
+/// The tables the TUI read, which went to botui's own config when the TUI
+/// left botd.
+fn moved_to_botui(table: &str) -> bool {
+    ["tui", "keys", "tools", "notifications"].contains(&table)
+}
+
+fn moved_problem() -> Problem {
+    Problem::Invalid(
+        "moved to botui's config at `~/.config/botui/config.toml`; botd no longer reads it"
+            .to_owned(),
+    )
+}
+
 /// Finds the definition of a leaf key in a schema.
 pub(crate) fn resolve(root: &'static Node, path: &[String]) -> Result<&'static KeyDef, Problem> {
+    if path.first().is_some_and(|table| moved_to_botui(table)) && std::ptr::eq(root, &CONFIG) {
+        return Err(moved_problem());
+    }
     let unknown = |node: &Node, at: usize| {
         let prefix = &path[..at];
         let suggestion = nearest(&path[at], &node.child_names()).map(|name| {
@@ -170,12 +185,10 @@ impl std::fmt::Debug for Entry {
 
 pub(crate) type Entries = BTreeMap<KeyPath, Entry>;
 
-/// A validated file: its values, and the `[keys.<context>]` tables that bind
-/// nothing, which leave no entry behind but still name a context.
+/// A validated file: its values and its `[[folders]]` entries.
 pub(crate) struct ReadFile {
     pub entries: Entries,
     pub folders: Vec<Folder>,
-    pub empty_key_contexts: Vec<(String, Origin)>,
 }
 
 /// A validated `[[folders]]` entry of `config.toml`.
@@ -206,7 +219,6 @@ pub(crate) fn read_document(
         folder: false,
         entries: Entries::new(),
         folders: Vec::new(),
-        empty_key_contexts: Vec::new(),
         diagnostics: Vec::new(),
     };
     walk.table(doc.as_table(), kind.schema(), &mut Vec::new(), 0);
@@ -214,7 +226,6 @@ pub(crate) fn read_document(
         Ok(ReadFile {
             entries: walk.entries,
             folders: walk.folders,
-            empty_key_contexts: walk.empty_key_contexts,
         })
     } else {
         Err(walk.diagnostics)
@@ -236,7 +247,6 @@ struct Walk<'a> {
     pos: &'a dyn Fn(usize) -> Pos,
     entries: Entries,
     folders: Vec<Folder>,
-    empty_key_contexts: Vec<(String, Origin)>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -261,6 +271,9 @@ impl Walk<'_> {
             match node.child(name) {
                 Some(Child::Leaf(def)) => self.leaf(def, item, path, key_at),
                 Some(Child::Node(child)) => self.node(child, item, path, key_at),
+                None if self.kind == FileKind::Config && !self.folder && moved_to_botui(name) => {
+                    self.report(key_at, path, moved_problem());
+                }
                 None => {
                     let suggestion = nearest(name, &node.child_names()).map(|s| {
                         let mut full = path[..path.len() - 1].to_vec();
@@ -347,17 +360,6 @@ impl Walk<'_> {
                     path.push(name.to_owned());
                     match names.check(name) {
                         Ok(()) => {
-                            if path.len() == 2
-                                && path[0] == "keys"
-                                && child.as_table_like().is_some_and(TableLike::is_empty)
-                            {
-                                let origin = origin_in(
-                                    self.kind,
-                                    self.folder,
-                                    (self.pos)(child_at.unwrap_or(0)),
-                                );
-                                self.empty_key_contexts.push((name.to_owned(), origin));
-                            }
                             self.node(of, child, path, child_at);
                         }
                         Err(e) => self.report(child_at, path, Problem::Invalid(e)),
@@ -399,100 +401,6 @@ pub struct Sources<'a> {
     pub env: &'a [(String, String)],
     /// `-c key=value` flags, in order.
     pub flags: &'a [String],
-    /// The names `[keys]` may use, from the TUI's action table. `None` where
-    /// no action table is at hand, such as in the server: any name is accepted.
-    pub key_names: Option<KeyNames<'a>>,
-}
-
-/// The contexts and actions of the TUI's action table, which the TUI hands
-/// to [`load`] so that a misspelled name under `[keys]` is an error. This
-/// crate keeps no action list of its own.
-#[derive(Debug, Clone, Copy)]
-pub struct KeyNames<'a> {
-    /// Every `(context, action)` pair in the table.
-    pub actions: &'a [(&'a str, &'a str)],
-    /// The contexts where a project's scripts are actions, named
-    /// `script.<name>`. Scripts differ by project, so any script name is
-    /// accepted there.
-    pub script_contexts: &'a [&'a str],
-}
-
-impl KeyNames<'_> {
-    /// An error for each binding whose action the table lacks, then for each
-    /// context it lacks, with the nearest known name. An unknown context is
-    /// reported once, at its first appearance, including an empty table, and
-    /// in the order they appear in the file, with flags after it.
-    fn check<'e>(
-        &self,
-        entries: impl Iterator<Item = (&'e KeyPath, &'e Entry)>,
-        empty_contexts: &'e [(String, Origin)],
-    ) -> Vec<Diagnostic> {
-        let contexts: BTreeSet<&str> = self
-            .actions
-            .iter()
-            .map(|(c, _)| *c)
-            .chain(self.script_contexts.iter().copied())
-            .collect();
-        let unknown = |origin: &Origin, path: &[String], known: &[&str]| {
-            let (last, prefix) = path.split_last().expect("a binding's path");
-            let suggestion = nearest(last, known).map(|name| {
-                let mut full = prefix.to_vec();
-                full.push(name.to_owned());
-                dotted(&full)
-            });
-            Diagnostic {
-                origin: origin.clone(),
-                key: Some(dotted(path)),
-                problem: Problem::UnknownKey { suggestion },
-            }
-        };
-        let place = |origin: &Origin| match origin {
-            Origin::ConfigFile(pos) | Origin::ProjectFile(pos) => (pos.line, pos.column),
-            _ => (usize::MAX, usize::MAX),
-        };
-        let mut unknown_contexts: BTreeMap<&str, &Origin> = BTreeMap::new();
-        let mut note_context = |context: &'e str, origin: &'e Origin| {
-            let first = unknown_contexts.entry(context).or_insert(origin);
-            if place(origin) < place(first) {
-                *first = origin;
-            }
-        };
-        for (context, origin) in empty_contexts {
-            if !contexts.contains(context.as_str()) {
-                note_context(context, origin);
-            }
-        }
-        let mut problems = Vec::new();
-        for (path, entry) in entries.filter(|(k, _)| k[0] == "keys") {
-            let (context, action) = (path[1].as_str(), path[2].as_str());
-            if !contexts.contains(context) {
-                note_context(context, &entry.origin);
-                continue;
-            }
-            let script = self.script_contexts.contains(&context)
-                && action
-                    .strip_prefix("script.")
-                    .is_some_and(|name| Name::new(name).is_ok());
-            if script || self.actions.contains(&(context, action)) {
-                continue;
-            }
-            let known: Vec<&str> = self
-                .actions
-                .iter()
-                .filter(|(c, _)| *c == context)
-                .map(|(_, a)| *a)
-                .collect();
-            problems.push(unknown(&entry.origin, path, &known));
-        }
-        let known: Vec<&str> = contexts.into_iter().collect();
-        let mut unknown_contexts: Vec<_> = unknown_contexts.into_iter().collect();
-        unknown_contexts.sort_by_key(|(_, origin)| place(origin));
-        for (context, origin) in unknown_contexts {
-            let path = ["keys".to_owned(), context.to_owned()];
-            problems.push(unknown(origin, &path, &known));
-        }
-        problems
-    }
 }
 
 /// The entries whose folder holds the project, widest first. Folders are
@@ -536,13 +444,13 @@ fn folders_holding(sources: &Sources<'_>, folders: Vec<Folder>) -> Vec<Folder> {
 pub fn load(sources: &Sources<'_>) -> Result<Effective, Error> {
     let config_path = sources.paths.path(Location::ConfigFile);
     let config_text = read_text(&config_path, Links::Follow).map_err(Error::io(&config_path))?;
-    let (config, folders, empty_key_contexts) = match config_text {
+    let (config, folders) = match config_text {
         Some(text) => {
             let doc =
                 read_document(FileKind::Config, &config_path, &text).map_err(Error::Invalid)?;
-            (doc.entries, doc.folders, doc.empty_key_contexts)
+            (doc.entries, doc.folders)
         }
-        None => (Entries::new(), Vec::new(), Vec::new()),
+        None => (Entries::new(), Vec::new()),
     };
     let folders = folders_holding(sources, folders);
 
@@ -580,9 +488,6 @@ pub fn load(sources: &Sources<'_>) -> Result<Effective, Error> {
             }
             Err(d) => problems.push(d),
         }
-    }
-    if let Some(names) = sources.key_names {
-        problems.extend(names.check(config.iter().chain(later.iter()), &empty_key_contexts));
     }
     if !problems.is_empty() {
         return Err(Error::Invalid(problems));

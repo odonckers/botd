@@ -25,7 +25,7 @@ impl Dir {
         Self::Runtime,
     ];
 
-    /// The name that `bot paths` shows it by.
+    /// The name that `botd paths` shows it by.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Config => "config",
@@ -64,7 +64,7 @@ impl Dir {
         match self {
             Self::Config => "`botd/` with `config.toml` and the preset folders.",
             Self::Data => "`botd/` with the database cluster and worktrees.",
-            Self::State => "`botd/` with logs and TUI layout.",
+            Self::State => "`botd/` with logs.",
             Self::Cache => "`botd/` with harness caches.",
             Self::Runtime => {
                 "`botd/` with the socket and the runtime record. Unset, these go to `$XDG_STATE_HOME/botd/run/`."
@@ -90,7 +90,7 @@ macro_rules! locations {
                 match self { $(Self::$variant => Dir::$dir),* }
             }
 
-            /// The name that `bot paths` and scripts know it by, in snake case.
+            /// The name that `botd paths` and scripts know it by, in snake case.
             pub const fn name(self) -> &'static str {
                 match self { $(Self::$variant => $name),* }
             }
@@ -123,7 +123,7 @@ locations! {
     /// The lock [`set`](crate::set) and [`unset`](crate::unset) hold beside
     /// the config file, even when that file is a link.
     ConfigLock: "config_lock", Config, ".config.toml.lock", ".config.toml.lock",
-        "The lock `bot config set` and `unset` hold while they edit `config.toml`.", "Yes, when no edit is running.";
+        "The lock `botd config set` and `unset` hold while they edit `config.toml`.", "Yes, when no edit is running.";
     /// The directory of bot files. See [`XdgPaths::bot_file`].
     Bots: "bots", Config, "bots", "bots/*.toml",
         "One file per bot, and its soul as `<name>.soul.md`. See [Bot files](#bot-files).", "Yes. The bot stops existing.";
@@ -146,9 +146,9 @@ locations! {
     LegacyDatabase: "legacy_database", Data, "botd.db", "botd.db",
         "botd's event log before 0.2, imported once into PostgreSQL and kept.",
         "Yes, once botd has started and imported it. Until then it holds your history.";
-    /// What `bot backup` writes by default: one folder for each backup.
+    /// What `botd backup` writes by default: one folder for each backup.
     Backups: "backups", Data, "backups", "backups/botd-<time>/",
-        "What `bot backup` writes: a folder for each backup, with `database.dump` and `attachments/`. See [Back up and restore](./backup.md).",
+        "What `botd backup` writes: a folder for each backup, with `database.dump` and `attachments/`. See [Back up and restore](./backup.md).",
         "Yes. Keep a copy somewhere else first: a backup beside the data it protects does not survive losing the disk.";
     ServerLock: "server_lock", Data, "server.lock", "server.lock",
         "The lock that keeps a second server from opening the database.", "Not while the server runs.";
@@ -171,7 +171,7 @@ locations! {
     /// The scratch folders of asks that run outside a project. An ask's
     /// folder is `<this>/<session id>/`.
     Asks: "asks", Data, "asks", "asks/<session>/",
-        "The folder of each `bot ask` session that runs outside a project.",
+        "The folder of each `botd ask` session that runs outside a project.",
         "Yes. The sessions stay in the history, but files an ask left there are gone.";
     ServerTls: "server_tls", Data, "server", "server/", "The server's TLS certificate and private key.", "Every paired device must pair again.";
     /// The devices paired over TCP, with the SHA-256 of each one's token.
@@ -183,12 +183,11 @@ locations! {
         "You must pair with those hosts again.";
     MemoryTokens: "memory_tokens", Data, "client/memory-tokens.toml", "client/memory-tokens.toml",
         "Tokens for a memory server reached over TCP, one per bot.",
-        "You must run `bot memory login` again.";
+        "You must run `botd memory login` again.";
     Logs: "logs", State, "log", "log/", "Logs.", "Yes.";
     ProcessLedger: "process_ledger", State, "processes.toml", "processes.toml",
         "The harness processes the server started, so a later start can stop any left behind.",
         "Not while the server runs.";
-    TuiState: "tui_state", State, "tui.toml", "tui.toml", "Panel sizes.", "Yes. Panels go back to their default sizes.";
     Cache: "cache", Cache, "", "", "Harness probe results and model catalogs.", "Yes. They are rebuilt.";
     Socket: "socket", Runtime, "server.sock", "server.sock",
         "The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.", "Not while the server runs.";

@@ -4,13 +4,16 @@
 .SH NAME
 botd\-service \- Install the server as a user service
 .SH SYNOPSIS
-\fBbotd service\fR [\fB\-c \fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+\fBbotd service\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
 Install the server as a user service
 .SH OPTIONS
 .TP
 \fB\-c\fR \fI<KEY=VALUE>\fR
 Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help

@@ -1,4 +1,4 @@
-//! What the tests of `bot run`, `bot capture` and `bot decide` share: a real
+//! What the tests of `botd run`, `botd capture` and `botd decide` share: a real
 //! server whose fake harness holds each turn open, and an agent that calls
 //! the tool endpoint with the token the fake logged for the bot's thread, as
 //! the bot would. A test binary that wants it declares
@@ -30,7 +30,7 @@ pub const HELD: &str = "started\nhang";
 
 impl Home {
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bot"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_botd"));
         command
             .args(args)
             .env_clear()
@@ -44,7 +44,7 @@ impl Home {
         self.command(args).output().expect("run bot")
     }
 
-    /// `bot` left running, with its output piped.
+    /// `botd` left running, with its output piped.
     pub fn spawn(&self, args: &[&str]) -> Child {
         self.command(args)
             .stdin(Stdio::null())
@@ -133,7 +133,7 @@ pub fn text(output: &Output) -> (String, String) {
     )
 }
 
-/// Runs `bot` with `args` until its output holds `wanted`.
+/// Runs `botd` with `args` until its output holds `wanted`.
 pub fn until(home: &Home, args: &[&str], wanted: &str) -> String {
     let until = Instant::now() + PATIENCE;
     loop {
@@ -168,7 +168,6 @@ pub async fn serve(home: &Home) -> (oneshot::Sender<()>, tokio::task::JoinHandle
         project_root: None,
         env: &[],
         flags: &[],
-        key_names: None,
     })
     .unwrap()
     .config;

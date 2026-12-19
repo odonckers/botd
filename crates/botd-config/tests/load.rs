@@ -83,7 +83,7 @@ fn wrong_types_and_values_outside_the_allowed_set_are_errors() {
     let paths = paths_in(home.path());
     let file = write_config(
         &paths,
-        "[threads]\npermission_mode = \"yolo\"\n[tui]\nmouse = \"yes\"\n[server]\nlog_retention = \"two weeks\"\n",
+        "[threads]\npermission_mode = \"yolo\"\n[schedule]\nenabled = \"yes\"\n[server]\nlog_retention = \"two weeks\"\n",
     );
     let diagnostics = invalid(load(&paths));
     let found: Vec<(Origin, Option<String>)> = diagnostics
@@ -97,7 +97,7 @@ fn wrong_types_and_values_outside_the_allowed_set_are_errors() {
         found,
         vec![
             (at(&file, 2, 19), Some("threads.permission_mode".into())),
-            (at(&file, 4, 9), Some("tui.mouse".into())),
+            (at(&file, 4, 11), Some("schedule.enabled".into())),
             (at(&file, 6, 17), Some("server.log_retention".into())),
         ]
     );
@@ -132,7 +132,6 @@ fn an_empty_or_missing_file_gives_the_documented_defaults() {
         config.store.durability,
         botd_config::value::Durability::Full
     );
-    assert_eq!(config.tui.rex, botd_config::value::Rex::Auto);
     assert_eq!(config.server.listen, []);
     assert_eq!(
         config.profiles.keys().collect::<Vec<_>>(),
@@ -206,7 +205,6 @@ fn load_with(
         project_root: Some(root),
         env: &env,
         flags: &flags,
-        key_names: None,
     })
 }
 
@@ -356,7 +354,7 @@ fn environment_variables_are_typed_and_unknown_ones_are_errors() {
     let paths = paths_in(home.path());
     let env = [
         ("BOTD_SERVER_LISTEN", "0.0.0.0:7443,[::]:7443"),
-        ("BOTD_TUI_NARROW_BELOW", "80"),
+        ("BOTD_BOTS_MAX_HOPS", "3"),
         ("BOTD_PROJECT_ROOT", "/x"),
     ];
     let e = load_with(&paths, repo.path(), &env, &[]).unwrap();
@@ -368,11 +366,11 @@ fn environment_variables_are_typed_and_unknown_ones_are_errors() {
         .map(botd_config::value::HostPort::as_str)
         .collect();
     assert_eq!(listen, ["0.0.0.0:7443", "[::]:7443"]);
-    assert_eq!(e.config.tui.narrow_below, 80);
+    assert_eq!(e.config.bots.max_hops.get(), 3);
 
     for (var, value) in [
-        ("BOTD_TUI_MOUSEE", "true"),
-        ("BOTD_TUI_NARROW_BELOW", "wide"),
+        ("BOTD_SCHEDULE_ENABLEDD", "true"),
+        ("BOTD_BOTS_MAX_HOPS", "many"),
         ("BOTD_PROFILES_WORK_BINARY", "x"),
     ] {
         let diagnostics = invalid(load_with(&paths, repo.path(), &[(var, value)], &[]));
@@ -402,10 +400,6 @@ fn cross_key_rules_are_enforced() {
         (
             "[hosts.a]\ndefault = true\nroutes = [{ kind = \"tcp\", address = \"a:1\" }]\n[hosts.local]\ndefault = true\n",
             "hosts.local.default",
-        ),
-        (
-            "[keys.global]\nhelp = \"?\"\nquit = [\"q\", \"?\"]\n",
-            "keys.global.quit",
         ),
         (
             "[git]\ncommit_style = \"custom\"\n",
@@ -444,7 +438,7 @@ fn routes_are_checked_by_kind() {
     }
     write_config(
         &paths,
-        "[[hosts.home.routes]]\nkind = \"bridge\"\ncommand = [\"ssh\", \"box\", \"bot\", \"bridge\"]\n",
+        "[[hosts.home.routes]]\nkind = \"bridge\"\ncommand = [\"ssh\", \"box\", \"botd\", \"bridge\"]\n",
     );
     let e = load(&paths).unwrap();
     assert!(matches!(
@@ -589,29 +583,32 @@ fn bot_and_bot_files_are_checked() {
 fn a_reload_keeps_the_last_valid_config_and_holds_boot_keys() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
-    write_config(&paths, "[tui]\nmouse = true\nrex = \"auto\"\n");
+    write_config(
+        &paths,
+        "[schedule]\nenabled = true\n[server]\nname = \"a\"\n",
+    );
     let live = LiveConfig::new(load(&paths).unwrap());
 
-    write_config(&paths, "[tui]\nmouse = \"no\"\n");
+    write_config(&paths, "[schedule]\nenabled = \"no\"\n");
     assert!(matches!(live.reload(load(&paths)), Err(Error::Invalid(_))));
-    assert!(live.for_live_keys().config.tui.mouse);
+    assert!(live.for_live_keys().config.schedule.enabled);
 
-    write_config(&paths, "[tui]\nmouse = false\nrex = \"off\"\n");
+    write_config(
+        &paths,
+        "[schedule]\nenabled = false\n[server]\nname = \"b\"\n",
+    );
     let pending = live.reload(load(&paths)).unwrap();
-    assert_eq!(pending, ["tui.rex"]);
+    assert_eq!(pending, ["server.name"]);
     assert!(
-        !live.for_live_keys().config.tui.mouse,
+        !live.for_live_keys().config.schedule.enabled,
         "a live key applies at once"
     );
     assert_eq!(
-        live.for_boot_keys().config.tui.rex,
-        botd_config::value::Rex::Auto,
+        live.for_boot_keys().config.server.name,
+        "a",
         "a boot key is read from the configuration the process started with"
     );
-    assert_eq!(
-        live.for_live_keys().config.tui.rex,
-        botd_config::value::Rex::Off
-    );
+    assert_eq!(live.for_live_keys().config.server.name, "b");
 }
 
 #[test]
@@ -789,16 +786,19 @@ fn settings_lists_every_set_key_with_its_layer_including_map_entries() {
     let paths = paths_in(home.path());
     let file = write_config(
         &paths,
-        "[tui]\nmouse = false\n[profiles.work]\nharness = \"claude\"\n[keys.global]\nhelp = \"?\"\n",
+        "[schedule]\nenabled = false\n[profiles.work]\nharness = \"claude\"\n[bots]\nmax_hops = 2\n",
     );
-    let e = load_with(&paths, repo.path(), &[], &["tui.mouse=true"]).unwrap();
+    let e = load_with(&paths, repo.path(), &[], &["schedule.enabled=true"]).unwrap();
     let found: Vec<(String, Origin)> = e.settings().map(|s| (s.key, s.origin)).collect();
     assert_eq!(
         found,
         [
-            ("keys.global.help".to_owned(), at(&file, 6, 1)),
+            ("bots.max_hops".to_owned(), at(&file, 6, 1)),
             ("profiles.work.harness".to_owned(), at(&file, 4, 1)),
-            ("tui.mouse".to_owned(), Origin::Flag("tui.mouse".into())),
+            (
+                "schedule.enabled".to_owned(),
+                Origin::Flag("schedule.enabled".into())
+            ),
         ]
     );
     let driver = e.settings().nth(1).unwrap();
@@ -893,7 +893,7 @@ fn hazards() -> Vec<(&'static str, Make)> {
         ("over the size cap", |path, _| {
             let lines = usize::try_from(botd_config::MAX_FILE_BYTES).unwrap() / 10 + 1;
             let mut text = "# padding\n".repeat(lines);
-            text.push_str("[tui]\nmouse = false\n");
+            text.push_str("[schedule]\nenabled = false\n");
             fs::write(path, text).unwrap();
         }),
         ("a FIFO", |path, _| mkfifo(path)),
@@ -925,7 +925,6 @@ fn an_unreadable_project_file_is_rejected_promptly_and_the_load_succeeds() {
                 project_root: Some(&root),
                 env: &[],
                 flags: &[],
-                key_names: None,
             })
         })
         .unwrap_or_else(|e| panic!("{what}: the load failed: {e}"));
@@ -974,7 +973,7 @@ fn an_unreadable_config_file_fails_the_load_promptly() {
     }
 }
 
-/// `bot config check <file>` reads through the same limits.
+/// `botd config check <file>` reads through the same limits.
 #[cfg(unix)]
 #[test]
 fn check_file_refuses_a_device_promptly() {
@@ -1083,14 +1082,14 @@ fn boot_keys_are_read_from_the_start_and_live_keys_from_the_latest() {
     let live = LiveConfig::new(load(&paths).unwrap());
     write_config(
         &paths,
-        "[store]\ndurability = \"normal\"\n[tui]\nmouse = false\n",
+        "[store]\ndurability = \"normal\"\n[schedule]\nenabled = false\n",
     );
     assert_eq!(live.reload(load(&paths)).unwrap(), ["store.durability"]);
     assert_eq!(
         live.for_boot_keys().config.store.durability,
         botd_config::value::Durability::Full
     );
-    assert!(!live.for_live_keys().config.tui.mouse);
+    assert!(!live.for_live_keys().config.schedule.enabled);
 }
 
 /// A `-c` value with no `=` may be a secret typed without its key, so the
@@ -1320,5 +1319,43 @@ fn fetch_allow_lists_hosts_and_is_empty_by_default() {
     assert_eq!(
         config.profiles["local"].settings.fetch_allow,
         ["docs.internal", "10.0.0.7"]
+    );
+}
+
+/// The TUI's tables went to botui's own config. A file that still holds one
+/// fails with the new place in the message, and so does a flag, and an ask
+/// mode of `tui` names botui.
+#[test]
+fn a_table_that_moved_to_botui_names_its_new_config() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    for table in ["tui", "keys", "tools", "notifications"] {
+        write_config(&paths, &format!("[{table}]\nx = true\n"));
+        let diagnostics = invalid(load(&paths));
+        assert_eq!(diagnostics.len(), 1, "{table}: {diagnostics:?}");
+        assert_eq!(diagnostics[0].key.as_deref(), Some(table));
+        let message = diagnostics[0].to_string();
+        assert!(
+            message.contains("moved to botui's config at `~/.config/botui/config.toml`"),
+            "{message}"
+        );
+    }
+
+    write_config(&paths, "");
+    let diagnostics = invalid(load_with(&paths, repo.path(), &[], &["tui.mouse=false"]));
+    assert!(
+        diagnostics[0].to_string().contains("botui"),
+        "{}",
+        diagnostics[0]
+    );
+
+    write_config(&paths, "[ask]\nmode = \"tui\"\n");
+    let diagnostics = invalid(load(&paths));
+    assert_eq!(diagnostics[0].key.as_deref(), Some("ask.mode"));
+    assert!(
+        diagnostics[0].to_string().contains("`botui ask`"),
+        "{}",
+        diagnostics[0]
     );
 }

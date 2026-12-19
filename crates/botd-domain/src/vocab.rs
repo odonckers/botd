@@ -114,10 +114,10 @@ impl FromIterator<ToolKind> for Tools {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadOrigin {
-    /// A session started from the TUI or with `bot new`.
+    /// A session started from the TUI or with `botd new`.
     #[default]
     Session,
-    /// A quick question asked with `bot ask`.
+    /// A quick question asked with `botd ask`.
     Ask,
 }
 

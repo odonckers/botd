@@ -51,7 +51,7 @@ jobs:
           XDG_BIN_HOME: ${{ runner.temp }}/bin
         run: |
           sh site/public/install.sh
-          for cmd in bot botd; do "$XDG_BIN_HOME/$cmd" --version; done
+          "$XDG_BIN_HOME/botd" --version
 
   # Publishes to botd.sh. GitHub Pages for this repository, with GitHub
   # Actions as its source and botd.sh as its domain, is set in odonckers/infra.

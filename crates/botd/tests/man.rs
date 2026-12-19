@@ -1,6 +1,6 @@
 //! The manual pages in `man/man1/` are generated from the command
 //! definitions, one page for each command and subcommand, so they cannot
-//! drift from what `bot` and `botd` parse.
+//! drift from what `botd` parses.
 //!
 //! Run with `BOTD_BLESS=1` to write them again.
 
@@ -47,23 +47,19 @@ fn manual_pages_match_the_commands() {
 }
 
 /// Every command a person can run has a page, and every page links its
-/// parent, so `man bot` leads to all of them.
+/// parent, so `man botd` leads to all of them.
 #[test]
 fn every_command_has_a_page() {
     let pages = pages();
     for name in [
-        "bot.1",
         "botd.1",
-        "bot-config-set.1",
+        "botd-serve.1",
+        "botd-config-set.1",
         "botd-service-install.1",
     ] {
         assert!(pages.contains_key(name), "no page {name}");
     }
-    assert!(
-        !pages.contains_key("botd-help.1"),
-        "clap's own help command has no page"
-    );
-    assert!(pages["bot-config-set.1"].contains(".BR bot\\-config (1)"));
+    assert!(pages["botd-config-set.1"].contains(".BR botd\\-config (1)"));
 }
 
 /// Every argument says what it is, so no page lists a bare name.

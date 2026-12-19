@@ -386,7 +386,7 @@ Two tools check a server against this page.
 
 **The schemas.** [`priming/request.schema.json`](./priming/request.schema.json) and [`priming/answer.schema.json`](./priming/answer.schema.json) are JSON Schema 2020-12. Every request and answer must match them.
 
-**The priming check.** A check that runs against any server and reports each promise it can see from outside. It is not built yet; until it is, [`bot memory check`](../commands.md#bot-memory-check) runs the parts that need no second channel. It writes marked memories with `remember` for a narrow channel, asks for primings in a wider one, and checks:
+**The priming check.** A check that runs against any server and reports each promise it can see from outside. It is not built yet; until it is, [`botd memory check`](../commands.md#botd-memory-check) runs the parts that need no second channel. It writes marked memories with `remember` for a narrow channel, asks for primings in a wider one, and checks:
 
 | Promise | What it checks |
 | --- | --- |

@@ -1,0 +1,32 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-tasks 1 "" botd "botd manual"
+.SH NAME
+botd\-tasks \- List the tasks, as a tree
+.SH SYNOPSIS
+\fBbotd tasks\fR [\fB\-\-all\fR] [\fB\-c \fR] [\fB\-\-bot\fR] [\fB\-\-host\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+List the tasks, as a tree
+.SH OPTIONS
+.TP
+\fB\-\-all\fR
+Show finished tasks too
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-bot\fR \fI<NAME>\fR
+Show only this bot\*(Aqs tasks
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-json\fR
+Print JSON, for scripts
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://botd.sh.

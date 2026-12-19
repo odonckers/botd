@@ -3,10 +3,10 @@ import ael.impl
 import ael.ref
 
 # ---------------------------------------------------------------------------
-# botd: a Rust server and a ratatui terminal client for coding agents.
+# botd: a Rust server and its command line, for coding agents.
 # This file holds what spans subsystems: intent, the component map, the
 # boundaries between components, and the decisions behind them.
-# Subsystem detail lives in core/, net/, harness/, config/ and tui/.
+# Subsystem detail lives in core/, net/, harness/ and config/.
 # ---------------------------------------------------------------------------
 
 # ---- Intent: what the system delivers --------------------------------------
@@ -65,28 +65,10 @@ ael.Requirement("xdg_config_and_storage") {
     rationale = "The user wants a standard, inspectable layout and a config file that is the whole truth."
 }
 
-ael.Requirement("lives_beside_terminal_tools") {
-    title = "Lives beside the terminal's own tools"
-    statement = "The client leaves tabs and splits to the terminal and opens the user's own tools for diffs, Git, Markdown and files instead of drawing its own. Each `bot` instance shows the bot, session or thread its command named, whatever directory it started in and whatever other instances show."
-    rationale = "The user works in the terminal ecosystem and wants a tab per bot with tools such as ydiff, lazygit and leaf beside it. A client that switches what it shows because of another tab, or that rebuilds tools the user already chose, gets in the way."
-}
-
 ael.Requirement("any_work_not_only_code") {
     title = "Any work, not only code"
     statement = "A project is any directory. Bots, tasks, artifacts, memory and the archive assume nothing about code, and features that need Git (checkpoints, worktrees, diffs, revert) are offered only where the directory is a Git repository."
     rationale = "Coding is the first use, but the user hands bots any kind of project."
-}
-
-ael.Requirement("terminal_native_client") {
-    title = "Terminal-native client"
-    statement = "The client is a full-screen terminal application that shows one bot or session at a time: its conversation in the main pane, its tasks in a pane on the right, and a picker that floats over the middle to switch between bots and sessions. It has a context options bar, vim motions, a key help screen, and every action reachable by key and by pointer."
-    rationale = "The user works in the terminal and rejects a browser or Electron shell for this job."
-}
-
-ael.Requirement("any_terminal_rex_first") {
-    title = "Any terminal, Rex first"
-    statement = "The client works in any terminal that supports standard sequences, and adds Rex features (program status, opening links on the viewing device, tab names, resume commands, new tabs and splits) when it detects Rex."
-    rationale = "Rex is the user's terminal, including its phone app, but botd must not require it."
 }
 
 ael.Requirement("bots_remember") {
@@ -109,7 +91,7 @@ ael.Requirement("memory_works_out_of_the_box") {
 
 ael.Requirement("see_and_fix_memory") {
     title = "See and fix what a bot remembers"
-    statement = "The user can list, read, edit, pin, forget, export and import a bot's memories with `bot memory`, whichever memory server holds them, as long as it speaks the memory protocol."
+    statement = "The user can list, read, edit, pin, forget, export and import a bot's memories with `botd memory`, whichever memory server holds them, as long as it speaks the memory protocol."
     rationale = "Memory a person cannot see or correct is a backing process that is hard to understand, which the user rejects."
 }
 
@@ -117,12 +99,6 @@ ael.Requirement("open_protocol") {
     title = "Open protocols for any front end or server"
     statement = "botd's protocols are published as open specifications, versioned apart from the code: the wire protocol between a server and its front ends, and the agent tool endpoint between a server and the agents it runs. Anyone can write a front end in any language, including a graphical one, and anyone can write a server, with its own harness and agents, that every conforming front end can use. botd's own TUI and command line use nothing outside these protocols."
     rationale = "botd is a backing daemon for bots, always running, that anybody, a person or an agent, can attach to. Attaching is only open to anybody if the protocols are shared the way a terminal's protocol is shared by many emulators and many programs, so different people's daemons and front ends can form one ecosystem."
-}
-
-ael.Requirement("usable_at_phone_width") {
-    title = "Usable at phone width"
-    statement = "Every screen stays usable at 40 columns, and every action has a tap target there."
-    rationale = "The Rex phone app shrinks the pane to the phone's size and has no hardware keyboard shortcuts."
 }
 
 # ---- Constraints ------------------------------------------------------------
@@ -166,7 +142,7 @@ ael.Invariant("clients_see_only_the_wire") {
     statement = "A client reads and changes server state only through the wire protocol. No client code opens the store, a harness process or a project's git repository."
     rationale = "A remote client has no other path. A local shortcut would make local and remote behave differently."
     category = "consistency"
-    scope = [ref.component("client"), ref.component("tui")]
+    scope = [ref.component("client")]
 }
 
 ael.Invariant("engine_is_harness_blind") {
@@ -174,7 +150,7 @@ ael.Invariant("engine_is_harness_blind") {
     statement = "Orchestration and clients branch on declared harness capabilities and never on a harness's name or harness kind."
     rationale = "A harness-name branch outside an adapter is the start of every harness needing a change to the core."
     category = "consistency"
-    scope = [ref.component("engine"), ref.component("domain"), ref.component("protocol"), ref.component("tui")]
+    scope = [ref.component("engine"), ref.component("domain"), ref.component("protocol")]
 }
 
 ael.Invariant("requests_are_never_auto_answered") {
@@ -207,7 +183,6 @@ ael.Component("domain") {
         ael.Forbid(ref.component("config")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("server")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("client")) { per = [ref.decision("pure_domain_core")] }
-        ael.Forbid(ref.component("tui")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("harness_claude")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.decision("pure_domain_core")] }
@@ -230,7 +205,6 @@ ael.Component("config") {
         ael.Forbid(ref.component("engine")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("store")) { per = [ref.decision("config_file_is_the_source")] }
         ael.Forbid(ref.component("server")) { reason = "Config is a leaf that both the server and the client load." }
-        ael.Forbid(ref.component("tui")) { reason = "Config is a leaf that both the server and the client load." }
         ael.Forbid(ref.component("vcs")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("harness_api")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("harness_claude")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
@@ -260,7 +234,6 @@ ael.Component("store") {
         ael.Forbid(ref.component("protocol")) { per = [ref.decision("stored_format_is_not_the_wire_format")] }
         ael.Forbid(ref.component("server")) { reason = "The store has no knowledge of connections." }
         ael.Forbid(ref.component("client")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("tui")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("vcs")) { reason = "Git state lives in the repository, not in the store." }
         ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
@@ -283,7 +256,6 @@ ael.Component("harness_api") {
         ael.Forbid(ref.component("engine")) { reason = "The interface is below the engine." }
         ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
-        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
         ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("harness_claude")) { reason = "The interface is below every adapter." }
@@ -314,7 +286,6 @@ ael.Component("harness_claude") {
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
         ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
-        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
     ]
 }
 
@@ -338,7 +309,6 @@ ael.Component("harness_codex") {
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
         ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
-        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
     ]
 }
 
@@ -362,7 +332,6 @@ ael.Component("harness_acp") {
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
         ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
-        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
     ]
 }
 
@@ -386,7 +355,6 @@ ael.Component("harness_pi") {
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
         ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
-        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
     ]
 }
 
@@ -410,7 +378,6 @@ ael.Component("harness_botd") {
         ael.Forbid(ref.component("vcs")) { reason = "The engine calls vcs. Adapters do not." }
         ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
-        ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
     ]
 }
 
@@ -436,7 +403,6 @@ ael.Component("vcs") {
         ael.Forbid(ref.component("harness_botd")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("protocol")) { reason = "vcs has no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "vcs has no knowledge of clients." }
-        ael.Forbid(ref.component("tui")) { reason = "vcs has no knowledge of clients." }
     ]
 }
 
@@ -468,7 +434,6 @@ ael.Component("engine") {
         ael.Forbid(ref.component("protocol")) { per = [ref.decision("engine_is_a_library")] }
         ael.Forbid(ref.component("server")) { per = [ref.decision("engine_is_a_library")] }
         ael.Forbid(ref.component("client")) { per = [ref.decision("engine_is_a_library")] }
-        ael.Forbid(ref.component("tui")) { per = [ref.decision("engine_is_a_library")] }
     ]
 }
 
@@ -487,7 +452,6 @@ ael.Component("protocol") {
         ael.Forbid(ref.component("vcs")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("server")) { reason = "The protocol is below both ends." }
         ael.Forbid(ref.component("client")) { reason = "The protocol is below both ends." }
-        ael.Forbid(ref.component("tui")) { reason = "The protocol is below both ends." }
         ael.Forbid(ref.component("harness_claude")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("harness_codex")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("harness_acp")) { reason = "The protocol crate is linked into clients, which must not link server code." }
@@ -517,7 +481,6 @@ ael.Component("server") {
         ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("client")) { reason = "The two ends share only the protocol crate." }
-        ael.Forbid(ref.component("tui")) { reason = "The two ends share only the protocol crate." }
     ]
 }
 
@@ -539,38 +502,6 @@ ael.Component("client") {
         ael.Forbid(ref.component("vcs")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_api")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("server")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("tui")) { reason = "The client runtime has no user interface, so a second front end can reuse it." }
-        ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("clients_see_only_the_wire")] }
-    ]
-}
-
-ael.Component("tui") {
-    title = "Terminal UI"
-    statement = "The ratatui application: a pure model, an update function, views, the keymap and command tables, and terminal and Rex integration."
-    parent = ref.component("workspace")
-    runtime = "in_process_rust_crate"
-    uses = [
-        ael.Use(ref.component("client")) { purpose = "Reads the mirror and sends commands." }
-        ael.Use(ref.component("domain")) { purpose = "Read-model types." }
-        ael.Use(ref.component("config")) { purpose = "Keymap and UI settings." }
-        ael.Use(ref.component("rex")) { purpose = "Optional program status, link opening, tab names, resume commands, new tabs and splits when Rex is detected." }
-    ]
-    satisfies = [
-        ref.requirement("terminal_native_client")
-        ref.requirement("any_terminal_rex_first")
-        ref.requirement("usable_at_phone_width")
-    ]
-    preserves = [ref.invariant("clients_see_only_the_wire")]
-    forbids = [
-        ael.Forbid(ref.component("store")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("engine")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("vcs")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("harness_api")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("server")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_claude")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
@@ -581,7 +512,7 @@ ael.Component("tui") {
 
 ael.Component("cli") {
     title = "botd binary"
-    statement = "The `botd` and `bot` entry points. It parses arguments, wires adapters into the engine, and runs the server, the bridge, the TUI or a management subcommand. botd-mem, the default memory server, is a separate program in its own repository."
+    statement = "The `botd` entry point. It parses arguments, wires adapters into the engine, and runs the server, the bridge or any subcommand: every command line client is a `botd` command. The terminal UI is botui, in its own repository. botd-mem, the default memory server, is a separate program in its own repository."
     parent = ref.component("workspace")
     runtime = "process_entry_point"
     uses = [
@@ -592,19 +523,18 @@ ael.Component("cli") {
         ael.Use(ref.component("harness_acp")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("harness_pi")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("harness_botd")) { purpose = "The only place adapters are named and registered." }
-        ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands: `bot backup` and `bot restore` dump and load it, and `botd status` asks it for its version and size." }
-        ael.Use(ref.component("tui")) { purpose = "The default command." }
-        ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
-        ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
+        ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands: `botd backup` and `botd restore` dump and load it, and `botd status` asks it for its version and size." }
+        ael.Use(ref.component("client")) { purpose = "`botd bridge` and scripted subcommands." }
+        ael.Use(ref.component("config")) { purpose = "`botd config` subcommands and startup." }
         ael.Use(ref.component("memory_server")) { purpose = "Starts `botd-mem serve` from `PATH` when it is the default and nothing answers, runs `botd-mem service install` and restarts its unit, and `botd status` asks whether it answers on its socket." }
-        ael.Use(ref.component("memory")) { purpose = "`bot memory check`, which speaks the memory protocol to a memory server itself to check it." }
-        ael.Use(ref.component("memory_server_package")) { purpose = "Only in tests: a small memory server built on the package, for `bot memory check` to check." }
+        ael.Use(ref.component("memory")) { purpose = "`botd memory check`, which speaks the memory protocol to a memory server itself to check it." }
+        ael.Use(ref.component("memory_server_package")) { purpose = "Only in tests: a small memory server built on the package, for `botd memory check` to check." }
     ]
 }
 
 ael.Component("memory") {
     title = "Bot memory"
-    statement = "A client of Priming and the memory protocol. It asks the configured memory server for a bot's priming before a turn, records the turn after it, and carries curation calls for `bot memory`. It knows the protocols, not any one server, and has no code that is specific to botd-mem."
+    statement = "A client of Priming and the memory protocol. It asks the configured memory server for a bot's priming before a turn, records the turn after it, and carries curation calls for `botd memory`. It knows the protocols, not any one server, and has no code that is specific to botd-mem."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     uses = [
@@ -618,7 +548,6 @@ ael.Component("memory") {
         ael.Forbid(ref.component("engine")) { reason = "The engine calls memory, never the reverse." }
         ael.Forbid(ref.component("server")) { reason = "Memory has no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "Memory has no knowledge of clients." }
-        ael.Forbid(ref.component("tui")) { reason = "Memory has no knowledge of clients." }
         ael.Forbid(ref.component("protocol")) { reason = "Memory has no knowledge of clients." }
         ael.Forbid(ref.component("harness_api")) { reason = "Memory knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_claude")) { reason = "Memory knows nothing about harnesses." }
@@ -724,13 +653,6 @@ ael.Invariant("botd_knows_memory_only_by_protocol") {
     scope = [ref.component("memory"), ref.component("engine")]
 }
 
-ael.Component("rex") {
-    title = "Rex terminal"
-    statement = "The Rex terminal and its phone app, reached through escape sequences and the rex executable when present."
-    external = True
-    runtime = "host_terminal"
-}
-
 # ---- Decisions --------------------------------------------------------------
 
 ael.Decision("install_botd_mem_with_botd") {
@@ -748,7 +670,7 @@ ael.Decision("install_botd_mem_with_botd") {
 
 ael.Decision("protocols_first") {
     title = "Protocols first, implementation second"
-    statement = "botd is defined by its open protocols. The server, the TUI and the command line in this repository are one implementation of them. A change that a front end or another server could observe is a protocol change first: it is written into the specification, with its validation cases, before or with the code."
+    statement = "botd is defined by its open protocols. The server and the command line in this repository are one implementation of them. A change that a front end or another server could observe is a protocol change first: it is written into the specification, with its validation cases, before or with the code."
     rationale = "Owen frames botd as a backing daemon for bots that anybody can attach to, on which other daemons, harnesses and front ends build. That only works if the protocols, not this code, are the shared ground."
     rejected_alternatives = {
         implementation_is_the_spec = "Other servers would have to copy botd's behavior by reading its code, and every refactor could break them."
@@ -760,10 +682,10 @@ ael.Decision("protocols_first") {
 
 ael.Decision("server_and_clients") {
     title = "A server and separate clients"
-    statement = "State lives in a server process. The TUI is a client of it even on the same machine, and starts a local server when none is running."
+    statement = "State lives in a server process. A client is a client of it even on the same machine, and the command line starts a local server when none is running."
     rationale = "The user hosts botd on a home machine and attaches from several places. One code path for local and remote keeps them from diverging, and auto-start keeps the single-machine case one command."
     rejected_alternatives = {
-        single_process_tui = "Agents would stop when the terminal closed, and a second device could not attach."
+        single_process_client = "Agents would stop when the terminal closed, and a second device could not attach."
         optional_embedded_engine = "Two ways to reach the engine means every feature is tested twice and local-only shortcuts creep in."
     }
     motivated_by = [
@@ -771,7 +693,7 @@ ael.Decision("server_and_clients") {
         ref.requirement("multi_client_attach")
         ref.requirement("remote_attach")
     ]
-    governs = [ref.component("server"), ref.component("client"), ref.component("tui"), ref.component("cli")]
+    governs = [ref.component("server"), ref.component("client"), ref.component("cli")]
 }
 
 ael.Decision("engine_is_a_library") {
@@ -820,7 +742,7 @@ ael.Decision("adapters_registered_only_in_cli") {
 
 ael.Decision("config_file_is_the_source") {
     title = "The config file is the only source of settings"
-    statement = "Every setting lives in TOML under the XDG config directory. The settings screen and `bot config set` edit that file in place and keep its comments. No setting is stored in the database."
+    statement = "Every setting lives in TOML under the XDG config directory. The settings screen and `botd config set` edit that file in place and keep its comments. No setting is stored in the database."
     rationale = "The user wants the full configuration visible in one standard place. A second store of settings makes the file a partial truth and makes two servers with the same file behave differently."
     rejected_alternatives = {
         settings_in_database = "Hides state from the user, cannot be versioned in dotfiles, and needs its own sync between file and database."
@@ -1056,7 +978,7 @@ impl.Bind(ref.invariant("activity_reads_are_scoped")) {
         impl.symbol("a_caller_reads_as_its_role_says", file = "crates/botd-server/src/activity.rs", purpose = "The operator reads everything, an agent with a thread reads that thread, and an agent with none and an observer read nothing.")
         impl.symbol("an_agent_has_the_thread_of_its_nearest_harness_process", file = "crates/botd-server/src/lib.rs", purpose = "A peer in a harness process's group, or below it, has that process's thread, and an entry with no thread gives none.")
         impl.symbol("the_activity_log_is_read_by_operators_and_agents_and_pruned_by_operators", file = "crates/botd-server/src/connection.rs", purpose = "The role table lets operators and agents ask, operators alone prune, and observers do neither.")
-        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Two agents run bot log in their harness processes against a real server. Each reads one thread, cannot reset its role, and cannot prune, and the user reads both.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Two agents run botd log in their harness processes against a real server. Each reads one thread, cannot reset its role, and cannot prune, and the user reads both.")
         impl.symbol("a_bot_reads_the_log_as_itself_only_when_it_oversees_bots", file = "crates/botd-engine/tests/access.rs", purpose = "The standing thread of a bot whose oversee names bots reads as the bot with exactly the bots it oversees, read from its file at the time of the request. A bot that oversees none, a worker, and a thread of no bot read their own thread.")
     ]
     unverified = [
@@ -1155,7 +1077,7 @@ impl.Bind(ref.component("engine").operation("read_activity")) {
     code = [impl.symbol("Engine::read_activity", purpose = "Reads the log for a viewer the server names, on a blocking thread, through the reader of the user or the reader of the agents, each behind a lock of its own, and puts back the bodies kept in attachment files. An agent waits its turn in a line of eight without holding a thread, and one that finds the line full is refused.")]
     verified_by = [
         impl.symbol("the_operator_reads_and_prunes_the_activity_log", file = "crates/botd-server/tests/wire.rs", purpose = "Over the socket, the operator gets the events its commands made, a statement's rows, the codes of a write and a bad id, and a prune date that is none refused as malformed.")
-        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "An agent in a harness process reads its own thread through bot log.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "An agent in a harness process reads its own thread through botd log.")
         impl.symbol("an_agents_slow_questions_do_not_hold_up_the_user", file = "crates/botd-engine/tests/activity.rs", purpose = "Three agent questions that sleep for three seconds do not delay the user's, which answers at once.")
         impl.symbol("many_slow_agent_questions_leave_a_blocking_thread_for_the_user", file = "crates/botd-engine/tests/activity.rs", purpose = "On a runtime with four blocking threads, twenty slow agent questions fill a line of eight and the other twelve are refused at once, and the user's question is answered without waiting for them.")
     ]
@@ -1169,7 +1091,7 @@ impl.Bind(ref.component("engine").operation("prune_activity")) {
         impl.symbol("prune_deletes_the_body_files_nothing_names_any_more", file = "crates/botd-store/tests/log.rs", purpose = "A body file is deleted when no remaining step links it and no event names it, and kept while a step or an event does.")
         impl.symbol("a_body_file_a_prune_could_not_remove_goes_with_the_next_prune", file = "crates/botd-store/tests/log.rs", purpose = "A body file that cannot be removed stays queued and is counted as left, and the next prune, which deletes no step, removes it.")
         impl.symbol("reading_and_pruning_the_log_leave_a_write_in_flight_alone", file = "crates/botd-engine/tests/activity.rs", purpose = "A row read in full and a prune leave a temporary file of a write in flight where it is, because the folder is opened once.")
-        impl.symbol("prune_deletes_steps_and_never_events", file = "crates/botd/tests/log.rs", purpose = "bot log prune against a real server deletes steps, leaves the event count, and records log.pruned.")
+        impl.symbol("prune_deletes_steps_and_never_events", file = "crates/botd/tests/log.rs", purpose = "botd log prune against a real server deletes steps, leaves the event count, and records log.pruned.")
     ]
 }
 
@@ -1344,9 +1266,9 @@ impl.Bind(ref.component("engine").operation("file_capture")) {
 }
 
 impl.Bind(ref.component("cli").operation("capture")) {
-    code = [impl.symbol("capture", file = "crates/botd/src/capture.rs", purpose = "bot capture: reads the thought from the words or standard input, names the bot and the project, hands the thought over under a command id that is the person's own or minted once and reused when the connection drops, prints the capture's id and says which bot took it.")]
+    code = [impl.symbol("capture", file = "crates/botd/src/capture.rs", purpose = "botd capture: reads the thought from the words or standard input, names the bot and the project, hands the thought over under a command id that is the person's own or minted once and reused when the connection drops, prints the capture's id and says which bot took it.")]
     verified_by = [
-        impl.symbol("a_thought_is_handed_over_from_the_command_line_and_the_bot_files_it", file = "crates/botd/tests/decisions.rs", purpose = "bot capture prints the capture's id and says which bot took it, takes the thought from standard input for `-`, and the bot files it.")
+        impl.symbol("a_thought_is_handed_over_from_the_command_line_and_the_bot_files_it", file = "crates/botd/tests/decisions.rs", purpose = "botd capture prints the capture's id and says which bot took it, takes the thought from standard input for `-`, and the bot files it.")
         impl.symbol("a_thought_that_cannot_be_handed_over_says_why", file = "crates/botd/tests/decisions.rs", purpose = "No thought, an unknown bot and an unknown project each fail with the reason and print no id.")
         impl.symbol("a_command_id_makes_a_second_try_of_a_thought_or_an_answer_do_nothing_more", file = "crates/botd/tests/decisions.rs", purpose = "A thought sent again under the id it was first sent under is stored once, a thought with no id is another thought, and an id that is not one is refused.")
         impl.symbol("a_command_with_no_answer_is_sent_again_under_its_id_and_then_reported", file = "crates/botd/src/session.rs", purpose = "A command whose connection drops is sent again under the same id, and when it still has no answer the id is reported for the person to try again with.")
@@ -1356,7 +1278,7 @@ impl.Bind(ref.component("cli").operation("capture")) {
 
 impl.Bind(ref.component("cli").operation("decide")) {
     code = [
-        impl.symbol("decide", file = "crates/botd/src/decisions.rs", purpose = "bot decide: lists the decision queue as one list, oldest first, each item with its id, where it came from and what it asks, and answers one by the start of its id, under a command id that is the person's own or minted once and reused when the connection drops. An agent's decision takes an option or words, an attention item has no answer, and it refuses inside a harness session.")
+        impl.symbol("decide", file = "crates/botd/src/decisions.rs", purpose = "botd decide: lists the decision queue as one list, oldest first, each item with its id, where it came from and what it asks, and answers one by the start of its id, under a command id that is the person's own or minted once and reused when the connection drops. An agent's decision takes an option or words, an attention item has no answer, and it refuses inside a harness session.")
     ]
     verified_by = [
         impl.symbol("a_decision_is_told_listed_and_answered_from_the_command_line", file = "crates/botd/tests/decisions.rs", purpose = "A decision is listed with its question, options and task, answered by the start of its id with an option in any case, and leaves the list.")
@@ -1493,7 +1415,7 @@ impl.Bind(ref.component("engine").operation("start_worker")) {
         impl.symbol("Engine::start_worker", file = "crates/botd-engine/src/tools/worker.rs", purpose = "Starts a worker thread for an open task of the caller's bot on the caller's profile, model and tools, with a permission mode no wider than the caller's and its prompt as its first message, under the thread that started it.")
         impl.symbol("Tokens", file = "crates/botd-engine/src/tools.rs", purpose = "Makes the token of a bot thread's session when it opens and voids it when the session closes.")
         impl.symbol("ThreadPlan", file = "crates/botd-engine/src/tools/plan.rs", purpose = "What a worker or a session runs as, resolved once for both: the preset's mode, tools, model, held steps and instructions, narrowed to the caller's own, and the text the approval shows.")
-        impl.symbol("Said", file = "crates/botd-engine/src/presets.rs", purpose = "What a preset or the [ask] table says, shared by the engine and bot ask.")
+        impl.symbol("Said", file = "crates/botd-engine/src/presets.rs", purpose = "What a preset or the [ask] table says, shared by the engine and botd ask.")
     ]
     verified_by = [
         impl.symbol("a_worker_is_started_for_a_named_open_task_within_its_parents_mode", file = "crates/botd-engine/tests/tasks.rs", purpose = "A standing thread names the open task, a mode wider than its own is refused, and a task that is not its bot's or is finished is refused.")
@@ -1729,30 +1651,30 @@ impl.Bind(ref.interface("agent_tools")) {
 }
 
 impl.Bind(ref.component("cli").operation("run")) {
-    code = [impl.symbol("hand_over", file = "crates/botd/src/tasks.rs", purpose = "bot run: reads the prompt from the words or standard input, names the bot and the project, files the task, prints its id, and with --wait stays attached.")
-        impl.symbol("follow", file = "crates/botd/src/tasks.rs", purpose = "bot run --wait: prints each status line as the bot reports it, tells each decision the task waits on, and ends by the outcome. A note is not a status line.")
+    code = [impl.symbol("hand_over", file = "crates/botd/src/tasks.rs", purpose = "botd run: reads the prompt from the words or standard input, names the bot and the project, files the task, prints its id, and with --wait stays attached.")
+        impl.symbol("follow", file = "crates/botd/src/tasks.rs", purpose = "botd run --wait: prints each status line as the bot reports it, tells each decision the task waits on, and ends by the outcome. A note is not a status line.")
     ]
     verified_by = [
-        impl.symbol("a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line", file = "crates/botd/tests/tasks.rs", purpose = "bot run prints the task's id and says which bot took it.")
+        impl.symbol("a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line", file = "crates/botd/tests/tasks.rs", purpose = "botd run prints the task's id and says which bot took it.")
         impl.symbol("waiting_prints_what_the_bot_reports_and_ends_by_the_outcome", file = "crates/botd/tests/tasks.rs", purpose = "--wait prints the status lines and the summary and exits 0 for a done task, and exits 1 with the reason for a failed or a cancelled one.")
         impl.symbol("the_bot_and_the_project_are_named_as_the_page_says", file = "crates/botd/tests/tasks.rs", purpose = "A project is named by a path or a title, an unknown bot, project or path fails with its name, and no prompt is refused.")
         impl.symbol("waiting_prints_a_line_the_bot_says_twice_each_time_it_says_it", file = "crates/botd/tests/tasks.rs", purpose = "--wait prints a status line each time the bot reports it, a repeat included, and a task is named by its id in either case.")
         impl.symbol("text_an_agent_wrote_is_printed_with_its_control_characters_as_spaces", file = "crates/botd/src/tasks.rs", purpose = "The titles, status lines, briefs, summaries and reasons an agent writes print with control characters as spaces, so they cannot move the cursor or retitle the window.")
         impl.symbol("a_decision_is_told_listed_and_answered_from_the_command_line", file = "crates/botd/tests/decisions.rs", purpose = "--wait tells a decision its task waits on, as it is raised, with what the agent wrote printed as words.")
-        impl.symbol("a_note_is_shown_by_bot_task_and_is_not_progress", file = "crates/botd/tests/decisions.rs", purpose = "A note on a task is shown by bot task as a note, and --wait does not print it as a status line.")
+        impl.symbol("a_note_is_shown_by_bot_task_and_is_not_progress", file = "crates/botd/tests/decisions.rs", purpose = "A note on a task is shown by botd task as a note, and --wait does not print it as a status line.")
     ]
-    unverified = [impl.Gap { reason = "A project cannot come from matching the current repository's remote, and a host other than the local one is not reached, so a path means a path on this machine. bot run takes no command id, so after a dropped connection the retry is a new task, though the server files one task for the same command id." }]
+    unverified = [impl.Gap { reason = "A project cannot come from matching the current repository's remote, and a host other than the local one is not reached, so a path means a path on this machine. botd run takes no command id, so after a dropped connection the retry is a new task, though the server files one task for the same command id." }]
 }
 
 impl.Bind(ref.component("cli").operation("tasks")) {
     code = [
-        impl.symbol("list", file = "crates/botd/src/tasks.rs", purpose = "bot tasks: the open tasks, or all with --all, of every bot or one, as a tree with what each is doing, or as JSON.")
-        impl.symbol("show", file = "crates/botd/src/tasks.rs", purpose = "bot task: one task in full, with its journal, subtasks and threads, as JSON with --json, or cancelled with --cancel.")
+        impl.symbol("list", file = "crates/botd/src/tasks.rs", purpose = "botd tasks: the open tasks, or all with --all, of every bot or one, as a tree with what each is doing, or as JSON.")
+        impl.symbol("show", file = "crates/botd/src/tasks.rs", purpose = "botd task: one task in full, with its journal, subtasks and threads, as JSON with --json, or cancelled with --cancel.")
     ]
     verified_by = [
-        impl.symbol("a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line", file = "crates/botd/tests/tasks.rs", purpose = "bot tasks lists a task with its bot, title and what it is doing, bot task reads it in full and as JSON, and --cancel ends it.")
+        impl.symbol("a_task_is_handed_over_listed_read_and_cancelled_from_the_command_line", file = "crates/botd/tests/tasks.rs", purpose = "botd tasks lists a task with its bot, title and what it is doing, botd task reads it in full and as JSON, and --cancel ends it.")
         impl.symbol("subtasks_and_workers_are_shown_under_what_started_them", file = "crates/botd/tests/tasks.rs", purpose = "A subtask is indented under its parent, and a worker is listed under its task.")
-        impl.symbol("tasks_made_together_are_shown_with_enough_digits_to_name_each", file = "crates/botd/tests/tasks.rs", purpose = "Tasks whose ids start alike are listed with enough digits that bot task names each one.")
+        impl.symbol("tasks_made_together_are_shown_with_enough_digits_to_name_each", file = "crates/botd/tests/tasks.rs", purpose = "Tasks whose ids start alike are listed with enough digits that botd task names each one.")
     ]
     unverified = [impl.Gap { reason = "Search, attaching an artifact, and archiving or unarchiving are not built. Artifacts are not shown, because none exist." }]
 }
@@ -1861,7 +1783,7 @@ impl.Bind(ref.component("server").config("notify")) {
     code = [impl.symbol("Notifiers", file = "crates/botd-config/src/value/notifiers.rs", purpose = "Checks the notifier list by kind: a webhook is https, or http to loopback, and a secret is a file or a variable name. The whole list is a secret value, shown redacted.")]
     verified_by = [
         impl.symbol("notifiers_are_checked_by_kind_and_never_quote_a_url_or_secret", file = "crates/botd-config/tests/load.rs", purpose = "A notifier is checked by its kind, and an error never quotes a URL or a secret.")
-        impl.symbol("a_webhook_url_is_not_shown_in_the_setting_or_in_the_diff_of_a_change", file = "crates/botd-config/tests/load.rs", purpose = "A webhook URL is in neither the setting `bot config` shows nor the diff a change logs.")
+        impl.symbol("a_webhook_url_is_not_shown_in_the_setting_or_in_the_diff_of_a_change", file = "crates/botd-config/tests/load.rs", purpose = "A webhook URL is in neither the setting `botd config` shows nor the diff a change logs.")
     ]
 }
 
@@ -1880,42 +1802,13 @@ impl.Bind(ref.component("memory")) {
     owns = [impl.glob("crates/botd-memory/**")]
 }
 
-impl.Bind(ref.component("tui")) {
-    owns = [impl.glob("crates/botd-tui/**")]
-}
-
-impl.Bind(ref.component("tui").operation("update")) {
-    code = [impl.symbol("update", file = "crates/botd-tui/src/update.rs")]
-    verified_by = [
-        impl.symbol("a_session_starts_from_the_picker_and_streams_its_reply", file = "crates/botd-tui/tests/ui.rs", purpose = "Keys open a draft session from the picker and send its first message as one start effect.")
-        impl.symbol("a_permission_prompt_is_answered_in_place_by_key_or_tap", file = "crates/botd-tui/tests/ui.rs", purpose = "An open approval takes focus from an empty composer and is answered by a number key or a tap in the options bar.")
-        impl.symbol("vim_motions_scroll_the_conversation", file = "crates/botd-tui/tests/ui.rs", purpose = "Counts, gg and G move the conversation.")
-    ]
-}
-
-impl.Bind(ref.component("tui").operation("render")) {
-    code = [impl.symbol("render", file = "crates/botd-tui/src/view.rs")]
-    verified_by = [
-        impl.symbol("at_forty_columns_every_pane_opens_from_the_options_bar", file = "crates/botd-tui/tests/ui.rs", purpose = "At 40 columns the task pane and the picker each open with one tap in the options bar.")
-        impl.symbol("at_forty_columns_a_prompt_keeps_every_action_in_the_bar", file = "crates/botd-tui/tests/ui.rs", purpose = "At 40 columns an open request's answers and every action of the pane stay in the options bar.")
-    ]
-}
-
-impl.Bind(ref.invariant("no_literal_colors")) {
-    verified_by = [impl.symbol("nothing_is_drawn_in_a_color_of_its_own", file = "crates/botd-tui/tests/ui.rs", purpose = "Every cell of every screen drawn keeps the terminal's default foreground and background.")]
-}
-
-impl.Bind(ref.invariant("every_action_is_in_the_action_table")) {
-    verified_by = [impl.symbol("the_help_screen_lists_actions_from_the_table", file = "crates/botd-tui/tests/ui.rs", purpose = "The key help is built from the table. Key dispatch and the options bar read the same table; the config loader does not yet validate `keys.*` against it.")]
-}
-
 impl.Bind(ref.component("cli")) {
     owns = [impl.glob("crates/botd/**")]
 }
 
 impl.Bind(ref.component("cli").operation("backup")) {
     code = [
-        impl.symbol("make", file = "crates/botd/src/backup.rs", purpose = "bot backup: picks the folder without a trailing slash, finds the programs of the database's version, dumps with pg_dump, copies the attachments after it, and renames the folder from its temporary name and syncs the folder above.")
+        impl.symbol("make", file = "crates/botd/src/backup.rs", purpose = "botd backup: picks the folder without a trailing slash, finds the programs of the database's version, dumps with pg_dump, copies the attachments after it, and renames the folder from its temporary name and syncs the folder above.")
         impl.symbol("write_managed", file = "crates/botd/src/backup.rs", purpose = "Takes the server lock and starts the cluster, or, where the lock is held and a server answers on its socket, reaches that server's cluster, and refuses where the lock is held and none answers.")
     ]
     verified_by = [
@@ -1941,7 +1834,7 @@ impl.Bind(ref.component("cli").operation("backup")) {
 
 impl.Bind(ref.component("cli").operation("restore")) {
     code = [
-        impl.symbol("load", file = "crates/botd/src/backup.rs", purpose = "bot restore: takes the server lock and holds it to the end, then restores into the managed cluster it makes or the URL's database.")
+        impl.symbol("load", file = "crates/botd/src/backup.rs", purpose = "botd restore: takes the server lock and holds it to the end, then restores into the managed cluster it makes or the URL's database.")
         impl.symbol("restore_into_new", file = "crates/botd/src/backup.rs", purpose = "Claims the managed cluster's paths, which must hold nothing, starts a new cluster, restores into it, and removes what the claim covers when that fails.")
         impl.symbol("restore_into", file = "crates/botd/src/backup.rs", purpose = "Checks once that the database is empty, copies the attachments, then loads the dump.")
         impl.symbol("ClusterSpec::claim_new", file = "crates/botd-store/src/cluster.rs", purpose = "Refuses a data directory that holds anything and a password file that exists, and its NewCluster removes the cluster, the initdb folder and the password a failed restore made.")
@@ -1967,8 +1860,8 @@ impl.Bind(ref.component("cli").operation("session")) {
     code = [impl.symbol("session", file = "crates/botd/src/agent_session.rs", purpose = "Runs show, send or stop for an agent through one agent_command request, prints a held call as waiting, and points a person to attach and ask.")]
     verified_by = [
         impl.symbol("the_agent_reference_says_how_to_read_message_and_stop_a_session", file = "crates/botd/tests/agent_sessions.rs", purpose = "The agent reference names the three commands and the steps that hold them.")
-        impl.symbol("a_person_is_pointed_to_the_ways_they_have_to_reach_a_session", file = "crates/botd/tests/agent_sessions.rs", purpose = "bot session run by a person with no server fails.")
-        impl.symbol("a_person_who_runs_bot_session_with_a_server_up_is_pointed_to_attach_and_ask", file = "crates/botd/tests/session.rs", purpose = "bot session run by a person against a running server is refused and points to attach and ask.")
+        impl.symbol("a_person_is_pointed_to_the_ways_they_have_to_reach_a_session", file = "crates/botd/tests/agent_sessions.rs", purpose = "botd session run by a person with no server fails.")
+        impl.symbol("a_person_who_runs_botd_session_with_a_server_up_is_pointed_to_botui_and_ask", file = "crates/botd/tests/session.rs", purpose = "botd session run by a person against a running server is refused and points to attach and ask.")
         impl.symbol("a_dash_reads_the_message_from_standard_input", file = "crates/botd/tests/agent_sessions.rs", purpose = "A dash for the message reads standard input.")
     ]
 }
@@ -1976,9 +1869,9 @@ impl.Bind(ref.component("cli").operation("session")) {
 impl.Bind(ref.component("cli").operation("paths")) {
     code = [impl.symbol("paths", file = "crates/botd/src/paths.rs", purpose = "Prints the five base directories and every location of the layout from XdgPaths, as text or JSON, with the user's own database URL in place of the managed folder.")]
     verified_by = [
-        impl.symbol("bot_paths_lists_every_location_under_the_resolved_directories", file = "crates/botd/tests/agent_sessions.rs", purpose = "bot paths --json lists the directories and the named locations from the environment, and text marks what is not there yet.")
-        impl.symbol("bot_paths_says_when_the_database_is_the_users_own", file = "crates/botd/tests/agent_sessions.rs", purpose = "With store.database a URL, bot paths shows the URL in place of the managed folder.")
-        impl.symbol("bot_paths_still_lists_the_files_when_the_configuration_does_not_load", file = "crates/botd/tests/agent_sessions.rs", purpose = "A configuration that does not load leaves bot paths printing every path.")
+        impl.symbol("bot_paths_lists_every_location_under_the_resolved_directories", file = "crates/botd/tests/agent_sessions.rs", purpose = "botd paths --json lists the directories and the named locations from the environment, and text marks what is not there yet.")
+        impl.symbol("bot_paths_says_when_the_database_is_the_users_own", file = "crates/botd/tests/agent_sessions.rs", purpose = "With store.database a URL, botd paths shows the URL in place of the managed folder.")
+        impl.symbol("bot_paths_still_lists_the_files_when_the_configuration_does_not_load", file = "crates/botd/tests/agent_sessions.rs", purpose = "A configuration that does not load leaves botd paths printing every path.")
     ]
 }
 
@@ -1992,7 +1885,7 @@ impl.Bind(ref.component("cli").operation("status")) {
 }
 
 impl.Bind(ref.component("cli").operation("log")) {
-    code = [impl.symbol("log", file = "crates/botd/src/log.rs", purpose = "bot log: the listing and its filters, spans, show, sql, prune and follow, as one line a step or as JSON, with control characters printed as spaces.")]
+    code = [impl.symbol("log", file = "crates/botd/src/log.rs", purpose = "botd log: the listing and its filters, spans, show, sql, prune and follow, as one line a step or as JSON, with control characters printed as spaces.")]
     verified_by = [
         impl.symbol("bot_log_lists_the_steps_of_a_session", file = "crates/botd/tests/log.rs", purpose = "The listing of a real session, its filters, kind patterns and an empty result.")
         impl.symbol("a_listing_pages_in_both_orders_and_takes_times", file = "crates/botd/tests/log.rs", purpose = "Cursors page in both orders, times filter, and a bad time fails with its text.")
@@ -2000,7 +1893,7 @@ impl.Bind(ref.component("cli").operation("log")) {
         impl.symbol("show_prints_one_step_in_full_and_sql_runs_a_statement", file = "crates/botd/tests/log.rs", purpose = "show prints a row and a span, sql prints a table and JSON, and a write or a role change fails.")
         impl.symbol("follow_prints_new_steps_once", file = "crates/botd/tests/log.rs", purpose = "-f prints the last steps once, then each new one once.")
         impl.symbol("control_characters_never_reach_the_terminal", file = "crates/botd/src/log.rs", purpose = "Escape sequences and other control characters in a summary or a cell print as spaces.")
-        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Run from a harness process, bot log reads only that session.")
+        impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Run from a harness process, botd log reads only that session.")
     ]
 }
 
@@ -2051,14 +1944,14 @@ impl.Bind(ref.component("engine").operation("configure")) {
         impl.symbol("a_configure_request_is_for_operators_alone_and_an_agent_uses_the_command", file = "crates/botd-server/src/connection.rs", purpose = "Only an operator sends the configure request and only an agent sends agent_command; an observer and an unknown caller send neither."),
         impl.symbol("only_an_operator_with_an_origin_is_the_person", file = "crates/botd-server/src/configure.rs", purpose = "A configure request is the person's only from an operator with an origin, and an observer or an agent changes nothing through it."),
         impl.symbol("the_persons_change_is_made_on_the_file_and_a_wrong_one_is_an_invalid_config", file = "crates/botd-server/tests/configure.rs", purpose = "The person's change over the wire is written to the file, and a value the schema refuses is an invalid_config error."),
-        impl.symbol("a_preset_holds_what_bot_ask_runs_with", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A preset's model, model_options and plan, tui.confirm_destructive and a key binding wait for the person."),
+        impl.symbol("a_preset_holds_what_bot_ask_runs_with", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A preset's model, model_options and plan, and schedule.enabled wait for the person."),
         impl.symbol("another_bots_text_waits_unless_the_bot_is_within_the_askers_reach", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "A change to the instructions or model of a bot below the asker with no wider access or mode is written at once; the same change to a bot beside it or with a wider mode waits for the person."),
         impl.symbol("a_soul_the_person_pointed_elsewhere_does_not_stop_other_edits", file = "crates/botd-engine/tests/access_configure_policy.rs", purpose = "Only a change that moves a soul to another file is refused; other edits to a bot whose soul points elsewhere are made."),
-        impl.symbol("an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent", file = "crates/botd/tests/cli.rs", purpose = "bot config set run with the marker removed and the runtime folder redirected, under a shell that has the marker, changes no file."),
+        impl.symbol("an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent", file = "crates/botd/tests/cli.rs", purpose = "botd config set run with the marker removed and the runtime folder redirected, under a shell that has the marker, changes no file."),
         impl.symbol("a_held_server_lock_refuses_the_file_fallback_whatever_the_runtime_folder", file = "crates/botd/tests/cli.rs", purpose = "A server that holds the data directory's lock stops the file fallback although the runtime folder points elsewhere."),
         impl.symbol("a_peer_marked_as_an_agent_is_never_the_operator", file = "crates/botd-server/src/lib.rs", purpose = "A connecting process that the ledger does not know but whose environment carries the agent marker is an agent with no thread, not the operator."),
     ]
-    unverified = [impl.Gap { reason = "That `bot config set` run from a real agent's shell is recognised as the agent's bot by its process was not run against a live Claude Code: the engine tests call the same path with a thread, and the manual run uses a process the daemon started." }]
+    unverified = [impl.Gap { reason = "That `botd config set` run from a real agent's shell is recognised as the agent's bot by its process was not run against a live Claude Code: the engine tests call the same path with a thread, and the manual run uses a process the daemon started." }]
 }
 
 impl.Bind(ref.invariant("access_changes_need_the_user")) {
@@ -2070,7 +1963,7 @@ impl.Bind(ref.invariant("access_changes_need_the_user")) {
 
 impl.Bind(ref.requirement("agents_use_bot")) {
     verified_by = [
-        impl.symbol("help_agent_names_every_command_the_program_has", file = "crates/botd/tests/cli.rs", purpose = "bot help --agent has a section for every command the program lists."),
+        impl.symbol("help_agent_names_every_command_the_program_has", file = "crates/botd/tests/cli.rs", purpose = "botd help --agent has a section for every command the program lists."),
         impl.symbol("a_skill_is_written_as_a_plugin_and_nothing_else", file = "crates/botd-harness-claude/src/skills.rs", purpose = "A skill is written as a plugin folder with its manifest and SKILL.md."),
         impl.symbol("skills_are_in_the_system_prompt_as_blocks_before_the_date", file = "crates/botd-harness-botd/src/catalog.rs", purpose = "The botd harness's harness adapter puts each skill in its system prompt as a named block."),
         impl.symbol("a_new_session_gets_the_skills_in_its_first_prompt_only", file = "crates/botd-harness-acp/tests/skills.rs", purpose = "An ACP agent gets the skills as the first block of the first prompt of a new session, and none after."),
@@ -2079,7 +1972,7 @@ impl.Bind(ref.requirement("agents_use_bot")) {
         impl.symbol("a_resume_that_opened_a_fresh_session_gives_it_the_skills", file = "crates/botd-harness-pi/tests/skills.rs", purpose = "A pi resume whose session file is gone opens a fresh session and gives it the skills.")
         impl.symbol("a_prompt_pi_does_not_accept_leaves_the_skills_for_the_next", file = "crates/botd-harness-pi/tests/skills.rs", purpose = "A prompt pi refuses does not use up the skills.")
         impl.symbol("each_skill_is_a_named_block_and_blocks_are_a_paragraph_apart", file = "crates/botd-harness/tests/skills.rs", purpose = "Every adapter that has no system prompt formats the skills with the one skills_text.")
-        impl.symbol("the_agent_reference_says_how_to_open_a_session_and_what_it_needs", file = "crates/botd/tests/agent_sessions.rs", purpose = "bot help --agent says how a bot opens a session and what that needs."),
+        impl.symbol("the_agent_reference_says_how_to_open_a_session_and_what_it_needs", file = "crates/botd/tests/agent_sessions.rs", purpose = "botd help --agent says how a bot opens a session and what that needs."),
     ]
     unverified = [impl.Gap { reason = "The Codex harness is not built, so its way of taking a skill is not either. No test reads a pi, ACP or botd-harness skill hand-off through the engine: each adapter's own tests prove its half." }]
 }

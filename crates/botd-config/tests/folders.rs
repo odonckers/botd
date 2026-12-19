@@ -25,7 +25,6 @@ fn load_in(
         project_root: Some(root),
         env,
         flags,
-        key_names: None,
     })
 }
 

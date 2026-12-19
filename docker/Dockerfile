@@ -4,9 +4,9 @@
 # account the entrypoint makes from PUID and PGID. docs/docker.md says how
 # to run it.
 #
-# BINARIES picks where bot and botd come from: `source` builds them from
-# this checkout, and `prebuilt` copies dist/<arch>/ from the build context,
-# as the release workflow does with its release binaries. botd-mem, the
+# BINARIES picks where botd comes from: `source` builds it from this
+# checkout, and `prebuilt` copies dist/<arch>/ from the build context, as
+# the release workflow does with its release binary. botd-mem, the
 # memory server, is built from its own repository either way.
 ARG BINARIES=source
 
@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     rustup toolchain install \
     && cargo build --release --locked -p botd --bins \
     && mkdir /out \
-    && cp target/release/bot target/release/botd /out/
+    && cp target/release/botd /out/
 
 # botd-mem at the commit this release was tested with. The toolchain is the
 # one botd pins, which botd-mem pins too.
@@ -40,7 +40,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM scratch AS prebuilt
 ARG TARGETARCH
-COPY dist/${TARGETARCH}/bot dist/${TARGETARCH}/botd /out/
+COPY dist/${TARGETARCH}/botd /out/
 
 FROM ${BINARIES} AS binaries
 
@@ -58,11 +58,11 @@ RUN mkdir -p /etc/postgresql-common \
     fi
 COPY --from=binaries /out/ /usr/local/bin/
 COPY --from=botd-mem /out/bin/botd-mem /usr/local/bin/
-# The manual pages, for `docker exec botd man bot`. The base image is
+# The manual pages, for `docker exec botd man botd`. The base image is
 # minimized: its own pages are gone and `man` was a stub until the lines above.
 COPY man/man1/ /usr/local/share/man/man1/
 COPY docker/entrypoint.sh /usr/local/bin/botd-entrypoint
 ENV HOME=/home/botd \
     XDG_RUNTIME_DIR=/run/botd
 ENTRYPOINT ["botd-entrypoint"]
-CMD ["botd"]
+CMD ["botd", "serve"]

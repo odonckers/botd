@@ -1,4 +1,4 @@
-//! `bot backup` and `bot restore`: the database and its attachments, copied
+//! `botd backup` and `botd restore`: the database and its attachments, copied
 //! out to a folder and back into an empty database.
 //!
 //! Both run on the machine that holds the data and need no server. They take
@@ -36,7 +36,7 @@ pub struct Backup {
 
 #[derive(Args)]
 pub struct Restore {
-    /// A folder `bot backup` made.
+    /// A folder `botd backup` made.
     path: PathBuf,
 }
 
@@ -52,7 +52,7 @@ fn run(
     flags: &[String],
     command: impl FnOnce(&XdgPaths, &Config) -> Result<String, String>,
 ) -> ExitCode {
-    let (paths, effective) = match crate::serve::load("bot", flags) {
+    let (paths, effective) = match crate::serve::load("botd", flags) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
@@ -62,7 +62,7 @@ fn run(
             ExitCode::SUCCESS
         }
         Err(why) => {
-            eprintln!("bot: {why}");
+            eprintln!("botd: {why}");
             ExitCode::from(exit::FAILURE)
         }
     }
@@ -243,7 +243,9 @@ fn write(tools: &Tools, target: &Target, dest: &Path, paths: &XdgPaths) -> Resul
 /// Says which names in the attachment folder were not copied.
 fn warn_skipped(copied: &Copied) {
     for name in &copied.skipped {
-        eprintln!("bot: warning: {name} in the attachments is not an attachment, and was left out");
+        eprintln!(
+            "botd: warning: {name} in the attachments is not an attachment, and was left out"
+        );
     }
 }
 

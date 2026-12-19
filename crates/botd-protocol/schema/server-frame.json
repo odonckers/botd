@@ -6003,12 +6003,12 @@
       "description": "What started a thread, so it can be found again by how it began.",
       "oneOf": [
         {
-          "description": "A session started from the TUI or with `bot new`.",
+          "description": "A session started from the TUI or with `botd new`.",
           "type": "string",
           "const": "session"
         },
         {
-          "description": "A quick question asked with `bot ask`.",
+          "description": "A quick question asked with `botd ask`.",
           "type": "string",
           "const": "ask"
         }

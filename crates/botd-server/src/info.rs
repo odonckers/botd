@@ -105,7 +105,6 @@ pub(crate) fn project_defaults(
         project_root: Some(root),
         env: &env,
         flags,
-        key_names: None,
     })
     .map_err(|e| e.to_string())?;
     Ok(defaults(&effective.config, profiles))

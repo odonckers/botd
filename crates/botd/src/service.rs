@@ -235,7 +235,7 @@ fn remove_old_launchd(unit: Unit, home: &Path) {
 /// The daemon runs through the user's login shell, so it has the PATH and
 /// variables of a login, not of whatever ran the service manager.
 fn login_command(exe: &Path) -> String {
-    format!(r#"exec "{}""#, exe.display())
+    format!(r#"exec "{}" serve"#, exe.display())
 }
 
 fn systemd(unit: Unit, exe: &Path, shell: &str) -> (String, String) {

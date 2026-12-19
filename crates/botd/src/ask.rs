@@ -1,4 +1,4 @@
-//! `bot ask`, a quick question as a plain session, and `bot sessions`,
+//! `botd ask`, a quick question as a plain session, and `botd sessions`,
 //! which finds any session again.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,7 +30,7 @@ use crate::session::{
 
 #[derive(Args)]
 pub struct Ask {
-    /// Continue the newest session `bot ask` started.
+    /// Continue the newest session `botd ask` started.
     #[arg(long = "continue", conflicts_with = "resume")]
     last: bool,
     /// Continue any session: its id, or a unique prefix of it.
@@ -39,9 +39,6 @@ pub struct Ask {
     /// What follows the first reply. Defaults to `[ask] mode`.
     #[arg(long, value_enum)]
     mode: Option<Mode>,
-    /// Open the session in the TUI. Short for `--mode tui`.
-    #[arg(short = 'i', conflicts_with = "mode")]
-    tui: bool,
     /// Ask in the project around the current directory, and let the agent
     /// read files there.
     #[arg(long)]
@@ -57,19 +54,13 @@ enum Mode {
     Once,
     /// Wait in the terminal for the next question.
     Continue,
-    /// Open the session in the TUI.
-    Tui,
 }
 
 impl Ask {
     fn mode(&self, config: &Config) -> Mode {
-        if self.tui {
-            return Mode::Tui;
-        }
         self.mode.unwrap_or(match config.ask.mode {
             AskMode::Once => Mode::Once,
             AskMode::Continue => Mode::Continue,
-            AskMode::Tui => Mode::Tui,
         })
     }
 }
@@ -93,10 +84,8 @@ pub fn ask(args: Ask, flags: &[String]) -> ExitCode {
     run_configured(flags, async move |client, paths, config| {
         let mode = args.mode(&config);
         let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-        if matches!(mode, Mode::Tui | Mode::Continue) && !terminal {
-            return Err(fail(
-                "`tui` and `continue` need a terminal; use `--mode once`",
-            ));
+        if mode == Mode::Continue && !terminal {
+            return Err(fail("`continue` needs a terminal; use `--mode once`"));
         }
         let shell = shell(&client).await?;
         let resumed = if let Some(wanted) = &args.resume {
@@ -113,39 +102,26 @@ pub fn ask(args: Ask, flags: &[String]) -> ExitCode {
             start(&client, &shell, &paths, &config, args.here, &question).await?
         };
         let turn = match first {
-            Some(text) => Some(send(&client, thread, text).await?),
-            None if mode == Mode::Tui => None,
-            None => return Err(fail("ask a question, or add `-i` to open the session")),
+            Some(text) => send(&client, thread, text).await?,
+            None => {
+                return Err(fail(format!(
+                    "ask a question; `botui attach --session {thread}` opens the session in the TUI"
+                )));
+            }
         };
-        if mode == Mode::Tui {
-            let home = match crate::session::remote_host() {
-                Some(_) => PathBuf::new(),
-                None => project_folder(None).map_err(fail)?,
-            };
-            return botd_tui::run_on(
-                client,
-                home.to_string_lossy().into_owned(),
-                Some(thread),
-                botd_tui::Setup::from_config(&config),
-            )
-            .await
-            .map_err(|e| fail(format!("the terminal failed: {e}")));
-        }
         let requests = if mode == Mode::Once {
             Requests::Decline
         } else {
             Requests::Prompt
         };
-        if let Some(turn) = turn {
-            follow(&client, thread, turn, requests).await?;
-        }
+        follow(&client, thread, turn, requests).await?;
         if mode == Mode::Continue {
             while let Some(text) = read_line("> ").await? {
                 let turn = send(&client, thread, text).await?;
                 follow(&client, thread, turn, requests).await?;
             }
         }
-        eprintln!("session {thread}: `bot ask -r {thread}` continues it");
+        eprintln!("session {thread}: `botd ask -r {thread}` continues it");
         Ok(())
     })
 }
@@ -185,7 +161,7 @@ async fn start(
     let create = ThreadCommand::Create {
         spec: botd_client::domain::ThreadSpec {
             project,
-            title: botd_tui::title_from(question),
+            title: crate::session::title_from(question),
             profile: settings.profile,
             model: settings.model,
             permission_mode: settings.permission_mode,
@@ -236,7 +212,7 @@ fn newest_ask(shell: &ShellSnapshot) -> Result<ThreadId, Failed> {
         .filter(|t| t.origin == ThreadOrigin::Ask)
         .max_by_key(|t| (t.last_activity_at, t.id))
         .map(|t| t.id)
-        .ok_or_else(|| fail("`bot ask` has started no session yet"))
+        .ok_or_else(|| fail("`botd ask` has started no session yet"))
 }
 
 async fn send(client: &Client, thread: ThreadId, text: String) -> Result<TurnId, Failed> {
@@ -378,7 +354,7 @@ async fn follow(
 /// Declines an approval with its `deny` option, or interrupts the turn
 /// when it has none, as with a question. Either way the agent is told.
 fn decline(turn: TurnId, request: RequestId, details: &RequestDetails) -> ThreadCommand {
-    eprintln!("bot ask: declined {}", summary(details));
+    eprintln!("botd ask: declined {}", summary(details));
     match details {
         RequestDetails::Approval { options, .. } if options.iter().any(|o| o.id == "deny") => {
             ThreadCommand::AnswerRequest {
@@ -491,7 +467,7 @@ impl Printer {
 
 #[derive(Args)]
 pub struct Sessions {
-    /// Only sessions `bot ask` started.
+    /// Only sessions `botd ask` started.
     #[arg(long)]
     asks: bool,
     /// Only sessions in this project folder.
@@ -575,7 +551,7 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
     })
 }
 
-/// `bot sessions` from a bot's agent, which lists every session it may see:
+/// `botd sessions` from a bot's agent, which lists every session it may see:
 /// a filter is the person's, and the server filters nothing.
 async fn agent_sessions(client: &Client, args: &Sessions) -> Result<(), Failed> {
     if args.asks || args.project.is_some() || args.grep.is_some() || args.archived {

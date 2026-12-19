@@ -4,13 +4,16 @@
 .SH NAME
 botd\-status \- Show whether botd is installed and running, where its socket and data are, which memory server it uses and whether that answers, and each profile\*(Aqs sessions
 .SH SYNOPSIS
-\fBbotd status\fR [\fB\-c \fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBbotd status\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
 Show whether botd is installed and running, where its socket and data are, which memory server it uses and whether that answers, and each profile\*(Aqs sessions
 .SH OPTIONS
 .TP
 \fB\-c\fR \fI<KEY=VALUE>\fR
 Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help

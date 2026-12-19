@@ -12,7 +12,7 @@ import ael.ref
 
 ael.Requirement("one_command_handoff") {
     title = "Hand off a prompt with one command"
-    statement = "`bot run <prompt>` in any terminal hands the prompt, with a project (the current directory on the server's own machine, or one named with `--project` from elsewhere), to the named bot or the default one, and returns as soon as the server has durably accepted it. The prompt can also come from standard input."
+    statement = "`botd run <prompt>` in any terminal hands the prompt, with a project (the current directory on the server's own machine, or one named with `--project` from elsewhere), to the named bot or the default one, and returns as soon as the server has durably accepted it. The prompt can also come from standard input."
     rationale = "The user wants to start work from wherever they are without opening an interface, choosing a model or waiting."
 }
 
@@ -24,13 +24,13 @@ ael.Requirement("long_lived_bots") {
 
 ael.Requirement("central_decision_queue") {
     title = "One decision queue"
-    statement = "Everything that waits on the user, from any bot, worker or ordinary thread, appears in one queue that can be read and answered from the TUI or the command line without opening the thread it came from."
+    statement = "Everything that waits on the user, from any bot, worker or ordinary thread, appears in one queue that can be read and answered from a front end or the command line without opening the thread it came from."
     rationale = "With several bots running, the user's attention is the bottleneck. They need one place that says what is blocked on them."
 }
 
 ael.Requirement("capture_from_anywhere") {
     title = "Capture a thought from anywhere"
-    statement = "`bot capture <thought>` in any terminal, or a key bound in the terminal, hands a loose thought to the named bot or the default one and returns as soon as the server has durably accepted it. The bot files it as a note on an existing task, a subtask, or a new task, and the capture records where it went."
+    statement = "`botd capture <thought>` in any terminal, or a key bound in the terminal, hands a loose thought to the named bot or the default one and returns as soon as the server has durably accepted it. The bot files it as a note on an existing task, a subtask, or a new task, and the capture records where it went."
     rationale = "The user has ideas while doing something else. Deciding which task a thought belongs to is work the coordinator can do, and stopping to do it breaks the user's focus."
 }
 
@@ -54,7 +54,7 @@ ael.Requirement("finished_work_stays_searchable") {
 
 ael.Requirement("ordinary_threads_stay_first_class") {
     title = "Plain sessions stay first-class"
-    statement = "The user can open a plain session on a project and work with one agent directly, with no bot or task involved, from the TUI or with `bot new`, and a session's requests enter the same decision queue."
+    statement = "The user can open a plain session on a project and work with one agent directly, with no bot or task involved, from a front end or with `botd new`, and a session's requests enter the same decision queue."
     rationale = "Direct sessions are still how focused coding is done. Orchestration is added beside them, not in place of them."
 }
 
@@ -62,7 +62,7 @@ ael.Requirement("ordinary_threads_stay_first_class") {
 
 ael.Invariant("handoff_is_durable_before_acknowledged") {
     title = "A handoff is durable before it is acknowledged"
-    statement = "`bot run` reports success only after the task is committed to the event log. From then on the task survives a server restart and stays in its bot's inbox until the bot's harness has accepted it."
+    statement = "`botd run` reports success only after the task is committed to the event log. From then on the task survives a server restart and stays in its bot's inbox until the bot's harness has accepted it."
     rationale = "The user walks away after the command returns. A task that was only in memory, or that a crash could drop between commit and delivery, breaks the trust the command exists to create."
     category = "consistency"
     scope = [ref.component("engine"), ref.component("cli")]
@@ -560,7 +560,7 @@ ael.Operation(ref.component("engine"), "report_task") {
 }
 
 ael.Operation(ref.component("cli"), "run") {
-    title = "bot run"
+    title = "botd run"
     statement = "Connects to the default or named host, submits the prompt as a task and exits. On the server's own machine the project defaults to the current directory. Through a bridge or TCP the directory means nothing to the server, so the project comes from `--project`, or from matching the current repository's remote against the server's projects. `--wait` stays attached and prints status lines, decisions and the outcome."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
@@ -578,7 +578,7 @@ ael.Operation(ref.component("cli"), "run") {
 }
 
 ael.Operation(ref.component("cli"), "capture") {
-    title = "bot capture"
+    title = "botd capture"
     statement = "Connects to the default or named host, hands a thought from the arguments or standard input to the named bot or the default one, and exits. It prints the capture's id. `--project` names a project when the thought belongs to one."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
@@ -596,8 +596,8 @@ ael.Operation(ref.component("cli"), "capture") {
 }
 
 ael.Operation(ref.component("cli"), "tasks") {
-    title = "bot tasks and bot task"
-    statement = "Lists a bot's tasks as a tree, searches tasks with `bot tasks search <query>` (`--archived` to include the archive), shows one task with its subtasks, journal, artifacts and threads, attaches an artifact with `bot task attach`, and archives or unarchives a task."
+    title = "botd tasks and botd task"
+    statement = "Lists a bot's tasks as a tree, searches tasks with `botd tasks search <query>` (`--archived` to include the archive), shows one task with its subtasks, journal, artifacts and threads, attaches an artifact with `botd task attach`, and archives or unarchives a task."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     post = ["`--json` prints machine-readable output for scripts and terminal pickers."]
@@ -606,7 +606,7 @@ ael.Operation(ref.component("cli"), "tasks") {
 }
 
 ael.Operation(ref.component("cli"), "decide") {
-    title = "bot decide"
+    title = "botd decide"
     statement = "Lists the decision queue, and answers one item by id with a choice or free text, from the command line."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
@@ -624,7 +624,7 @@ ael.Invariant("memory_never_blocks_a_turn") {
 }
 
 ael.Operation(ref.component("cli"), "new") {
-    title = "bot new"
+    title = "botd new"
     statement = "Starts a plain session on the default or named host, in the current directory's project or the one named with `--project`, with an optional first prompt from the arguments or standard input, and prints the session's id. `--attach` opens the TUI on it."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
@@ -649,7 +649,7 @@ ael.Config(ref.component("engine"), "archive_after") {
 
 ael.Config(ref.component("memory"), "server") {
     title = "memory.server"
-    statement = "Where the memory server is: `botd-mem` (its socket), a Unix socket path, or an HTTP URL. `off` disables memory. Bot tokens for a server reached over TCP are not config: `bot memory login <bot>` stores them in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`, an owner-only file."
+    statement = "Where the memory server is: `botd-mem` (its socket), a Unix socket path, or an HTTP URL. `off` disables memory. Bot tokens for a server reached over TCP are not config: `botd memory login <bot>` stores them in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`, an owner-only file."
     set_at = "boot"
     default = "botd-mem"
 }
@@ -669,13 +669,13 @@ ael.Operation(ref.component("engine"), "curate_memory") {
 
 ael.Operation(ref.component("cli"), "memory_service") {
     title = "botd-mem service, autostart and status"
-    statement = "`botd service install` runs `botd-mem service install`, found on `PATH`, unless `memory.server` names another server, and fails saying so when botd-mem is not on `PATH`; botd-mem writes its own unit. `botd service restart` restarts botd-mem's unit when it is installed. With no unit, nothing answering and the default server, `bot` starts `botd-mem serve` from `PATH`. `botd status` shows which memory server is in use, its unit when it is botd-mem, its socket or address, and whether it answers."
+    statement = "`botd service install` runs `botd-mem service install`, found on `PATH`, unless `memory.server` names another server, and fails saying so when botd-mem is not on `PATH`; botd-mem writes its own unit. `botd service restart` restarts botd-mem's unit when it is installed. With no unit, nothing answering and the default server, `botd` starts `botd-mem serve` from `PATH`. `botd status` shows which memory server is in use, its unit when it is botd-mem, its socket or address, and whether it answers."
     effects = ["io"]
     satisfies = [ref.requirement("memory_works_out_of_the_box")]
 }
 
 ael.Operation(ref.component("cli"), "memory") {
-    title = "bot memory"
+    title = "botd memory"
     statement = "Lists, searches, shows, edits (in `$EDITOR`), pins, forgets, exports and imports a bot's memories through the server's `curate_memory`. A call the memory server does not support is reported, not faked."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
@@ -684,7 +684,7 @@ ael.Operation(ref.component("cli"), "memory") {
 }
 
 ael.Operation(ref.component("cli"), "memory_check") {
-    title = "bot memory check"
+    title = "botd memory check"
     statement = "Checks a memory server, the one `memory.server` names or a socket or loopback URL given, against the memory protocol and the promises of Priming a client can see from outside. It sends every call the server lists with good and bad input, and reports each rule as passed, failed or skipped, exiting nonzero when one fails. It acts only as the agent `botd-check`, and forgets what it wrote when the server offers `forget`."
     interface = ref.interface("memory_protocol")
     effects = ["io"]
@@ -702,7 +702,7 @@ ael.Config(ref.component("engine"), "default_bot") {
 
 ael.Flow("handoff_to_outcome") {
     title = "From one command to an outcome"
-    statement = "What happens between `bot run` and a finished task."
+    statement = "What happens between `botd run` and a finished task."
     mode = "pipeline"
     trigger = ref.component("cli").operation("run")
     steps = [
@@ -758,7 +758,7 @@ ael.Decision("memory_through_priming") {
 ael.Decision("tasks_are_first_class") {
     title = "Tasks are first-class records"
     statement = "A handoff creates a task with its own id, status and outcome, separate from the messages that carry it."
-    rationale = "`bot run --wait`, a task list, a per-task decision count and an outcome all need something to point at. A message in a long-lived thread has no status."
+    rationale = "`botd run --wait`, a task list, a per-task decision count and an outcome all need something to point at. A message in a long-lived thread has no status."
     rejected_alternatives = {
         a_task_is_just_a_message = "Nothing could say whether the work finished, and the command line could not wait for it."
         one_thread_per_task = "Loses the bot's memory across tasks and gives the user nobody standing to talk to."
@@ -829,7 +829,7 @@ ael.Decision("decisions_are_asynchronous_and_durable") {
 
 ael.Requirement("scripts_save_tokens") {
     title = "Scripts do the repeated work"
-    statement = "A script is an executable file, in any language, whose header names it, says what it does and lists its arguments. Every bot can call the scripts it may see as tools, the user can run them with `bot script run`, and routines can run them. A script runs with no model. A bot that notices repeated work can propose a new script, which runs only once the user approved its text."
+    statement = "A script is an executable file, in any language, whose header names it, says what it does and lists its arguments. Every bot can call the scripts it may see as tools, the user can run them with `botd script run`, and routines can run them. A script runs with no model. A bot that notices repeated work can propose a new script, which runs only once the user approved its text."
     rationale = "Tokens are for thinking. Work that is the same every time is cheaper, faster and easier to check as a script, in the way Swamp turns agent work into saved automation."
 }
 
@@ -876,7 +876,7 @@ ael.State(ref.component("engine"), "routine") {
 
 ael.Operation(ref.component("engine"), "run_script") {
     title = "Run a script"
-    statement = "Runs a script with arguments, in the project of the task it serves or a project the caller names (for an agent, only one its token covers), with a bounded time and output, and returns its exit status and output. Agents call it as the `run_script` tool, operators with `bot script run`, and routines directly. The script's environment has no botd tokens."
+    statement = "Runs a script with arguments, in the project of the task it serves or a project the caller names (for an agent, only one its token covers), with a bounded time and output, and returns its exit status and output. Agents call it as the `run_script` tool, operators with `botd script run`, and routines directly. The script's environment has no botd tokens."
     interface = ref.interface("agent_tools")
     calls = [ref.component("store").operation("commit")]
     writes = [ref.component("engine").state("routine")]
@@ -941,8 +941,8 @@ ael.Config(ref.component("server"), "webhooks") {
 }
 
 ael.Operation(ref.component("cli"), "script") {
-    title = "bot script and bot routines"
-    statement = "`bot script list` shows every script a bot or the user can run with its trust, `bot script run <name> [args]` runs one, `bot routines` lists routines with their triggers and last runs, and `bot routines run <name>` fires one by hand. Running and firing are operator requests: a harness agent's peer on the socket is refused and must use `run_script`, with its mode check."
+    title = "botd script and botd routines"
+    statement = "`botd script list` shows every script a bot or the user can run with its trust, `botd script run <name> [args]` runs one, `botd routines` lists routines with their triggers and last runs, and `botd routines run <name>` fires one by hand. Running and firing are operator requests: a harness agent's peer on the socket is refused and must use `run_script`, with its mode check."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     preserves = [ref.invariant("clients_see_only_the_wire")]
@@ -1029,7 +1029,7 @@ ael.Invariant("handed_off_work_returns") {
 
 ael.Config(ref.component("engine"), "bot_access") {
     title = "The `[access]` table of a bot file"
-    statement = "`reports_to` (a bot name, empty for the user), `talk_to` and `delegate_to` (lists of bot names, addresses of bots on linked daemons such as `support@acme`, and groups: `manager`, `reports`, `team`, `peers`, `all`), `escalate` (boolean), `oversee` (`none`, `reports` or `team`), `sessions` (`none`, `start` or `manage`), `create_bots` (`no`, `ask` or `yes`), `configure` (what the bot may change through `bot`: bot names and groups, `self`, and `routines`, `scripts` and `settings`), `people` (which members may use the bot on a shared daemon, see `bot_people`), and `ask_before` (a list of steps: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`). Groups are resolved from the bot files at each request. Defaults: no manager, no one to talk to, `delegate_to = []`, `escalate = true`, `oversee = \"none\"`, `sessions = \"none\"`, `create_bots = \"no\"`, `configure = []`, `ask_before = []`. Profiles and `[threads]` take `ask_before` too."
+    statement = "`reports_to` (a bot name, empty for the user), `talk_to` and `delegate_to` (lists of bot names, addresses of bots on linked daemons such as `support@acme`, and groups: `manager`, `reports`, `team`, `peers`, `all`), `escalate` (boolean), `oversee` (`none`, `reports` or `team`), `sessions` (`none`, `start` or `manage`), `create_bots` (`no`, `ask` or `yes`), `configure` (what the bot may change through `botd`: bot names and groups, `self`, and `routines`, `scripts` and `settings`), `people` (which members may use the bot on a shared daemon, see `bot_people`), and `ask_before` (a list of steps: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot`, `run_script`, `send`, `configure`). Groups are resolved from the bot files at each request. Defaults: no manager, no one to talk to, `delegate_to = []`, `escalate = true`, `oversee = \"none\"`, `sessions = \"none\"`, `create_bots = \"no\"`, `configure = []`, `ask_before = []`. Profiles and `[threads]` take `ask_before` too."
     set_at = "dynamic"
 }
 
@@ -1133,7 +1133,7 @@ ael.Operation(ref.component("engine"), "create_bot") {
 
 ael.Operation(ref.component("engine"), "manage_sessions") {
     title = "Open, list, read, message and stop plain sessions for a bot"
-    statement = "Lets a bot's agent open a plain session on a project for the user (`bot new`, the tool `start_session`, step `start_session`) and list plain sessions (`bot sessions`, the tool `list_sessions`), as its `sessions` key allows. Both reach the engine as one `agent_command` request of the wire protocol, which carries a tool's name and arguments and is answered through the same code and the same error type as a call on the tool endpoint. A session a bot opened shows which bot opened it, in its first message and in the record of its thread. It also reads (`read_session`, `bot session show`), messages (`message_session`, `bot session send`) and stops (`stop_session`, `bot session stop`) one plain session, each held by the step of its own name. A bot's standing thread, a worker thread and a thread of any other bot are never reached."
+    statement = "Lets a bot's agent open a plain session on a project for the user (`botd new`, the tool `start_session`, step `start_session`) and list plain sessions (`botd sessions`, the tool `list_sessions`), as its `sessions` key allows. Both reach the engine as one `agent_command` request of the wire protocol, which carries a tool's name and arguments and is answered through the same code and the same error type as a call on the tool endpoint. A session a bot opened shows which bot opened it, in its first message and in the record of its thread. It also reads (`read_session`, `botd session show`), messages (`message_session`, `botd session send`) and stops (`stop_session`, `botd session stop`) one plain session, each held by the step of its own name. A bot's standing thread, a worker thread and a thread of any other bot are never reached."
     interface = ref.interface("wire_protocol")
     calls = [ref.component("store").operation("commit"), ref.component("engine").operation("dispatch"), ref.component("engine").operation("raise_decision")]
     writes = [ref.component("engine").state("inbox")]
@@ -1184,7 +1184,7 @@ ael.Decision("access_lives_in_bot_files") {
 ael.Requirement("asks_find_the_user") {
     title = "What waits on the user reaches them"
     statement = "When something enters the decision queue, or another event the user asked to hear about happens, botd tells the user through a front end they are using now. When none is in use, or none is attached, it uses the notifiers configured in `[notify]`: the operating system's notifications, a script, or a webhook. Any front end can register over the wire protocol to receive notifications and offer answers."
-    rationale = "The user sets approval gates so that they are asked, and an ask that only shows in a TUI nobody is looking at waits forever."
+    rationale = "The user sets approval gates so that they are asked, and an ask that only shows in a front end nobody is looking at waits forever."
 }
 
 ael.Invariant("notifications_never_answer") {
@@ -1218,7 +1218,7 @@ ael.Operation(ref.component("server"), "notify") {
 
 ael.Config(ref.component("server"), "notify") {
     title = "The `[notify]` table"
-    statement = "`events` (which events to notify about, as in `[notifications]`), `idle_after` (how long without input before a focused front end counts as idle, default `5m`), and `notifiers`, an ordered list of tables, each with `kind` (`system`, `command` or `webhook`), `events`, and for `command` its `command` array, for `webhook` its `url` and `secret` (the path of a file that holds the secret, or the name of an environment variable: never the secret itself). The whole `notifiers` value is shown redacted, since a `url` may carry a token. The default is one `system` notifier. The client's `[notifications]` keys keep deciding how a front end in use shows what it is sent: bell, desktop notification and whether to skip the thread on screen."
+    statement = "`events` (which events to notify about), `idle_after` (how long without input before a focused front end counts as idle, default `5m`), and `notifiers`, an ordered list of tables, each with `kind` (`system`, `command` or `webhook`), `events`, and for `command` its `command` array, for `webhook` its `url` and `secret` (the path of a file that holds the secret, or the name of an environment variable: never the secret itself). The whole `notifiers` value is shown redacted, since a `url` may carry a token. The default is one `system` notifier. "
     set_at = "dynamic"
 }
 
@@ -1236,14 +1236,14 @@ ael.Decision("the_daemon_routes_notifications") {
 }
 
 # ---------------------------------------------------------------------------
-# Agents use `bot`.
-# Everything a person can do with `bot`, a bot can do as far as its access
+# Agents use `botd`.
+# Everything a person can do with `botd`, a bot can do as far as its access
 # allows, so one bot can set up the others.
 # ---------------------------------------------------------------------------
 
 ael.Requirement("agents_use_bot") {
-    title = "Bots can do what `bot` does"
-    statement = "A bot's agent runs the same `bot` command as the user, and botd answers each request as that bot, within its access. Every bot and session starts with a built-in botd skill that says what botd is, which bot it is, what its access allows, and that `bot log` holds its history, and that points to `bot help --agent` for the full command reference. The skill is handed over in the way each harness supports and is never written into the user's project."
+    title = "Bots can do what `botd` does"
+    statement = "A bot's agent runs the same `botd` command as the user, and botd answers each request as that bot, within its access. Every bot and session starts with a built-in botd skill that says what botd is, which bot it is, what its access allows, and that `botd log` holds its history, and that points to `botd help --agent` for the full command reference. The skill is handed over in the way each harness supports and is never written into the user's project."
     rationale = "The user wants to talk to one bot and have it configure the rest of the system, and wants every bot to know it can search its own record."
 }
 
@@ -1257,7 +1257,7 @@ ael.Invariant("access_changes_need_the_user") {
 
 ael.Operation(ref.component("engine"), "configure") {
     title = "Change config for a caller"
-    statement = "Applies a `bot config set`, `bot config unset` or `bot soul edit` change to a setting, a bot file, a preset or a soul, from the user or an agent: checks it against the caller's `configure` access, its `soul` policy and the config schema, writes the same TOML file the user edits, and records a `config.changed` step with the diff. A change that touches access waits for the user first. Changes to routines and scripts arrive with those features."
+    statement = "Applies a `botd config set`, `botd config unset` or `botd soul edit` change to a setting, a bot file, a preset or a soul, from the user or an agent: checks it against the caller's `configure` access, its `soul` policy and the config schema, writes the same TOML file the user edits, and records a `config.changed` step with the diff. A change that touches access waits for the user first. Changes to routines and scripts arrive with those features."
     effects = ["io"]
     errors = {
         NotAllowed = "The caller's `configure` does not reach the target. The reply names the key that would allow it."
@@ -1268,8 +1268,8 @@ ael.Operation(ref.component("engine"), "configure") {
 }
 
 ael.Operation(ref.component("cli"), "log") {
-    title = "bot log"
-    statement = "Prints the activity log the caller may read, oldest of the selection first: filtered by `--bot`, `--session`, `--thread`, `--task` (with its subtasks), `--kind` (with `*` patterns), `--since` and `--until` (a duration or a date), and `--grep` (full text); `--spans` for one row per span with its duration, `--open` for spans still running, `-f` to follow new rows by asking again each second, because steps are not events and no subscription carries them, `show <id>` for one row in full, and `--json` for scripts. `bot log sql <statement>` runs read-only SQL. `bot log prune --before <date>` deletes steps, never domain events, and only an operator can run it."
+    title = "botd log"
+    statement = "Prints the activity log the caller may read, oldest of the selection first: filtered by `--bot`, `--session`, `--thread`, `--task` (with its subtasks), `--kind` (with `*` patterns), `--since` and `--until` (a duration or a date), and `--grep` (full text); `--spans` for one row per span with its duration, `--open` for spans still running, `-f` to follow new rows by asking again each second, because steps are not events and no subscription carries them, `show <id>` for one row in full, and `--json` for scripts. `botd log sql <statement>` runs read-only SQL. `botd log prune --before <date>` deletes steps, never domain events, and only an operator can run it."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     post = ["Run by an agent, it shows only rows of its own bot and the bots it oversees, or of its own session."]
@@ -1278,11 +1278,11 @@ ael.Operation(ref.component("cli"), "log") {
 }
 
 ael.Operation(ref.component("cli"), "backup") {
-    title = "bot backup"
+    title = "botd backup"
     statement = "Writes a backup of the database and its attachments into a new folder: `database.dump`, a `pg_dump` in PostgreSQL's custom format made with `--no-owner --no-acl` in one snapshot, then `attachments/`, a copy of every attachment file. The folder is `[<path>]`, or `backups/botd-<UTC time>/` under the data directory, and is written under a temporary name and renamed when complete. It refuses a folder that exists, and a database that holds no store yet. It runs on the machine that holds the database, with the server running or stopped: with the server stopped and the database managed it starts the cluster for the length of the backup, under the server lock, and stops it again. A held server lock counts as a server only when the server answers on its socket. It uses `pg_dump` from the managed cluster's PostgreSQL, or, for `store.database` as a URL, the one of the server's major version, or the oldest newer one, found in `store.postgres_bin` or the usual places. The cluster's password reaches `pg_dump` only in its environment, and no output holds a password."
     interface = ref.interface("xdg_layout")
     effects = ["io", "blocking"]
-    pre = ["The database is reachable, or is the managed cluster, which `bot backup` can start because no server holds the lock."]
+    pre = ["The database is reachable, or is the managed cluster, which `botd backup` can start because no server holds the lock."]
     post = [
         "The folder holds every commit up to one moment and no later one, and every attachment file the dump links that was not pruned during the run."
         "A failed run leaves no folder at the final name."
@@ -1296,7 +1296,7 @@ ael.Operation(ref.component("cli"), "backup") {
 }
 
 ael.Operation(ref.component("cli"), "restore") {
-    title = "bot restore"
+    title = "botd restore"
     statement = "Restores a backup folder into an empty database and copies its attachments into the data directory's `attachments/`. With the managed database it needs no cluster yet, makes one with a new password, and stops it when it is done. With `store.database` as a URL it loads into that database, which must hold no tables. It copies the attachments, then loads the dump with `pg_restore --no-owner --no-acl --single-transaction`, then takes botd's functions and the advisory locks away from `PUBLIC` again and removes the activity log login's password the dump held. It takes the server lock, and holds it until a failed run has removed what it made, so it refuses while a server runs, and it never replaces or deletes data. It checks each attachment file against the hash in its name and refuses a backup with a file that does not match, and leaves out, with a warning, a name that is not a hash."
     interface = ref.interface("xdg_layout")
     effects = ["io", "blocking"]
@@ -1317,11 +1317,11 @@ ael.Operation(ref.component("cli"), "status") {
 }
 
 ael.Decision("agents_use_the_same_bot") {
-    title = "Agents use the same `bot` as people"
-    statement = "Agents reach the whole of botd through the `bot` command on the local socket, identified by their harness process, instead of through a second set of agent tools that mirrors it. The agent tool endpoint keeps the tools that only make sense inside a turn. The built-in skill points to `bot help --agent`, which is generated from the CLI's own definitions."
+    title = "Agents use the same `botd` as people"
+    statement = "Agents reach the whole of botd through the `botd` command on the local socket, identified by their harness process, instead of through a second set of agent tools that mirrors it. The agent tool endpoint keeps the tools that only make sense inside a turn. The built-in skill points to `botd help --agent`, which is generated from the CLI's own definitions."
     rationale = "One surface means nothing a person can do is missing for a bot, and nothing is built twice or drifts. Claude Code and Codex both have a shell."
     rejected_alternatives = {
-        mirrored_agent_tools = "Every `bot` command would need a matching tool, and the two would drift. A generated mirror can come later for a harness with no shell."
+        mirrored_agent_tools = "Every `botd` command would need a matching tool, and the two would drift. A generated mirror can come later for a harness with no shell."
         hand_written_skill_reference = "A skill that lists every command goes stale the first time a command changes."
     }
     motivated_by = [ref.requirement("agents_use_bot")]
@@ -1336,7 +1336,7 @@ ael.Decision("agents_use_the_same_bot") {
 
 ael.Requirement("a_bot_from_the_start") {
     title = "A bot to talk to from the first start"
-    statement = "On a machine where Claude Code or Codex is installed and signed in, the first start of botd leaves the user one bot, `chief`, that is the default for plain `bot`, `bot attach`, `bot run` and `bot capture`. Nothing else is required. More bots, routines, scripts, memory and settings can be set up by asking chief, by having any agent or shell run `bot`, or by editing the TOML files."
+    statement = "On a machine where Claude Code or Codex is installed and signed in, the first start of botd leaves the user one bot, `chief`, that is the default for `botd run` and `botd capture`. Nothing else is required. More bots, routines, scripts, memory and settings can be set up by asking chief, by having any agent or shell run `botd`, or by editing the TOML files."
     rationale = "The user wants a bot to work with on the first run, with no file to write first, and wants setting botd up to be a conversation."
 }
 
@@ -1364,11 +1364,11 @@ ael.Operation(ref.component("config"), "write_chief") {
 ael.Decision("chief_is_a_plain_bot_file") {
     title = "chief is an ordinary bot file"
     statement = "chief is the bot file botd writes on first start, and `[bots] default` is `chief` unless the user sets it. The file names no model, so chief runs on the first enabled profile. Its `[access]` lets it configure itself, every bot, routines, scripts and settings, create bots, reach every bot, oversee the bots below it and manage sessions. No code checks a bot's name: chief has only the access its file gives it, `access_changes_need_the_user` holds for it like any other bot, and the user may edit, rename or delete it."
-    rationale = "A real file keeps the promise that everything is out in the open, gives the user a working example of a bot file, and lets setup run through the same checked `bot` surface as everything else."
+    rationale = "A real file keeps the promise that everything is out in the open, gives the user a working example of a bot file, and lets setup run through the same checked `botd` surface as everything else."
     rejected_alternatives = {
         built_in_bot = "A bot defined in code could not be read or edited where the other bots are, and its access would be a rule outside the files."
         no_default_bot = "The user would have to write a bot file before botd did anything a bot does."
-        named_coordinator = "Every bot is the coordinator of the tasks handed to it, so a bot named coordinator makes the word ambiguous in the docs, the TUI and bots' own instructions."
+        named_coordinator = "Every bot is the coordinator of the tasks handed to it, so a bot named coordinator makes the word ambiguous in the docs, the front ends and bots' own instructions."
         setup_wizard = "A fixed list of questions in the CLI repeats what chief can do in conversation, and goes stale as settings grow."
     }
     motivated_by = [ref.requirement("a_bot_from_the_start"), ref.requirement("agents_use_bot")]
@@ -1389,19 +1389,19 @@ ael.Requirement("quick_questions") {
 
 ael.Requirement("any_session_can_be_resumed") {
     title = "Any session can be resumed"
-    statement = "The user can list the plain sessions on a host, newest first, filter them and search what was said in them, and continue any one by its id or a unique prefix of it, from `bot ask` or in the TUI."
+    statement = "The user can list the plain sessions on a host, newest first, filter them and search what was said in them, and continue any one by its id or a unique prefix of it, from `botd ask` or in a front end."
     rationale = "A session that cannot be found again from the command line is lost to anyone who does not keep its id."
 }
 
 ael.Operation(ref.component("cli"), "ask") {
-    title = "bot ask"
-    statement = "Starts a plain session from `[ask]` (or the profile `[ask] profile` names), sends the question from the arguments or standard input, and prints the reply as it arrives. `[ask] mode`, or `--mode`, says what follows the first reply: `once` exits, `continue` reads another question from the terminal until an empty line or end of input, `tui` opens the TUI on the session (`-i` is `--mode tui`). `--continue` continues the newest session `bot ask` started (`-c` stays the configuration flag of every command), and `-r <id>` continues any plain session. With `[ask] run_in = \"scratch\"` the session belongs to the `asks` project and runs in its own folder under `asks/`; with `here`, or `--here`, it runs in the project around the current directory, found as `bot new` finds it, and `--here` adds `read` to its tools. Tool calls, the session id and how to continue go to standard error."
+    title = "botd ask"
+    statement = "Starts a plain session from `[ask]` (or the profile `[ask] profile` names), sends the question from the arguments or standard input, and prints the reply as it arrives. `[ask] mode`, or `--mode`, says what follows the first reply: `once` exits, `continue` reads another question from the terminal until an empty line or end of input. `--continue` continues the newest session `botd ask` started (`-c` stays the configuration flag of every command), and `-r <id>` continues any plain session. With `[ask] run_in = \"scratch\"` the session belongs to the `asks` project and runs in its own folder under `asks/`; with `here`, or `--here`, it runs in the project around the current directory, found as `botd new` finds it, and `--here` adds `read` to its tools. Tool calls, the session id and how to continue go to standard error."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     post = [
         "When standard output is not a terminal, it prints only the finished reply, as plain text, once the turn settles."
         "In `once` mode it exits with success when the turn completes and with failure when the turn fails or is interrupted."
-        "In `once` mode a harness approval or question is declined, and the reply says what was declined. In `continue` and `tui` modes it enters the decision queue like any other."
+        "In `once` mode a harness approval or question is declined, and the reply says what was declined. In `continue` mode it enters the decision queue like any other."
         "It starts a local server when none is running and auto-start is enabled."
     ]
     errors = {
@@ -1414,8 +1414,8 @@ ael.Operation(ref.component("cli"), "ask") {
 }
 
 ael.Operation(ref.component("cli"), "sessions") {
-    title = "bot sessions"
-    statement = "Lists the plain sessions on the default or named host, newest activity first, with each one's id, title, project and last activity: `--asks` for only those `bot ask` started, `--project <dir>` for one project, `--grep <text>` to search what was said through the activity log, and `--json` for scripts."
+    title = "botd sessions"
+    statement = "Lists the plain sessions on the default or named host, newest activity first, with each one's id, title, project and last activity: `--asks` for only those `botd ask` started, `--project <dir>` for one project, `--grep <text>` to search what was said through the activity log, and `--json` for scripts."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     post = ["Run by an agent, it lists plain sessions only when its bot's `sessions` is `manage`, and then every one that is not archived."]
@@ -1424,8 +1424,8 @@ ael.Operation(ref.component("cli"), "sessions") {
 }
 
 ael.Operation(ref.component("cli"), "session") {
-    title = "bot session"
-    statement = "Run by a bot's agent, reads (`show`), messages (`send`) and stops (`stop`) one plain session by its id, through one `agent_command` request each. It is for agents: run by the user it refuses and points to `bot attach --session` and `bot ask -r`."
+    title = "botd session"
+    statement = "Run by a bot's agent, reads (`show`), messages (`send`) and stops (`stop`) one plain session by its id, through one `agent_command` request each. It is for agents: run by the user it refuses and points to `botd attach --session` and `botd ask -r`."
     interface = ref.interface("wire_protocol")
     effects = ["io"]
     post = ["A refusal prints the sentence the engine gave, which names the `sessions` key that would allow the call, and the command exits with failure."]
@@ -1434,7 +1434,7 @@ ael.Operation(ref.component("cli"), "session") {
 }
 
 ael.Operation(ref.component("cli"), "paths") {
-    title = "bot paths"
+    title = "botd paths"
     statement = "Prints the five XDG base directories botd uses and every file or folder of its layout by name with its absolute path and whether it exists, as text or with `--json`, from the same paths the daemon resolves, with the URL of the user's own database in place of the managed folder when `store.database` names one. It reads the configuration for that one key and prints every path when the configuration does not load, needs no daemon and works on this machine only."
     effects = ["io"]
     satisfies = [ref.requirement("durable_threads")]
@@ -1442,12 +1442,12 @@ ael.Operation(ref.component("cli"), "paths") {
 
 ael.Decision("asks_are_sessions") {
     title = "An ask is a plain session"
-    statement = "`bot ask` starts an ordinary plain session with settings from `[ask]`, marked as started by `bot ask` so it can be found again. There is no separate kind of conversation for asks: they are stored, logged, listed, resumed and shown like any session. An ask goes to no bot, so it gets no priming, records nothing in memory and files no task. Asks with no project belong to one project, `asks`, rooted at `$XDG_DATA_HOME/botd/asks/`, and each runs in its own folder there, so one ask never sees another's files."
+    statement = "`botd ask` starts an ordinary plain session with settings from `[ask]`, marked as started by `botd ask` so it can be found again. There is no separate kind of conversation for asks: they are stored, logged, listed, resumed and shown like any session. An ask goes to no bot, so it gets no priming, records nothing in memory and files no task. Asks with no project belong to one project, `asks`, rooted at `$XDG_DATA_HOME/botd/asks/`, and each runs in its own folder there, so one ask never sees another's files."
     rationale = "The user wants every question on record and resumable like any session. One kind of conversation keeps the store, the wire protocol and every front end as they are."
     rejected_alternatives = {
         separate_ask_kind = "A second kind of conversation would need its own storage, listing and resume, and front ends would have to learn it."
         ask_through_chief = "A question that goes through a bot costs a priming and a turn of the bot's thread, and lands in the bot's memory and tasks, which the user said quick questions should not."
-        call_the_harness_directly = "Running the harness from `bot` without the daemon would leave the question out of the history and the activity log, and could not be resumed from another front end."
+        call_the_harness_directly = "Running the harness from `botd` without the daemon would leave the question out of the history and the activity log, and could not be resumed from another front end."
         ephemeral_asks = "Throwing asks away saves little and breaks the promise that every session can be found again."
     }
     motivated_by = [ref.requirement("quick_questions"), ref.requirement("any_session_can_be_resumed"), ref.requirement("ordinary_threads_stay_first_class")]

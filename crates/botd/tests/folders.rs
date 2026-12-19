@@ -1,6 +1,6 @@
 //! A thread started in a project takes the defaults its folder gives it:
 //! `[[folders]]` picks the profile of every project under a folder, and a
-//! project's own `.botd.toml` still wins over it. The server, `bot new` and
+//! project's own `.botd.toml` still wins over it. The server, `botd new` and
 //! `describe_server` together, with the fake harness registered under two
 //! profile names, one for each sign-in.
 
@@ -40,7 +40,6 @@ async fn serve(
         project_root: None,
         env: &[],
         flags: &[],
-        key_names: None,
     })
     .unwrap()
     .config;
@@ -84,7 +83,7 @@ async fn client(home: &Home) -> Client {
 }
 
 fn bot_new(home: &Home, project: &std::path::Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bot"))
+    Command::new(env!("CARGO_BIN_EXE_botd"))
         .args(["new", "--project", project.to_str().unwrap(), "hi"])
         .env_clear()
         .envs(home.vars())
@@ -94,7 +93,7 @@ fn bot_new(home: &Home, project: &std::path::Path) -> Output {
         .expect("run bot")
 }
 
-/// The session `bot new` started in `project`, once the shell shows it.
+/// The session `botd new` started in `project`, once the shell shows it.
 async fn session_in(client: &Client, project: &std::path::Path) -> ThreadSummary {
     let canonical = project.canonicalize().unwrap();
     let mut shell = client.subscribe_shell();

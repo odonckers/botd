@@ -1,7 +1,7 @@
 //! `configure`: the person's change to a setting, a bot's file or a soul.
 //!
 //! The person's change is made as asked. A bot's agent changes settings with
-//! the `configure` command of `bot`, which is answered as the bot's tool and
+//! the `configure` command of `botd`, which is answered as the bot's tool and
 //! checked against its access (see [`crate::agent_command`]).
 
 use botd_domain::{ConfigChange, Origin};

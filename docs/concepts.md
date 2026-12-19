@@ -22,15 +22,15 @@ flowchart TB
 
 ## The daemon
 
-`botd` runs in the background on your machine as a user service, through launchd or systemd. It owns every bot, task, thread and session, and keeps working when nothing is attached. Everything it does is a step in the [activity log](./commands.md#bot-log).
+`botd` runs in the background on your machine as a user service, through launchd or systemd. It owns every bot, task, thread and session, and keeps working when nothing is attached. Everything it does is a step in the [activity log](./commands.md#botd-log).
 
 ## Front ends
 
-A front end is anything that attaches to the daemon to show its work and send it requests. `bot` is the front end botd ships: with no command it opens the TUI, and its commands, such as `bot run` and `bot ask`, work from any shell. The [Raycast extension](https://github.com/odonckers/botd-raycast) is another. Front ends keep no state of their own, so you can close one and nothing stops, and several can attach at once. They all speak the [wire protocol](./specs/wire/index.md).
+A front end is anything that attaches to the daemon to show its work and send it requests. The command line, `botd`, works from any shell, as `botd run` and `botd ask` do, and [botui](https://github.com/odonckers/botd-tui) is the terminal UI. The [Raycast extension](https://github.com/odonckers/botd-raycast) is another. Front ends keep no state of their own, so you can close one and nothing stops, and several can attach at once. They all speak the [wire protocol](./specs/wire/index.md).
 
 ## Bots
 
-A bot is a named agent that remembers. You declare it in a [bot file](./configuration.md#bot-files), give it a [soul](./souls.md) that says who it is, and talk to it in its standing thread, a conversation that never ends. The first time botd starts, it writes one bot, `chief`, and `bot` opens it. [`bot attach`](./commands.md#bot-attach) opens any other.
+A bot is a named agent that remembers. You declare it in a [bot file](./configuration.md#bot-files), give it a [soul](./souls.md) that says who it is, and talk to it in its standing thread, a conversation that never ends. The first time botd starts, it writes one bot, `chief`, and `botui` opens it. `botui attach <bot>` opens any other.
 
 | Part | Where it lives | Who owns it |
 | --- | --- | --- |
@@ -69,31 +69,31 @@ An agent in a bot's standing thread has four tools for this, besides `list_bots`
 | `escalate` | Sends a question, a blocker or a result to the manager. | `escalate` is `true`, the default, and the bot has a manager. A bot that reports to you raises a decision instead. `ask_before = ["message_bot"]` holds it too. |
 | `create_bot` | Writes a new bot file, never over one that exists. | `create_bots` is `"ask"` or `"yes"`. The new bot never outranks its maker. |
 
-A bot's own thread can also open sessions, which is a command of `bot` and not a tool: `bot new --project <folder> <prompt>` opens a plain session and `bot sessions` lists them. It needs `sessions` to be `start` for the first and `manage` for the second, and `start_session` in `ask_before` holds it for your yes. With `start` the bot may also read, message and stop the sessions it opened, with `bot session show`, `send` and `stop`, and with `manage` any plain session, never a bot's standing thread or a worker. Each of the three can be held for your yes with `read_session`, `message_session` and `stop_session` in `ask_before`. The session runs in no wider a permission mode than the bot's own thread. See [Agents using `bot`](#agents-using-bot).
+A bot's own thread can also open sessions, which is a command of `botd` and not a tool: `botd new --project <folder> <prompt>` opens a plain session and `botd sessions` lists them. It needs `sessions` to be `start` for the first and `manage` for the second, and `start_session` in `ask_before` holds it for your yes. With `start` the bot may also read, message and stop the sessions it opened, with `botd session show`, `send` and `stop`, and with `manage` any plain session, never a bot's standing thread or a worker. Each of the three can be held for your yes with `read_session`, `message_session` and `stop_session` in `ask_before`. The session runs in no wider a permission mode than the bot's own thread. See [Agents using `botd`](#agents-using-botd).
 
 `escalate` and `oversee` give reach as well as their own powers: a bot may message the bot it reports to, with `escalate` on, and every bot it oversees, about a task they share, whatever its `talk_to` says. A worker thread has none of the tools: only the standing thread of a bot reaches other bots.
 
 A refusal says which key would allow the request. It never says whether a bot exists that the caller may not reach in any way: the answer is that no bot the caller can reach has that name, the same as for a name no bot has.
 
-## Agents using `bot`
+## Agents using `botd`
 
-An agent botd runs for a bot can run `bot` from its shell, and botd knows which bot is asking from the process the command runs in. It holds the request to that bot's `[access]` table, as it does a tool call. `configure` says what the bot may change, `soul` how its soul changes, and anything that widens access waits for your yes. Each agent is handed the built-in `botd` skill, built for its session when the session opens, which says what botd is, which bot it is and what it may change, and points it to `bot help --agent`, the command reference made from the CLI itself. See [Set up your bots](./setup.md) and [Changing settings](./configuration.md#access).
+An agent botd runs for a bot can run `botd` from its shell, and botd knows which bot is asking from the process the command runs in. It holds the request to that bot's `[access]` table, as it does a tool call. `configure` says what the bot may change, `soul` how its soul changes, and anything that widens access waits for your yes. Each agent is handed the built-in `botd` skill, built for its session when the session opens, which says what botd is, which bot it is and what it may change, and points it to `botd help --agent`, the command reference made from the CLI itself. See [Set up your bots](./setup.md) and [Changing settings](./configuration.md#access).
 
 These rules bind botd's tools. They do not bind an agent that can write the folder the bot files are in, because botd reads such an edit as yours. Keep bots' projects and homes out of the configuration folder, and see [what the table binds](./configuration.md#access).
 
-Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. The count goes through the threads a bot starts as well: a worker's result, and what a restarted thread reads of work under way, carry the count of the work, so a chain that goes through workers ends at the limit like any other. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./commands.md#bot-decide), and you clear it with `bot decide <id> ok`.
+Every step one bot takes to reach another counts as one hop, and the count follows the work: a message from you starts at zero, the bot's message to another is step one, and what that bot does in the turn it starts is step two. The count goes through the threads a bot starts as well: a worker's result, and what a restarted thread reads of work under way, carry the count of the work, so a chain that goes through workers ends at the limit like any other. `[bots] max_hops` caps it, and a step past the cap is refused, so two bots cannot keep each other busy for ever. The refusal shows in the [decision queue](./commands.md#botd-decide), and you clear it with `botd decide <id> ok`.
 
-Every step in such a chain names who wrote it and whom it acts for: a bot's reply to another bot's message is the bot's own, on behalf of the chain that message came through. Read it with [`bot log --from`](./commands.md#who-wrote-a-step).
+Every step in such a chain names who wrote it and whom it acts for: a bot's reply to another bot's message is the bot's own, on behalf of the chain that message came through. Read it with [`botd log --from`](./commands.md#who-wrote-a-step).
 
-`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./commands.md#bot-decide) shows the whole step: the message, the brief or the file. `bot decide <id> approve` does it, with access checked again and only if the step still reads as you read it, and anything else refuses it. That list holds an escalation to a bot too, under `message_bot`. [Agent tools](./specs/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
+`ask_before` holds a step until you say yes. The agent is told the step waits, and the [decision queue](./commands.md#botd-decide) shows the whole step: the message, the brief or the file. `botd decide <id> approve` does it, with access checked again and only if the step still reads as you read it, and anything else refuses it. That list holds an escalation to a bot too, under `message_bot`. [Agent tools](./specs/agent-tools.md#steps-that-wait-for-the-person) has the wire details.
 
 ## Tasks and threads
 
-A task is a described chunk of work handed to one bot: a brief, a journal of what happened, and an outcome. You hand it over with [`bot run`](./commands.md#bot-run), or the bot makes one from a [captured](./commands.md#bot-capture) thought. The bot coordinates it. It can split the task into subtasks, start worker threads to do the work, and ask you for decisions.
+A task is a described chunk of work handed to one bot: a brief, a journal of what happened, and an outcome. You hand it over with [`botd run`](./commands.md#botd-run), or the bot makes one from a [captured](./commands.md#botd-capture) thought. The bot coordinates it. It can split the task into subtasks, start worker threads to do the work, and ask you for decisions.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> queued: bot run
+  [*] --> queued: botd run
   queued --> working: the bot starts the turn that reads it
   working --> done: the bot reports it done
   working --> failed: the bot reports it failed, or is removed
@@ -105,7 +105,7 @@ stateDiagram-v2
 1. **Filed.** botd records the task as `queued` and puts it in the inbox of the bot's standing thread, which keeps it, in order, until the thread is free. A restart does not lose it. Cancel the queued turn and the task is dropped.
 2. **Taken.** When the thread starts the turn that carries it, the task is `working`.
 3. **Worked.** The bot starts worker threads with `start_worker`, splits the task with `create_subtask`, asks you with `raise_decision`, and reports with `report_task`, all through [the agent tool endpoint](./specs/agent-tools.md). A worker thread is a plain agent thread of the task's project, with no soul and no memory, that takes its instructions from its prompt.
-4. **Reported.** When a worker's turn ends, the bot is told what it said. The bot decides what comes next, and reports the task `done` or `failed`. A task is done only when every subtask is.
+4. **Reported.** When a worker's turn ends, the bot is told what it said. The bot chooses what comes next, and reports the task `done` or `failed`. A task is done only when every subtask is.
 
 A task that fails or is cancelled cancels its subtasks and stops its worker threads, and its open decisions are withdrawn. A task has at most 32 worker threads, a worker is at most 3 levels below the bot's thread, and each text an agent writes is capped, so a runaway agent cannot fill the log.
 
@@ -122,11 +122,11 @@ Tasks can come in order. A task can name other tasks of its bot that it comes af
 | `start_after` | starts only once the other task is done. Until then the bot can start no worker for it, or for its subtasks, and cannot hand it off. |
 | `finish_after` | can be worked on at once, beside the other task, but can be reported done only once the other task is done. A stack of pull requests is the common case. |
 
-Only `done` frees a task. When a task that others wait on ends, the bot gets a message saying which tasks can start or finish now, or which wait on a task that failed or was cancelled. botd never frees or cancels a waiting task by itself: the bot decides, or you do. Waiting is not a phase: a waiting task stays `queued` or `working`, and `bot task` and the TUI say what it waits on. Links join tasks of one bot, never a task to its own parent or subtask, and never in a loop. A bot sets them with [`order_task`](./specs/agent-tools.md#order_task) or `after` on `create_subtask`, and you with [`bot run --after`](./commands.md#bot-run) or [`bot task --after`](./commands.md#bot-task). [The design](https://github.com/odonckers/botd/blob/main/plans/task-order.md) says why it works this way.
+Only `done` frees a task. When a task that others wait on ends, the bot gets a message saying which tasks can start or finish now, or which wait on a task that failed or was cancelled. botd never frees or cancels a waiting task by itself: the bot chooses, or you do. Waiting is not a phase: a waiting task stays `queued` or `working`, and `botd task` and the TUI say what it waits on. Links join tasks of one bot, never a task to its own parent or subtask, and never in a loop. A bot sets them with [`order_task`](./specs/agent-tools.md#order_task) or `after` on `create_subtask`, and you with [`botd run --after`](./commands.md#botd-run) or [`botd task --after`](./commands.md#botd-task). [The design](https://github.com/odonckers/botd/blob/main/plans/task-order.md) says why it works this way.
 
 ## Sessions
 
-A session is one agent on one project, with no bot, task or memory. Use one for ordinary work in a folder, or for a quick question with `bot ask`. Every session is recorded, and you can come back to any of them.
+A session is one agent on one project, with no bot, task or memory. Use one for ordinary work in a folder, or for a quick question with `botd ask`. Every session is recorded, and you can come back to any of them.
 
 ## Harnesses, profiles and providers
 

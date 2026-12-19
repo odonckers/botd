@@ -1,5 +1,5 @@
 //! A bot that changes botd's settings, its own file or another bot's file
-//! with `bot`: what its `[access]` allows, what waits for the person, what is
+//! with `botd`: what its `[access]` allows, what waits for the person, what is
 //! never allowed, and what the log keeps.
 
 mod support;
@@ -28,23 +28,23 @@ async fn a_bot_with_configure_changes_a_setting_and_the_log_keeps_the_diff() {
     )
     .await;
 
-    let done = configure(&engine, alice, set(&settings(), "tui.mouse", "false"))
+    let done = configure(&engine, alice, set(&settings(), "schedule.missed", "skip"))
         .await
         .unwrap();
     let outcome: ConfigOutcome = serde_json::from_value(done).unwrap();
     let ConfigOutcome::Changed { diff } = outcome else {
         panic!("not changed: {outcome:?}");
     };
-    assert!(diff.contains("+mouse = false"), "{diff}");
+    assert!(diff.contains("+missed = \"skip\""), "{diff}");
     let written = std::fs::read_to_string(config_dir(dir.path()).join("config.toml")).unwrap();
-    assert!(written.contains("mouse = false"), "{written}");
+    assert!(written.contains("missed = \"skip\""), "{written}");
 
     let logged = steps(&engine, &env, "config.changed").await;
     assert_eq!(logged.len(), 1, "{logged:?}");
-    assert!(logged[0].contains("tui.mouse"), "{logged:?}");
+    assert!(logged[0].contains("schedule.missed"), "{logged:?}");
 
     // The same call again changes nothing and logs nothing more.
-    let again = configure(&engine, alice, set(&settings(), "tui.mouse", "false"))
+    let again = configure(&engine, alice, set(&settings(), "schedule.missed", "skip"))
         .await
         .unwrap();
     assert_eq!(again["result"], "unchanged");
@@ -63,7 +63,7 @@ async fn a_bot_without_configure_is_refused_and_the_refusal_is_logged() {
     )
     .await;
 
-    let refusal = configure(&engine, bob, set(&settings(), "tui.mouse", "false")).await;
+    let refusal = configure(&engine, bob, set(&settings(), "schedule.missed", "skip")).await;
     assert!(refused(&refusal, "configure"), "{refusal:?}");
     // Alice may change settings, and still not another bot's file.
     let other = configure(&engine, alice, set(&bot("bob"), "description", "hi")).await;
@@ -201,7 +201,7 @@ async fn a_change_that_is_no_valid_setting_is_refused_whole() {
         ["[access]\nconfigure = [\"settings\"]\n", "", ""],
     )
     .await;
-    for (key, value) in [("tui.mose", "false"), ("tui.mouse", "maybe")] {
+    for (key, value) in [("schedule.mised", "skip"), ("schedule.missed", "maybe")] {
         let result = configure(&engine, alice, set(&settings(), key, value)).await;
         assert!(result.is_err(), "{key}: {result:?}");
     }

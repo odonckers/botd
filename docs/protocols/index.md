@@ -19,7 +19,7 @@ You need two things from the rest of the docs. [Architecture](../concepts.md) de
 ## Examples to read
 
 - The [Raycast extension](https://github.com/odonckers/botd-raycast) is a front end written in TypeScript, outside this repository. It lists sessions as they change, starts and messages them, and answers decisions, over the local socket.
-- The `botd-client` crate is the client every part of `bot` uses, and `botd-protocol` holds the frame types and the published [JSON Schema](https://github.com/odonckers/botd/tree/main/crates/botd-protocol/schema).
+- The `botd-client` crate is the client every Rust front end uses, [botui](https://github.com/odonckers/botd-tui) and `botd`'s own commands among them, and `botd-protocol` holds the frame types and the published [JSON Schema](https://github.com/odonckers/botd/tree/main/crates/botd-protocol/schema).
 - [botd-mem](https://github.com/odonckers/botd-mem) is the reference memory server, in its own repository.
 
 ## Specifications

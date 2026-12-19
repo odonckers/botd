@@ -25,11 +25,11 @@ fn set(key: &str, value: &str) -> RequestBody {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_persons_change_is_made_on_the_file_and_a_wrong_one_is_an_invalid_config() {
     let server = Running::start().await;
-    match ask(&server, set("tui.mouse", "false")).await {
+    match ask(&server, set("schedule.missed", "skip")).await {
         ServerFrame::Response(r) => match r.body {
             ResponseBody::Configured {
                 outcome: ConfigOutcome::Changed { diff },
-            } => assert!(diff.contains("mouse"), "{diff}"),
+            } => assert!(diff.contains("missed"), "{diff}"),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),
@@ -41,9 +41,9 @@ async fn the_persons_change_is_made_on_the_file_and_a_wrong_one_is_an_invalid_co
     assert!(
         std::fs::read_to_string(file)
             .unwrap()
-            .contains("mouse = false")
+            .contains("missed = \"skip\"")
     );
-    match ask(&server, set("tui.mouse", "maybe")).await {
+    match ask(&server, set("schedule.missed", "maybe")).await {
         ServerFrame::Error(e) => assert_eq!(e.code, ErrorCode::InvalidConfig, "{e:?}"),
         other => panic!("{other:?}"),
     }

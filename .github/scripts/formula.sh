@@ -53,13 +53,13 @@ $(target linux-x64)
   end
 
   def install
-    bin.install "bot", "botd"
+    bin.install "botd"
     man1.install Dir["man/man1/*.1"]
   end
 
   def caveats
     <<~EOS
-      bot starts botd in the background when none is running.
+      botd commands start the daemon in the background when none is running.
       To run botd and botd-mem as user services instead:
         botd service install
       After brew upgrade botd, restart them so they run the new version:
@@ -68,7 +68,6 @@ $(target linux-x64)
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/bot --version")
     assert_match version.to_s, shell_output("#{bin}/botd --version")
   end
 end

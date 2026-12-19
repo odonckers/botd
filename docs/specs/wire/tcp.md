@@ -43,7 +43,7 @@ A device token is `bdt_` followed by 64 lowercase hexadecimal digits, 32 random 
 
 Pairing turns a one-time code into a device token, without a relay, and without the person comparing fingerprints by hand.
 
-1. An operator asks the server for a code with [`create_pairing_code`](#create_pairing_code), for example with `bot pair` on the server's machine. The code works once, for five minutes.
+1. An operator asks the server for a code with [`create_pairing_code`](#create_pairing_code), for example with `botd pair` on the server's machine. The code works once, for five minutes.
 2. The person carries the code to the new device, typed or as a QR code of the [pairing URI](#pairing-uri).
 3. The device opens TLS to the server and reads the certificate's fingerprint. It sends a hello with `pair`, which holds a proof that it knows the code. It never sends the code.
 4. The server computes the proof from each of its open codes and its own certificate. When one matches, it uses up that code, records the device and answers its hello with `paired`: the device's name, its token, and the server's own proof.

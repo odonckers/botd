@@ -60,7 +60,10 @@ fn the_same_name_in_another_table_has_its_own_policy() {
         AgentPolicy::Held(_)
     ));
     assert_eq!(policy(FileKind::Bot, "instructions"), AgentPolicy::Free);
-    assert_eq!(policy(FileKind::Config, "tui.border"), AgentPolicy::Free);
+    assert_eq!(
+        policy(FileKind::Config, "schedule.missed"),
+        AgentPolicy::Free
+    );
 }
 
 #[test]
@@ -140,22 +143,22 @@ fn an_edit_is_made_on_the_text_it_was_worked_out_against_or_not_at_all() {
     let paths = paths_in(home.path());
     let file = paths.path(botd_config::Location::ConfigFile);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "[tui]\nmouse = true\n").unwrap();
+    std::fs::write(&file, "[schedule]\nmissed = \"run_once\"\n").unwrap();
     let change = Change::Set {
-        key: "tui.mouse".to_owned(),
-        value: "false".to_owned(),
+        key: "schedule.missed".to_owned(),
+        value: "skip".to_owned(),
     };
-    let stale = "[tui]\nmouse = true\nborder = \"plain\"\n";
+    let stale = "[schedule]\nmissed = \"run_once\"\ntimezone = \"UTC\"\n";
     let error = apply(FileKind::Config, &file, &change, Some(stale), || {}).unwrap_err();
     assert!(matches!(error, Error::Changed(_)), "{error}");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "[tui]\nmouse = true\n"
+        "[schedule]\nmissed = \"run_once\"\n"
     );
-    let current = "[tui]\nmouse = true\n";
+    let current = "[schedule]\nmissed = \"run_once\"\n";
     apply(FileKind::Config, &file, &change, Some(current), || {}).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "[tui]\nmouse = false\n"
+        "[schedule]\nmissed = \"skip\"\n"
     );
 }

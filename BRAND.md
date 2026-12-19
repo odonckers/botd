@@ -43,4 +43,4 @@ The base is black, white and grays. The ANSI colors carry meaning, as they do in
 
 The mark stays black or white. The current page and the primary button swap ink and paper. Corners are softly rounded, and notes are tinted panels with a hairline border.
 
-The `bot` TUI has no colors of its own. It draws with the terminal's palette, so it takes the colors of whatever theme the terminal uses.
+The `botui` TUI has no colors of its own. It draws with the terminal's palette, so it takes the colors of whatever theme the terminal uses.

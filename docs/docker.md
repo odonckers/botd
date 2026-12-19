@@ -69,25 +69,24 @@ botd-mem  | botd-mem: serving on /run/botd/botd-mem/memory.sock
 botd     | botd: serving on /run/botd/botd/server.sock
 ```
 
-The first start writes [chief](./configuration.md#chief), the default bot. To use `bot` on the machine itself, run it in the container as your account, the `BOTD_USER` from `.env`:
+The first start writes [chief](./configuration.md#chief), the default bot. To use it on the machine itself, run it in the container as your account, the `BOTD_USER` from `.env`:
 
 ```sh
-docker compose exec -u me botd bot             # the TUI
-docker compose exec -u me botd bot ask "hello"
+docker compose exec -u me botd botd ask "hello"
 docker compose exec -u me botd botd status     # botd, its database and the memory server
-docker compose exec -u me botd man bot-ask     # the manual page of a command
+docker compose exec -u me botd man botd-ask     # the manual page of a command
 ```
 
 ## Reach it from your other machines
 
-On each machine that should reach the daemon, add a host whose [bridge](./commands.md#bot-bridge) runs `bot bridge` in the container over SSH, in `~/.config/botd/config.toml`:
+On each machine that should reach the daemon, add a host whose [bridge](./commands.md#botd-bridge) runs `botd bridge` in the container over SSH, in `~/.config/botd/config.toml`:
 
 ```toml
 [hosts.nas]
-routes = [{ kind = "bridge", command = ["ssh", "nas", "docker", "exec", "-i", "-u", "me", "botd", "bot", "bridge"] }]
+routes = [{ kind = "bridge", command = ["ssh", "nas", "docker", "exec", "-i", "-u", "me", "botd", "botd", "bridge"] }]
 ```
 
-Then `bot --host nas` opens the TUI on the daemon there, and `bot --host nas ask "hello"` asks it a question. Name a project by its path inside the container, as `bot --host nas new --project /projects/site`.
+Then `botui --host nas` opens the TUI on the daemon there, and `botd --host nas ask "hello"` asks it a question. Name a project by its path inside the container, as `botd --host nas new --project /projects/site`.
 
 - **SSH without prompts.** The bridge cannot ask for a password. Use a key in your SSH agent.
 - **Docker without `sudo`.** The SSH user must be able to run `docker`. `ssh nas docker ps` shows whether it can: on most systems, add the user to the `docker` group. When `docker` is not on the `PATH` of a command run over SSH, give its full path in the route.
@@ -115,10 +114,10 @@ Then restart the stack and make a code:
 
 ```sh
 docker compose up -d
-docker compose exec -u me botd bot pair --address nas.tailnet.ts.net:7443
+docker compose exec -u me botd botd pair --address nas.tailnet.ts.net:7443
 ```
 
-The phone app scans the QR code. On a laptop, run the `bot host add` command it printed instead of adding a bridge. Each code works once; `bot devices` lists what is paired and `bot devices revoke` cuts one off. [`bot pair`](./commands.md#bot-pair) has the rest.
+The phone app scans the QR code. On a laptop, run the `botd host add` command it printed instead of adding a bridge. Each code works once; `botd devices` lists what is paired and `botd devices revoke` cuts one off. [`botd pair`](./commands.md#botd-pair) has the rest.
 
 ## Upgrade
 
@@ -131,10 +130,10 @@ Set `BOTD_VERSION` to a release to stay on it. The image runs PostgreSQL 16. A d
 
 ## Back up
 
-Everything the stack keeps is in `BOTD_DATA`. `bot backup` writes a copy of the database, which is safe to take while botd runs:
+Everything the stack keeps is in `BOTD_DATA`. `botd backup` writes a copy of the database, which is safe to take while botd runs:
 
 ```sh
-docker compose exec -u me botd bot backup
+docker compose exec -u me botd botd backup
 ```
 
 The backup is in `data/.local/share/botd/backups/`. Copy it off the machine: a backup beside the data it protects does not survive losing the disk. A snapshot of the whole data folder works too, taken while the stack is stopped. [Back up and restore](./backup.md) has the rest.

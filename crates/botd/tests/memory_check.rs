@@ -1,4 +1,4 @@
-//! `bot memory check` as a process, against a minimal server built on
+//! `botd memory check` as a process, against a minimal server built on
 //! botd-memory-server, and servers that break one rule each.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -40,9 +40,9 @@ impl Home {
         ]
     }
 
-    /// `bot memory check` with `args`.
+    /// `botd memory check` with `args`.
     fn check(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_bot"))
+        Command::new(env!("CARGO_BIN_EXE_botd"))
             .args(["memory", "check"])
             .args(args)
             .env_clear()
@@ -52,7 +52,7 @@ impl Home {
             .unwrap()
     }
 
-    /// The report `bot memory check --json` prints for the server at
+    /// The report `botd memory check --json` prints for the server at
     /// `socket`, and whether it exited 0.
     fn report(&self, socket: &Path) -> (bool, Value) {
         let output = self.check(&[socket.to_str().unwrap(), "--json"]);

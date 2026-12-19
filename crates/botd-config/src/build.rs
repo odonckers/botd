@@ -11,9 +11,7 @@ use crate::load::{Entries, FileKind, KeyPath, dotted, read_document};
 use crate::read::{Links, read_text};
 #[allow(clippy::wildcard_imports)]
 use crate::schema::*;
-use crate::value::{
-    Api, CommitStyle, ConfigValue, EnvName, HarnessKind, HttpUrl, KeyBinding, Name, Route, Routes,
-};
+use crate::value::{Api, CommitStyle, EnvName, HarnessKind, HttpUrl, Name, Route, Routes};
 
 /// A profile with its harness, binary and provider resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,11 +58,6 @@ pub struct Config {
     pub providers: BTreeMap<String, Provider>,
     /// Always holds `local`.
     pub hosts: BTreeMap<String, HostEntry>,
-    pub tui: Tui,
-    /// Bindings by context, then action. Holds only bindings the user set.
-    pub keys: BTreeMap<String, BTreeMap<String, KeyBinding>>,
-    pub tools: Tools,
-    pub notifications: Notifications,
     pub notify: Notify,
     pub schedule: Schedule,
     pub bots: Bots,
@@ -339,37 +332,6 @@ fn build_hosts(c: &mut Conflicts<'_>) -> Result<BTreeMap<String, HostEntry>, Vec
     Ok(hosts)
 }
 
-type Bindings = BTreeMap<String, BTreeMap<String, KeyBinding>>;
-
-fn build_keys(c: &mut Conflicts<'_>) -> Result<Bindings, Vec<Diagnostic>> {
-    let mut keys = Bindings::new();
-    for (path, entry) in c.entries.iter().filter(|(k, _)| k[0] == "keys") {
-        let binding = <KeyBinding as ConfigValue>::parse(&entry.value).map_err(|e| {
-            let key = Some(dotted(path));
-            vec![Diagnostic {
-                origin: entry.origin.clone(),
-                key,
-                problem: Problem::Invalid(e),
-            }]
-        })?;
-        keys.entry(path[1].clone())
-            .or_default()
-            .insert(path[2].clone(), binding);
-    }
-    for (context, actions) in &keys {
-        let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
-        for (action, binding) in actions {
-            for key in &binding.0 {
-                if let Some(other) = seen.insert(key, action) {
-                    let message = format!("`{key}` is also bound to `{other}`");
-                    c.report(&["keys", context], action, message);
-                }
-            }
-        }
-    }
-    Ok(keys)
-}
-
 pub(crate) fn build_config(entries: &Entries) -> Result<Config, Vec<Diagnostic>> {
     let mut c = Conflicts {
         entries,
@@ -385,10 +347,6 @@ pub(crate) fn build_config(entries: &Entries) -> Result<Config, Vec<Diagnostic>>
         profiles: build_profiles(&mut c, &providers)?,
         providers,
         hosts: build_hosts(&mut c)?,
-        tui: fixed(entries, "tui", Tui::build)?,
-        keys: build_keys(&mut c)?,
-        tools: fixed(entries, "tools", Tools::build)?,
-        notifications: fixed(entries, "notifications", Notifications::build)?,
         notify: fixed(entries, "notify", Notify::build)?,
         schedule: fixed(entries, "schedule", Schedule::build)?,
         bots: fixed(entries, "bots", Bots::build)?,

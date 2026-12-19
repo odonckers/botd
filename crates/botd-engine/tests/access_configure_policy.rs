@@ -50,7 +50,7 @@ async fn what_steers_the_persons_next_session_waits_for_their_yes() {
     }
     assert!(!config_dir(dir.path()).join("config.toml").exists());
     // What only looks differently does not wait.
-    let free = configure(&engine, alice, set(&settings(), "tui.mouse", "false"))
+    let free = configure(&engine, alice, set(&settings(), "schedule.missed", "skip"))
         .await
         .unwrap();
     assert_eq!(free["result"], "changed");
@@ -87,14 +87,14 @@ async fn a_secret_is_the_persons_to_set_and_to_remove_and_is_never_shown() {
     let file = config_dir(dir.path()).join("config.toml");
     std::fs::write(
         &file,
-        "[profiles.claude]\nbinary = \"claude\"\nenv = { KEY = \"sk-secret\" }\n\n[tui]\nmouse = true\n",
+        "[profiles.claude]\nbinary = \"claude\"\nenv = { KEY = \"sk-secret\" }\n\n[schedule]\nmissed = \"run_once\"\n",
     )
     .unwrap();
     let unset = json!({"change": "unset", "file": "settings", "key": "profiles.claude.env"});
     let result = configure(&engine, alice, unset).await;
     assert!(refused(&result, "secret"), "{result:?}");
     // A change next to a secret does not show it, in the answer or the log.
-    let changed = configure(&engine, alice, set(&settings(), "tui.mouse", "false"))
+    let changed = configure(&engine, alice, set(&settings(), "schedule.missed", "skip"))
         .await
         .unwrap();
     assert_eq!(changed["result"], "changed");
@@ -183,7 +183,7 @@ async fn configure_in_ask_before_holds_every_change() {
     let env = support::Env::new(dir.path());
     let table = "[access]\nconfigure = [\"settings\"]\nask_before = [\"configure\"]\n";
     let (engine, [alice, ..]) = team(&env, dir.path(), [table, "", ""]).await;
-    let waiting = configure(&engine, alice, set(&settings(), "tui.mouse", "false"))
+    let waiting = configure(&engine, alice, set(&settings(), "schedule.missed", "skip"))
         .await
         .unwrap();
     assert_eq!(waiting["result"], "waiting");
@@ -263,10 +263,7 @@ async fn a_preset_holds_what_bot_ask_runs_with() {
             .unwrap();
         assert_eq!(waiting["result"], "waiting", "{key}");
     }
-    for (key, value) in [
-        ("tui.confirm_destructive", "false"),
-        ("keys.main.quit", "[]"),
-    ] {
+    for (key, value) in [("schedule.enabled", "false")] {
         let waiting = configure(&engine, alice, set(&settings(), key, value))
             .await
             .unwrap();
