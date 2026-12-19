@@ -1428,7 +1428,7 @@ ael.Operation(ref.component("cli"), "session") {
 
 ael.Operation(ref.component("cli"), "paths") {
     title = "bot paths"
-    statement = "Prints the five XDG base directories botd uses and every file or folder of its layout by name with its absolute path and whether it exists, as text or with `--json`, from the same paths the daemon resolves. It reads no configuration, needs no daemon and works on this machine only."
+    statement = "Prints the five XDG base directories botd uses and every file or folder of its layout by name with its absolute path and whether it exists, as text or with `--json`, from the same paths the daemon resolves, with the URL of the user's own database in place of the managed folder when `store.database` names one. It reads the configuration for that one key and prints every path when the configuration does not load, needs no daemon and works on this machine only."
     effects = ["io"]
     satisfies = [ref.requirement("durable_threads")]
 }
