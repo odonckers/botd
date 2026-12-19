@@ -12,15 +12,23 @@ use crate::exit;
 #[derive(Subcommand)]
 pub enum Command {
     /// Print a botd directory, or all five.
-    Path { kind: Option<DirKind> },
+    Path {
+        /// The one directory to print. With none, all five.
+        kind: Option<DirKind>,
+    },
     /// Print a key's effective value and the layer it came from.
-    Get { key: String },
+    Get {
+        /// The key, as `table.key`, such as `threads.permission_mode`.
+        key: String,
+    },
     /// Validate a value, then write it to config.toml, or to a bot or preset
     /// file, in place.
     Set {
         #[command(flatten)]
         file: FileArg,
+        /// The key, as `table.key`, such as `threads.permission_mode`.
         key: String,
+        /// The value. A table is set whole, as a TOML inline table.
         value: String,
     },
     /// Remove a key from config.toml, or from a bot or preset file, so its
@@ -28,12 +36,17 @@ pub enum Command {
     Unset {
         #[command(flatten)]
         file: FileArg,
+        /// The key, as `table.key`, such as `threads.permission_mode`.
         key: String,
     },
     /// Validate the configuration, or one config, bot, preset or .botd.toml file.
-    Check { file: Option<PathBuf> },
+    Check {
+        /// The file to check. With none, the whole configuration.
+        file: Option<PathBuf>,
+    },
     /// Print the schema.
     Schema {
+        /// How to print the schema.
         #[arg(long, value_enum, default_value_t = Format::Json)]
         format: Format,
         /// The file whose schema to print, for JSON Schema.

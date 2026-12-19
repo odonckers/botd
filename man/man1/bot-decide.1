@@ -1,0 +1,35 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-decide 1 "" botd "botd manual"
+.SH NAME
+bot\-decide \- List the decisions waiting on you, or answer one
+.SH SYNOPSIS
+\fBbot decide\fR [\fB\-a\fR|\fB\-\-answer\fR] [\fB\-c \fR] [\fB\-\-command\-id\fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIREQUEST\fR] [\fIANSWER\fR] 
+.SH DESCRIPTION
+List the decisions waiting on you, or answer one
+.SH OPTIONS
+.TP
+\fB\-a\fR, \fB\-\-answer\fR \fI<QUESTION=ANSWER>\fR
+For a request with several questions: `QUESTION=ANSWER`. Repeatable
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-command\-id\fR \fI<ID>\fR
+The id the answer is sent under. An answer sent again under the same id is recorded once, so a command that did not say whether it worked can be run again with the id it printed
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fIREQUEST\fR]
+The decision to answer: its id, or a unique prefix of it. Lists everything waiting on you when absent
+.TP
+[\fIANSWER\fR]
+The answer: an option\*(Aqs id or label, or free text
+.SH "SEE ALSO"
+.BR bot (1)
+.PP
+The documentation at https://botd.sh.

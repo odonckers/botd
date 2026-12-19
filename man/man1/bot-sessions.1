@@ -1,0 +1,38 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-sessions 1 "" botd "botd manual"
+.SH NAME
+bot\-sessions \- List sessions, newest first
+.SH SYNOPSIS
+\fBbot sessions\fR [\fB\-\-asks\fR] [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-\-project\fR] [\fB\-\-grep\fR] [\fB\-\-archived\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+List sessions, newest first
+.SH OPTIONS
+.TP
+\fB\-\-asks\fR
+Only sessions `bot ask` started
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-project\fR \fI<DIR>\fR
+Only sessions in this project folder
+.TP
+\fB\-\-grep\fR \fI<TEXT>\fR
+Only sessions where this text was said, in a prompt or a reply, ignoring case. Searches the activity log
+.TP
+\fB\-\-archived\fR
+Include archived sessions
+.TP
+\fB\-\-json\fR
+Print JSON, for scripts
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH "SEE ALSO"
+.BR bot (1)
+.PP
+The documentation at https://botd.sh.

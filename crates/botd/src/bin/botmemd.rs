@@ -3,32 +3,10 @@
 
 use std::process::ExitCode;
 
+use botd::cli::botmemd::{Cli, Command};
 use botd::{exit, serve, service};
 use botmemd::{Daemon, Layout, Settings, StartError};
-use clap::{Parser, Subcommand};
-
-#[derive(Parser)]
-#[command(
-    name = "botmemd",
-    version,
-    about = "The memory server that ships with botd: each memory a Markdown file."
-)]
-struct Cli {
-    /// Set a configuration key for this run, as `table.key=value`. Repeatable.
-    #[arg(short = 'c', value_name = "KEY=VALUE", global = true)]
-    config: Vec<String>,
-
-    /// With no command, run the memory server in the foreground.
-    #[command(subcommand)]
-    command: Option<Command>,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Install or remove botmemd's user service.
-    #[command(subcommand)]
-    Service(service::MemoryService),
-}
+use clap::Parser;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();

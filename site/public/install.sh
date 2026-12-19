@@ -5,11 +5,15 @@
 #
 # It downloads the archive for this machine, checks it against the release's
 # SHA-256, and copies the three commands into $XDG_BIN_HOME, or ~/.local/bin
-# when that is unset. It never uses sudo and writes nothing else.
+# when that is unset, and their manual pages into share/man/man1 beside that
+# folder, where `man` looks for the commands on PATH. It never uses sudo and
+# writes nothing else.
 #
 # Settings, as environment variables:
 #   BOTD_VERSION      A release, such as 0.1.0. The latest when unset.
 #   BOTD_INSTALL_DIR  Where the commands go. Wins over XDG_BIN_HOME.
+#   BOTD_MAN_DIR      Where the manual pages go, as a folder holding man1.
+#                     The share/man folder beside the commands' when unset.
 #
 # Pass them to sh, not curl:
 #   curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
@@ -140,6 +144,14 @@ main() {
 
   installed="$("$dir/botd" --version 2> /dev/null || true)"
   say "installed ${installed:-botd}: $commands in $dir"
+
+  # Older releases carry no manual pages.
+  if [ -d "$tmp/out/man/man1" ]; then
+    man_dir="${BOTD_MAN_DIR:-$(dirname "$dir")/share/man}"
+    mkdir -p "$man_dir/man1"
+    cp "$tmp/out/man/man1/"*.1 "$man_dir/man1/"
+    say "installed the manual pages in $man_dir/man1: try 'man bot'"
+  fi
 
   case ":${PATH:-}:" in
     *":$dir:"*)

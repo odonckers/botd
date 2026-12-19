@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-config-check 1 "" botd "botd manual"
+.SH NAME
+bot\-config\-check \- Validate the configuration, or one config, bot, preset or .botd.toml file
+.SH SYNOPSIS
+\fBbot config check\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIFILE\fR] 
+.SH DESCRIPTION
+Validate the configuration, or one config, bot, preset or .botd.toml file
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fIFILE\fR]
+The file to check. With none, the whole configuration
+.SH "SEE ALSO"
+.BR bot\-config (1)
+.PP
+The documentation at https://botd.sh.

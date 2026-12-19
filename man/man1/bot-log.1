@@ -1,0 +1,91 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-log 1 "" botd "botd manual"
+.SH NAME
+bot\-log \- Read what botd did, step by step: prompts, replies, tool calls, waits for the model, decisions and refusals
+.SH SYNOPSIS
+\fBbot log\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-\-bot\fR] [\fB\-\-session\fR] [\fB\-\-thread\fR] [\fB\-\-task\fR] [\fB\-\-kind\fR] [\fB\-\-from\fR] [\fB\-\-since\fR] [\fB\-\-until\fR] [\fB\-\-grep\fR] [\fB\-\-spans\fR] [\fB\-\-open\fR] [\fB\-\-order\fR] [\fB\-\-limit\fR] [\fB\-\-after\fR] [\fB\-\-json\fR] [\fB\-f\fR|\fB\-\-follow\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIsubcommands\fR]
+.SH DESCRIPTION
+Read what botd did, step by step: prompts, replies, tool calls, waits for the model, decisions and refusals
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-\-bot\fR \fI<BOT>\fR
+Only this bot\*(Aqs steps, by its name or its id
+.TP
+\fB\-\-session\fR \fI<SESSION>\fR
+Only this session\*(Aqs steps. A session\*(Aqs id is its thread\*(Aqs
+.TP
+\fB\-\-thread\fR \fI<THREAD>\fR
+Only this thread\*(Aqs steps, by its full id
+.TP
+\fB\-\-task\fR \fI<TASK>\fR
+Only this task\*(Aqs steps. Nothing matches until tasks exist
+.TP
+\fB\-\-kind\fR \fI<PATTERN>\fR
+Only this kind, where `*` matches any run of characters, as in `harness.*`. Repeatable: a step matches any one
+.TP
+\fB\-\-from\fR \fI<ADDRESS>\fR
+Only steps this address wrote, as `owen@home\-mac` or `chief@home\-mac`
+.TP
+\fB\-\-since\fR \fI<WHEN>\fR
+Only steps since a duration ago (30s, 15m, 2h, 7d, 1w), a date or an RFC 3339 instant
+.TP
+\fB\-\-until\fR \fI<WHEN>\fR
+Only steps up to a duration ago, a date or an RFC 3339 instant
+.TP
+\fB\-\-grep\fR \fI<GREP>\fR
+Only steps whose summary or body holds this text, ignoring case
+.TP
+\fB\-\-spans\fR
+List spans, such as a wait for the model, with how long each ran, in place of steps
+.TP
+\fB\-\-open\fR
+List the spans that have not ended
+.TP
+\fB\-\-order\fR \fI<ORDER>\fR
+Which end to start from. By default the newest steps, oldest of them first. Give the same order as the call that printed a cursor
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+asc: Oldest first, from the oldest step
+.IP \(bu 2
+desc: Newest first, from the newest step
+.RE
+.TP
+\fB\-\-limit\fR \fI<LIMIT>\fR [default: 100]
+At most this many, 1 to 1000
+.TP
+\fB\-\-after\fR \fI<CURSOR>\fR
+Continue after the cursor an earlier answer printed
+.TP
+\fB\-\-json\fR
+Print one JSON object per line
+.TP
+\fB\-f\fR, \fB\-\-follow\fR
+Print the last steps, then each new one as it is recorded
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH SUBCOMMANDS
+.TP
+bot\-log\-show(1)
+Show one step, or one span, in full, with its body
+.TP
+bot\-log\-sql(1)
+Run one read\-only SQL statement against the `activity` and `spans` views, and the `events` and `steps` tables
+.TP
+bot\-log\-prune(1)
+Delete the steps recorded before a date. Never deletes an event. Only you may
+.SH "SEE ALSO"
+.BR bot (1)
+.PP
+The documentation at https://botd.sh.

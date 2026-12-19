@@ -3,34 +3,9 @@
 
 use std::process::ExitCode;
 
+use botd::cli::botd::{Cli, Command};
 use botd::{serve, service, status};
-use clap::{Parser, Subcommand};
-
-#[derive(Parser)]
-#[command(
-    name = "botd",
-    version,
-    about = "A backing daemon for bots that anyone can attach to."
-)]
-struct Cli {
-    /// Set a configuration key for this run, as `table.key=value`. Repeatable.
-    #[arg(short = 'c', value_name = "KEY=VALUE", global = true)]
-    config: Vec<String>,
-
-    /// With no command, run the server in the foreground.
-    #[command(subcommand)]
-    command: Option<Command>,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Install the server as a user service.
-    #[command(subcommand)]
-    Service(service::Service),
-    /// Show whether botd and botmemd are installed and running, where
-    /// their sockets and data are, and each profile's sessions.
-    Status,
-}
+use clap::Parser;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();

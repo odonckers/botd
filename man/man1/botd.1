@@ -1,0 +1,47 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd 1 "" botd "botd manual"
+.SH NAME
+botd \- A backing daemon for bots that anyone can attach to.
+.SH SYNOPSIS
+\fBbotd\fR [\fB\-c \fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIsubcommands\fR]
+.SH DESCRIPTION
+A backing daemon for bots that anyone can attach to.
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+botd\-service(1)
+Install the server as a user service
+.TP
+botd\-status(1)
+Show whether botd and botmemd are installed and running, where their sockets and data are, and each profile\*(Aqs sessions
+.SH "EXIT STATUS"
+.TP
+0
+Success.
+.TP
+1
+The command failed. It says why on standard error.
+.TP
+2
+The command line is not one the command takes.
+.TP
+3
+A configuration file or variable does not match the schema.
+.TP
+4
+Another botd holds the profile's lock.
+.SH "SEE ALSO"
+.BR bot (1),
+.BR botmemd (1)
+.PP
+The documentation at https://botd.sh.
