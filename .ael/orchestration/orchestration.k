@@ -1195,7 +1195,7 @@ ael.Operation(ref.component("server"), "notify") {
     effects = ["io"]
     post = [
         "Nothing leaves the machine unless the user configured a `command` or `webhook` notifier."
-        "A notification that no notifier delivered is still in the decision queue, and the failure is shown on the next front end that attaches."
+        "A notification that no notifier delivered is still in the decision queue, and the failure is a `notify.failed` step in the activity log."
     ]
     preserves = [ref.invariant("notifications_never_answer"), ref.invariant("decision_queue_is_complete")]
     satisfies = [ref.requirement("asks_find_the_user")]

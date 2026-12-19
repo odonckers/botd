@@ -155,7 +155,7 @@ ael.Constraint("harness_protocols") {
 
 ael.Invariant("no_unsolicited_egress") {
     title = "No unsolicited network egress"
-    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `botd` profile's harness the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
+    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `botd` profile's harness the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, the `command` and `webhook` notifiers the user configured under `[notify]`, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
     rationale = "No telemetry, no update pings and no hosted relay. The user can verify this by reading the config."
     category = "security"
     scope = [ref.component("workspace")]
