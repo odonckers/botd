@@ -33,6 +33,7 @@
 
 pub mod codec;
 mod frames;
+mod notify;
 pub mod schema;
 mod shell;
 
@@ -48,6 +49,7 @@ pub use frames::{
     SnapshotBody, SnapshotFrame, SubscriptionId, Target, ThreadDefaults, ThreadRecord,
     ThreadSnapshot,
 };
+pub use notify::{Ask, Notification, NotificationFrame, NotifiedEvent, Presence};
 pub use shell::{
     AgentDecision, BotSummary, Decision, JournalEntry, JournalKind, ProjectSummary, ShellChange,
     ShellEvent, ShellSnapshot, TaskDetail, TaskResult, TaskSummary, ThreadStatus, ThreadSummary,

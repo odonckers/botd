@@ -96,6 +96,11 @@ step_kinds! {
     ConfigChanged => "config.changed",
     /// A command the server did not accept.
     CommandRefused => "command.refused",
+    /// A notification reached a front end or a notifier. The body holds the
+    /// notification and where it went.
+    NotifySent => "notify.sent",
+    /// A notifier failed to deliver, or no notifier took a notification.
+    NotifyFailed => "notify.failed",
     /// A prune of the steps.
     LogPruned => "log.pruned",
     /// Steps dropped because the database stayed away.

@@ -12,18 +12,19 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use botd_domain::{
-    ApplyOutcome, Delta, Event, ItemId, ItemResult, ReadModel, RecordedEvent, Sequence, StreamId,
-    StreamVersion, TaskId, ThreadEvent, ThreadId, ThreadStream,
+    ApplyOutcome, Delta, Event, EventFilter, ItemId, ItemResult, ReadModel, RecordedEvent,
+    Sequence, StreamId, StreamVersion, TaskId, ThreadEvent, ThreadId, ThreadStream,
 };
 use botd_engine::{Engine, EngineError};
 use botd_protocol::{
-    DeltaFrame, ErrorCode, EventBody, EventFrame, MAX_FRAME, ResponseBody, ResyncReason,
+    DeltaFrame, ErrorCode, EventBody, EventFrame, MAX_FRAME, Presence, ResponseBody, ResyncReason,
     ServerFrame, ShellEvent, SnapshotBody, SnapshotFrame, SubscriptionId, Target, TaskDetail,
     ThreadRecord, ThreadSnapshot,
 };
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
+use crate::notify::{self, Router};
 use crate::summary::Shell;
 
 /// How many frames wait for one connection before its subscriptions are
@@ -87,7 +88,7 @@ impl Outbox {
     }
 
     /// Queues a frame unless the queue is full or closed.
-    fn offer(&self, frame: ServerFrame) -> bool {
+    pub(crate) fn offer(&self, frame: ServerFrame) -> bool {
         self.frames.try_send(frame).is_ok()
     }
 
@@ -168,6 +169,19 @@ pub(crate) enum Msg {
     Disconnect {
         conn: ConnId,
     },
+    /// A front end says whether it is in use.
+    Presence {
+        conn: ConnId,
+        outbox: Outbox,
+        presence: Presence,
+        viewing: Option<ThreadId>,
+    },
+    /// A connection registers as a notifier, or with `None` stops being one.
+    Notifier {
+        conn: ConnId,
+        outbox: Outbox,
+        events: Option<EventFilter>,
+    },
 }
 
 struct Sub {
@@ -185,22 +199,27 @@ struct Hub {
     model: ReadModel,
     shell: Shell,
     subs: HashMap<(ConnId, SubscriptionId), Sub>,
+    /// Where a notification goes. What the hub reads at start is history,
+    /// and notifies nobody.
+    router: Router,
 }
 
 /// Starts the hub. Returns once it has folded the log, with the task, which
 /// ends when every sender is dropped.
 pub(crate) async fn start(
     engine: Engine,
+    settings: watch::Receiver<notify::Settings>,
 ) -> Result<(mpsc::UnboundedSender<Msg>, tokio::task::JoinHandle<()>), EngineError> {
     let committed = engine.subscribe();
     let deltas = engine.subscribe_deltas();
     let mut hub = Hub {
+        router: Router::new(engine.clone(), settings),
         engine,
         model: ReadModel::default(),
         shell: Shell::default(),
         subs: HashMap::new(),
     };
-    hub.catch_up().await?;
+    hub.catch_up(false).await?;
     let (tx, rx) = mpsc::unbounded_channel();
     let task = tokio::spawn(hub.run(rx, committed, deltas));
     Ok((tx, task))
@@ -250,18 +269,20 @@ impl Hub {
                 self.catch_up_logged().await;
                 continue;
             }
-            self.apply(event);
+            self.apply(event, true);
         }
     }
 
     async fn catch_up_logged(&mut self) {
-        if let Err(error) = self.catch_up().await {
+        if let Err(error) = self.catch_up(true).await {
             tracing::error!(%error, "the hub could not read the log");
         }
     }
 
-    /// Folds everything the log holds after the hub's sequence.
-    async fn catch_up(&mut self) -> Result<(), EngineError> {
+    /// Folds everything the log holds after the hub's sequence. What it
+    /// folds is `live`, and notifies, unless it is the history the hub reads
+    /// at start.
+    async fn catch_up(&mut self, live: bool) -> Result<(), EngineError> {
         loop {
             let after = self.model.sequence();
             let page = self
@@ -272,7 +293,7 @@ impl Hub {
                 return Ok(());
             }
             for event in &page {
-                if !self.apply(event) {
+                if !self.apply(event, live) {
                     // Reading on would read the same page again forever.
                     return Ok(());
                 }
@@ -282,7 +303,7 @@ impl Hub {
 
     /// Folds one event and publishes what it changed. `false` when the
     /// event does not follow its stream, which the hub cannot get past.
-    fn apply(&mut self, event: &RecordedEvent) -> bool {
+    fn apply(&mut self, event: &RecordedEvent, live: bool) -> bool {
         match self.model.apply(event) {
             ApplyOutcome::Applied | ApplyOutcome::Ignored(_) => {}
             ApplyOutcome::AlreadyApplied => return true,
@@ -291,10 +312,17 @@ impl Hub {
                 return false;
             }
         }
-        let changes = self
+        let update = self
             .shell
             .update(&self.model, &event.event, event.recorded_at);
-        let shell = (!changes.is_empty()).then_some(ShellEvent { changes });
+        if live {
+            for notice in notify::notices(&self.model, event, &update) {
+                self.router.notify(notice);
+            }
+        }
+        let shell = (!update.changes.is_empty()).then_some(ShellEvent {
+            changes: update.changes,
+        });
         let thread = match &event.event {
             Event::Thread { thread, event: e } => Some((*thread, e)),
             Event::Project { .. } | Event::Bot { .. } => None,
@@ -421,7 +449,21 @@ impl Hub {
                     sub.credits = sub.credits.saturating_add(frames).min(MAX_CREDIT);
                 }
             }
-            Msg::Disconnect { conn } => self.subs.retain(|(c, _), _| *c != conn),
+            Msg::Disconnect { conn } => {
+                self.subs.retain(|(c, _), _| *c != conn);
+                self.router.disconnect(conn);
+            }
+            Msg::Presence {
+                conn,
+                outbox,
+                presence,
+                viewing,
+            } => self.router.report(conn, outbox, presence, viewing),
+            Msg::Notifier {
+                conn,
+                outbox,
+                events,
+            } => self.router.register(conn, outbox, events),
         }
     }
 

@@ -27,6 +27,8 @@ struct Log {
     sequence: u64,
     at: i64,
     changes: Vec<ShellChange>,
+    /// The tasks the events moved into `done` or `failed`.
+    ended: Vec<TaskSummary>,
 }
 
 fn spec() -> ThreadSpec {
@@ -56,6 +58,7 @@ impl Log {
             sequence: 0,
             at: 1_700_000_000_000,
             changes: Vec::new(),
+            ended: Vec::new(),
         }
     }
 
@@ -71,10 +74,11 @@ impl Log {
             event,
         };
         self.model.apply(&recorded);
-        self.changes.extend(
-            self.shell
-                .update(&self.model, &recorded.event, recorded.recorded_at),
-        );
+        let update = self
+            .shell
+            .update(&self.model, &recorded.event, recorded.recorded_at);
+        self.changes.extend(update.changes);
+        self.ended.extend(update.ended);
     }
 
     /// What the bot's stream decides for `command`, recorded.
@@ -201,6 +205,27 @@ fn a_task_is_listed_as_it_is_filed_reported_and_ended() {
             .task_detail(&log.model, TaskId::from_u128(0x99))
             .is_none()
     );
+}
+
+#[test]
+fn a_task_that_ends_is_reported_once_with_the_phase_it_ended_in() {
+    let mut log = started_task();
+    assert_eq!(log.ended.len(), 0);
+    log.bot(&BotEngineCommand::ReportTask {
+        task: TASK,
+        report: TaskReport::Status {
+            line: "Reading.".to_owned(),
+        },
+    });
+    assert_eq!(log.ended.len(), 0);
+    log.bot(&BotEngineCommand::ReportTask {
+        task: TASK,
+        report: TaskReport::Done {
+            summary: "Built.".to_owned(),
+        },
+    });
+    let ended: Vec<_> = log.ended.iter().map(|t| (t.id, t.phase)).collect();
+    assert_eq!(ended, [(TASK, TaskPhase::Done)]);
 }
 
 #[test]
