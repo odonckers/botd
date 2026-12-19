@@ -382,3 +382,38 @@ fn the_capture_and_answer_requests_read_as_the_frames_page_writes_them() {
         }
     );
 }
+
+/// The examples of `docs/specs/wire/notifications.md` decode, and a
+/// notification carries no field that could answer.
+#[test]
+fn the_notification_examples_of_the_spec_decode() {
+    let request = br#"{"type":"request","id":21,"body":{"method":"report_presence","presence":"focused","viewing":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01"}}"#;
+    let Decoded::Frame(ClientFrame::Request(r)) = codec::decode::<ClientFrame>(request).unwrap()
+    else {
+        panic!("not a request");
+    };
+    assert!(matches!(
+        r.body,
+        RequestBody::ReportPresence {
+            presence: botd_protocol::Presence::Focused,
+            viewing: Some(_)
+        }
+    ));
+    let register = br#"{"type":"request","id":22,"body":{"method":"register_notifier","events":["decision","task_failed"]}}"#;
+    assert!(matches!(
+        codec::decode::<ClientFrame>(register).unwrap(),
+        Decoded::Frame(ClientFrame::Request(RequestFrame {
+            body: RequestBody::RegisterNotifier { events: Some(e) },
+            ..
+        })) if e.len() == 2
+    ));
+    let push = br#"{"type":"notification","notification":{"event":"decision","at":1780308001123,"title":"scout needs your answer","bot":"scout","thread":"0193b0a1-5e2c-7d11-8a30-3c6f7d8e9a01","task":"0193b0a1-5e2c-5d11-8a30-3c6f7d8e9a02","ask":{"kind":"decision","id":"0193b0a2-0f71-7a3b-9c45-5d6e7f8a9b01","question":"Publish the post now?","choices":["publish","hold"]}}}"#;
+    let Decoded::Frame(ServerFrame::Notification(n)) = codec::decode::<ServerFrame>(push).unwrap()
+    else {
+        panic!("not a notification");
+    };
+    assert_eq!(
+        n.notification.ask.unwrap().question(),
+        "Publish the post now?"
+    );
+}

@@ -922,6 +922,25 @@
         "model"
       ]
     },
+    "NotifiedEvent": {
+      "description": "What a server may notify about.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "task_finished",
+            "task_failed",
+            "turn_finished",
+            "turn_failed"
+          ]
+        },
+        {
+          "description": "Something waits on the person.",
+          "type": "string",
+          "const": "decision"
+        }
+      ]
+    },
     "PermissionMode": {
       "description": "How much a harness may do without asking the user.\n\nA harness that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
       "oneOf": [
@@ -944,6 +963,26 @@
           "description": "Nothing is asked.",
           "type": "string",
           "const": "full_access"
+        }
+      ]
+    },
+    "Presence": {
+      "description": "How a front end is used, as it reports it.",
+      "oneOf": [
+        {
+          "description": "Focused, and the person has just used it. Counts as in use for the\nserver's `[notify] idle_after`, and is sent again on input.",
+          "type": "string",
+          "const": "focused"
+        },
+        {
+          "description": "Open and not focused.",
+          "type": "string",
+          "const": "background"
+        },
+        {
+          "description": "The front end knows the person is away.",
+          "type": "string",
+          "const": "idle"
         }
       ]
     },
@@ -1500,6 +1539,69 @@
           "required": [
             "method",
             "tool"
+          ]
+        },
+        {
+          "description": "Tells the server how this front end is used. An operator only.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "report_presence"
+            },
+            "presence": {
+              "$ref": "#/$defs/Presence"
+            },
+            "viewing": {
+              "description": "The thread the front end shows, if it wants no notification\nabout that thread.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ThreadId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "presence"
+          ]
+        },
+        {
+          "description": "Registers the connection to receive notifications when no front end\nis in use. Absent `events` means every event the server notifies\nabout. An operator only.",
+          "type": "object",
+          "properties": {
+            "events": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/NotifiedEvent"
+              }
+            },
+            "method": {
+              "type": "string",
+              "const": "register_notifier"
+            }
+          },
+          "required": [
+            "method"
+          ]
+        },
+        {
+          "description": "Ends the registration. An operator only.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "unregister_notifier"
+            }
+          },
+          "required": [
+            "method"
           ]
         }
       ]

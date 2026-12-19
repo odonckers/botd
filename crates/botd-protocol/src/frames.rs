@@ -10,6 +10,7 @@ use botd_domain::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::notify::{NotificationFrame, NotifiedEvent, Presence};
 use crate::shell::{ShellEvent, ShellSnapshot, TaskDetail};
 
 /// The id a request and its response or error share. The client picks it
@@ -171,6 +172,23 @@ pub enum RequestBody {
         #[serde(default)]
         arguments: serde_json::Value,
     },
+    /// Tells the server how this front end is used. An operator only.
+    ReportPresence {
+        presence: Presence,
+        /// The thread the front end shows, if it wants no notification
+        /// about that thread.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewing: Option<ThreadId>,
+    },
+    /// Registers the connection to receive notifications when no front end
+    /// is in use. Absent `events` means every event the server notifies
+    /// about. An operator only.
+    RegisterNotifier {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        events: Option<Vec<NotifiedEvent>>,
+    },
+    /// Ends the registration. An operator only.
+    UnregisterNotifier,
 }
 
 /// What a subscription follows.
@@ -206,6 +224,9 @@ pub enum ServerFrame {
     Event(EventFrame),
     Delta(DeltaFrame),
     Resync(ResyncFrame),
+    /// Something waits on the person, or another event they asked to hear
+    /// about happened. Ephemeral: never stored or sequenced.
+    Notification(NotificationFrame),
     /// Sent when the server has sent nothing else for the hello's
     /// `heartbeat_ms`. A client that hears nothing for three heartbeat
     /// intervals reconnects.
@@ -313,6 +334,12 @@ pub enum ResponseBody {
         capture: InboxId,
         bot: BotId,
     },
+    /// A `report_presence` request was taken.
+    PresenceReported,
+    /// A `register_notifier` request was taken.
+    NotifierRegistered,
+    /// An `unregister_notifier` request was taken.
+    NotifierUnregistered,
 }
 
 /// What a command did.
