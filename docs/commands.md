@@ -8,7 +8,7 @@ botd installs three programs. `bot` is the one you use: it opens the terminal UI
 A few rules hold for every command:
 
 - `-c table.key=value` sets a [configuration](./configuration.md) key for one run. Repeat it for more keys.
-- `--host <name>` runs the command against a daemon from [`[hosts]`](./configuration.md#hostsname), such as one on another machine, instead of the default host. `bot config`, `bot soul`, `bot backup`, `bot restore` and `bot bridge` work on this machine only and refuse it.
+- `--host <name>` runs the command against a daemon from [`[hosts]`](./configuration.md#hostsname), such as one on another machine, instead of the default host. `bot config`, `bot soul`, `bot paths`, `bot backup`, `bot restore` and `bot bridge` work on this machine only and refuse it.
 - An id, of a task, session, thread, decision, memory or step, can be given as a prefix of it when the prefix names one thing. Lists print the fewest digits that do, eight at least.
 - A command that takes words (a prompt, a question, a thought) reads them from standard input when you give `-`, or give none and the input is not a terminal.
 - `--json` prints JSON for scripts, where a command has it.
@@ -110,7 +110,26 @@ Lists sessions, newest first. A bot's standing thread is not a session; `bot bot
 | `--archived` | Include archived sessions. |
 | `--json` | Print JSON. |
 
-**From a bot's agent.** Only a bot whose `sessions` is `manage` may run it, and it lists the newest 100 plain sessions that are not archived, with `--json` only. The options above that filter are for you.
+**From a bot's agent.** Only a bot whose `sessions` is `manage` may run it, and it lists the newest 100 plain sessions that are not archived, with `--json` only. The options above that filter are for you. It prints each session's id whole, which `bot session` takes.
+
+## `bot session`
+
+```sh
+bot session show 4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b
+bot session send 4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b "Also check the Firefox build."
+bot session stop 4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b
+```
+
+For a bot's agent: read a plain session, send it a message and stop it. They are [`read_session`, `message_session` and `stop_session`](./specs/agent-tools.md#reaching-a-session). You have no use for them, since you can do all three in the terminal UI, and `bot session` refuses to run for you and says so. Open a session with `bot attach --session <id>`, or send a message and read the reply with `bot ask -r <id>`.
+
+The session is named by its id, whole, as `bot sessions` prints it. A bot reaches a plain session the bot opened when its [`sessions`](./configuration.md#access) is `start` or `manage`, and any plain session when it is `manage`. A bot's standing thread, a worker thread and a thread that does not exist are refused alike. A worker thread may not run them. With `read_session`, `message_session` or `stop_session` in `ask_before`, the command prints that it waits for your yes and the decision's id, and the decision shows the bot, the session and, for a message, the text whole.
+
+| Command | What it does |
+| --- | --- |
+| `bot session show <id>` | Prints the session's title, project, state and its latest messages, oldest first. `--limit <n>` says how many, from 1 to 50 and 20 by default. `--json` prints the answer of `read_session`. Only what was said is shown, not commands, file changes or tool calls. A text over 1,500 characters is cut. |
+| `bot session send <id> <text>` | Queues a message in the session, framed with the name of the bot, so the agent in the session knows it is not you. It is read after the turn that runs, as your own message would be. Give `-` or no words, with input that is not a terminal, to read the text from standard input. The session must not be archived. |
+| `bot session stop <id>` | Stops the session's work: it interrupts the turn that runs, cancels the turns that wait and drops messages that wait for a turn. The session stays, idle, and starts again when a message reaches it. It prints `stopped` or `nothing to stop`. |
+
 
 ## `bot run`
 
@@ -383,6 +402,19 @@ Trusts a project, or takes trust back. Until you trust it, a session runs Claude
 Every project starts untrusted. The project must already exist on the server, so start a session in it first. A change applies from each session's next turn.
 
 > **Not built yet.** botd does not ask you in the decision queue when an untrusted project has its own settings.
+
+## `bot paths`
+
+```sh
+bot paths
+bot paths --json
+```
+
+Prints where botd keeps its files on this machine: the five base directories (`config`, `data`, `state`, `cache` and `runtime`), and then each file or folder of the [directory layout](./configuration.md#directory-layout) by name: `config_file`, `bots`, `presets`, `database`, `attachments`, `logs`, `socket`, `memory_minds` for botmemd's memories, and the rest. Each line has a name and an absolute path, and says when nothing is there yet. The paths come from the `XDG_*` variables and `$HOME` of the command, the same way the daemon works them out, so run it as the user the daemon runs as. It reads no configuration and needs no running daemon.
+
+| Option | Meaning |
+| --- | --- |
+| `--json` | Print `{"directories":{…},"paths":[{"name":…,"path":…,"exists":…}]}`. |
 
 ## `bot config`
 
