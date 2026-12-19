@@ -1,6 +1,6 @@
 ---
 title: Wire over TCP
-description: "How a device reaches a botd server over TCP: TLS with a pinned self-signed certificate, pairing with a one-time code, device tokens, roles, and the requests that manage devices."
+description: "How a device reaches botd over TCP: TLS with a pinned certificate, pairing with a one-time code, device tokens and roles."
 ---
 
 A front end on another machine, such as a phone, reaches a server over TCP. The [frames](./frames.md) and the [hello](./framing.md#hello) are the same as on the local socket. TCP adds TLS, a device token in the hello, and a way to get that token: pairing.

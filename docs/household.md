@@ -87,7 +87,7 @@ And a soul in `bots/ledger.soul.md` that says how it talks: plainly, without jud
 | botd's own loop on Mistral, Fireworks AI or any OpenAI-compatible provider | Works. |
 | Bots, souls, memory, tasks, access rules, `ask_before`, the activity log | Work. |
 | Routines that read a folder or a bank export on a schedule | Planned for milestone 6. Until then, ask the bot. |
-| Phones and launchers reaching the NAS over your tailnet | Planned for milestone 7, with [paired TCP](https://github.com/odonckers/botd/blob/main/plans/machines.md). |
+| Phones and launchers reaching the NAS over your tailnet | Works, with [paired TCP](./commands.md#bot-pair). Each device pairs with a one-time code and can be revoked. |
 | Family members as people a bot knows, each with what they may ask | Planned for milestone 10, with [members on a shared daemon](https://github.com/odonckers/botd/blob/main/plans/machines.md#bots-a-team-shares). Until then, the daemon has one person: its owner. |
 
 Today the household setup is the owner's: you run the bots and talk to them. Letting the rest of the family in safely needs botd to know who is asking, and that is the part still to build.

@@ -38,6 +38,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Rex | Tab names, status in the tab, resume after a restart, ctrl-t for a new tab, tools in a split and a capture key. | [Work with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
 | Docker | `docker/compose.yaml` runs botd, its PostgreSQL and botmemd on a NAS or any machine with Docker, reached over a bridge into the container. The image is published from the next release on. | [Run botd in Docker](./docs/docker.md) |
 | Remote attach over a bridge | `bot --host <name>` through a host's bridge route, such as `ssh nas bot bridge`. | [`bot bridge`](./docs/commands.md#bot-bridge) |
+| Remote attach over paired TCP with TLS | `[server] listen`, `bot pair` with a one-time code and a QR code, `bot host add`, `bot devices` and `revoke`. The client pins the daemon's certificate and holds a device token. Pulled forward from milestone 7. | [`bot pair`](./docs/commands.md#bot-pair), [Wire over TCP](./docs/specs/wire/tcp.md) |
 
 ### Planned
 
@@ -46,7 +47,6 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Task order: a task that starts or finishes after another | 5 | [Task order](./plans/task-order.md) |
 | Routines, webhooks and scripts | 6 | |
-| Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |
 | Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
 | Bitloop, botd's agent loop as a library, with Swift bindings | 7, started early | [Bitloop](./plans/bitloop.md) |
 | The Codex harness, with the botd skill handed to it, Git checkpoints and worktrees, presets and workflows | 8 | [Harnesses](./docs/harnesses.md) |
@@ -337,7 +337,7 @@ Anyone can write a front end or a server from the docs alone.
 
 - The wire protocol and agent tool specifications, with overview, concepts, reference pages and validation cases.
 - The conformance suite, runnable against any server.
-- Remote attach: `bot bridge` over SSH, and paired TCP with TLS.
+- Remote attach: `bot bridge` over SSH, and paired TCP with TLS. Both built early.
 - Client and memory server packages in Rust, TypeScript, Python and Go, with the TUI and botmemd built on the Rust ones. Started early: [Client packages](./plans/sdks.md).
 - A daemon's own key and name, and the address format in the protocol specifications.
 

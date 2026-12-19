@@ -5,7 +5,7 @@ description: "Run botd on more than one machine: a bot on an always-on home serv
 
 A daemon on your laptop sleeps when the lid closes. A daemon on a home server or a NAS does not, so its bots keep working through the night. botd is built for both: every front end can attach to any daemon it is allowed into, and daemons can be linked so their bots work together.
 
-> **Planned for milestones 7 and 10.** Bridge routes work today: `bot --host nas` reaches a daemon over SSH, as [`bot bridge`](../docs/commands.md#bot-bridge) says. Paired TCP comes in milestone 7, and linked daemons and shared bots in milestone 10. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Partly built.** Both routes work today: `bot --host nas` reaches a daemon over SSH, as [`bot bridge`](../docs/commands.md#bot-bridge) says, or over paired TCP with TLS, as [`bot pair`](../docs/commands.md#bot-pair) says. Linked daemons and shared bots come in milestone 10. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ## A laptop and a home server
 
@@ -28,11 +28,11 @@ flowchart LR
     nasd --- nasmem
   end
 
-  phone["bot over SSH, from a phone"]
+  phone["an app on a phone"]
 
   tui -- "local socket" --> mac
   tui -- "ssh nas bot bridge, or TLS over your tailnet" --> nasd
-  phone -- "ssh nas bot bridge" --> nasd
+  phone -- "paired TLS over your tailnet" --> nasd
   mac <-. "daemon link: messages and hand-offs" .-> nasd
 ```
 

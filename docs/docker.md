@@ -92,7 +92,32 @@ Then `bot --host nas` opens the TUI on the daemon there, and `bot --host nas ask
 - **Docker without `sudo`.** The SSH user must be able to run `docker`. `ssh nas docker ps` shows whether it can: on most systems, add the user to the `docker` group. When `docker` is not on the `PATH` of a command run over SSH, give its full path in the route.
 - **Over Tailscale.** Install Tailscale on the machine, from its package or app store, or as the `tailscale/tailscale` container with host networking. Then `nas` in the route is its Tailscale name, and the daemon is reachable wherever you are, with no port open to the internet.
 
-botd opens no port of its own in this stack. Paired TCP connections come in milestone 7; until then, the bridge over SSH is the way in.
+botd opens no port of its own until you ask it to, as below.
+
+## Reach it from a phone
+
+A phone has no SSH bridge, so it connects over TCP with TLS, after pairing once. Have botd listen inside the container, in `data/.config/botd/config.toml`:
+
+```toml
+[server]
+listen = ["0.0.0.0:7443"]
+```
+
+Publish the port in `compose.yaml`, under the `botd` service. Bind it to the machine's tailnet address, from `tailscale ip -4`, so it is not open on your LAN:
+
+```yaml
+    ports:
+      - "100.64.0.12:7443:7443"
+```
+
+Then restart the stack and make a code:
+
+```sh
+docker compose up -d
+docker compose exec -u me botd bot pair --address nas.tailnet.ts.net:7443
+```
+
+The phone app scans the QR code. On a laptop, run the `bot host add` command it printed instead of adding a bridge. Each code works once; `bot devices` lists what is paired and `bot devices revoke` cuts one off. [`bot pair`](./commands.md#bot-pair) has the rest.
 
 ## Upgrade
 
