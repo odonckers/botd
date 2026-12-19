@@ -412,6 +412,8 @@ mod tests {
 
     fn shell() -> ShellSnapshot {
         let task = TaskSummary {
+            after: Vec::new(),
+            waiting_on: Vec::new(),
             id: TASK,
             bot: botd_client::domain::BotId::from_u128(1),
             title: HOSTILE.to_owned(),

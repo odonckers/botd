@@ -56,6 +56,7 @@ pub enum AgentTool {
     StartWorker,
     MessageThread,
     CreateSubtask,
+    OrderTask,
     ReportTask,
     RaiseDecision,
     WithdrawDecision,
@@ -105,12 +106,13 @@ struct Facts {
 
 impl AgentTool {
     /// Every tool, in the order the endpoint lists them.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::StartWorker,
         Self::MessageThread,
         Self::RaiseDecision,
         Self::WithdrawDecision,
         Self::CreateSubtask,
+        Self::OrderTask,
         Self::ReportTask,
         Self::FileCapture,
         Self::ListBots,
@@ -155,6 +157,7 @@ impl AgentTool {
             ),
             Self::MessageThread => facts("message_thread", false, None),
             Self::CreateSubtask => facts("create_subtask", true, None),
+            Self::OrderTask => facts("order_task", true, None),
             Self::ReportTask => facts("report_task", true, None),
             Self::RaiseDecision => facts("raise_decision", false, None),
             Self::WithdrawDecision => facts("withdraw_decision", false, None),
@@ -280,12 +283,19 @@ impl AgentTool {
             }
             Self::CreateSubtask => {
                 "File a part of a task as a task of its own. The parent is done only when every \
-                 subtask is."
+                 subtask is. Name in `after` the tasks it comes after, when it must wait for them."
+            }
+            Self::OrderTask => {
+                "Make a task come after another of your tasks: `start_after` when it may not \
+                 start until the other is done, `finish_after` when it may be worked on at once \
+                 but reported done only after the other, as a pull request stacked on another \
+                 one's branch. `remove` takes the link away. You are told when a task may start \
+                 or finish; do not poll for it."
             }
             Self::ReportTask => {
                 "Report a task's progress or end: `status` for a line of progress, `done` when \
                  the work is complete and `failed` when it cannot be. Done refuses while a \
-                 subtask is open."
+                 subtask is open or the task waits on a task that is not done."
             }
             Self::RaiseDecision => {
                 "Ask the person to decide something, and go on: the call returns at once. The \
@@ -377,6 +387,7 @@ impl AgentTool {
             Self::StartWorker => schema_of::<worker::StartWorker>(),
             Self::MessageThread => schema_of::<worker::MessageThread>(),
             Self::CreateSubtask => schema_of::<worker::CreateSubtask>(),
+            Self::OrderTask => schema_of::<worker::OrderTask>(),
             Self::ReportTask => schema_of::<worker::ReportTask>(),
             Self::RaiseDecision => schema_of::<decisions::RaiseDecision>(),
             Self::WithdrawDecision => schema_of::<decisions::WithdrawDecision>(),
@@ -649,6 +660,7 @@ impl Engine {
             AgentTool::StartWorker => self.start_worker(caller, read(tool, arguments)?).await,
             AgentTool::MessageThread => self.message_thread(caller, read(tool, arguments)?).await,
             AgentTool::CreateSubtask => self.create_subtask(caller, read(tool, arguments)?).await,
+            AgentTool::OrderTask => self.order_task(caller, read(tool, arguments)?).await,
             AgentTool::ReportTask => self.report_task(caller, read(tool, arguments)?).await,
             AgentTool::RaiseDecision => self.raise_decision(caller, read(tool, arguments)?).await,
             AgentTool::WithdrawDecision => {

@@ -5,6 +5,8 @@ use botd_protocol::{ShellChange, ShellSnapshot, TaskSummary};
 
 fn task(n: u128, title: &str, phase: TaskPhase) -> TaskSummary {
     TaskSummary {
+        after: Vec::new(),
+        waiting_on: Vec::new(),
         id: TaskId::from_u128(n),
         bot: BotId::from_u128(1),
         title: title.to_owned(),

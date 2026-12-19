@@ -21,6 +21,43 @@ pub const MAX_WORKERS: usize = 32;
 /// it starts is at level 1, one that worker starts at level 2.
 pub const MAX_WORKER_DEPTH: usize = 3;
 
+/// The most tasks one task may come after.
+pub const MAX_LINKS: usize = 16;
+
+/// What a task waits for from a task it comes after. Only a task that is
+/// done lets it go.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OrderKind {
+    /// The task, and every task below it, gets no worker and hands off no
+    /// part of itself until the other task is done.
+    #[default]
+    StartAfter,
+    /// The task is worked on beside the other task, and is reported done
+    /// only once the other task is done.
+    FinishAfter,
+}
+
+impl OrderKind {
+    /// The kind's name, as the wire and the logs write it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::StartAfter => "start_after",
+            Self::FinishAfter => "finish_after",
+        }
+    }
+}
+
+/// A task another one comes after, and what it waits for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TaskLink {
+    pub task: TaskId,
+    #[serde(default)]
+    pub kind: OrderKind,
+}
+
 /// Where a task is in its life.
 ///
 /// ```text
@@ -187,6 +224,8 @@ pub struct Task {
     pub(crate) journal: Vec<JournalLine>,
     pub(crate) outcome: Option<TaskOutcome>,
     pub(crate) workers: Vec<Worker>,
+    /// The tasks this one comes after, and what it waits for from each.
+    pub(crate) after: std::collections::BTreeMap<TaskId, OrderKind>,
     /// Where a task another bot handed over came from.
     pub(crate) handed_from: Option<HandedFrom>,
     /// How many bot-to-bot steps led to the task, for one handed over.
@@ -215,6 +254,7 @@ impl Task {
             journal: Vec::new(),
             outcome: None,
             workers: Vec::new(),
+            after: std::collections::BTreeMap::new(),
             handed_from: None,
             hops: Hops::ZERO,
             created_at: at,
@@ -280,6 +320,16 @@ impl Task {
     /// How the task ended, once the bot reported it done or failed.
     pub const fn outcome(&self) -> Option<&TaskOutcome> {
         self.outcome.as_ref()
+    }
+
+    /// The tasks this one comes after, in id order, with what it waits for
+    /// from each. [`Bot::waiting_on`](crate::Bot::waiting_on) says which of
+    /// them still hold it back.
+    pub fn after(&self) -> impl Iterator<Item = TaskLink> + '_ {
+        self.after.iter().map(|(task, kind)| TaskLink {
+            task: *task,
+            kind: *kind,
+        })
     }
 
     /// The threads started for the task, in the order they were.

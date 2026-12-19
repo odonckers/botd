@@ -209,7 +209,7 @@ impl Bot {
                 title,
                 brief,
             } => {
-                let mut events = self.subtask(*task, *parent, title, brief)?;
+                let mut events = self.subtask(*task, *parent, title, brief, &[])?;
                 events.push(BotEvent::CaptureFiled {
                     capture,
                     filed: Filed::Subtask { task: *task },

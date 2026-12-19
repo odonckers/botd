@@ -27,6 +27,8 @@ pub struct TaskRequest {
     /// A line to show for the task. Defaults to the prompt's first line.
     pub title: Option<String>,
     pub project: Option<ProjectSelector>,
+    /// The bot's tasks the new one comes after.
+    pub after: Vec<botd_domain::TaskLink>,
 }
 
 /// The task a bot took, and the bot.
@@ -133,6 +135,7 @@ impl Engine {
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| title_of(&request.prompt));
         let fact = BotEngineCommand::SubmitTask {
+            after: request.after,
             task,
             title,
             brief: request.prompt,

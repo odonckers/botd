@@ -331,6 +331,34 @@
             "command",
             "task"
           ]
+        },
+        {
+          "description": "Makes `task` come after `after`, or, with `remove`, takes the link\naway.",
+          "type": "object",
+          "properties": {
+            "after": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "command": {
+              "type": "string",
+              "const": "order_task"
+            },
+            "kind": {
+              "$ref": "#/$defs/OrderKind",
+              "default": "start_after"
+            },
+            "remove": {
+              "type": "boolean"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            }
+          },
+          "required": [
+            "command",
+            "task",
+            "after"
+          ]
         }
       ]
     },
@@ -944,6 +972,21 @@
         }
       ]
     },
+    "OrderKind": {
+      "description": "What a task waits for from a task it comes after. Only a task that is\ndone lets it go.",
+      "oneOf": [
+        {
+          "description": "The task, and every task below it, gets no worker and hands off no\npart of itself until the other task is done.",
+          "type": "string",
+          "const": "start_after"
+        },
+        {
+          "description": "The task is worked on beside the other task, and is reported done\nonly once the other task is done.",
+          "type": "string",
+          "const": "finish_after"
+        }
+      ]
+    },
     "PermissionMode": {
       "description": "How much a harness may do without asking the user.\n\nA harness that lacks a mode declares so in its capabilities. The engine\nnever emulates a mode by answering requests itself.",
       "oneOf": [
@@ -1329,6 +1372,13 @@
           "description": "Hands a bot work, which the bot files as a task. The task's id comes\nfrom `command_id`, so a retry under the same id files no second task.",
           "type": "object",
           "properties": {
+            "after": {
+              "description": "The bot's tasks the new one comes after.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TaskLink"
+              }
+            },
             "bot": {
               "description": "The bot's name. Absent means the server's default bot.",
               "anyOf": [
@@ -1691,6 +1741,22 @@
       "description": "A task: a described chunk of work that one bot owns. It lives on the\nbot's stream.",
       "type": "string",
       "format": "uuid"
+    },
+    "TaskLink": {
+      "description": "A task another one comes after, and what it waits for.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/OrderKind",
+          "default": "start_after"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "required": [
+        "task"
+      ]
     },
     "ThreadCommand": {
       "description": "What a client asks of a thread.",

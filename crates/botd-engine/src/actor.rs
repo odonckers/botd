@@ -31,6 +31,7 @@ mod handoff;
 mod handout;
 mod inbox;
 mod memory;
+mod order;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -708,6 +709,9 @@ impl Actor {
                 .handed_report(&effect, handed)
                 .await?
                 .map(Handout::fact),
+            (Kind::OrderReport, Subject::Task(task)) => {
+                self.order_report(&effect, task).await?.map(Handout::fact)
+            }
             (Kind::Release, Subject::Decision(decision)) => {
                 self.releasing(decision).map(Handout::Release)
             }

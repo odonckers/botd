@@ -139,6 +139,9 @@ pub enum InboxSource {
     Escalation { from: BotId },
     /// A task this bot handed to another bot ended.
     HandedOff { handed: TaskId },
+    /// A task that others of the bot's tasks come after ended: they may
+    /// start or finish now, or wait on a task that will never be done.
+    TaskOrder { task: TaskId },
     /// A thought the person handed to the bot, which the bot is to file.
     /// `capture` names it on the bot's stream.
     Capture { capture: InboxId },
@@ -158,6 +161,7 @@ impl InboxSource {
             | Self::BotMessage { .. }
             | Self::Escalation { .. }
             | Self::HandedOff { .. }
+            | Self::TaskOrder { .. }
             | Self::Restart
             | Self::Capture { .. }
             | Self::Answer { .. } => None,

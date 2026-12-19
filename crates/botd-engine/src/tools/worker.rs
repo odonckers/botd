@@ -4,8 +4,9 @@
 use std::fmt::Write as _;
 
 use botd_domain::{
-    BotEngineCommand, EngineCommand, FirstTurn, InboxSource, ItemId, PermissionMode, ProjectId,
-    ReportKind, TaskId, TaskReport, TextField, ThreadId, TurnId, UserMessage, title_of,
+    BotEngineCommand, EngineCommand, FirstTurn, InboxSource, ItemId, OrderKind, PermissionMode,
+    ProjectId, ReportKind, TaskId, TaskLink, TaskReport, TextField, ThreadId, TurnId, UserMessage,
+    title_of,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,26 @@ pub(super) struct CreateSubtask {
     pub(super) title: String,
     /// What the subtask is.
     pub(super) brief: String,
+    /// The tasks the subtask comes after, each with `kind` `start_after` (the
+    /// default) or `finish_after`.
+    #[serde(default)]
+    pub(super) after: Vec<TaskLink>,
+}
+
+/// What `order_task` is asked.
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct OrderTask {
+    /// The task that comes after.
+    pub(super) task: TaskId,
+    /// The task it comes after.
+    pub(super) after: TaskId,
+    /// `start_after` (the default): no worker until `after` is done.
+    /// `finish_after`: worked on at once, reported done only after `after`.
+    #[serde(default)]
+    pub(super) kind: OrderKind,
+    /// True to take the link away.
+    #[serde(default)]
+    pub(super) remove: bool,
 }
 
 /// What `report_task` is asked.
@@ -273,6 +294,7 @@ impl Engine {
         }
         let task = TaskId::from_uuid(Uuid::now_v7());
         let fact = BotEngineCommand::CreateSubtask {
+            after: call.after,
             task,
             parent: call.parent,
             title: call.title,
@@ -280,6 +302,40 @@ impl Engine {
         };
         self.tool_fact(caller, fact).await?;
         Ok(json!({"task": task}))
+    }
+
+    /// Adds or takes away a link between two tasks of the caller's bot, and
+    /// answers with what the task comes after and what still holds it back.
+    pub(super) async fn order_task(
+        &self,
+        caller: &Caller,
+        call: OrderTask,
+    ) -> Result<Value, ToolError> {
+        let task = call.task;
+        let fact = if call.remove {
+            BotEngineCommand::UnorderTask {
+                task,
+                after: call.after,
+            }
+        } else {
+            BotEngineCommand::OrderTask {
+                task,
+                after: call.after,
+                kind: call.kind,
+            }
+        };
+        self.tool_fact(caller, fact).await?;
+        let state = self.bot_state(caller.bot_id()).await?;
+        let Some(bot) = state.bot() else {
+            return refuse(format!("Task {task} is not one of this bot's."));
+        };
+        match bot.task(task) {
+            Some(found) => Ok(json!({
+                "after": found.after().collect::<Vec<_>>(),
+                "waiting_on": bot.waiting_on(task),
+            })),
+            None => refuse(format!("Task {task} is not one of this bot's.")),
+        }
     }
 
     /// Reports on a task of the caller's bot, and answers with the phase it

@@ -60,6 +60,7 @@ fn working(stream: &mut BotStream, n: u128) {
     run(
         stream,
         &BotEngineCommand::SubmitTask {
+            after: Vec::new(),
             task: task(n),
             title: format!("task {n}"),
             brief: format!("do {n}"),

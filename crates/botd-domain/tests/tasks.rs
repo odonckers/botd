@@ -72,6 +72,7 @@ fn submit(bot: &mut BotStream, n: u128) -> Result<Vec<BotEvent>, Rejection> {
     run(
         bot,
         &BotEngineCommand::SubmitTask {
+            after: Vec::new(),
             task: task(n),
             title: format!("task {n}"),
             brief: format!("do {n}"),
@@ -84,6 +85,7 @@ fn subtask(bot: &mut BotStream, n: u128, parent: u128) -> Result<Vec<BotEvent>, 
     run(
         bot,
         &BotEngineCommand::CreateSubtask {
+            after: Vec::new(),
             task: task(n),
             parent: task(parent),
             title: format!("task {n}"),
@@ -150,6 +152,7 @@ fn submitting_or_starting_again_changes_nothing() {
         run(
             &mut bot,
             &BotEngineCommand::SubmitTask {
+                after: Vec::new(),
                 task: task(1),
                 title: "other".to_owned(),
                 brief: "other".to_owned(),
@@ -172,6 +175,7 @@ fn a_task_needs_a_bot_that_can_read_it() {
         run(
             &mut empty,
             &BotEngineCommand::SubmitTask {
+                after: Vec::new(),
                 task: task(1),
                 title: "t".to_owned(),
                 brief: " ".to_owned(),
@@ -420,6 +424,7 @@ fn submit_titled(
     run(
         bot,
         &BotEngineCommand::SubmitTask {
+            after: Vec::new(),
             task: task(n),
             title: title.to_owned(),
             brief: brief.to_owned(),
@@ -437,6 +442,7 @@ fn subtask_titled(
     run(
         bot,
         &BotEngineCommand::CreateSubtask {
+            after: Vec::new(),
             task: task(n),
             parent: task(parent),
             title: title.to_owned(),

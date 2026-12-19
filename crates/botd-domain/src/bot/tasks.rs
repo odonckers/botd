@@ -11,8 +11,8 @@ use crate::id::{ProjectId, ThreadId, Timestamp};
 use crate::ignored::Ignored;
 use crate::rejection::Rejection;
 use crate::task::{
-    JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, Task, TaskOutcome, TaskPhase,
-    TaskReport, Worker,
+    JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, OrderKind, Task, TaskLink,
+    TaskOutcome, TaskPhase, TaskReport, Worker,
 };
 use crate::text::TextField;
 use crate::thread::FirstTurn;
@@ -47,6 +47,8 @@ impl BotEvent {
             | Self::TaskFinished { task, .. }
             | Self::TaskCancelled { task }
             | Self::SubtaskCreated { task, .. }
+            | Self::TaskOrdered { task, .. }
+            | Self::TaskUnordered { task, .. }
             | Self::TaskNoted { task, .. }
             | Self::TaskCreated { task, .. }
             | Self::TaskReceived { task, .. }
@@ -266,6 +268,7 @@ impl Bot {
         title: &str,
         brief: &str,
         project: Option<ProjectId>,
+        after: &[TaskLink],
     ) -> Result<Vec<BotEvent>, Rejection> {
         if let Some(existing) = self.tasks.get(&task) {
             return already(existing.filed_as(None, title, brief) && existing.project == project);
@@ -277,12 +280,14 @@ impl Bot {
             return Err(Rejection::NoStandingThread);
         }
         check_new_task(title, brief)?;
-        Ok(vec![BotEvent::TaskSubmitted {
+        let mut events = vec![BotEvent::TaskSubmitted {
             task,
             title: title.to_owned(),
             brief: brief.to_owned(),
             project,
-        }])
+        }];
+        events.extend(self.order_new(task, None, after)?);
+        Ok(events)
     }
 
     pub(super) fn report(
@@ -320,6 +325,7 @@ impl Bot {
             if !handed.is_empty() {
                 return Err(Rejection::HandedOffOpen { task, open: handed });
             }
+            self.free_to(task, OrderKind::FinishAfter)?;
         }
         Ok(self.close(task, BotEvent::TaskFinished { task, outcome }))
     }
@@ -330,18 +336,21 @@ impl Bot {
         parent: TaskId,
         title: &str,
         brief: &str,
+        after: &[TaskLink],
     ) -> Result<Vec<BotEvent>, Rejection> {
         if let Some(existing) = self.tasks.get(&task) {
             return already(existing.filed_as(Some(parent), title, brief));
         }
         self.open_task(parent)?;
         check_new_task(title, brief)?;
-        Ok(vec![BotEvent::SubtaskCreated {
+        let mut events = vec![BotEvent::SubtaskCreated {
             task,
             parent,
             title: title.to_owned(),
             brief: brief.to_owned(),
-        }])
+        }];
+        events.extend(self.order_new(task, Some(parent), after)?);
+        Ok(events)
     }
 
     pub(super) fn start_worker(
@@ -362,6 +371,7 @@ impl Bot {
             return already(same);
         }
         let found = self.open_task(task)?;
+        self.free_to(task, OrderKind::StartAfter)?;
         TextField::Title.check(&spec.title)?;
         TextField::Prompt.require(&first.message.text)?;
         if found.workers.len() >= MAX_WORKERS {
