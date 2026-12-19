@@ -324,7 +324,11 @@ pub async fn shell_where(
 /// What `describe_server` answers.
 pub async fn describe(running: &Running) -> botd_protocol::ServerInfo {
     let mut client = running.connect().await;
-    send(&mut client, &request(1, RequestBody::DescribeServer)).await;
+    send(
+        &mut client,
+        &request(1, RequestBody::DescribeServer { project: None }),
+    )
+    .await;
     match recv(&mut client).await {
         ServerFrame::Response(r) => match r.body {
             ResponseBody::Server(info) => info,

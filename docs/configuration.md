@@ -55,9 +55,10 @@ Each process reads these layers in order. A later layer overrides an earlier one
 
 1. Built-in defaults.
 2. `config.toml`.
-3. The project's `.botd.toml`, for project-scoped keys only.
-4. `BOTD_*` environment variables. See [Environment variables](#environment-variables).
-5. Command-line flags, including `-c table.key=value`, which you can repeat.
+3. The `[[folders]]` entries of `config.toml` whose folder holds the project, from the widest folder to the narrowest. See [Settings by folder](#settings-by-folder-folders).
+4. The project's `.botd.toml`, for project-scoped keys only.
+5. `BOTD_*` environment variables. See [Environment variables](#environment-variables).
+6. Command-line flags, including `-c table.key=value`, which you can repeat.
 
 **Each machine's file configures that machine.** A server reads its own `config.toml`. A client reads `[hosts]`, `[tui]`, `[keys]`, `[notifications]` and `[ask]` from its own file. When the client and the server run on the same machine, one file holds both. A client changes a remote server's settings only by asking that server to edit its own file.
 
@@ -883,6 +884,39 @@ instructions = "You are a code reviewer. Report bugs and missing tests, most ser
 ## Workflow files
 
 `$XDG_CONFIG_HOME/botd/workflows/<name>.toml`. A workflow is a declarative file of steps. Its format is not specified yet.
+
+## Settings by folder: `[[folders]]`
+
+A `[[folders]]` entry in `config.toml` names a folder and sets project-scoped keys for every project under it. Use it to give all the projects in one place the same settings, above all `threads.default_model`: the model names a profile, and a profile has its own sign-in, so a folder can choose the account its projects use.
+
+| Key    | Type   | Meaning                                                                                                                  |
+| ------ | ------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `path` | string | Required. The folder: an absolute path, or one starting with `~/`. A relative path is an error. It applies to every project under it. |
+
+An entry also holds the tables of `.botd.toml`, with the same project-scoped keys of `[threads]`, `[worktrees]` and `[git]`, written as `[folders.threads]` and so on. It has no scripts and no worktree setup, which only a project's own file may hold. The permission mode is never project-scoped, so no entry can set it.
+
+A folder holds a project when the project's root is the folder or inside it, compared by path components after links are resolved. `~/work` holds `~/work/shop`, and does not hold `~/workshop`. When several entries hold a project, the narrower folder overrides the wider one, whatever order they have in the file. The project's `.botd.toml`, environment variables and flags override all of them.
+
+```toml
+[threads]
+default_model = "claude-personal/opus"
+
+[[folders]]
+path = "~/work"
+
+[folders.threads]
+default_model = "claude-work/opus"
+
+[[folders]]
+path = "~/work/side-project"
+
+[folders.threads]
+default_model = "claude-personal/opus"
+```
+
+A new session, an ask that runs in a project and a worker of a bot whose file names no model or model options, on a task with a project, take the model of the project they start in, so `threads.default_model` set in an entry picks the profile. The server reads these layers when the thread starts, and `describe_server` answers them when a client names a project ([Defaults by project](./specs/wire/frames.md#defaults-by-project)). A thread that has started keeps its profile. A client that talks to a server without that field gets the server's own default model.
+
+An error in an entry, such as a key that is not project-scoped, is an error in `config.toml`: it is reported with its file and line, and a server does not start with it. That differs from a project file, which botd ignores as a whole when it has an error. `bot config get` shows the entry's file and line as the layer a value came from. [Two Claude sign-ins, picked by folder](./harnesses.md#two-sign-ins-picked-by-folder) shows the entries in use.
 
 ## Project file: .botd.toml
 

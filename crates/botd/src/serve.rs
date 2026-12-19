@@ -417,7 +417,7 @@ pub fn serve(flags: &[String]) -> ExitCode {
         })
         .await
         {
-            Ok(server) => server,
+            Ok(server) => server.flags(flags.to_vec()),
             Err(e @ (ServeError::AlreadyRunning { .. } | ServeError::SocketInUse { .. })) => {
                 eprintln!("botd: {e}");
                 return ExitCode::from(exit::ALREADY_RUNNING);

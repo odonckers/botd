@@ -67,7 +67,11 @@ async fn hello_reports_the_log_and_another_version_is_refused() {
     tokio::io::AsyncWriteExt::write_all(&mut client, &framed)
         .await
         .unwrap();
-    send(&mut client, &request(1, RequestBody::DescribeServer)).await;
+    send(
+        &mut client,
+        &request(1, RequestBody::DescribeServer { project: None }),
+    )
+    .await;
     match recv(&mut client).await {
         ServerFrame::Response(r) => {
             assert_eq!(r.id, CallId(1));
@@ -323,7 +327,11 @@ async fn a_request_of_an_unknown_method_is_refused_and_the_connection_stays() {
         }
         other => panic!("{other:?}"),
     }
-    send(&mut stream, &request(8, RequestBody::DescribeServer)).await;
+    send(
+        &mut stream,
+        &request(8, RequestBody::DescribeServer { project: None }),
+    )
+    .await;
     match recv(&mut stream).await {
         ServerFrame::Response(r) => assert_eq!(r.id, CallId(8)),
         other => panic!("{other:?}"),
@@ -335,7 +343,7 @@ async fn a_request_of_an_unknown_method_is_refused_and_the_connection_stays() {
 async fn a_client_that_sends_requests_and_reads_nothing_is_stopped_being_read() {
     let server = Running::start().await;
     let mut stream = server.connect().await;
-    let frame = codec::encode(&request(1, RequestBody::DescribeServer)).unwrap();
+    let frame = codec::encode(&request(1, RequestBody::DescribeServer { project: None })).unwrap();
     let flood: Vec<u8> = frame.repeat(200_000);
     // The server stops reading once its in-flight requests and its queue
     // are full, so writing stalls while nobody reads answers. Without a
@@ -400,7 +408,11 @@ async fn a_second_server_with_another_data_directory_leaves_a_live_socket_alone(
     );
     // The first server still answers.
     let mut stream = server.connect().await;
-    send(&mut stream, &request(1, RequestBody::DescribeServer)).await;
+    send(
+        &mut stream,
+        &request(1, RequestBody::DescribeServer { project: None }),
+    )
+    .await;
     assert!(matches!(recv(&mut stream).await, ServerFrame::Response(_)));
     server.stop().await;
 }

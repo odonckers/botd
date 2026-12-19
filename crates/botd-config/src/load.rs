@@ -174,7 +174,16 @@ pub(crate) type Entries = BTreeMap<KeyPath, Entry>;
 /// nothing, which leave no entry behind but still name a context.
 pub(crate) struct ReadFile {
     pub entries: Entries,
+    pub folders: Vec<Folder>,
     pub empty_key_contexts: Vec<(String, Origin)>,
+}
+
+/// A validated `[[folders]]` entry of `config.toml`.
+pub(crate) struct Folder {
+    /// The folder as written: absolute, or starting with `~/`.
+    pub path: String,
+    /// The project-scoped values the entry sets.
+    pub entries: Entries,
 }
 
 /// Validates one TOML document against a schema and returns its values.
@@ -186,7 +195,7 @@ pub(crate) fn read_document(
     let pos = |offset: usize| Pos::at(path.to_owned(), text, offset);
     let doc = Document::parse(text).map_err(|e| {
         vec![Diagnostic {
-            origin: origin_in(kind, pos(e.span().map_or(0, |s| s.start))),
+            origin: origin_in(kind, false, pos(e.span().map_or(0, |s| s.start))),
             key: None,
             problem: Problem::Syntax(e.message().trim().to_owned()),
         }]
@@ -194,7 +203,9 @@ pub(crate) fn read_document(
     let mut walk = Walk {
         kind,
         pos: &pos,
+        folder: false,
         entries: Entries::new(),
+        folders: Vec::new(),
         empty_key_contexts: Vec::new(),
         diagnostics: Vec::new(),
     };
@@ -202,6 +213,7 @@ pub(crate) fn read_document(
     if walk.diagnostics.is_empty() {
         Ok(ReadFile {
             entries: walk.entries,
+            folders: walk.folders,
             empty_key_contexts: walk.empty_key_contexts,
         })
     } else {
@@ -209,8 +221,9 @@ pub(crate) fn read_document(
     }
 }
 
-fn origin_in(kind: FileKind, pos: Pos) -> Origin {
+fn origin_in(kind: FileKind, folder: bool, pos: Pos) -> Origin {
     match kind {
+        _ if folder => Origin::Folder(pos),
         FileKind::Project => Origin::ProjectFile(pos),
         _ => Origin::ConfigFile(pos),
     }
@@ -218,8 +231,11 @@ fn origin_in(kind: FileKind, pos: Pos) -> Origin {
 
 struct Walk<'a> {
     kind: FileKind,
+    /// Whether the walk is inside a `[[folders]]` entry of `config.toml`.
+    folder: bool,
     pos: &'a dyn Fn(usize) -> Pos,
     entries: Entries,
+    folders: Vec<Folder>,
     empty_key_contexts: Vec<(String, Origin)>,
     diagnostics: Vec<Diagnostic>,
 }
@@ -227,7 +243,7 @@ struct Walk<'a> {
 impl Walk<'_> {
     fn report(&mut self, offset: Option<usize>, path: &[String], problem: Problem) {
         self.diagnostics.push(Diagnostic {
-            origin: origin_in(self.kind, (self.pos)(offset.unwrap_or(0))),
+            origin: origin_in(self.kind, self.folder, (self.pos)(offset.unwrap_or(0))),
             key: (!path.is_empty()).then(|| dotted(path)),
             problem,
         });
@@ -236,6 +252,11 @@ impl Walk<'_> {
     fn table(&mut self, table: &dyn TableLike, node: &'static Node, path: &mut KeyPath, at: usize) {
         for (name, item) in table.iter() {
             let key_at = table.key(name).and_then(Key::span).map(|s| s.start);
+            if self.kind == FileKind::Config && !self.folder && path.is_empty() && name == "folders"
+            {
+                self.folders(item, key_at);
+                continue;
+            }
             path.push(name.to_owned());
             match node.child(name) {
                 Some(Child::Leaf(def)) => self.leaf(def, item, path, key_at),
@@ -259,6 +280,42 @@ impl Walk<'_> {
                     path.pop();
                 }
             }
+        }
+    }
+
+    /// The `[[folders]]` entries: each is walked as a table of its own, so
+    /// its keys never mix with `config.toml`'s.
+    fn folders(&mut self, item: &Item, key_at: Option<usize>) {
+        let Some(entries) = item.as_array_of_tables() else {
+            let at = item.span().map(|s| s.start).or(key_at);
+            let problem = Problem::Invalid("expected an array of tables, `[[folders]]`".into());
+            return self.report(at, &["folders".to_owned()], problem);
+        };
+        for table in entries {
+            let at = table.span().map_or(0, |s| s.start);
+            let outer = std::mem::take(&mut self.entries);
+            self.folder = true;
+            self.table(table, &FOLDER, &mut Vec::new(), at);
+            let mut own = std::mem::replace(&mut self.entries, outer);
+            let Some(path) = own.remove(&vec!["path".to_owned()]) else {
+                self.folder = false;
+                continue;
+            };
+            let text = path.value.as_str().unwrap_or_default().to_owned();
+            if text == "~" || text.starts_with("~/") || Path::new(&text).is_absolute() {
+                self.folders.push(Folder {
+                    path: text,
+                    entries: own,
+                });
+            } else {
+                let message = "must be an absolute path or start with `~/`".to_owned();
+                self.diagnostics.push(Diagnostic {
+                    origin: path.origin,
+                    key: Some("path".to_owned()),
+                    problem: Problem::Invalid(message),
+                });
+            }
+            self.folder = false;
         }
     }
 
@@ -294,8 +351,11 @@ impl Walk<'_> {
                                 && path[0] == "keys"
                                 && child.as_table_like().is_some_and(TableLike::is_empty)
                             {
-                                let origin =
-                                    origin_in(self.kind, (self.pos)(child_at.unwrap_or(0)));
+                                let origin = origin_in(
+                                    self.kind,
+                                    self.folder,
+                                    (self.pos)(child_at.unwrap_or(0)),
+                                );
                                 self.empty_key_contexts.push((name.to_owned(), origin));
                             }
                             self.node(of, child, path, child_at);
@@ -321,10 +381,10 @@ impl Walk<'_> {
         if let Err(e) = def.kind.check(&value) {
             return self.report(value_at, path, Problem::Invalid(e));
         }
-        if self.kind == FileKind::Project && def.scope != Scope::Project {
+        if (self.kind == FileKind::Project || self.folder) && def.scope != Scope::Project {
             return self.report(key_at, path, Problem::NotProjectScoped);
         }
-        let origin = origin_in(self.kind, (self.pos)(key_at.unwrap_or(0)));
+        let origin = origin_in(self.kind, self.folder, (self.pos)(key_at.unwrap_or(0)));
         self.entries.insert(path.to_vec(), Entry { value, origin });
     }
 }
@@ -435,8 +495,37 @@ impl KeyNames<'_> {
     }
 }
 
-/// Loads the effective configuration: defaults, `config.toml`, the project's
-/// `.botd.toml` (project-scoped keys only), `BOTD_*` variables, then flags.
+/// The entries whose folder holds the project, widest first. Folders are
+/// compared by path components on the project's canonical root, so `~/work`
+/// holds `~/work/x` and not `~/workshop`. Entries for the same folder keep
+/// their order in the file.
+fn folders_holding(sources: &Sources<'_>, folders: Vec<Folder>) -> Vec<Folder> {
+    let Some(root) = sources.project_root else {
+        return Vec::new();
+    };
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let mut held: Vec<(PathBuf, Folder)> = folders
+        .into_iter()
+        .filter_map(|folder| {
+            let path = match folder.path.strip_prefix('~') {
+                Some(rest) => sources.paths.home().join(rest.trim_start_matches('/')),
+                None => PathBuf::from(&folder.path),
+            };
+            let path = path.canonicalize().unwrap_or(path);
+            root.starts_with(&path).then_some((path, folder))
+        })
+        .collect();
+    held.sort_by_key(|(path, _)| path.components().count());
+    held.into_iter().map(|(_, folder)| folder).collect()
+}
+
+/// Loads the effective configuration: defaults, `config.toml`, the
+/// `[[folders]]` entries that hold the project from the widest to the
+/// narrowest, the project's `.botd.toml` (project-scoped keys only), `BOTD_*`
+/// variables, then flags.
+///
+/// A problem in a `[[folders]]` entry fails the load, like any other problem
+/// in `config.toml`.
 ///
 /// A problem in the project file does not fail the load: the whole project
 /// file is ignored and the problem is kept in [`Effective::project_rejected`].
@@ -447,14 +536,15 @@ impl KeyNames<'_> {
 pub fn load(sources: &Sources<'_>) -> Result<Effective, Error> {
     let config_path = sources.paths.path(Location::ConfigFile);
     let config_text = read_text(&config_path, Links::Follow).map_err(Error::io(&config_path))?;
-    let (config, empty_key_contexts) = match config_text {
+    let (config, folders, empty_key_contexts) = match config_text {
         Some(text) => {
             let doc =
                 read_document(FileKind::Config, &config_path, &text).map_err(Error::Invalid)?;
-            (doc.entries, doc.empty_key_contexts)
+            (doc.entries, doc.folders, doc.empty_key_contexts)
         }
-        None => (Entries::new(), Vec::new()),
+        None => (Entries::new(), Vec::new(), Vec::new()),
     };
+    let folders = folders_holding(sources, folders);
 
     let mut project = None;
     let mut project_rejected = Vec::new();
@@ -500,6 +590,9 @@ pub fn load(sources: &Sources<'_>) -> Result<Effective, Error> {
 
     let layered = |overrides: Option<&Entries>| {
         let mut entries = config.clone();
+        for folder in &folders {
+            entries.extend(folder.entries.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
         if let Some(overrides) = overrides {
             let overrides = overrides
                 .iter()

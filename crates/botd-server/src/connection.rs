@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use botd_domain::{CommandId, ItemId, Origin, ProjectCommand, ProjectId, ThreadId};
+use botd_domain::{
+    CommandId, ItemId, Origin, ProjectCommand, ProjectId, ProjectSelector, ThreadId,
+};
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
@@ -68,6 +70,10 @@ pub(crate) struct Context {
     pub(crate) info: crate::info::Info,
     pub(crate) next: AtomicU64,
     pub(crate) heartbeat: Duration,
+    /// Where the configuration is read from again for a project's defaults,
+    /// and the flags that stay in force over it.
+    pub(crate) paths: botd_config::XdgPaths,
+    pub(crate) flags: Vec<String>,
 }
 
 impl Caller {
@@ -109,7 +115,8 @@ fn no_origin(id: CallId) -> ServerFrame {
 fn allowed(role: Role, request: &RequestBody) -> bool {
     let reader = matches!(role, Role::Operator | Role::Observer);
     match request {
-        RequestBody::DescribeServer => true,
+        RequestBody::DescribeServer { project: None } => true,
+        RequestBody::DescribeServer { project: Some(_) } => matches!(role, Role::Operator),
         RequestBody::Subscribe { .. }
         | RequestBody::Unsubscribe { .. }
         | RequestBody::ItemOutput { .. }
@@ -290,9 +297,36 @@ async fn read(
     }
 }
 
-/// The server, with each profile's sessions as they stand now.
-fn describe(context: &Context) -> ServerInfo {
+/// The server, with each profile's sessions as they stand now, and the defaults of `project` when the request names one.
+async fn describe(
+    context: &Context,
+    project: Option<ProjectSelector>,
+) -> Result<ServerInfo, (ErrorCode, String)> {
     let mut info = context.info.get();
+    if let Some(project) = project {
+        let root = context
+            .engine
+            .project_root(&project)
+            .await
+            .map_err(|e| crate::tasks::failure(&e))?;
+        let (paths, flags, profiles) = (
+            context.paths.clone(),
+            context.flags.clone(),
+            info.profiles.clone(),
+        );
+        // A configuration that does not load now leaves the last valid one
+        // in force, as for the rest of the server, so a bad edit never stops
+        // a new thread from starting: it takes the global defaults.
+        let loaded = tokio::task::spawn_blocking(move || {
+            crate::info::project_defaults(&paths, &flags, &root, &profiles)
+        })
+        .await
+        .map_err(|e| (ErrorCode::Internal, e.to_string()))?;
+        match loaded {
+            Ok(defaults) => info.defaults = defaults,
+            Err(e) => tracing::warn!("project defaults: the configuration does not load: {e}"),
+        }
+    }
     for profile in &mut info.profiles {
         let count = context.engine.sessions(&profile.profile);
         profile.sessions = count.max.map(|max| ProfileSessions {
@@ -300,7 +334,7 @@ fn describe(context: &Context) -> ServerInfo {
             max: u32::try_from(max.get()).unwrap_or(u32::MAX),
         });
     }
-    info
+    Ok(info)
 }
 
 /// Answers one request. Each runs on its own, so a slow one does not hold
@@ -354,7 +388,10 @@ async fn request(
             };
             ask(msg, rx).await
         }
-        RequestBody::DescribeServer => respond(ResponseBody::Server(describe(context))),
+        RequestBody::DescribeServer { project } => match describe(context, project).await {
+            Ok(info) => respond(ResponseBody::Server(info)),
+            Err((code, message)) => error(id, code, message),
+        },
         RequestBody::ItemOutput { thread, item } => item_output(context, id, thread, item).await,
         RequestBody::CurateMemory { bot, mind, call } => {
             curate(context, id, by, bot, mind, call).await
@@ -656,7 +693,10 @@ mod tests {
             assert!(!allowed(Role::Agent, read), "{read:?}");
             assert!(allowed(Role::Observer, read), "{read:?}");
         }
-        assert!(allowed(Role::Agent, &RequestBody::DescribeServer));
+        assert!(allowed(
+            Role::Agent,
+            &RequestBody::DescribeServer { project: None }
+        ));
         assert!(!allowed(Role::Unknown, &reads[0]));
     }
 

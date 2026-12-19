@@ -805,6 +805,27 @@ pub const PROJECT: Node = Node::Table {
     extends: Some(&CONFIG),
 };
 
+/// The path of a `[[folders]]` entry.
+const FOLDER_PATH: KeyDef = KeyDef {
+    name: "path",
+    kind: Kind::Str(StrRule::Any),
+    default: DefaultValue::Required,
+    applies: Applies::Live,
+    scope: Scope::Project,
+    names_credential: false,
+    agent: Held("it chooses which projects the entry's keys apply to"),
+    doc: "The folder: an absolute path, or one starting with `~/`. The entry applies to every project under it.",
+};
+
+/// One `[[folders]]` entry of `config.toml`: a folder, and the project-scoped
+/// keys of every `config.toml` table that apply to the projects under it.
+/// Unlike a project file it has no scripts and no worktree setup.
+pub(crate) const FOLDER: Node = Node::Table {
+    keys: &[FOLDER_PATH],
+    tables: &[],
+    extends: Some(&CONFIG),
+};
+
 /// `bots/<name>.toml`.
 pub const BOT: Node = Node::Table {
     keys: BotFile::KEYS,
