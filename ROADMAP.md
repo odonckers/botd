@@ -44,6 +44,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Milestone | Docs |
 | --- | --- | --- |
+| The TUI as `botui` in its own repo, botd-tui, botmemd as botd-mem, Bitloop as botd-loop, each in its own repo, and `bot` folded into `botd` | After 0.2.0 | [The split](./plans/split.md) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
 | Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |
