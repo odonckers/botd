@@ -64,6 +64,8 @@ pub struct ThreadView {
     pub origin: ThreadOrigin,
     /// The bot the thread belongs to, if it is not a session.
     pub bot: Option<BotId>,
+    /// The bot that opened the thread, for a session a bot's agent opened.
+    pub opened_by: Option<BotId>,
     pub archived: bool,
     pub created_at: Timestamp,
     pub last_activity_at: Timestamp,
@@ -72,6 +74,18 @@ pub struct ThreadView {
     pub item_count: u64,
     /// The turn that has started and not settled, and its phase.
     pub active_turn: Option<(TurnId, TurnPhase)>,
+}
+
+/// A plain session as a list shows it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlainSession {
+    pub id: ThreadId,
+    pub title: String,
+    /// The root of the project the session runs in.
+    pub root: String,
+    pub last_activity_at: Timestamp,
+    /// The bot that opened it, if a bot did.
+    pub opened_by: Option<BotId>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -331,6 +345,50 @@ impl Reader<'_> {
         collect(&rows, thread_view)
     }
 
+    /// Up to `limit` plain sessions that are not archived, most recently
+    /// active first, paged like [`threads_by_activity`](Self::threads_by_activity),
+    /// each with the root of its project. A plain session is a thread of no
+    /// bot.
+    pub fn plain_sessions(
+        &mut self,
+        before: Option<(Timestamp, ThreadId)>,
+        limit: usize,
+    ) -> Result<Vec<PlainSession>, StoreError> {
+        let (at, id) = activity_cursor(before);
+        let rows = self.tx.query(
+            "SELECT t.thread_id, t.title, p.root, t.last_activity_at, t.opened_by
+             FROM rm_threads t JOIN rm_projects p ON p.project_id = t.project_id
+             WHERE t.bot_id IS NULL AND NOT t.archived
+                 AND (t.last_activity_at, t.thread_id) < ($1, $2)
+             ORDER BY t.last_activity_at DESC, t.thread_id DESC LIMIT $3",
+            params![at, id, self::limit(limit)],
+        )?;
+        collect(&rows, |row| {
+            Ok(PlainSession {
+                id: parse(row, 0)?,
+                title: row.try_get(1)?,
+                root: row.try_get(2)?,
+                last_activity_at: Timestamp(row.try_get(3)?),
+                opened_by: row
+                    .try_get::<_, Option<String>>(4)?
+                    .map(|_| parse(row, 4))
+                    .transpose()?,
+            })
+        })
+    }
+
+    /// How many sessions `bot` opened that are open: not archived, with a
+    /// turn running or waiting.
+    pub fn open_sessions_of(&mut self, bot: BotId) -> Result<u64, StoreError> {
+        let row = self.tx.query_one(
+            "SELECT count(*) FROM rm_threads
+             WHERE opened_by = $1 AND NOT archived
+                 AND (active_turn IS NOT NULL OR queued_turns > 0)",
+            params![bot.to_string()],
+        )?;
+        u64_at(&row, 0)
+    }
+
     pub fn thread(&mut self, id: ThreadId) -> Result<Option<ThreadView>, StoreError> {
         let rows = self.tx.query(
             &format!("SELECT {THREAD_COLUMNS} FROM rm_threads WHERE thread_id = $1"),
@@ -447,7 +505,7 @@ impl Reader<'_> {
 
 const THREAD_COLUMNS: &str = "thread_id, project_id, title, profile, model, permission_mode,
     archived, created_at, last_activity_at, turn_count, queued_turns, item_count, active_turn,
-    active_phase, tools, origin, bot_id";
+    active_phase, tools, origin, bot_id, opened_by";
 
 /// The SQL values of an activity cursor. `None` sorts after every thread:
 /// ids are lowercase hex, which sorts before `~`.
@@ -474,6 +532,10 @@ fn thread_view(row: &Row) -> Result<ThreadView, StoreError> {
         bot: row
             .try_get::<_, Option<String>>(16)?
             .map(|_| parse(row, 16))
+            .transpose()?,
+        opened_by: row
+            .try_get::<_, Option<String>>(17)?
+            .map(|_| parse(row, 17))
             .transpose()?,
         archived: row.try_get(6)?,
         created_at: Timestamp(row.try_get(7)?),

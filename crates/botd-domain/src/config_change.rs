@@ -12,6 +12,9 @@ use crate::memory::BotName;
 use crate::rejection::Rejection;
 use crate::text::TextField;
 
+/// The name of the tool that changes a setting, a bot's file or a soul.
+pub const CONFIGURE: &str = "configure";
+
 /// The file a key is in.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

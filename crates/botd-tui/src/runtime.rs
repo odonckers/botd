@@ -336,6 +336,8 @@ async fn start(
             permission_mode: server.defaults.permission_mode,
             tools: botd_client::domain::Tools::all(),
             origin: botd_client::domain::ThreadOrigin::Session,
+            ask_before: Vec::new(),
+            opened_by: None,
         },
     };
     accepted(

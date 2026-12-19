@@ -34,6 +34,7 @@ fn worker() -> ThreadStream {
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
                 origin: ThreadOrigin::Session,
+                ..ThreadSpec::for_test()
             },
             role: ThreadRole::Worker {
                 bot: BOT,

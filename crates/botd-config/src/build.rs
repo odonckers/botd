@@ -487,4 +487,19 @@ impl PresetFile {
     pub fn parse(path: &Path, text: &str) -> Result<Self, Vec<Diagnostic>> {
         parse_root(FileKind::Preset, path, text, Self::build)
     }
+
+    /// The preset in the file at `path`, read and checked as the file says
+    /// it now. Blocks on the file system. The error is a sentence for the
+    /// person, with a line for each problem the file has.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("?");
+        if !path.is_file() {
+            return Err(format!("There is no preset called `{name}`."));
+        }
+        let text = crate::read_file_text(path).map_err(|e| e.to_string())?;
+        Self::parse(path, &text).map_err(|problems| {
+            let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            format!("The preset `{name}` does not load: {}", lines.join("; "))
+        })
+    }
 }

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use botd_config::bots::{Soul, SoulSource};
 use botd_config::schema::Access;
-use botd_config::value::{AskStep, CreateBots, Oversee};
+use botd_config::value::{AskStep, CreateBots, Oversee, Sessions};
 use botd_domain::{
     BotEngineCommand, BotId, BotName, BotStream, CommandId, EngineCommand, HarnessContent, Hops,
     InboxSource, ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProfileId,
@@ -122,6 +122,7 @@ impl BotDecl {
         bot.access.delegate_to.clear();
         bot.access.oversee = Oversee::None;
         bot.access.create_bots = CreateBots::No;
+        bot.access.sessions = Sessions::None;
         bot.access.escalate = false;
         bot
     }
@@ -146,6 +147,10 @@ pub struct BotsConfig {
     /// `[threads] permission_mode`. Unset, it is read as the widest, so
     /// that nothing relies on it being narrow.
     pub permission_mode: Option<PermissionMode>,
+    /// The profile and model a bot or preset with none of its own runs on,
+    /// from `[threads] default_model` and `default_model_options`. Unset, a
+    /// preset that names none runs on its caller's.
+    pub default_model: Option<(ProfileId, ModelSelection)>,
     /// The folder of the settings, `$XDG_CONFIG_HOME/botd/`: `config.toml`,
     /// `bots/`, `presets/` and the souls under it, so that botd can write
     /// them for a bot or for the person. Without it nothing can.
@@ -293,6 +298,8 @@ impl Engine {
                     permission_mode: bot.permission_mode,
                     tools: Tools::all(),
                     origin: ThreadOrigin::default(),
+                    ask_before: Vec::new(),
+                    opened_by: None,
                 },
             },
         )

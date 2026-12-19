@@ -44,6 +44,7 @@ botd-vcs.workspace = true
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v4", "v5", "v7"] }
 
 [dev-dependencies]
+botd-domain = { workspace = true, features = ["testing"] }
 botd-memory = { workspace = true, features = ["fake"] }
 # A fresh database for each test, and a second connection that adds a trigger
 # failing every write to the log, the way a storage fault fails the commits.

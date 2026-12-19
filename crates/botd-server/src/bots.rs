@@ -62,7 +62,7 @@ impl Settings {
         Self {
             max_hops: Hops::new(config.bots.max_hops.get()),
             held: config.threads.ask_before.clone(),
-            permission_mode: crate::info::permission_mode(config.threads.permission_mode),
+            permission_mode: botd_engine::presets::domain_mode(config.threads.permission_mode),
         }
     }
 }
@@ -113,6 +113,11 @@ pub(crate) fn read(
         max_hops: settings.max_hops,
         held: settings.held.clone(),
         permission_mode: Some(settings.permission_mode),
+        default_model: info
+            .defaults
+            .profile
+            .clone()
+            .map(|profile| (profile, info.defaults.model.clone())),
         config_dir: Some(paths.dir(botd_config::Dir::Config).to_owned()),
     })
 }

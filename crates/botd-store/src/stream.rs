@@ -285,8 +285,8 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
     db.execute(
         "INSERT INTO rm_threads (thread_id, project_id, title, profile, model,
              permission_mode, archived, created_at, last_activity_at, turn_count, queued_turns,
-             item_count, active_turn, active_phase, tools, origin, bot_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+             item_count, active_turn, active_phase, tools, origin, bot_id, opened_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
          ON CONFLICT (thread_id) DO UPDATE SET project_id = EXCLUDED.project_id,
              title = EXCLUDED.title, profile = EXCLUDED.profile, model = EXCLUDED.model,
              permission_mode = EXCLUDED.permission_mode, archived = EXCLUDED.archived,
@@ -294,7 +294,8 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
              turn_count = EXCLUDED.turn_count, queued_turns = EXCLUDED.queued_turns,
              item_count = EXCLUDED.item_count, active_turn = EXCLUDED.active_turn,
              active_phase = EXCLUDED.active_phase, tools = EXCLUDED.tools,
-             origin = EXCLUDED.origin, bot_id = EXCLUDED.bot_id",
+             origin = EXCLUDED.origin, bot_id = EXCLUDED.bot_id,
+             opened_by = EXCLUDED.opened_by",
         params![
             thread.id().to_string(),
             thread.project().to_string(),
@@ -313,6 +314,7 @@ fn write_thread(db: &mut Transaction<'_>, thread: &Thread) -> Result<(), StoreEr
             json(thread.tools())?,
             tag(&thread.origin())?,
             thread.role().bot().map(|b| b.to_string()),
+            thread.opened_by().map(|b| b.to_string()),
         ],
     )?;
     Ok(())

@@ -47,6 +47,7 @@ pub fn create_thread() -> ThreadCommand {
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_domain::Tools::all(),
             origin: botd_domain::ThreadOrigin::Session,
+            ..botd_domain::ThreadSpec::for_test()
         },
     }
 }

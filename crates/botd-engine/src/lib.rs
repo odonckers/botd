@@ -35,6 +35,7 @@ mod bots;
 mod captures;
 mod configure;
 mod effects;
+pub mod presets;
 mod projects;
 mod runner;
 mod sessions;

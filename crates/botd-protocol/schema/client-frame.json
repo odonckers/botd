@@ -607,6 +607,28 @@
       "type": "string",
       "format": "uuid"
     },
+    "GatedTool": {
+      "description": "The tools an agent calls whose step botd can hold for the person's yes.\nEach is the tool's name on the agent tool endpoint.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "start_worker",
+            "start_session",
+            "message_bot",
+            "hand_off_task",
+            "escalate",
+            "create_bot",
+            "configure"
+          ]
+        },
+        {
+          "description": "A step a newer botd wrote, which this one does not know. Its approval\ndoes nothing and says so.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
     "ItemId": {
       "description": "One transcript item: a message, reasoning, a tool call, a file change or a plan.",
       "type": "string",
@@ -1469,6 +1491,26 @@
             "method",
             "change"
           ]
+        },
+        {
+          "description": "Runs one command of `bot` as the bot an agent runs for: `configure`,\n`start_session` or `list_sessions`, with the arguments the tool takes.\nIt is an agent's request, answered by the same code the agent tool\nendpoint calls, so a command has the rules and the held steps of the\ntool.",
+          "type": "object",
+          "properties": {
+            "arguments": {
+              "default": null
+            },
+            "method": {
+              "type": "string",
+              "const": "agent_command"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "tool"
+          ]
         }
       ]
     },
@@ -1552,8 +1594,26 @@
           "description": "Creates a session: a thread of no bot.",
           "type": "object",
           "properties": {
+            "ask_before": {
+              "description": "The steps held for the person's yes in this thread on top of its\nbot's: what the preset the thread started from holds, and what the\nthread that started it held. Empty for a thread that started from no\npreset and no parent that held any, and for every thread recorded\nbefore presets held steps.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GatedTool"
+              }
+            },
             "model": {
               "$ref": "#/$defs/ModelSelection"
+            },
+            "opened_by": {
+              "description": "The bot that opened the thread, for a plain session a bot's agent\nopened. Absent for a session a person opened, and for every thread\nrecorded before bots opened sessions.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BotId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "origin": {
               "$ref": "#/$defs/ThreadOrigin",

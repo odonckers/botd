@@ -352,6 +352,21 @@ impl Folder {
         })
     }
 
+    /// The preset `name`, read and checked as the person's file says it now.
+    /// Blocks on the file system.
+    pub fn preset(&self, name: &str) -> Result<botd_config::schema::PresetFile, String> {
+        let name = botd_config::value::Name::new(name)?.as_str().to_owned();
+        let path = self.dir.join("presets").join(format!("{name}.toml"));
+        if !path.is_file() {
+            return Err(format!("There is no preset called `{name}`."));
+        }
+        let text = botd_config::read_file_text(&path).map_err(|e| e.to_string())?;
+        botd_config::schema::PresetFile::parse(&path, &text).map_err(|problems| {
+            let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            format!("The preset `{name}` does not load: {}", lines.join("; "))
+        })
+    }
+
     /// Whether `file` is the soul `bot` has of its own, and not a file its
     /// `soul` key points somewhere else.
     pub(crate) fn soul_is_its_own(&self, bot: &str, file: &Path) -> bool {

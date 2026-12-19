@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::GatedTool;
 use crate::id::{
     BotId, ContentHash, DecisionId, InboxId, ItemId, ModelId, ProfileId, ProjectId, TaskId,
     ThreadId, TurnId,
@@ -264,6 +265,41 @@ pub struct ThreadSpec {
     pub tools: Tools,
     #[serde(default)]
     pub origin: ThreadOrigin,
+    /// The steps held for the person's yes in this thread on top of its
+    /// bot's: what the preset the thread started from holds, and what the
+    /// thread that started it held. Empty for a thread that started from no
+    /// preset and no parent that held any, and for every thread recorded
+    /// before presets held steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ask_before: Vec<GatedTool>,
+    /// The bot that opened the thread, for a plain session a bot's agent
+    /// opened. Absent for a session a person opened, and for every thread
+    /// recorded before bots opened sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_by: Option<BotId>,
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl ThreadSpec {
+    /// A spec for a test to override field by field with `..`: the fields a
+    /// test names are the ones it cares about, and a field added later is
+    /// given its test value here and in no test.
+    pub fn for_test() -> Self {
+        Self {
+            project: ProjectId::from_u128(0),
+            title: "test".to_owned(),
+            profile: ProfileId("claude".to_owned()),
+            model: ModelSelection {
+                model: ModelId("opus".to_owned()),
+                options: BTreeMap::new(),
+            },
+            permission_mode: PermissionMode::ApprovalRequired,
+            tools: Tools::all(),
+            origin: ThreadOrigin::Session,
+            ask_before: Vec::new(),
+            opened_by: None,
+        }
+    }
 }
 
 /// What the memory server offered a bot for one turn, which the turn's

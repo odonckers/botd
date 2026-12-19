@@ -255,6 +255,7 @@ impl HarnessDriver for PiDriver {
                 tools: request.tools,
                 session_dir: self.session_dir.clone(),
                 secrets: self.secrets.clone(),
+                skills: request.skills,
             }))
         })
     }

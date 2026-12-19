@@ -76,6 +76,8 @@ pub enum TextField {
     Note,
     /// The key a setting change names.
     SettingKey,
+    /// A folder an agent names, as an absolute path.
+    Path,
     /// The value a setting is changed to.
     Setting,
     /// A bot's soul.
@@ -89,7 +91,7 @@ impl TextField {
             Self::StatusLine => LINE_LIMIT,
             Self::Question => QUESTION_LIMIT,
             Self::Option => OPTION_LIMIT,
-            Self::SettingKey => SETTING_KEY_LIMIT,
+            Self::SettingKey | Self::Path => SETTING_KEY_LIMIT,
             Self::Setting => SETTING_LIMIT,
             Self::Soul => SOUL_LIMIT,
             Self::Brief
@@ -121,6 +123,7 @@ impl TextField {
             Self::Capture => "thought",
             Self::Note => "note",
             Self::SettingKey => "setting key",
+            Self::Path => "path",
             Self::Setting => "setting value",
             Self::Soul => "soul",
         }
@@ -134,6 +137,36 @@ impl TextField {
             Err(Rejection::EmptyMessage)
         } else {
             self.check(text)
+        }
+    }
+
+    /// `text` when it says something, fits this field and is one line with no
+    /// control character, as a folder or a title that is shown on one line
+    /// must be.
+    pub fn require_line(self, text: &str) -> Result<(), Rejection> {
+        self.require(text)?;
+        self.no_control(text)
+    }
+
+    /// `text` when it holds no control character, or why it does.
+    pub fn no_control(self, text: &str) -> Result<(), Rejection> {
+        if text.chars().any(char::is_control) {
+            Err(Rejection::ControlCharacter { field: self })
+        } else {
+            Ok(())
+        }
+    }
+
+    /// `text` when it holds no control character but line breaks and tabs,
+    /// as a prompt written as prose may.
+    pub fn no_control_in_prose(self, text: &str) -> Result<(), Rejection> {
+        if text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        {
+            Err(Rejection::ControlCharacter { field: self })
+        } else {
+            Ok(())
         }
     }
 

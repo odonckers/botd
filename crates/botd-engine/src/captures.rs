@@ -181,6 +181,7 @@ mod tests {
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
                 origin: ThreadOrigin::default(),
+                ..ThreadSpec::for_test()
             },
         };
         apply(&mut state, &declare);

@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use botd_config::value::{ModelOptions, ModelRef, OptionValue, PermissionMode as ModeValue};
+use botd_config::value::{ModelOptions, ModelRef, PermissionMode as ModeValue};
 use botd_config::{Config, Sources, XdgPaths};
 use botd_domain::{DaemonName, ModelId, ModelSelection, PermissionMode, ProfileId};
-use botd_engine::{HarnessDriver, Identity};
+use botd_engine::{HarnessDriver, Identity, presets};
 use botd_protocol::{ProfileInfo, ServerInfo, ThreadDefaults};
 
 /// The model id a server asks for when neither the client nor
@@ -172,35 +172,12 @@ pub(crate) fn resolve_model(choice: &Choice<'_>, fallback: &ThreadDefaults) -> T
             model: ModelId(model.to_owned()),
             options: choice
                 .options
-                .map_or_else(|| fallback.model.options.clone(), model_options),
+                .map_or_else(|| fallback.model.options.clone(), presets::model_options),
         },
         permission_mode: choice
             .permission_mode
-            .map_or(fallback.permission_mode, |mode| permission_mode(*mode)),
+            .map_or(fallback.permission_mode, |mode| presets::domain_mode(*mode)),
     }
-}
-
-/// Model options as the engine takes them, every value as text.
-fn model_options(options: &ModelOptions) -> BTreeMap<String, String> {
-    options
-        .0
-        .iter()
-        .map(|(k, v)| {
-            let v = match v {
-                OptionValue::Str(s) => s.clone(),
-                OptionValue::Bool(b) => b.to_string(),
-                OptionValue::Int(n) => n.to_string(),
-                OptionValue::Float(x) => x.to_string(),
-            };
-            (k.clone(), v)
-        })
-        .collect()
-}
-
-/// The permission mode a configuration value names.
-pub(crate) fn permission_mode(value: ModeValue) -> PermissionMode {
-    serde_json::from_value::<PermissionMode>(serde_json::Value::from(value.as_str()))
-        .unwrap_or(PermissionMode::ApprovalRequired)
 }
 
 #[cfg(test)]

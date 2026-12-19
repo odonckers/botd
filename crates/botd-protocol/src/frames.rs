@@ -165,6 +165,16 @@ pub enum RequestBody {
     /// that touches access waits in the decision queue for the person.
     /// Setting the same value again changes nothing.
     Configure { change: ConfigChange },
+    /// Runs one command of `bot` as the bot an agent runs for: `configure`,
+    /// `start_session` or `list_sessions`, with the arguments the tool takes.
+    /// It is an agent's request, answered by the same code the agent tool
+    /// endpoint calls, so a command has the rules and the held steps of the
+    /// tool.
+    AgentCommand {
+        tool: String,
+        #[serde(default)]
+        arguments: serde_json::Value,
+    },
 }
 
 /// What a subscription follows.
@@ -284,6 +294,10 @@ pub enum ResponseBody {
     /// What a `configure` request did.
     Configured {
         outcome: ConfigOutcome,
+    },
+    /// What an `agent_command` request did: what the tool answered.
+    CommandResult {
+        result: serde_json::Value,
     },
     /// How many steps a `prune_activity` request deleted.
     Pruned {

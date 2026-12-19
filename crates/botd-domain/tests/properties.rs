@@ -701,6 +701,7 @@ proptest! {
                 permission_mode: PermissionMode::Auto,
                 tools: botd_domain::Tools::all(),
                 origin: botd_domain::ThreadOrigin::Session,
+                ..botd_domain::ThreadSpec::for_test()
             },
             role: botd_domain::ThreadRole::Session,
         };

@@ -52,6 +52,10 @@
     "type": "empty_message"
   },
   {
+    "field": "path",
+    "type": "control_character"
+  },
+  {
     "profile": "claude-personal",
     "type": "profile_not_configured"
   },
@@ -219,6 +223,11 @@
   {
     "field": "soul",
     "limit": 16000,
+    "type": "too_long"
+  },
+  {
+    "field": "path",
+    "limit": 200,
     "type": "too_long"
   },
   {

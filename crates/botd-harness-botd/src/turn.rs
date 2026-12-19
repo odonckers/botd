@@ -158,6 +158,7 @@ impl TurnCtx {
             &defs,
             &self.inner.launch.cwd,
             self.inner.launch.trusted,
+            &self.inner.launch.skills,
             &catalog::today(),
         );
         lock(&self.thread.conversation)
@@ -817,7 +818,7 @@ pub async fn summarize(
     messages.push(Message::User {
         text: "Summarize the conversation above so that you can carry on from the summary alone. Keep the user's goals, decisions made, the files and commands that matter, what is done and what is left. Write the summary and nothing else.".to_owned(),
     });
-    let system = catalog::system_prompt(&[], &inner.launch.cwd, false, &catalog::today());
+    let system = catalog::system_prompt(&[], &inner.launch.cwd, false, &[], &catalog::today());
     let body = wire::request_body(inner.config.api, model, &system, &messages, &[], false);
     let response = inner
         .config

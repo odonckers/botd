@@ -41,6 +41,20 @@ flowchart LR
 
 Profiles named `claude`, `codex`, `pi` and `mistral` need no `harness`: botd knows them. `claude` and `codex` exist without a table. The others exist once their table has at least one key. Any other name needs a `harness`, an `acp` profile needs a `binary` too, and a `botd` profile needs a `provider`.
 
+### The botd skill
+
+botd hands every agent it runs a built-in `botd` skill, built for the session when it opens, that says what botd is, which bot the agent is and what it may change. It is never written into your project or into the files of your agent's own home. Each harness takes it the way it has:
+
+| Harness | How the skill arrives |
+| --- | --- |
+| `claude` | As a plugin folder botd keeps in its own data directory and passes with `--plugin-dir`. |
+| `botd` | In the system prompt, as a `<skill name="…">` block after the tool list. |
+| `acp` | As the first text block of the first prompt of a new session. The protocol has no system prompt, so a resumed session is not given it again. A prompt the agent does not accept does not use it up: it goes ahead of the next one. |
+| `pi` | In the first prompt of a new session, ahead of your message. A resumed session already has it, but a resume that finds pi's session file gone starts a new session, and that one is given it. |
+| `codex` | Not built: the harness is not built yet. It arrives with the Codex harness in milestone 8, through Codex's own instructions mechanism outside your project. |
+
+A harness with no way to hand a skill over is given none, and botd never falls back to writing a file into your project. An agent without the skill still has `bot help --agent`, which holds the same rules.
+
 ## Claude
 
 The `claude` harness is [Claude Code](https://code.claude.com), signed in with your Claude plan or an API key. A profile named `claude` exists with no configuration.

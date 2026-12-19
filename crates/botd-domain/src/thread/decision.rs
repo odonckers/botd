@@ -64,6 +64,7 @@ impl Attention {
 #[serde(rename_all = "snake_case")]
 pub enum GatedTool {
     StartWorker,
+    StartSession,
     MessageBot,
     HandOffTask,
     Escalate,
@@ -80,6 +81,7 @@ impl GatedTool {
     pub const fn name(self) -> &'static str {
         match self {
             Self::StartWorker => "start_worker",
+            Self::StartSession => "start_session",
             Self::MessageBot => "message_bot",
             Self::HandOffTask => "hand_off_task",
             Self::Escalate => "escalate",

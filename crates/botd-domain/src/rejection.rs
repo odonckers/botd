@@ -93,6 +93,11 @@ pub enum Rejection {
         task: TaskId,
         open: Vec<TaskId>,
     },
+    /// A text that is shown on one line holds a control character, such as a
+    /// line break.
+    ControlCharacter {
+        field: TextField,
+    },
     /// A text is longer than its field allows.
     TooLong {
         field: TextField,
@@ -210,6 +215,9 @@ impl fmt::Display for Rejection {
             Self::HandedOffOpen { task, open } => {
                 write!(f, "task {task} still waits for tasks it handed off:")?;
                 open.iter().try_for_each(|handed| write!(f, " {handed}"))
+            }
+            Self::ControlCharacter { field } => {
+                write!(f, "the {} holds a control character", field.name())
             }
             Self::TooLong { field, limit } => {
                 write!(f, "the {} is longer than {limit} characters", field.name())

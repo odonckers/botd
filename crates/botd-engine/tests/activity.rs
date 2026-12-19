@@ -383,6 +383,7 @@ async fn a_refused_command_is_a_step_once_however_often_it_is_sent() {
                     permission_mode: botd_domain::PermissionMode::ApprovalRequired,
                     tools: botd_domain::Tools::all(),
                     origin: botd_domain::ThreadOrigin::Session,
+                    ..botd_domain::ThreadSpec::for_test()
                 },
             },
         )

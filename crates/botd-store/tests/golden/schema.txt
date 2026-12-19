@@ -1,5 +1,5 @@
 -- meta event_schema_version 4
--- meta read_model_version 5
+-- meta read_model_version 6
 -- meta schema_version 4
 
 column activity.id uuid
@@ -99,6 +99,7 @@ column rm_threads.active_phase text
 column rm_threads.tools text not null
 column rm_threads.origin text not null
 column rm_threads.bot_id text
+column rm_threads.opened_by text
 column rm_turns.thread_id text not null
 column rm_turns.ordinal integer not null
 column rm_turns.turn_id text not null
@@ -181,6 +182,7 @@ index CREATE INDEX events_thread ON public.events USING btree (botd_stream_threa
 index CREATE INDEX events_written ON public.events USING btree (COALESCE(written_at, to_timestamp((((recorded_at)::numeric / 1000.0))::double precision)), botd_event_uuid(sequence))
 index CREATE INDEX rm_threads_active ON public.rm_threads USING btree (thread_id) WHERE (active_turn IS NOT NULL)
 index CREATE INDEX rm_threads_activity ON public.rm_threads USING btree (last_activity_at, thread_id)
+index CREATE INDEX rm_threads_opened ON public.rm_threads USING btree (opened_by) WHERE (opened_by IS NOT NULL)
 index CREATE INDEX rm_threads_project ON public.rm_threads USING btree (project_id, last_activity_at, thread_id)
 index CREATE INDEX steps_at ON public.steps USING btree (at, id)
 index CREATE INDEX steps_attachment ON public.steps USING btree (body_attachment) WHERE (body_attachment IS NOT NULL)
