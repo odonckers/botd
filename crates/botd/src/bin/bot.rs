@@ -3,8 +3,8 @@
 use std::process::ExitCode;
 
 use botd::{
-    agent_session, ask, backup, bots, bridge, capture, config, decisions, help, log, memory, paths,
-    project, session, soul, tasks,
+    agent_session, ask, backup, bots, bridge, capture, config, decisions, devices, help, log,
+    memory, paths, project, session, soul, tasks,
 };
 use clap::{CommandFactory, Parser, Subcommand};
 
@@ -79,6 +79,14 @@ enum Command {
     /// Copy standard input and output to this machine's daemon. A client on
     /// another machine runs it over SSH, as a host's bridge route.
     Bridge(bridge::Bridge),
+    /// Make a one-time code that pairs a device with the daemon over TCP,
+    /// and print it with a QR code.
+    Pair(devices::Pair),
+    /// Pair this machine with a daemon over TCP and add it to `[hosts]`.
+    #[command(subcommand)]
+    Host(devices::HostCommand),
+    /// List the devices paired over TCP, or revoke one.
+    Devices(devices::Devices),
     /// Explain a command. `--agent` prints the reference an agent reads.
     Help(help::Help),
 }
@@ -93,6 +101,7 @@ fn main() -> ExitCode {
         Some(Command::Backup(_)) => Some("backup"),
         Some(Command::Restore(_)) => Some("restore"),
         Some(Command::Bridge(_)) => Some("bridge"),
+        Some(Command::Host(_)) => Some("host add"),
         _ => None,
     };
     if let Some(command) = local_only
@@ -122,6 +131,9 @@ fn main() -> ExitCode {
         Some(Command::Restore(args)) => backup::restore(&args, &cli.config),
         Some(Command::Project(command)) => project::run_command(command, &cli.config),
         Some(Command::Soul(command)) => soul::run(command),
+        Some(Command::Pair(args)) => devices::pair_device(&args, &cli.config),
+        Some(Command::Host(command)) => devices::host(command, &cli.config),
+        Some(Command::Devices(args)) => devices::devices(args, &cli.config),
         Some(Command::Help(args)) => help::run(&args, Cli::command()),
     }
 }

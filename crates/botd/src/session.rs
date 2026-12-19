@@ -139,7 +139,7 @@ fn options(paths: &XdgPaths, config: &Config) -> Result<ConnectOptions, HostErro
         .iter()
         .find_map(|route| match route {
             Route::Socket(path) => Some(path.clone()),
-            Route::Bridge(_) => None,
+            Route::Bridge(_) | Route::Tcp(_) => None,
         })
         .unwrap_or_else(|| paths.path(Location::Socket));
     Ok(ConnectOptions {

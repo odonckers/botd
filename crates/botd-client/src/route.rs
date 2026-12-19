@@ -34,6 +34,9 @@ pub enum Route {
     /// environment, so SSH finds its agent, and is killed when the
     /// connection ends.
     Bridge(Vec<OsString>),
+    /// A server's TCP listener, over TLS with the certificate pinned when
+    /// this client paired with it, and its device token in the hello.
+    Tcp(crate::tcp::TcpRoute),
 }
 
 impl fmt::Display for Route {
@@ -44,6 +47,7 @@ impl fmt::Display for Route {
                 let words: Vec<_> = command.iter().map(|w| w.to_string_lossy()).collect();
                 write!(f, "`{}`", words.join(" "))
             }
+            Self::Tcp(tcp) => write!(f, "tcp {}", tcp.address),
         }
     }
 }
@@ -92,6 +96,13 @@ impl Route {
                 Ok(Opened {
                     stream: Box::new(bridge),
                     stderr: Some(stderr),
+                })
+            }
+            Self::Tcp(tcp) => {
+                let (stream, _) = crate::tcp::connect(&tcp.address, Some(tcp.fingerprint)).await?;
+                Ok(Opened {
+                    stream: Box::new(stream),
+                    stderr: None,
                 })
             }
         }
