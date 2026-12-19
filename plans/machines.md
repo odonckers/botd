@@ -93,7 +93,7 @@ flowchart TB
 ```
 
 - **Members, not guests.** A shared daemon has members, each with their own devices. A bot file says which members may message it, read its threads, hand it tasks and answer its decisions.
-- **One thread, many front ends.** Everyone subscribed to a shared bot's thread sees the same messages with the same authors as they arrive.
+- **One thread, many front ends.** Everyone subscribed to a shared bot's thread sees the same messages with the same authors as they arrive. Each member has a direct chat with the bot, and several members can share a group chat with it, as [Talking to a bot together](./chats.md) plans.
 - **The team's account.** A shared daemon runs its bots on an API key or a cloud account the team holds. botd refuses to run a shared bot on one person's plan login.
 
 [Layers and protocols](../docs/architecture.md) shows the protocols each of these steps uses.
