@@ -22,6 +22,7 @@ use crate::agent_command;
 use crate::captures;
 use crate::configure;
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
+use crate::notify;
 use crate::tasks;
 
 /// How long a quiet side waits before it sends a heartbeat, unless
@@ -65,6 +66,7 @@ impl Caller {
 pub(crate) struct Context {
     pub(crate) engine: Engine,
     pub(crate) hub: mpsc::UnboundedSender<hub::Msg>,
+    pub(crate) notify: notify::Handle,
     pub(crate) info: crate::info::Info,
     pub(crate) next: AtomicU64,
     pub(crate) heartbeat: Duration,
@@ -124,6 +126,9 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::Capture { .. }
         | RequestBody::CurateMemory { .. }
         | RequestBody::Configure { .. }
+        | RequestBody::ReportPresence { .. }
+        | RequestBody::RegisterNotifier { .. }
+        | RequestBody::UnregisterNotifier
         | RequestBody::PruneActivity { .. } => role == Role::Operator,
     }
 }
@@ -146,6 +151,7 @@ pub(crate) async fn serve(
         // A client that closed its side still gets the answers in flight.
         while requests.join_next().await.is_some() {}
         let _ = context.hub.send(hub::Msg::Disconnect { conn });
+        context.notify.send(notify::Msg::Disconnect { conn });
         drop(outbox);
     };
     tokio::join!(reading, write(&context, conn, writer, inbox));
@@ -381,6 +387,29 @@ async fn request(
             None => no_origin(id),
         },
         RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
+        RequestBody::ReportPresence { presence, viewing } => {
+            let outbox = outbox.clone();
+            context.notify.send(notify::Msg::Report {
+                conn,
+                outbox,
+                presence,
+                viewing,
+            });
+            respond(ResponseBody::PresenceReported)
+        }
+        RequestBody::RegisterNotifier { events } => {
+            let outbox = outbox.clone();
+            context.notify.send(notify::Msg::Register {
+                conn,
+                outbox,
+                events,
+            });
+            respond(ResponseBody::NotifierRegistered)
+        }
+        RequestBody::UnregisterNotifier => {
+            context.notify.send(notify::Msg::Unregister { conn });
+            respond(ResponseBody::NotifierUnregistered)
+        }
     }
 }
 

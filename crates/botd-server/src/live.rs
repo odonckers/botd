@@ -89,18 +89,29 @@ fn credential_file(path: &Path) -> Option<String> {
 }
 
 /// The keys the server applies while it runs, from a configuration loaded
-/// again: `store.inline_limit`, and the defaults a thread takes, which a bot
+/// again: `store.inline_limit`, the `[notify]` table, and the defaults a thread takes, which a bot
 /// whose file leaves a model unsaid takes too.
 #[derive(Clone)]
 pub struct LiveKeys {
     engine: Engine,
     info: Info,
     bots: Arc<BotFiles>,
+    notify: crate::notify::Handle,
 }
 
 impl LiveKeys {
-    pub(crate) const fn new(engine: Engine, info: Info, bots: Arc<BotFiles>) -> Self {
-        Self { engine, info, bots }
+    pub(crate) const fn new(
+        engine: Engine,
+        info: Info,
+        bots: Arc<BotFiles>,
+        notify: crate::notify::Handle,
+    ) -> Self {
+        Self {
+            engine,
+            info,
+            bots,
+            notify,
+        }
     }
 
     /// Applies the live keys of `config`. A step written from now on follows
@@ -110,6 +121,10 @@ impl LiveKeys {
         self.engine.set_inline_limit(inline_limit(config));
         self.info.reload(config);
         self.bots.reload(config).await;
+        self.notify
+            .send(crate::notify::Msg::Reload(crate::notify::Settings::of(
+                config,
+            )));
     }
 }
 

@@ -21,6 +21,7 @@ mod connection;
 mod hub;
 mod info;
 mod live;
+mod notify;
 mod summary;
 mod tasks;
 pub mod watch;
@@ -371,6 +372,9 @@ pub struct Server {
     context: connection::Context,
     /// The hub's task, which holds the engine until it ends.
     hub: tokio::task::JoinHandle<()>,
+    /// The notifier's task, which holds the engine until it ends.
+    notifier: tokio::task::JoinHandle<()>,
+    notify: notify::Handle,
     ledger: Arc<ProcessLedger>,
     /// The database, stopped after the engine has.
     database: Database,
@@ -392,6 +396,8 @@ struct Booted {
     info: Info,
     hub: HubSender,
     hub_task: tokio::task::JoinHandle<()>,
+    notify: notify::Handle,
+    notifier: tokio::task::JoinHandle<()>,
     listener: UnixListener,
     record: PathBuf,
     bot_files: Arc<bots::BotFiles>,
@@ -435,11 +441,14 @@ impl Server {
                 context: connection::Context {
                     engine: booted.engine.clone(),
                     hub: booted.hub,
+                    notify: booted.notify.clone(),
                     info: booted.info.clone(),
                     next: AtomicU64::new(0),
                     heartbeat: HEARTBEAT,
                 },
                 hub: booted.hub_task,
+                notifier: booted.notifier,
+                notify: booted.notify,
                 engine: booted.engine,
                 listener: booted.listener,
                 ledger,
@@ -532,8 +541,11 @@ impl Server {
             unrecovered = ?boot.unrecovered,
             "the engine started"
         );
-        match Self::attach(paths, &engine, socket).await {
+        let (notify, notifier) = notify::start(engine.clone(), notify::Settings::of(config));
+        match Self::attach(paths, &engine, &notify, socket).await {
             Ok((hub, hub_task, listener, record)) => Ok(Booted {
+                notify,
+                notifier,
                 bot_files: bots::BotFiles::new(paths, &info, &engine, settings),
                 engine,
                 info,
@@ -545,6 +557,8 @@ impl Server {
                 tools,
             }),
             Err(e) => {
+                notify.send(notify::Msg::Stop);
+                let _ = notifier.await;
                 engine.shutdown().await;
                 Err(e)
             }
@@ -555,6 +569,7 @@ impl Server {
     async fn attach(
         paths: &XdgPaths,
         engine: &Engine,
+        notify: &notify::Handle,
         socket: &Path,
     ) -> Result<
         (
@@ -565,7 +580,7 @@ impl Server {
         ),
         ServeError,
     > {
-        let (hub, hub_task) = hub::start(engine.clone())
+        let (hub, hub_task) = hub::start(engine.clone(), notify.clone())
             .await
             .map_err(ServeError::Engine)?;
         let (listener, record) = bind(paths, socket)?;
@@ -591,6 +606,7 @@ impl Server {
             self.engine.clone(),
             self.info.clone(),
             Arc::clone(&self.bot_files),
+            self.notify.clone(),
         )
     }
 
@@ -635,6 +651,9 @@ impl Server {
         // server started next in this process finds the ledger free.
         drop(context);
         let _ = self.hub.await;
+        // The notifier ends, though a `LiveKeys` may still hold a handle.
+        self.notify.send(notify::Msg::Stop);
+        let _ = self.notifier.await;
         let _ = std::fs::remove_file(&self.socket);
         let _ = std::fs::remove_file(&self.record);
         self.engine.shutdown().await;

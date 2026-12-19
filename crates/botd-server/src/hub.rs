@@ -24,6 +24,7 @@ use botd_protocol::{
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::notify::{self, Watch};
 use crate::summary::Shell;
 
 /// How many frames wait for one connection before its subscriptions are
@@ -87,7 +88,7 @@ impl Outbox {
     }
 
     /// Queues a frame unless the queue is full or closed.
-    fn offer(&self, frame: ServerFrame) -> bool {
+    pub(crate) fn offer(&self, frame: ServerFrame) -> bool {
         self.frames.try_send(frame).is_ok()
     }
 
@@ -185,12 +186,18 @@ struct Hub {
     model: ReadModel,
     shell: Shell,
     subs: HashMap<(ConnId, SubscriptionId), Sub>,
+    notify: notify::Handle,
+    watch: Watch,
+    /// Whether what folds is new. The log the hub reads at start is history,
+    /// and notifies nobody.
+    live: bool,
 }
 
 /// Starts the hub. Returns once it has folded the log, with the task, which
 /// ends when every sender is dropped.
 pub(crate) async fn start(
     engine: Engine,
+    notify: notify::Handle,
 ) -> Result<(mpsc::UnboundedSender<Msg>, tokio::task::JoinHandle<()>), EngineError> {
     let committed = engine.subscribe();
     let deltas = engine.subscribe_deltas();
@@ -199,8 +206,12 @@ pub(crate) async fn start(
         model: ReadModel::default(),
         shell: Shell::default(),
         subs: HashMap::new(),
+        notify,
+        watch: Watch::default(),
+        live: false,
     };
     hub.catch_up().await?;
+    hub.live = true;
     let (tx, rx) = mpsc::unbounded_channel();
     let task = tokio::spawn(hub.run(rx, committed, deltas));
     Ok((tx, task))
@@ -294,6 +305,12 @@ impl Hub {
         let changes = self
             .shell
             .update(&self.model, &event.event, event.recorded_at);
+        let notices = self.watch.observe(&self.model, event, &changes);
+        if self.live {
+            for notice in notices {
+                self.notify.send(notify::Msg::Notice(notice));
+            }
+        }
         let shell = (!changes.is_empty()).then_some(ShellEvent { changes });
         let thread = match &event.event {
             Event::Thread { thread, event: e } => Some((*thread, e)),
