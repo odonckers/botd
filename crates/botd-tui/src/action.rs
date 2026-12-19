@@ -4,6 +4,8 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::tools::ToolKind;
+
 /// Where keys go. Each is one layer of keys; the update function stacks
 /// the layers that apply for focus and mode, and the first that binds a
 /// key wins.
@@ -131,6 +133,10 @@ pub enum Operator {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Opens the selected bot or session in a new Rex tab.
+    NewTab,
+    /// Opens the `[tools]` command of a kind for the thread on screen.
+    Tool(ToolKind),
     OpenPicker,
     /// Opens the command palette.
     Palette,
@@ -304,6 +310,10 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Panes, A::OpenPicker, "picker", Any(&[ch('p'), ch(' ')]), Some("sessions"), "Switch to a session or bot, or start a session."),
     spec(C::Panes, A::Palette, "palette", Any(&[ch('P'), ch(':')]), Some("commands"), "Find and run any command."),
     spec(C::Panes, A::ToggleSide, "tasks", Any(&[ch('t')]), Some("tasks"), "Show or hide the task pane."),
+    spec(C::Panes, A::Tool(ToolKind::Diff), "diff", Any(&[ch('d')]), Some("diff"), "Open `tools.diff` on the thread's folder."),
+    spec(C::Panes, A::Tool(ToolKind::Git), "git", Any(&[ch('g')]), Some("git"), "Open `tools.git` on the thread's repository."),
+    spec(C::Panes, A::Tool(ToolKind::Markdown), "markdown", Any(&[ch('m')]), Some("markdown"), "Open `tools.markdown` on the thread's folder."),
+    spec(C::Panes, A::Tool(ToolKind::Files), "files", Any(&[ch('f')]), Some("files"), "Open `tools.files` on the thread's folder."),
     spec(C::Panes, A::Help, "help", Any(&[ch('?')]), Some("keys"), "Show every key."),
     spec(C::Panes, A::Quit, "quit", Any(&[ch('q')]), Some("quit"), "Quit bot. The daemon and its sessions keep running."),
     spec(C::Panes, A::Cancel, "cancel", Any(&[code(ESC)]), Some("cancel"), "Leave the prefix. Any key it does not bind leaves it too."),
@@ -420,6 +430,7 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Picker, A::Down, "down", Any(&[code(KeyCode::Down), ctrl('n'), ctrl('j')]), None, "Select the next row."),
     spec(C::Picker, A::Up, "up", Any(&[code(KeyCode::Up), ctrl('p'), ctrl('k')]), None, "Select the previous row."),
     spec(C::Picker, A::Choose, "choose", Any(&[code(ENTER)]), Some("open"), "Open the selected row, or run the selected command."),
+    spec(C::Picker, A::NewTab, "new_tab", Any(&[ctrl('t')]), Some("new tab"), "Open the selected bot or session in a new Rex tab. Without Rex, open it here."),
     spec(C::Picker, A::Close, "close", Any(&[code(ESC)]), Some("close"), "Close the picker."),
     spec(C::Help, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down."),
     spec(C::Help, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up."),

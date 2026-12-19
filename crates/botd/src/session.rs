@@ -9,7 +9,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use botd_client::domain::{
-    CommandId, ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
+    CommandId, ItemId, ProjectCommand, ProjectId, ProjectSelector, ThreadCommand, ThreadId, TurnId,
+    UserMessage,
 };
 use botd_client::domain::{START_SESSION, SessionStarted, StartSession};
 use botd_client::protocol::{CommandOutcome, Role, ShellSnapshot, ThreadSummary};
@@ -255,13 +256,20 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
         if client.role() == Role::Agent {
             return agent_new(&client, &root, args.title, prompt).await;
         }
-        let info = client.describe_server().await.map_err(fail)?;
+        let root_text = root.to_string_lossy().into_owned();
+        // The folder's settings may pick the profile, so ask for the
+        // defaults of this project, not the server's own.
+        let info = client
+            .describe_server_for(Some(ProjectSelector::Path {
+                path: root_text.clone(),
+            }))
+            .await
+            .map_err(fail)?;
         let profile = info
             .defaults
             .profile
             .ok_or_else(|| fail("the server has no profile to run a session on"))?;
         let shell = shell(&client).await?;
-        let root_text = root.to_string_lossy().into_owned();
         let project = ensure_project(&client, &shell, &root).await?;
         let thread = ThreadId::from_uuid(new_id());
         let title = args
@@ -411,7 +419,7 @@ pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
             client,
             home,
             Some(thread),
-            botd_tui::Look::from_env(config.tui.border, config.tui.panes),
+            botd_tui::Setup::from_config(&config),
         )
         .await
         .map_err(|e| fail(format!("the terminal failed: {e}")))
@@ -499,7 +507,7 @@ pub fn tui(flags: &[String]) -> ExitCode {
         },
     };
     run_configured(flags, async move |client, _, config| {
-        let look = botd_tui::Look::from_env(config.tui.border, config.tui.panes);
+        let setup = botd_tui::Setup::from_config(&config);
         let bot = match client.describe_server().await.map_err(fail)?.default_bot {
             Some(default) => {
                 let shell = shell(&client).await?;
@@ -508,8 +516,8 @@ pub fn tui(flags: &[String]) -> ExitCode {
             None => None,
         };
         match bot {
-            Some((thread, _)) => botd_tui::run_on(client, home, Some(thread), look).await,
-            None => botd_tui::run(client, home, look).await,
+            Some((thread, _)) => botd_tui::run_on(client, home, Some(thread), setup).await,
+            None => botd_tui::run(client, home, setup).await,
         }
         .map_err(|e| fail(format!("the terminal failed: {e}")))
     })

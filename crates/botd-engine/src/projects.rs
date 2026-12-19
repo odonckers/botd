@@ -6,10 +6,14 @@
 
 use std::path::{Path, PathBuf};
 
-use botd_domain::{CommandId, Origin, ProjectCommand, ProjectId, ProjectSelector, ProjectStream};
+use botd_domain::{
+    CommandId, ModelSelection, Origin, ProfileId, ProjectCommand, ProjectId, ProjectSelector,
+    ProjectStream,
+};
 use botd_store::{MAX_PAGE, Outcome, ProjectView};
 use uuid::Uuid;
 
+use crate::bots::BotDecl;
 use crate::tasks::{Handed, SubmitError};
 use crate::{Engine, EngineError, stream};
 
@@ -55,6 +59,72 @@ impl Engine {
     ) -> Result<Option<ProjectId>, EngineError> {
         let found = self.projects_where(keep).await?;
         Ok(oldest(&found))
+    }
+
+    /// The profile and model a worker starting in `project` takes, when the
+    /// bot's file names none and the server gives the project its own. The
+    /// settings are read from the files, off the runtime's threads.
+    pub(crate) async fn project_model(
+        &self,
+        bot: &BotDecl,
+        project: ProjectId,
+    ) -> Option<(ProfileId, ModelSelection)> {
+        if !bot.follows_defaults {
+            return None;
+        }
+        let models = self.shared.bots.project_models()?;
+        let root = self
+            .projects_where(|p| p.id == project && !p.removed)
+            .await
+            .ok()?
+            .pop()?
+            .root;
+        let (profile, model) = tokio::task::spawn_blocking(move || models(Path::new(&root)))
+            .await
+            .ok()??;
+        self.shared
+            .drivers
+            .contains_key(&profile)
+            .then_some((profile, model))
+    }
+
+    /// The root a selector names, without opening a project for a path
+    /// that has none. A path must be absolute and name a folder.
+    pub async fn project_root(&self, selector: &ProjectSelector) -> Result<PathBuf, SubmitError> {
+        match selector {
+            ProjectSelector::Name { name } => {
+                let found = self
+                    .projects_where(|p| !p.removed && &p.title == name)
+                    .await?;
+                let id = oldest(&found).ok_or_else(|| {
+                    SubmitError::ProjectNotFound(format!("no project is titled `{name}`"))
+                })?;
+                found
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .map(|p| PathBuf::from(p.root))
+                    .ok_or(SubmitError::Engine(EngineError::Unavailable))
+            }
+            ProjectSelector::Path { path } => {
+                let not_found = |why: &str| SubmitError::ProjectNotFound(format!("{path}: {why}"));
+                let path = Path::new(path);
+                if !path.is_absolute() {
+                    return Err(not_found("the path is not absolute"));
+                }
+                let path: PathBuf = path.components().collect();
+                let folder = {
+                    let path = path.clone();
+                    tokio::task::spawn_blocking(move || path.is_dir())
+                        .await
+                        .map_err(|_| EngineError::Unavailable)?
+                };
+                if folder {
+                    Ok(path)
+                } else {
+                    Err(not_found("not a folder on the server's machine"))
+                }
+            }
+        }
     }
 
     /// The project a client names, opening one for a path that has none.

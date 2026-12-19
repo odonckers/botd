@@ -85,7 +85,7 @@ pub use botd_store::{Cluster, ClusterError, ClusterSpec, Durability, Outcome, Ta
 // Who asks the activity log, and why it may refuse.
 pub use botd_store::{LogError as ActivityError, Viewer as ActivityViewer};
 
-pub use crate::bots::{BotDecl, BotFailure, BotsConfig};
+pub use crate::bots::{BotDecl, BotFailure, BotsConfig, ProjectModels};
 pub use crate::captures::{CaptureRequest, Captured};
 pub use crate::configure::{ConfigError, Folder, Made, Planned};
 pub use crate::sessions::SessionCount;
@@ -771,6 +771,12 @@ impl Engine {
             Some(thread) => step.on_thread(thread),
             None => step,
         });
+    }
+
+    /// Sets how a worker's project gives it a profile and model, for a bot
+    /// whose file names no model.
+    pub fn set_project_models(&self, models: ProjectModels) {
+        self.shared.bots.set_project_models(models);
     }
 
     /// Sets `store.inline_limit`: the largest step body kept in its row.

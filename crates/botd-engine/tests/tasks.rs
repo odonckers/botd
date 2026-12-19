@@ -1385,3 +1385,85 @@ async fn a_folder_whose_project_was_removed_gets_a_new_one() {
     );
     engine.shutdown().await;
 }
+
+/// The model a worker for a task in `folder` starts with, from a bot whose
+/// file names no model when `follows`, and from one whose file names one
+/// when not, under a server that gives the projects in `work` the model
+/// `from-the-folder` on the profile `profile`.
+async fn worker_model_in(follows: bool, profile: &str, folder: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
+    let bot = BotDecl {
+        follows_defaults: follows,
+        ..bot
+    };
+    assert!(engine.set_bots(declared(&[&bot])).await.is_empty());
+    let profile = profile.to_owned();
+    engine.set_project_models(std::sync::Arc::new(move |root: &Path| {
+        root.components().any(|c| c.as_os_str() == "work").then(|| {
+            (
+                botd_domain::ProfileId(profile.clone()),
+                botd_domain::ModelSelection {
+                    model: botd_domain::ModelId("from-the-folder".to_owned()),
+                    options: std::collections::BTreeMap::new(),
+                },
+            )
+        })
+    }));
+    let project = dir.path().join(folder);
+    std::fs::create_dir_all(&project).unwrap();
+    let task = engine
+        .submit_task(
+            command(1),
+            origin(),
+            TaskRequest {
+                project: Some(ProjectSelector::Path {
+                    path: project.to_string_lossy().into_owned(),
+                }),
+                ..request("Go.")
+            },
+        )
+        .await
+        .unwrap()
+        .task;
+    wait_task(&engine, bot.id, task, "the task to be taken", |t| {
+        t.phase() == TaskPhase::Working
+    })
+    .await;
+    let (worker, _) = start_worker(&engine, standing, call("Go.", Some(task)))
+        .await
+        .unwrap();
+    let state = wait_until_on(&engine, worker, "the worker's thread", |s| {
+        s.thread().is_some()
+    })
+    .await;
+    let model = state.thread().unwrap().model().model.0.clone();
+    engine.shutdown().await;
+    model
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_takes_the_model_its_projects_folder_gives_it() {
+    // The standing thread's own model is the bot's, `fake-model`.
+    assert_eq!(
+        worker_model_in(true, "fake", "work/shop").await,
+        "from-the-folder"
+    );
+    // Outside the folder, the worker has its bot's model.
+    assert_eq!(
+        worker_model_in(true, "fake", "play/shop").await,
+        "fake-model"
+    );
+    // A bot whose file names a model keeps it in every project.
+    assert_eq!(
+        worker_model_in(false, "fake", "work/shop").await,
+        "fake-model"
+    );
+    // A folder that names a profile the server has no harness for gives
+    // nothing the worker could run on.
+    assert_eq!(
+        worker_model_in(true, "elsewhere", "work/shop").await,
+        "fake-model"
+    );
+}

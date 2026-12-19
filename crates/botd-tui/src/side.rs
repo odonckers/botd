@@ -65,7 +65,7 @@ impl Queued<'_> {
 
     /// The row's mark and words: `!` for what needs an action, `?` for
     /// a question to answer.
-    fn label(self, shell: &ShellSnapshot) -> String {
+    pub fn label(self, shell: &ShellSnapshot) -> String {
         let thread = || {
             shell
                 .thread(self.thread())

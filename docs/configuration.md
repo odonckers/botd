@@ -55,9 +55,10 @@ Each process reads these layers in order. A later layer overrides an earlier one
 
 1. Built-in defaults.
 2. `config.toml`.
-3. The project's `.botd.toml`, for project-scoped keys only.
-4. `BOTD_*` environment variables. See [Environment variables](#environment-variables).
-5. Command-line flags, including `-c table.key=value`, which you can repeat.
+3. The `[[folders]]` entries of `config.toml` whose folder holds the project, from the widest folder to the narrowest. See [Settings by folder](#settings-by-folder-folders).
+4. The project's `.botd.toml`, for project-scoped keys only.
+5. `BOTD_*` environment variables. See [Environment variables](#environment-variables).
+6. Command-line flags, including `-c table.key=value`, which you can repeat.
 
 **Each machine's file configures that machine.** A server reads its own `config.toml`. A client reads `[hosts]`, `[tui]`, `[keys]`, `[notifications]` and `[ask]` from its own file. When the client and the server run on the same machine, one file holds both. A client changes a remote server's settings only by asking that server to edit its own file.
 
@@ -369,7 +370,7 @@ Read by the client.
 
 | Key                      | Type    | Default      | Applies | Project-scoped | Meaning                                                                                                                                                                                                      |
 | ------------------------ | ------- | ------------ | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rex`                    | string  | `"auto"`     | boot    | no             | Rex integration: `auto` detects Rex from its environment variables and a status query. `off` never uses it.                                                                                                  |
+| `rex`                    | string  | `"auto"`     | boot    | no             | Rex integration: `auto` uses Rex when `REX_BLOCK` is set. `off` never uses it.                                                                                                                               |
 | `mouse`                  | boolean | `true`       | live    | no             | Capture mouse clicks and scrolling. Turn it off to let the terminal select text.                                                                                                                             |
 | `border`                 | string  | `"rounded"`  | live    | no             | The lines drawn around the conversation, the composer and the task pane: `rounded`, `plain`, `thick`, `double`, or `none` for no lines at all.                                                               |
 | `panes`                  | string  | `"boxed"`    | live    | no             | How the panes sit together: `boxed` draws a box around each pane, `relaxed` adds a space around each box, and `compact` draws only one line between panes.                                                   |
@@ -442,11 +443,14 @@ Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists
 | `p` or space    | Switch to a session or bot, or start a session.     |
 | `P` or `:`      | Open the command palette.                           |
 | `t`             | Show or hide the task pane.                         |
+| `d` `g` `m` `f` | Open the diff, Git, Markdown or files tool.         |
 | `?`             | Show every key.                                     |
 | `q`             | Quit `bot`. The daemon and its sessions keep going. |
 | esc, any other  | Leave the prefix and do nothing.                    |
 
 The task pane is on the right and the composer is below the conversation, so `^x l` goes to the tasks, `^x h` comes back, `^x j` goes to the composer and `^x k` goes up to the conversation. At phone width, `^x l` opens the task pane over the conversation and `^x h` closes it.
+
+The tool keys open the commands in [`[tools]`](#tools), in the folder of the thread on screen. Each appears only when it can run: it is set, the folder is on this machine, and for `g` it is a Git repository. Under Rex, the tool opens in a split on the right. In any other terminal, it takes the whole screen and `bot` comes back when it exits. A tool whose command has `{file}` first opens a list of the files the thread changed: pick one, or type any path from the thread's folder. `{base}` is `HEAD` until botd records the commit a thread starts from.
 
 Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
 
@@ -454,7 +458,7 @@ Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?
 
 Two lists float over the middle of the screen, as in VS Code:
 
-- **`^x p` switches.** It lists the sessions and bots you can switch to, decisions waiting first, and starts a new session in any project or in a folder you type.
+- **`^x p` switches.** It lists the sessions and bots you can switch to, decisions waiting first, and starts a new session in any project or in a folder you type. Under Rex, ctrl-t opens the selected bot or session in a new tab instead.
 - **`^x P` runs a command.** It lists every command `bot` has, with its keys and what it does. Type to filter, then press enter to run one. Use it to find a command without learning its keys.
 
 #### The task pane
@@ -529,6 +533,29 @@ newline = "enter"
 
 [keys.threads]
 "script.test" = "t"
+```
+
+### `[tools]`
+
+Read by the client. The TUI draws no diff viewer, Git client, Markdown reader or file manager: it runs the ones you name here, in the folder of the thread on screen. Under Rex a tool opens in a split beside the thread. In any other terminal the TUI hands the whole screen to the tool and comes back when it exits. A tool you leave unset has no action, and `git` is offered only in a Git repository. The editor is always `$VISUAL` or `$EDITOR`. [Your own tools](./working-with-bots.md#your-own-tools) suggests a program for each kind.
+
+<!-- generated from the schema: config.tools -->
+
+| Key        | Type   | Default | Applies | Project-scoped | Meaning                                                                                                                                                                                                              |
+| ---------- | ------ | ------- | ------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `diff`     | string | not set | live    | no             | A diff viewer for the thread's changes, such as `git diff {base} \| ydiff -s`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server. |
+| `git`      | string | not set | live    | no             | A Git client, such as `lazygit`. Offered only in a Git repository. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.             |
+| `markdown` | string | not set | live    | no             | A Markdown reader, such as `leaf --watch {file}`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                              |
+| `files`    | string | not set | live    | no             | A file manager, such as `yazi`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                                                |
+
+<!-- end of generated table -->
+
+```toml
+[tools]
+diff = "ydiff -s"
+git = "lazygit"
+markdown = "leaf --watch {file}"
+files = "yazi"
 ```
 
 ### `[notifications]`
@@ -875,6 +902,39 @@ instructions = "You are a code reviewer. Report bugs and missing tests, most ser
 ## Workflow files
 
 `$XDG_CONFIG_HOME/botd/workflows/<name>.toml`. A workflow is a declarative file of steps. Its format is not specified yet.
+
+## Settings by folder: `[[folders]]`
+
+A `[[folders]]` entry in `config.toml` names a folder and sets project-scoped keys for every project under it. Use it to give all the projects in one place the same settings, above all `threads.default_model`: the model names a profile, and a profile has its own sign-in, so a folder can choose the account its projects use.
+
+| Key    | Type   | Meaning                                                                                                                  |
+| ------ | ------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `path` | string | Required. The folder: an absolute path, or one starting with `~/`. A relative path is an error. It applies to every project under it. |
+
+An entry also holds the tables of `.botd.toml`, with the same project-scoped keys of `[threads]`, `[worktrees]` and `[git]`, written as `[folders.threads]` and so on. It has no scripts and no worktree setup, which only a project's own file may hold. The permission mode is never project-scoped, so no entry can set it.
+
+A folder holds a project when the project's root is the folder or inside it, compared by path components after links are resolved. `~/work` holds `~/work/shop`, and does not hold `~/workshop`. When several entries hold a project, the narrower folder overrides the wider one, whatever order they have in the file. The project's `.botd.toml`, environment variables and flags override all of them.
+
+```toml
+[threads]
+default_model = "claude-personal/opus"
+
+[[folders]]
+path = "~/work"
+
+[folders.threads]
+default_model = "claude-work/opus"
+
+[[folders]]
+path = "~/work/side-project"
+
+[folders.threads]
+default_model = "claude-personal/opus"
+```
+
+A new session, an ask that runs in a project and a worker of a bot whose file names no model or model options, on a task with a project, take the model of the project they start in, so `threads.default_model` set in an entry picks the profile. The server reads these layers when the thread starts, and `describe_server` answers them when a client names a project ([Defaults by project](./specs/wire/frames.md#defaults-by-project)). A thread that has started keeps its profile. A client that talks to a server without that field gets the server's own default model.
+
+An error in an entry, such as a key that is not project-scoped, is an error in `config.toml`: it is reported with its file and line, and a server does not start with it. That differs from a project file, which botd ignores as a whole when it has an error. `bot config get` shows the entry's file and line as the layer a value came from. [Two Claude sign-ins, picked by folder](./harnesses.md#two-sign-ins-picked-by-folder) shows the entries in use.
 
 ## Project file: .botd.toml
 

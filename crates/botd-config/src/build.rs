@@ -63,6 +63,7 @@ pub struct Config {
     pub tui: Tui,
     /// Bindings by context, then action. Holds only bindings the user set.
     pub keys: BTreeMap<String, BTreeMap<String, KeyBinding>>,
+    pub tools: Tools,
     pub notifications: Notifications,
     pub notify: Notify,
     pub schedule: Schedule,
@@ -387,6 +388,7 @@ pub(crate) fn build_config(entries: &Entries) -> Result<Config, Vec<Diagnostic>>
         hosts: build_hosts(&mut c)?,
         tui: fixed(entries, "tui", Tui::build)?,
         keys: build_keys(&mut c)?,
+        tools: fixed(entries, "tools", Tools::build)?,
         notifications: fixed(entries, "notifications", Notifications::build)?,
         notify: fixed(entries, "notify", Notify::build)?,
         schedule: fixed(entries, "schedule", Schedule::build)?,

@@ -84,7 +84,7 @@ ael.State(ref.component("config"), "effective_config") {
 
 ael.Operation(ref.component("config"), "load") {
     title = "Load and reload"
-    statement = "Resolves paths, reads the layers in order (built-in defaults, `config.toml`, the `[[folders]]` entries whose folder holds the project from the widest to the narrowest, the project file for project-scoped keys, `BOTD_*` environment variables, command-line flags), validates the result and publishes it. The server reloads when the file changes."
+    statement = "Resolves paths, reads the layers in order (built-in defaults, `config.toml`, the `[[folders]]` entries whose folder holds the project from the widest to the narrowest, the project file for project-scoped keys, `BOTD_*` environment variables, command-line flags), validates the result and publishes it. The server reloads when the file changes, and reads the layers again for a project's root when a client asks for the defaults of a new thread there."
     interface = ref.interface("config_file")
     writes = [ref.component("config").state("effective_config")]
     effects = ["io"]
