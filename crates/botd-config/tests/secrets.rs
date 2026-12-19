@@ -175,8 +175,8 @@ proptest! {
     }
 }
 
-/// The schema marks the env table's values secret, and the JSON Schema and
-/// the docs page say so.
+/// The schema marks the env table's values and the notifiers secret, and the
+/// JSON Schema and the docs page say so.
 #[test]
 fn the_schema_marks_env_values_secret() {
     let secret_values: Vec<String> = FileKind::Config
@@ -186,10 +186,13 @@ fn the_schema_marks_env_values_secret() {
         .filter(|(_, d)| d.kind.holds_secrets())
         .map(|(p, _)| p)
         .collect();
-    assert_eq!(secret_values, ["profiles.<profile>.env"]);
+    assert_eq!(
+        secret_values,
+        ["profiles.<profile>.env", "notify.notifiers"]
+    );
 
     let schema = describe::json_schema(FileKind::Config);
-    assert_eq!(schema.matches("\"x-botd-secret-values\": true").count(), 1);
+    assert_eq!(schema.matches("\"x-botd-secret-values\": true").count(), 2);
     let tables = describe::reference_tables();
     let (_, profiles) = tables
         .iter()

@@ -114,6 +114,8 @@ impl Kind {
     pub fn hides_rejected_values(self) -> bool {
         match self {
             Self::Str(rule) | Self::List(rule) | Self::Map(rule) => rule.hides_rejected_values(),
+            // The table's parser leaves out the value of each private key.
+            Self::Table(table) => table.secret,
             _ => false,
         }
     }

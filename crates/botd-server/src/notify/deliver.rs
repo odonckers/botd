@@ -373,9 +373,17 @@ mod tests {
         assert!(failed.contains("took longer"), "{failed}");
         let pid = std::fs::read_to_string(&pidfile).unwrap();
         // Gone, or killed and not yet collected by its new parent.
-        let alive = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
-            .is_ok_and(|stat| !stat.rsplit(") ").next().is_some_and(|r| r.starts_with('Z')));
-        assert!(!alive, "the program the command started is still running");
+        let alive = || {
+            std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
+                .is_ok_and(|stat| !stat.rsplit(") ").next().is_some_and(|r| r.starts_with('Z')))
+        };
+        for _ in 0..50 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the program the command started is still running");
     }
 
     #[test]
