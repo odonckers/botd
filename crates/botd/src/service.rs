@@ -144,9 +144,12 @@ pub fn memory_service(command: &MemoryService) -> ExitCode {
     )
 }
 
-/// Restarts each unit that is installed, starting it if it was stopped.
+/// Writes each installed unit again for this executable, so an upgrade
+/// that moved it is followed, and restarts it, starting it if it was
+/// stopped.
 fn restart() -> Result<(), Failed> {
     let home = home()?;
+    let botd = this_exe()?;
     let installed: Vec<Unit> = [Unit::Botmemd, Unit::Botd]
         .into_iter()
         .filter(|unit| unit.path(&home).exists())
@@ -155,26 +158,36 @@ fn restart() -> Result<(), Failed> {
         return Err("no service is installed; run botd service install first".to_owned());
     }
     for unit in installed {
-        let mut command = if cfg!(target_os = "macos") {
-            let uid = rustix::process::getuid().as_raw();
-            let mut c = Command::new("launchctl");
-            c.args(["kickstart", "-k"])
-                .arg(format!("gui/{uid}/{}", unit.label()));
-            c
-        } else {
-            let mut c = Command::new("systemctl");
-            c.args(["--user", "restart"])
-                .arg(format!("{}.service", unit.name()));
-            c
+        let exe = match unit {
+            Unit::Botd => botd.clone(),
+            Unit::Botmemd => botd.with_file_name("botmemd"),
         };
-        let status = command
-            .status()
-            .map_err(|e| format!("restarting {}: {e}", unit.name()))?;
-        if !status.success() {
-            return Err(format!(
-                "restarting {} failed; is its service loaded? botd service install prints how to start it",
-                unit.name()
-            ));
+        write_unit(unit, &home, &exe)?;
+        let path = unit.path(&home);
+        let ok = if cfg!(target_os = "macos") {
+            // launchd reads a plist only when it is bootstrapped.
+            let domain = format!("gui/{}", rustix::process::getuid().as_raw());
+            let _ = Command::new("launchctl")
+                .args(["bootout", &domain])
+                .arg(&path)
+                .status();
+            Command::new("launchctl")
+                .args(["bootstrap", &domain])
+                .arg(&path)
+                .status()
+        } else {
+            let _ = Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .status();
+            Command::new("systemctl")
+                .args(["--user", "restart"])
+                .arg(format!("{}.service", unit.name()))
+                .status()
+        }
+        .map_err(|e| format!("restarting {}: {e}", unit.name()))?
+        .success();
+        if !ok {
+            return Err(format!("restarting {} failed", unit.name()));
         }
         println!("restarted {}", unit.name());
     }
@@ -184,10 +197,19 @@ fn restart() -> Result<(), Failed> {
 /// Writes the unit and prints how to start it.
 fn install(unit: Unit, exe: &Path) -> Result<(), Failed> {
     let home = home()?;
+    let start = write_unit(unit, &home, exe)?;
+    println!("wrote {}", unit.path(&home).display());
+    println!("start it with:\n  {start}");
+    Ok(())
+}
+
+/// Writes the unit that runs `exe`, in place of any older one, and returns
+/// the command that starts it.
+fn write_unit(unit: Unit, home: &Path, exe: &Path) -> Result<String, Failed> {
     if cfg!(target_os = "macos") {
-        remove_old_launchd(unit, &home);
+        remove_old_launchd(unit, home);
     }
-    let path = unit.path(&home);
+    let path = unit.path(home);
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
     let (text, start) = if cfg!(target_os = "macos") {
         launchd(unit, &path, exe, &shell)
@@ -198,9 +220,7 @@ fn install(unit: Unit, exe: &Path) -> Result<(), Failed> {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&path, text))
         .map_err(|e| format!("writing {}: {e}", path.display()))?;
-    println!("wrote {}", path.display());
-    println!("start it with:\n  {start}");
-    Ok(())
+    Ok(start)
 }
 
 /// Stops and removes the launch agent botd 0.1 installed under its old
@@ -224,7 +244,11 @@ fn remove_old_launchd(unit: Unit, home: &Path) {
 /// Stops the service, if the service manager runs it, and removes the
 /// unit. With no unit installed there is nothing to do.
 fn uninstall(unit: Unit) -> Result<(), Failed> {
-    let path = unit.path(&home()?);
+    let home = home()?;
+    if cfg!(target_os = "macos") {
+        remove_old_launchd(unit, &home);
+    }
+    let path = unit.path(&home);
     if !path.exists() {
         println!("{}'s service is not installed", unit.name());
         return Ok(());

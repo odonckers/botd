@@ -30,7 +30,7 @@ harness = "botd"
 provider = "fireworks"
 ```
 
-For Mistral, `[providers.mistral]` needs only `key_file` and `model`. For a local server such as Ollama, give `base_url` and leave out `key_file`. [Harnesses](./harnesses.md#providers) lists every provider.
+For Mistral, `[providers.mistral]` needs only `key_file` and `model`. For a local server such as Ollama, give `api = "openai"` and `base_url`, and leave out `key_file`. [Harnesses](./harnesses.md#providers) lists every provider.
 
 On your own machine, for yourself alone, you can instead use a harness you already pay for and sign in to, such as Claude Code: install it, sign in, and botd finds it with no config. [Harnesses](./harnesses.md) says when each fits.
 

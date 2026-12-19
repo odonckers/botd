@@ -42,7 +42,7 @@ pub fn bridge(_args: &Bridge, flags: &[String]) -> ExitCode {
     };
     let code = runtime.block_on(async {
         let started = if starts {
-            autostart(&paths, &config)
+            autostart(&paths, &config, &socket)
         } else {
             None
         };

@@ -14,7 +14,8 @@ use botd_client::domain::{
 };
 use botd_client::protocol::{CommandOutcome, Role, ShellSnapshot, ThreadSummary};
 use botd_client::{
-    AutoStart, Client, CommandError, ConnectOptions, Host, HostError, LOCAL, SyncState, command_id,
+    AutoStart, Client, CommandError, ConnectOptions, Host, HostError, LOCAL, Route, SyncState,
+    command_id,
 };
 use botd_config::value::MemoryServer;
 use botd_config::{Config, Dir, Location, XdgPaths};
@@ -133,21 +134,39 @@ pub fn this_machine_only(command: &str) -> Result<(), ExitCode> {
 /// route when none runs.
 fn options(paths: &XdgPaths, config: &Config) -> Result<ConnectOptions, HostError> {
     let host = Host::pick(config, paths, HOST.get().map(String::as_str))?;
+    let socket = host
+        .routes
+        .iter()
+        .find_map(|route| match route {
+            Route::Socket(path) => Some(path.clone()),
+            Route::Bridge(_) => None,
+        })
+        .unwrap_or_else(|| paths.path(Location::Socket));
     Ok(ConnectOptions {
-        autostart: host.autostart.then(|| autostart(paths, config)).flatten(),
+        autostart: host
+            .autostart
+            .then(|| autostart(paths, config, &socket))
+            .flatten(),
         routes: host.routes,
         name: format!("bot {}", env!("CARGO_PKG_VERSION")),
     })
 }
 
 /// How to start the `botd` installed beside this executable in the
-/// background, when one is. When no botd answers and the bots remember
-/// with botmemd, the botmemd installed beside it is started first, as its
-/// user service would, so a first `bot` has memory without one.
-pub(crate) fn autostart(paths: &XdgPaths, config: &Config) -> Option<AutoStart> {
+/// background, when one is. When no botd answers on `socket`, the bots
+/// remember with botmemd, and botmemd has no user service to start it, the
+/// botmemd installed beside it is started first, so a first `bot` has
+/// memory without one.
+pub(crate) fn autostart(paths: &XdgPaths, config: &Config, socket: &Path) -> Option<AutoStart> {
     let botd = beside("botd")?;
+    let has_service = std::env::var_os("HOME").is_some_and(|home| {
+        crate::service::Unit::Botmemd
+            .path(Path::new(&home))
+            .exists()
+    });
     if matches!(config.memory.server, MemoryServer::Botmemd)
-        && !answers(&paths.path(Location::Socket))
+        && !has_service
+        && !answers(socket)
         && !answers(&paths.path(Location::MemorySocket))
         && let Some(botmemd) = beside("botmemd")
     {
