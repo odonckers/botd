@@ -1659,8 +1659,14 @@ impl.Bind(ref.component("engine").operation("manage_sessions")) {
         impl.symbol("a_new_bot_opens_no_sessions_whatever_its_maker_may", file = "crates/botd-engine/tests/access_sessions.rs", purpose = "A bot written by create_bot has sessions none.")
         impl.symbol("plain_sessions_are_listed_with_their_project_root_and_the_bot_that_opened_them", file = "crates/botd-store/tests/reads.rs", purpose = "Plain sessions are listed newest first and paged, with their project's root and the bot that opened them, and a bot's open sessions are counted.")
         impl.symbol("the_person_runs_no_command_of_a_bots_agent", file = "crates/botd-server/tests/agent_command.rs", purpose = "An operator's agent_command request is forbidden.")
+        impl.symbol("start_reaches_the_sessions_a_bot_opened_and_manage_reaches_every_one", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Start reads its own session and is refused another's naming manage, manage reads any, none is refused naming sessions.")
+        impl.symbol("a_thread_that_is_not_a_plain_session_is_never_reached", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "A bot's standing thread and a worker thread are refused as no plain session, and a worker runs none of the three.")
+        impl.symbol("a_message_reaches_the_session_framed_as_from_the_bot_and_once", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "A message is framed with the bot's name, queued once, and recorded with the bot's origin by a tool.")
+        impl.symbol("a_stopped_session_has_nothing_running_and_a_stop_with_nothing_to_stop_is_no_error", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Stopping interrupts the turn, leaves the session idle, and a second stop answers stopped false.")
+        impl.symbol("each_of_the_three_waits_for_the_person_and_is_done_when_approved", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Read, message and stop each wait in the decision queue and are done when approved, the read answering the thread.")
+        impl.symbol("an_approved_message_is_refused_when_the_session_was_archived_meanwhile", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "An approved message is checked again and refused for a session archived since.")
     ]
-    unverified = [impl.Gap { reason = "Reading, messaging, interrupting and stopping a session or a thread the bot did not start are not built. No test drives an agent_command request from an agent process through the server, and the manual run did." }]
+    unverified = [impl.Gap { reason = "No test drives an agent_command request from an agent process through the server and the bot command, and the manual run did." }]
 }
 
 impl.Bind(ref.invariant("bot_reach_is_checked")) {
@@ -1688,12 +1694,6 @@ impl.Bind(ref.invariant("bot_chains_are_bounded")) {
         impl.symbol("a_chain_that_goes_through_a_worker_still_ends_at_max_hops", file = "crates/botd-engine/tests/access_chain.rs", purpose = "A task handed to a bot, a worker it starts and the answer that reads the worker's result all carry the same count, so the step past max_hops is refused, and one more step is allowed when the limit is one higher.")
         impl.symbol("a_restarted_thread_reads_the_work_under_way_at_the_hops_that_led_to_it", file = "crates/botd-engine/src/bots/tests.rs", purpose = "A thread that replaced the standing thread reads its open work at the counts of that work.")
         impl.symbol("a_call_from_a_thread_with_no_turn_follows_from_nothing_and_is_refused", file = "crates/botd-engine/tests/access_gates.rs", purpose = "A call with no turn in progress has no count to follow from and is refused.")
-        impl.symbol("start_reaches_the_sessions_a_bot_opened_and_manage_reaches_every_one", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Start reads its own session and is refused another's naming manage, manage reads any, none is refused naming sessions.")
-        impl.symbol("a_thread_that_is_not_a_plain_session_is_never_reached", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "A bot's standing thread and a worker thread are refused as no plain session, and a worker runs none of the three.")
-        impl.symbol("a_message_reaches_the_session_framed_as_from_the_bot_and_once", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "A message is framed with the bot's name, queued once, and recorded with the bot's origin by a tool.")
-        impl.symbol("a_stopped_session_has_nothing_running_and_a_stop_with_nothing_to_stop_is_no_error", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Stopping interrupts the turn, leaves the session idle, and a second stop answers stopped false.")
-        impl.symbol("each_of_the_three_waits_for_the_person_and_is_done_when_approved", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Read, message and stop each wait in the decision queue and are done when approved, the read answering the thread.")
-        impl.symbol("an_approved_message_is_refused_when_the_session_was_archived_meanwhile", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "An approved message is checked again and refused for a session archived since.")
     ]
 }
 
