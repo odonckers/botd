@@ -37,7 +37,7 @@ impl AutoStart {
     /// shell is run only to print its environment, so any shell works. The
     /// server leaves this terminal's session itself when its standard input
     /// is not a terminal. It is not waited for.
-    pub(crate) fn spawn(&self) -> io::Result<()> {
+    pub fn spawn(&self) -> io::Result<()> {
         let mut command = Command::new(&self.program);
         command
             .args(&self.args)

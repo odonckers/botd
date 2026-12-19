@@ -640,9 +640,20 @@ pub(crate) fn search_dirs() -> Vec<PathBuf> {
     let mut dirs = path;
     dirs.extend(pg_config);
     dirs.extend(versioned_dirs(Path::new("/usr/lib/postgresql"), "", "bin"));
-    for brew in ["/opt/homebrew/opt", "/usr/local/opt"] {
-        dirs.extend(versioned_dirs(Path::new(brew), "postgresql@", "bin"));
-        dirs.push(Path::new(brew).join("postgresql").join("bin"));
+    // Homebrew's prefix: where the user's `brew` says, then the defaults
+    // on Apple silicon, on Intel Macs and on Linux.
+    let homebrew = std::env::var_os("HOMEBREW_PREFIX")
+        .map(|prefix| PathBuf::from(prefix).join("opt"))
+        .filter(|opt| opt.is_absolute());
+    let defaults = [
+        "/opt/homebrew/opt",
+        "/usr/local/opt",
+        "/home/linuxbrew/.linuxbrew/opt",
+    ]
+    .map(PathBuf::from);
+    for brew in homebrew.into_iter().chain(defaults) {
+        dirs.extend(versioned_dirs(&brew, "postgresql@", "bin"));
+        dirs.push(brew.join("postgresql").join("bin"));
     }
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|dir| seen.insert(dir.clone()));

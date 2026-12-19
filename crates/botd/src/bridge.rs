@@ -41,7 +41,11 @@ pub fn bridge(_args: &Bridge, flags: &[String]) -> ExitCode {
         Err(e) => return fail(format!("starting the async runtime: {e}")).0,
     };
     let code = runtime.block_on(async {
-        let started = if starts { autostart(&paths) } else { None };
+        let started = if starts {
+            autostart(&paths, &config, &socket)
+        } else {
+            None
+        };
         let stream = match open_socket(&socket, started.as_ref()).await {
             Ok(stream) => stream,
             Err(e) => {

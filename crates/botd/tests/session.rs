@@ -530,7 +530,7 @@ fn service_install_writes_a_user_unit_for_botd_and_botmemd() {
     let unit = |name: &str| {
         if cfg!(target_os = "macos") {
             home.path()
-                .join(format!("Library/LaunchAgents/dev.usetty3.{name}.plist"))
+                .join(format!("Library/LaunchAgents/sh.botd.{name}.plist"))
         } else {
             home.path()
                 .join(format!("config/systemd/user/{name}.service"))

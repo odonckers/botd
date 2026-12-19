@@ -5,7 +5,36 @@ description: "Three ways to set botd up: talk to chief, its default bot; have yo
 
 > **Partly built.** chief and your own agent can change settings, bots and souls with `bot`. Routines, scripts and skills come in later milestones, so ask for those only once they are built. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
-botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Mistral Vibe, and model APIs through botd's own harness, local models included, work too; see [Harnesses](./harnesses.md). Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
+botd needs one thing before it is useful: a model to think with. Connect one below, then change everything else in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
+
+## Connect a model
+
+The usual way is an inference provider you hold an API key for, such as Mistral or Fireworks, run through botd's own harness. Your key stays in a file only you can read, and botd sends it only to the provider's address. Put the key in a file:
+
+```sh
+mkdir -p ~/.config/botd/keys
+(umask 077; read -rs KEY && printf '%s' "$KEY" > ~/.config/botd/keys/fireworks)
+```
+
+Then name the provider and a profile that runs on it in `~/.config/botd/config.toml`:
+
+```toml
+[providers.fireworks]
+api = "openai"
+base_url = "https://api.fireworks.ai/inference/v1"
+key_file = "~/.config/botd/keys/fireworks"
+model = "accounts/fireworks/models/<model>"
+
+[profiles.fireworks]
+harness = "botd"
+provider = "fireworks"
+```
+
+For Mistral, `[providers.mistral]` needs only `key_file` and `model`. For a local server such as Ollama, give `api = "openai"` and `base_url`, and leave out `key_file`. [Harnesses](./harnesses.md#providers) lists every provider.
+
+On your own machine, for yourself alone, you can instead use a harness you already pay for and sign in to, such as Claude Code: install it, sign in, and botd finds it with no config. [Harnesses](./harnesses.md) says when each fits.
+
+botd reads providers and profiles when it starts. After you add one, run `botd service restart`, or, without a service, stop `botd` and run `bot` again. `bot ask "are you there?"` checks the connection.
 
 ## Talk to chief
 
