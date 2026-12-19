@@ -135,6 +135,10 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier
         | RequestBody::PruneActivity { .. } => role == Role::Operator,
+        // Not served until the TCP listener is.
+        RequestBody::CreatePairingCode { .. }
+        | RequestBody::ListDevices
+        | RequestBody::RevokeDevice { .. } => false,
     }
 }
 
@@ -220,6 +224,7 @@ async fn greet(
             high_water,
             role: caller.role(),
             heartbeat_ms: u64::try_from(context.heartbeat.as_millis()).unwrap_or(u64::MAX),
+            paired: None,
         }))
         .await;
     Some(())
@@ -424,6 +429,9 @@ async fn request(
         body @ (RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier) => respond(notify(context, conn, outbox, body)),
+        RequestBody::CreatePairingCode { .. }
+        | RequestBody::ListDevices
+        | RequestBody::RevokeDevice { .. } => no_origin(id),
     }
 }
 

@@ -56,6 +56,9 @@ pub const METHODS: &[&str] = &[
     "report_presence",
     "register_notifier",
     "unregister_notifier",
+    "create_pairing_code",
+    "list_devices",
+    "revoke_device",
 ];
 
 /// A frame read off the stream.

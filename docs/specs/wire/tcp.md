@@ -1,0 +1,133 @@
+---
+title: Wire over TCP
+description: "How a device reaches a botd server over TCP: TLS with a pinned self-signed certificate, pairing with a one-time code, device tokens, roles, and the requests that manage devices."
+---
+
+A front end on another machine, such as a phone, reaches a server over TCP. The [frames](./frames.md) and the [hello](./framing.md#hello) are the same as on the local socket. TCP adds TLS, a device token in the hello, and a way to get that token: pairing.
+
+The server listens on TCP only when `[server] listen` names an address. [Configuration](../../configuration.md#server) lists it.
+
+## TLS
+
+Every TCP connection is TLS 1.3. The server presents a self-signed certificate that it makes the first time it listens and keeps in its data folder, readable by its owner only. It never asks the client for a certificate.
+
+A client does not check the certificate's name, issuer or dates. It checks one thing: the certificate's **fingerprint**, the SHA-256 of its DER bytes, must equal the fingerprint it pinned when it paired. A fingerprint is written as 64 lowercase hexadecimal digits.
+
+When the fingerprints differ, the client closes the connection before it sends its hello, so the token never reaches the other end, and tells the person to pair again. The server's certificate changes only when its key file is deleted.
+
+## The hello on TCP
+
+The client's hello carries one of two fields. A device that has paired sends `token`:
+
+```json
+{"type":"hello","protocol":1,"client":"botd-ios 0.1.0","token":"bdt_0f1e…"}
+```
+
+A device that is pairing sends `pair` instead. See [Pairing](#pairing).
+
+The server answers nothing until the hello has authenticated, and then answers as for any connection, with the device's `role` in its hello. A hello on TCP with no `token` and no `pair`, with both, or with a token that is unknown or revoked, gets an `unauthenticated` error after a fixed delay of one second, and the connection closes. A server ignores `token` and `pair` on the local socket and on a bridge.
+
+A device token is `bdt_` followed by 64 lowercase hexadecimal digits, 32 random bytes. The server keeps only the SHA-256 of a token, never the token. A client keeps its tokens in a file readable by its owner only, and neither side writes a token to a log.
+
+## Pairing
+
+Pairing turns a one-time code into a device token, without a relay, and without the person comparing fingerprints by hand.
+
+1. An operator asks the server for a code with [`create_pairing_code`](#create_pairing_code), for example with `bot pair` on the server's machine. The code works once, for five minutes.
+2. The person carries the code to the new device, typed or as a QR code of the [pairing URI](#pairing-uri).
+3. The device opens TLS to the server and reads the certificate's fingerprint. It sends a hello with `pair`, which holds a proof that it knows the code. It never sends the code.
+4. The server computes the proof from each of its open codes and its own certificate. When one matches, it uses up that code, records the device and answers its hello with `paired`: the device's name, its token, and the server's own proof.
+5. The device checks the server's proof, then saves the fingerprint and the token.
+
+A server in the middle that presented its own certificate fails at step 4, because the device's proof covers the certificate it saw. And it cannot answer with a valid proof of its own at step 5 without the code.
+
+```json
+{"type":"hello","protocol":1,"client":"botd-ios 0.1.0","pair":{"proof":"6c1f…","name":"owens-iphone"}}
+{"type":"hello","protocol":1,"server":"nas","log_id":"…","high_water":42,"role":"operator","heartbeat_ms":10000,"paired":{"device":"owens-iphone","token":"bdt_0f1e…","proof":"a93d…"}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `pair.proof` | The client's proof, below. |
+| `pair.name` | Optional. The name the device would like, such as its host name. The server tidies it into a device name, and the label the code was made with wins over it. |
+| `paired.device` | The device's name, which origins and `revoke_device` use. 1 to 64 lowercase letters, digits and `-`, unique on the server, and never `local`. |
+| `paired.token` | The device token. |
+| `paired.proof` | The server's proof, below. A client that finds it wrong discards the token and fails the pairing. |
+
+A failed proof gets an `invalid_code` error after a fixed delay of one second, and the connection closes. After ten failed proofs since the last code was made, the server voids every open code, so guessing needs a new code from the person.
+
+### Proofs
+
+A code is 16 characters of the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, shown in four groups of four joined by `-`, as `7KQ2-M9XD-4TRB-HC0W`. Before it is used, a code is **normalized**: upper-cased, with every `-` and space removed, `O` read as `0`, and `I` and `L` read as `1`. The normalized code's ASCII bytes are the key.
+
+```
+client proof = hex( HMAC-SHA256( key = code, message = "botd-pair-client:" ‖ fingerprint ) )
+server proof = hex( HMAC-SHA256( key = code, message = "botd-pair-server:" ‖ fingerprint ) )
+```
+
+`fingerprint` is the 32 bytes of the SHA-256 of the certificate's DER bytes, not its hexadecimal text, and `hex` is lowercase. The client uses the certificate it saw, and the server its own.
+
+### Pairing URI
+
+A code travels with the server's address and fingerprint as one URI, which a QR code can carry and a person can paste:
+
+```
+botd-pair://nas.tailnet.ts.net:7443?code=7KQ2-M9XD-4TRB-HC0W&fp=3b0c…&name=nas
+```
+
+| Part | Meaning |
+| --- | --- |
+| host and port | Where the server listens. |
+| `code` | The pairing code. |
+| `fp` | Optional. The certificate's fingerprint. A client that has it refuses a server whose certificate differs, before it sends anything. |
+| `name` | Optional. The server's name, which a client can offer as the name of the host it adds. |
+
+## Roles
+
+A paired device is an `operator` or an `observer`, fixed when it pairs: by the role of its code, which defaults to `[server] default_device_role`. An observer may describe the server, subscribe, fetch item output, read tasks, list devices, and send the memory calls that read. Every other request gets `forbidden`. [Wire frames](./frames.md) says which role may send each request.
+
+What a device sends, the server records with the origin of the person the device belongs to, `via` `device`, with the device's name: `{"author":"owen@nas","via":{"type":"device","device":"owens-iphone"},"on_behalf_of":[]}`. A device runs turns on the daemon's harness accounts and inference keys, so it is for the use of that person alone.
+
+## Managing devices
+
+These requests travel on any connection, the local socket included.
+
+### create_pairing_code
+
+```json
+{"type":"request","id":3,"body":{"method":"create_pairing_code","role":"observer","label":"kitchen tablet"}}
+{"type":"response","id":3,"body":{"kind":"pairing_code","code":"7KQ2-M9XD-4TRB-HC0W","fingerprint":"3b0c…","addresses":["100.101.102.103:7443"],"role":"observer","expires_at":1780308301123,"notice":"…"}}
+```
+
+Makes a one-time code. `role` is `operator` or `observer`, and defaults to `[server] default_device_role`. `label`, optional, names the device that pairs with the code, tidied into a device name. The answer holds the `code`, the server's certificate `fingerprint`, the `addresses` it listens on as bound, the `role`, `expires_at` in milliseconds since the Unix epoch, and `notice`, a sentence to show the person: that the device runs turns on the daemon's accounts and is for their use alone.
+
+An operator only. It fails with `not_listening` when `[server] listen` is empty.
+
+### list_devices
+
+```json
+{"type":"request","id":4,"body":{"method":"list_devices"}}
+{"type":"response","id":4,"body":{"kind":"devices","devices":[{"device":"owens-iphone","label":"owens-iphone","member":"owen@nas","role":"operator","paired_at":1780308001123,"last_seen":1780309001123,"connections":1}]}}
+```
+
+Each paired device: its `device` name, its `label`, the `member` it belongs to, its `role`, `paired_at`, `last_seen` (absent until it first connects after pairing) and `connections`, how many of its connections are open now. Never a token or its hash.
+
+An operator or an observer.
+
+### revoke_device
+
+```json
+{"type":"request","id":5,"body":{"method":"revoke_device","device":"owens-iphone"}}
+{"type":"response","id":5,"body":{"kind":"device_revoked","device":"owens-iphone","closed":1}}
+```
+
+Forgets a device and closes its open connections at once. `closed` says how many. Its token no longer authenticates, so its next hello gets `unauthenticated`. A device the server does not have fails with `no_such_device`.
+
+An operator only.
+
+## Client errors
+
+A client reports two failures of its own, and stops reconnecting on either until the person pairs again:
+
+- **Certificate changed.** The server's certificate differs from the pinned one. The client sent nothing.
+- **Authentication failed.** The server answered `unauthenticated`: the device was revoked, or its token is wrong.

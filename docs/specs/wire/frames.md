@@ -38,6 +38,9 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `report_presence` | `presence`, `viewing` (optional) | Tells the server whether this front end is in use. See [Wire notifications](./notifications.md#presence). |
 | `register_notifier` | `events` (optional) | Registers the connection to receive notifications when no front end is in use. See [Wire notifications](./notifications.md#notifier-registration). |
 | `unregister_notifier` | | Ends the registration. |
+| `create_pairing_code` | `role` (optional), `label` (optional) | Makes a one-time code a device pairs with over TCP. An operator only. See [Wire over TCP](./tcp.md#create_pairing_code). |
+| `list_devices` | | Lists the paired devices. An operator or an observer. See [Wire over TCP](./tcp.md#list_devices). |
+| `revoke_device` | `device` | Forgets a device and closes its connections. An operator only. See [Wire over TCP](./tcp.md#revoke_device). |
 
 A command id the server has already seen returns the first outcome and changes nothing. A client whose command has an unknown outcome sends it again under the same id.
 
@@ -239,6 +242,9 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 | `command_result` | `agent_command` | `result`, what the tool answered. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 | `presence_reported`, `notifier_registered`, `notifier_unregistered` | `report_presence`, `register_notifier`, `unregister_notifier` | Nothing. |
+| `pairing_code` | `create_pairing_code` | `code`, `fingerprint`, `addresses`, `role`, `expires_at` and `notice`. See [Wire over TCP](./tcp.md#create_pairing_code). |
+| `devices` | `list_devices` | `devices`, each paired device. See [Wire over TCP](./tcp.md#list_devices). |
+| `device_revoked` | `revoke_device` | `device`, and `closed`, how many of its connections were closed. |
 
 In a `server` response, each profile carries `sessions`, optional: `running`, how many sessions the profile runs now, and `max`, how many it may run at once (`profiles.<profile>.max_sessions`). A server that does not report them leaves it out.
 
@@ -288,6 +294,10 @@ A request that failed. Without an `id`, a problem with the connection itself, af
 | `invalid_query` | An activity filter or statement is not valid. The message says which and where. |
 | `not_read_only` | The SQL tried to write or to change its role. Nothing ran. |
 | `timed_out` | The query ran past its statement timeout and was cancelled. |
+| `unauthenticated` | On TCP, the hello carried no token, or one that is unknown or revoked. Sent after a fixed delay, without an `id`, and the connection closes. |
+| `invalid_code` | On TCP, the pairing proof matched no open code. Sent after a fixed delay, without an `id`, and the connection closes. |
+| `not_listening` | `create_pairing_code` on a server with no TCP listener: `[server] listen` is empty. |
+| `no_such_device` | `revoke_device` named a device the server does not have. |
 | `log_unavailable` | The activity log cannot be read as the connection's role now: the database does not let botd make the role's login, or eight questions from agents are already waiting. |
 
 ### snapshot
@@ -337,7 +347,7 @@ Every event and every step of the activity log carries an origin, which says who
 | Field | Meaning |
 | --- | --- |
 | `author` | The address of whoever wrote it, as `name@daemon`. A name is 1 to 64 lowercase letters, digits and `-`, and so is a daemon's name. A person's address names the daemon's owner, and a bot's names the bot. The address `botd@<daemon>` stands for the daemon itself, and for the agent of a session that has no bot. `botd` is never a bot's name, and nor is the name of the person who runs the daemon, so no bot has the address of the daemon or of the person. |
-| `via` | How it came in, an object whose `type` is one of: `device`, typed in a front end, with `device` naming where (`local` for a front end on the server's own socket); `tool`, the call of a bot's agent to the [agent tool endpoint](../agent-tools.md); `harness`, what a thread's agent wrote or did in its own turn; `daemon`, the server itself acted, as it does when it starts a turn or settles one. A reader skips a `type` it does not know. |
+| `via` | How it came in, an object whose `type` is one of: `device`, typed in a front end, with `device` naming where (`local` for a front end on the server's own socket, or the name of a [paired device](./tcp.md#roles)); `tool`, the call of a bot's agent to the [agent tool endpoint](../agent-tools.md); `harness`, what a thread's agent wrote or did in its own turn; `daemon`, the server itself acted, as it does when it starts a turn or settles one. A reader skips a `type` it does not know. |
 | `on_behalf_of` | The people and bots the author acts for, the first one a person, in the order the work passed through them. Empty for a person typing and for the daemon's own housekeeping. A bot that answers what a person typed acts for that person. A bot that answers another bot's message acts for the chain that message acted for, and for that bot. An address is in the list once: a bot that answers a message that came through it closes the loop, and the list goes back to where that bot stood. The list holds at most 16 addresses, keeping the first and the latest. |
 
 A fact the server carries from one stream to another, such as a message one bot sent to another or a task it handed over, keeps the origin of the fact it carries: the receiving bot's event names the sending bot as its author, not the daemon. A fact the server adds on its own, such as the start of a turn, has the daemon as its author and acts for the chain of the fact that led to it.

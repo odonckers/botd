@@ -387,9 +387,11 @@ name = "botd-protocol"
 version = "0.2.0"
 dependencies = [
  "botd-domain",
+ "hmac",
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
 ]
 

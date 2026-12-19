@@ -557,6 +557,8 @@ async fn say_hello(
     let hello = ClientFrame::Hello(ClientHello {
         protocol: PROTOCOL_VERSION,
         client: name.to_owned(),
+        token: None,
+        pair: None,
     });
     if let Err(e) = codec::write(&mut stream, &hello).await {
         return Err(unreachable(e.to_string()));

@@ -361,11 +361,33 @@
           "description": "The client's name and version, for the server's log.",
           "type": "string"
         },
+        "pair": {
+          "description": "On TCP, the proof of a device that is pairing, in place of `token`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PairRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "protocol": {
           "description": "The protocol version the client speaks.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "token": {
+          "description": "On TCP, the device token of a paired device. The server ignores it\non the local socket and on a bridge.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceToken"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -606,6 +628,31 @@
       "description": "One decision an agent raised, or one attention item botd raised: a\nthing that waits on the person. It lives on the stream of the thread\nthat raised it.",
       "type": "string",
       "format": "uuid"
+    },
+    "DeviceName": {
+      "description": "Where a front end runs, as an origin names it.",
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,64}$"
+    },
+    "DeviceRole": {
+      "description": "The role a paired device has.",
+      "oneOf": [
+        {
+          "description": "Everything.",
+          "type": "string",
+          "const": "operator"
+        },
+        {
+          "description": "Read and subscribe.",
+          "type": "string",
+          "const": "observer"
+        }
+      ]
+    },
+    "DeviceToken": {
+      "description": "A device's token: `bdt_` and 64 lowercase hexadecimal digits. Its\n`Debug` form hides it, so it never reaches a log.",
+      "type": "string",
+      "pattern": "^bdt_[0-9a-f]{64}$"
     },
     "GatedTool": {
       "description": "The tools an agent calls whose step botd can hold for the person's yes.\nEach is the tool's name on the agent tool endpoint.",
@@ -942,6 +989,26 @@
           "type": "string",
           "const": "decision"
         }
+      ]
+    },
+    "PairRequest": {
+      "description": "What a device that is pairing sends in its hello.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The name the device would like, such as its host name. The server\ntidies it, and the label of the code wins over it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proof": {
+          "description": "The client's proof that it knows the code, for the certificate it\nsaw: see [`crate::pairing::proof`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "proof"
       ]
     },
     "PermissionMode": {
@@ -1615,6 +1682,66 @@
           },
           "required": [
             "method"
+          ]
+        },
+        {
+          "description": "Makes a one-time code a device pairs with over TCP. `role` defaults\nto `[server] default_device_role`. An operator only.",
+          "type": "object",
+          "properties": {
+            "label": {
+              "description": "Names the device that pairs with the code.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "method": {
+              "type": "string",
+              "const": "create_pairing_code"
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DeviceRole"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "method"
+          ]
+        },
+        {
+          "description": "Lists the paired devices.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "list_devices"
+            }
+          },
+          "required": [
+            "method"
+          ]
+        },
+        {
+          "description": "Forgets a device and closes its open connections. An operator only.",
+          "type": "object",
+          "properties": {
+            "device": {
+              "$ref": "#/$defs/DeviceName"
+            },
+            "method": {
+              "type": "string",
+              "const": "revoke_device"
+            }
+          },
+          "required": [
+            "method",
+            "device"
           ]
         }
       ]

@@ -12,6 +12,8 @@ async fn frames_round_trip_across_split_reads() {
         ClientFrame::Hello(ClientHello {
             protocol: 1,
             client: "test".to_owned(),
+            token: None,
+            pair: None,
         }),
         ClientFrame::Request(RequestFrame {
             id: CallId(7),
@@ -109,7 +111,7 @@ fn values_a_newer_server_adds_inside_a_frame_decode() {
 #[test]
 fn a_request_this_build_cannot_take_is_reported_with_its_id() {
     let unknown = codec::decode::<ClientFrame>(
-        br#"{"type":"request","id":7,"body":{"method":"list_devices"}}"#,
+        br#"{"type":"request","id":7,"body":{"method":"rename_server"}}"#,
     );
     assert!(
         matches!(

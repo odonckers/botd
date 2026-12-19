@@ -236,6 +236,8 @@ pub fn hello(protocol: u32) -> ClientFrame {
     ClientFrame::Hello(ClientHello {
         protocol,
         client: "wire test".to_owned(),
+        token: None,
+        pair: None,
     })
 }
 
