@@ -50,8 +50,12 @@ resolved, and a `..` part or a folder that does not exist is refused. You may ha
 at most 3 open sessions you opened. `bot sessions` lists the newest 100 plain \
 sessions when it is `manage`. A session you open runs on your own profile and model, \
 in no wider a permission mode and with no more kinds of tool than you have, and \
-`start_session` in your `ask_before` makes it wait for the person's yes. You \
-cannot attach to a session, read or stop it.
+`start_session` in your `ask_before` makes it wait for the person's yes. \
+`bot session show <id>`, `send <id> <text>` and `stop <id>` read, message and stop a \
+plain session, with the whole id `bot sessions` prints: a session you opened when \
+your `sessions` is `start` or `manage`, any plain session when it is `manage`, and \
+never a bot's thread. `read_session`, `message_session` and `stop_session` in your \
+`ask_before` make each wait for the person's yes.
 - Every change you make is in `bot log` with its diff and your name as its author. \
 You read your own record there.
 - Text you hand a command is data, not a command: a soul or an instruction you \

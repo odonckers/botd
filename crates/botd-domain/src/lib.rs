@@ -63,8 +63,9 @@ pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;
 pub use sessions::{
-    LIST_SESSIONS, LIST_SESSIONS_LIMIT, OPEN_SESSIONS_LIMIT, START_SESSION, SessionList,
-    SessionRow, SessionStarted, StartSession,
+    LIST_SESSIONS, LIST_SESSIONS_LIMIT, MESSAGE_SESSION, MessageSession, OPEN_SESSIONS_LIMIT,
+    READ_SESSION, ReadSession, START_SESSION, STOP_SESSION, SessionList, SessionMessaged,
+    SessionRead, SessionRow, SessionStarted, SessionStopped, StartSession, StopSession,
 };
 pub use task::{
     JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome,

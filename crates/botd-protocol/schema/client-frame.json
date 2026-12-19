@@ -615,6 +615,9 @@
           "enum": [
             "start_worker",
             "start_session",
+            "read_session",
+            "message_session",
+            "stop_session",
             "message_bot",
             "hand_off_task",
             "escalate",
@@ -1483,7 +1486,7 @@
           ]
         },
         {
-          "description": "Runs one command of `bot` as the bot an agent runs for: `configure`,\n`start_session` or `list_sessions`, with the arguments the tool takes.\nIt is an agent's request, answered by the same code the agent tool\nendpoint calls, so a command has the rules and the held steps of the\ntool.",
+          "description": "Runs one command of `bot` as the bot an agent runs for: `configure`,\n`start_session`, `list_sessions`, `read_session`, `message_session` or\n`stop_session`, with the arguments the tool takes.\nIt is an agent's request, answered by the same code the agent tool\nendpoint calls, so a command has the rules and the held steps of the\ntool.",
           "type": "object",
           "properties": {
             "arguments": {

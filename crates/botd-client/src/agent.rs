@@ -8,8 +8,8 @@ use crate::{Client, CommandError, unexpected};
 
 impl Client {
     /// Runs the command of `bot` that `tool` names, as the bot an agent runs
-    /// for, and reads what it answers as `R`: `configure`, `start_session` or
-    /// `list_sessions`, whose types and names the domain holds. The call is
+    /// for, and reads what it answers as `R`: `configure`, `start_session`,
+    /// `list_sessions`, `read_session`, `message_session` or `stop_session`, whose types and names the domain holds. The call is
     /// checked against the bot's access and may wait in the decision queue for
     /// the person, which the answer says. A refusal is an error whose message
     /// says why. Only an agent may.

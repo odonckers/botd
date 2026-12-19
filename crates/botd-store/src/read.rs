@@ -363,18 +363,19 @@ impl Reader<'_> {
              ORDER BY t.last_activity_at DESC, t.thread_id DESC LIMIT $3",
             params![at, id, self::limit(limit)],
         )?;
-        collect(&rows, |row| {
-            Ok(PlainSession {
-                id: parse(row, 0)?,
-                title: row.try_get(1)?,
-                root: row.try_get(2)?,
-                last_activity_at: Timestamp(row.try_get(3)?),
-                opened_by: row
-                    .try_get::<_, Option<String>>(4)?
-                    .map(|_| parse(row, 4))
-                    .transpose()?,
-            })
-        })
+        collect(&rows, plain_row)
+    }
+
+    /// One plain session, archived or not, with the root of its project.
+    /// `None` for an id that is no thread or the thread of a bot.
+    pub fn plain_session(&mut self, id: ThreadId) -> Result<Option<PlainSession>, StoreError> {
+        let rows = self.tx.query(
+            "SELECT t.thread_id, t.title, p.root, t.last_activity_at, t.opened_by
+             FROM rm_threads t JOIN rm_projects p ON p.project_id = t.project_id
+             WHERE t.bot_id IS NULL AND t.thread_id = $1",
+            params![id.to_string()],
+        )?;
+        Ok(collect(&rows, plain_row)?.pop())
     }
 
     /// How many sessions `bot` opened that are open: not archived, with a
@@ -509,6 +510,19 @@ const THREAD_COLUMNS: &str = "thread_id, project_id, title, profile, model, perm
 
 /// The SQL values of an activity cursor. `None` sorts after every thread:
 /// ids are lowercase hex, which sorts before `~`.
+fn plain_row(row: &postgres::Row) -> Result<PlainSession, StoreError> {
+    Ok(PlainSession {
+        id: parse(row, 0)?,
+        title: row.try_get(1)?,
+        root: row.try_get(2)?,
+        last_activity_at: Timestamp(row.try_get(3)?),
+        opened_by: row
+            .try_get::<_, Option<String>>(4)?
+            .map(|_| parse(row, 4))
+            .transpose()?,
+    })
+}
+
 fn activity_cursor(before: Option<(Timestamp, ThreadId)>) -> (i64, String) {
     before.map_or((i64::MAX, "~".to_owned()), |(at, id)| {
         (at.0, id.to_string())

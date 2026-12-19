@@ -74,6 +74,12 @@ pub enum AgentTool {
     /// Listing the plain sessions. It is reached through `bot`, as
     /// [`AgentTool::StartSession`] is.
     ListSessions,
+    /// Reading a plain session, through `bot`.
+    ReadSession,
+    /// Sending a message into a plain session, through `bot`.
+    MessageSession,
+    /// Stopping a plain session's work, through `bot`.
+    StopSession,
 }
 
 /// How an agent reaches a tool.
@@ -99,7 +105,7 @@ struct Facts {
 
 impl AgentTool {
     /// Every tool, in the order the endpoint lists them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 18] = [
         Self::StartWorker,
         Self::MessageThread,
         Self::RaiseDecision,
@@ -115,6 +121,9 @@ impl AgentTool {
         Self::Configure,
         Self::StartSession,
         Self::ListSessions,
+        Self::ReadSession,
+        Self::MessageSession,
+        Self::StopSession,
     ];
 
     const fn facts(self) -> Facts {
@@ -187,6 +196,30 @@ impl AgentTool {
                 reach: Reach::Command,
                 ..facts(botd_domain::LIST_SESSIONS, true, None)
             },
+            Self::ReadSession => Facts {
+                reach: Reach::Command,
+                ..facts(
+                    botd_domain::READ_SESSION,
+                    true,
+                    Some((AskStep::ReadSession, GatedTool::ReadSession)),
+                )
+            },
+            Self::MessageSession => Facts {
+                reach: Reach::Command,
+                ..facts(
+                    botd_domain::MESSAGE_SESSION,
+                    true,
+                    Some((AskStep::MessageSession, GatedTool::MessageSession)),
+                )
+            },
+            Self::StopSession => Facts {
+                reach: Reach::Command,
+                ..facts(
+                    botd_domain::STOP_SESSION,
+                    true,
+                    Some((AskStep::StopSession, GatedTool::StopSession)),
+                )
+            },
         }
     }
 
@@ -206,6 +239,9 @@ impl AgentTool {
             GatedTool::CreateBot => Self::CreateBot,
             GatedTool::Configure => Self::Configure,
             GatedTool::StartSession => Self::StartSession,
+            GatedTool::ReadSession => Self::ReadSession,
+            GatedTool::MessageSession => Self::MessageSession,
+            GatedTool::StopSession => Self::StopSession,
             GatedTool::Unknown => return None,
         })
     }
@@ -314,6 +350,18 @@ impl AgentTool {
                 "List the plain sessions, as far as your `sessions` reaches. Run through \
                  `bot sessions`, not on the endpoint."
             }
+            Self::ReadSession => {
+                "Read the latest messages of a plain session, as far as your `sessions` reaches. \
+                 Run through `bot session show`, not on the endpoint."
+            }
+            Self::MessageSession => {
+                "Send a message into a plain session, as far as your `sessions` reaches. Run \
+                 through `bot session send`, not on the endpoint."
+            }
+            Self::StopSession => {
+                "Stop a plain session's work, as far as your `sessions` reaches. Run through \
+                 `bot session stop`, not on the endpoint."
+            }
         }
     }
     /// The names of the tool's arguments, as a sentence part that marks the
@@ -357,6 +405,9 @@ impl AgentTool {
             Self::CreateBot => schema_of::<create::CreateBot>(),
             Self::Configure => schema_of::<botd_domain::ConfigChange>(),
             Self::StartSession => schema_of::<botd_domain::StartSession>(),
+            Self::ReadSession => schema_of::<botd_domain::ReadSession>(),
+            Self::MessageSession => schema_of::<botd_domain::MessageSession>(),
+            Self::StopSession => schema_of::<botd_domain::StopSession>(),
         }
     }
 }
@@ -600,6 +651,9 @@ impl Engine {
                 let list = self.list_sessions(caller).await?;
                 serde_json::to_value(list).map_err(|_| ToolError::Unavailable)
             }
+            AgentTool::ReadSession => self.read_session(caller, read(tool, arguments)?).await,
+            AgentTool::MessageSession => self.message_session(caller, read(tool, arguments)?).await,
+            AgentTool::StopSession => self.stop_session(caller, read(tool, arguments)?).await,
             AgentTool::StartWorker => self.start_worker(caller, read(tool, arguments)?).await,
             AgentTool::MessageThread => self.message_thread(caller, read(tool, arguments)?).await,
             AgentTool::CreateSubtask => self.create_subtask(caller, read(tool, arguments)?).await,
