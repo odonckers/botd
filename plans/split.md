@@ -1,0 +1,172 @@
+---
+title: botd-tui, botd-mem and one botd command
+description: "The plan to move the TUI and the memory server into their own repos, each built only on a published botd package, and to fold the bot command into botd."
+---
+
+> **Planned.** This page describes a change that starts after the 0.2.0 release. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+
+botd ships three binaries: `botd`, which runs the daemon, `bot`, the command line and the TUI in one, and `botmemd`, the memory server. That puts a front end and a memory server inside the daemon's repo and gives the daemon's tools two names. This plan splits them along the lines that matter:
+
+- **botd** is the daemon and its whole command line. `botd serve` runs the daemon. Every other subcommand is a thin client over `botd-client`, as `bot` is today.
+- **botui** is the terminal client, in its own repo, `odonckers/botd-tui`, and its command is `botui`. Every botd repo and crate starts with `botd-`; the command gets the short name you type. It is built only on `botd-client`, the Rust client package, with no other way into botd. That makes it a front end you use and the worked example of how to write one.
+- **botd-mem** is the memory server botd uses by default, today's botmemd, renamed. It moves to its own repo, `odonckers/botd-mem`, built only on `botd-memory-server`, the memory protocol package. It runs on its own, for botd or for any program that speaks the memory protocol, and it is the worked example of a memory server.
+
+The `bot` command goes away. The memory protocol, Priming, the `botd-memory-server` package and `botd memory check` stay in botd, because they define what any memory server must do.
+
+## Why
+
+- **The daemon ships no front end.** botd's repo holds the daemon, its protocols, its packages and its command line. Every front end, the one we write included, lives outside it and gets no more than any other front end gets.
+- **The SDK proves itself.** If botui needs something `botd-client` lacks, the gap is in the package and gets fixed there, in the open, for every front end. Today the TUI shares a workspace with the server and could lean on it without anyone seeing.
+- **Memory that stands alone.** A memory server is a separate program behind an open protocol. Shipping the default one from its own repo shows that, lets it run without botd, and keeps botd from reaching into its files.
+- **A real example.** Someone writing a front end gets pointed at botui, and someone writing a memory server at botd-mem: a full program, on the published crate, that keeps up with the protocol.
+- **One name for the daemon's tools.** Scripts, routines and bots call `botd <command>`. There is no second binary to explain.
+
+A command line stays because scripts, routines, launchers and bots all need one, and it belongs with the daemon it drives. Folding it into `botd` follows Ollama, where `ollama serve` runs the server and every other command is a client of it. The other common shape, `tailscale` beside `tailscaled`, keeps the two names this plan removes.
+
+## The shape after
+
+```mermaid
+flowchart LR
+  subgraph botd_repo["odonckers/botd"]
+    daemon["botd serve"]
+    cli["botd ask, run, log, ..."]
+    client["botd-client"]
+    mempkg["botd-memory-server"]
+  end
+  subgraph mem_repo["odonckers/botd-mem"]
+    mem["botd-mem"]
+  end
+  subgraph botui_repo["odonckers/botd-tui"]
+    botui["botui"]
+  end
+  raycast["botd-raycast"] --> sdk["botd-sdk (TypeScript)"]
+  botui --> client
+  cli --> client
+  client -- "wire protocol" --> daemon
+  sdk -- "wire protocol" --> daemon
+  daemon -- "memory protocol" --> mem
+  mem --> mempkg
+```
+
+botui depends on the `botd-client` crate from crates.io, at a version that names the protocol it speaks. It never depends on `botd-server`, `botd-engine` or any crate the client does not re-export. botd-mem depends the same way on `botd-memory-server` alone.
+
+## Commands
+
+| Today | After |
+| --- | --- |
+| `botd` (runs the daemon) | `botd serve`. `botd` alone prints help. |
+| `botd service`, `botd status` | Unchanged. |
+| `bot` (opens the TUI on the default bot) | `botui` |
+| `bot attach <bot>`, `--session`, `--thread` | `botui attach <bot>`, `--session`, `--thread` |
+| `bot ask` that goes on in the TUI | `botui ask`. `botd ask` answers, prints the thread and exits. |
+| `bot ask`, `new`, `sessions`, `session`, `bots`, `run`, `capture`, `tasks`, `task`, `decide`, `memory`, `log`, `backup`, `restore`, `paths`, `project`, `soul`, `config`, `bridge`, `help` | The same subcommand under `botd`, as `botd ask`, `botd run`, and so on. |
+| `bot --host <name>` | `botd --host <name>` and `botui --host <name>` |
+| `bot help --agent` | `botd help --agent` |
+| `botmemd` (runs the memory server) | `botd-mem serve`. `botd-mem` alone prints help. |
+| `botmemd service install`, `uninstall` | `botd-mem service install`, `uninstall` |
+
+No two subcommands clash: `botd` today has only `service` and `status`, and `bot` has neither.
+
+There is no `bot` shim. botd is before 1.0 and has one daily user, so a clean break with a clear changelog entry costs less than a wrapper that has to be removed later.
+
+## Configuration
+
+The TUI's tables leave botd's `config.toml` and go to botui's own file, `$XDG_CONFIG_HOME/botui/config.toml`:
+
+| Table | Goes to |
+| --- | --- |
+| `[tui]` | botui |
+| `[keys]` | botui |
+| `[tools]` | botui |
+| `[notifications]` (the TUI's own) | botui |
+| `[hosts]` | Stays in botd. Every client reads it, botui through `botd-client`. |
+| `[botmemd]` | botd-mem, as `$XDG_CONFIG_HOME/botd-mem/config.toml`, without the table header. |
+| `[memory]` | Stays in botd. It says which memory server botd uses, and defaults to botd-mem's socket. |
+| `[notify]` and everything else | Stays in botd. The daemon reads it. |
+
+botd's loader already rejects unknown keys. For one release it names the five tables when it meets them and says where they went, so an old file fails with a fix in the message instead of a bare "unknown key". botui documents its keys the same way botd does: a reference page generated in part from its schema.
+
+## botui
+
+`odonckers/botd-tui` starts from `crates/botd-tui` with its history, cut out of botd with `git filter-repo`, so blame and log still work. It then gains:
+
+- A `botui` binary with `attach`, `ask` and `--host`, and nothing else. Anything that does not need a screen stays a `botd` subcommand.
+- Its own config loader for the four tables above.
+- Autostart through the package: when no local daemon answers, botui passes `botd serve` as the autostart command, as the client packages allow. With no `botd` on `PATH` it says so and points at `[hosts]`.
+- CI that builds botd at the commit in `protocol/SOURCE` and runs the TUI tests against it, as botd-sdk and botd-raycast do.
+- A README section, "How botui uses botd-client", that walks through connecting, views and commands with links into the code. botd's [Write a front end](../docs/protocols/front-end.md) links to it.
+
+## botd-mem
+
+`odonckers/botd-mem` starts from `crates/botmemd` with its history, cut out the same way. It then gains:
+
+- A `botd-mem` binary with `serve`, `service install`, `service uninstall`, `backup` and `restore`. The service code it shares with botd today is copied, not shared, since it is small and each program owns its own unit.
+- Its own config and paths under the name `botd-mem`: `$XDG_CONFIG_HOME/botd-mem/`, `$XDG_DATA_HOME/botd-mem/`, `$XDG_STATE_HOME/botd-mem/` and the socket in `$XDG_RUNTIME_DIR/botd-mem/`. On its first start it moves botmemd's folders from under `botd` when the new ones do not exist yet, and logs each move. A second start finds nothing to move.
+- No dependency on `botd-config`. It reads only its own file.
+- CI that runs `botd memory check` against it, from botd at the commit in `protocol/SOURCE`, so the default server always passes the conformance test every memory server faces.
+- A README section, "How botd-mem uses botd-memory-server". botd's [Write a memory server](../docs/protocols/memory-server.md) links to it.
+
+botd still installs and starts it by default, so memory works with no setup:
+
+- `[memory]` defaults to botd-mem's socket. botd learns nothing else about it.
+- When `[memory]` names that default socket, nothing answers and there is no user service, botd starts `botd-mem serve` from `PATH`, as it starts botmemd from beside itself today.
+- `botd service install` also runs `botd-mem service install` when botd-mem is on `PATH`, and `botd service restart` restarts both. botd calls botd-mem's command; it does not write botd-mem's unit itself.
+- `botd status` reports the memory server by asking it over the memory protocol, the same way for botd-mem or any other server.
+- `botd backup` no longer copies memory files, because botd no longer knows where a memory server keeps them. It prints which memory server is in use and, for botd-mem, the `botd-mem backup` command.
+
+## What it touches
+
+| Area | Change |
+| --- | --- |
+| botd crate | Drop the `bot` binary and move its subcommands under `botd`. Add `serve`. Drop `botd-tui` from the workspace and the `botd` crate's dependencies. |
+| `botd-config` | Remove `[tui]`, `[keys]`, `[tools]`, `[notifications]` and `[botmemd]`, and botmemd's paths, with the moved-table message. The `[memory]` default names botd-mem's socket. Regenerate `docs/configuration.md`. |
+| botd crate, memory | Drop the `botmemd` binary and the `botmemd` crate. Autostart, `service install`, `status` and `backup` change as described under botd-mem. `botd memory check` stays. |
+| `botd-memory-server` | Publish it to crates.io (it is not published yet) at a version that names the memory protocol it serves. |
+| `botd-client` | The autostart default runs `botd serve`, since `botd` alone no longer serves. Publish whatever the TUI used from inside the workspace and the client does not expose yet, found by building botui against the published crate. Any wire change is written into the spec first. |
+| The agent skill | `crates/botd-engine/src/skill.rs` and `botd help --agent` name `botd`. Every bot's skill text changes on its next session. |
+| Server and harnesses | Comments and messages that name `bot`, such as the `XDG_*` note in `serve.rs`. |
+| User services | systemd `ExecStart` and the launchd `ProgramArguments` run `botd serve`. `botd service install` rewrites them, so the upgrade note says to run it once. |
+| Docker | The image ships `botd` and `botd-mem`, the latter taken from botd-mem's release at a pinned version, and the entrypoint runs `botd-mem serve` and `botd serve`. Compose still brings the memory server with botd. Bridge routes in the docs become `ssh nas botd bridge`. |
+| Install script | `install.sh` installs `botd` and, from botd-mem's latest release, `botd-mem`, and removes a `bot` or `botmemd` it finds in the same folder. botd-tui gets its own `install.sh` in its repo. The Windows `install.ps1` and winget work follow the same split. |
+| Homebrew | `Formula/botd.rb` installs `botd` and `depends_on "odonckers/tap/botd-mem"`, so `brew install odonckers/tap/botd` still brings memory. A new `Formula/botd-mem.rb` installs `botd-mem`. A new `Formula/botd-tui.rb` installs `botui` and does not require botd, so a laptop can attach to a NAS without a local daemon. Install docs show `brew install odonckers/tap/botd odonckers/tap/botd-tui`. |
+| crates.io | The `botd-tui` crate keeps its name and moves to the new repo, now with the `botui` binary, so `cargo install botd-tui` installs `botui`. botd stops publishing it. botd-mem publishes as `botd-mem` (the name is free). `botmemd` gets one last release whose README points to botd-mem. |
+| Release flow | botd-tui and botd-mem each get the same release workflow as botd: `chore: version X.Y.Z` on main, archives for four targets, the tap formula, the crate. The infra side is [odonckers/infra#47](https://github.com/odonckers/infra/pull/47). |
+| Rex | botui's new-tab key runs `rex run -- botui attach ...`, and resume records `botui` argv. The capture key in a Rex `init.lua` calls `botd capture`. Tabs resumed from an old record fail once and are reopened by hand. |
+| botd-sdk | The README and Go docs name `ssh nas botd bridge`. CI and tests drop `BOT_BIN` for `BOTD_BIN`. The rule "no shelling out to `bot`" names `botd`. |
+| botd-raycast | CI and tests drop `BOT_BIN`. The extension already speaks the wire protocol and calls no binary. |
+| `.ael/` | The `tui` and `botmemd` components leave the spec, `memory_server_package` stays, and the `cli` component describes the `botd` subcommands and `serve`. The crate map in `docs/architecture.md` is redrawn. This needs the maintainer's approval. |
+| Docs | `docs/commands.md` becomes the `botd` reference. TUI keys, panes and Rex move to botd-tui's docs, and `docs/botmemd.md` moves to botd-mem's. botd.sh keeps one page on each that links there. `docs/specs/memory.md` and `docs/specs/priming.md` stay and name botd-mem as the default server. Every `bot ...` and `botmemd` in `docs/`, the README, ROADMAP and the site changes to `botd ...` or `botui ...`. |
+| odonckers/dev | botd-tui and botd-mem are listed so its work is written up on odonckers.dev. |
+
+## Order of work
+
+Each step ends in a state that builds, passes CI and can ship.
+
+1. **Infra.** Create `odonckers/botd-tui` and `odonckers/botd-mem` and make each a release publisher ([infra#47](https://github.com/odonckers/infra/pull/47)). Can land now.
+2. **botui on the published client.** Copy `crates/botd-tui` with its history into the new repo, add the binary, its config and CI, and build against `botd-client` from crates.io. Every gap this finds becomes a `botd-client` change in botd first. botd still ships its own TUI at this point, so nothing breaks.
+3. **botd-mem on the published package.** The same for botmemd: copy it with its history, rename it, give it its own config and paths with the one-time move, and pass `botd memory check` in CI. botd still ships botmemd, so nothing breaks.
+4. **One botd command.** In botd: `botd serve`, the `bot` subcommands under `botd`, the TUI and botmemd crates and their tables removed, botd-mem as the default memory server, services, Docker, install script, agent skill, `.ael/` and docs. This is the breaking change.
+5. **Release together.** botd 0.3.0, botd-tui 0.1.0 and botd-mem 0.1.0, with the tap formulas and the crates. botd-mem goes first, since the botd formula depends on it. The changelog's upgrade note says: run `botd service install` again, move `[tui]`, `[keys]`, `[tools]` and `[notifications]` to botui's config and `[botmemd]` to botd-mem's, and change `bot` to `botd` or `botui` in scripts, bridge routes and Rex.
+6. **Follow-ups.** botd-sdk and botd-raycast drop `BOT_BIN` and name `botd bridge`. The Windows installer and winget follow.
+
+Steps 2 to 6 wait until 0.2.0 has shipped and is in daily use.
+
+## Gates
+
+- Step 4 is a breaking change and changes `.ael/`. It merges only with Owen's yes.
+- Step 5 is a tag and a release on three repos and needs Owen's go-ahead, as every release does.
+- Owen approves each release run in the `release` environment, as today.
+
+## Decisions taken by default
+
+Each can be undone before step 4 merges.
+
+- **`botd` alone prints help.** It no longer runs the daemon, so a stray `botd` in a terminal never starts a second server. To undo: keep the bare command running `serve`.
+- **No `bot` shim.** To undo: ship a `bot` that prints the new command and exits, for one release.
+- **The `botd-tui` formula does not depend on botd.** To undo: add `depends_on "odonckers/tap/botd"`.
+- **botui's docs live in its repo**, with one page on botd.sh. To undo: have the site build pull botui's `docs/` at a pinned tag.
+- **The interactive part of `bot ask` moves to `botui ask`.** `botd ask` stays one-shot and prints the thread to resume. To undo: have `botd ask` run `botui` when it is on `PATH`.
+- **The binary is `botd-mem`, like the repo.** It is a daemon you rarely type, so the full name costs little and says what it is. To undo: name the binary `botmem` and keep the repo and crate `botd-mem`.
+- **botd-mem keeps its files under its own name** and moves botmemd's once. To undo: keep reading botmemd's folders under `botd`.
+- **`botd backup` leaves memory to the memory server.** To undo: have `botd backup` run `botd-mem backup` into the same folder when botd-mem is the server in use.
+- **Agents change botd-mem's settings by editing its file**, since `botd config` no longer covers `[botmemd]`, and the yes those changes needed goes with it. To undo: give botd-mem a `configure` call in the memory protocol, checked by botd's `[access]`.
