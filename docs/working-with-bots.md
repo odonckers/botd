@@ -118,7 +118,7 @@ markdown = "leaf --watch {file}"
 files    = "yazi"
 ```
 
-`^x d`, `^x g`, `^x m` and `^x f` open them. `{file}` is the file you picked and `{base}` the commit the thread started from; picking a file and a terminal browser come later in milestone 4. An unset tool hides the action that uses it. Our suggestions, all free and terminal-only:
+`^x d`, `^x g`, `^x m` and `^x f` open them. `{file}` is a file you pick from the ones the thread changed, or any path you type, and `{base}` the commit the thread started from. A terminal browser comes later in milestone 4. An unset tool hides the action that uses it. Our suggestions, all free and terminal-only:
 
 | Job | Tools |
 | --- | --- |

@@ -449,7 +449,7 @@ Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists
 
 The task pane is on the right and the composer is below the conversation, so `^x l` goes to the tasks, `^x h` comes back, `^x j` goes to the composer and `^x k` goes up to the conversation. At phone width, `^x l` opens the task pane over the conversation and `^x h` closes it.
 
-The tool keys open the commands in [`[tools]`](#tools), in the folder of the thread on screen. Each appears only when it can run: it is set, the folder is on this machine, and for `g` it is a Git repository. In a terminal other than Rex, the tool takes the whole screen and `bot` comes back when it exits. A command with `{file}` is not offered yet: picking a file comes later in milestone 4. `{base}` is `HEAD` until botd records the commit a thread starts from.
+The tool keys open the commands in [`[tools]`](#tools), in the folder of the thread on screen. Each appears only when it can run: it is set, the folder is on this machine, and for `g` it is a Git repository. In a terminal other than Rex, the tool takes the whole screen and `bot` comes back when it exits. A tool whose command has `{file}` first opens a list of the files the thread changed: pick one, or type any path from the thread's folder. `{base}` is `HEAD` until botd records the commit a thread starts from.
 
 Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
 

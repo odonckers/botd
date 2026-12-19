@@ -1585,7 +1585,19 @@ fn an_agent_question_is_answered_from_the_composer_by_option_or_words() {
 fn a_tool_opens_in_the_threads_folder_only_where_it_can_run() {
     use botd_tui::{Folder, Launch, Tools};
     let mut ui = Ui::new(120, 30);
-    ui.with_session(&running("say hi"));
+    let mut events = running("say hi");
+    events.push(ThreadEvent::ItemRecorded {
+        turn: TURN,
+        item: ItemId::from_u128(3),
+        content: HarnessContent::FileChange {
+            files: vec![botd_client::domain::FileChange {
+                path: format!("{HOME}/notes/plan's.md"),
+                change: botd_client::domain::FileChangeKind::Modify,
+            }],
+        },
+        outcome: None,
+    });
+    ui.with_session(&events);
     ui.keys("<down><enter>");
     ui.keys("<c-x>");
     assert!(!ui.shows("git"), "no tool is set: {}", ui.screen());
@@ -1604,11 +1616,7 @@ fn a_tool_opens_in_the_threads_folder_only_where_it_can_run() {
     ui.keys("<c-x>");
     assert!(ui.shows("diff"), "{}", ui.screen());
     assert!(!ui.shows("git "), "git needs a repository: {}", ui.screen());
-    assert!(
-        !ui.shows("markdown"),
-        "{{file}} waits for a picked file: {}",
-        ui.screen()
-    );
+    assert!(ui.shows("markdown"), "{}", ui.screen());
     ui.keys("<esc>");
 
     ui.model.folders.insert(root.clone(), Folder::Git);
@@ -1636,8 +1644,30 @@ fn a_tool_opens_in_the_threads_folder_only_where_it_can_run() {
     );
     ui.keys("<esc>");
 
+    // A tool that takes {file} asks for one: a changed file or a typed path.
+    ui.keys("<c-x>m");
+    assert!(ui.shows(" Files "), "{}", ui.screen());
+    assert!(ui.shows("notes/plan's.md"), "{}", ui.screen());
+    ui.keys("<enter>");
+    assert_eq!(
+        ui.effects[2],
+        Effect::Tool(Launch {
+            command: r"leaf --watch 'notes/plan'\''s.md'".to_owned(),
+            folder: root.clone(),
+        })
+    );
+    ui.keys("<c-x>mREADME.md<enter>");
+    assert_eq!(
+        ui.effects[3],
+        Effect::Tool(Launch {
+            command: "leaf --watch 'README.md'".to_owned(),
+            folder: root.clone(),
+        })
+    );
+
     // A folder that is not on this machine has no tools.
     ui.model.folders.insert(root, Folder::Absent);
-    ui.keys("<c-x>g");
-    assert_eq!(ui.effects.len(), 2, "{:?}", ui.effects);
+    ui.keys("<c-x>g<c-x>m");
+    assert_eq!(ui.effects.len(), 4, "{:?}", ui.effects);
+    assert_eq!(ui.model.overlay, None);
 }

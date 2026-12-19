@@ -430,8 +430,8 @@ pub const BINDING: KeyDef = KeyDef {
 table! {
     /// `[tools]`. Read by the client. The command line the TUI runs for each kind of tool, in the
     /// folder of the thread on screen: in a split beside it under Rex, and elsewhere in the whole
-    /// terminal until the tool exits. `{file}` is the file chosen in a thread's details and
-    /// `{base}` the revision its changes start from. A tool that is not set has no action. The
+    /// terminal until the tool exits. `{file}` is a file you pick from the ones the thread
+    /// changed, or any path you type, and `{base}` the revision its changes start from. A tool that is not set has no action. The
     /// editor is `$VISUAL` or `$EDITOR`.
     Tools {
         /// A diff viewer for the thread's changes, such as `git diff {base} | ydiff -s`.

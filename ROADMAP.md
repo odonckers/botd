@@ -38,7 +38,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Feature | Milestone | Docs |
 | --- | --- | --- |
 | A tab per bot in Rex, tool splits and a capture key | 4 | [Work with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
-| Picking a file for a `{file}` tool, and a terminal browser in `[tools]` | 4 | [Work with bots](./docs/working-with-bots.md#your-own-tools) |
+| A terminal browser in `[tools]` | 4 | [Work with bots](./docs/working-with-bots.md#your-own-tools) |
 | Notifications from the daemon | 4 | [Configuration](./docs/configuration.md#notify) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |

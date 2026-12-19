@@ -12,7 +12,7 @@ use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 
 use crate::tasks::{CardId, Target};
 use crate::theme::Look;
-use crate::tools::{Folder, Launch, Tools};
+use crate::tools::{Folder, Launch, ToolKind, Tools};
 
 /// Where the main pane is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,13 +70,25 @@ pub enum Overlay {
     },
 }
 
+/// What a picker lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum List {
+    /// Sessions and bots to switch to, and projects to start a session in.
+    #[default]
+    Sessions,
+    /// The command palette: every action.
+    Commands,
+    /// The thread's changed files, to open in a tool that takes `{file}`.
+    Files(ToolKind),
+}
+
 /// The picker's query and the selected row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Picker {
     pub query: String,
     pub selected: usize,
-    /// The command palette, which lists commands, not sessions and bots.
-    pub commands: bool,
+    /// What the picker lists.
+    pub list: List,
 }
 
 /// A composer's text and cursor, a byte offset on a char boundary, with

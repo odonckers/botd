@@ -74,22 +74,60 @@ pub fn folder(model: &Model, data: &Data) -> Option<String> {
         .map(|p| p.root.clone())
 }
 
-/// The tool of `kind` for the thread on screen, if it can run: set, in a
-/// folder on this machine, and in a Git repository for the Git client. A
-/// command that needs a file is not offered until a file can be picked.
-pub fn launch(model: &Model, data: &Data, kind: ToolKind) -> Option<Launch> {
-    let template = model.tools.get(kind)?;
-    let folder = folder(model, data)?;
-    match model.folders.get(&folder)? {
-        Folder::Absent => return None,
-        Folder::Plain if kind == ToolKind::Git => return None,
-        Folder::Plain | Folder::Git => {}
-    }
-    if template.contains("{file}") {
+/// Whether the tool of `kind` can run for the thread on screen: it is
+/// set, its folder is on this machine, and for the Git client the folder
+/// is a Git repository.
+pub fn available(model: &Model, data: &Data, kind: ToolKind) -> bool {
+    model.tools.get(kind).is_some()
+        && folder(model, data).is_some_and(|f| match model.folders.get(&f) {
+            Some(Folder::Git) => true,
+            Some(Folder::Plain) => kind != ToolKind::Git,
+            Some(Folder::Absent) | None => false,
+        })
+}
+
+/// Whether the tool of `kind` runs on a file, which the person picks first.
+pub fn needs_file(model: &Model, kind: ToolKind) -> bool {
+    model.tools.get(kind).is_some_and(|c| c.contains("{file}"))
+}
+
+/// The tool of `kind` for the thread on screen, ready to run with `file`
+/// in place of `{file}`, if it is available.
+pub fn launch(model: &Model, data: &Data, kind: ToolKind, file: Option<&str>) -> Option<Launch> {
+    if !available(model, data, kind) {
         return None;
     }
+    let template = model.tools.get(kind)?;
+    let command = template.replace("{base}", "HEAD");
+    let command = match file {
+        Some(file) => command.replace("{file}", &quote(file)),
+        None if command.contains("{file}") => return None,
+        None => command,
+    };
     Some(Launch {
-        command: template.replace("{base}", "HEAD"),
-        folder,
+        command,
+        folder: folder(model, data)?,
     })
+}
+
+/// `text` as one word for `sh`.
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// The files the thread on screen changed, as paths from its folder where
+/// they are inside it.
+pub fn changed_files(model: &Model, data: &Data) -> Vec<String> {
+    let Some(thread) = data.mirror(model).and_then(|m| m.stream.thread()) else {
+        return Vec::new();
+    };
+    let folder = folder(model, data).unwrap_or_default();
+    let prefix = format!("{}/", folder.trim_end_matches('/'));
+    crate::tasks::changed_files(thread)
+        .into_iter()
+        .map(|(path, _)| {
+            path.strip_prefix(&prefix)
+                .map_or(path.clone(), str::to_owned)
+        })
+        .collect()
 }

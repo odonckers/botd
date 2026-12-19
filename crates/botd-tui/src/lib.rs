@@ -21,8 +21,8 @@ mod vim;
 
 pub use action::{ACTIONS, Action, Context, Keys, Motion, Operator, key_label};
 pub use model::{
-    Command, Data, Draft, DraftKey, Effect, Event, Focus, Mode, Model, Overlay, Picker, Register,
-    Screen,
+    Command, Data, Draft, DraftKey, Effect, Event, Focus, List, Mode, Model, Overlay, Picker,
+    Register, Screen,
 };
 pub use runtime::{run, run_on};
 pub use tasks::{CardId, Target};
