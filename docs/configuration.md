@@ -556,7 +556,7 @@ desktop = true
 
 ### `[notify]`
 
-Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in the background or idle; the TUI learns this from terminal focus events and your input, and Rex from its tab. When no front end is in use, the server tries the front ends that registered as notifiers, and then the notifiers below in order until one succeeds. `[notifications]` still decides how a front end in use shows what it is sent. The [wire notifications](./specs/wire/notifications.md) page has the rules.
+Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in the background or idle; the TUI does so once it reports presence, from terminal focus events and your input. A front end that has not reported is never in use, and you are told through the notifiers. When no front end is in use, the server tries the front ends that registered as notifiers, and then the notifiers below in order until one succeeds. `[notifications]` still decides how a front end in use shows what it is sent. The [wire notifications](./specs/wire/notifications.md) page has the rules.
 
 <!-- generated from the schema: config.notify -->
 
@@ -582,7 +582,7 @@ Notifier keys:
 
 <!-- end of generated table -->
 
-A notification carries the question, its choices and the decision's id, never a token, so a notifier can show an ask but cannot answer it. Nothing leaves the machine unless you add a `command` or `webhook` notifier. A `command` notifier gets the notification as JSON on standard input, and a `webhook` notifier gets it as the body of a `POST`, signed in `X-Botd-Signature` when it has a `secret`. The text is what the agent wrote, so a script that forwards it sends it wherever the script sends it. Every notification sent and every notifier that failed is a `notify.sent` or `notify.failed` step in the [activity log](./commands.md#bot-log).
+A notification carries the question, its choices and the decision's id, never a token, so a notifier can show an ask but cannot answer it. Nothing leaves the machine unless you add a `command` or `webhook` notifier. With `notifiers = []` only the front ends in use and the registered notifiers are told, and nothing is recorded when there is none. A `command` notifier runs in the server's own environment, so a script finds `PATH` and `HOME` and also any secret the server's environment holds, in your home folder and in a process group the server kills when the script fails or runs past 10 seconds. It gets the notification as JSON on standard input, and a `webhook` notifier gets it as the body of a `POST`, signed in `X-Botd-Signature` when it has a `secret`. The text is what the agent wrote, so a script that forwards it sends it wherever the script sends it. A webhook's URL can carry a token, so botd treats the whole `notifiers` value as secret: it shows the names and redacts every value, in `bot config` output, in logs, in the diff of a change and on the wire. Every notification sent and every notifier that failed is a `notify.sent` or `notify.failed` step in the [activity log](./commands.md#bot-log).
 
 ```toml
 [notify]

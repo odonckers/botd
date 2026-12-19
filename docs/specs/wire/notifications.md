@@ -23,7 +23,9 @@ The server counts a connection as **in use** while its last report is `focused` 
 
 `viewing` is optional: the id of the thread the front end shows. The server does not send a notification about that thread to a connection that is in use and shows it. A front end that wants every notification leaves `viewing` out.
 
-Presence belongs to the connection. The server keeps it in memory, drops it when the connection closes, and never stores it. A client that reconnects reports again. The answer is a `presence_reported` response with no fields.
+Presence belongs to the connection. The server keeps it in memory, drops it when the connection closes, and never stores it. The answer is a `presence_reported` response with no fields.
+
+A client that reconnects reports its last presence again, so the new connection starts as the old one was. A `focused` report that is more than 10 seconds old is reported as `idle` instead, since the person may have left while the client was disconnected, and the server would otherwise count the front end as in use for `idle_after`. The client reports `focused` again on the next input.
 
 ## Notifier registration
 
@@ -61,19 +63,19 @@ A notification carries no token and no way to answer. Only an operator connectio
 
 The server notifies about an event only when it is in `[notify] events`. For each such event it picks the first of these that takes it:
 
-1. **Front ends in use.** Every connection that is in use, except one that shows the event's thread, gets the `notification` frame. When at least one connection is in use, the server stops here, even if the one in use shows the thread: the person is looking at it.
-2. **Registered notifiers.** Every connection registered as a notifier that takes the event gets the frame. When at least one took it, the server stops here.
-3. **Configured notifiers.** The server tries each table of `[notify] notifiers` in order, skipping a table whose `events` leaves the event out, until one succeeds.
+1. **Front ends in use.** Every connection that is in use, except one that shows the event's thread, is offered the `notification` frame. When at least one took it, the server stops here. It also stops here when none took it but a connection in use shows the event's thread: the person is looking at it, and nothing is sent or recorded. When no connection in use took it and none shows the thread, because their queues are full, the server goes on to the next step.
+2. **Registered notifiers.** Every connection registered as a notifier that takes the event is offered the frame. When at least one took it, the server stops here.
+3. **Configured notifiers.** The server tries each table of `[notify] notifiers` in order, skipping a table whose `events` leaves the event out, until one succeeds. With `notifiers = []` the server tells only the front ends in use and the registered notifiers, and nothing is recorded when there is none.
 
 A connection takes a frame when the server could queue it. A connection whose queue is full does not take it. A front end in use shows what it is sent as its own `[notifications]` table says: the bell, a desktop notification, and which events.
 
 Configured notifiers run apart from the server's work on events and commands, so a slow one never delays a turn or an answer:
 
-- `system` shows the title and the question or detail with the operating system's notifications: `osascript` on macOS and `notify-send` on Linux. It fails when the program is not installed.
-- `command` runs the `command` array as a program, with no shell, and writes the notification's JSON to its standard input. It succeeds when the program exits with status 0 within 10 seconds, and is killed after that.
+- `system` shows the title and the question or detail with the operating system's notifications: `osascript` on macOS and `notify-send` on Linux. It fails when the program is not installed. `notify-send` reads its text as markup, so the server escapes `&`, `<` and `>` in the title and the text first.
+- `command` runs the `command` array as a program, with no shell, and writes the notification's JSON to its standard input. It runs in the server's environment, so it finds `PATH` and `HOME`, and in the person's home folder. It runs in a process group of its own. It succeeds when the program exits with status 0 within 10 seconds. After that, or when it fails, the server kills the whole group, so a program it started does not outlive it. The server reads at most 2,048 bytes of what the program writes to standard error, and does not wait for a program it started to close it.
 - `webhook` sends an HTTP `POST` of the notification's JSON, with `Content-Type: application/json`, to `url`. The `url` is `https`, or `http` for a loopback address. It succeeds on a status of 200 to 299 within 10 seconds, and follows no redirect. When the notifier has a `secret`, the request carries `X-Botd-Signature: sha256=` and the lowercase hex of the HMAC-SHA256 of the body, made with the secret as the key. A receiver recomputes it over the bytes it received, and checks `at` for age. The server never sends a webhook it cannot sign when the notifier names a secret.
 
-Every notification sent and every notifier that failed is written to the activity log as a `notify.sent` or `notify.failed` step, and to the server's log files. A notification no notifier took is still in the decision queue.
+Every notification sent is written to the activity log as a `notify.sent` step, and every notifier that failed as a `notify.failed` step, with a reason that names the kind of notifier and never what the program said or the URL it posted to, since agents can read the log. The detail goes to the server's log files only. When notifiers are configured and none takes the event, one `notify.failed` step says so. A notification no notifier took is still in the decision queue.
 
 ## Compatibility
 
