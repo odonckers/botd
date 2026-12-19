@@ -39,7 +39,7 @@ export default defineConfig({
   // Status, plans and the brand live in the repository.
   navigation: {
     sidebar: [
-      { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/setup", "/working-with-bots", "/backup"] },
+      { label: "Basics", root: "/basics", items: ["/install", "/docker", "/first-task", "/setup", "/working-with-bots", "/backup"] },
       { label: "Architecture", root: "/concepts", items: ["/why", "/household", "/architecture"] },
       { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses", "/botmemd"] },
       {

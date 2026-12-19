@@ -1,0 +1,49 @@
+# botd, its managed PostgreSQL and botmemd, for a NAS or any machine that
+# runs Docker. Copy env.example to .env beside this file and change it, then
+#
+#   docker compose up -d
+#
+# docs/docker.md walks through the rest: a model provider, reaching botd from
+# your other machines, upgrades and backups.
+
+name: botd
+
+x-botd: &botd
+  image: ghcr.io/odonckers/botd:${BOTD_VERSION:-latest}
+  hostname: ${BOTD_NAME:-nas}
+  init: true
+  restart: unless-stopped
+  environment:
+    PUID: ${PUID:-1000}
+    PGID: ${PGID:-1000}
+    BOTD_USER: ${BOTD_USER:-botd}
+    USER: ${BOTD_USER:-botd}
+    TZ: ${TZ:-Etc/UTC}
+  volumes:
+    - ${BOTD_DATA:-./data}:/home/botd
+    - ${BOTD_PROJECTS:-./projects}:/projects
+    - runtime:/run/botd
+
+services:
+  botmemd:
+    <<: *botd
+    container_name: botmemd
+    command: ["botmemd"]
+
+  botd:
+    <<: *botd
+    container_name: botd
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: ["botd"]
+    depends_on: [botmemd]
+    # Time for botd to finish its turns and stop PostgreSQL cleanly.
+    stop_grace_period: 1m
+
+volumes:
+  # The sockets botd and botmemd share. Memory only: gone when the stack stops.
+  runtime:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
