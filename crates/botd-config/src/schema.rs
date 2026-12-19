@@ -573,7 +573,8 @@ table! {
         /// `bot new`, in a project it names, and read, message and stop the ones it opened) or
         /// `manage` (also list the newest plain sessions with `bot sessions`, and read, message
         /// and stop any plain session). A session it opens runs in no wider a permission mode
-        /// than its own, and a bot has at most 3 open at once.
+        /// than its own, and a bot has at most 3 open at once. A message into a session that
+        /// runs wider than the bot, in permission mode or tools, waits for your yes.
         sessions: Sessions = r#""none""#, Live, Machine, ACCESS;
         /// `no`, `ask` (you see the whole file in the decision queue before it is written) or
         /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
