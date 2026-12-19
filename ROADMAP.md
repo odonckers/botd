@@ -2,6 +2,8 @@
 
 botd is a backing daemon for bots: a process that is always running on your machine, that keeps your bots and their work, and that anybody, a person or an agent, can attach to from any front end. It is defined by open protocols first and by this implementation second, so other people can run their own daemons and harnesses behind the same front ends, or write their own front ends for a botd daemon.
 
+botd is for people who want their own system: bots on machines they control, running on inference they choose with their own keys. botd's own agent loop on a provider is the main way to run a model, and wrapped agent CLIs such as Claude Code are for one person on their own machine. The end point we build toward is [a household's bots](./docs/household.md) on a home server, such as one that keeps the family budget and that the kids can ask, safe because the owner holds the machine, the inference, the rules and the log.
+
 The architecture is a typed spec in [`.ael/`](.ael). This page says what gets built, and in what order. The spec says how.
 
 ## Status
@@ -27,7 +29,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Agents using `bot` | `bot config set` and `unset` on settings, bot files and presets, and `bot soul show` and `edit`, from a bot's agent, checked against its `[access]` (`configure`, `soul`) with approvals for access changes; the built-in botd skill; and `bot help --agent`. The skill is handed to Claude Code only so far. | [Set up your bots](./docs/setup.md), [Access](./docs/configuration.md#access) |
 | Memory | botmemd, the memory protocol, Priming, `bot memory` to see and fix what a bot remembers, and `bot memory check` to test a memory server. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
-| Harnesses | Claude Code, Agent Client Protocol agents such as Mistral Vibe, and botd's own agent loop against the Mistral API or any OpenAI-compatible server, such as Ollama. | [Harnesses](./docs/harnesses.md) |
+| Harnesses | botd's own agent loop against the Mistral API or any OpenAI-compatible provider, such as Fireworks AI or Ollama, first by default; Claude Code and Agent Client Protocol agents such as Mistral Vibe, wrapped. | [Harnesses](./docs/harnesses.md) |
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [`bot project`](./docs/commands.md#bot-project) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
@@ -48,7 +50,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
 | Bitloop, botd's agent loop as a library, with Swift bindings | 7, started early | [Bitloop](./plans/bitloop.md) |
 | The Codex harness, with the botd skill handed to it, Git checkpoints and worktrees, presets and workflows | 8 | [Harnesses](./docs/harnesses.md) |
-| Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
+| Linked daemons and shared bots, and members such as a family, each with what they may ask | 10 | [Working across machines](./plans/machines.md), [Bots for a household](./docs/household.md) |
 | A Linux desktop for bots | 11 | |
 | Skills and the marketplace | 12 | [Skills](./plans/skills.md), [Marketplace](./plans/marketplace.md) |
 | The `pi` harness | 13 | [Harnesses](./docs/harnesses.md) |
@@ -78,14 +80,15 @@ Each specification is a draft and can change before botd's first release.
 - **The command line.** `bot new` starts a session. `bot run --bot <name> <prompt>` hands a bot a task. `bot capture <thought>` hands a bot a loose thought to file. All three return as soon as the daemon has the work.
 - **Open protocols.** The wire protocol (daemon to front end) and the agent tool endpoint (daemon to agent) are published as specifications. Each one has an overview, concept pages, and one reference page per message, with numbered validation cases. The model for this is [Ghostty's terminal API reference](https://ghostty.org/docs/vt). The validation cases run as a conformance suite against any server.
 
-## Two promises
+## Three promises
 
+- **Your own inference.** botd runs the agent loop itself and calls the provider you configure, with your key. Changing provider is a line of config, and nothing about a bot depends on one vendor's app or sign-in.
 - **Any work, not only code.** Code is the first use, but a bot takes any project: a folder of notes, a trip, a household budget, a book. A project is a directory, and Git is used when the directory has it. Nothing in a task, its artifacts or the archive assumes code, so features that need Git (checkpoints, diffs, worktrees) are offered only where Git is present.
 - **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, presets and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
 
 ## chief, from the first start
 
-You need one thing before botd is useful: Claude Code or Codex, installed and signed in. Everything else is set up by talking to a bot.
+You need one thing before botd is useful: something to think with. That is an inference provider and your key for it, in a few lines of `config.toml`, or on your own machine, Claude Code installed and signed in. Everything else is set up by talking to a bot.
 
 - **One bot to start.** The first time botd starts, it writes one bot file, `bots/chief.toml`, and `[bots] default` names it. Plain `bot`, `bot run` and `bot capture` go to chief until you name another bot.
 - **An ordinary file.** chief is a bot file like any you would write, shown in full in the configuration docs. botd writes it only when there is no `bots/` directory, and never again, so your edits, a new name or a deletion stand. No code checks for the name.
@@ -236,11 +239,12 @@ Some work has no command line: a web app with no API, a form, a desktop program.
 
 ## Harnesses
 
-A bot thinks through a harness: the agent loop that runs its model and its tools. botd attaches to a harness someone else ships, or runs its own. See [Harnesses](docs/harnesses.md) and the [Glossary](docs/glossary.md).
+A bot thinks through a harness: the agent loop that runs its model and its tools. botd runs its own loop on a provider you choose, and that is the main way. It can also wrap a harness someone else ships, for one person on their own machine. A thread that names no model takes the first profile on botd's own harness. See [Harnesses](docs/harnesses.md) and the [Glossary](docs/glossary.md).
+
+- **The botd harness, botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. It becomes a library named [Bitloop](./plans/bitloop.md), so other programs, such as a phone app, can run the same loop. With `harness = "botd"`, botd keeps the conversation in its store, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Fireworks AI, OpenRouter, Ollama and other local models.
 
 - **An agent CLI, driven as its vendor ships it.** Claude Code and Codex through their own protocols, and any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com) through the `acp` harness. Mistral Vibe is the first ACP agent. Plan logins stay in their CLI.
 - **pi, wrapped like the others.** `harness = "pi"` drives [pi](https://github.com/badlogic/pi-mono) through its RPC mode, for its many inference providers.
-- **The botd harness, botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. It becomes a library named [Bitloop](./plans/bitloop.md), so other programs, such as a phone app, can run the same loop. With `harness = "botd"`, botd keeps the conversation in its store, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Ollama and other local models.
 - **Mistral both ways.** The `mistral` profile drives `vibe-acp`. A profile with `harness = "botd"` and `provider = "mistral"` calls the Mistral API with the key file in `[providers.mistral]`.
 
 ## Milestones

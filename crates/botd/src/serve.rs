@@ -45,7 +45,8 @@ const BASICS: [&str; 20] = [
 ];
 
 /// Builds a driver for every enabled profile this build has an
-/// adapter for. This is the only place adapters are named.
+/// adapter for, in the order of [`preference`]. This is the only place
+/// adapters are named.
 ///
 /// The built-in `claude` and `codex` profiles exist with no configuration.
 /// `pi` exists only when its table is written.
@@ -62,9 +63,10 @@ pub fn register(
     data_dir: &Path,
 ) -> Vec<Arc<dyn HarnessDriver>> {
     let credentials = credentials(config);
-    let drivers: Vec<_> = config
-        .profiles
-        .iter()
+    let mut profiles: Vec<_> = config.profiles.iter().collect();
+    profiles.sort_by_key(|(_, profile)| preference(profile.harness));
+    let drivers: Vec<_> = profiles
+        .into_iter()
         .filter(|(_, profile)| profile.settings.enabled)
         .filter_map(|(name, profile)| {
             let driver = match profile.harness {
@@ -85,11 +87,27 @@ pub fn register(
         .collect();
     if drivers.is_empty() {
         eprintln!(
-            "botd: no profile can run sessions: install Claude Code so `claude` is on \
-             PATH, or configure one under [profiles.<profile>]"
+            "botd: no profile can run sessions: configure a provider under \
+             [providers.<provider>] and a profile with `harness = \"botd\"` under \
+             [profiles.<profile>], or install Claude Code so `claude` is on PATH"
         );
     }
     drivers
+}
+
+/// Where a harness's profiles come in the order profiles are registered,
+/// which makes the first one the default for a thread that names none.
+/// botd's own harness, on an inference provider you chose, comes first.
+/// Programs that wrap a vendor's own agent and sign-in come after it.
+/// Within a harness, profiles keep the order of their names.
+const fn preference(harness: HarnessKind) -> u8 {
+    match harness {
+        HarnessKind::Botd => 0,
+        HarnessKind::Acp => 1,
+        HarnessKind::Pi => 2,
+        HarnessKind::Claude => 3,
+        HarnessKind::Codex => 4,
+    }
 }
 
 /// The profiles some configuration layer names, enabled or not.
@@ -223,6 +241,7 @@ fn botd(
         protected_files: credentials.files.clone(),
         secrets: credentials.secrets.clone(),
         data_dir: data_dir.to_owned(),
+        default_model: Some(provider.settings.model.clone()).filter(|m| !m.is_empty()),
     };
     botd_harness_botd::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger))
 }
@@ -486,6 +505,43 @@ pub fn load(program: &str, flags: &[String]) -> Result<(XdgPaths, Effective), Ex
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_on_your_own_provider_is_registered_before_claude_code() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
+        let file = paths.path(Location::ConfigFile);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // `mine` sorts after `claude` by name, so only the harness puts it first.
+        std::fs::write(
+            &file,
+            "[providers.local]\napi = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\n\
+             [profiles.mine]\nharness = \"botd\"\nprovider = \"local\"\n\
+             [profiles.claude]\nbinary = \"/bin/true\"\n",
+        )
+        .unwrap();
+        let effective = botd_config::load(&botd_config::Sources {
+            paths: &paths,
+            project_root: None,
+            env: &[],
+            flags: &[],
+            key_names: None,
+        })
+        .unwrap();
+        let ledger = ProcessLedger::open(
+            &home.path().join("ledger"),
+            botd_engine::ServerInstanceId::random(),
+        )
+        .unwrap();
+        let drivers = register(
+            &effective.config,
+            &configured_instances(&effective),
+            &ledger,
+            home.path(),
+        );
+        let names: Vec<_> = drivers.iter().map(|d| d.profile().0.as_str()).collect();
+        assert_eq!(names, ["mine", "claude"]);
+    }
 
     #[test]
     fn every_credential_file_is_handed_to_the_botd_harness() {

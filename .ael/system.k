@@ -43,8 +43,8 @@ ael.Requirement("durable_threads") {
 
 ael.Requirement("harness_neutral_core") {
     title = "Harness-neutral core"
-    statement = "Every harness is driven through one adapter interface that fits Claude Code, Codex, ACP agents and other coding agent CLIs. Claude Code and Codex are the implemented adapters."
-    rationale = "Adding a harness must be a new adapter crate, never a change to orchestration or the client."
+    statement = "Every harness is driven through one adapter interface that fits botd's own agent loop, ACP agents and coding agent CLIs such as Claude Code, Codex and pi. botd's own loop, calling an inference provider the owner chooses with the owner's API key, is the primary harness: when no model is named, a profile on it is the default before any wrapped CLI. A wrapped CLI runs a vendor's agent on a vendor's sign-in, so it serves one person on their own machine."
+    rationale = "Adding a harness must be a new adapter crate, never a change to orchestration or the client. A daemon that a household or a team shares must run on inference its owners control and can see, not on one person's plan login."
 }
 
 ael.Requirement("workspace_safety_net") {

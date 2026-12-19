@@ -40,7 +40,7 @@ export default defineConfig({
   navigation: {
     sidebar: [
       { label: "Basics", root: "/basics", items: ["/install", "/first-task", "/setup", "/working-with-bots", "/backup"] },
-      { label: "Architecture", root: "/concepts", items: ["/why", "/architecture"] },
+      { label: "Architecture", root: "/concepts", items: ["/why", "/household", "/architecture"] },
       { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses", "/botmemd"] },
       {
         label: "Protocols",

@@ -276,6 +276,7 @@ impl TurnCtx {
         defs: &[ToolDef],
     ) -> Result<Reply, Stop> {
         let config = self.config();
+        let model = config.model(model).map_err(Stop::Failed)?;
         let body = wire::request_body(config.api, model, system, history, defs, true);
         let response = self.send(&body).await?;
         let mut stream = response.bytes_stream();
@@ -819,6 +820,7 @@ pub async fn summarize(
         text: "Summarize the conversation above so that you can carry on from the summary alone. Keep the user's goals, decisions made, the files and commands that matter, what is done and what is left. Write the summary and nothing else.".to_owned(),
     });
     let system = catalog::system_prompt(&[], &inner.launch.cwd, false, &[], &catalog::today());
+    let model = inner.config.model(model)?;
     let body = wire::request_body(inner.config.api, model, &system, &messages, &[], false);
     let response = inner
         .config

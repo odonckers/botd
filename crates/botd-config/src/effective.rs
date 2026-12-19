@@ -255,6 +255,7 @@ fn boot_value(config: &Config, path: &KeyPath) -> Option<String> {
         }
         ["providers", name, "api"] => format!("{:?}", config.providers.get(name)?.api),
         ["providers", name, "base_url"] => format!("{:?}", config.providers.get(name)?.base_url),
+        ["providers", name, "model"] => config.providers.get(name)?.settings.model.clone(),
         ["providers", name, "key_file"] => {
             format!(
                 "{:?}",

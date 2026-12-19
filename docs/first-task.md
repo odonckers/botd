@@ -8,7 +8,7 @@ In this tutorial you talk to chief, the bot botd starts with, hand it a small ta
 ## What you need
 
 - botd installed, as [Install botd](./install.md) says.
-- [Claude Code](https://code.claude.com), installed and signed in.
+- An inference [provider](./harnesses.md#providers) and a profile for it in `config.toml`, or, on your own machine, [Claude Code](https://code.claude.com) installed and signed in.
 - A folder with a few files in it, such as a repository you know.
 
 ## 1. Say hello to chief

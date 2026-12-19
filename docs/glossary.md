@@ -11,18 +11,18 @@ Three words name the layers between a bot and a model.
 
 ```mermaid
 flowchart LR
-  bot["bot or session"] -->|"names profile/model"| profile["profile: claude-work"]
-  profile -->|"runs"| harness["harness: Claude Code"]
+  bot["bot or session"] -->|"names profile/model"| profile["profile: home"]
+  profile -->|"runs"| botdh["harness: botd's own"]
+  botdh -->|"sends model calls to"| provider["provider: fireworks"]
+  provider --> api[("the provider's API, with your key")]
+  bot2["bot or session"] -->|"names profile/model"| profile2["profile: claude-work"]
+  profile2 -->|"runs"| harness["harness: Claude Code, wrapped"]
   harness --> vendor[("the vendor's models, through your sign-in")]
-  bot2["bot or session"] -->|"names profile/model"| profile2["profile: mistral-api"]
-  profile2 -->|"runs"| botdh["harness: botd's own"]
-  botdh -->|"sends model calls to"| provider["provider: mistral"]
-  provider --> api[("Mistral's API, with your key")]
 ```
 
-- A **harness** is the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. Claude Code, Codex, pi and Mistral Vibe are harnesses. botd does not replace them. It attaches a bot to one and drives it.
+- A **harness** is the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. botd ships its own, and can also wrap Claude Code, Codex, pi and Mistral Vibe.
 - A **profile** is one setup of one harness, with its own sign-in and settings. `claude-work` and `claude-home` can be two profiles of Claude Code, each signed in to a different account. A bot names a model as `profile/model`, such as `claude-work/opus`.
-- botd ships one harness of its own, the **botd harness**. It has no sign-in of its own, so a profile that runs it names a **provider**: an inference service and your API key for it, such as Mistral's API or a model server on your machine.
+- botd's own harness, the **botd harness**, is the main one. It has no sign-in of its own, so a profile that runs it names a **provider**: an inference service and your API key for it, such as Mistral, Fireworks AI or a model server on your own network.
 
 Only the botd harness uses a provider. Every other harness reaches its vendor's models through its own sign-in. [Harnesses](./harnesses.md) lists each one, and [Configuration](./configuration.md#profilesprofile) has the keys.
 
