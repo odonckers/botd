@@ -34,7 +34,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
 | Project trust | `bot project trust` and `untrust`. | [`bot project`](./docs/commands.md#bot-project) |
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
-| External tools | `[tools]` for diff, Git, Markdown and files, opened with `^x d`, `g`, `m` and `f`; outside Rex they take the whole screen until they exit. | [Configuration](./docs/configuration.md#tools) |
+| External tools | `[tools]` for diff, Git, Markdown, files and a terminal browser, opened with `^x d`, `g`, `m`, `f` and `b`; outside Rex they take the whole screen until they exit. | [Configuration](./docs/configuration.md#tools) |
 | Rex | Tab names, status in the tab, resume after a restart, ctrl-t for a new tab, tools in a split and a capture key. | [Work with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
 | Docker | `docker/compose.yaml` runs botd, its PostgreSQL and botmemd on a NAS or any machine with Docker, reached over a bridge into the container. The image is published from the next release on. | [Run botd in Docker](./docs/docker.md) |
 | Remote attach over a bridge | `bot --host <name>` through a host's bridge route, such as `ssh nas bot bridge`. | [`bot bridge`](./docs/commands.md#bot-bridge) |
@@ -43,7 +43,6 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Milestone | Docs |
 | --- | --- | --- |
-| A terminal browser in `[tools]` | 4 | [Work with bots](./docs/working-with-bots.md#your-own-tools) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
 | Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |

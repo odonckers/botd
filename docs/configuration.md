@@ -444,14 +444,14 @@ Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists
 | `p` or space    | Switch to a session or bot, or start a session.     |
 | `P` or `:`      | Open the command palette.                           |
 | `t`             | Show or hide the task pane.                         |
-| `d` `g` `m` `f` | Open the diff, Git, Markdown or files tool.         |
+| `d` `g` `m` `f` `b` | Open the diff, Git, Markdown, files or browser tool. |
 | `?`             | Show every key.                                     |
 | `q`             | Quit `bot`. The daemon and its sessions keep going. |
 | esc, any other  | Leave the prefix and do nothing.                    |
 
 The task pane is on the right and the composer is below the conversation, so `^x l` goes to the tasks, `^x h` comes back, `^x j` goes to the composer and `^x k` goes up to the conversation. At phone width, `^x l` opens the task pane over the conversation and `^x h` closes it.
 
-The tool keys open the commands in [`[tools]`](#tools), in the folder of the thread on screen. Each appears only when it can run: it is set, the folder is on this machine, and for `g` it is a Git repository. Under Rex, the tool opens in a split on the right. In any other terminal, it takes the whole screen and `bot` comes back when it exits. A tool whose command has `{file}` first opens a list of the files the thread changed: pick one, or type any path from the thread's folder. `{base}` is `HEAD` until botd records the commit a thread starts from.
+The tool keys open the commands in [`[tools]`](#tools), in the folder of the thread on screen. Each appears only when it can run: it is set, the folder is on this machine, and for `g` it is a Git repository. Under Rex, the tool opens in a split on the right. In any other terminal, it takes the whole screen and `bot` comes back when it exits. A tool whose command has `{file}` first opens a list of the files the thread changed: pick one, or type any path from the thread's folder. A browser whose command has `{url}` first opens a list of the links in the thread, or takes an address you type. It needs no folder on this machine, and runs in the folder `bot` started in when the thread's folder is elsewhere. `{base}` is `HEAD` until botd records the commit a thread starts from.
 
 Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
 
@@ -538,7 +538,7 @@ newline = "enter"
 
 ### `[tools]`
 
-Read by the client. The TUI draws no diff viewer, Git client, Markdown reader or file manager: it runs the ones you name here, in the folder of the thread on screen. Under Rex a tool opens in a split beside the thread. In any other terminal the TUI hands the whole screen to the tool and comes back when it exits. A tool you leave unset has no action, and `git` is offered only in a Git repository. The editor is always `$VISUAL` or `$EDITOR`. [Your own tools](./working-with-bots.md#your-own-tools) suggests a program for each kind.
+Read by the client. The TUI draws no diff viewer, Git client, Markdown reader, file manager or browser: it runs the ones you name here, in the folder of the thread on screen. Under Rex a tool opens in a split beside the thread. In any other terminal the TUI hands the whole screen to the tool and comes back when it exits. A tool you leave unset has no action, and `git` is offered only in a Git repository. The editor is always `$VISUAL` or `$EDITOR`. [Your own tools](./working-with-bots.md#your-own-tools) suggests a program for each kind.
 
 <!-- generated from the schema: config.tools -->
 
@@ -548,6 +548,7 @@ Read by the client. The TUI draws no diff viewer, Git client, Markdown reader or
 | `git`      | string | not set | live    | no             | A Git client, such as `lazygit`. Offered only in a Git repository. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.             |
 | `markdown` | string | not set | live    | no             | A Markdown reader, such as `leaf --watch {file}`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                              |
 | `files`    | string | not set | live    | no             | A file manager, such as `yazi`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                                                |
+| `browser`  | string | not set | live    | no             | A terminal browser for a link in the thread, such as `carbonyl {url}`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.         |
 
 <!-- end of generated table -->
 
@@ -557,6 +558,7 @@ diff = "ydiff -s"
 git = "lazygit"
 markdown = "leaf --watch {file}"
 files = "yazi"
+browser = "carbonyl {url}"
 ```
 
 ### `[notifications]`

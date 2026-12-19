@@ -314,6 +314,7 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Panes, A::Tool(ToolKind::Git), "git", Any(&[ch('g')]), Some("git"), "Open `tools.git` on the thread's repository."),
     spec(C::Panes, A::Tool(ToolKind::Markdown), "markdown", Any(&[ch('m')]), Some("markdown"), "Open `tools.markdown` on the thread's folder."),
     spec(C::Panes, A::Tool(ToolKind::Files), "files", Any(&[ch('f')]), Some("files"), "Open `tools.files` on the thread's folder."),
+    spec(C::Panes, A::Tool(ToolKind::Browser), "browser", Any(&[ch('b')]), Some("browser"), "Open `tools.browser` on a link from the thread."),
     spec(C::Panes, A::Help, "help", Any(&[ch('?')]), Some("keys"), "Show every key."),
     spec(C::Panes, A::Quit, "quit", Any(&[ch('q')]), Some("quit"), "Quit bot. The daemon and its sessions keep running."),
     spec(C::Panes, A::Cancel, "cancel", Any(&[code(ESC)]), Some("cancel"), "Leave the prefix. Any key it does not bind leaves it too."),
