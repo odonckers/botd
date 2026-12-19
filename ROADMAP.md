@@ -43,7 +43,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Milestone | Docs |
 | --- | --- | --- |
-| The TUI in its own repo, botui, on `botd-client`, and `bot` folded into `botd` | After 0.2.0 | [botui](./plans/botui.md) |
+| The TUI in its own repo, botd-tui, as `botui` on `botd-client`, and `bot` folded into `botd` | After 0.2.0 | [botui](./plans/botui.md) |
 | A terminal browser in `[tools]` | 4 | [Work with bots](./docs/working-with-bots.md#your-own-tools) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Routines, webhooks and scripts | 6 | |
