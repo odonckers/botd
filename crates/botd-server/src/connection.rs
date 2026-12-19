@@ -114,7 +114,8 @@ fn no_origin(id: CallId) -> ServerFrame {
 fn allowed(role: Role, request: &RequestBody) -> bool {
     let reader = matches!(role, Role::Operator | Role::Observer);
     match request {
-        RequestBody::DescribeServer { .. } => true,
+        RequestBody::DescribeServer { project: None } => true,
+        RequestBody::DescribeServer { project: Some(_) } => matches!(role, Role::Operator),
         RequestBody::Subscribe { .. }
         | RequestBody::Unsubscribe { .. }
         | RequestBody::ItemOutput { .. }
