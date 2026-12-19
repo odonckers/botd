@@ -14,8 +14,9 @@ use botd_client::{Client, CommandError, Subscription, ThreadMirror, command_id};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
@@ -42,6 +43,7 @@ pub struct Setup {
     pub tools: Tools,
     /// Use Rex where it is found (`tui.rex = "auto"`).
     pub rex: bool,
+    pub notices: crate::notify::Notices,
 }
 
 impl Setup {
@@ -50,6 +52,7 @@ impl Setup {
             look: Look::from_env(config.tui.border, config.tui.panes),
             tools: Tools::from_config(&config.tools),
             rex: config.tui.rex == botd_config::value::Rex::Auto,
+            notices: crate::notify::Notices::from_config(&config.notifications),
         }
     }
 }
@@ -71,6 +74,7 @@ pub async fn run_on(
     let mut terminal = Screen::enter()?;
     let (events, mut inbox) = mpsc::unbounded_channel();
     read_input(events.clone());
+    forward_notices(&client, setup.notices.clone(), events.clone());
     let mut shell = client.subscribe_shell();
     let mut status = client.status();
     let mut connection = status.borrow().clone();
@@ -90,6 +94,7 @@ pub async fn run_on(
     // One clock for the spinner, so other events do not hold it back.
     let mut spin = tokio::time::interval(SPIN);
     spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut presence = Presence::start(&client, &model, setup.notices.skip_when_visible);
     let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
 
@@ -131,6 +136,10 @@ pub async fn run_on(
             _ = terminate.recv() => None,
         };
         let Some(event) = event else { break };
+        if let Event::Notified(notice) = &event {
+            show(&setup.notices, notice);
+        }
+        let input = presence.hears(&event);
         connection = status.borrow().clone();
         let (effects, projects) = {
             let shell_view = shell.view();
@@ -144,23 +153,18 @@ pub async fn run_on(
             let projects = data.shell().map(|s| s.projects.clone()).unwrap_or_default();
             (effects, projects)
         };
-        for effect in effects {
-            match effect {
-                Effect::Tool(launch) if terminal_link.rex => {
-                    split(launch, &events);
-                }
-                Effect::Tool(launch) => {
-                    if let Err(reason) = hand_over(&mut terminal, launch).await {
-                        let _ = events.send(Event::Failed(reason));
-                    }
-                    // Leaving the screen cleared the status, and the tool
-                    // may have replaced the resume record: say both again.
-                    terminal_link.forget();
-                }
-                Effect::NewTab(argv) => new_tab(argv, &events),
-                effect => perform(&client, effect, &events, &projects),
-            }
+        if input || presence.viewing != presence.wanted_viewing(&model) {
+            presence.tell(&client, &model);
         }
+        apply(
+            effects,
+            &mut terminal,
+            &mut terminal_link,
+            &client,
+            &events,
+            &projects,
+        )
+        .await;
         if model.quit {
             // The person quit: nothing to bring back after a restart.
             terminal_link.quit();
@@ -168,6 +172,34 @@ pub async fn run_on(
         }
     }
     Ok(())
+}
+
+/// Carries out what the update asked for.
+async fn apply(
+    effects: Vec<Effect>,
+    terminal: &mut Screen,
+    terminal_link: &mut Link,
+    client: &Client,
+    events: &mpsc::UnboundedSender<Event>,
+    projects: &[ProjectSummary],
+) {
+    for effect in effects {
+        match effect {
+            Effect::Tool(launch) if terminal_link.rex => {
+                split(launch, events);
+            }
+            Effect::Tool(launch) => {
+                if let Err(reason) = hand_over(terminal, launch).await {
+                    let _ = events.send(Event::Failed(reason));
+                }
+                // Leaving the screen cleared the status, and the tool
+                // may have replaced the resume record: say both again.
+                terminal_link.forget();
+            }
+            Effect::NewTab(argv) => new_tab(argv, events),
+            effect => perform(client, effect, events, projects),
+        }
+    }
 }
 
 /// The terminal's tab, status and resume record, kept in step with the
@@ -261,6 +293,107 @@ fn new_tab(argv: Vec<String>, events: &mpsc::UnboundedSender<Event>) {
     run_rex(words, events.clone());
 }
 
+/// Whether the person is using the TUI, as the server last heard it.
+struct Presence {
+    focused: bool,
+    /// The thread named as on screen.
+    viewing: Option<ThreadId>,
+    skip_when_visible: bool,
+}
+
+impl Presence {
+    /// The person just started `bot`, so it starts focused.
+    fn start(client: &Client, model: &Model, skip_when_visible: bool) -> Self {
+        let mut presence = Self {
+            focused: true,
+            viewing: None,
+            skip_when_visible,
+        };
+        presence.tell(client, model);
+        presence
+    }
+
+    /// Notes what `event` says about focus. Returns whether to tell the
+    /// server: on a change of focus, and on input, which keeps a focus from
+    /// going idle.
+    fn hears(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Focus(focused) => {
+                self.focused = *focused;
+                true
+            }
+            Event::Key(_) | Event::Mouse(_) | Event::Paste(_) => {
+                self.focused = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn wanted_viewing(&self, model: &Model) -> Option<ThreadId> {
+        if self.skip_when_visible {
+            model.thread()
+        } else {
+            None
+        }
+    }
+
+    /// Tells the server. The client drops repeats and holds a focus to one
+    /// report a second.
+    fn tell(&mut self, client: &Client, model: &Model) {
+        self.viewing = self.wanted_viewing(model);
+        let presence = if self.focused {
+            botd_client::protocol::Presence::Focused
+        } else {
+            botd_client::protocol::Presence::Background
+        };
+        client.report_presence(presence, self.viewing);
+    }
+}
+
+/// Passes on the notifications `[notifications]` asks for.
+fn forward_notices(
+    client: &Client,
+    notices: crate::notify::Notices,
+    events: mpsc::UnboundedSender<Event>,
+) {
+    let mut pushed = client.notifications();
+    tokio::spawn(async move {
+        loop {
+            match pushed.recv().await {
+                Ok(notice) if notices.wants(&notice) => {
+                    if events.send(Event::Notified(notice)).is_err() {
+                        return;
+                    }
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
+}
+
+/// Rings the bell and shows a desktop notification, as `[notifications]`
+/// says.
+fn show(notices: &crate::notify::Notices, notification: &botd_client::protocol::Notification) {
+    if notices.bell {
+        write_out("\x07");
+    }
+    if notices.desktop
+        && let Some(argv) = crate::notify::desktop(notification)
+    {
+        tokio::task::spawn_blocking(move || {
+            let _ = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .env_remove(TOKEN)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
+    }
+}
+
 /// The variable a terminal sets for the Program Resume Protocol.
 const TOKEN: &str = "OSC7577_TOKEN";
 
@@ -340,7 +473,8 @@ fn read_input(events: mpsc::UnboundedSender<Event>) {
                 Ok(event::Event::Mouse(mouse)) => Event::Mouse(mouse),
                 Ok(event::Event::Paste(text)) => Event::Paste(text),
                 Ok(event::Event::Resize(width, height)) => Event::Resize(width, height),
-                Ok(_) => continue,
+                Ok(event::Event::FocusGained) => Event::Focus(true),
+                Ok(event::Event::FocusLost) => Event::Focus(false),
                 Err(_) => return,
             };
             if events.send(event).is_err() {
@@ -424,6 +558,8 @@ impl Screen {
         // Optional: without them keys still reach every action.
         let _ = execute!(io::stdout(), EnableMouseCapture);
         let _ = execute!(io::stdout(), EnableBracketedPaste);
+        // Focus events tell the server when the person looks away.
+        let _ = execute!(io::stdout(), EnableFocusChange);
         // Shift-enter reaches the TUI only through the keyboard protocol
         // kitty, Ghostty, WezTerm, foot and Rex share. Without it, alt-enter
         // and ^j still start a new line.
@@ -457,6 +593,7 @@ fn restore() {
     let _ = execute!(
         io::stdout(),
         DisableBracketedPaste,
+        DisableFocusChange,
         DisableMouseCapture,
         LeaveAlternateScreen,
         ratatui::crossterm::cursor::Show
