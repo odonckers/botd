@@ -880,7 +880,7 @@ path = "~/work/side-project"
 default_model = "claude-personal/opus"
 ```
 
-A new session, an ask that runs in a project and a worker of a bot whose file names no model take the model of the project they start in, so `threads.default_model` set in an entry picks the profile. The server reads these layers when the thread starts, and `describe_server` answers them when a client names a project ([Defaults by project](./specs/wire/frames.md#defaults-by-project)). A thread that has started keeps its profile. A client that talks to a server without that field gets the server's own default model.
+A new session, an ask that runs in a project and a worker of a bot whose file names no model or model options, on a task with a project, take the model of the project they start in, so `threads.default_model` set in an entry picks the profile. The server reads these layers when the thread starts, and `describe_server` answers them when a client names a project ([Defaults by project](./specs/wire/frames.md#defaults-by-project)). A thread that has started keeps its profile. A client that talks to a server without that field gets the server's own default model.
 
 An error in an entry, such as a key that is not project-scoped, is an error in `config.toml`: it is reported with its file and line, and a server does not start with it. That differs from a project file, which botd ignores as a whole when it has an error. `bot config get` shows the entry's file and line as the layer a value came from. [Two Claude sign-ins, picked by folder](./harnesses.md#two-sign-ins-picked-by-folder) shows the entries in use.
 

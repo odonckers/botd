@@ -146,7 +146,8 @@ fn declare(
         profile,
         model: chosen.model,
         permission_mode: chosen.permission_mode,
-        follows_defaults: file.model.as_ref().and_then(ModelRef::parts).is_none(),
+        follows_defaults: file.model.as_ref().and_then(ModelRef::parts).is_none()
+            && file.model_options.is_none(),
         soul: declaration.soul.clone(),
         home: paths.bot_home(&declaration.name),
         access: declaration.access.clone(),

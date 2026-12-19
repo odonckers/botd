@@ -296,8 +296,7 @@ async fn read(
     }
 }
 
-/// The server, with each profile's sessions as they stand now.
-/// The server, with the defaults of `project` when the request names one.
+/// The server, with each profile's sessions as they stand now, and the defaults of `project` when the request names one.
 async fn describe(
     context: &Context,
     project: Option<ProjectSelector>,
@@ -314,17 +313,18 @@ async fn describe(
             context.flags.clone(),
             info.profiles.clone(),
         );
-        info.defaults = tokio::task::spawn_blocking(move || {
+        // A configuration that does not load now leaves the last valid one
+        // in force, as for the rest of the server, so a bad edit never stops
+        // a new thread from starting: it takes the global defaults.
+        let loaded = tokio::task::spawn_blocking(move || {
             crate::info::project_defaults(&paths, &flags, &root, &profiles)
         })
         .await
-        .map_err(|e| (ErrorCode::Internal, e.to_string()))?
-        .map_err(|e| {
-            (
-                ErrorCode::Internal,
-                format!("loading the configuration: {e}"),
-            )
-        })?;
+        .map_err(|e| (ErrorCode::Internal, e.to_string()))?;
+        match loaded {
+            Ok(defaults) => info.defaults = defaults,
+            Err(e) => tracing::warn!("project defaults: the configuration does not load: {e}"),
+        }
     }
     for profile in &mut info.profiles {
         let count = context.engine.sessions(&profile.profile);

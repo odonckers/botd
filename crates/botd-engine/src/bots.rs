@@ -72,7 +72,7 @@ pub struct BotDecl {
     pub profile: ProfileId,
     pub model: ModelSelection,
     pub permission_mode: PermissionMode,
-    /// The bot's file names no model, so its workers take the defaults of
+    /// The bot's file names no model or model options, so its workers take the defaults of
     /// the project they serve (see [`ProjectModels`]) and the thread of the
     /// bot itself takes the server's.
     pub follows_defaults: bool,

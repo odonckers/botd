@@ -123,12 +123,16 @@ impl Engine {
         // is tried, so a try after one that died halfway starts no second.
         let thread = ThreadId::from_uuid(caller.mint("worker"));
         let project = found.project().unwrap_or(caller.view.project);
-        // A bot whose file names no model starts the workers of a project
-        // on the model its folder gives it, as a session there would.
-        let (profile, model) = self
-            .project_model(&caller.decl, project)
-            .await
-            .unwrap_or_else(|| (caller.view.profile.clone(), caller.view.model.clone()));
+        // A bot whose file names no model starts the workers of a task's
+        // project on the model its folder gives it, as a session there
+        // would. A task with no project runs in the bot's home, which no
+        // folder entry is meant for.
+        let followed = match found.project() {
+            Some(project) => self.project_model(&caller.decl, project).await,
+            None => None,
+        };
+        let (profile, model) =
+            followed.unwrap_or_else(|| (caller.view.profile.clone(), caller.view.model.clone()));
         let spec = ThreadSpec {
             project,
             title: call
