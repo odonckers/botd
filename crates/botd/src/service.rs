@@ -1,4 +1,4 @@
-//! `botd service install` and `botmemd service install|uninstall`: user
+//! `botd service install|restart` and `botmemd service install|uninstall`: user
 //! services for the daemons, a systemd user unit on Linux and a launchd
 //! agent on macOS.
 
@@ -33,6 +33,11 @@ impl Unit {
     }
 
     fn label(self) -> String {
+        format!("sh.botd.{}", self.name())
+    }
+
+    /// The launchd label botd 0.1 installed under, before the rename.
+    fn old_label(self) -> String {
         format!("dev.usetty3.{}", self.name())
     }
 
@@ -56,6 +61,9 @@ pub enum Service {
     /// launchd agent on macOS. botmemd's is registered too, unless
     /// `memory.server` names another memory server. Prints how to start them.
     Install,
+    /// Restart the installed services, botd's and botmemd's, so they run
+    /// the installed version with the settings that apply only at start.
+    Restart,
 }
 
 #[derive(Subcommand)]
@@ -92,7 +100,9 @@ fn report(program: &str, result: Result<(), Failed>) -> ExitCode {
 
 /// `botd service install`.
 pub fn service(command: &Service, flags: &[String]) -> ExitCode {
-    let Service::Install = command;
+    if let Service::Restart = command {
+        return report("botd", restart());
+    }
     let memory_server = match crate::serve::load("botd", flags) {
         Ok((_, effective)) => effective.config.memory.server,
         Err(code) => return code,
@@ -134,9 +144,49 @@ pub fn memory_service(command: &MemoryService) -> ExitCode {
     )
 }
 
+/// Restarts each unit that is installed, starting it if it was stopped.
+fn restart() -> Result<(), Failed> {
+    let home = home()?;
+    let installed: Vec<Unit> = [Unit::Botmemd, Unit::Botd]
+        .into_iter()
+        .filter(|unit| unit.path(&home).exists())
+        .collect();
+    if installed.is_empty() {
+        return Err("no service is installed; run botd service install first".to_owned());
+    }
+    for unit in installed {
+        let mut command = if cfg!(target_os = "macos") {
+            let uid = rustix::process::getuid().as_raw();
+            let mut c = Command::new("launchctl");
+            c.args(["kickstart", "-k"])
+                .arg(format!("gui/{uid}/{}", unit.label()));
+            c
+        } else {
+            let mut c = Command::new("systemctl");
+            c.args(["--user", "restart"])
+                .arg(format!("{}.service", unit.name()));
+            c
+        };
+        let status = command
+            .status()
+            .map_err(|e| format!("restarting {}: {e}", unit.name()))?;
+        if !status.success() {
+            return Err(format!(
+                "restarting {} failed; is its service loaded? botd service install prints how to start it",
+                unit.name()
+            ));
+        }
+        println!("restarted {}", unit.name());
+    }
+    Ok(())
+}
+
 /// Writes the unit and prints how to start it.
 fn install(unit: Unit, exe: &Path) -> Result<(), Failed> {
     let home = home()?;
+    if cfg!(target_os = "macos") {
+        remove_old_launchd(unit, &home);
+    }
     let path = unit.path(&home);
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
     let (text, start) = if cfg!(target_os = "macos") {
@@ -151,6 +201,24 @@ fn install(unit: Unit, exe: &Path) -> Result<(), Failed> {
     println!("wrote {}", path.display());
     println!("start it with:\n  {start}");
     Ok(())
+}
+
+/// Stops and removes the launch agent botd 0.1 installed under its old
+/// label, so the renamed one does not run beside it.
+fn remove_old_launchd(unit: Unit, home: &Path) {
+    let old = home.join(format!("Library/LaunchAgents/{}.plist", unit.old_label()));
+    if !old.exists() {
+        return;
+    }
+    let uid = rustix::process::getuid().as_raw();
+    let _ = Command::new("launchctl")
+        .arg("bootout")
+        .arg(format!("gui/{uid}"))
+        .arg(&old)
+        .status();
+    if std::fs::remove_file(&old).is_ok() {
+        println!("removed {}", old.display());
+    }
 }
 
 /// Stops the service, if the service manager runs it, and removes the
