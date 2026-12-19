@@ -755,6 +755,24 @@ impl Engine {
         Ok(pruned.steps)
     }
 
+    /// Records a step the daemon itself took, outside any command: what the
+    /// server did, such as a notification it sent. The step is the daemon's
+    /// and goes through the recorder's queue, so this never waits.
+    pub fn record_daemon_step(
+        &self,
+        kind: StepKind,
+        summary: String,
+        body: serde_json::Value,
+        thread: Option<ThreadId>,
+    ) {
+        let step =
+            NewStep::point(self.shared.identity.daemon_origin(&[]), kind, summary).with_body(body);
+        self.shared.steps.record(match thread {
+            Some(thread) => step.on_thread(thread),
+            None => step,
+        });
+    }
+
     /// Sets `store.inline_limit`: the largest step body kept in its row.
     /// It applies to bodies written after this returns.
     pub fn set_inline_limit(&self, bytes: usize) {
