@@ -1,0 +1,7 @@
+# The image builds from the sources only.
+target/
+site/
+**/node_modules/
+.git/
+docker/.env
+docker/data/

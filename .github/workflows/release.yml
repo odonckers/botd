@@ -15,6 +15,8 @@
 # 5. Waits for a second approval of the `release` environment.
 # 6. Pushes Formula/botd.rb to the Homebrew tap, odonckers/homebrew-tap.
 # 7. Publishes every crate to crates.io.
+# 8. Pushes the container image, ghcr.io/odonckers/botd, for Intel and Arm,
+#    tagged with the version and latest, from the Linux binaries of step 3.
 #
 # The `release` environment, and the RELEASE_DEPLOY_KEY, TAP_DEPLOY_KEY and
 # CARGO_REGISTRY_TOKEN secrets in it, come from odonckers/infra. See
@@ -175,6 +177,52 @@ jobs:
           git add Formula/botd.rb
           git commit -m "botd $VERSION"
           git push origin HEAD
+
+  image:
+    name: Push the container image
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          pattern: botd-linux-*
+          merge-multiple: true
+      # docker/Dockerfile copies dist/<arch>/ when BINARIES is prebuilt.
+      - name: Unpack the Linux binaries
+        run: |
+          for pair in x64:amd64 arm64:arm64; do
+            mkdir -p "dist/${pair#*:}"
+            tar -xzf "release/botd-linux-${pair%:*}.tar.gz" -C "dist/${pair#*:}"
+          done
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: BINARIES=prebuilt
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ needs.version.outputs.version }}
+            ghcr.io/${{ github.repository }}:latest
+          push: true
 
   crates:
     name: Publish to crates.io
