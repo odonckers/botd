@@ -1203,7 +1203,8 @@ ael.Operation(ref.component("server"), "notify") {
     effects = ["io"]
     post = [
         "Nothing leaves the machine unless the user configured a `command` or `webhook` notifier."
-        "A notification that no notifier delivered is still in the decision queue, and the failure is shown on the next front end that attaches."
+        "A notification that no notifier delivered is still in the decision queue, and the failure is a `notify.failed` step in the activity log that names the kind of notifier, never what it printed or where it posted."
+        "With no notifier configured only the front ends are told, and nothing is recorded for a notification none took."
     ]
     preserves = [ref.invariant("notifications_never_answer"), ref.invariant("decision_queue_is_complete")]
     satisfies = [ref.requirement("asks_find_the_user")]
@@ -1211,7 +1212,7 @@ ael.Operation(ref.component("server"), "notify") {
 
 ael.Config(ref.component("server"), "notify") {
     title = "The `[notify]` table"
-    statement = "`events` (which events to notify about, as in `[notifications]`), `idle_after` (how long without input before a focused front end counts as idle, default `5m`), and `notifiers`, an ordered list of tables, each with `kind` (`system`, `command` or `webhook`), `events`, and for `command` its `command` array, for `webhook` its `url` and `secret` (a key marked secret). The default is one `system` notifier. The client's `[notifications]` keys keep deciding how a front end in use shows what it is sent: bell, desktop notification and whether to skip the thread on screen."
+    statement = "`events` (which events to notify about, as in `[notifications]`), `idle_after` (how long without input before a focused front end counts as idle, default `5m`), and `notifiers`, an ordered list of tables, each with `kind` (`system`, `command` or `webhook`), `events`, and for `command` its `command` array, for `webhook` its `url` and `secret` (the path of a file that holds the secret, or the name of an environment variable: never the secret itself). The whole `notifiers` value is shown redacted, since a `url` may carry a token. The default is one `system` notifier. The client's `[notifications]` keys keep deciding how a front end in use shows what it is sent: bell, desktop notification and whether to skip the thread on screen."
     set_at = "dynamic"
 }
 

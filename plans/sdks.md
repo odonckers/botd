@@ -110,7 +110,7 @@ One set of checks covers every package, so a package in a fifth language can pro
 
 botd is Rust only, so the other languages live together in `odonckers/botd-sdk`, one folder each, pinned to one botd commit. Moving the pin regenerates the types in every language at once. The Raycast extension moves onto the TypeScript client.
 
-Rust, TypeScript, Python and Go come first because they cover the front ends people build most: terminal tools, desktop and web apps, scripts and services. Swift and Kotlin can follow for native apps on Apple devices and Android.
+Rust, TypeScript, Python and Go come first because they cover the front ends people build most: terminal tools, desktop and web apps, scripts and services. Swift comes next, for an iPhone app that reaches your daemons and runs [Bitloop](./bitloop.md) for quick chats. Kotlin can follow for Android.
 
 ## In what order
 

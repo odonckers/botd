@@ -315,6 +315,7 @@ The kinds:
 | `bot.access_refused` | An agent of a bot asked to reach another bot, to write one, or to change a setting, a bot file or a soul with `bot`, and its `[access]` table did not allow it, or a chain of bots passed `max_hops`. The summary says which key would allow it. |
 | `config.changed` | A setting, a bot file, a preset or a soul was changed, by you or by an agent of a bot with `bot config set`, `bot config unset` or `bot soul edit`. The body holds the file, the key and the diff, and the step is by whoever made the change. A secret's value is never in the diff. |
 | `command.refused` | A command the server did not accept, and why. |
+| `notify.sent`, `notify.failed` | A notification went to a front end in use, a registered notifier or a configured notifier, or a notifier failed or none took it. The body holds the notification and where it went. |
 | `log.pruned`, `log.dropped` | A prune, or steps dropped while the database was away. |
 | `event.<type>` | A domain event, such as `event.turn_settled`. |
 

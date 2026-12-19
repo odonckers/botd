@@ -35,6 +35,9 @@ The client picks `id`, and must not reuse it on a connection while that request 
 | `query_activity` | `query` | Reads the activity log as the connection's role: filtered rows or spans, one row in full, or read-only SQL. See [Reading the activity log](#reading-the-activity-log). |
 | `agent_command` | `tool`, `arguments` | An agent runs one of the commands of `bot` as the bot it runs for. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
 | `prune_activity` | `before` | Deletes the steps recorded before an instant, which is a duration ago, a date or an RFC 3339 instant, and the body files no step or event names any more. Never events. An operator only. See [Reading the activity log](#reading-the-activity-log). |
+| `report_presence` | `presence`, `viewing` (optional) | Tells the server whether this front end is in use. See [Wire notifications](./notifications.md#presence). |
+| `register_notifier` | `events` (optional) | Registers the connection to receive notifications when no front end is in use. See [Wire notifications](./notifications.md#notifier-registration). |
+| `unregister_notifier` | | Ends the registration. |
 
 A command id the server has already seen returns the first outcome and changes nothing. A client whose command has an unknown outcome sends it again under the same id.
 
@@ -235,6 +238,7 @@ The server's answer to the client's hello. See [Wire framing](./framing.md#hello
 | `activity` | `query_activity` | `answer`, what the activity log holds for the query. See [Reading the activity log](#reading-the-activity-log). |
 | `pruned` | `prune_activity` | `steps`, how many steps were deleted. |
 | `command_result` | `agent_command` | `result`, what the tool answered. See [Commands of a bot's agent](#commands-of-a-bots-agent). |
+| `presence_reported`, `notifier_registered`, `notifier_unregistered` | `report_presence`, `register_notifier`, `unregister_notifier` | Nothing. |
 
 In a `server` response, each profile carries `sessions`, optional: `running`, how many sessions the profile runs now, and `max`, how many it may run at once (`profiles.<profile>.max_sessions`). A server that does not report them leaves it out.
 
@@ -380,6 +384,14 @@ The server ended a subscription, and the client must take it again from a snapsh
 | --- | --- |
 | `behind` | The client fell too far behind, and the server stopped buffering for it. |
 | `too_large` | An event did not fit in a frame. A new snapshot leaves out what did not fit, or the subscribe request fails with `too_large`. |
+
+### notification
+
+```json
+{"type":"notification","notification":{"event":"decision","at":1780308001123,"title":"scout needs your answer"}}
+```
+
+Something waits on the person, or another event they asked to hear about happened. Ephemeral: never stored or sequenced. See [Wire notifications](./notifications.md).
 
 ### heartbeat
 

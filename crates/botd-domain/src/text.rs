@@ -45,6 +45,17 @@ pub const INBOX_LIMIT: usize = TEXT_LIMIT + 2_000;
 /// never refused for the lines an approval adds.
 pub const APPROVAL_LIMIT: usize = INBOX_LIMIT + 2_000;
 
+/// At most `limit` characters of `text`, ending in an ellipsis where it was
+/// cut.
+pub fn clip(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let mut clipped: String = text.chars().take(limit.saturating_sub(1)).collect();
+    clipped.push('…');
+    clipped
+}
+
 /// Which text a limit is on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -206,6 +217,14 @@ pub fn title_of(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipping_counts_characters_not_bytes() {
+        let text = "é".repeat(10);
+        assert_eq!(clip(&text, 10), text);
+        assert_eq!(clip(&text, 4).chars().count(), 4);
+        assert!(clip(&text, 4).ends_with('…'));
+    }
 
     #[test]
     fn a_title_is_the_first_line_cut_short() {

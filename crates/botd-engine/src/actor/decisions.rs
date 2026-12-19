@@ -69,7 +69,7 @@ impl Actor {
                 question: format!(
                     "{} read a thought you handed it and has not filed it: \"{}\"",
                     bot.name(),
-                    bots::clip(c.text().lines().next().unwrap_or(""), THOUGHT_SHOWN)
+                    botd_domain::clip(c.text().lines().next().unwrap_or(""), THOUGHT_SHOWN)
                 ),
                 raise: Raise::Attention {
                     cause: Attention::CaptureUnfiled { capture },

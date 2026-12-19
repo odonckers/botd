@@ -30,6 +30,7 @@ impl Frame for ServerFrame {
         "event",
         "delta",
         "resync",
+        "notification",
         "heartbeat",
     ];
 }
@@ -52,6 +53,9 @@ pub const METHODS: &[&str] = &[
     "submit_task",
     "read_task",
     "capture",
+    "report_presence",
+    "register_notifier",
+    "unregister_notifier",
 ];
 
 /// A frame read off the stream.

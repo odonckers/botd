@@ -21,6 +21,7 @@ mod connection;
 mod hub;
 mod info;
 mod live;
+mod notify;
 mod summary;
 mod tasks;
 pub mod watch;
@@ -371,6 +372,9 @@ pub struct Server {
     context: connection::Context,
     /// The hub's task, which holds the engine until it ends.
     hub: tokio::task::JoinHandle<()>,
+    /// `[notify]`, which the hub reads and a reload of the configuration
+    /// replaces.
+    notify: tokio::sync::watch::Sender<notify::Settings>,
     ledger: Arc<ProcessLedger>,
     /// The database, stopped after the engine has.
     database: Database,
@@ -392,6 +396,7 @@ struct Booted {
     info: Info,
     hub: HubSender,
     hub_task: tokio::task::JoinHandle<()>,
+    notify: tokio::sync::watch::Sender<notify::Settings>,
     listener: UnixListener,
     record: PathBuf,
     bot_files: Arc<bots::BotFiles>,
@@ -442,6 +447,7 @@ impl Server {
                     flags: Vec::new(),
                 },
                 hub: booted.hub_task,
+                notify: booted.notify,
                 engine: booted.engine,
                 listener: booted.listener,
                 ledger,
@@ -539,8 +545,10 @@ impl Server {
             unrecovered = ?boot.unrecovered,
             "the engine started"
         );
-        match Self::attach(paths, &engine, socket).await {
+        let (notify, settings_rx) = tokio::sync::watch::channel(notify::Settings::of(config));
+        match Self::attach(paths, &engine, settings_rx, socket).await {
             Ok((hub, hub_task, listener, record)) => Ok(Booted {
+                notify,
                 bot_files: bots::BotFiles::new(paths, &info, &engine, settings),
                 engine,
                 info,
@@ -562,6 +570,7 @@ impl Server {
     async fn attach(
         paths: &XdgPaths,
         engine: &Engine,
+        settings: tokio::sync::watch::Receiver<notify::Settings>,
         socket: &Path,
     ) -> Result<
         (
@@ -572,7 +581,7 @@ impl Server {
         ),
         ServeError,
     > {
-        let (hub, hub_task) = hub::start(engine.clone())
+        let (hub, hub_task) = hub::start(engine.clone(), settings)
             .await
             .map_err(ServeError::Engine)?;
         let (listener, record) = bind(paths, socket)?;
@@ -611,6 +620,7 @@ impl Server {
             self.engine.clone(),
             self.info.clone(),
             Arc::clone(&self.bot_files),
+            self.notify.clone(),
         )
     }
 
