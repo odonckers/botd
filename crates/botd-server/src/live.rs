@@ -10,6 +10,7 @@ use botd_engine::{ActivityConfig, Engine};
 
 use crate::bots::BotFiles;
 use crate::info::Info;
+use crate::notify::Settings;
 
 /// How the activity log is kept: where a large body goes, how large is
 /// large, and the secret values that never reach a step or an event.
@@ -89,18 +90,29 @@ fn credential_file(path: &Path) -> Option<String> {
 }
 
 /// The keys the server applies while it runs, from a configuration loaded
-/// again: `store.inline_limit`, and the defaults a thread takes, which a bot
+/// again: `store.inline_limit`, the `[notify]` table, and the defaults a thread takes, which a bot
 /// whose file leaves a model unsaid takes too.
 #[derive(Clone)]
 pub struct LiveKeys {
     engine: Engine,
     info: Info,
     bots: Arc<BotFiles>,
+    notify: tokio::sync::watch::Sender<Settings>,
 }
 
 impl LiveKeys {
-    pub(crate) const fn new(engine: Engine, info: Info, bots: Arc<BotFiles>) -> Self {
-        Self { engine, info, bots }
+    pub(crate) fn new(
+        engine: Engine,
+        info: Info,
+        bots: Arc<BotFiles>,
+        notify: tokio::sync::watch::Sender<Settings>,
+    ) -> Self {
+        Self {
+            engine,
+            info,
+            bots,
+            notify,
+        }
     }
 
     /// Applies the live keys of `config`. A step written from now on follows
@@ -110,6 +122,7 @@ impl LiveKeys {
         self.engine.set_inline_limit(inline_limit(config));
         self.info.reload(config);
         self.bots.reload(config).await;
+        self.notify.send_replace(Settings::of(config));
     }
 }
 

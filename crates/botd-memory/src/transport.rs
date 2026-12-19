@@ -2,7 +2,6 @@
 //! over TCP to a loopback address, and the token file a TCP server needs.
 
 use std::fmt::Write as _;
-use std::net::IpAddr;
 use std::path::PathBuf;
 
 use botd_domain::BotName;
@@ -67,9 +66,7 @@ impl Route {
                 .map_err(|_| format!("{url}: `{port}` is not a port"))?,
             None => 80,
         };
-        let loopback = host.eq_ignore_ascii_case("localhost")
-            || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-        if !loopback {
+        if !botd_domain::is_loopback_host(host) {
             return Err(format!(
                 "{url}: plain http:// is only for a loopback address, and this build cannot \
                  reach a memory server over HTTPS yet"

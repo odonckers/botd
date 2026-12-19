@@ -22,6 +22,16 @@ enum Cause {
     Activity,
 }
 
+/// What one event did to the shell.
+#[derive(Default)]
+pub(crate) struct Update {
+    /// What clients of the shell are told.
+    pub(crate) changes: Vec<ShellChange>,
+    /// The tasks the event moved into `done` or `failed`, from any other
+    /// phase or from none.
+    pub(crate) ended: Vec<TaskSummary>,
+}
+
 /// The summaries as of the last folded event.
 #[derive(Default)]
 pub(crate) struct Shell {
@@ -51,13 +61,8 @@ impl Shell {
     /// Brings the summaries of `event`'s stream up to `model`, which has
     /// folded it, and returns what changed. `at` is when the event was
     /// recorded, which an entry that opens with it is raised at.
-    pub(crate) fn update(
-        &mut self,
-        model: &ReadModel,
-        event: &Event,
-        at: Timestamp,
-    ) -> Vec<ShellChange> {
-        let mut changes = Vec::new();
+    pub(crate) fn update(&mut self, model: &ReadModel, event: &Event, at: Timestamp) -> Update {
+        let mut out = Update::default();
         match event {
             Event::Project { project, .. } => {
                 let now = model
@@ -72,10 +77,12 @@ impl Shell {
                 match now {
                     Some(summary) if self.projects.get(project) != Some(&summary) => {
                         self.projects.insert(*project, summary.clone());
-                        changes.push(ShellChange::ProjectUpserted { project: summary });
+                        out.changes
+                            .push(ShellChange::ProjectUpserted { project: summary });
                     }
                     None if self.projects.remove(project).is_some() => {
-                        changes.push(ShellChange::ProjectRemoved { project: *project });
+                        out.changes
+                            .push(ShellChange::ProjectRemoved { project: *project });
                     }
                     _ => {}
                 }
@@ -93,10 +100,10 @@ impl Shell {
                 match now {
                     Some(summary) if self.bots.get(bot) != Some(&summary) => {
                         self.bots.insert(*bot, summary.clone());
-                        changes.push(ShellChange::BotUpserted { bot: summary });
+                        out.changes.push(ShellChange::BotUpserted { bot: summary });
                     }
                     None if self.bots.remove(bot).is_some() => {
-                        changes.push(ShellChange::BotRemoved { bot: *bot });
+                        out.changes.push(ShellChange::BotRemoved { bot: *bot });
                     }
                     _ => {}
                 }
@@ -104,33 +111,34 @@ impl Shell {
                 // removed: they end with it, and are history. An event
                 // moves the task it names.
                 if let Some(task) = event.task() {
-                    self.task(model, *bot, task, Cause::Record, &mut changes);
+                    self.task(model, *bot, task, Cause::Record, &mut out);
                 }
             }
             Event::Thread { thread, .. } => {
                 let Some(state) = model.thread(*thread) else {
-                    return changes;
+                    return out;
                 };
                 let summary = summarize(state);
                 if self.threads.get(thread) != Some(&summary) {
                     self.threads.insert(*thread, summary.clone());
-                    changes.push(ShellChange::ThreadUpserted { thread: summary });
+                    out.changes
+                        .push(ShellChange::ThreadUpserted { thread: summary });
                 }
-                let asked = self.queue_of(state, at, &mut changes);
+                let asked = self.queue_of(state, at, &mut out.changes);
                 // A task's summary holds its threads' activity, so a worker's
                 // event may change it, and so may a decision of the standing
                 // thread that opened or closed for a task.
                 let role = state.role();
                 if let (Some(bot), Some(task)) = (role.bot(), role.task()) {
-                    self.task(model, bot, task, Cause::Activity, &mut changes);
+                    self.task(model, bot, task, Cause::Activity, &mut out);
                 } else if let Some(bot) = role.standing_bot() {
                     for task in asked {
-                        self.task(model, bot, task, Cause::Activity, &mut changes);
+                        self.task(model, bot, task, Cause::Activity, &mut out);
                     }
                 }
             }
         }
-        changes
+        out
     }
 }
 
@@ -208,12 +216,18 @@ impl Shell {
         bot: BotId,
         task: TaskId,
         cause: Cause,
-        changes: &mut Vec<ShellChange>,
+        out: &mut Update,
     ) {
         let Some(bot) = model.bot(bot) else { return };
         let Some(found) = bot.task(task) else { return };
         let summary = self.summarize_task(model, bot, found);
-        let sent = match (self.tasks.insert(task, summary.clone()), cause) {
+        let before = self.tasks.insert(task, summary.clone());
+        if matches!(summary.phase, TaskPhase::Done | TaskPhase::Failed)
+            && before.as_ref().map(|b| b.phase) != Some(summary.phase)
+        {
+            out.ended.push(summary.clone());
+        }
+        let sent = match (before, cause) {
             (None, _) => true,
             (Some(before), Cause::Record) => before != summary,
             (Some(before), Cause::Activity) => {
@@ -224,7 +238,8 @@ impl Shell {
             }
         };
         if sent {
-            changes.push(ShellChange::TaskUpserted { task: summary });
+            out.changes
+                .push(ShellChange::TaskUpserted { task: summary });
         }
     }
 

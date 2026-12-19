@@ -95,6 +95,20 @@
       ]
     },
     {
+      "description": "Something waits on the person, or another event they asked to hear\nabout happened. Ephemeral: never stored or sequenced.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "notification"
+        }
+      },
+      "$ref": "#/$defs/NotificationFrame",
+      "required": [
+        "type"
+      ]
+    },
+    {
       "description": "Sent when the server has sent nothing else for the hello's\n`heartbeat_ms`. A client that hears nothing for three heartbeat\nintervals reconnects.",
       "type": "object",
       "properties": {
@@ -426,6 +440,67 @@
         "file_read",
         "tool",
         "other"
+      ]
+    },
+    "Ask": {
+      "description": "What waits on the person. It carries what a person needs to read the\nask and what a front end needs to find it, and never a way to answer.",
+      "oneOf": [
+        {
+          "description": "A decision an agent raised, or an attention item.",
+          "type": "object",
+          "properties": {
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "id": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "decision"
+            },
+            "question": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "question",
+            "choices"
+          ]
+        },
+        {
+          "description": "A harness approval or question.",
+          "type": "object",
+          "properties": {
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "request"
+            },
+            "question": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "question",
+            "choices"
+          ]
+        }
       ]
     },
     "Attachment": {
@@ -2336,6 +2411,104 @@
       "description": "The harness's own name for a thread's conversation, which the adapter\nneeds to resume it in a new process: a session id, a thread id, or for\nsome harnesses a file path. Opaque outside the adapter that issued it.",
       "type": "string"
     },
+    "Notification": {
+      "description": "One notification, as the server pushes it and as a `command` or\n`webhook` notifier receives it.",
+      "type": "object",
+      "properties": {
+        "ask": {
+          "description": "Present for `decision` only.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ask"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "description": "When it happened.",
+          "$ref": "#/$defs/Timestamp"
+        },
+        "bot": {
+          "description": "The name of the bot the event is about.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "description": "The task's summary, its failure reason, or a turn's failure message.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "event": {
+          "$ref": "#/$defs/NotifiedEvent"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "One line, at most 120 characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "at",
+        "title"
+      ]
+    },
+    "NotificationFrame": {
+      "description": "The `notification` frame.",
+      "type": "object",
+      "properties": {
+        "notification": {
+          "$ref": "#/$defs/Notification"
+        }
+      },
+      "required": [
+        "notification"
+      ]
+    },
+    "NotifiedEvent": {
+      "description": "What a server may notify about.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "task_finished",
+            "task_failed",
+            "turn_finished",
+            "turn_failed"
+          ]
+        },
+        {
+          "description": "Something waits on the person.",
+          "type": "string",
+          "const": "decision"
+        }
+      ]
+    },
     "Origin": {
       "description": "Where a fact came from: who wrote it, how it came in, and whom the\nauthor acts for.\n\nOnly the daemon makes one, from what it authenticated, through\n`Identity`. The fields are private and the constructors keep them\nconsistent: the author is never in its own `on_behalf_of`, the daemon is\nnever in it, an address is in it once, and it is never longer than\n`MAX_CHAIN`.",
       "type": "object",
@@ -3638,6 +3811,45 @@
             "kind",
             "capture",
             "bot"
+          ]
+        },
+        {
+          "description": "A `report_presence` request was taken.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "presence_reported"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A `register_notifier` request was taken.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notifier_registered"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "An `unregister_notifier` request was taken.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notifier_unregistered"
+            }
+          },
+          "required": [
+            "kind"
           ]
         }
       ]
