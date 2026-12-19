@@ -40,12 +40,15 @@ fn a_worker_is_offered_only_the_tools_it_may_call() {
         AgentTool::Configure,
         AgentTool::StartSession,
         AgentTool::ListSessions,
+        AgentTool::ReadSession,
+        AgentTool::MessageSession,
+        AgentTool::StopSession,
     ] {
         assert!(!Audience::Bot.tools().any(|offered| offered == tool));
     }
     assert_eq!(
         Audience::Bot.tools().count(),
-        AgentTool::ALL.len() - 3,
+        AgentTool::ALL.len() - 6,
         "every other tool is offered to a bot"
     );
     for tool in AgentTool::ALL.into_iter().filter(|tool| tool.on_endpoint()) {

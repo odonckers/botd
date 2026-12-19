@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use botd_domain::{
     Bot, BotId, Event, ProjectId, ReadModel, Task, TaskId, TaskOutcome, TaskPhase, Thread,
-    ThreadId, Timestamp, TurnId, TurnPhase,
+    ThreadId, ThreadState, Timestamp, TurnId, TurnPhase,
 };
 use botd_protocol::{
     AgentDecision, BotSummary, Decision, JournalEntry, ProjectSummary, ShellChange, ShellSnapshot,
@@ -338,10 +338,10 @@ fn summarize(thread: &Thread) -> ThreadSummary {
         let n = thread.turns().iter().filter(|t| phase(t.phase())).count();
         u32::try_from(n).unwrap_or(u32::MAX)
     };
-    let status = match thread.in_flight_turn().map(botd_domain::Turn::phase) {
-        Some(TurnPhase::WaitingOnUser) => ThreadStatus::Waiting,
-        Some(_) => ThreadStatus::Running,
-        None => ThreadStatus::Idle,
+    let status = match thread.state() {
+        ThreadState::Waiting => ThreadStatus::Waiting,
+        ThreadState::Running => ThreadStatus::Running,
+        ThreadState::Queued | ThreadState::Idle => ThreadStatus::Idle,
     };
     ThreadSummary {
         id: thread.id(),

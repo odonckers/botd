@@ -1,17 +1,19 @@
 //! What a bot's agent asks of plain sessions through `bot`, and what comes
 //! of it.
 //!
-//! Two tools, one per verb: `start_session` opens a session and
-//! `list_sessions` lists them. The engine checks a call against the
-//! `sessions` key of the bot the agent runs for before it does anything. A
-//! call carries no author: who asks is what the server knows of the
-//! connection.
+//! One tool per verb: `start_session` opens a session, `list_sessions` lists
+//! them, and `read_session`, `message_session` and `stop_session` reach one.
+//! The engine checks a call against the `sessions` key of the bot the agent
+//! runs for before it does anything. A call carries no author: who asks is
+//! what the server knows of the connection.
 
 use serde::{Deserialize, Serialize};
 
 use crate::id::{DecisionId, ThreadId, Timestamp};
 use crate::rejection::Rejection;
 use crate::text::TextField;
+use crate::thread::{LastOutcome, Thread, ThreadState};
+use crate::{HarnessContent, ItemContent};
 
 /// The name of the tool that opens a session.
 pub const START_SESSION: &str = "start_session";
@@ -82,4 +84,212 @@ pub struct SessionRow {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SessionList {
     pub sessions: Vec<SessionRow>,
+}
+
+/// The name of the tool that reads a session.
+pub const READ_SESSION: &str = "read_session";
+
+/// The name of the tool that sends a message into a session.
+pub const MESSAGE_SESSION: &str = "message_session";
+
+/// The name of the tool that stops a session's work.
+pub const STOP_SESSION: &str = "stop_session";
+
+/// How many messages `read_session` answers with when the call says no number.
+pub const READ_DEFAULT: usize = 20;
+
+/// The most messages `read_session` answers with.
+pub const READ_LIMIT: usize = 50;
+
+/// The most characters of one message `read_session` answers with.
+pub const READ_TEXT_LIMIT: usize = 1_500;
+
+/// The most characters of messages `read_session` answers with, as JSON
+/// writes them.
+pub const READ_BUDGET: usize = 12_000;
+
+/// What `read_session` is asked.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ReadSession {
+    /// The id of the plain session.
+    pub session: ThreadId,
+    /// How many messages at most: 1 to 50, and 20 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl ReadSession {
+    /// The number of messages asked for, or why it is not one.
+    pub fn count(&self) -> Result<usize, String> {
+        match self.limit {
+            None => Ok(READ_DEFAULT),
+            Some(n) if (1..=READ_LIMIT).contains(&n) => Ok(n),
+            Some(_) => Err(format!("The limit must be from 1 to {READ_LIMIT}.")),
+        }
+    }
+}
+
+/// What `message_session` is asked.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MessageSession {
+    /// The id of the plain session.
+    pub session: ThreadId,
+    /// The message, of at most 20,000 characters together with the line that
+    /// says which bot sent it.
+    pub text: String,
+}
+
+/// What `stop_session` is asked.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct StopSession {
+    /// The id of the plain session.
+    pub session: ThreadId,
+}
+
+/// Who said a message.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionRole {
+    User,
+    Assistant,
+}
+
+impl SessionRole {
+    /// The word the wire writes.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+/// One message of a session's transcript.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SessionMessage {
+    pub role: SessionRole,
+    pub text: String,
+    /// The text was longer than [`READ_TEXT_LIMIT`] and is cut.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+/// The session `read_session` describes.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SessionHeader {
+    pub id: ThreadId,
+    pub title: String,
+    /// The root of the project the session runs in.
+    pub project: String,
+    pub archived: bool,
+    /// Whether the bot that asks opened the session.
+    pub opened_by_you: bool,
+    pub state: ThreadState,
+    /// How the last turn that ended ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_outcome: Option<LastOutcome>,
+}
+
+/// What `read_session` answers: the session and its latest messages.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SessionRead {
+    pub session: SessionHeader,
+    /// Oldest first.
+    pub messages: Vec<SessionMessage>,
+    /// How many messages the answer leaves out, over the limit or the budget.
+    pub omitted: usize,
+}
+
+impl SessionRead {
+    /// The session `thread` holds, as `read_session` shows it to a bot with
+    /// `count` messages at most. `project` is the root of the session's
+    /// project.
+    pub fn of(thread: &Thread, project: String, opened_by_you: bool, count: usize) -> Self {
+        let said: Vec<(SessionRole, &str)> = thread
+            .items()
+            .iter()
+            .filter_map(|item| match item.content() {
+                ItemContent::UserMessage(m) => Some((SessionRole::User, m.text.as_str())),
+                ItemContent::Harness(HarnessContent::AssistantMessage { text }) => {
+                    Some((SessionRole::Assistant, text.as_str()))
+                }
+                ItemContent::Harness(_) => None,
+            })
+            .collect();
+        let mut kept = Vec::new();
+        let mut used = 0;
+        for (role, text) in said.iter().rev().take(count) {
+            let cut = text.chars().count() > READ_TEXT_LIMIT;
+            let text: String = text.chars().take(READ_TEXT_LIMIT).collect();
+            let size = serde_json::to_string(&text).map_or(usize::MAX, |t| t.len());
+            if used + size > READ_BUDGET {
+                break;
+            }
+            used += size;
+            kept.push(SessionMessage {
+                role: *role,
+                text,
+                truncated: cut,
+            });
+        }
+        let omitted = said.len() - kept.len();
+        kept.reverse();
+        Self {
+            session: SessionHeader {
+                id: thread.id(),
+                title: thread.title().to_owned(),
+                project,
+                archived: thread.is_archived(),
+                opened_by_you,
+                state: thread.state(),
+                last_outcome: thread.last_outcome(),
+            },
+            messages: kept,
+            omitted,
+        }
+    }
+}
+
+/// What `read_session` did.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum ReadAnswer {
+    /// The session and its latest messages.
+    Read(SessionRead),
+    /// The call waits for the person's yes in the decision queue, which holds
+    /// the whole step.
+    Waiting { decision: DecisionId },
+}
+
+/// What `message_session` did.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum MessageAnswer {
+    /// The message is queued in the session. The same text from the same
+    /// turn is one message.
+    Queued,
+    /// The call waits for the person's yes in the decision queue.
+    Waiting { decision: DecisionId },
+}
+
+/// What `stop_session` did.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum StopAnswer {
+    /// Something ran, waited or was open, and no longer does.
+    Stopped,
+    /// Nothing ran, waited or was open. Nothing changed.
+    NothingToStop,
+    /// The call waits for the person's yes in the decision queue.
+    Waiting { decision: DecisionId },
 }

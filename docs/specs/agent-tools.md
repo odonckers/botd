@@ -250,7 +250,7 @@ The count is read from the turn the call is made in, so a call made when the thr
 
 ## Tools through `bot`
 
-Three tools are not on the endpoint: `configure`, `start_session` and `list_sessions`. An agent reaches them by running `bot` from its shell, and the `bot` command sends the daemon one [`agent_command` request](./wire/frames.md#commands-of-a-bots-agent) with the tool's name and arguments. The server tells the caller apart from you by the process the connection comes from, the way it tells an agent's thread: the process is one the daemon started for a thread, so the call is that thread's bot acting. The server hands the call to the same code the endpoint calls, as the bot's own thread in a turn, so each command has the audience, the checks, the held steps and the one error type of any tool. Only the bot's own thread runs them: a worker is refused, in words that fit a command. The origin of what a command writes is the same as for a tool call, the bot's address as author, with `via` of `tool`, and each is a step in `bot log`.
+Six tools are not on the endpoint: `configure`, `start_session`, `list_sessions`, `read_session`, `message_session` and `stop_session`. An agent reaches them by running `bot` from its shell, and the `bot` command sends the daemon one [`agent_command` request](./wire/frames.md#commands-of-a-bots-agent) with the tool's name and arguments. The server tells the caller apart from you by the process the connection comes from, the way it tells an agent's thread: the process is one the daemon started for a thread, so the call is that thread's bot acting. The server hands the call to the same code the endpoint calls, as the bot's own thread in a turn, so each command has the audience, the checks, the held steps and the one error type of any tool. Only the bot's own thread runs them: a worker is refused, in words that fit a command. The origin of what a command writes is the same as for a tool call, the bot's address as author, with `via` of `tool`, and each is a step in `bot log`.
 
 ### configure
 
@@ -274,6 +274,54 @@ The caller's bot needs `sessions` of `start` or `manage`, and the refusal names 
 
 An agent runs `bot sessions`. It takes no arguments and answers `{"sessions":[…]}`: the newest 100 plain sessions that are not archived, newest activity first, each with its `id`, `title`, `project` (the root of the project) and `last_activity_at`. It needs `sessions` of `manage`, and the refusal names the key. `start_session` in `ask_before` never holds it, because it changes nothing.
 
+### Reaching a session
+
+`read_session`, `message_session` and `stop_session` act on one plain session, the one `session` names: its id, whole, as `bot sessions` prints it. They are the commands `bot session show`, `bot session send` and `bot session stop`. A plain session is a thread with no bot and no task. A bot's standing thread and a worker thread are not sessions, and no call reaches one: `session` for such a thread is refused as it is for an id no thread has, so the answer never says whether a thread exists that the caller may not reach.
+
+What the caller's bot may reach is its `sessions` key:
+
+| `sessions` | Reaches |
+| --- | --- |
+| `none` | No session. |
+| `start` | The plain sessions the bot opened with `start_session`, which record the bot as `opened_by`. |
+| `manage` | Every plain session, whoever opened it, archived ones included. |
+
+A call that reaches nothing is refused, and the sentence names the key that would allow it. Under `start` a session that is not the bot's own, a session that does not exist and a thread that is not a plain session are refused in the same words, so a bot that may reach only its own sessions learns nothing of the others. Under `manage` an id that is no plain session, including a thread whose role this botd does not know, is refused as one nobody has. Every one of these refusals is a step in the bot's thread, as for `start_session`. Each tool needs the bot's own thread: a worker is refused.
+
+Each tool is a step of `ask_before` of its own name: `read_session`, `message_session` and `stop_session`. A held call answers `{"result":"waiting","decision":…}`, as `start_session` does, and its approval shows the bot, the session's id, title and project and, for a message, the text whole. The step is done when the person approves, with the bot's access and the session as they are then: it is not done when the session is no longer one the bot may reach, is no longer a plain session, or has another title or project than the approval showed. What the session is doing is not part of what the person approved, so a session that finished meanwhile does not refuse the step. The thread reads what came of the step in its inbox, as for every held step, and for `read_session` that is the answer the call would have given.
+
+Every one of the three answers is an object with a `result` that says which answer it is: `read`, `queued`, `stopped` or `nothing_to_stop`, or `waiting`.
+
+### read_session
+
+An agent runs `bot session show <session>`.
+
+| Argument | Meaning |
+| --- | --- |
+| `session` | The id of the session. |
+| `limit` | How many messages at most. Optional. At least 1 and at most 50, and 20 by default. |
+
+It answers `{"result":"read","session":{…},"messages":[…],"omitted":n}`. `session` holds the `id`, `title`, `project` (the root of its project), `archived`, `opened_by_you` and `state`, which is `running` while a turn has started and has not ended, `waiting` while that turn waits for the person, `queued` when no turn runs and a turn or a message waits for one, including a message another bot sent that has not been delivered yet, and `idle` otherwise, and `last_outcome` once a turn has ended: `completed`, `failed`, `interrupted` or `cancelled`, each the phase the turn ended in. `messages` are the latest messages of the transcript, oldest first, each with a `role` of `user` or `assistant` and its `text`. They are what was said: the commands, file changes, tool calls and reasoning between them are not part of it. A message of the person and one that a bot sent are both `user`, and a bot's reads as its first line says. A text over 1,500 characters is cut there and has `"truncated":true`. The texts together are at most 12,000 characters as JSON writes them, where a quote or a line break counts as two, so that a held call's answer fits the message the thread reads it in: older messages are left out first, and `omitted` counts the messages the answer leaves out, whether over `limit` or over the characters. Reading changes nothing.
+
+### message_session
+
+An agent runs `bot session send <session> <text>`.
+
+| Argument | Meaning |
+| --- | --- |
+| `session` | The id of the session. |
+| `text` | The message, of at most 20,000 characters together with the line that says which bot sent it. |
+
+The session reads it as its next message, after the turn that runs, and starts a turn of its own on it, as it does for a message of the person. A bot's message is never steered into the turn that runs, whatever `threads.follow_up` says. It is framed, as ``Message from bot `<name>` (message <id>):`` and then the text, so that the agent in the session knows it is a bot and not the person. It answers `{"result":"queued"}`. The message is recorded with the bot's [origin](./wire/frames.md#origins): the bot's address as author, `via` of `tool`, and `on_behalf_of` the people and bots the caller's thread was last asked to work for. The same text from the same turn is one message. It refuses text that is empty or over the limit, and a session that is archived, which takes no more messages until the person unarchives it. The session has no agent tools, so the message starts no chain of steps between bots and is not counted as one.
+
+A message makes the session do work, so it may not make a bot do work at more than it has. When the session runs in a wider permission mode than the bot's own thread, or has a kind of tool the bot's own thread lacks, the call waits for the person whatever `ask_before` says, and the approval names the session's permission mode and its tools next to the bot's. The step is done when the person approves, and only if the session still has that mode and those tools, as the text of the approval is read again when it is done.
+
+### stop_session
+
+An agent runs `bot session stop <session>`.
+
+It takes only `session`. It stops the session's work: the turn that runs is interrupted, the turns waiting behind it are cancelled, messages that wait for a turn are dropped, and the decisions the session has open, which wait for the person, are withdrawn, so the session is idle afterwards and does nothing until a message reaches it. The approval of a held stop says so. It does not archive the session, undo what the turn already did or take back a message that was read. It answers `{"result":"stopped"}` when anything ran, waited or was withdrawn, and `{"result":"nothing_to_stop"}` when the session had none of these, which changes nothing and is not a refusal. The same call again in the same turn changes nothing, unless the session has had new work since, which a second stop stops.
+
 ## Not yet
 
-The endpoint will also carry tools to attach a file, search and read tasks, run scripts, and read, message and stop the threads of the bots a bot oversees. Reading, messaging and stopping a plain session a bot did not open is not built. They arrive with the milestones that build what they act on, and the page gains a section for each.
+The endpoint will also carry tools to attach a file, search and read tasks, run scripts, and read, message and stop the threads of the bots a bot oversees. They arrive with the milestones that build what they act on, and the page gains a section for each.

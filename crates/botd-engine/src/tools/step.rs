@@ -11,7 +11,7 @@
 use botd_domain::StepKind;
 use botd_domain::{
     Attention, BotEngineCommand, BotId, BotName, DecisionId, EngineCommand, HandOffSpec, Hops,
-    InboxId, InboxSource, Raise, TaskId, ThreadId,
+    InboxId, InboxSource, Raise, TaskId, TextField, ThreadId,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -99,17 +99,19 @@ impl Engine {
         match step {
             BotStep::Message { to, text, task } => {
                 let about = task_note(task);
+                let thread = self.peer_standing(to.id).await?;
                 self.send(
                     caller,
-                    &to,
+                    thread,
                     Delivery {
+                        to: to.name.as_str(),
                         label: "bot_message",
                         source: |from| InboxSource::BotMessage { from },
                         heading: format!("Message from bot {}{about}", caller.decl.name),
                         salt: &[],
                         text: &text,
                     },
-                    hops,
+                    Some(hops),
                 )
                 .await?;
                 Ok(json!({"queued": true}))
@@ -121,10 +123,12 @@ impl Engine {
                 task,
             } => {
                 let about = task_note(task);
+                let thread = self.peer_standing(to.id).await?;
                 self.send(
                     caller,
-                    &to,
+                    thread,
                     Delivery {
+                        to: to.name.as_str(),
                         label: "escalation",
                         source: |from| InboxSource::Escalation { from },
                         heading: format!(
@@ -135,7 +139,7 @@ impl Engine {
                         salt: &[kind.word().as_bytes()],
                         text: &text,
                     },
-                    hops,
+                    Some(hops),
                 )
                 .await?;
                 Ok(json!({"queued": true, "to": to.name.as_str()}))
@@ -177,33 +181,46 @@ impl Engine {
         }
     }
 
-    /// Queues what one bot says to another in the other's standing thread,
-    /// framed with who sent it and how far along the chain it is. The same
-    /// words from the same call are one message, however often the call is
-    /// sent or tried again.
-    async fn send(
+    /// Queues what the caller says in the inbox of `thread`, framed with who
+    /// sent it and, when `hops` is given, how far along the chain it is. The
+    /// same words from the same call are one message, however often the call
+    /// is sent or tried again.
+    pub(super) async fn send(
         &self,
         caller: &Caller,
-        to: &Peer,
+        thread: ThreadId,
         delivery: Delivery<'_>,
-        hops: Hops,
+        hops: Option<Hops>,
     ) -> Result<(), ToolError> {
-        let thread = self.peer_standing(to.id).await?;
-        let mut parts: Vec<&[u8]> = vec![to.name.as_str().as_bytes()];
+        let mut parts: Vec<&[u8]> = vec![delivery.to.as_bytes()];
         parts.extend_from_slice(delivery.salt);
         parts.push(delivery.text.as_bytes());
         let source = caller.source(&parts);
         let item: InboxId = effects::inbox_id(thread, delivery.label, source);
-        let max = caller.directory.max_hops();
-        let framed = format!(
-            "{} (message {item}, step {hops} of {max}):\n\n{}",
-            delivery.heading, delivery.text
-        );
+        let framed = match hops {
+            Some(hops) => {
+                let max = caller.directory.max_hops();
+                format!(
+                    "{} (message {item}, step {hops} of {max}):\n\n{}",
+                    delivery.heading, delivery.text
+                )
+            }
+            None => format!(
+                "{} (message {item}):\n\n{}",
+                delivery.heading, delivery.text
+            ),
+        };
+        if TextField::Message.check(&framed).is_err() {
+            return Err(ToolError::Invalid(
+                "The message is too long once the line that says who sent it is put ahead of it."
+                    .to_owned(),
+            ));
+        }
         let command = EngineCommand::QueueInbox {
             item,
             source: (delivery.source)(caller.bot_id()),
             text: framed,
-            hops,
+            hops: hops.unwrap_or(Hops::ZERO),
         };
         let id = effects::derived(delivery.label, thread, source);
         self.thread_fact(caller, thread, id, command).await
@@ -285,17 +302,20 @@ impl Engine {
     }
 }
 
-/// What a message to a bot is made of, beyond who it is for.
-struct Delivery<'a> {
+/// What a message into a thread is made of, beyond which thread it is for.
+pub(super) struct Delivery<'a> {
+    /// Who it is for, by a name or an id, which makes it another call than
+    /// the same words to another.
+    pub(super) to: &'a str,
     /// The inbox item's kind, in the ids made for it.
-    label: &'static str,
+    pub(super) label: &'static str,
     /// What the item says it came from, given the sender.
-    source: fn(BotId) -> InboxSource,
+    pub(super) source: fn(BotId) -> InboxSource,
     /// The line that says who sent it.
-    heading: String,
+    pub(super) heading: String,
     /// What else makes this call another call than one with the same words.
-    salt: &'a [&'a [u8]],
-    text: &'a str,
+    pub(super) salt: &'a [&'a [u8]],
+    pub(super) text: &'a str,
 }
 
 fn task_note(task: Option<TaskId>) -> String {

@@ -16,6 +16,13 @@ use uuid::Uuid;
 
 use super::{Env, PATIENCE, Setup, command, wait_until_on};
 
+/// A project folder, `shop`, made under `dir`.
+pub fn project(dir: &Path) -> std::path::PathBuf {
+    let project = dir.join("shop");
+    std::fs::create_dir_all(&project).unwrap();
+    project
+}
+
 /// Every fake turn says something and completes.
 pub const SAYS: &str = "
 started

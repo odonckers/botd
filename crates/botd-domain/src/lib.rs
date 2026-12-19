@@ -63,8 +63,9 @@ pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
 pub use rejection::Rejection;
 pub use sessions::{
-    LIST_SESSIONS, LIST_SESSIONS_LIMIT, OPEN_SESSIONS_LIMIT, START_SESSION, SessionList,
-    SessionRow, SessionStarted, StartSession,
+    LIST_SESSIONS, LIST_SESSIONS_LIMIT, MESSAGE_SESSION, MessageAnswer, MessageSession,
+    OPEN_SESSIONS_LIMIT, READ_SESSION, ReadAnswer, ReadSession, START_SESSION, STOP_SESSION,
+    SessionList, SessionRead, SessionRow, SessionStarted, StartSession, StopAnswer, StopSession,
 };
 pub use task::{
     JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome,
@@ -76,9 +77,9 @@ pub use text::{
 };
 pub use thread::{
     APPROVE, Attention, DENY, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState,
-    EngineCommand, FirstTurn, Gate, GatedTool, InboxEntry, InboxState, Item, MAX_OPEN_DECISIONS,
-    MAX_OPTIONS, NativeBinding, Raise, Request, Thread, ThreadCommand, ThreadEvent, ThreadStream,
-    Turn, TurnPhase, TurnSettings, Withdraw,
+    EngineCommand, FirstTurn, Gate, GatedTool, InboxEntry, InboxState, Item, LastOutcome,
+    MAX_OPEN_DECISIONS, MAX_OPTIONS, NativeBinding, Raise, Request, Thread, ThreadCommand,
+    ThreadEvent, ThreadState, ThreadStream, Turn, TurnPhase, TurnSettings, Withdraw,
 };
 pub use vocab::{
     ApprovalAction, Attachment, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind,

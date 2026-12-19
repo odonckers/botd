@@ -1126,20 +1126,28 @@ ael.Operation(ref.component("engine"), "create_bot") {
 }
 
 ael.Operation(ref.component("engine"), "manage_sessions") {
-    title = "Open and list plain sessions for a bot"
-    statement = "Lets a bot's agent open a plain session on a project for the user (`bot new`, the tool `start_session`, step `start_session`) and list plain sessions (`bot sessions`, the tool `list_sessions`), as its `sessions` key allows. Both reach the engine as one `agent_command` request of the wire protocol, which carries a tool's name and arguments and is answered through the same code and the same error type as a call on the tool endpoint. A session a bot opened shows which bot opened it, in its first message and in the record of its thread. Reading, messaging, interrupting and stopping a session or a thread a bot did not start are not built."
+    title = "Open, list, read, message and stop plain sessions for a bot"
+    statement = "Lets a bot's agent open a plain session on a project for the user (`bot new`, the tool `start_session`, step `start_session`) and list plain sessions (`bot sessions`, the tool `list_sessions`), as its `sessions` key allows. Both reach the engine as one `agent_command` request of the wire protocol, which carries a tool's name and arguments and is answered through the same code and the same error type as a call on the tool endpoint. A session a bot opened shows which bot opened it, in its first message and in the record of its thread. It also reads (`read_session`, `bot session show`), messages (`message_session`, `bot session send`) and stops (`stop_session`, `bot session stop`) one plain session, each held by the step of its own name. A bot's standing thread, a worker thread and a thread of any other bot are never reached."
     interface = ref.interface("wire_protocol")
     calls = [ref.component("store").operation("commit"), ref.component("engine").operation("dispatch"), ref.component("engine").operation("raise_decision")]
     writes = [ref.component("engine").state("inbox")]
     post = [
         "`sessions = \"start\"` allows opening sessions. `\"manage\"` also allows listing the newest 100 plain sessions. `start_session` in `ask_before` never holds `list_sessions`."
         "A session a bot opens runs with a permission mode no higher than the bot's own, with no more tools, on the bot's profile and model, and with the bot's origin. A bot has at most three open sessions it opened, and a fourth is refused."
-        "A bot's worker thread may not open or list sessions."
+        "A bot's worker thread may not open, list, read, message or stop sessions."
+        "`sessions = \"start\"` reaches the plain sessions the bot opened and `\"manage\"` any plain session. Under `start`, a session that is not the bot's own, one that does not exist and a thread that is not a plain session are refused in the same words, and the refusal names the key."
+        "A message into a session is queued as the bot's, framed with the bot's name, with the bot's origin, once for the same text in the same turn, and is refused for an archived session."
+        "Stopping a session interrupts its running turn, cancels its queued turns, drops its waiting messages and withdraws its open decisions, archives nothing, and answers that it stopped only when something ran, waited or was open."
+        "A message into a session that runs in a wider permission mode than the bot's own thread, or with a kind of tool the thread lacks, waits for the person whatever `ask_before` says, with the session's mode and tools in the approval, and is refused on release if either changed."
+        "A thread whose role is not a plain session, including one this botd does not know, is refused as no session. `read_session` shows a session with a message waiting as queued, and changes nothing."
+        "`read_session` answers at most 12,000 characters of messages, newest kept."
+        "Each session tool answers an object with a `result` of its own kind, and a held call answers `waiting` with the decision, as `start_session` does."
+        "A held read, message or stop is done only when the person approves and the bot may still reach the same plain session, with the same title and project."
         "The project is resolved to an absolute folder that exists, with symbolic links followed and no `..` part, and a project, a title or a prompt with a control character is refused before anything waits, opens or is logged as an access refusal."
         "When `start_session` is in `ask_before`, the session opens only after the user approves the decision that shows the resolved project, the mode, the tools, the profile and model and the prompt whole, and it is refused if any of them has changed since."
     ]
     errors = {
-        NotAllowed = "The caller's `sessions` does not cover the call, a worker asked, or the bot already has three open sessions."
+        NotAllowed = "The caller's `sessions` does not cover the call, a worker asked, the session is not one the bot may reach, or the bot already has three open sessions."
         Invalid = "The call has a control character, an empty or too long text, or a project that is not an absolute folder without a `..` part."
         ProjectNotFound = "The project is not a folder that exists."
     }
@@ -1406,6 +1414,23 @@ ael.Operation(ref.component("cli"), "sessions") {
     post = ["Run by an agent, it lists plain sessions only when its bot's `sessions` is `manage`, and then every one that is not archived."]
     preserves = [ref.invariant("clients_see_only_the_wire")]
     satisfies = [ref.requirement("any_session_can_be_resumed")]
+}
+
+ael.Operation(ref.component("cli"), "session") {
+    title = "bot session"
+    statement = "Run by a bot's agent, reads (`show`), messages (`send`) and stops (`stop`) one plain session by its id, through one `agent_command` request each. It is for agents: run by the user it refuses and points to `bot attach --session` and `bot ask -r`."
+    interface = ref.interface("wire_protocol")
+    effects = ["io"]
+    post = ["A refusal prints the sentence the engine gave, which names the `sessions` key that would allow the call, and the command exits with failure."]
+    preserves = [ref.invariant("clients_see_only_the_wire")]
+    satisfies = [ref.requirement("bots_work_together")]
+}
+
+ael.Operation(ref.component("cli"), "paths") {
+    title = "bot paths"
+    statement = "Prints the five XDG base directories botd uses and every file or folder of its layout by name with its absolute path and whether it exists, as text or with `--json`, from the same paths the daemon resolves, with the URL of the user's own database in place of the managed folder when `store.database` names one. It reads the configuration for that one key and prints every path when the configuration does not load, needs no daemon and works on this machine only."
+    effects = ["io"]
+    satisfies = [ref.requirement("durable_threads")]
 }
 
 ael.Decision("asks_are_sessions") {

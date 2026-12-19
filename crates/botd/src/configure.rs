@@ -128,10 +128,7 @@ fn report(outcome: &ConfigOutcome) -> ExitCode {
             println!("changed:\n{diff}");
         }
         ConfigOutcome::Unchanged => println!("nothing changed: the file already says so"),
-        ConfigOutcome::Waiting { decision } => println!(
-            "waiting: this change needs the person's yes first, and is decision {decision} in \
-             their queue. Go on with other work: you are told what came of it."
-        ),
+        ConfigOutcome::Waiting { decision } => crate::agent_session::print_waiting(*decision),
     }
     ExitCode::SUCCESS
 }

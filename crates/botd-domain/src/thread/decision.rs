@@ -65,6 +65,9 @@ impl Attention {
 pub enum GatedTool {
     StartWorker,
     StartSession,
+    ReadSession,
+    MessageSession,
+    StopSession,
     MessageBot,
     HandOffTask,
     Escalate,
@@ -82,6 +85,9 @@ impl GatedTool {
         match self {
             Self::StartWorker => "start_worker",
             Self::StartSession => "start_session",
+            Self::ReadSession => "read_session",
+            Self::MessageSession => "message_session",
+            Self::StopSession => "stop_session",
             Self::MessageBot => "message_bot",
             Self::HandOffTask => "hand_off_task",
             Self::Escalate => "escalate",

@@ -166,7 +166,8 @@ pub enum RequestBody {
     /// Setting the same value again changes nothing.
     Configure { change: ConfigChange },
     /// Runs one command of `bot` as the bot an agent runs for: `configure`,
-    /// `start_session` or `list_sessions`, with the arguments the tool takes.
+    /// `start_session`, `list_sessions`, `read_session`, `message_session` or
+    /// `stop_session`, with the arguments the tool takes.
     /// It is an agent's request, answered by the same code the agent tool
     /// endpoint calls, so a command has the rules and the held steps of the
     /// tool.
