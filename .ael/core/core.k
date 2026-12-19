@@ -511,6 +511,7 @@ ael.Operation(ref.component("vcs"), "capture_checkpoint") {
         NotARepository = "The folder is not inside a git repository. The thread has no checkpoints."
     }
     preserves = [ref.invariant("checkpoints_never_touch_user_git_state"), ref.invariant("botd_git_runs_no_repository_code")]
+    satisfies = [ref.requirement("any_work_not_only_code")]
 }
 
 ael.Operation(ref.component("vcs"), "restore_checkpoint") {
