@@ -7,6 +7,7 @@
 
 mod captures;
 mod handoff;
+mod order;
 mod tasks;
 
 use std::collections::BTreeMap;
@@ -18,7 +19,7 @@ use crate::id::{BotId, InboxId, ProfileId, ProjectId, StreamVersion, TaskId, Thr
 use crate::ignored::Ignored;
 use crate::memory::BotName;
 use crate::rejection::Rejection;
-use crate::task::{Task, TaskOutcome, TaskPhase, TaskReport, Worker};
+use crate::task::{OrderKind, Task, TaskLink, TaskOutcome, TaskPhase, TaskReport, Worker};
 use crate::thread::FirstTurn;
 use crate::vocab::ThreadSpec;
 
@@ -53,6 +54,9 @@ pub enum BotEngineCommand {
         title: String,
         brief: String,
         project: Option<ProjectId>,
+        /// The tasks the new task comes after.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        after: Vec<TaskLink>,
     },
     /// The bot's standing thread started reading the task. A task that is no
     /// longer queued is left as it is.
@@ -65,7 +69,18 @@ pub enum BotEngineCommand {
         parent: TaskId,
         title: String,
         brief: String,
+        /// The tasks the subtask comes after.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        after: Vec<TaskLink>,
     },
+    /// Makes `task` come after `after`, or changes what it waits for.
+    OrderTask {
+        task: TaskId,
+        after: TaskId,
+        kind: OrderKind,
+    },
+    /// Takes away the link that makes `task` come after `after`.
+    UnorderTask { task: TaskId, after: TaskId },
     /// The bot starts the thread `thread` for `task`, to be made as `spec`
     /// says and to start from `first`. The caller mints every id.
     StartWorker {
@@ -115,6 +130,16 @@ pub enum BotEngineCommand {
 pub enum BotCommand {
     /// Cancels a task and every open task under it.
     CancelTask { task: TaskId },
+    /// Makes `task` come after `after`, or, with `remove`, takes the link
+    /// away.
+    OrderTask {
+        task: TaskId,
+        after: TaskId,
+        #[serde(default)]
+        kind: OrderKind,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+    },
 }
 
 /// What happened to a bot. Stored forever.
@@ -176,6 +201,17 @@ pub enum BotEvent {
         parent: TaskId,
         title: String,
         brief: String,
+    },
+    /// `task` comes after `after` now, and waits for it as `kind` says.
+    TaskOrdered {
+        task: TaskId,
+        after: TaskId,
+        kind: OrderKind,
+    },
+    /// `task` no longer comes after `after`.
+    TaskUnordered {
+        task: TaskId,
+        after: TaskId,
     },
     /// The bot started `thread` for `task`, to be made as `spec` says.
     WorkerStarted {
@@ -424,9 +460,10 @@ impl BotStream {
                     title,
                     brief,
                     project,
+                    after,
                 },
                 Some(bot),
-            ) => bot.submit(*task, title, brief, *project),
+            ) => bot.submit(*task, title, brief, *project, after),
             (BotEngineCommand::StartTask { task }, Some(bot)) => {
                 Ok(if bot.known_task(*task)?.phase == TaskPhase::Queued {
                     vec![BotEvent::TaskStarted { task: *task }]
@@ -441,9 +478,16 @@ impl BotStream {
                     parent,
                     title,
                     brief,
+                    after,
                 },
                 Some(bot),
-            ) => bot.subtask(*task, *parent, title, brief),
+            ) => bot.subtask(*task, *parent, title, brief, after),
+            (BotEngineCommand::OrderTask { task, after, kind }, Some(bot)) => {
+                bot.order(*task, *after, Some(*kind))
+            }
+            (BotEngineCommand::UnorderTask { task, after }, Some(bot)) => {
+                bot.order(*task, *after, None)
+            }
             (
                 BotEngineCommand::StartWorker {
                     task,
@@ -499,6 +543,12 @@ impl BotStream {
                     TaskPhase::Queued | TaskPhase::Working => Ok(bot.cancel(*task)),
                 }
             }
+            BotCommand::OrderTask {
+                task,
+                after,
+                kind,
+                remove,
+            } => bot.order(*task, *after, (!remove).then_some(*kind)),
         }
     }
 
@@ -559,6 +609,10 @@ impl BotStream {
                 | BotEvent::WorkerStarted { .. }),
                 Some(bot),
             ) => bot.apply_task(event, at)?,
+            (
+                event @ (BotEvent::TaskOrdered { .. } | BotEvent::TaskUnordered { .. }),
+                Some(bot),
+            ) => bot.apply_order(event, at)?,
         }
         Ok(())
     }

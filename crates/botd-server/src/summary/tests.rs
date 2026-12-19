@@ -153,6 +153,7 @@ fn started_task() -> Log {
         spec: spec(),
     });
     log.bot(&BotEngineCommand::SubmitTask {
+        after: Vec::new(),
         task: TASK,
         title: "Build it".to_owned(),
         brief: "Build the thing.".to_owned(),

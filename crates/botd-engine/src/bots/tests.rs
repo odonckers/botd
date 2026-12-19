@@ -48,6 +48,7 @@ fn restart_notice(tasks: u128) -> (String, usize) {
     for n in 0..tasks {
         let task = botd_domain::TaskId::from_u128(0x1000 + n);
         facts.push(BotEngineCommand::SubmitTask {
+            after: Vec::new(),
             task,
             title: "t".repeat(botd_domain::TITLE_LIMIT),
             brief: "go".to_owned(),

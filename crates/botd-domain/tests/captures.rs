@@ -84,6 +84,7 @@ fn submit(bot: &mut BotStream, n: u128) {
     run(
         bot,
         &BotEngineCommand::SubmitTask {
+            after: Vec::new(),
             task: task(n),
             title: format!("task {n}"),
             brief: format!("do {n}"),

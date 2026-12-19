@@ -133,6 +133,7 @@ impl Engine {
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| title_of(&request.prompt));
         let fact = BotEngineCommand::SubmitTask {
+            after: Vec::new(),
             task,
             title,
             brief: request.prompt,

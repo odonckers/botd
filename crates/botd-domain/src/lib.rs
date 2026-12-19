@@ -72,8 +72,8 @@ pub use sessions::{
     SessionList, SessionRead, SessionRow, SessionStarted, StartSession, StopAnswer, StopSession,
 };
 pub use task::{
-    JournalKind, JournalLine, MAX_WORKER_DEPTH, MAX_WORKERS, ReportKind, Task, TaskOutcome,
-    TaskPhase, TaskReport, Worker,
+    JournalKind, JournalLine, MAX_LINKS, MAX_WORKER_DEPTH, MAX_WORKERS, OrderKind, ReportKind,
+    Task, TaskLink, TaskOutcome, TaskPhase, TaskReport, Worker,
 };
 pub use text::{
     APPROVAL_LIMIT, INBOX_LIMIT, LINE_LIMIT, OPTION_LIMIT, QUESTION_LIMIT, SETTING_KEY_LIMIT,

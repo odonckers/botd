@@ -117,6 +117,7 @@ impl Bot {
         }
         if let Some(task) = spec.task {
             self.open_task(task)?;
+            self.free_to(task, crate::task::OrderKind::StartAfter)?;
         }
         check_new_task(&spec.title, &spec.brief)?;
         Ok(vec![BotEvent::TaskHandedOff {

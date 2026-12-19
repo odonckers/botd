@@ -93,6 +93,23 @@ pub enum Rejection {
         task: TaskId,
         open: Vec<TaskId>,
     },
+    /// The task, or a task above it, comes after tasks that are not done.
+    /// `waiting_on` lists them.
+    TaskWaiting {
+        task: TaskId,
+        waiting_on: Vec<TaskId>,
+    },
+    /// The link would join a task to itself, its own ancestor or subtask, or
+    /// close a loop of tasks that wait on each other.
+    OrderLoop {
+        task: TaskId,
+        after: TaskId,
+    },
+    /// The task already comes after as many tasks as it may.
+    TooManyLinks {
+        task: TaskId,
+        limit: usize,
+    },
     /// A text that is shown on one line holds a control character, such as a
     /// line break.
     ControlCharacter {
@@ -216,6 +233,21 @@ impl fmt::Display for Rejection {
                 write!(f, "task {task} still waits for tasks it handed off:")?;
                 open.iter().try_for_each(|handed| write!(f, " {handed}"))
             }
+            Self::TaskWaiting { task, waiting_on } => {
+                write!(f, "task {task} waits on tasks that are not done:")?;
+                waiting_on
+                    .iter()
+                    .try_for_each(|other| write!(f, " {other}"))
+            }
+            Self::OrderLoop { task, after } => write!(
+                f,
+                "task {task} cannot come after task {after}: that would make a loop, or join a \
+                 task to its own ancestor or subtask"
+            ),
+            Self::TooManyLinks { task, limit } => write!(
+                f,
+                "task {task} already comes after {limit} tasks, the most it may"
+            ),
             Self::ControlCharacter { field } => {
                 write!(f, "the {} holds a control character", field.name())
             }

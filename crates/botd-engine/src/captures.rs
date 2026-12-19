@@ -233,6 +233,7 @@ mod tests {
         apply(
             &mut later,
             &BotEngineCommand::SubmitTask {
+                after: Vec::new(),
                 task: botd_domain::TaskId::from_u128(0x5),
                 title: "Cut the release.".to_owned(),
                 brief: "Cut it.".to_owned(),
@@ -277,6 +278,7 @@ mod tests {
             apply(
                 &mut state,
                 &BotEngineCommand::SubmitTask {
+                    after: Vec::new(),
                     task: botd_domain::TaskId::from_u128(0x1000 + n),
                     title: "é".repeat(100),
                     brief: "Go.".to_owned(),
