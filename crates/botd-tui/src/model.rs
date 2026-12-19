@@ -119,6 +119,16 @@ pub enum DraftKey {
     New(String),
 }
 
+/// The terminal the TUI runs in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Host {
+    /// Any terminal: tools take over the screen, threads open here.
+    #[default]
+    Plain,
+    /// Rex: tools open in splits and threads in new tabs.
+    Rex,
+}
+
 /// The vim input state: a count being typed, a pending prefix key, and an
 /// operator waiting for its motion with the count typed before it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -159,6 +169,8 @@ pub struct Model {
     pub look: Look,
     /// The commands `[tools]` names.
     pub tools: Tools,
+    /// The terminal the TUI runs in.
+    pub host: Host,
     /// What the runtime found at each thread folder it looked at.
     pub folders: HashMap<String, Folder>,
     pub size: (u16, u16),
@@ -194,6 +206,7 @@ impl Model {
             look: Look::default(),
             tools: Tools::default(),
             folders: HashMap::new(),
+            host: Host::Plain,
             size,
             seen_request: None,
             notice: None,
@@ -268,6 +281,8 @@ pub enum Effect {
     },
     /// Hands the terminal, or a Rex split, to an external tool.
     Tool(Launch),
+    /// Runs this command in a new Rex tab.
+    NewTab(Vec<String>),
 }
 
 /// A thread command, before the runtime mints its ids.

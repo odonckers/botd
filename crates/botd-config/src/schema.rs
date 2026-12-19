@@ -381,7 +381,7 @@ table! {
 table! {
     /// `[tui]`. Read by the client.
     Tui {
-        /// Rex integration: `auto` detects Rex from its environment variables and a status query.
+        /// Rex integration: `auto` uses Rex when `REX_BLOCK` is set.
         /// `off` never uses it.
         rex: Rex = r#""auto""#, Boot, Machine, Free;
         /// Capture mouse clicks and scrolling. Turn it off to let the terminal select text.

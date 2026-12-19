@@ -370,7 +370,7 @@ Read by the client.
 
 | Key                      | Type    | Default      | Applies | Project-scoped | Meaning                                                                                                                                                                                                      |
 | ------------------------ | ------- | ------------ | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rex`                    | string  | `"auto"`     | boot    | no             | Rex integration: `auto` detects Rex from its environment variables and a status query. `off` never uses it.                                                                                                  |
+| `rex`                    | string  | `"auto"`     | boot    | no             | Rex integration: `auto` uses Rex when `REX_BLOCK` is set. `off` never uses it.                                                                                                                               |
 | `mouse`                  | boolean | `true`       | live    | no             | Capture mouse clicks and scrolling. Turn it off to let the terminal select text.                                                                                                                             |
 | `border`                 | string  | `"rounded"`  | live    | no             | The lines drawn around the conversation, the composer and the task pane: `rounded`, `plain`, `thick`, `double`, or `none` for no lines at all.                                                               |
 | `panes`                  | string  | `"boxed"`    | live    | no             | How the panes sit together: `boxed` draws a box around each pane, `relaxed` adds a space around each box, and `compact` draws only one line between panes.                                                   |
@@ -450,7 +450,7 @@ Press ^x. The focused pane's title shows `^X PANES` in yellow, and the bar lists
 
 The task pane is on the right and the composer is below the conversation, so `^x l` goes to the tasks, `^x h` comes back, `^x j` goes to the composer and `^x k` goes up to the conversation. At phone width, `^x l` opens the task pane over the conversation and `^x h` closes it.
 
-The tool keys open the commands in [`[tools]`](#tools), in the folder of the thread on screen. Each appears only when it can run: it is set, the folder is on this machine, and for `g` it is a Git repository. In a terminal other than Rex, the tool takes the whole screen and `bot` comes back when it exits. A tool whose command has `{file}` first opens a list of the files the thread changed: pick one, or type any path from the thread's folder. `{base}` is `HEAD` until botd records the commit a thread starts from.
+The tool keys open the commands in [`[tools]`](#tools), in the folder of the thread on screen. Each appears only when it can run: it is set, the folder is on this machine, and for `g` it is a Git repository. Under Rex, the tool opens in a split on the right. In any other terminal, it takes the whole screen and `bot` comes back when it exits. A tool whose command has `{file}` first opens a list of the files the thread changed: pick one, or type any path from the thread's folder. `{base}` is `HEAD` until botd records the commit a thread starts from.
 
 Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?` and `q` without the prefix, and tab moves to the next pane.
 
@@ -458,7 +458,7 @@ Outside the composer, the conversation and task pane also take `p`, `P`, `t`, `?
 
 Two lists float over the middle of the screen, as in VS Code:
 
-- **`^x p` switches.** It lists the sessions and bots you can switch to, decisions waiting first, and starts a new session in any project or in a folder you type.
+- **`^x p` switches.** It lists the sessions and bots you can switch to, decisions waiting first, and starts a new session in any project or in a folder you type. Under Rex, ctrl-t opens the selected bot or session in a new tab instead.
 - **`^x P` runs a command.** It lists every command `bot` has, with its keys and what it does. Type to filter, then press enter to run one. Use it to find a command without learning its keys.
 
 #### The task pane

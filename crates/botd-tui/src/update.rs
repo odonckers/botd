@@ -12,7 +12,7 @@ use botd_client::protocol::AgentDecision;
 use crate::action::{self, Action, Context, Match, Motion};
 use crate::edit;
 use crate::model::{
-    Command, Data, Draft, DraftKey, Effect, Event, Focus, List, Mode, Model, Overlay, Screen,
+    Command, Data, Draft, DraftKey, Effect, Event, Focus, Host, List, Mode, Model, Overlay, Screen,
 };
 use crate::side::{Hit, MenuPick, Queued};
 use crate::tasks::{Card, CardId, Target};
@@ -366,6 +366,28 @@ fn insert_mode(model: &mut Model) {
     model.focus = Focus::Composer(Mode::Insert);
 }
 
+/// Opens the picker's selected bot or session in a new Rex tab, or here
+/// without Rex.
+fn new_tab(model: &mut Model, data: &Data) -> Vec<Effect> {
+    let Some(Overlay::Picker(picker)) = &model.overlay else {
+        return Vec::new();
+    };
+    let selected = view::picker_rows(model, data)
+        .into_iter()
+        .nth(picker.selected)
+        .map(|r| r.pick);
+    match (selected, data.shell()) {
+        (Some(Pick::Thread(id)), Some(shell)) if model.host == Host::Rex => {
+            model.overlay = None;
+            vec![Effect::NewTab(crate::rex::attach(shell, id))]
+        }
+        _ => {
+            choose(model, Context::Picker, data);
+            Vec::new()
+        }
+    }
+}
+
 /// Runs a tool for the thread on screen, or first opens the list of files
 /// to run it on.
 fn open_tool(model: &mut Model, data: &Data, kind: ToolKind) -> Vec<Effect> {
@@ -414,6 +436,7 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
             task_action(model, action, data);
         }
         Action::Tool(kind) => return open_tool(model, data, kind),
+        Action::NewTab => return new_tab(model, data),
         Action::ToggleSide => {
             model.side_toggled = !model.side_toggled;
             if view::side_visible(model) && !view::is_wide(model) {
@@ -641,7 +664,7 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
     if let Some(key) = match &effect {
         Effect::Start { root, .. } => Some(DraftKey::New(root.clone())),
         Effect::Send { thread, .. } => Some(DraftKey::Thread(*thread)),
-        Effect::Tool(_) => None,
+        Effect::Tool(_) | Effect::NewTab(_) => None,
     } {
         model.drafts.remove(&key);
     }
