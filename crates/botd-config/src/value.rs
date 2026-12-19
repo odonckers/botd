@@ -855,6 +855,9 @@ choice! {
         HandOffTask = "hand_off_task",
         StartWorker = "start_worker",
         StartSession = "start_session",
+        ReadSession = "read_session",
+        MessageSession = "message_session",
+        StopSession = "stop_session",
         CreateBot = "create_bot",
         Configure = "configure",
     }

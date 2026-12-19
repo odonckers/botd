@@ -9,7 +9,7 @@ use botd_domain::ThreadId;
 use botd_engine::{AgentTool, Engine, ToolError};
 use serde_json::{Value, json};
 use support::configure::{bot, configure, set};
-use support::standing::{id_in, open_decisions, prompts, refused, running_worker, tool};
+use support::standing::{id_in, open_decisions, project, prompts, refused, running_worker, tool};
 use support::team::{ALICE, answer, team, team_making, working_task};
 use support::{Env, state_of, wait_until_on};
 
@@ -35,12 +35,6 @@ fn started(outcome: Result<Value, ToolError>) -> ThreadId {
         Ok(answer) if answer["result"] == "started" => id_in(&answer, "thread"),
         other => panic!("a started session, got {other:?}"),
     }
-}
-
-fn project(dir: &std::path::Path) -> std::path::PathBuf {
-    let project = dir.join("shop");
-    std::fs::create_dir_all(&project).unwrap();
-    project
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -465,6 +465,16 @@ fn stopping_a_thread_withdraws_what_it_asked() {
 }
 
 #[test]
+fn a_thread_has_work_while_a_stop_would_change_it() {
+    let mut stream = worker();
+    assert!(!stream.thread().unwrap().has_work());
+    raise(&mut stream, 1, "Which branch?", &[]).unwrap();
+    assert!(stream.thread().unwrap().has_work());
+    engine(&mut stream, EngineCommand::StopWork).unwrap();
+    assert!(!stream.thread().unwrap().has_work());
+}
+
+#[test]
 fn a_replaced_standing_thread_withdraws_what_it_asked() {
     let mut stream = worker();
     raise(&mut stream, 1, "Which branch?", &[]).unwrap();

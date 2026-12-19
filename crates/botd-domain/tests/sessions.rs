@@ -2,7 +2,10 @@
 
 mod support;
 
-use botd_domain::{GatedTool, Rejection, StartSession, ThreadCommand, ThreadSpec};
+use botd_domain::{
+    EngineCommand, GatedTool, Hops, InboxId, InboxSource, Rejection, StartSession, ThreadCommand,
+    ThreadSpec, ThreadState, ThreadStream,
+};
 use serde_json::json;
 
 fn start(project: &str, title: Option<&str>, prompt: &str) -> StartSession {
@@ -73,4 +76,29 @@ fn a_thread_spec_written_before_presets_held_steps_holds_none() {
     assert_eq!(written["ask_before"], json!(["start_worker"]));
     let back: ThreadSpec = serde_json::from_value(written).unwrap();
     assert_eq!(back.ask_before, [GatedTool::StartWorker]);
+}
+
+#[test]
+fn a_message_waiting_for_a_turn_makes_a_session_queued_and_a_stop_makes_it_idle() {
+    let mut stream = ThreadStream::new(botd_domain::ThreadId::from_u128(0x51));
+    support::client(&mut stream, support::create()).unwrap();
+    let state = |stream: &ThreadStream| stream.thread().unwrap().state();
+    assert_eq!(state(&stream), ThreadState::Idle);
+    support::engine(
+        &mut stream,
+        EngineCommand::QueueInbox {
+            item: InboxId::from_u128(0x77),
+            source: InboxSource::BotMessage {
+                from: botd_domain::BotId::from_u128(0xb0),
+            },
+            text: "Message from bot.".to_owned(),
+            hops: Hops::ZERO,
+        },
+    )
+    .unwrap();
+    assert_eq!(state(&stream), ThreadState::Queued);
+    assert!(stream.thread().unwrap().has_work());
+    support::engine(&mut stream, EngineCommand::StopWork).unwrap();
+    assert_eq!(state(&stream), ThreadState::Idle);
+    assert!(!stream.thread().unwrap().has_work());
 }

@@ -67,7 +67,7 @@ pub struct Task {
 
 /// `bot run`: files the work with a bot and prints the task's id.
 pub fn hand_over(args: Run, flags: &[String]) -> ExitCode {
-    let prompt = match prompt(&args.prompt) {
+    let prompt = match session::prompt(&args.prompt) {
         Ok(Some(prompt)) => prompt,
         Ok(None) => return fail("no prompt: give the work as words or on standard input").0,
         Err(e) => return fail(format!("reading the prompt: {e}")).0,
@@ -97,20 +97,6 @@ pub fn hand_over(args: Run, flags: &[String]) -> ExitCode {
         }
         Ok(())
     })
-}
-
-/// The prompt from the words, or from standard input for `-` and for no
-/// words on a command line that is not a terminal.
-pub(crate) fn prompt(words: &[String]) -> std::io::Result<Option<String>> {
-    match words {
-        [dash] if dash == "-" => {
-            let mut text = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
-            let text = text.trim();
-            Ok((!text.is_empty()).then(|| text.to_owned()))
-        }
-        _ => session::prompt(words),
-    }
 }
 
 /// Whether `--project` names a path rather than a project.

@@ -227,8 +227,8 @@ table! {
         /// lacks is shown as unavailable and never emulated.
         permission_mode: PermissionMode = r#""auto""#, Live, Machine, Never(EVERY_BOT);
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
-        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `create_bot` and
-        /// `configure`.
+        /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `read_session`,
+        /// `message_session`, `stop_session`, `create_bot` and `configure`.
         ask_before: Vec<AskStep> = "[]", Live, Machine, Never(EVERY_BOT);
         /// Where a new thread runs: `project` (the project folder) or `worktree` (a new git
         /// worktree and branch).
@@ -603,9 +603,11 @@ table! {
         /// a bot may also message it about a task they share.
         oversee: Oversee = r#""none""#, Live, Machine, ACCESS;
         /// What it may do with plain sessions through `bot`: `none`, `start` (open them with
-        /// `bot new`, in a project it names) or `manage` (also list the newest plain sessions
-        /// with `bot sessions`). A session it opens runs in no wider a permission mode than its
-        /// own, and a bot has at most 3 open at once.
+        /// `bot new`, in a project it names, and read, message and stop the ones it opened) or
+        /// `manage` (also list the newest plain sessions with `bot sessions`, and read, message
+        /// and stop any plain session). A session it opens runs in no wider a permission mode
+        /// than its own, and a bot has at most 3 open at once. A message into a session that
+        /// runs wider than the bot, in permission mode or tools, waits for your yes.
         sessions: Sessions = r#""none""#, Live, Machine, ACCESS;
         /// `no`, `ask` (you see the whole file in the decision queue before it is written) or
         /// `yes`. A new bot reports to its maker or below and never has more access than its maker.
@@ -620,7 +622,8 @@ table! {
         /// change it). The setting of the bot whose soul changes decides.
         soul: SoulPolicy = r#""ask""#, Live, Machine, ACCESS;
         /// Steps that wait for your approval: `message_bot` (which also holds an escalation to a
-        /// bot), `hand_off_task`, `start_worker`, `start_session`, `create_bot` and `configure`.
+        /// bot), `hand_off_task`, `start_worker`, `start_session`, `read_session`, `message_session`,
+        /// `stop_session`, `create_bot` and `configure`.
         ask_before: Vec<AskStep> = "[]", Live, Machine, ACCESS;
     }
 }

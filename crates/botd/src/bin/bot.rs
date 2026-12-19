@@ -3,8 +3,8 @@
 use std::process::ExitCode;
 
 use botd::{
-    ask, backup, bots, bridge, capture, config, decisions, help, log, memory, project, session,
-    soul, tasks,
+    agent_session, ask, backup, bots, bridge, capture, config, decisions, help, log, memory, paths,
+    project, session, soul, tasks,
 };
 use clap::{CommandFactory, Parser, Subcommand};
 
@@ -43,6 +43,9 @@ enum Command {
     Ask(ask::Ask),
     /// List sessions, newest first.
     Sessions(ask::Sessions),
+    /// Read, message and stop a plain session. For a bot's agent.
+    #[command(subcommand)]
+    Session(agent_session::Command),
     /// List the bots and what each is doing.
     Bots(bots::Bots),
     /// Hand a bot work. It files the work as a task and starts threads for it.
@@ -65,6 +68,8 @@ enum Command {
     Backup(backup::Backup),
     /// Restore a backup into an empty database.
     Restore(backup::Restore),
+    /// Show where botd's files are on this machine.
+    Paths(paths::Paths),
     /// Trust a project, or take trust back.
     #[command(subcommand)]
     Project(project::Command),
@@ -84,6 +89,7 @@ fn main() -> ExitCode {
     let local_only = match &cli.command {
         Some(Command::Config(_)) => Some("config"),
         Some(Command::Soul(_)) => Some("soul"),
+        Some(Command::Paths(_)) => Some("paths"),
         Some(Command::Backup(_)) => Some("backup"),
         Some(Command::Restore(_)) => Some("restore"),
         Some(Command::Bridge(_)) => Some("bridge"),
@@ -102,6 +108,8 @@ fn main() -> ExitCode {
         Some(Command::Attach(args)) => session::attach(args, &cli.config),
         Some(Command::Ask(args)) => ask::ask(args, &cli.config),
         Some(Command::Sessions(args)) => ask::sessions(&args, &cli.config),
+        Some(Command::Session(command)) => agent_session::session(command, &cli.config),
+        Some(Command::Paths(args)) => paths::paths(&args, &cli.config),
         Some(Command::Bots(args)) => bots::list(&args, &cli.config),
         Some(Command::Run(args)) => tasks::hand_over(args, &cli.config),
         Some(Command::Capture(args)) => capture::capture(&args, &cli.config),

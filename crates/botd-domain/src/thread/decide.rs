@@ -355,6 +355,12 @@ fn deliver_inbox(
 }
 
 impl Thread {
+    /// Whether a stop would change anything: a turn runs or waits, a message
+    /// waits for a turn, or a decision is open. It is the rule that stops.
+    pub fn has_work(&self) -> bool {
+        !stop_work(self).is_empty()
+    }
+
     /// Creating a thread that exists holds when it was made as asked, and
     /// is refused when the id belongs to another thread.
     fn recreated(
