@@ -31,6 +31,44 @@ Why a daemon? We think AI agents should be a part of the operating system, not s
 - **Nothing phones home.** No telemetry.
 - **Standard locations.** Config, data and state live in XDG directories under `botd`.
 
+## Repositories
+
+botd is split across repositories by layer. Each one builds only on the published packages and open protocols of the layers below it, never on another repository's code or files. This table is the agreed architecture: new code goes in the repository whose job it fits, and a change to the table needs the maintainer's approval. [The split](./plans/split.md) plans the moves still to come.
+
+| Repository | Layer | Job | Builds on | Status |
+| --- | --- | --- | --- | --- |
+| [botd](https://github.com/odonckers/botd) | Daemon | The `botd` daemon and its command line, the open protocols and their specs, harness adapters, and the Rust packages for clients (`botd-client`) and memory servers (`botd-memory-server`). | botd-harness, and any memory server by protocol | Here today, with `bot`, botmemd and Bitloop still inside |
+| [botd-harness](https://github.com/odonckers/botd-harness) | Agent loop | botd's own agent loop as a library, in Rust and Swift: model providers, tools and conversation files. It knows nothing about botd, so an app can use it with no daemon. | Nothing of botd's | Planned; Bitloop in botd today |
+| [botd-mem](https://github.com/odonckers/botd-mem) | Memory server | `botd-mem`, the memory server botd uses by default, and the example of a memory server. | `botd-memory-server` | Planned; botmemd in botd today |
+| [botd-tui](https://github.com/odonckers/botd-tui) | Front end | `botui`, the terminal client, and the example of a front end. | `botd-client` | Planned; `bot` in botd today |
+| [botd-raycast](https://github.com/odonckers/botd-raycast) | Front end | The Raycast extension. | The wire protocol, moving to the TypeScript client | Here |
+| [botd-sdk](https://github.com/odonckers/botd-sdk) | Client packages | Client packages in TypeScript, Python, Go and Swift, which keep the behavior and names of `botd-client`. | The wire protocol | Here |
+| botd-docs | Docs | The shared look of every docs site, as the `@botd/docs` package. Each repository has its own site at `<project>.botd.sh`. | Blume | Planned |
+| [homebrew-tap](https://github.com/odonckers/homebrew-tap) | Distribution | Homebrew formulas, written by each repository's release. | Releases | Here |
+
+```mermaid
+flowchart TB
+  subgraph fe["Front ends"]
+    tui["botd-tui"]
+    raycast["botd-raycast"]
+  end
+  sdk["botd-sdk"]
+  subgraph core["botd"]
+    client["botd-client"]
+    daemon["botd daemon"]
+    mempkg["botd-memory-server"]
+  end
+  harness["botd-harness"]
+  mem["botd-mem"]
+  tui --> client
+  raycast --> sdk
+  client -- "wire protocol" --> daemon
+  sdk -- "wire protocol" --> daemon
+  daemon --> harness
+  daemon -- "memory protocol" --> mem
+  mem --> mempkg
+```
+
 ## Install
 
 On macOS or Linux, install the latest release into `~/.local/bin`, or `$XDG_BIN_HOME` when it is set:
