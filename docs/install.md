@@ -28,6 +28,10 @@ curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
 
 Run it again to upgrade. To uninstall, delete the three commands. Read the script before you run it: it is [`site/public/install.sh`](https://github.com/odonckers/botd/blob/main/site/public/install.sh). The Linux builds need glibc; on Alpine and other musl systems, build from source.
 
+## Run it in Docker
+
+On a NAS, or any machine where you would rather run containers than install software, run botd with Docker Compose. [Run botd in Docker](./docker.md) walks through it.
+
 ## Install with Homebrew
 
 botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Harnesses](./harnesses.md#claude) says how botd uses your sign-in.

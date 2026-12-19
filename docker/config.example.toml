@@ -1,0 +1,30 @@
+# A starting config.toml for botd in Docker. Copy it to
+# $BOTD_DATA/.config/botd/config.toml and keep the provider you use.
+# docs/configuration.md lists every key.
+
+# Mistral's API. Put the key, alone, in
+# $BOTD_DATA/.config/botd/keys/mistral.
+[providers.mistral]
+key_file = "~/.config/botd/keys/mistral"
+
+[profiles.mistral-api]
+harness = "bitloop"
+provider = "mistral"
+
+# Or any OpenAI-compatible service, such as Fireworks AI, with its key in
+# $BOTD_DATA/.config/botd/keys/fireworks.
+# [providers.fireworks]
+# api = "openai"
+# base_url = "https://api.fireworks.ai/inference/v1"
+# key_file = "~/.config/botd/keys/fireworks"
+#
+# [profiles.fireworks]
+# harness = "bitloop"
+# provider = "fireworks"
+
+[threads]
+# profile/model. Bitloop has no model picker yet, so name it here.
+default_model = "mistral-api/mistral-medium-latest"
+# Bitloop has no `auto` mode: agents edit files, and ask before a
+# command.
+permission_mode = "auto_accept_edits"

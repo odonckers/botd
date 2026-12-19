@@ -3,3 +3,6 @@
 *.log
 .env
 .env.local
+/docker/data/
+/docker/projects/
+/dist/
