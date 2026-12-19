@@ -1735,7 +1735,7 @@
       },
       "verifier_files": {
         "crates/botd-config/tests/secrets.rs": {
-          "content_hash": "4430998159034cfcb39e5e7d304f58f41447d28a25c44c67c9107901350880a4"
+          "content_hash": "0ec1007bca0b06c0d1c0386c103eb3fba35564ca512a2aa024089315df79dd34"
         }
       }
     },
