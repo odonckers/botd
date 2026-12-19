@@ -51,7 +51,7 @@ cp config.example.toml data/.config/botd/config.toml
 printf '%s' "your-api-key" > data/.config/botd/keys/mistral
 ```
 
-The example uses Mistral's API. For Fireworks AI or any other OpenAI-compatible service, use the commented `[providers.fireworks]` table instead. A provider's `model` is the model bots run on when they name none. [Harnesses](./harnesses.md#bitloop) says how a provider and a profile fit together.
+The example uses Mistral's API. For Fireworks AI or any other OpenAI-compatible service, use the commented `[providers.fireworks]` table instead. A provider's `model` is the model bots run on when they name none. [Harnesses](./harnesses.md#the-botd-harness) says how a provider and a profile fit together.
 
 A key file must be readable by botd's account only. The container makes sure of that each time it starts: it gives everything in `keys/` to that account and closes it to everyone else.
 

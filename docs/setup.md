@@ -9,7 +9,7 @@ botd needs one thing before it is useful: a model to think with. Connect one bel
 
 ## Connect a model
 
-The usual way is an inference provider you hold an API key for, such as Mistral or Fireworks, run through Bitloop. Your key stays in a file only you can read, and botd sends it only to the provider's address. Put the key in a file:
+The usual way is an inference provider you hold an API key for, such as Mistral or Fireworks, run through the botd harness. Your key stays in a file only you can read, and botd sends it only to the provider's address. Put the key in a file:
 
 ```sh
 mkdir -p ~/.config/botd/keys
@@ -26,7 +26,7 @@ key_file = "~/.config/botd/keys/fireworks"
 model = "accounts/fireworks/models/<model>"
 
 [profiles.fireworks]
-harness = "bitloop"
+harness = "botd"
 provider = "fireworks"
 ```
 

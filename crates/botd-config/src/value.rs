@@ -830,8 +830,8 @@ choice! {
         ConventionalCommits = "conventional_commits",
         Custom = "custom",
     }
-    /// The agent program a profile runs: a vendor's harness, or Bitloop, botd's own.
-    HarnessKind { Claude = "claude", Codex = "codex", Pi = "pi", Acp = "acp", Bitloop = "bitloop" }
+    /// The agent program a profile runs: a vendor's harness, or the botd harness, botd's own.
+    HarnessKind { Claude = "claude", Codex = "codex", Pi = "pi", Acp = "acp", Botd = "botd" }
     /// The wire format a provider's API speaks.
     Api { Mistral = "mistral", Openai = "openai" }
     Rex { Auto = "auto", Off = "off" }

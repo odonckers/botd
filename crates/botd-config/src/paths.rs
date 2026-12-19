@@ -154,10 +154,10 @@ locations! {
         "The lock that keeps a second server from opening the database.", "Not while the server runs.";
     Attachments: "attachments", Data, "attachments", "attachments/",
         "Files and images you attached, stored by content hash.", "No. Threads refer to them.";
-    /// The folder of a `bitloop` profile's conversations. A conversation's file is
+    /// The folder of a `botd` profile's conversations. A conversation's file is
     /// `<this>/<profile>/<id>.jsonl`.
     Conversations: "conversations", Data, "conversations", "conversations/<profile>/<id>.jsonl",
-        "Each conversation a `bitloop` profile holds, as a JSONL file you can read.",
+        "Each conversation a `botd` profile holds, as a JSONL file you can read.",
         "No. The threads that use them cannot resume.";
     /// The folder of a `pi` profile's sessions, which it keeps and botd opens again to resume.
     PiSessions: "pi_sessions", Data, "pi-sessions", "pi-sessions/<profile>/*.jsonl",

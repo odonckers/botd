@@ -11,10 +11,10 @@ use botd_harness::{BoxFuture, ProcessLedger, ProgramSpec, Stderr};
 use tokio::io::AsyncReadExt as _;
 use tokio_util::sync::CancellationToken;
 
-use bitloop_tools::command::Ran;
+use botd_loop_tools::command::Ran;
 
 /// How much of a command's output is kept to answer with. The model gets
-/// the last [`bitloop_tools::files::MAX_BYTES`] of it.
+/// the last [`botd_loop_tools::files::MAX_BYTES`] of it.
 const KEPT: usize = 1024 * 1024;
 /// How long the pipe may stay open after the command itself has exited, as
 /// when it left a helper holding it.

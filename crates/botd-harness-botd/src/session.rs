@@ -21,8 +21,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use bitloop::Conversation;
-use bitloop_tools::redact::Redactor;
+use botd_loop::Conversation;
+use botd_loop_tools::redact::Redactor;
 
 use crate::conversations;
 use crate::driver::Config;
@@ -92,11 +92,11 @@ pub struct Steer {
     pub open: bool,
 }
 
-pub struct BitloopSession {
+pub struct LoopSession {
     inner: Arc<Inner>,
 }
 
-impl BitloopSession {
+impl LoopSession {
     pub fn new(config: Arc<Config>, request: OpenSession, tx: mpsc::Sender<HarnessEvent>) -> Self {
         let redactor = match &request.tools {
             Some(endpoint) => config.redactor.with([endpoint.token.as_str()]),
@@ -124,7 +124,7 @@ impl BitloopSession {
 
 /// Ending the session without closing it ends every task, which kills any
 /// command's process group.
-impl Drop for BitloopSession {
+impl Drop for LoopSession {
     fn drop(&mut self) {
         self.inner.root.cancel();
         for task in lock(&self.inner.tasks).drain(..) {
@@ -176,7 +176,7 @@ fn blocking<T: Send + 'static>(
     })
 }
 
-impl HarnessSession for BitloopSession {
+impl HarnessSession for LoopSession {
     fn ensure_thread(
         &self,
         request: EnsureThread,
@@ -208,7 +208,7 @@ impl HarnessSession for BitloopSession {
                     if let Some(native) = resume {
                         // The id names a file, so it must be a plain one: a
                         // recorded id with a path in it is a broken thread.
-                        if !bitloop::conversation::is_plain_id(&native.0) {
+                        if !botd_loop::conversation::is_plain_id(&native.0) {
                             return Err(failed(format!(
                                 "the conversation {:?} cannot be resumed: it is not a conversation id",
                                 native.0

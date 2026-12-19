@@ -167,34 +167,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
-name = "bitloop"
-version = "0.2.0"
-dependencies = [
- "futures-util",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "bitloop-tools"
-version = "0.2.0"
-dependencies = [
- "globset",
- "ignore",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -244,7 +216,7 @@ dependencies = [
  "botd-config",
  "botd-engine",
  "botd-harness-acp",
- "botd-harness-bitloop",
+ "botd-harness-botd",
  "botd-harness-claude",
  "botd-harness-codex",
  "botd-harness-pi",
@@ -354,12 +326,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "botd-harness-bitloop"
+name = "botd-harness-botd"
 version = "0.2.0"
 dependencies = [
- "bitloop",
- "bitloop-tools",
  "botd-harness",
+ "botd-loop",
+ "botd-loop-tools",
  "futures-util",
  "reqwest",
  "serde",
@@ -400,6 +372,34 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "botd-loop"
+version = "0.1.0"
+source = "git+https://github.com/odonckers/botd-loop?rev=8ea39e8fdf3ef4175d687e922580e99703096c7e#8ea39e8fdf3ef4175d687e922580e99703096c7e"
+dependencies = [
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "botd-loop-tools"
+version = "0.1.0"
+source = "git+https://github.com/odonckers/botd-loop?rev=8ea39e8fdf3ef4175d687e922580e99703096c7e#8ea39e8fdf3ef4175d687e922580e99703096c7e"
+dependencies = [
+ "globset",
+ "ignore",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

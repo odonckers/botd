@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use bitloop::Conversation;
 use botd_harness::domain::ThreadId;
+use botd_loop::Conversation;
 
 /// The file of conversation `id` of `profile`, under botd's data folder.
 /// The profile name is written as a folder name, so no name can climb out.

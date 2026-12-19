@@ -17,7 +17,7 @@ fn set_then_get_round_trips_every_key() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     let file = config_path(&paths);
-    // `provider` is only for a `bitloop` profile, and the sample profile is not
+    // `provider` is only for a `botd` profile, and the sample profile is not
     // one; `a_botd_profile_sends_its_model_calls_to_the_provider_it_names`
     // sets it.
     let keys: Vec<_> = FileKind::Config

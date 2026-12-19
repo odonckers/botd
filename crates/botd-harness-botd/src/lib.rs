@@ -1,9 +1,9 @@
-//! Harness adapter that runs Bitloop, botd's own agent loop, against a
+//! Harness adapter that runs botd-loop, botd's own agent loop, against a
 //! model API.
 //!
-//! No vendor CLI runs. The adapter keeps each conversation as a Bitloop
+//! No vendor CLI runs. The adapter keeps each conversation as a botd-loop
 //! conversation file in botd's data folder, and runs each turn with
-//! [`bitloop::run_turn`]. What ties the loop to botd is here: the harness
+//! [`botd_loop::run_turn`]. What ties the loop to botd is here: the harness
 //! driver and session, the tools and their kinds, the system prompt and
 //! skills, botd's tool endpoint, approvals through the decision queue, and
 //! the process ledger.
@@ -26,10 +26,10 @@ use std::sync::Arc;
 use botd_harness::domain::ProfileId;
 use botd_harness::{Environment, HarnessDriver, ProcessLedger};
 
-pub use bitloop::{Api, Model};
+pub use botd_loop::{Api, Model};
 pub use turn::needs_approval as asks_before;
 
-/// What a `bitloop` profile needs to reach its provider.
+/// What a `botd` profile needs to reach its provider.
 pub struct Settings {
     /// The provider's wire format.
     pub api: Api,
@@ -63,16 +63,16 @@ pub struct Settings {
 /// The model id a thread asks for when it names none.
 pub const DEFAULT_MODEL: &str = "default";
 
-/// The driver of one configured `bitloop` profile. Fails when the settings
+/// The driver of one configured `botd` profile. Fails when the settings
 /// cannot work, such as a proxy address that is not a URL.
 pub fn driver(
     profile: ProfileId,
     settings: Settings,
     ledger: Arc<ProcessLedger>,
 ) -> Result<Arc<dyn HarnessDriver>, String> {
-    Ok(Arc::new(driver::BitloopDriver::new(
+    Ok(Arc::new(driver::LoopDriver::new(
         profile, settings, ledger,
     )?))
 }
 
-pub use driver::BitloopDriver;
+pub use driver::LoopDriver;

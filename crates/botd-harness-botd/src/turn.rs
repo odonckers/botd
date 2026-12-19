@@ -1,17 +1,17 @@
-//! One turn, as botd runs it: Bitloop's loop, with botd's tools, items,
+//! One turn, as botd runs it: botd-loop's loop, with botd's tools, items,
 //! approvals and harness events on its callbacks.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use bitloop::{Event, Host, Message, Stop, ToolCall, ToolDef};
-use bitloop_tools::{command, files};
 use botd_harness::domain::{
     ApprovalAction, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind, HarnessContent,
     ItemOutcome, ItemResult, PermissionMode, RequestDetails, RequestOption, ThreadId, ToolKind,
     TurnId, TurnOutcome, Usage,
 };
 use botd_harness::{HarnessEvent, SessionStatus, ThreadDisposition, ids};
+use botd_loop::{Event, Host, Message, Stop, ToolCall, ToolDef};
+use botd_loop_tools::{command, files};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -121,7 +121,7 @@ impl TurnCtx {
         let Some(mut conversation) = lock(&self.thread.conversation).take() else {
             return Err(Stop::Failed("the conversation is in use".to_owned()));
         };
-        let ran = bitloop::run_turn(
+        let ran = botd_loop::run_turn(
             &self.config().provider,
             &TurnHost { ctx: self, remote },
             &mut conversation,

@@ -17,7 +17,7 @@ botd turns that around. One daemon per machine owns your bots, their tasks and t
 
 A service you rely on should not depend on one vendor's app. So botd runs the agent loop itself. It sends the conversation to an inference provider you choose, with your own API key, runs the tools the model asks for, and asks you before it acts. The provider can be Mistral, Fireworks AI, any OpenAI-compatible API, or a model on a server in your own house. Changing it is one line of config, and your bots, their memory and their history stay where they are.
 
-That is what makes botd a system you can own rather than a front end to someone else's. Every request the loop sends is to a `base_url` you wrote. Every tool call is in a log you can read. The loop is small and open, and it is becoming a library, [Bitloop](https://github.com/odonckers/botd/blob/main/plans/bitloop.md), that any program can use.
+That is what makes botd a system you can own rather than a front end to someone else's. Every request the loop sends is to a `base_url` you wrote. Every tool call is in a log you can read. The loop is small and open, and it is becoming a library, [botd-loop](https://github.com/odonckers/botd-loop), that any program can use.
 
 botd can also drive the agents you may already use, such as Claude Code, Codex and Mistral Vibe, on their own sign-in. They bring their own loop and their vendor's rules, and a plan login serves only the person who signed in, so we suggest them for one person on their own machine. [Harnesses](./harnesses.md) has both.
 

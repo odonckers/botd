@@ -6,10 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bitloop::{Api, Key, Model, Provider};
-use bitloop_tools::fetch::{self, Allow, Fetcher};
-use bitloop_tools::guard::Guard;
-use bitloop_tools::redact::Redactor;
 use botd_harness::domain::{
     Enforcement, Feature, HarnessCapabilities, PermissionMode, ProfileId, Steering,
     ThreadsPerSession,
@@ -18,10 +14,14 @@ use botd_harness::{
     BoxFuture, HarnessDriver, HarnessError, OpenSession, Probe, ProcessLedger,
     SESSION_EVENT_BUFFER, Session,
 };
+use botd_loop::{Api, Key, Model, Provider};
+use botd_loop_tools::fetch::{self, Allow, Fetcher};
+use botd_loop_tools::guard::Guard;
+use botd_loop_tools::redact::Redactor;
 use tokio::sync::mpsc;
 
 use crate::Settings;
-use crate::session::BitloopSession;
+use crate::session::LoopSession;
 
 /// Everything a session of the profile shares.
 pub struct Config {
@@ -66,7 +66,7 @@ impl Config {
     }
 }
 
-pub struct BitloopDriver {
+pub struct LoopDriver {
     profile: ProfileId,
     capabilities: HarnessCapabilities,
     config: Arc<Config>,
@@ -98,7 +98,7 @@ pub fn capabilities() -> HarnessCapabilities {
     }
 }
 
-impl BitloopDriver {
+impl LoopDriver {
     pub fn new(
         profile: ProfileId,
         settings: Settings,
@@ -199,7 +199,7 @@ impl BitloopDriver {
     }
 }
 
-impl HarnessDriver for BitloopDriver {
+impl HarnessDriver for LoopDriver {
     fn profile(&self) -> &ProfileId {
         &self.profile
     }
@@ -228,7 +228,7 @@ impl HarnessDriver for BitloopDriver {
             }
             let (tx, rx) = mpsc::channel(SESSION_EVENT_BUFFER);
             Ok(Session {
-                runtime: Box::new(BitloopSession::new(Arc::clone(&self.config), request, tx)),
+                runtime: Box::new(LoopSession::new(Arc::clone(&self.config), request, tx)),
                 events: rx,
             })
         })
