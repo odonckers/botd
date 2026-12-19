@@ -10,6 +10,7 @@ use toml_edit::Value;
 use crate::policy::AgentPolicy::{self, Free, Held, Never};
 #[allow(clippy::wildcard_imports)]
 use crate::value::*;
+use botd_domain::NotifiedEvent;
 
 /// The keys that can run commands, open the network, name a credential or
 /// reach another server.
@@ -432,7 +433,7 @@ table! {
     Notifications {
         /// What to notify about: `decision` (something waits on you), `task_finished`,
         /// `task_failed`, `turn_finished`, `turn_failed`.
-        events: Vec<NotificationEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine, OUTSIDE;
+        events: Vec<NotifiedEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine, OUTSIDE;
         /// Ring the terminal bell.
         bell: bool = "true", Live, Machine, OUTSIDE;
         /// Show an operating system notification, through `osascript` on macOS or `notify-send`
@@ -448,7 +449,7 @@ table! {
     Notify {
         /// What to notify about, as in `[notifications]`: `decision`, `task_finished`,
         /// `task_failed`, `turn_finished`, `turn_failed`.
-        events: Vec<NotificationEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine, OUTSIDE;
+        events: Vec<NotifiedEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine, OUTSIDE;
         /// How long a focused front end may go without input before it counts as idle.
         idle_after: Duration<1, DAY> = r#""5m""#, Live, Machine, OUTSIDE;
         /// Where to send what waits on you when no front end is in use, tried in order until one

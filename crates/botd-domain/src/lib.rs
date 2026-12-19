@@ -21,6 +21,8 @@ mod identity;
 mod ignored;
 mod memory;
 mod name;
+mod net;
+mod notify;
 mod origin;
 mod project;
 mod read_model;
@@ -58,6 +60,8 @@ pub use memory::{
     MemoryImport, MemoryPage, MemoryQuery, MemoryRefusal, MemoryServerInfo, MemoryServerName, Mind,
     RefusedFile,
 };
+pub use net::is_loopback_host;
+pub use notify::{EventFilter, NotifiedEvent};
 pub use origin::{Address, DAEMON_ACCOUNT, DaemonName, DeviceName, MAX_CHAIN, Origin, Via};
 pub use project::{Project, ProjectCommand, ProjectEvent, ProjectStream};
 pub use read_model::{ApplyOutcome, ReadModel};
@@ -72,7 +76,7 @@ pub use task::{
 };
 pub use text::{
     APPROVAL_LIMIT, INBOX_LIMIT, LINE_LIMIT, OPTION_LIMIT, QUESTION_LIMIT, SETTING_KEY_LIMIT,
-    SETTING_LIMIT, SOUL_LIMIT, TEXT_LIMIT, TITLE_LIMIT, TextField, title_of,
+    SETTING_LIMIT, SOUL_LIMIT, TEXT_LIMIT, TITLE_LIMIT, TextField, clip, title_of,
 };
 pub use thread::{
     APPROVE, Attention, DENY, Decision, DecisionAnswer, DecisionEnd, DecisionKind, DecisionState,

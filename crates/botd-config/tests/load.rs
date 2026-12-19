@@ -505,6 +505,25 @@ fn notifiers_are_checked_by_kind_and_never_quote_a_url_or_secret() {
 }
 
 #[test]
+fn a_webhook_url_is_not_shown_in_the_setting_or_in_the_diff_of_a_change() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    let file = write_config(&paths, "[notify]\nidle_after = \"10m\"\n");
+    let change = botd_config::Change::Set {
+        key: "notify.notifiers".to_owned(),
+        value: r#"[{ kind = "webhook", url = "https://hooks.example/TOKEN123" }]"#.to_owned(),
+    };
+    let applied = botd_config::apply(FileKind::Config, &file, &change, None, || {}).unwrap();
+    assert!(!applied.diff.contains("TOKEN123"), "{}", applied.diff);
+    let setting = load(&paths).unwrap().get("notify.notifiers").unwrap();
+    let Shown::Redacted(text) = setting.value else {
+        panic!("the notifiers are shown");
+    };
+    assert!(!text.contains("TOKEN123"), "{text}");
+    assert!(text.contains("url"), "{text}");
+}
+
+#[test]
 fn credential_keys_hold_references_not_secrets() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());

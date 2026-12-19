@@ -1,6 +1,7 @@
 //! Presence, notifier registration and the notification a server pushes.
 //! The rules are in `docs/specs/wire/notifications.md`.
 
+pub use botd_domain::NotifiedEvent;
 use botd_domain::{DecisionId, RequestId, TaskId, ThreadId, Timestamp};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,20 +17,6 @@ pub enum Presence {
     Background,
     /// The front end knows the person is away.
     Idle,
-}
-
-/// What a server may notify about.
-#[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum NotifiedEvent {
-    /// Something waits on the person.
-    Decision,
-    TaskFinished,
-    TaskFailed,
-    TurnFinished,
-    TurnFailed,
 }
 
 /// What waits on the person. It carries what a person needs to read the

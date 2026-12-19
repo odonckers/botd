@@ -9,7 +9,9 @@ use toml_edit::Value;
 use crate::load::FileKind;
 use crate::paths::{Dir, Location};
 use crate::schema::{Access, Applies, BotFile, DefaultValue, KeyDef, Node, PROJECT, Scope};
-use crate::value::{Kind, NOTIFIER_KEYS, ROUTE_KEYS, StrRule, format_duration, format_size};
+use crate::value::{
+    Kind, KindedTable, NOTIFIERS, ROUTES, StrRule, TableKey, format_duration, format_size,
+};
 
 // ---- JSON Schema ------------------------------------------------------------
 
@@ -164,18 +166,13 @@ fn kind_schema(kind: Kind) -> Json {
                 )]),
             ),
         ]),
-        Kind::Routes | Kind::Notifiers => {
-            let keys = if kind == Kind::Routes {
-                ROUTE_KEYS
-            } else {
-                NOTIFIER_KEYS
-            };
-            let properties = keys.iter().map(|(name, kind, _, doc)| {
-                let mut field = kind_schema(*kind);
+        Kind::Table(table) => {
+            let properties = table.keys.iter().map(|key| {
+                let mut field = kind_schema(key.kind);
                 if let Json::Obj(f) = &mut field {
-                    f.push(("description".into(), s(doc)));
+                    f.push(("description".into(), s(key.doc)));
                 }
-                ((*name).to_owned(), field)
+                (key.name.to_owned(), field)
             });
             obj([
                 ("type", s("array")),
@@ -474,25 +471,26 @@ fn xdg_table() -> String {
     table(&["Variable", "Default", "What it moves"], &rows)
 }
 
-fn routes_table() -> String {
-    keys_table(ROUTE_KEYS)
-}
-
-fn notifiers_table() -> String {
-    keys_table(NOTIFIER_KEYS)
-}
-
-fn keys_table(keys: &[(&str, Kind, &str, &str)]) -> String {
-    let rows: Vec<Vec<String>> = keys
+fn keys_table(of: &KindedTable) -> String {
+    let rows: Vec<Vec<String>> = of
+        .keys
         .iter()
-        .map(|(name, kind, used_by, doc)| {
-            vec![
-                code(name),
-                kind.type_name().into(),
-                (*used_by).into(),
-                prose(doc),
-            ]
-        })
+        .map(
+            |TableKey {
+                 name,
+                 kind,
+                 used_by,
+                 doc,
+                 ..
+             }| {
+                vec![
+                    code(name),
+                    kind.type_name().into(),
+                    used_by.text(),
+                    prose(doc),
+                ]
+            },
+        )
         .collect();
     table(&["Key", "Type", "Used by", "Meaning"], &rows)
 }
@@ -510,8 +508,8 @@ pub fn reference_tables() -> Vec<(String, String)> {
                 .map(|(name, node)| (format!("config.{name}"), config_table(name, node))),
         );
     }
-    out.push(("config.hosts.routes".into(), routes_table()));
-    out.push(("config.notify.notifiers".into(), notifiers_table()));
+    out.push(("config.hosts.routes".into(), keys_table(&ROUTES)));
+    out.push(("config.notify.notifiers".into(), keys_table(&NOTIFIERS)));
     let keys_of = |keys: &'static [KeyDef]| {
         keys.iter()
             .map(|def| (def.name.to_owned(), def))

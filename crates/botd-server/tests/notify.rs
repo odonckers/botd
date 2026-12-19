@@ -55,15 +55,17 @@ async fn response(stream: &mut UnixStream) -> ResponseBody {
 }
 
 async fn report(stream: &mut UnixStream, presence: Presence) {
+    report_viewing(stream, presence, None).await;
+}
+
+async fn report_viewing(
+    stream: &mut UnixStream,
+    presence: Presence,
+    viewing: Option<botd_domain::ThreadId>,
+) {
     send(
         stream,
-        &request(
-            1,
-            RequestBody::ReportPresence {
-                presence,
-                viewing: None,
-            },
-        ),
+        &request(1, RequestBody::ReportPresence { presence, viewing }),
     )
     .await;
     assert_eq!(response(stream).await, ResponseBody::PresenceReported);
@@ -132,29 +134,35 @@ async fn written(file: &Path, question: &str) -> serde_json::Value {
     panic!("{} never held {question:?}", file.display());
 }
 
+/// The `notify.*` rows about `question` now.
+async fn notify_rows(running: &Running, question: &str) -> Vec<botd_domain::ActivityRow> {
+    let mut client = running.connect().await;
+    let query = ActivityQuery::Filter(Box::new(ActivityFilter {
+        kind: vec!["notify.*".to_owned()],
+        ..ActivityFilter::default()
+    }));
+    send(
+        &mut client,
+        &request(2, RequestBody::QueryActivity { query }),
+    )
+    .await;
+    let mut rows = match recv(&mut client).await {
+        ServerFrame::Response(r) => match r.body {
+            ResponseBody::Activity {
+                answer: ActivityAnswer::Rows { rows, .. },
+            } => rows,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    rows.retain(|r| r.summary.contains(question));
+    rows
+}
+
 /// The `notify.*` rows about `question`, once there are `count` of them.
 async fn log(running: &Running, question: &str, count: usize) -> Vec<botd_domain::ActivityRow> {
-    let mut client = running.connect().await;
     for _ in 0..300 {
-        let query = ActivityQuery::Filter(Box::new(ActivityFilter {
-            kind: vec!["notify.*".to_owned()],
-            ..ActivityFilter::default()
-        }));
-        send(
-            &mut client,
-            &request(2, RequestBody::QueryActivity { query }),
-        )
-        .await;
-        let mut rows = match recv(&mut client).await {
-            ServerFrame::Response(r) => match r.body {
-                ResponseBody::Activity {
-                    answer: ActivityAnswer::Rows { rows, .. },
-                } => rows,
-                other => panic!("{other:?}"),
-            },
-            other => panic!("{other:?}"),
-        };
-        rows.retain(|r| r.summary.contains(question));
+        let rows = notify_rows(running, question).await;
         if rows.len() >= count {
             return rows;
         }
@@ -267,6 +275,63 @@ async fn notifiers_are_tried_in_order_and_each_takes_only_its_events() {
         "{}",
         failed.summary
     );
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_failing_notifier_said_is_not_in_the_activity_log() {
+    let failing =
+        "{ kind = \"command\", command = [\"sh\", \"-c\", \"echo LEAKED-TEXT >&2; exit 3\"] }";
+    let running = held_with(&[notifiers(&[failing.to_owned()])]).await;
+    let (task, bot) = held_task(&running).await;
+    raise(&bot, task, "Quiet?").await;
+    let rows = log(&running, "Quiet?", 1).await;
+    assert_eq!(rows[0].kind, "notify.failed");
+    let shown = serde_json::to_string(&rows).unwrap();
+    assert!(!shown.contains("LEAKED-TEXT"), "{shown}");
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_no_notifiers_only_front_ends_are_told_and_nothing_is_recorded() {
+    let running = held_with(&[notifiers(&[])]).await;
+    let (task, bot) = held_task(&running).await;
+    let mut away = running.connect().await;
+    report(&mut away, Presence::Background).await;
+    raise(&bot, task, "Anyone?").await;
+    silent(&mut away, "Anyone?").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(notify_rows(&running, "Anyone?").await.len(), 0);
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_from_before_a_start_is_not_notified_again() {
+    // Silent while it is raised, and a default `system` notifier after.
+    let running = held_with(&[notifiers(&[])]).await;
+    let (task, bot) = held_task(&running).await;
+    raise(&bot, task, "Old news?").await;
+    let running = running.restart().await;
+    // The start folds the log before anyone connects, so a replay would
+    // have reached the default `system` notifier by now.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(notify_rows(&running, "Old news?").await.len(), 0);
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_front_end_that_shows_the_thread_is_not_told_and_nothing_is_chased() {
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().to_owned();
+    let running = held_with(&[notifiers(&[to_file(&file)])]).await;
+    let (task, bot) = held_task(&running).await;
+    let mut watching = running.connect().await;
+    report_viewing(&mut watching, Presence::Focused, Some(bot.thread)).await;
+    raise(&bot, task, "Here?").await;
+    silent(&mut watching, "Here?").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(asked(&file, "Here?").is_none());
+    assert_eq!(notify_rows(&running, "Here?").await.len(), 0);
     running.stop().await;
 }
 
