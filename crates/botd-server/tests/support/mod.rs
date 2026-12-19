@@ -93,7 +93,12 @@ impl Running {
     }
 
     /// Stops the server and starts another on what it left.
-    pub async fn restart(mut self) -> Self {
+    pub async fn restart(self) -> Self {
+        self.restart_with(&[]).await
+    }
+
+    /// Stops the server and starts another on what it left, with `flags`.
+    pub async fn restart_with(mut self, flags: &[String]) -> Self {
         let _ = self.stop.take().unwrap().send(());
         self.task.take().unwrap().await.unwrap();
         let Self {
@@ -112,7 +117,10 @@ impl Running {
             flags: &[
                 "store.durability=normal".to_owned(),
                 format!("store.database={}", db.as_ref().unwrap().url()),
-            ],
+            ]
+            .into_iter()
+            .chain(flags.iter().cloned())
+            .collect::<Vec<_>>(),
             key_names: None,
         })
         .unwrap()
@@ -236,6 +244,8 @@ pub fn hello(protocol: u32) -> ClientFrame {
     ClientFrame::Hello(ClientHello {
         protocol,
         client: "wire test".to_owned(),
+        token: None,
+        pair: None,
     })
 }
 

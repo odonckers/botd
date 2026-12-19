@@ -163,7 +163,8 @@ table! {
     /// `[server]`. Read by the server.
     Server {
         /// TCP addresses to listen on with TLS, in addition to the local socket, such as
-        /// `"0.0.0.0:7443"`. Empty means no TCP listener.
+        /// `"0.0.0.0:7443"` or a tailnet address. Empty means no TCP listener. A device pairs
+        /// with `bot pair` before it can connect.
         listen: Vec<HostPort> = "[]", Boot, Machine, OUTSIDE;
         /// The daemon's name, the part after the `@` in every address on this daemon, such as
         /// `home-mac` in `chief@home-mac`, and the name clients show for this server. Empty

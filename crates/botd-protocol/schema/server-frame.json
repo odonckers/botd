@@ -1065,10 +1065,79 @@
         "delta"
       ]
     },
+    "DeviceInfo": {
+      "description": "One paired device, as `list_devices` reports it.",
+      "type": "object",
+      "properties": {
+        "connections": {
+          "description": "How many of its connections are open now.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "device": {
+          "description": "The device's name, which origins and `revoke_device` use.",
+          "$ref": "#/$defs/DeviceName"
+        },
+        "label": {
+          "description": "What the person called it.",
+          "type": "string"
+        },
+        "last_seen": {
+          "description": "When it last connected, absent until it first does after pairing.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "member": {
+          "description": "The person the device belongs to.",
+          "$ref": "#/$defs/Address"
+        },
+        "paired_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "role": {
+          "$ref": "#/$defs/DeviceRole"
+        }
+      },
+      "required": [
+        "device",
+        "label",
+        "member",
+        "role",
+        "paired_at",
+        "connections"
+      ]
+    },
     "DeviceName": {
       "description": "Where a front end runs, as an origin names it.",
       "type": "string",
       "pattern": "^[a-z0-9-]{1,64}$"
+    },
+    "DeviceRole": {
+      "description": "The role a paired device has.",
+      "oneOf": [
+        {
+          "description": "Everything.",
+          "type": "string",
+          "const": "operator"
+        },
+        {
+          "description": "Read and subscribe.",
+          "type": "string",
+          "const": "observer"
+        }
+      ]
+    },
+    "DeviceToken": {
+      "description": "A device's token: `bdt_` and 64 lowercase hexadecimal digits. Its\n`Debug` form hides it, so it never reaches a log.",
+      "type": "string",
+      "pattern": "^bdt_[0-9a-f]{64}$"
     },
     "Enforcement": {
       "description": "Who enforces a thread's permission mode.",
@@ -1212,6 +1281,26 @@
           "description": "A `configure` change that does not fit the schema, names a file that\nis not there, or would break a rule of the bot files. Nothing was\nwritten. The message says which key and why.",
           "type": "string",
           "const": "invalid_config"
+        },
+        {
+          "description": "On TCP, the hello carried no token, or one that is unknown or\nrevoked. Sent after a fixed delay, and the connection closes.",
+          "type": "string",
+          "const": "unauthenticated"
+        },
+        {
+          "description": "On TCP, the pairing proof matched no open code. Sent after a fixed\ndelay, and the connection closes.",
+          "type": "string",
+          "const": "invalid_code"
+        },
+        {
+          "description": "`create_pairing_code` on a server with no TCP listener.",
+          "type": "string",
+          "const": "not_listening"
+        },
+        {
+          "description": "`revoke_device` named a device the server does not have.",
+          "type": "string",
+          "const": "no_such_device"
         }
       ]
     },
@@ -2563,6 +2652,70 @@
       "required": [
         "author",
         "via"
+      ]
+    },
+    "Paired": {
+      "description": "What the server answers a pairing hello with.",
+      "type": "object",
+      "properties": {
+        "device": {
+          "description": "The device's name on the server.",
+          "$ref": "#/$defs/DeviceName"
+        },
+        "proof": {
+          "description": "The server's proof that it knows the code, for its own certificate.",
+          "type": "string"
+        },
+        "token": {
+          "description": "The device's token, for every later hello.",
+          "$ref": "#/$defs/DeviceToken"
+        }
+      },
+      "required": [
+        "device",
+        "token",
+        "proof"
+      ]
+    },
+    "PairingCode": {
+      "description": "A one-time pairing code, as `create_pairing_code` answers it.",
+      "type": "object",
+      "properties": {
+        "addresses": {
+          "description": "The addresses the server listens on, as bound.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "code": {
+          "description": "The code, in four groups of four joined by `-`.",
+          "type": "string"
+        },
+        "expires_at": {
+          "description": "When the code stops working, in milliseconds since the Unix epoch.",
+          "$ref": "#/$defs/Timestamp"
+        },
+        "fingerprint": {
+          "description": "The SHA-256 of the server's certificate, as 64 lowercase hexadecimal\ndigits.",
+          "type": "string"
+        },
+        "notice": {
+          "description": "A sentence to show the person: what a paired device can do and whom\nit is for.",
+          "type": "string"
+        },
+        "role": {
+          "description": "The role of the device that pairs with it.",
+          "$ref": "#/$defs/DeviceRole"
+        }
+      },
+      "required": [
+        "code",
+        "fingerprint",
+        "addresses",
+        "role",
+        "expires_at",
+        "notice"
       ]
     },
     "PermissionMode": {
@@ -3951,6 +4104,63 @@
           "required": [
             "kind"
           ]
+        },
+        {
+          "description": "The code a `create_pairing_code` request made.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pairing_code"
+            }
+          },
+          "$ref": "#/$defs/PairingCode",
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The paired devices.",
+          "type": "object",
+          "properties": {
+            "devices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DeviceInfo"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "devices"
+            }
+          },
+          "required": [
+            "kind",
+            "devices"
+          ]
+        },
+        {
+          "description": "A `revoke_device` request forgot the device and closed `closed` of\nits connections.",
+          "type": "object",
+          "properties": {
+            "closed": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "device": {
+              "$ref": "#/$defs/DeviceName"
+            },
+            "kind": {
+              "type": "string",
+              "const": "device_revoked"
+            }
+          },
+          "required": [
+            "kind",
+            "device",
+            "closed"
+          ]
         }
       ]
     },
@@ -4051,6 +4261,17 @@
         "log_id": {
           "description": "The id of the server's event log. State a client kept from a log\nwith another id is discarded.",
           "$ref": "#/$defs/LogId"
+        },
+        "paired": {
+          "description": "Only in answer to a hello with `pair`: the new device.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Paired"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "protocol": {
           "description": "The protocol version the server speaks, equal to the client's.",

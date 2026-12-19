@@ -8,7 +8,7 @@ botd installs three programs. `bot` is the one you use: it opens the terminal UI
 A few rules hold for every command:
 
 - `-c table.key=value` sets a [configuration](./configuration.md) key for one run. Repeat it for more keys.
-- `--host <name>` runs the command against a daemon from [`[hosts]`](./configuration.md#hostsname), such as one on another machine, instead of the default host. `bot config`, `bot soul`, `bot paths`, `bot backup`, `bot restore` and `bot bridge` work on this machine only and refuse it.
+- `--host <name>` runs the command against a daemon from [`[hosts]`](./configuration.md#hostsname), such as one on another machine, instead of the default host. `bot config`, `bot soul`, `bot paths`, `bot backup`, `bot restore`, `bot host` and `bot bridge` work on this machine only and refuse it.
 - An id, of a task, session, thread, decision, memory or step, can be given as a prefix of it when the prefix names one thing. Lists print the fewest digits that do, eight at least.
 - A command that takes words (a prompt, a question, a thought) reads them from standard input when you give `-`, or give none and the input is not a terminal.
 - `--json` prints JSON for scripts, where a command has it.
@@ -353,7 +353,7 @@ The first prints what you typed. The second prints what the bot `chief` wrote or
 bot log sql "select origin->>'author' as author, count(*) from activity group by 1 order by 2 desc"
 ```
 
-A daemon's name is [`[server] name`](./configuration.md#server), and its default is the machine's host name. Either is tidied into a name an address can hold: lowercased, any character other than a letter, digit or `-` made `-`, `-` trimmed from the ends, and at most 64 characters kept, so a name that is not tidy still starts the server. A person's name is the name of the account that runs botd. A bot's is its file's name, and no bot is named `botd` or for you. The agent of a session, which has no bot, is written as `botd@<daemon>`, acting for you. Rows written before this version have no author: a step has only `{"via":"user"}`, `{"via":"daemon"}` or `{"via":"harness"}`, and an event has `{}`. `--from` is answered from an index on the author, over events and steps alike, and is quick on a large log. The device of an origin is `local` for every front end on the server's own socket, and names a paired device when devices can pair.
+A daemon's name is [`[server] name`](./configuration.md#server), and its default is the machine's host name. Either is tidied into a name an address can hold: lowercased, any character other than a letter, digit or `-` made `-`, `-` trimmed from the ends, and at most 64 characters kept, so a name that is not tidy still starts the server. A person's name is the name of the account that runs botd. A bot's is its file's name, and no bot is named `botd` or for you. The agent of a session, which has no bot, is written as `botd@<daemon>`, acting for you. Rows written before this version have no author: a step has only `{"via":"user"}`, `{"via":"daemon"}` or `{"via":"harness"}`, and an event has `{}`. `--from` is answered from an index on the author, over events and steps alike, and is quick on a large log. The device of an origin is `local` for every front end on the server's own socket, and names the paired device for one that came in over TCP.
 
 **Who reads what.** You read everything. An agent that runs `bot log` from its shell reads only its own session's steps and events; botd tells which session by the harness process the connection comes from, and refuses with `forbidden` when it cannot tell. The agent of a bot's standing thread reads that thread's steps and events, as any session's agent does. If the bot's `oversee` key names bots, the agent reads as the bot instead: the steps of the bot, all its threads included, and of every bot it oversees, and no events, which name a thread and no bot. A bot that oversees a bot that oversees a third does not read the third, and a worker thread's agent reads its own thread only. The access is read at the time of the request, so an edit to `oversee` applies to the next `bot log`. PostgreSQL enforces this with a role per session, and one for each bot, that sees only its rows, in a read-only transaction stopped after 10 seconds. An agent cannot prune. botd needs a database user that can create roles; for your own server, grant `CREATEROLE` to the user in [`store.database`](./configuration.md#store).
 
@@ -467,6 +467,65 @@ bot soul edit writer          # opens $EDITOR on a terminal
 ```
 
 Reads and writes a bot's [soul](./souls.md). `show <bot>` prints it. `edit <bot>` reads the new text from standard input when it is not a terminal and opens `$EDITOR` when it is. The change is checked and recorded like any [`bot config`](#bot-config) change, and what happens to it follows the `soul` key of the bot whose soul it is: `ask` waits for your yes in the decision queue, `tell` writes it at once, and `locked` refuses an agent. You are never held to those.
+
+## `bot pair`
+
+```sh
+bot pair                                         # on the server
+bot pair --address nas.tailnet.ts.net:7443 --label "owen's phone"
+bot pair --role observer
+```
+
+Makes a one-time code that lets one device connect to the daemon over TCP, and prints it as a QR code, as a `botd-pair://` URI and as the `bot host add` command to run on the other machine. The daemon must listen on TCP first: set [`[server] listen`](./configuration.md#server) and restart it, or `bot pair` says it is not listening.
+
+- **The code.** It works once, for five minutes, and lives only in the daemon's memory, so a restart voids it. Ten wrong tries void every open code.
+- **The address.** `--address` is the `host:port` the device dials, such as the server's tailnet name. Without it, the code names the first address the daemon listens on, with this machine's host name in place of `0.0.0.0`.
+- **The role.** `--role operator` lets the device do everything you can; `--role observer` lets it read and change nothing. The default is [`[server] default_device_role`](./configuration.md#server).
+- **The device's name.** `--label` names it. Without it the device proposes its own, such as its host name.
+
+`--json` prints the code, the URI, the certificate's fingerprint and when the code expires, with no QR code.
+
+## `bot host`
+
+```sh
+bot host add nas 'botd-pair://nas.tailnet.ts.net:7443?code=…&fp=…'
+bot host add nas --ssh nas
+```
+
+`bot host add <name> <uri>` pairs this machine with a daemon from the URI `bot pair` printed there, and adds a `tcp` route to [`[hosts.<name>]`](./configuration.md#hostsname). It checks that the daemon's certificate matches the fingerprint in the URI before it sends anything, and that the daemon knew the code, so a machine in the middle learns nothing it can use. Then `bot --host <name>` reaches that daemon over TLS.
+
+`--ssh <host>` adds a [bridge](#bot-bridge) route, `ssh <host> bot bridge`, instead of pairing. `--device` sets what the daemon calls this machine; it defaults to the host name.
+
+The token and the pinned certificate go into `~/.local/share/botd/client/credentials.toml`, readable by you only, never into `config.toml`. If the daemon's certificate changes, `bot` refuses to connect and says so: pair again with a new code. If the daemon revoked the device, `bot` says to pair again.
+
+## `bot devices`
+
+```sh
+bot devices
+bot devices revoke owens-phone
+```
+
+Lists the devices paired with the daemon: each one's name, role, when it paired, when it was last seen and how many connections it has open. `revoke <device>` forgets a device and closes its connections at once. It must pair again with a new code.
+
+What a paired operator device sends is written as yours, with the device's name in its origin, so `bot log show` says which device sent it. An observer device sends nothing that is written.
+
+## Set up a phone or laptop over Tailscale
+
+Tailscale gives each machine a stable address that only your devices can reach. On the server:
+
+```toml
+# ~/.config/botd/config.toml
+[server]
+listen = ["100.64.0.12:7443"]   # the server's tailnet address: tailscale ip -4
+```
+
+Listening on the tailnet address keeps the port off your LAN. `0.0.0.0:7443` listens on every interface; then let only your tailnet through, with your firewall or Tailscale's access rules. Restart the daemon with `botd service restart`, then:
+
+```sh
+bot pair --address nas.tailnet.ts.net:7443
+```
+
+On the laptop, run the `bot host add` command it printed. A phone app scans the QR code. Pairing pins the daemon's certificate, so the connection is safe even if the tailnet is not.
 
 ## `bot bridge`
 

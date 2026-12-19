@@ -28,7 +28,7 @@ pub fn bridge(_args: &Bridge, flags: &[String]) -> ExitCode {
         .and_then(|host| {
             host.routes.iter().find_map(|route| match route {
                 Route::Socket(path) => Some(path.clone()),
-                Route::Bridge(_) => None,
+                Route::Bridge(_) | Route::Tcp(_) => None,
             })
         })
         .unwrap_or_else(|| paths.path(Location::Socket));

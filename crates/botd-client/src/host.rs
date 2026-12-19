@@ -8,6 +8,8 @@ use botd_config::value::Route as Configured;
 use botd_config::{Config, Location, XdgPaths};
 
 use crate::Route;
+use crate::credentials::Credentials;
+use crate::tcp::TcpRoute;
 
 /// The host a front end connects to when it names none and no host sets
 /// `default = true`: the server on this machine.
@@ -29,8 +31,11 @@ pub struct Host {
 pub enum HostError {
     /// No host has that name in `[hosts]`.
     Unknown { name: String, known: Vec<String> },
-    /// The host's only routes are of a kind this client cannot open yet.
+    /// The host's only routes are TCP routes, and this client has not
+    /// paired with it.
     NoUsableRoute { name: String },
+    /// The credentials file could not be read.
+    Credentials { message: String },
 }
 
 impl fmt::Display for HostError {
@@ -46,9 +51,10 @@ impl fmt::Display for HostError {
             ),
             Self::NoUsableRoute { name } => write!(
                 f,
-                "host `{name}` has only TCP routes, which are not built yet; add a bridge route such as \
-                 {{ kind = \"bridge\", command = [\"ssh\", \"<machine>\", \"bot\", \"bridge\"] }}"
+                "host `{name}` has only TCP routes, and this client has not paired with it: run `bot pair` \
+                 on the server, then `bot host add {name} <pairing URI>` here"
             ),
+            Self::Credentials { message } => write!(f, "the paired hosts' credentials: {message}"),
         }
     }
 }
@@ -84,8 +90,19 @@ impl Host {
                 known: config.hosts.keys().cloned().collect(),
             });
         };
-        // A TCP route needs pairing, which milestone 7 brings. Until then
-        // it is passed over, so a host can list it already.
+        // A TCP route needs the credential pairing left. A host this client
+        // has not paired with has none, and its TCP routes are passed over.
+        let credential = if entry
+            .routes
+            .iter()
+            .any(|r| matches!(r, Configured::Tcp { .. }))
+        {
+            Credentials::new(paths.path(Location::ClientCredentials))
+                .get(&name)
+                .map_err(|message| HostError::Credentials { message })?
+        } else {
+            None
+        };
         let routes: Vec<Route> = entry
             .routes
             .iter()
@@ -96,7 +113,13 @@ impl Host {
                 Configured::Bridge { command } => {
                     Some(Route::Bridge(command.iter().map(OsString::from).collect()))
                 }
-                Configured::Tcp { .. } => None,
+                Configured::Tcp { address } => credential.as_ref().map(|c| {
+                    Route::Tcp(TcpRoute {
+                        address: address.as_str().to_owned(),
+                        fingerprint: c.fingerprint,
+                        token: c.token.clone(),
+                    })
+                }),
             })
             .collect();
         if routes.is_empty() {

@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-devices-revoke 1 "" botd "botd manual"
+.SH NAME
+bot\-devices\-revoke \- Forget a device and close its connections. It must pair again
+.SH SYNOPSIS
+\fBbot devices revoke\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIDEVICE\fR> 
+.SH DESCRIPTION
+Forget a device and close its connections. It must pair again
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIDEVICE\fR>
+The device\*(Aqs name, as `bot devices` lists it
+.SH "SEE ALSO"
+.BR bot\-devices (1)
+.PP
+The documentation at https://botd.sh.

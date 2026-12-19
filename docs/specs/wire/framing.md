@@ -23,6 +23,13 @@ The client's first frame is a `hello`. The server answers nothing before it. A f
 {"type":"hello","protocol":1,"client":"bot 0.1.0"}
 ```
 
+| Field | Meaning |
+| --- | --- |
+| `protocol` | The protocol version the client speaks. |
+| `client` | The client's name and version, for the server's log. |
+| `token` | On TCP, the device token of a paired device. See [Wire over TCP](./tcp.md#the-hello-on-tcp). |
+| `pair` | On TCP, the proof of a device that is pairing, in place of `token`. See [Pairing](./tcp.md#pairing). |
+
 The server answers with its own `hello`:
 
 ```json
@@ -37,6 +44,7 @@ The server answers with its own `hello`:
 | `high_water` | The highest committed sequence. Absent for an empty log. A client whose cursor is beyond it discards its state. |
 | `role` | What this connection may do: `operator` (everything), `observer` (read and subscribe), or `agent` (an agent in a harness the server started; reads like an observer and never answers a decision). |
 | `heartbeat_ms` | The heartbeat interval. |
+| `paired` | Only in answer to a hello with `pair`: the new device's name, its token and the server's proof. See [Pairing](./tcp.md#pairing). |
 
 ## Heartbeats
 

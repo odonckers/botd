@@ -56,6 +56,9 @@ pub const METHODS: &[&str] = &[
     "report_presence",
     "register_notifier",
     "unregister_notifier",
+    "create_pairing_code",
+    "list_devices",
+    "revoke_device",
 ];
 
 /// A frame read off the stream.
@@ -79,7 +82,8 @@ pub enum Decoded<T> {
 #[derive(Debug)]
 pub enum FrameError {
     Io(io::Error),
-    /// A length over [`MAX_FRAME`]. The stream cannot be resynchronized.
+    /// A length over the limit, [`MAX_FRAME`] unless the reader set a lower
+    /// one. The stream cannot be resynchronized.
     TooLarge(u32),
     /// Not a JSON object, no `type`, or a known type whose fields do not fit.
     Malformed(String),
@@ -89,7 +93,7 @@ impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "{e}"),
-            Self::TooLarge(n) => write!(f, "a frame of {n} bytes is over the limit of {MAX_FRAME}"),
+            Self::TooLarge(n) => write!(f, "a frame of {n} bytes is over the limit"),
             Self::Malformed(e) => write!(f, "malformed frame: {e}"),
         }
     }
@@ -161,13 +165,23 @@ pub fn decode<T: Frame>(json: &[u8]) -> Result<Decoded<T>, FrameError> {
 pub async fn read<T: Frame>(
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<Option<Decoded<T>>, FrameError> {
+    read_limited(reader, MAX_FRAME).await
+}
+
+/// Reads one frame of at most `limit` bytes, as [`read`] does. A server
+/// reads a hello that has not authenticated with a small limit, so a peer
+/// it does not know cannot make it set aside [`MAX_FRAME`] bytes.
+pub async fn read_limited<T: Frame>(
+    reader: &mut (impl AsyncRead + Unpin),
+    limit: u32,
+) -> Result<Option<Decoded<T>>, FrameError> {
     let mut len = [0; 4];
     if reader.read(&mut len[..1]).await? == 0 {
         return Ok(None);
     }
     reader.read_exact(&mut len[1..]).await?;
     let len = u32::from_be_bytes(len);
-    if len > MAX_FRAME {
+    if len > limit.min(MAX_FRAME) {
         return Err(FrameError::TooLarge(len));
     }
     let mut json = vec![0; len as usize];

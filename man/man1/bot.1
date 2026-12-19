@@ -82,6 +82,15 @@ Read or change a bot\*(Aqs soul
 bot\-bridge(1)
 Copy standard input and output to this machine\*(Aqs daemon. A client on another machine runs it over SSH, as a host\*(Aqs bridge route
 .TP
+bot\-pair(1)
+Make a one\-time code that pairs a device with the daemon over TCP, and print it with a QR code
+.TP
+bot\-host(1)
+Pair this machine with a daemon over TCP and add it to `[hosts]`
+.TP
+bot\-devices(1)
+List the devices paired over TCP, or revoke one
+.TP
 bot\-help(1)
 Explain a command. `\-\-agent` prints the reference an agent reads
 .SH "EXIT STATUS"

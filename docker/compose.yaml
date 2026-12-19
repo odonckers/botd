@@ -38,6 +38,10 @@ services:
       dockerfile: docker/Dockerfile
     command: ["botd"]
     depends_on: [botmemd]
+    # For phones and paired TCP: set [server] listen = ["0.0.0.0:7443"] in
+    # config.toml, then publish the port on your tailnet address only.
+    # ports:
+    #   - "100.64.0.12:7443:7443"
     # Time for botd to finish its turns and stop PostgreSQL cleanly.
     stop_grace_period: 1m
 

@@ -18,12 +18,14 @@ mod bots;
 mod captures;
 mod configure;
 mod connection;
+mod devices;
 mod hub;
 mod info;
 mod live;
 mod notify;
 mod summary;
 mod tasks;
+mod tls;
 pub mod watch;
 
 use std::fs::{File, OpenOptions};
@@ -46,7 +48,7 @@ use botd_engine::{
 
 pub(crate) use connection::Caller;
 use info::Info;
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::{TcpListener, UnixListener, UnixStream};
 use watch::Stamp;
 
 pub use connection::HEARTBEAT;
@@ -369,6 +371,10 @@ impl std::error::Error for ClusterFailure {
 pub struct Server {
     engine: Engine,
     listener: UnixListener,
+    /// The TCP listeners `[server] listen` names, with the certificate they
+    /// serve. Empty when it names none.
+    tcp: Vec<TcpListener>,
+    tls: Option<tls::Tls>,
     context: connection::Context,
     /// The hub's task, which holds the engine until it ends.
     hub: tokio::task::JoinHandle<()>,
@@ -398,6 +404,9 @@ struct Booted {
     hub_task: tokio::task::JoinHandle<()>,
     notify: tokio::sync::watch::Sender<notify::Settings>,
     listener: UnixListener,
+    tcp: Vec<TcpListener>,
+    tls: Option<tls::Tls>,
+    devices: Arc<devices::Devices>,
     record: PathBuf,
     bot_files: Arc<bots::BotFiles>,
     bots_seen: Stamp,
@@ -445,11 +454,14 @@ impl Server {
                     heartbeat: HEARTBEAT,
                     paths: paths.clone(),
                     flags: Vec::new(),
+                    devices: booted.devices,
                 },
                 hub: booted.hub_task,
                 notify: booted.notify,
                 engine: booted.engine,
                 listener: booted.listener,
+                tcp: booted.tcp,
+                tls: booted.tls,
                 ledger,
                 database,
                 socket,
@@ -546,8 +558,16 @@ impl Server {
             "the engine started"
         );
         let (notify, settings_rx) = tokio::sync::watch::channel(notify::Settings::of(config));
-        match Self::attach(paths, &engine, settings_rx, socket).await {
-            Ok((hub, hub_task, listener, record)) => Ok(Booted {
+        match Self::attach(paths, config, &engine, settings_rx, socket).await {
+            Ok(Attached {
+                hub,
+                hub_task,
+                listener,
+                tcp,
+                tls,
+                devices,
+                record,
+            }) => Ok(Booted {
                 notify,
                 bot_files: bots::BotFiles::new(paths, &info, &engine, settings),
                 engine,
@@ -555,6 +575,9 @@ impl Server {
                 hub,
                 hub_task,
                 listener,
+                tcp,
+                tls,
+                devices,
                 record,
                 bots_seen,
                 tools,
@@ -566,26 +589,45 @@ impl Server {
         }
     }
 
-    /// Starts the hub and binds the socket.
+    /// Opens the device registry, binds the TCP listeners `[server]
+    /// listen` names, starts the hub and binds the socket.
     async fn attach(
         paths: &XdgPaths,
+        config: &Config,
         engine: &Engine,
         settings: tokio::sync::watch::Receiver<notify::Settings>,
         socket: &Path,
-    ) -> Result<
-        (
-            HubSender,
-            tokio::task::JoinHandle<()>,
-            UnixListener,
-            PathBuf,
-        ),
-        ServeError,
-    > {
+    ) -> Result<Attached, ServeError> {
+        let identity = engine.identity();
+        let devices = devices::Devices::open(
+            paths.path(Location::Devices),
+            identity.owner().clone(),
+            identity.daemon().to_string(),
+            device_role(config),
+        )
+        .map_err(|e| ServeError::Io {
+            what: "the device registry".to_owned(),
+            error: io::Error::other(e),
+        })?;
+        let (tcp, tls) = listen(paths, config, identity.daemon().as_str(), &devices).await?;
+        let addresses: Vec<String> = tcp
+            .iter()
+            .filter_map(|l| l.local_addr().ok())
+            .map(|a| a.to_string())
+            .collect();
         let (hub, hub_task) = hub::start(engine.clone(), settings)
             .await
             .map_err(ServeError::Engine)?;
-        let (listener, record) = bind(paths, socket)?;
-        Ok((hub, hub_task, listener, record))
+        let (listener, record) = bind(paths, socket, &addresses)?;
+        Ok(Attached {
+            hub,
+            hub_task,
+            listener,
+            tcp,
+            tls,
+            devices: Arc::new(devices),
+            record,
+        })
     }
 
     /// Sets the heartbeat interval the hello announces, for tests that
@@ -613,6 +655,15 @@ impl Server {
         &self.socket
     }
 
+    /// The addresses the TCP listeners are bound to, empty when `[server]
+    /// listen` names none.
+    pub fn tcp_addresses(&self) -> Vec<std::net::SocketAddr> {
+        self.tcp
+            .iter()
+            .filter_map(|l| l.local_addr().ok())
+            .collect()
+    }
+
     /// A handle that applies the configuration's live keys while the
     /// server runs, which [`run`](Self::run) takes away.
     pub fn live_keys(&self) -> LiveKeys {
@@ -621,6 +672,7 @@ impl Server {
             self.info.clone(),
             Arc::clone(&self.bot_files),
             self.notify.clone(),
+            Arc::clone(&self.context.devices),
         )
     }
 
@@ -636,6 +688,20 @@ impl Server {
             .map(|endpoint| tokio::spawn(endpoint.serve(self.engine.clone())));
         let context = Arc::new(self.context);
         let mut connections = tokio::task::JoinSet::new();
+        let mut tcp = tokio::task::JoinSet::new();
+        if let Some(tls) = &self.tls {
+            let unauthenticated = Arc::new(tokio::sync::Semaphore::new(MAX_UNAUTHENTICATED));
+            for listener in self.tcp {
+                tcp.spawn(accept_tcp(
+                    listener,
+                    tls.acceptor.clone(),
+                    tls.fingerprint,
+                    Arc::clone(&context),
+                    Arc::clone(&unauthenticated),
+                ));
+            }
+        }
+        let last_seen = tokio::spawn(flush_last_seen(Arc::clone(&context.devices)));
         loop {
             while connections.try_join_next().is_some() {}
             tokio::select! {
@@ -644,7 +710,7 @@ impl Server {
                     Ok((stream, _)) => {
                         let caller = caller(&self.ledger, &stream);
                         let (reader, writer) = stream.into_split();
-                        connections.spawn(connection::serve(Arc::clone(&context), reader, writer, caller));
+                        connections.spawn(connection::serve(Arc::clone(&context), reader, writer, connection::Peer::Local(caller)));
                     }
                     Err(error) => {
                         tracing::warn!(%error, "accepting a connection failed");
@@ -653,7 +719,13 @@ impl Server {
                 },
             }
         }
+        // Each acceptor holds its own connections, which end with it.
+        tcp.shutdown().await;
         connections.shutdown().await;
+        last_seen.abort();
+        let _ = last_seen.await;
+        let devices = Arc::clone(&context.devices);
+        let _ = tokio::task::spawn_blocking(move || devices.flush()).await;
         bot_files.abort();
         // They hold the engine until they are gone.
         let _ = bot_files.await;
@@ -775,9 +847,135 @@ fn classify(peer: Option<&Peer>, leaders: Option<&[Leader]>) -> Caller {
     }
 }
 
+/// What attaching makes.
+struct Attached {
+    hub: HubSender,
+    hub_task: tokio::task::JoinHandle<()>,
+    listener: UnixListener,
+    tcp: Vec<TcpListener>,
+    tls: Option<tls::Tls>,
+    devices: Arc<devices::Devices>,
+    record: PathBuf,
+}
+
+/// `[server] default_device_role`, as the protocol names it.
+fn device_role(config: &Config) -> botd_protocol::DeviceRole {
+    match config.server.default_device_role {
+        botd_config::value::DeviceRole::Operator => botd_protocol::DeviceRole::Operator,
+        botd_config::value::DeviceRole::Observer => botd_protocol::DeviceRole::Observer,
+    }
+}
+
+/// Binds a TCP listener on each address `[server] listen` names, with the
+/// server's certificate, made first when there is none. Nothing when it
+/// names none: no certificate is made and no port is opened.
+async fn listen(
+    paths: &XdgPaths,
+    config: &Config,
+    name: &str,
+    devices: &devices::Devices,
+) -> Result<(Vec<TcpListener>, Option<tls::Tls>), ServeError> {
+    if config.server.listen.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let tls = tls::load_or_create(&paths.path(Location::ServerTls), name)?;
+    let mut listeners = Vec::new();
+    for address in &config.server.listen {
+        let listener = TcpListener::bind(address.as_str())
+            .await
+            .map_err(io_error(format!("listening on {}", address.as_str())))?;
+        tracing::info!(address = ?listener.local_addr().ok(), fingerprint = %tls.fingerprint, "listening on TCP");
+        listeners.push(listener);
+    }
+    devices.listen(devices::Listening {
+        fingerprint: tls.fingerprint,
+        addresses: listeners
+            .iter()
+            .filter_map(|l| l.local_addr().ok())
+            .map(|a| a.to_string())
+            .collect(),
+    });
+    Ok((listeners, Some(tls)))
+}
+
+/// How many TCP connections may be between their accept and an
+/// authenticated hello at once, across every listener. One past it is
+/// closed as soon as it is accepted.
+const MAX_UNAUTHENTICATED: usize = 64;
+/// How long a TCP connection has from its accept to finish the TLS
+/// handshake and send its hello.
+const TCP_HELLO_WITHIN: Duration = Duration::from_secs(10);
+/// How often when devices were last seen is written to disk.
+const LAST_SEEN_EVERY: Duration = Duration::from_mins(1);
+
+/// Accepts TLS connections on one listener until it is aborted, and with
+/// it every connection it accepted. `unauthenticated` holds the places for
+/// connections that have not authenticated yet.
+async fn accept_tcp(
+    listener: TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+    fingerprint: botd_protocol::pairing::Fingerprint,
+    context: Arc<connection::Context>,
+    unauthenticated: Arc<tokio::sync::Semaphore>,
+) {
+    let mut connections = tokio::task::JoinSet::new();
+    loop {
+        while connections.try_join_next().is_some() {}
+        match listener.accept().await {
+            Ok((stream, peer)) => {
+                let Ok(permit) = Arc::clone(&unauthenticated).try_acquire_owned() else {
+                    tracing::debug!(%peer, "too many connections are authenticating: closed one");
+                    continue;
+                };
+                let _ = stream.set_nodelay(true);
+                let (acceptor, context) = (acceptor.clone(), Arc::clone(&context));
+                let deadline = tokio::time::Instant::now() + TCP_HELLO_WITHIN;
+                connections.spawn(async move {
+                    let tls = match tokio::time::timeout_at(deadline, acceptor.accept(stream)).await
+                    {
+                        Ok(Ok(tls)) => tls,
+                        Ok(Err(error)) => {
+                            return tracing::debug!(%peer, %error, "a TLS handshake failed");
+                        }
+                        Err(_) => return tracing::debug!(%peer, "a TLS handshake timed out"),
+                    };
+                    let (reader, writer) = tokio::io::split(tls);
+                    let tcp = connection::Peer::Tcp(connection::Tcp {
+                        fingerprint,
+                        from: peer.ip(),
+                        deadline,
+                        permit,
+                    });
+                    connection::serve(context, reader, writer, tcp).await;
+                });
+            }
+            Err(error) => {
+                tracing::warn!(%error, "accepting a TCP connection failed");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+/// Writes when devices were last seen every [`LAST_SEEN_EVERY`], off the
+/// async threads, until it is aborted.
+async fn flush_last_seen(devices: Arc<devices::Devices>) {
+    let mut every = tokio::time::interval(LAST_SEEN_EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let devices = Arc::clone(&devices);
+        let _ = tokio::task::spawn_blocking(move || devices.flush()).await;
+    }
+}
+
 /// Binds the socket, removing a dead server's, and writes the runtime
-/// record.
-fn bind(paths: &XdgPaths, socket: &Path) -> Result<(UnixListener, PathBuf), ServeError> {
+/// record, which names `tcp`, the addresses the TCP listeners are bound to.
+fn bind(
+    paths: &XdgPaths,
+    socket: &Path,
+    tcp: &[String],
+) -> Result<(UnixListener, PathBuf), ServeError> {
     private_dir(paths.dir(Dir::Runtime))?;
     match std::fs::remove_file(socket) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
@@ -793,7 +991,7 @@ fn bind(paths: &XdgPaths, socket: &Path) -> Result<(UnixListener, PathBuf), Serv
     let body = serde_json::json!({
         "pid": std::process::id(),
         "socket": socket,
-        "tcp": serde_json::Value::Null,
+        "tcp": tcp,
     });
     std::fs::write(&record, format!("{body:#}\n"))
         .map_err(io_error(format!("writing {}", record.display())))?;

@@ -33,6 +33,7 @@ const LAYOUT: &[(Location, &str, &str)] = &[
     (Location::Asks, "XDG_DATA_HOME", "asks"),
     (Location::BotHomes, "XDG_DATA_HOME", "bots"),
     (Location::ServerTls, "XDG_DATA_HOME", "server"),
+    (Location::Devices, "XDG_DATA_HOME", "server/devices.json"),
     (
         Location::ClientCredentials,
         "XDG_DATA_HOME",

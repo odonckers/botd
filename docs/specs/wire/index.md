@@ -9,7 +9,7 @@ The wire protocol connects a botd server to its front ends: the TUI, the command
 
 ## Shape of a connection
 
-The protocol needs only an ordered, reliable byte stream, such as a Unix socket or a TCP connection.
+The protocol needs only an ordered, reliable byte stream, such as a Unix socket, a bridge command's standard input and output, or TLS over TCP.
 
 1. Each side sends a **hello**. The hellos fix the protocol version. The server's hello tells the client the id of its event log and its highest committed sequence.
 2. The client sends **requests**. The server answers each one with a **response** or an **error** that carries the same id.
@@ -21,5 +21,6 @@ The protocol needs only an ordered, reliable byte stream, such as a Unix socket 
 
 - [Wire framing](./framing.md): how frames are encoded, the hello exchange, heartbeats, and how old and new peers stay compatible.
 - [Wire frames](./frames.md): every frame type, request method and error code.
+- [Wire over TCP](./tcp.md): TLS with a pinned certificate, pairing a device, device tokens, roles, and the requests that manage devices.
 - [Wire notifications](./notifications.md): how a front end reports whether it is in use, and how the server tells the person when something waits on them.
 - [Agent tool endpoint](../agent-tools.md): the other protocol, which connects the daemon to its agents.

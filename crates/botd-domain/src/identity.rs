@@ -57,6 +57,12 @@ impl Identity {
         Origin::on_device(self.owner.clone(), DeviceName::local())
     }
 
+    /// The owner typing on `device`, a device paired over TCP. A device
+    /// belongs to the person who runs the daemon, the one member there is.
+    pub fn device_origin(&self, device: DeviceName) -> Origin {
+        Origin::on_device(self.owner.clone(), device)
+    }
+
     /// The daemon acting, for `acting_for`. Empty for its own housekeeping.
     pub fn daemon_origin(&self, acting_for: &[Address]) -> Origin {
         Origin::daemon(&self.daemon, acting_for)

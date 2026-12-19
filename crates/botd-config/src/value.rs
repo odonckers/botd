@@ -953,7 +953,7 @@ pub const ROUTES: KindedTable = KindedTable::new(
             "address",
             Kind::Str(StrRule::HostPort),
             UsedBy::Kind("tcp"),
-            "`host:port` of a server's TCP listener. Needs pairing first, which milestone 7 brings; until then `bot` passes over a `tcp` route.",
+            "`host:port` of a server's TCP listener. Needs pairing first: `bot host add` pairs and adds the route. Until this client has paired with the host, `bot` passes over it.",
         ),
     ],
     false,

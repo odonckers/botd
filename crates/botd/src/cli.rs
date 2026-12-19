@@ -18,8 +18,8 @@ pub mod bot {
     use clap::{Parser, Subcommand};
 
     use crate::{
-        agent_session, ask, backup, bots, bridge, capture, config, decisions, help, log, memory,
-        paths, project, session, soul, tasks,
+        agent_session, ask, backup, bots, bridge, capture, config, decisions, devices, help, log,
+        memory, paths, project, session, soul, tasks,
     };
 
     #[derive(Parser)]
@@ -93,6 +93,14 @@ pub mod bot {
         /// Copy standard input and output to this machine's daemon. A client on
         /// another machine runs it over SSH, as a host's bridge route.
         Bridge(bridge::Bridge),
+        /// Make a one-time code that pairs a device with the daemon over TCP,
+        /// and print it with a QR code.
+        Pair(devices::Pair),
+        /// Pair this machine with a daemon over TCP and add it to `[hosts]`.
+        #[command(subcommand)]
+        Host(devices::HostCommand),
+        /// List the devices paired over TCP, or revoke one.
+        Devices(devices::Devices),
         /// Explain a command. `--agent` prints the reference an agent reads.
         Help(help::Help),
     }

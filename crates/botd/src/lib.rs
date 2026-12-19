@@ -11,6 +11,7 @@ pub mod cli;
 pub mod config;
 pub(crate) mod configure;
 pub mod decisions;
+pub mod devices;
 pub mod help;
 pub mod log;
 pub mod memory;

@@ -1,6 +1,6 @@
 [package]
 name = "botd-server"
-description = "The botd server: hosts the engine and serves the wire protocol on a local socket"
+description = "The botd server: hosts the engine and serves the wire protocol on a local socket and over TLS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -25,6 +25,14 @@ tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "process",
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 hmac = "0.13"
 sha2 = "0.11"
+# The TCP listener: TLS 1.3 with a self-signed certificate made once, and
+# the random codes and tokens of pairing.
+getrandom = "0.4"
+# Token hashes are compared in constant time.
+subtle = "2.6"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
 botd-config.workspace = true

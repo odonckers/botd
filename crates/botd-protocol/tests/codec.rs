@@ -12,6 +12,8 @@ async fn frames_round_trip_across_split_reads() {
         ClientFrame::Hello(ClientHello {
             protocol: 1,
             client: "test".to_owned(),
+            token: None,
+            pair: None,
         }),
         ClientFrame::Request(RequestFrame {
             id: CallId(7),
@@ -80,6 +82,22 @@ async fn a_frame_over_the_limit_is_refused_before_it_is_read() {
     );
 }
 
+#[tokio::test]
+async fn a_reader_can_set_a_lower_limit() {
+    let frame = codec::encode(&ClientFrame::Heartbeat).unwrap();
+    let len = u32::try_from(frame.len() - 4).unwrap();
+    let fits = codec::read_limited::<ClientFrame>(&mut frame.as_slice(), len).await;
+    assert!(
+        matches!(fits, Ok(Some(Decoded::Frame(ClientFrame::Heartbeat)))),
+        "{fits:?}"
+    );
+    let over = codec::read_limited::<ClientFrame>(&mut frame.as_slice(), len - 1).await;
+    assert!(
+        matches!(over, Err(FrameError::TooLarge(n)) if n == len),
+        "{over:?}"
+    );
+}
+
 #[test]
 fn values_a_newer_server_adds_inside_a_frame_decode() {
     let frames = [
@@ -109,7 +127,7 @@ fn values_a_newer_server_adds_inside_a_frame_decode() {
 #[test]
 fn a_request_this_build_cannot_take_is_reported_with_its_id() {
     let unknown = codec::decode::<ClientFrame>(
-        br#"{"type":"request","id":7,"body":{"method":"list_devices"}}"#,
+        br#"{"type":"request","id":7,"body":{"method":"rename_server"}}"#,
     );
     assert!(
         matches!(

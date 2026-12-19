@@ -1,0 +1,27 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-host 1 "" botd "botd manual"
+.SH NAME
+bot\-host \- Pair this machine with a daemon over TCP and add it to `[hosts]`
+.SH SYNOPSIS
+\fBbot host\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Pair this machine with a daemon over TCP and add it to `[hosts]`
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+bot\-host\-add(1)
+Add a daemon on another machine to `[hosts]` as `NAME`: pair with it over TCP from the pairing URI `bot pair` printed there, or reach it over SSH with `\-\-ssh`
+.SH "SEE ALSO"
+.BR bot (1)
+.PP
+The documentation at https://botd.sh.

@@ -1,11 +1,11 @@
 //! Every frame of the protocol, by direction.
 
 use botd_domain::{
-    ActivityAnswer, ActivityBound, ActivityQuery, BotCommand, BotId, BotName, CommandId,
-    ConfigChange, ConfigOutcome, Delta, HarnessCapabilities, InboxId, ItemId, ItemResult, LogId,
-    MemoryAnswer, MemoryCall, Mind, ModelSelection, Origin, PermissionMode, ProfileId,
-    ProjectCommand, ProjectId, ProjectSelector, Rejection, Sequence, StreamVersion, TaskId,
-    TaskLink, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
+    ActivityAnswer, ActivityBound, ActivityQuery, Address, BotCommand, BotId, BotName, CommandId,
+    ConfigChange, ConfigOutcome, Delta, DeviceName, HarnessCapabilities, InboxId, ItemId,
+    ItemResult, LogId, MemoryAnswer, MemoryCall, Mind, ModelSelection, Origin, PermissionMode,
+    ProfileId, ProjectCommand, ProjectId, ProjectSelector, Rejection, Sequence, StreamVersion,
+    TaskId, TaskLink, ThreadCommand, ThreadEvent, ThreadId, ThreadStream, Timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -52,6 +52,106 @@ pub struct ClientHello {
     pub protocol: u32,
     /// The client's name and version, for the server's log.
     pub client: String,
+    /// On TCP, the device token of a paired device. The server ignores it
+    /// on the local socket and on a bridge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<DeviceToken>,
+    /// On TCP, the proof of a device that is pairing, in place of `token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<PairRequest>,
+}
+
+/// A device's token: `bdt_` and 64 lowercase hexadecimal digits. Its
+/// `Debug` form hides it, so it never reaches a log.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+#[schemars(extend("pattern" = "^bdt_[0-9a-f]{64}$"))]
+pub struct DeviceToken(pub String);
+
+impl std::fmt::Debug for DeviceToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeviceToken(…)")
+    }
+}
+
+/// What a device that is pairing sends in its hello.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PairRequest {
+    /// The client's proof that it knows the code, for the certificate it
+    /// saw: see [`crate::pairing::proof`].
+    pub proof: String,
+    /// The name the device would like, such as its host name. The server
+    /// tidies it, and the label of the code wins over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// What the server answers a pairing hello with.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Paired {
+    /// The device's name on the server.
+    pub device: DeviceName,
+    /// The device's token, for every later hello.
+    pub token: DeviceToken,
+    /// The server's proof that it knows the code, for its own certificate.
+    pub proof: String,
+}
+
+/// The role a paired device has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceRole {
+    /// Everything.
+    Operator,
+    /// Read and subscribe.
+    Observer,
+}
+
+impl DeviceRole {
+    /// The role a connection of the device has.
+    pub const fn role(self) -> Role {
+        match self {
+            Self::Operator => Role::Operator,
+            Self::Observer => Role::Observer,
+        }
+    }
+}
+
+/// One paired device, as `list_devices` reports it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct DeviceInfo {
+    /// The device's name, which origins and `revoke_device` use.
+    pub device: DeviceName,
+    /// What the person called it.
+    pub label: String,
+    /// The person the device belongs to.
+    pub member: Address,
+    pub role: DeviceRole,
+    pub paired_at: Timestamp,
+    /// When it last connected, absent until it first does after pairing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<Timestamp>,
+    /// How many of its connections are open now.
+    pub connections: u32,
+}
+
+/// A one-time pairing code, as `create_pairing_code` answers it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PairingCode {
+    /// The code, in four groups of four joined by `-`.
+    pub code: String,
+    /// The SHA-256 of the server's certificate, as 64 lowercase hexadecimal
+    /// digits.
+    pub fingerprint: String,
+    /// The addresses the server listens on, as bound.
+    pub addresses: Vec<String>,
+    /// The role of the device that pairs with it.
+    pub role: DeviceRole,
+    /// When the code stops working, in milliseconds since the Unix epoch.
+    pub expires_at: Timestamp,
+    /// A sentence to show the person: what a paired device can do and whom
+    /// it is for.
+    pub notice: String,
 }
 
 /// A request. The server answers it with a `response` or an `error` frame
@@ -197,6 +297,19 @@ pub enum RequestBody {
     },
     /// Ends the registration. An operator only.
     UnregisterNotifier,
+    /// Makes a one-time code a device pairs with over TCP. `role` defaults
+    /// to `[server] default_device_role`. An operator only.
+    CreatePairingCode {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<DeviceRole>,
+        /// Names the device that pairs with the code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// Lists the paired devices.
+    ListDevices,
+    /// Forgets a device and closes its open connections. An operator only.
+    RevokeDevice { device: DeviceName },
 }
 
 /// What a subscription follows.
@@ -261,6 +374,9 @@ pub struct ServerHello {
     /// when it has sent nothing else for this long, and closes the
     /// connection when it has heard nothing for three intervals.
     pub heartbeat_ms: u64,
+    /// Only in answer to a hello with `pair`: the new device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired: Option<Paired>,
 }
 
 /// What a connection may do.
@@ -348,6 +464,18 @@ pub enum ResponseBody {
     NotifierRegistered,
     /// An `unregister_notifier` request was taken.
     NotifierUnregistered,
+    /// The code a `create_pairing_code` request made.
+    PairingCode(PairingCode),
+    /// The paired devices.
+    Devices {
+        devices: Vec<DeviceInfo>,
+    },
+    /// A `revoke_device` request forgot the device and closed `closed` of
+    /// its connections.
+    DeviceRevoked {
+        device: DeviceName,
+        closed: u32,
+    },
 }
 
 /// What a command did.
@@ -492,6 +620,16 @@ pub enum ErrorCode {
     /// is not there, or would break a rule of the bot files. Nothing was
     /// written. The message says which key and why.
     InvalidConfig,
+    /// On TCP, the hello carried no token, or one that is unknown or
+    /// revoked. Sent after a fixed delay, and the connection closes.
+    Unauthenticated,
+    /// On TCP, the pairing proof matched no open code. Sent after a fixed
+    /// delay, and the connection closes.
+    InvalidCode,
+    /// `create_pairing_code` on a server with no TCP listener.
+    NotListening,
+    /// `revoke_device` named a device the server does not have.
+    NoSuchDevice,
     /// A code this build does not know, from a newer peer. The message
     /// still says what went wrong.
     #[serde(other)]

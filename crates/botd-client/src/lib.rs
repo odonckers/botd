@@ -20,11 +20,13 @@
 
 mod agent;
 mod autostart;
+mod credentials;
 mod host;
 mod mirror;
 mod notify;
 mod route;
 mod tasks;
+mod tcp;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -40,19 +42,22 @@ use botd_protocol::Notification;
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     ActivityAnswer, ActivityBound, ActivityQuery, CallId, ClientFrame, ClientHello, CommandOutcome,
-    Credit, DeltaFrame, ErrorCode, ErrorFrame, EventBody, EventFrame, PROTOCOL_VERSION,
-    RequestBody, RequestFrame, ResponseBody, Role, ServerFrame, ServerHello, ServerInfo,
-    SnapshotBody, SnapshotFrame, SubscriptionId, Target,
+    Credit, DeltaFrame, DeviceInfo, DeviceName, DeviceRole, DeviceToken, ErrorCode, ErrorFrame,
+    EventBody, EventFrame, PROTOCOL_VERSION, PairingCode, RequestBody, RequestFrame, ResponseBody,
+    Role, ServerFrame, ServerHello, ServerInfo, SnapshotBody, SnapshotFrame, SubscriptionId,
+    Target,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout};
 
 pub use autostart::AutoStart;
+pub use credentials::{Credential, Credentials};
 pub use host::{Host, HostError, LOCAL};
 pub use mirror::{Mirror, ShellMirror, Streaming, SyncState, ThreadMirror, View};
 use route::Stream;
 pub use route::{Route, open_socket};
 pub use tasks::{NewCapture, NewTask};
+pub use tcp::{CertificateChanged, PairedHost, TcpRoute, pair};
 /// The domain and protocol types this crate's API takes and returns.
 pub use {botd_domain as domain, botd_protocol as protocol};
 
@@ -84,6 +89,22 @@ pub enum ConnectError {
     Unreachable { reason: String },
     /// The server refused the connection.
     Refused { code: ErrorCode, message: String },
+    /// A TCP server presented a certificate other than the one pinned when
+    /// this client paired with it. Nothing was sent to it, and the client
+    /// stops trying until the person pairs again.
+    CertificateChanged(tcp::CertificateChanged),
+    /// A TCP server did not take this device's token: the device was
+    /// revoked. The client stops trying until the person pairs again.
+    AuthFailed { message: String },
+    /// Pairing failed. The message says why.
+    PairingFailed { message: String },
+}
+
+impl ConnectError {
+    /// Whether trying again cannot help until the person pairs again.
+    pub const fn needs_pairing(&self) -> bool {
+        matches!(self, Self::CertificateChanged(_) | Self::AuthFailed { .. })
+    }
 }
 
 impl fmt::Display for ConnectError {
@@ -93,6 +114,12 @@ impl fmt::Display for ConnectError {
             Self::Refused { message, .. } => {
                 write!(f, "the server refused the connection: {message}")
             }
+            Self::CertificateChanged(changed) => changed.fmt(f),
+            Self::AuthFailed { message } => write!(
+                f,
+                "the server did not take this device's token: {message}. Pair again with `bot host add`"
+            ),
+            Self::PairingFailed { message } => write!(f, "pairing failed: {message}"),
         }
     }
 }
@@ -392,6 +419,39 @@ impl Client {
         }
     }
 
+    /// Makes a one-time code a device pairs with over TCP. Only an operator
+    /// may, on a server with a TCP listener.
+    pub async fn create_pairing_code(
+        &self,
+        role: Option<DeviceRole>,
+        label: Option<String>,
+    ) -> Result<PairingCode, CommandError> {
+        match self
+            .request(RequestBody::CreatePairingCode { role, label })
+            .await?
+        {
+            ResponseBody::PairingCode(code) => Ok(code),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The devices paired with the server over TCP.
+    pub async fn list_devices(&self) -> Result<Vec<DeviceInfo>, CommandError> {
+        match self.request(RequestBody::ListDevices).await? {
+            ResponseBody::Devices { devices } => Ok(devices),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Forgets a paired device and closes its connections, answering how
+    /// many. Only an operator may.
+    pub async fn revoke_device(&self, device: DeviceName) -> Result<u32, CommandError> {
+        match self.request(RequestBody::RevokeDevice { device }).await? {
+            ResponseBody::DeviceRevoked { closed, .. } => Ok(closed),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     pub(crate) async fn request(&self, body: RequestBody) -> Result<ResponseBody, CommandError> {
         let (reply, rx) = oneshot::channel();
         self.commands
@@ -526,11 +586,19 @@ async fn hello(
     autostart: Option<&AutoStart>,
     name: &str,
 ) -> Result<(Box<dyn Stream>, ServerHello), Failed> {
-    let route::Opened { stream, stderr } = route
-        .open(autostart)
-        .await
-        .map_err(|e| Failed::Unreachable(e.to_string()))?;
-    match say_hello(stream, name).await {
+    let route::Opened { stream, stderr } =
+        route
+            .open(autostart)
+            .await
+            .map_err(|e| match tcp::certificate_changed(&e) {
+                Some(changed) => Failed::Refused(ConnectError::CertificateChanged(changed)),
+                None => Failed::Unreachable(e.to_string()),
+            })?;
+    let token = match route {
+        Route::Tcp(tcp) => Some(tcp.token.clone()),
+        Route::Socket(_) | Route::Bridge(_) => None,
+    };
+    match say_hello(stream, name, token).await {
         Err(Failed::Unreachable(reason)) => {
             // What a bridge command said is often why it failed. The stream
             // is gone by now, so the command was killed and its standard
@@ -552,11 +620,14 @@ async fn hello(
 async fn say_hello(
     mut stream: Box<dyn Stream>,
     name: &str,
+    token: Option<DeviceToken>,
 ) -> Result<(Box<dyn Stream>, ServerHello), Failed> {
     let unreachable = Failed::Unreachable;
     let hello = ClientFrame::Hello(ClientHello {
         protocol: PROTOCOL_VERSION,
         client: name.to_owned(),
+        token,
+        pair: None,
     });
     if let Err(e) = codec::write(&mut stream, &hello).await {
         return Err(unreachable(e.to_string()));
@@ -569,6 +640,11 @@ async fn say_hello(
         };
         match frame {
             Some(Decoded::Frame(ServerFrame::Hello(hello))) => return Ok((stream, hello)),
+            Some(Decoded::Frame(ServerFrame::Error(e))) if e.code == ErrorCode::Unauthenticated => {
+                return Err(Failed::Refused(ConnectError::AuthFailed {
+                    message: e.message,
+                }));
+            }
             Some(Decoded::Frame(ServerFrame::Error(e))) => {
                 return Err(Failed::Refused(ConnectError::Refused {
                     code: e.code,
@@ -642,6 +718,18 @@ async fn run(
                 Ok(opened) => {
                     next = Some(opened);
                     continue;
+                }
+                // Trying again cannot help: say so, and answer every
+                // command as offline until the front end goes.
+                Err(e) if e.needs_pairing() => {
+                    conn.disconnected();
+                    let _ = status.send(Status::Disconnected {
+                        reason: e.to_string(),
+                    });
+                    while let Some(cmd) = inbox.recv().await {
+                        conn.offline(cmd);
+                    }
+                    return;
                 }
                 Err(e) => e.to_string(),
             }

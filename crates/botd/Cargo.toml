@@ -33,7 +33,9 @@ pkg-url = "{ repo }/releases/download/v{ version }/botd-linux-x64.tar.gz"
 [dependencies]
 # setsid for a server started in the background, opening and checking
 # credential files, and reading a token with echo off, without `unsafe`.
-rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
+rustix = { version = "1.1.6", features = ["fs", "process", "system", "termios"] }
+# `bot pair` draws the pairing URI as a QR code in the terminal.
+qrcode = { version = "0.15.0", default-features = false }
 botd-server.workspace = true
 botd-engine.workspace = true
 botd-harness-claude.workspace = true

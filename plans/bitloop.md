@@ -113,7 +113,7 @@ TypeScript, Python and Go get Bitloop only when someone needs it. Their programs
 
 ## What the phone needs from botd
 
-The Swift client reaches a daemon by a paired TLS route, because a phone has no SSH bridge. botd listens on TCP only from [milestone 7](https://github.com/odonckers/botd/blob/main/ROADMAP.md#milestones). For the iPhone app, paired TCP comes forward, as the bridge route did for the TUI. Over Tailscale, the route's address is the daemon's tailnet name, such as `nas.tailnet.ts.net:7443`, and pairing still pins the daemon's certificate, so nothing rests on the tailnet alone.
+The Swift client reaches a daemon by a paired TLS route, because a phone has no SSH bridge. botd has it now, pulled forward from milestone 7: [`bot pair`](../docs/commands.md#bot-pair) makes the code, and [Wire over TCP](../docs/specs/wire/tcp.md) says what a client sends. Over Tailscale, the route's address is the daemon's tailnet name, such as `nas.tailnet.ts.net:7443`, and pairing still pins the daemon's certificate, so nothing rests on the tailnet alone.
 
 ## In what order
 
