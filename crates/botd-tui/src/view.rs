@@ -14,8 +14,9 @@ use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 use crate::action::{self, ACTIONS, Action, Context};
-use crate::model::{Data, Focus, Mode, Model, Overlay, Screen};
+use crate::model::{Data, Focus, List, Mode, Model, Overlay, Screen};
 use crate::theme::{self, Badge, Look, bold, dim, reversed};
+use crate::tools::ToolKind;
 use crate::transcript;
 use crate::update::contexts;
 use crate::vim::selection;
@@ -267,6 +268,7 @@ pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
                 || (spec.action == Action::Interrupt && !turn_in_flight(model, data))
                 || (spec.action == Action::ToggleSide && model.screen == Screen::Empty)
                 || (spec.action == Action::Compose && model.draft_key().is_none())
+                || matches!(spec.action, Action::Tool(kind) if !crate::tools::available(model, data, kind))
             {
                 continue;
             }
@@ -325,6 +327,8 @@ pub enum Pick {
     New(String),
     /// A command of the palette: an action of the table, in its context.
     Run(Context, Action),
+    /// A file to open in a tool, relative to the thread's folder.
+    File(ToolKind, String),
 }
 
 pub struct PickerRow {
@@ -338,7 +342,12 @@ pub struct PickerRow {
 /// in each other project, and one in a folder typed as the query.
 pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
     let query = match &model.overlay {
-        Some(Overlay::Picker(p)) if p.commands => return command_rows(&p.query),
+        Some(Overlay::Picker(p)) if p.list == List::Commands => {
+            return command_rows(model, data, &p.query);
+        }
+        Some(Overlay::Picker(p)) if let List::Files(kind) = p.list => {
+            return file_rows(model, data, kind, &p.query);
+        }
         Some(Overlay::Picker(p)) => p.query.trim(),
         _ => "",
     };
@@ -423,13 +432,14 @@ const PALETTE: [Context; 4] = [
 /// The command palette's rows for its query: every action of the table
 /// with a label in the options bar, once each, matched on its label, name
 /// and description.
-pub fn command_rows(query: &str) -> Vec<PickerRow> {
+pub fn command_rows(model: &Model, data: &Data, query: &str) -> Vec<PickerRow> {
     let lower = query.trim().to_lowercase();
     let mut rows: Vec<PickerRow> = Vec::new();
     for context in PALETTE {
         for spec in ACTIONS.iter().filter(|s| s.context == context) {
             let Some(label) = spec.bar else { continue };
             if matches!(spec.action, Action::Panes | Action::Cancel)
+                || matches!(spec.action, Action::Tool(kind) if !crate::tools::available(model, data, kind))
                 || rows
                     .iter()
                     .any(|r| matches!(r.pick, Pick::Run(_, a) if a == spec.action))
@@ -446,6 +456,31 @@ pub fn command_rows(query: &str) -> Vec<PickerRow> {
                 pick: Pick::Run(context, spec.action),
             });
         }
+    }
+    rows
+}
+
+/// The picker's rows for a tool that opens a file: the thread's changed
+/// files that match the query, then the query as a path of its own.
+fn file_rows(model: &Model, data: &Data, kind: ToolKind, query: &str) -> Vec<PickerRow> {
+    let query = query.trim();
+    let lower = query.to_lowercase();
+    let files = crate::tools::changed_files(model, data);
+    let mut rows: Vec<PickerRow> = files
+        .iter()
+        .filter(|f| f.to_lowercase().contains(&lower))
+        .map(|f| PickerRow {
+            label: f.clone(),
+            detail: "changed in this thread".to_owned(),
+            pick: Pick::File(kind, f.clone()),
+        })
+        .collect();
+    if !query.is_empty() && !files.iter().any(|f| f == query) {
+        rows.push(PickerRow {
+            label: query.to_owned(),
+            detail: "open this path".to_owned(),
+            pick: Pick::File(kind, query.to_owned()),
+        });
     }
     rows
 }
@@ -915,10 +950,10 @@ fn picker_box(
     let block = pane(model.look)
         .border_style(theme::focused_border())
         .title(Span::styled(
-            if picker.commands {
-                " Commands "
-            } else {
-                " Sessions "
+            match picker.list {
+                List::Sessions => " Sessions ",
+                List::Commands => " Commands ",
+                List::Files(_) => " Files ",
             },
             theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
         ));

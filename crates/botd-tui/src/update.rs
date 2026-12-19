@@ -12,10 +12,11 @@ use botd_client::protocol::AgentDecision;
 use crate::action::{self, Action, Context, Match, Motion};
 use crate::edit;
 use crate::model::{
-    Command, Data, Draft, DraftKey, Effect, Event, Focus, Mode, Model, Overlay, Screen,
+    Command, Data, Draft, DraftKey, Effect, Event, Focus, List, Mode, Model, Overlay, Screen,
 };
 use crate::side::{Hit, MenuPick, Queued};
 use crate::tasks::{Card, CardId, Target};
+use crate::tools::ToolKind;
 use crate::transcript;
 use crate::view::{self, Pick};
 use crate::vim;
@@ -365,6 +366,24 @@ fn insert_mode(model: &mut Model) {
     model.focus = Focus::Composer(Mode::Insert);
 }
 
+/// Runs a tool for the thread on screen, or first opens the list of files
+/// to run it on.
+fn open_tool(model: &mut Model, data: &Data, kind: ToolKind) -> Vec<Effect> {
+    if !crate::tools::needs_file(model, kind) {
+        return crate::tools::launch(model, data, kind, None)
+            .map(Effect::Tool)
+            .into_iter()
+            .collect();
+    }
+    if crate::tools::available(model, data, kind) {
+        model.overlay = Some(Overlay::Picker(crate::model::Picker {
+            list: List::Files(kind),
+            ..crate::model::Picker::default()
+        }));
+    }
+    Vec::new()
+}
+
 fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<Effect> {
     let typed = model.vim.count.take();
     let count = typed.unwrap_or(1);
@@ -380,7 +399,11 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         }
         Action::OpenPicker | Action::Palette => {
             model.overlay = Some(Overlay::Picker(crate::model::Picker {
-                commands: action == Action::Palette,
+                list: if action == Action::Palette {
+                    List::Commands
+                } else {
+                    List::Sessions
+                },
                 ..crate::model::Picker::default()
             }));
         }
@@ -390,6 +413,7 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         Action::Details | Action::Chat | Action::Fold | Action::Unfold => {
             task_action(model, action, data);
         }
+        Action::Tool(kind) => return open_tool(model, data, kind),
         Action::ToggleSide => {
             model.side_toggled = !model.side_toggled;
             if view::side_visible(model) && !view::is_wide(model) {
@@ -617,6 +641,7 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
     if let Some(key) = match &effect {
         Effect::Start { root, .. } => Some(DraftKey::New(root.clone())),
         Effect::Send { thread, .. } => Some(DraftKey::Thread(*thread)),
+        Effect::Tool(_) => None,
     } {
         model.drafts.remove(&key);
     }
@@ -684,13 +709,23 @@ fn focus_toward(model: &mut Model, action: Action) {
 fn choose_and_run(model: &mut Model, context: Context, data: &Data) -> Vec<Effect> {
     if context == Context::Picker
         && let Some(Overlay::Picker(picker)) = &model.overlay
-        && let Some(Pick::Run(context, action)) = view::picker_rows(model, data)
+        && let Some(pick) = view::picker_rows(model, data)
             .into_iter()
             .nth(picker.selected)
             .map(|r| r.pick)
     {
-        model.overlay = None;
-        return run(model, context, action, data);
+        match pick {
+            Pick::Run(context, action) => {
+                model.overlay = None;
+                return run(model, context, action, data);
+            }
+            Pick::File(kind, file) => {
+                let launch = crate::tools::launch(model, data, kind, Some(&file));
+                model.overlay = None;
+                return launch.map(Effect::Tool).into_iter().collect();
+            }
+            Pick::Thread(_) | Pick::New(_) => {}
+        }
     }
     choose(model, context, data);
     Vec::new()
@@ -854,7 +889,7 @@ fn open(model: &mut Model, pick: Pick) {
             model.screen = Screen::Thread(id);
             model.focus = Focus::Transcript;
         }
-        Pick::Run(..) => {}
+        Pick::Run(..) | Pick::File(..) => {}
         Pick::New(root) => {
             model.screen = Screen::Draft {
                 root,

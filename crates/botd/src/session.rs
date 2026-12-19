@@ -412,6 +412,7 @@ pub fn attach(args: Attach, flags: &[String]) -> ExitCode {
             home,
             Some(thread),
             botd_tui::Look::from_env(config.tui.border, config.tui.panes),
+            botd_tui::Tools::from_config(&config.tools),
         )
         .await
         .map_err(|e| fail(format!("the terminal failed: {e}")))
@@ -500,6 +501,7 @@ pub fn tui(flags: &[String]) -> ExitCode {
     };
     run_configured(flags, async move |client, _, config| {
         let look = botd_tui::Look::from_env(config.tui.border, config.tui.panes);
+        let tools = botd_tui::Tools::from_config(&config.tools);
         let bot = match client.describe_server().await.map_err(fail)?.default_bot {
             Some(default) => {
                 let shell = shell(&client).await?;
@@ -508,8 +510,8 @@ pub fn tui(flags: &[String]) -> ExitCode {
             None => None,
         };
         match bot {
-            Some((thread, _)) => botd_tui::run_on(client, home, Some(thread), look).await,
-            None => botd_tui::run(client, home, look).await,
+            Some((thread, _)) => botd_tui::run_on(client, home, Some(thread), look, tools).await,
+            None => botd_tui::run(client, home, look, tools).await,
         }
         .map_err(|e| fail(format!("the terminal failed: {e}")))
     })
