@@ -119,14 +119,14 @@ A session is one agent on one project, with no bot, task or memory. Use one for 
 
 ## Harnesses, profiles and providers
 
-botd does not run models, and it does not replace the agent you already use. It attaches each bot or session to a harness, the program that runs an agent, such as Claude Code. A profile is one setup of a harness with its own sign-in, so a bot can run on your work account and another on your own. botd ships a harness of its own too, which sends model calls to a provider with your API key, and runs any model that can call tools, local ones included.
+Each bot or session runs on a harness, the program that runs an agent. Bitloop is the main one: botd runs the agent loop itself and sends model calls to a provider you choose, with your API key, so any model that can call tools works, hosted or on your own network. botd can also wrap agent programs that bring their own loop and sign-in, such as Claude Code, Codex, Mistral Vibe and pi, for one person on their own machine. A profile is one setup of a harness, so a bot can run on one provider and another bot on a second.
 
 ```mermaid
 flowchart LR
   bot[bot or session] --> profile[profile]
-  profile --> harness[harness: Claude Code, Codex, Mistral Vibe, pi]
   profile --> botdh[Bitloop]
   botdh --> provider[provider: an API and your key]
+  profile -.-> harness[wrapped: Claude Code, Codex, Mistral Vibe, pi]
 ```
 
 [Harnesses](./harnesses.md) lists every harness, and the [glossary](./glossary.md) defines every word botd uses.

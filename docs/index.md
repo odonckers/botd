@@ -1,6 +1,6 @@
 ---
 title: botd, a backing daemon for bots
-description: botd runs AI agents as a service of your operating system, open to any front end or agent through published protocols, with memory you own.
+description: "botd runs your own bots on inference you choose and machines you control, open to any front end or agent through published protocols, with memory you own."
 mode: custom
 ---
 
@@ -8,20 +8,24 @@ mode: custom
 <svg class="botd-face" viewBox="0 0 32 32" role="img" aria-label="The botd mark, a screen whose eyes are a block cursor and an underline cursor"><path class="tile" d="M8 4h16a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V10a6 6 0 0 1 6-6z"/><rect class="eye block" x="8" y="9" width="6" height="9"/><rect class="eye under" x="18" y="14" width="6" height="4"/></svg>
 <h1>botd</h1>
 
-Agents as a part of your operating system, not an app. botd runs your agents as a service that any front end, program or other agent can reach through open protocols, with memory that belongs to you.
+Your own bots, on your own inference, on machines you control. botd runs your agents as a service of your system that any front end, program or other agent can reach through open protocols, with memory that belongs to you.
 
 [Install botd](./install.md) [Why a daemon](./why.md)
 
 </div>
 
-botd runs in the background on your machine and drives the coding agents you already have, starting with Claude Code. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. `bot` attaches from any terminal, and anything else can attach through the published protocols.
+botd runs in the background on your laptop, a home server or a NAS. It runs the agent loop itself and calls the inference provider you choose with your own key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. It keeps **bots**, named agents with a memory of their own, that take **tasks** and start as many threads as a task needs. It also runs plain **sessions** for ordinary work. `bot` attaches from any terminal, and anything else can attach through the published protocols.
+
+The goal is a system you can trust with real parts of your life. Picture a family's bots on the home NAS: one keeps the budget, and the kids can ask it how much is left for the month, because you set what each person may ask, and you can read everything each bot did. [Bots for a household](./household.md) shows that setup.
+
+botd can drive Claude Code, Codex and other agents too, on their own sign-in. Those suit one person on their own machine. See [Harnesses](./harnesses.md).
 
 ## Where to start
 
 The docs have four sections, in the order most readers need them:
 
 - **[Basics](./basics.md)**: install botd, hand a bot its first task, set up your bots, and work with them day to day.
-- **[Architecture](./concepts.md)**: the parts botd is made of, [why it is a daemon](./why.md), and its layers and protocols.
+- **[Architecture](./concepts.md)**: the parts botd is made of, [why it is a daemon](./why.md), [bots for a household](./household.md), and its layers and protocols.
 - **[Reference](./reference.md)**: every command, setting, harness and file, and the glossary, for looking something up.
 - **[Protocols](./protocols/index.md)**: build your own front end, daemon or memory server, and the specifications each one follows.
 

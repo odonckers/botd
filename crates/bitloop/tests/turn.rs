@@ -71,8 +71,8 @@ struct Clock {
 }
 
 impl Host for Clock {
-    fn model(&self) -> String {
-        "small".to_owned()
+    fn model(&self) -> Result<String, Stop> {
+        Ok("small".to_owned())
     }
 
     fn steered(&self, _close: bool) -> Vec<String> {

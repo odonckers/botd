@@ -575,10 +575,11 @@ pub async fn summarize(
         text: "Summarize the conversation above so that you can carry on from the summary alone. Keep the user's goals, decisions made, the files and commands that matter, what is done and what is left. Write the summary and nothing else.".to_owned(),
     });
     let system = catalog::system_prompt(&[], &inner.launch.cwd, false, &[], &catalog::today());
+    let model = inner.config.model(model)?;
     let summary = inner
         .config
         .provider
-        .complete(model, &system, &messages)
+        .complete(&model, &system, &messages)
         .await?;
     if summary.trim().is_empty() {
         return Err("the model gave no summary".to_owned());
@@ -594,8 +595,9 @@ struct TurnHost<'a> {
 }
 
 impl Host for TurnHost<'_> {
-    fn model(&self) -> String {
-        lock(&self.ctx.thread.settings).model.clone()
+    fn model(&self) -> Result<String, Stop> {
+        let asked = lock(&self.ctx.thread.settings).model.clone();
+        self.ctx.inner.config.model(&asked).map_err(Stop::Failed)
     }
 
     /// Takes the messages sent mid-turn. With `close` set, and none

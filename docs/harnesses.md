@@ -1,30 +1,32 @@
 ---
 title: Harnesses
-description: The agent programs botd attaches bots to, each with its own profiles, and Bitloop, which calls a provider with your API key.
+description: "botd's own agent loop, which calls the inference provider you choose with your API key, and the agent programs botd can also wrap, each with its own profiles."
 ---
 
-> **Partly built.** The Claude Code and ACP harnesses (Mistral Vibe among them) and Bitloop work today. The `codex` harness comes in milestone 8, and `pi` in milestone 13. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Partly built.** Bitloop, on Mistral or any OpenAI-compatible provider, works today, and so do the Claude Code and ACP harnesses (Mistral Vibe among them). The `codex` harness comes in milestone 8, and `pi` in milestone 13. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
-botd does not run models itself, and it does not replace the agent you already use. It attaches a bot to a **harness**, the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. Claude Code is a harness, and so are Codex, pi and Mistral Vibe. botd also ships one of its own, **Bitloop**, its own agent loop.
+botd attaches a bot to a **harness**, the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts.
 
-A **profile** is one setup of one harness, with its own sign-in and settings, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Claude Code at work and on Mistral at home. Bitloop has no sign-in of its own, so its profiles name a **provider**: an inference service and your API key for it. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three.
+Bitloop is the main one. With it, botd runs the agent loop itself and calls an inference **provider** you choose, with your own API key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. Nothing sits between you and the model but botd, which you can read, configure and log. It is also a library of its own, so other programs can run the same loop: see the [Bitloop plan](https://github.com/odonckers/botd/blob/main/plans/bitloop.md).
+
+botd can also wrap agent programs that bring their own loop and sign-in: Claude Code, Codex, pi, and any [Agent Client Protocol](https://agentclientprotocol.com) agent such as Mistral Vibe. Those suit one person on their own machine. See [Wrapped agents](#wrapped-agents).
+
+A **profile** is one setup of one harness, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Mistral at home and on another provider at work. When nothing names a model, a thread takes the first profile on Bitloop, then an ACP agent, pi, Claude Code and Codex, in that order. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three words.
 
 Every harness sits behind the same [harness interface](./architecture.md). The engine, the TUI and every front end see the same threads, turns, approvals and events, whichever harness a thread runs in.
 
 ```mermaid
 flowchart LR
   engine[botd engine] --> iface{{harness interface}}
-  iface --> claude[claude: Claude Code]
-  iface --> codex[codex: codex app-server]
-  iface --> pi[pi: pi --mode rpc]
-  iface --> acp[acp: any ACP agent]
   iface --> botdh[bitloop: Bitloop, botd's own loop]
-  acp --> vibe[vibe-acp]
-  acp --> others[other ACP agents]
   botdh --> tools[botd tools: read, edit, shell, web]
-  botdh --> provider{{provider}}
-  provider --> mistral[(Mistral API)]
-  provider --> compat[(OpenAI-compatible APIs: OpenAI, Ollama, LM Studio, vLLM)]
+  botdh --> provider{{provider, with your key}}
+  provider --> hosted[(Mistral, Fireworks AI, any OpenAI-compatible API)]
+  provider --> local[(a model on your own network: Ollama, vLLM, LM Studio)]
+  iface -. wrapped .-> acp[acp: any ACP agent, such as Mistral Vibe]
+  iface -. wrapped .-> pi[pi: pi --mode rpc]
+  iface -. wrapped .-> claude[claude: Claude Code]
+  iface -. wrapped .-> codex[codex: codex app-server]
 ```
 
 ## The harnesses
@@ -39,7 +41,7 @@ flowchart LR
 | `acp` | Any [Agent Client Protocol](https://agentclientprotocol.com) agent | The agent's own sign-in, or an API key | Mistral Vibe |
 | `botd` | Nothing: botd is the harness | A [provider](#providers), with your API key or none for a local server | Mistral, then any OpenAI-compatible server |
 
-Profiles named `claude`, `codex`, `pi` and `mistral` need no `harness`: botd knows them. `claude` and `codex` exist without a table. The others exist once their table has at least one key. Any other name needs a `harness`, an `acp` profile needs a `binary` too, and a `bitloop` profile needs a `provider`.
+Profiles named `claude`, `codex`, `pi` and `mistral` need no `harness`: botd knows them. `claude` and `codex` exist without a table. The others exist once their table has at least one key. Any other name needs a `harness`, an `acp` profile needs a `binary` too, and a `botd` profile needs a `provider`.
 
 ### The botd skill
 
@@ -54,6 +56,102 @@ botd hands every agent it runs a built-in `botd` skill, built for the session wh
 | `codex` | Not built: the harness is not built yet. It arrives with the Codex harness in milestone 8, through Codex's own instructions mechanism outside your project. |
 
 A harness with no way to hand a skill over is given none, and botd never falls back to writing a file into your project. An agent without the skill still has `bot help --agent`, which holds the same rules.
+
+## Bitloop
+
+With `harness = "bitloop"`, botd is the harness. It keeps the conversation, sends it to the model, runs the tools the model calls, and loops until the model answers without a tool call or the turn is interrupted.
+
+The loop is modeled on pi's: one small loop, a handful of tools, a short system prompt, and nothing hidden. It is written in Rust inside botd, not run as pi, and it runs as tasks in the server, not as a child process. Only the commands it runs are processes.
+
+### Where the conversation lives
+
+The adapter may not reach botd's store, so it keeps each conversation as a file of its own, in botd's data folder: `$XDG_DATA_HOME/botd/conversations/<profile>/<id>.jsonl`. It is plain JSONL you can read, in the shape pi keeps its sessions. Every line is an entry with an id and the id of its parent, and the newest line is the end of the conversation. A line marks where each botd turn starts. The thread's native reference is the conversation's id.
+
+Every thread operation is real, not emulated:
+
+- **Resume** reads the file. A thread whose file is gone cannot resume, and botd says so. A last line that a crash cut short is cut off the file, so nothing is ever glued onto it, and every line is on disk before the loop acts on it. A tool call that never got a reply, as a crash leaves it, is answered with an "interrupted" reply in the next request, so the server does not refuse it. A recorded id that is not a plain conversation id is a broken thread.
+- **Steer** adds your message before the model's next call. A message that arrives after the loop decided to stop waits for the next turn, and so does one with an attachment.
+- **Rollback** appends a line that points back at the end of a turn, or at the start. Nothing is rewritten, so the file keeps what was cut.
+- **Fork** copies the entries up to a turn into a file of its own for the new thread.
+- **Compact** asks the model for a summary and appends it. The next request starts from the summary.
+
+Bitloop takes no attachments yet: a message with one fails its turn and says so.
+
+### Tools
+
+botd's own tools, one set for every model, one kind each. `tools` in a profile, bot file or `[ask]` decides which the model is offered at all. A tool it is not offered, it cannot call.
+
+| Kind | Tools |
+| --- | --- |
+| `read` | `read`, `grep`, `find`, `ls` |
+| `edit` | `edit`, `write` |
+| `shell` | `bash` |
+| `web` | `fetch`, and `search` where a search script is configured |
+
+The agent tool endpoint's tools (`bot` commands, `message_bot`, memory and the rest) reach the model whatever the kinds. The loop is a small MCP client over HTTP for the endpoint: it lists the tools when the thread's first turn starts and offers them as `botd__<name>`. They run without asking, as they do for Claude Code. The endpoint is on this machine, so it is reached without any proxy, and its token never passes through one. If the endpoint does not answer, the turn fails and says so. Skills are not built yet, so the loop offers none.
+
+Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any harness process. An interrupt, or closing the session, kills the group, and anything a command left running ends with the command. Its environment is the profile's, and never holds the API key: a command never sees the key. Standard error joins standard output, and the model gets the last 2000 lines or 50 KiB. `read`, `grep` and `find` give the first 2000 lines or 50 KiB, and say how to ask for more.
+
+botd runs no sandbox of its own at first, and a path may name any file you can, so `bash` needs approval in every mode but `full_access`, and the docs say so plainly. A thread you give `web` can send a URL out, and the page it fetches can say what to fetch next, so three limits hold in every mode:
+
+- **Credentials stay closed.** `read`, `grep`, `find`, `ls`, `edit` and `write` refuse the files in the `env_files` of every configured profile and the `key_file` of every provider, and `/proc/self` and the daemon's own `/proc/<pid>`, by any name: a relative path, a symlink, a hard link. Leaving the thread's folder is allowed, and `bash` is not covered, so it asks in the modes that ask.
+- **Secrets are stripped.** Every key and token botd holds is replaced with `[redacted]` in what a tool brings back, before it goes to the model or the conversation file: the key of every provider, the values of `env`, `env_files` and `inherit_env` of every configured profile, and the thread's tool token. A secret shorter than six characters is left alone, as in the activity log.
+- **`fetch` stays off this machine's network.** It refuses loopback, private (`10/8`, `172.16/12`, `192.168/16`), shared (`100.64/10`), link-local (`169.254/16`, `fe80::/10`), unique-local (`fc00::/7`), unspecified and multicast addresses, and IPv4-mapped forms of them, whether the URL writes the address, a name resolves to it, or a redirect points at it. The host of `base_url` and the hosts in `fetch_allow` are the exceptions. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names, so botd can check only an address written in the URL or a redirect. A body is read a chunk at a time and cut at 2 MiB.
+
+In `approval_required`, `fetch` asks before it runs and shows the URL. In the other modes it asks nothing.
+
+`search` needs a search backend, and botd does not pick one for you. `[profiles.<profile>] search` names a script that takes a query and prints results, in the same form as the [routine scripts](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts). The script must be an executable file. botd runs it in the thread's folder with the profile's environment, gives it the query as its one argument, and waits 60 seconds at most. With no script, `web` gives only `fetch`, and the model is offered no `search`.
+
+### Approvals
+
+The permission modes work as they do for every harness. botd asks you through the same decision queue.
+
+| Mode | Asks before |
+| --- | --- |
+| `approval_required` | every edit, every command and every `fetch` |
+| `auto_accept_edits` | every command |
+| `full_access` | nothing |
+
+The ask is a request with two options, allow once and deny. It names the file an edit or write would really touch, with symlinks resolved, and shows the lines an edit removes and adds or the start of what a write puts in the file, cut short. For a command it shows the command, and for `fetch` the URL. A denied call is not run, and the model is told the user denied it. An interrupt withdraws a request that is open. There is no "always" option yet.
+
+`auto` is not offered: it means the harness's own judgement of what to ask, and Bitloop has none. botd does not invent one.
+
+### What a `botd` profile declares
+
+`approval_required`, `auto_accept_edits` and `full_access`; resume, rollback, fork and compact; interrupt; a model change that applies at once; command approval; MCP tools; and steering with text. It declares no plan mode, no subagents and no structured questions, because the loop has none. A change of permission mode applies from the next turn.
+
+### The system prompt
+
+The system prompt is short, as pi's is: what the agent is, the tools it has with a line each, a few rules, the project's `AGENTS.md` (or else `CLAUDE.md`) when the user trusts the project, today's date and the working folder. A bot's soul, instructions and memory reach the model in the message, as they do for every harness, so the prompt holds none of them.
+
+### Providers
+
+A provider is an inference service and your API key for it, as a `[providers.<provider>]` table. A `botd` profile names one in its `provider` key, and several profiles may name the same one. Its `api` names the wire format, and `base_url` says where to send it. `mistral` and `openai` need neither. [Configuration](./configuration.md#providersprovider) lists every key.
+
+| `api` | For | First |
+| --- | --- | --- |
+| `mistral` | Mistral's chat completions API | Yes |
+| `openai` | Any OpenAI-compatible chat completions server: Ollama, LM Studio, vLLM, llama.cpp, OpenRouter | Yes |
+| `gemini` | Google's Gemini API | Later |
+| `anthropic` | Anthropic's Messages API | Later |
+
+A local server needs no key:
+
+```toml
+[providers.local]
+api = "openai"
+base_url = "http://127.0.0.1:11434/v1"   # Ollama
+
+[profiles.local]
+harness = "bitloop"
+provider = "local"
+```
+
+## Wrapped agents
+
+The other harnesses wrap an agent program that brings its own loop, its own tools and its own sign-in. botd drives it unmodified and maps it to the same threads, approvals and events.
+
+We suggest them for one person on their own machine. A plan login serves only the person who signed in, and the vendor's own program decides what the agent sends and where. That is fine for your own work on your own laptop. A daemon that runs all the time, or that others use, runs on botd's own loop and an API key you hold. [Accounts and terms](#accounts-and-terms) has the rules.
 
 ## Claude
 
@@ -164,7 +262,7 @@ botd supports the Claude Code versions it was checked against and refuses newer 
 
 ## Mistral
 
-Mistral comes both ways. Configure either, or both.
+Mistral comes both ways: its own agent, Vibe, wrapped through ACP, and its API with Bitloop, under [Providers](#providers). Configure either, or both.
 
 ### Mistral Vibe, through ACP
 
@@ -202,20 +300,7 @@ botd checks three things Vibe could otherwise get past it:
 
 Vibe's approval options reach you unchanged, as with every harness. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot runs on an API key.
 
-### The Mistral API, with Bitloop
-
-```toml
-[providers.mistral]
-key_file = "~/.config/botd/keys/mistral"
-
-[profiles.mistral-api]
-harness = "bitloop"
-provider = "mistral"
-```
-
-The provider holds the key, in a file only you can read. Nothing else is needed: no CLI, no sign-in. A provider with no key file that needs one reports so.
-
-The harness reads the models from the API's own `/models` route and keeps those whose capabilities say they can call functions, because the loop is all tool calls. `hidden_models` leaves any of them out. botd's harness interface has no call for a model list yet, so a model picker does not show them: name the model in full, as `mistral-api/mistral-small-latest`.
+For the Mistral API itself, with no CLI, use Bitloop: see [Providers](#providers).
 
 ## pi
 
@@ -272,96 +357,6 @@ botd learns what the agent can do when the server starts. It runs the agent once
 An agent with no session modes gets `approval_required`, because ACP agents ask before they act and botd passes every request to you. An agent with modes botd cannot name gets no permission mode, because botd cannot tell what they allow. One that cannot load or resume a session cannot resume a thread in a new process, and botd says so on the thread. An agent whose tools botd cannot limit runs only where `tools` lists every kind. botd advertises no client capability, so the agent reads files and runs commands itself. botd's own tools reach the agent as an HTTP MCP server named `botd`, sent inside `session/new`, so the token is on no command line. A thread that needs them, such as a task's worker, does not start on an agent without HTTP MCP.
 
 For agents botd knows, such as Mistral Vibe, a small table in the adapter maps botd's permission modes, tool kinds and telemetry setting to the agent's own. An agent botd does not know gets only what plain ACP gives.
-
-## Bitloop
-
-With `harness = "bitloop"`, botd runs Bitloop, its own agent loop, as the harness. It keeps the conversation, sends it to the model, runs the tools the model calls, and loops until the model answers without a tool call or the turn is interrupted.
-
-The loop is modeled on pi's: one small loop, a handful of tools, a short system prompt, and nothing hidden. It is written in Rust, not run as pi, as a library other programs can link too (see the [Bitloop plan](https://github.com/odonckers/botd/blob/main/plans/bitloop.md)). In botd it runs as tasks in the server, not as a child process. Only the commands it runs are processes.
-
-### Where the conversation lives
-
-The adapter may not reach botd's store, so it keeps each conversation as a file of its own, in botd's data folder: `$XDG_DATA_HOME/botd/conversations/<profile>/<id>.jsonl`. It is plain JSONL you can read, in the shape pi keeps its sessions. Every line is an entry with an id and the id of its parent, and the newest line is the end of the conversation. A line marks where each botd turn starts. The thread's native reference is the conversation's id.
-
-Every thread operation is real, not emulated:
-
-- **Resume** reads the file. A thread whose file is gone cannot resume, and botd says so. A last line that a crash cut short is cut off the file, so nothing is ever glued onto it, and every line is on disk before the loop acts on it. A tool call that never got a reply, as a crash leaves it, is answered with an "interrupted" reply in the next request, so the server does not refuse it. A recorded id that is not a plain conversation id is a broken thread.
-- **Steer** adds your message before the model's next call. A message that arrives after the loop decided to stop waits for the next turn, and so does one with an attachment.
-- **Rollback** appends a line that points back at the end of a turn, or at the start. Nothing is rewritten, so the file keeps what was cut.
-- **Fork** copies the entries up to a turn into a file of its own for the new thread.
-- **Compact** asks the model for a summary and appends it. The next request starts from the summary.
-
-Bitloop takes no attachments yet: a message with one fails its turn and says so.
-
-### Tools
-
-botd's own tools, one set for every model, one kind each. `tools` in a profile, bot file or `[ask]` decides which the model is offered at all. A tool it is not offered, it cannot call.
-
-| Kind | Tools |
-| --- | --- |
-| `read` | `read`, `grep`, `find`, `ls` |
-| `edit` | `edit`, `write` |
-| `shell` | `bash` |
-| `web` | `fetch`, and `search` where a search script is configured |
-
-The agent tool endpoint's tools (`bot` commands, `message_bot`, memory and the rest) reach the model whatever the kinds. The loop is a small MCP client over HTTP for the endpoint: it lists the tools when the thread's first turn starts and offers them as `botd__<name>`. They run without asking, as they do for Claude Code. The endpoint is on this machine, so it is reached without any proxy, and its token never passes through one. If the endpoint does not answer, the turn fails and says so. Skills are not built yet, so the loop offers none.
-
-Every command runs in the thread's folder, in a process group of its own, recorded in the process ledger like any harness process. An interrupt, or closing the session, kills the group, and anything a command left running ends with the command. Its environment is the profile's, and never holds the API key: a command never sees the key. Standard error joins standard output, and the model gets the last 2000 lines or 50 KiB. `read`, `grep` and `find` give the first 2000 lines or 50 KiB, and say how to ask for more.
-
-botd runs no sandbox of its own at first, and a path may name any file you can, so `bash` needs approval in every mode but `full_access`, and the docs say so plainly. A thread you give `web` can send a URL out, and the page it fetches can say what to fetch next, so three limits hold in every mode:
-
-- **Credentials stay closed.** `read`, `grep`, `find`, `ls`, `edit` and `write` refuse the files in the `env_files` of every configured profile and the `key_file` of every provider, and `/proc/self` and the daemon's own `/proc/<pid>`, by any name: a relative path, a symlink, a hard link. Leaving the thread's folder is allowed, and `bash` is not covered, so it asks in the modes that ask.
-- **Secrets are stripped.** Every key and token botd holds is replaced with `[redacted]` in what a tool brings back, before it goes to the model or the conversation file: the key of every provider, the values of `env`, `env_files` and `inherit_env` of every configured profile, and the thread's tool token. A secret shorter than six characters is left alone, as in the activity log.
-- **`fetch` stays off this machine's network.** It refuses loopback, private (`10/8`, `172.16/12`, `192.168/16`), shared (`100.64/10`), link-local (`169.254/16`, `fe80::/10`), unique-local (`fc00::/7`), unspecified and multicast addresses, and IPv4-mapped forms of them, whether the URL writes the address, a name resolves to it, or a redirect points at it. The host of `base_url` and the hosts in `fetch_allow` are the exceptions. Behind a proxy (`HTTPS_PROXY`), the proxy resolves names, so botd can check only an address written in the URL or a redirect. A body is read a chunk at a time and cut at 2 MiB.
-
-In `approval_required`, `fetch` asks before it runs and shows the URL. In the other modes it asks nothing.
-
-`search` needs a search backend, and botd does not pick one for you. `[profiles.<profile>] search` names a script that takes a query and prints results, in the same form as the [routine scripts](https://github.com/odonckers/botd/blob/main/ROADMAP.md#routines-webhooks-and-scripts). The script must be an executable file. botd runs it in the thread's folder with the profile's environment, gives it the query as its one argument, and waits 60 seconds at most. With no script, `web` gives only `fetch`, and the model is offered no `search`.
-
-### Approvals
-
-The permission modes work as they do for every harness. botd asks you through the same decision queue.
-
-| Mode | Asks before |
-| --- | --- |
-| `approval_required` | every edit, every command and every `fetch` |
-| `auto_accept_edits` | every command |
-| `full_access` | nothing |
-
-The ask is a request with two options, allow once and deny. It names the file an edit or write would really touch, with symlinks resolved, and shows the lines an edit removes and adds or the start of what a write puts in the file, cut short. For a command it shows the command, and for `fetch` the URL. A denied call is not run, and the model is told the user denied it. An interrupt withdraws a request that is open. There is no "always" option yet.
-
-`auto` is not offered: it means the harness's own judgement of what to ask, and Bitloop has none. botd does not invent one.
-
-### What a `bitloop` profile declares
-
-`approval_required`, `auto_accept_edits` and `full_access`; resume, rollback, fork and compact; interrupt; a model change that applies at once; command approval; MCP tools; and steering with text. It declares no plan mode, no subagents and no structured questions, because the loop has none. A change of permission mode applies from the next turn.
-
-### The system prompt
-
-The system prompt is short, as pi's is: what the agent is, the tools it has with a line each, a few rules, the project's `AGENTS.md` (or else `CLAUDE.md`) when the user trusts the project, today's date and the working folder. A bot's soul, instructions and memory reach the model in the message, as they do for every harness, so the prompt holds none of them.
-
-### Providers
-
-A provider is an inference service and your API key for it, as a `[providers.<provider>]` table. A `bitloop` profile names one in its `provider` key, and several profiles may name the same one. Its `api` names the wire format, and `base_url` says where to send it. `mistral` and `openai` need neither. [Configuration](./configuration.md#providersprovider) lists every key.
-
-| `api` | For | First |
-| --- | --- | --- |
-| `mistral` | Mistral's chat completions API | Yes |
-| `openai` | Any OpenAI-compatible chat completions server: Ollama, LM Studio, vLLM, llama.cpp, OpenRouter | Yes |
-| `gemini` | Google's Gemini API | Later |
-| `anthropic` | Anthropic's Messages API | Later |
-
-A local server needs no key:
-
-```toml
-[providers.local]
-api = "openai"
-base_url = "http://127.0.0.1:11434/v1"   # Ollama
-
-[profiles.local]
-harness = "bitloop"
-provider = "local"
-```
 
 ## Accounts and terms
 

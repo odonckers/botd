@@ -2,8 +2,10 @@ import ael
 import ael.ref
 
 # ---------------------------------------------------------------------------
-# Harnesses: the adapter interface (R4 plugin boundary) and the two first
-# adapters, Claude Code and Codex (R3 child-process protocols).
+# Harnesses: the adapter interface (R4 plugin boundary), botd's own agent
+# loop on an inference provider (the primary harness), and the adapters that
+# wrap agent CLIs: Claude Code, Codex, ACP agents and pi (R3 child-process
+# protocols).
 # ---------------------------------------------------------------------------
 
 ael.Interface("harness_adapter") {

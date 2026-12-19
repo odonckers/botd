@@ -44,7 +44,8 @@ pub enum Event {
 /// What the program running a turn provides.
 pub trait Host: Sync {
     /// The model to call. Read at every step, so a change applies at once.
-    fn model(&self) -> String;
+    /// `Err` ends the turn before the call is made.
+    fn model(&self) -> Result<String, Stop>;
 
     /// Messages the user sent while the turn ran, which join the
     /// conversation before the next model call. `close` is set when the
@@ -90,7 +91,7 @@ pub async fn run_turn<H: Host>(
             return Err(Stop::Interrupted);
         }
         let history = conversation.context();
-        let model = host.model();
+        let model = host.model()?;
         let reply = ask(
             provider, host, cancel, step, &model, system, &history, tools,
         )

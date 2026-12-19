@@ -55,7 +55,13 @@ pub struct Settings {
     pub secrets: Vec<String>,
     /// botd's data folder, under which conversations are kept.
     pub data_dir: PathBuf,
+    /// The model a thread runs on when it asks for [`DEFAULT_MODEL`]: the
+    /// provider's `model`. `None` when the provider names none.
+    pub default_model: Option<String>,
 }
+
+/// The model id a thread asks for when it names none.
+pub const DEFAULT_MODEL: &str = "default";
 
 /// The driver of one configured `bitloop` profile. Fails when the settings
 /// cannot work, such as a proxy address that is not a URL.

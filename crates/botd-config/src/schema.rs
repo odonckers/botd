@@ -217,15 +217,18 @@ table! {
 table! {
     /// `[threads]`. Read by the server. Applies to new threads.
     Threads {
-        /// `profile/model`, such as `claude/opus`. Empty means the first enabled profile
-        /// and its own default model.
+        /// `profile/model`, such as `mistral/mistral-medium-latest`. Empty means the first enabled
+        /// profile and its own default model: profiles on Bitloop first, then `acp`,
+        /// `pi`, `claude` and `codex`, each harness's profiles by name.
         default_model: ModelRef = r#""""#, Live, Project, Held("it changes the model every new thread runs on");
         /// Model options by id, such as `effort = "high"`. Each harness lists its options in the
         /// model picker. An option the model lacks is ignored.
         default_model_options: ModelOptions = "{}", Live, Project, Held("it changes the options of the model every new thread runs on");
         /// `approval_required`, `auto_accept_edits`, `auto` or `full_access`. A mode the harness
-        /// lacks is shown as unavailable and never emulated.
-        permission_mode: PermissionMode = r#""auto""#, Live, Machine, Never(EVERY_BOT);
+        /// lacks is shown as unavailable and never emulated. The default asks before every command,
+        /// and Bitloop, Claude Code and most ACP agents have it. Bitloop has
+        /// no `auto`, which is the harness's own judgement of what to ask.
+        permission_mode: PermissionMode = r#""auto_accept_edits""#, Live, Machine, Never(EVERY_BOT);
         /// Steps that wait for your approval in every thread of every bot, on top of the bot's own
         /// `ask_before`: `message_bot`, `hand_off_task`, `start_worker`, `start_session`, `read_session`,
         /// `message_session`, `stop_session`, `create_bot` and `configure`.
@@ -350,10 +353,11 @@ table! {
 
 table! {
     /// `[providers.<provider>]`. Read by the server. One inference provider and your API key for
-    /// it, which Bitloop sends its model calls to.
+    /// it, which Bitloop sends its model calls to: Mistral, Fireworks AI, a model
+    /// server on your own network, or any other.
     ProviderTable {
         /// The provider's wire format: `mistral` (Mistral's chat completions) or `openai` (any
-        /// OpenAI-compatible server, such as Ollama, LM Studio or vLLM). Required for any
+        /// OpenAI-compatible server, such as Fireworks AI, Ollama, LM Studio or vLLM). Required for any
         /// provider not named `mistral` or `openai`.
         api: Api = (? "the provider name"), Boot, Machine, OUTSIDE;
         /// Where requests go, such as `http://127.0.0.1:11434/v1`. The key goes only there.
@@ -363,6 +367,9 @@ table! {
         /// other user may read or write it: the profiles that use the provider are not started
         /// otherwise.
         key_file: CredentialPath = (? "no key"), Boot, Machine, OUTSIDE, credential;
+        /// The model a thread runs on when it names none, such as `mistral-small-latest`: the
+        /// model behind `profile/default`. Empty means a thread must name its model.
+        model: String = r#""""#, Boot, Machine, OUTSIDE;
     }
 }
 

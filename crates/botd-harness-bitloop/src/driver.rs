@@ -43,8 +43,27 @@ pub struct Config {
     /// What `bash` and `search` get: the profile's environment, less the key.
     pub tool_env: Vec<(OsString, OsString)>,
     pub search: Option<PathBuf>,
+    /// The provider's `model`, which a thread that asks for
+    /// [`crate::DEFAULT_MODEL`] runs on.
+    pub default_model: Option<String>,
     pub data_dir: PathBuf,
     pub ledger: Arc<ProcessLedger>,
+}
+
+impl Config {
+    /// The model to send for `asked`: the provider's `model` when the thread
+    /// asked for [`crate::DEFAULT_MODEL`], else `asked` itself.
+    pub fn model(&self, asked: &str) -> Result<String, String> {
+        if asked != crate::DEFAULT_MODEL {
+            return Ok(asked.to_owned());
+        }
+        self.default_model.clone().ok_or_else(|| {
+            format!(
+                "no model was named: name one as `{}/<model>`, or set `model` in the profile's provider",
+                self.profile
+            )
+        })
+    }
 }
 
 pub struct BitloopDriver {
@@ -161,6 +180,7 @@ impl BitloopDriver {
                 mcp_client,
                 tool_env,
                 search: settings.search,
+                default_model: settings.default_model.filter(|m| !m.is_empty()),
                 data_dir: settings.data_dir,
                 ledger,
             }),

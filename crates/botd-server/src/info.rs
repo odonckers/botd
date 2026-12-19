@@ -132,7 +132,8 @@ fn default_bot(config: &Config) -> Option<String> {
 }
 
 /// The settings a new thread takes from `[threads]`, over the first
-/// registered profile and the harness's own model.
+/// registered profile and the harness's own model. Profiles register with
+/// botd's own harness first, so a provider you configured is the default.
 fn defaults(config: &Config, profiles: &[ProfileInfo]) -> ThreadDefaults {
     let threads = &config.threads;
     resolve_model(

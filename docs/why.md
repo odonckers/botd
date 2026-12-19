@@ -1,6 +1,6 @@
 ---
 title: Why a daemon
-description: "botd runs agents as a service of the operating system, open to anyone through published protocols, with memory owned by the people whose data it is."
+description: "botd runs agents as a service of the system, on inference you choose, open through published protocols, with memory owned by whoever owns the data."
 ---
 
 We think AI agents will soon be as basic to a computer as files, networks and printers. Today each agent lives inside one app. Its threads, its memory and what it knows about you stay in that app, and other programs cannot reach them. We think agents should be part of the operating system instead: a service any person, program or other agent can reach, through protocols anyone can read and build on.
@@ -13,7 +13,19 @@ When an agent lives inside one app, only that app can use it. You cannot start a
 
 botd turns that around. One daemon per machine owns your bots, their tasks and their sessions, and keeps working when nothing is attached. It runs as a user service, through launchd or systemd, like any other part of the system. Front ends come and go: the `bot` TUI, a one-line `bot ask`, the [Raycast extension](https://github.com/odonckers/botd-raycast), a script, or another agent. They all see the same bots and the same work, and several can attach at once.
 
-The agents themselves are the ones you already use, Claude Code first and Codex next. botd does not replace them. It gives them a home that outlasts any one window.
+## Your own inference, your own system
+
+A service you rely on should not depend on one vendor's app. So botd runs the agent loop itself. It sends the conversation to an inference provider you choose, with your own API key, runs the tools the model asks for, and asks you before it acts. The provider can be Mistral, Fireworks AI, any OpenAI-compatible API, or a model on a server in your own house. Changing it is one line of config, and your bots, their memory and their history stay where they are.
+
+That is what makes botd a system you can own rather than a front end to someone else's. Every request the loop sends is to a `base_url` you wrote. Every tool call is in a log you can read. The loop is small and open, and it is becoming a library, [Bitloop](https://github.com/odonckers/botd/blob/main/plans/bitloop.md), that any program can use.
+
+botd can also drive the agents you may already use, such as Claude Code, Codex and Mistral Vibe, on their own sign-in. They bring their own loop and their vendor's rules, and a plan login serves only the person who signed in, so we suggest them for one person on their own machine. [Harnesses](./harnesses.md) has both.
+
+## Where this leads: bots you can trust at home
+
+The test we hold botd to is a family's bots on the home NAS. One keeps the household budget. The kids can ask it how much is left for the month, and it answers within the rules you set. You can let it near your finances because you hold every part: the machine it runs on, the inference account, the file that says what it may do and who may ask it, and a record of everything it did.
+
+None of that needs a new idea. It needs the pieces a careful system already has: a service you run, a provider you chose, permissions written down, gates that wait for you, and logs. [Bots for a household](./household.md) shows the setup and says which parts work today.
 
 ## Open protocols and open endpoints
 
@@ -45,7 +57,7 @@ Treating agents as part of the system shapes how botd is built:
 - **Nothing hidden.** Every setting is in a TOML file you can read, every process is one you can see with `botd status`, and nothing runs that you did not set up.
 - **Nothing phones home.** No telemetry. Data leaves your machine only where you send it.
 - **Standard places.** Config, data and state live in the XDG directories under `botd`, where other tools expect to find them.
-- **Your accounts.** botd drives the agents you are already signed in to. It does not resell a model.
+- **Your inference.** botd calls the provider you configure, with your key. It does not resell a model, and it never routes another person's work through your plan login.
 - **Terminal first.** A focused TUI with vim motions, and mouse and tap everywhere. No browser, no Electron, no Node.
 - **Not only for code.** A bot can take on any project in any folder. Git features turn on only where Git is.
 
