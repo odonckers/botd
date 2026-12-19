@@ -1203,7 +1203,7 @@ ael.Operation(ref.component("server"), "notify") {
 
 ael.Config(ref.component("server"), "notify") {
     title = "The `[notify]` table"
-    statement = "`events` (which events to notify about, as in `[notifications]`), `idle_after` (how long without input before a focused front end counts as idle, default `5m`), and `notifiers`, an ordered list of tables, each with `kind` (`system`, `command` or `webhook`), `events`, and for `command` its `command` array, for `webhook` its `url` and `secret` (a key marked secret). The default is one `system` notifier. The client's `[notifications]` keys keep deciding how a front end in use shows what it is sent: bell, desktop notification and whether to skip the thread on screen."
+    statement = "`events` (which events to notify about, as in `[notifications]`), `idle_after` (how long without input before a focused front end counts as idle, default `5m`), and `notifiers`, an ordered list of tables, each with `kind` (`system`, `command` or `webhook`), `events`, and for `command` its `command` array, for `webhook` its `url` and `secret` (the path of a file that holds the secret, or the name of an environment variable: never the secret itself). The default is one `system` notifier. The client's `[notifications]` keys keep deciding how a front end in use shows what it is sent: bell, desktop notification and whether to skip the thread on screen."
     set_at = "dynamic"
 }
 

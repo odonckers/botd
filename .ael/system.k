@@ -1820,6 +1820,44 @@ impl.Bind(ref.component("server").operation("serve_requests")) {
     ]
 }
 
+impl.Bind(ref.component("server").operation("report_presence")) {
+    code = [
+        impl.symbol("route", file = "crates/botd-server/src/notify/route.rs", purpose = "Holds presence per connection, in memory, and turns a focus older than `idle_after` into idle.")
+        impl.symbol("Msg", file = "crates/botd-server/src/notify/mod.rs", purpose = "Carries a connection's report, registration and disconnect to the notifier, which drops what it holds on the connection's end.")
+    ]
+    verified_by = [
+        impl.symbol("focus_lapses_into_idle_after_idle_after", file = "crates/botd-server/tests/notify.rs", purpose = "A focus that sends nothing for `idle_after` is not a front end in use, so the configured notifier is told.")
+        impl.symbol("an_agent_has_no_presence_tool_and_an_unknown_presence_is_malformed", file = "crates/botd-server/tests/notify.rs", purpose = "An agent has no tool to report presence, and a presence value the protocol does not name is refused.")
+    ]
+}
+
+impl.Bind(ref.component("server").operation("notify")) {
+    code = [
+        impl.symbol("notify", file = "crates/botd-server/src/notify/mod.rs", purpose = "Offers a notification to the connections in use, else to registered notifiers, else runs the configured notifiers in order off the engine's path, and records each send and failure as a step.")
+        impl.symbol("deliver", file = "crates/botd-server/src/notify/deliver.rs", purpose = "Delivers through `system`, `command` and `webhook`, each with a deadline.")
+        impl.symbol("Watch", file = "crates/botd-server/src/notify/source.rs", purpose = "Derives notifications from the hub's changes, and none from history replayed at start.")
+    ]
+    verified_by = [
+        impl.symbol("a_front_end_in_use_is_told_and_no_notifier_runs", file = "crates/botd-server/tests/notify.rs", purpose = "A front end in use gets the frame, one in the background gets nothing, and no notifier runs.")
+        impl.symbol("without_a_front_end_in_use_the_command_notifier_gets_json_and_no_token", file = "crates/botd-server/tests/notify.rs", purpose = "With no front end in use a command notifier gets the notification as JSON on standard input.")
+        impl.symbol("notifiers_are_tried_in_order_and_each_takes_only_its_events", file = "crates/botd-server/tests/notify.rs", purpose = "A notifier that lists other events is skipped, a failing one is followed by the next, and each outcome is a step.")
+        impl.symbol("a_registered_notifier_takes_it_before_the_configured_ones", file = "crates/botd-server/tests/notify.rs", purpose = "A connection registered as a notifier is sent the notification before the configured notifiers run.")
+        impl.symbol("a_signed_webhook_can_be_verified", file = "crates/botd-server/tests/notify.rs", purpose = "A local server receives the POST and recomputes the HMAC signature over the body.")
+    ]
+}
+
+impl.Bind(ref.component("server").config("notify")) {
+    code = [impl.symbol("Notifiers", file = "crates/botd-config/src/value/notifiers.rs", purpose = "Checks the notifier list by kind: a webhook is https, or http to loopback, and a secret is a file or a variable name.")]
+    verified_by = [impl.symbol("notifiers_are_checked_by_kind_and_never_quote_a_url_or_secret", file = "crates/botd-config/tests/load.rs", purpose = "A notifier is checked by its kind, and an error never quotes a URL or a secret.")]
+}
+
+impl.Bind(ref.invariant("notifications_never_answer")) {
+    verified_by = [
+        impl.symbol("without_a_front_end_in_use_the_command_notifier_gets_json_and_no_token", file = "crates/botd-server/tests/notify.rs", purpose = "The payload and the log rows hold no token.")
+        impl.symbol("a_signed_webhook_can_be_verified", file = "crates/botd-server/tests/notify.rs", purpose = "The webhook body holds no token and no secret.")
+    ]
+}
+
 impl.Bind(ref.component("client")) {
     owns = [impl.glob("crates/botd-client/**")]
 }
