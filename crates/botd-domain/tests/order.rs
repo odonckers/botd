@@ -137,20 +137,20 @@ fn done() -> TaskReport {
     }
 }
 
-fn worker(bot: &mut BotStream, n: u128, thread: u128) -> Result<Vec<BotEvent>, Rejection> {
+fn worker(bot: &mut BotStream, n: u128, thread: u8) -> Result<Vec<BotEvent>, Rejection> {
     run(
         bot,
         &BotEngineCommand::StartWorker {
             task: task(n),
-            thread: ThreadId::from_u128(0x9000 + thread),
+            thread: ThreadId::from_u128(0x9000 + u128::from(thread)),
             parent: STANDING,
             spec: ThreadSpec {
                 title: "worker".to_owned(),
                 ..spec()
             },
             first: FirstTurn {
-                turn: turn(thread as u8),
-                item: item(thread as u8),
+                turn: turn(thread),
+                item: item(thread),
                 message: message("go"),
                 hops: Hops::ZERO,
             },
@@ -162,9 +162,9 @@ fn waiting(bot: &BotStream, n: u128) -> Vec<TaskLink> {
     bot.bot().unwrap().waiting_on(task(n))
 }
 
-fn waits(rejection: Result<Vec<BotEvent>, Rejection>, n: u128, on: &[u128]) {
+fn waits(rejection: &Result<Vec<BotEvent>, Rejection>, n: u128, on: &[u128]) {
     assert_eq!(
-        rejection,
+        *rejection,
         Err(Rejection::TaskWaiting {
             task: task(n),
             waiting_on: on.iter().map(|o| task(*o)).collect(),
@@ -172,9 +172,9 @@ fn waits(rejection: Result<Vec<BotEvent>, Rejection>, n: u128, on: &[u128]) {
     );
 }
 
-fn loops(rejection: Result<Vec<BotEvent>, Rejection>, n: u128, after: u128) {
+fn loops(rejection: &Result<Vec<BotEvent>, Rejection>, n: u128, after: u128) {
     assert_eq!(
-        rejection,
+        *rejection,
         Err(Rejection::OrderLoop {
             task: task(n),
             after: task(after),
@@ -188,11 +188,11 @@ fn a_task_that_starts_after_another_gets_no_worker_until_that_one_is_done() {
     submit(&mut bot, 1, &[]).unwrap();
     submit(&mut bot, 2, &[link(1, StartAfter)]).unwrap();
     assert_eq!(waiting(&bot, 2), vec![link(1, StartAfter)]);
-    waits(worker(&mut bot, 2, 1), 2, &[1]);
-    waits(report(&mut bot, 2, done()), 2, &[1]);
+    waits(&worker(&mut bot, 2, 1), 2, &[1]);
+    waits(&report(&mut bot, 2, done()), 2, &[1]);
 
     report(&mut bot, 1, done()).unwrap();
-    assert!(waiting(&bot, 2).is_empty());
+    assert_eq!(waiting(&bot, 2), Vec::<TaskLink>::new());
     worker(&mut bot, 2, 1).unwrap();
     report(&mut bot, 2, done()).unwrap();
 }
@@ -205,7 +205,7 @@ fn a_task_that_finishes_after_another_is_worked_on_beside_it_and_lands_second() 
     order(&mut bot, 2, 1, FinishAfter).unwrap();
     worker(&mut bot, 1, 1).unwrap();
     worker(&mut bot, 2, 2).unwrap();
-    waits(report(&mut bot, 2, done()), 2, &[1]);
+    waits(&report(&mut bot, 2, done()), 2, &[1]);
     // A status line and a failure still go through.
     report(
         &mut bot,
@@ -228,14 +228,14 @@ fn a_start_gate_covers_every_task_below_and_a_finish_gate_does_not() {
     subtask(&mut bot, 3, 2, &[]).unwrap();
     subtask(&mut bot, 4, 3, &[]).unwrap();
     assert_eq!(waiting(&bot, 4), vec![link(1, StartAfter)]);
-    waits(worker(&mut bot, 4, 1), 4, &[1]);
+    waits(&worker(&mut bot, 4, 1), 4, &[1]);
 
     submit(&mut bot, 5, &[link(1, FinishAfter)]).unwrap();
     subtask(&mut bot, 6, 5, &[]).unwrap();
-    assert!(waiting(&bot, 6).is_empty());
+    assert_eq!(waiting(&bot, 6), Vec::<TaskLink>::new());
     worker(&mut bot, 6, 2).unwrap();
     report(&mut bot, 6, done()).unwrap();
-    waits(report(&mut bot, 5, done()), 5, &[1]);
+    waits(&report(&mut bot, 5, done()), 5, &[1]);
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn a_waiting_task_hands_off_no_part_of_itself_until_it_may_start() {
             },
         },
     );
-    waits(hand, 2, &[1]);
+    waits(&hand, 2, &[1]);
 }
 
 #[test]
@@ -265,11 +265,11 @@ fn links_never_join_a_task_to_itself_or_up_or_down_its_tree() {
     let mut bot = bot();
     submit(&mut bot, 1, &[]).unwrap();
     subtask(&mut bot, 2, 1, &[]).unwrap();
-    loops(order(&mut bot, 1, 1, StartAfter), 1, 1);
-    loops(order(&mut bot, 2, 1, FinishAfter), 2, 1);
-    loops(order(&mut bot, 1, 2, FinishAfter), 1, 2);
-    loops(subtask(&mut bot, 3, 2, &[link(1, StartAfter)]), 3, 1);
-    loops(submit(&mut bot, 4, &[link(4, StartAfter)]), 4, 4);
+    loops(&order(&mut bot, 1, 1, StartAfter), 1, 1);
+    loops(&order(&mut bot, 2, 1, FinishAfter), 2, 1);
+    loops(&order(&mut bot, 1, 2, FinishAfter), 1, 2);
+    loops(&subtask(&mut bot, 3, 2, &[link(1, StartAfter)]), 3, 1);
+    loops(&submit(&mut bot, 4, &[link(4, StartAfter)]), 4, 4);
 }
 
 #[test]
@@ -278,8 +278,8 @@ fn links_never_close_a_loop() {
     submit(&mut bot, 1, &[]).unwrap();
     submit(&mut bot, 2, &[link(1, FinishAfter)]).unwrap();
     submit(&mut bot, 3, &[link(2, StartAfter)]).unwrap();
-    loops(order(&mut bot, 1, 3, FinishAfter), 1, 3);
-    loops(order(&mut bot, 1, 2, StartAfter), 1, 2);
+    loops(&order(&mut bot, 1, 3, FinishAfter), 1, 3);
+    loops(&order(&mut bot, 1, 2, StartAfter), 1, 2);
 
     // Through the tree: a subtask of a task that waits to start cannot be
     // what that task waits on, at one remove.
@@ -287,7 +287,7 @@ fn links_never_close_a_loop() {
     subtask(&mut bot, 5, 4, &[]).unwrap();
     submit(&mut bot, 6, &[]).unwrap();
     order(&mut bot, 4, 6, StartAfter).unwrap();
-    loops(order(&mut bot, 6, 5, FinishAfter), 6, 5);
+    loops(&order(&mut bot, 6, 5, FinishAfter), 6, 5);
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn a_link_to_a_done_task_holds_at_once_and_only_records_the_order() {
     submit(&mut bot, 1, &[]).unwrap();
     report(&mut bot, 1, done()).unwrap();
     submit(&mut bot, 2, &[link(1, StartAfter)]).unwrap();
-    assert!(waiting(&bot, 2).is_empty());
+    assert_eq!(waiting(&bot, 2), Vec::<TaskLink>::new());
     let found = bot.bot().unwrap().task(task(2)).unwrap();
     assert_eq!(found.after().collect::<Vec<_>>(), vec![link(1, StartAfter)]);
     assert_eq!(bot.bot().unwrap().before(task(1)), vec![task(2)]);
@@ -340,7 +340,7 @@ fn ordering_settles_once() {
     assert_eq!(waiting(&bot, 2), vec![link(1, FinishAfter)]);
     assert_eq!(unorder(&mut bot, 2, 1).unwrap().len(), 1);
     assert_eq!(unorder(&mut bot, 2, 1).unwrap(), vec![]);
-    assert!(waiting(&bot, 2).is_empty());
+    assert_eq!(waiting(&bot, 2), Vec::<TaskLink>::new());
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn the_client_command_adds_and_removes_a_link() {
     for event in &bot.decide_client(&remove).unwrap() {
         bot.apply(event, Timestamp(1)).unwrap();
     }
-    assert!(waiting(&bot, 2).is_empty());
+    assert_eq!(waiting(&bot, 2), Vec::<TaskLink>::new());
 }
 
 #[test]

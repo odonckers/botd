@@ -198,6 +198,7 @@ pub enum Rejection {
 }
 
 impl fmt::Display for Rejection {
+    #[expect(clippy::too_many_lines, reason = "one message per rejection")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotCreated => f.write_str("does not exist"),

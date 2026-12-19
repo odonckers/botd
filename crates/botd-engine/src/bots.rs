@@ -555,15 +555,24 @@ pub(crate) fn named_bot(directory: &Directory, bot: BotId) -> String {
 
 /// What a bot reads when it is handed a task.
 fn task_text(task: &Task) -> String {
-    format!(
+    let mut text = format!(
         "New task {id}: {title}\n\n{brief}\n\n\
          This task is yours. Start worker threads for it with start_worker (task \"{id}\"), \
          split it with create_subtask, report your progress with report_task, and report it \
-         done or failed when it is over. A task is done only when its subtasks are.",
+         done or failed when it is over. A task is done only when its subtasks are. When one \
+         piece of work must wait for another, order the tasks with order_task.",
         id = task.id(),
         title = task.title(),
         brief = task.brief(),
-    )
+    );
+    for link in task.after() {
+        let waits = match link.kind {
+            botd_domain::OrderKind::StartAfter => "It starts after task",
+            botd_domain::OrderKind::FinishAfter => "It finishes after task",
+        };
+        let _ = write!(text, " {waits} {}.", link.task);
+    }
+    text
 }
 
 /// What a bot reads when its standing thread was replaced while it had work

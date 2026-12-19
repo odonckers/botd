@@ -31,7 +31,7 @@ impl Actor {
                 continue;
             };
             let waiting = bot.waiting_on(id);
-            let line = match gone.phase() {
+            let said = match gone.phase() {
                 TaskPhase::Done => {
                     let starts = waiting.iter().all(|l| l.kind != OrderKind::StartAfter);
                     match link.kind {
@@ -61,7 +61,7 @@ impl Actor {
                 )),
                 TaskPhase::Queued | TaskPhase::Working => None,
             };
-            lines.extend(line);
+            lines.extend(said);
         }
         if lines.is_empty() {
             return Ok(None);

@@ -3,7 +3,7 @@ title: Task order
 description: A task can come after other tasks of its bot. It either starts only once they are done, or runs beside them and finishes only once they are done.
 ---
 
-> **Planned for milestone 5.** This page describes task order as it will work. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+> **Built.** This page is the design behind task order. The reference is [Task order](../docs/concepts.md#task-order), [`order_task`](../docs/specs/agent-tools.md#order_task) and [`bot task`](../docs/commands.md#bot-task).
 
 Work comes in order. A stack of pull requests is the common case: each one builds on the branch below it and merges only after that one merges. Today a task can have subtasks, and a parent finishes after its subtasks, but two tasks side by side cannot say which comes first. This page adds that.
 
@@ -89,9 +89,9 @@ Cancelling a parent cancels its subtasks, as it does today. Cancelling a task ne
 ```sh
 bot run --after <task> "Write the docs for file links"
 bot run --finish-after <task> "Add the watcher"
-bot task order <task> --after <other>
-bot task order <task> --finish-after <other>
-bot task order <task> --remove <other>
+bot task <task> --after <other>
+bot task <task> --finish-after <other>
+bot task <task> --not-after <other>
 ```
 
 `--after` and `--finish-after` can each be given more than once. `bot task <task>` lists what the task comes after, what it still waits on, and the tasks that come after it.

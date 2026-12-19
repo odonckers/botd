@@ -424,6 +424,10 @@ impl BotStream {
 
     /// Decides the events for a fact the engine records. A fact that already
     /// holds decides to no events.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per command, read top to bottom"
+    )]
     pub fn decide(&self, command: &BotEngineCommand) -> Result<Vec<BotEvent>, Rejection> {
         match (command, &self.bot) {
             (

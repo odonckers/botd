@@ -1799,3 +1799,28 @@ fn a_notification_from_the_server_shows_in_the_options_bar_until_a_key() {
     ui.keys("<esc>");
     assert!(!ui.shows("scout needs your answer"), "{}", ui.screen());
 }
+
+/// A task that comes after another says on its card what it waits on, and
+/// its details list what it comes after.
+#[test]
+fn a_task_card_says_what_it_waits_on() {
+    use botd_client::domain::{OrderKind, TaskId, TaskLink};
+    let mut ui = Ui::new(110, 30);
+    with_bot_tasks(&mut ui);
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    let link = TaskLink {
+        task: TaskId::from_u128(90),
+        kind: OrderKind::FinishAfter,
+    };
+    let mut stacked = shell.tasks[0].clone();
+    stacked.id = TaskId::from_u128(93);
+    "Stack the second PR".clone_into(&mut stacked.title);
+    stacked.threads = Vec::new();
+    stacked.after = vec![link];
+    stacked.waiting_on = vec![link];
+    shell.tasks.push(stacked);
+    ui.send(Event::Changed);
+    ui.keys("<down><enter>");
+    assert!(ui.shows("waits to finish on Fix"), "{}", ui.screen());
+    assert!(ui.shows("running the tests"), "{}", ui.screen());
+}

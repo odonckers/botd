@@ -1882,6 +1882,19 @@ impl.Bind(ref.invariant("parent_finishes_after_subtasks")) {
     ]
 }
 
+impl.Bind(ref.invariant("tasks_finish_in_order")) {
+    verified_by = [
+        impl.symbol("a_task_that_starts_after_another_gets_no_worker_until_that_one_is_done", file = "crates/botd-domain/tests/order.rs", purpose = "A task that starts after another gets no worker and is not done until that task is.")
+        impl.symbol("a_task_that_finishes_after_another_is_worked_on_beside_it_and_lands_second", file = "crates/botd-domain/tests/order.rs", purpose = "A task that finishes after another takes workers at once and is refused done until that task is.")
+        impl.symbol("a_start_gate_covers_every_task_below_and_a_finish_gate_does_not", file = "crates/botd-domain/tests/order.rs", purpose = "The tasks below a task that waits to start wait too; the tasks below one that waits to finish do not.")
+        impl.symbol("a_waiting_task_hands_off_no_part_of_itself_until_it_may_start", file = "crates/botd-domain/tests/order.rs", purpose = "A hand-off that names a task waiting to start is refused.")
+        impl.symbol("links_never_join_a_task_to_itself_or_up_or_down_its_tree", file = "crates/botd-domain/tests/order.rs", purpose = "A link to the task itself, its ancestor or its subtask is refused.")
+        impl.symbol("links_never_close_a_loop", file = "crates/botd-domain/tests/order.rs", purpose = "A link that closes a loop, directly or through the tree, is refused.")
+        impl.symbol("a_task_that_failed_or_was_cancelled_cannot_be_waited_on", file = "crates/botd-domain/tests/order.rs", purpose = "No task can come after one that will never be done.")
+        impl.symbol("tasks_in_order_start_and_finish_after_the_tasks_they_name", file = "crates/botd-engine/tests/tasks.rs", purpose = "Through the tools, the gates hold and the bot's standing thread reads when a task may finish or start.")
+    ]
+}
+
 impl.Bind(ref.invariant("requests_are_never_auto_answered")) {
     verified_by = [
         impl.symbol("an_approval_waits_until_a_client_answers_it", file = "crates/botd-engine/tests/approval.rs", purpose = "An open approval stays open and unanswered at the fake for five seconds, past the interrupt timeout, and reaches the fake only after a client AnswerRequest.")

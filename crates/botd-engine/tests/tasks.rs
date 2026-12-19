@@ -1477,6 +1477,10 @@ async fn a_worker_takes_the_model_its_projects_folder_gives_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one story from start gate to finish gate"
+)]
 async fn tasks_in_order_start_and_finish_after_the_tasks_they_name() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::new(dir.path());
