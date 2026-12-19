@@ -314,7 +314,7 @@ async fn a_subscriber_that_stops_reading_is_told_to_resync() {
 async fn a_request_of_an_unknown_method_is_refused_and_the_connection_stays() {
     let server = Running::start().await;
     let mut stream = server.connect().await;
-    let raw = br#"{"type":"request","id":7,"body":{"method":"list_devices"}}"#;
+    let raw = br#"{"type":"request","id":7,"body":{"method":"rename_server"}}"#;
     let mut frame = u32::try_from(raw.len()).unwrap().to_be_bytes().to_vec();
     frame.extend_from_slice(raw);
     tokio::io::AsyncWriteExt::write_all(&mut stream, &frame)

@@ -112,6 +112,18 @@ impl DeviceName {
     pub fn local() -> Self {
         Self(LOCAL_DEVICE.to_owned())
     }
+
+    /// The name a text gives, tidied as a daemon's name is. `device` when
+    /// nothing is left.
+    pub fn tidied(text: &str) -> Self {
+        Self(tidy(text).unwrap_or_else(|| "device".to_owned()))
+    }
+
+    /// Whether this is the name of a front end on the server's own socket,
+    /// which no paired device may have.
+    pub fn is_local(&self) -> bool {
+        self.0 == LOCAL_DEVICE
+    }
 }
 
 /// The name of a person or a bot at a daemon, `name@daemon`.

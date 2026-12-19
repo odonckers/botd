@@ -98,6 +98,7 @@ pub struct LiveKeys {
     info: Info,
     bots: Arc<BotFiles>,
     notify: tokio::sync::watch::Sender<Settings>,
+    devices: Arc<crate::devices::Devices>,
 }
 
 impl LiveKeys {
@@ -106,12 +107,14 @@ impl LiveKeys {
         info: Info,
         bots: Arc<BotFiles>,
         notify: tokio::sync::watch::Sender<Settings>,
+        devices: Arc<crate::devices::Devices>,
     ) -> Self {
         Self {
             engine,
             info,
             bots,
             notify,
+            devices,
         }
     }
 
@@ -123,6 +126,7 @@ impl LiveKeys {
         self.info.reload(config);
         self.bots.reload(config).await;
         self.notify.send_replace(Settings::of(config));
+        self.devices.set_default_role(crate::device_role(config));
     }
 }
 

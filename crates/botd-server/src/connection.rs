@@ -10,19 +10,21 @@ use botd_domain::{
 };
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
+use botd_protocol::pairing::Fingerprint;
 use botd_protocol::{
-    CallId, ClientFrame, CommandOutcome, ErrorCode, ErrorFrame, PROTOCOL_VERSION, ProfileSessions,
-    RequestBody, RequestFrame, ResponseBody, ResponseFrame, ResyncFrame, ResyncReason, Role,
-    ServerFrame, ServerHello, ServerInfo,
+    CallId, ClientFrame, CommandOutcome, DeviceRole, ErrorCode, ErrorFrame, PROTOCOL_VERSION,
+    ProfileSessions, RequestBody, RequestFrame, ResponseBody, ResponseFrame, ResyncFrame,
+    ResyncReason, Role, ServerFrame, ServerHello, ServerInfo,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::activity;
 use crate::agent_command;
 use crate::captures;
 use crate::configure;
+use crate::devices::{Devices, REFUSAL_DELAY};
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
 use crate::tasks;
 
@@ -74,6 +76,18 @@ pub(crate) struct Context {
     /// and the flags that stay in force over it.
     pub(crate) paths: botd_config::XdgPaths,
     pub(crate) flags: Vec<String>,
+    /// The devices paired over TCP.
+    pub(crate) devices: Arc<Devices>,
+}
+
+/// Where a connection came from.
+pub(crate) enum Peer {
+    /// The local socket, or a bridge to it, whose peer the server read from
+    /// its process.
+    Local(Caller),
+    /// A TLS connection, which authenticates in its hello. `fingerprint` is
+    /// the server's own certificate's, which a pairing proof covers.
+    Tcp { fingerprint: Fingerprint },
 }
 
 impl Caller {
@@ -120,7 +134,8 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         RequestBody::Subscribe { .. }
         | RequestBody::Unsubscribe { .. }
         | RequestBody::ItemOutput { .. }
-        | RequestBody::ReadTask { .. } => reader,
+        | RequestBody::ReadTask { .. }
+        | RequestBody::ListDevices => reader,
         RequestBody::CurateMemory { call, .. } if call.reads_only() => reader,
         RequestBody::QueryActivity { .. } => matches!(role, Role::Operator | Role::Agent),
         RequestBody::AgentCommand { .. } => role == Role::Agent,
@@ -135,34 +150,48 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier
         | RequestBody::PruneActivity { .. } => role == Role::Operator,
-        // Not served until the TCP listener is.
-        RequestBody::CreatePairingCode { .. }
-        | RequestBody::ListDevices
-        | RequestBody::RevokeDevice { .. } => false,
+        RequestBody::CreatePairingCode { .. } | RequestBody::RevokeDevice { .. } => {
+            role == Role::Operator
+        }
     }
 }
 
-/// Serves one connection until either side closes it.
+/// Serves one connection until either side closes it, or until the device
+/// it authenticated as is revoked.
 pub(crate) async fn serve(
     context: Arc<Context>,
     reader: impl AsyncRead + Unpin,
     writer: impl AsyncWrite + Unpin + Send + 'static,
-    caller: Caller,
+    peer: Peer,
 ) {
     let conn = context.next.fetch_add(1, Ordering::Relaxed);
-    let by = caller.origin(context.engine.identity());
     let (outbox, inbox) = Outbox::new();
+    let revoked = Arc::new(Notify::new());
     // One task, so aborting the connection stops both halves.
     // Requests end with the connection's task, as when the server stops.
     let mut requests = tokio::task::JoinSet::new();
     let reading = async {
-        read(&context, conn, reader, &outbox, (caller, by), &mut requests).await;
+        read(
+            &context,
+            conn,
+            reader,
+            &outbox,
+            (peer, &revoked),
+            &mut requests,
+        )
+        .await;
         // A client that closed its side still gets the answers in flight.
         while requests.join_next().await.is_some() {}
         let _ = context.hub.send(hub::Msg::Disconnect { conn });
         drop(outbox);
     };
-    tokio::join!(reading, write(&context, conn, writer, inbox));
+    tokio::select! {
+        _ = async { tokio::join!(reading, write(&context, conn, writer, inbox)) } => {}
+        () = revoked.notified() => {
+            let _ = context.hub.send(hub::Msg::Disconnect { conn });
+        }
+    }
+    context.devices.detach(conn);
 }
 
 /// What a connection that cannot go on is told.
@@ -181,8 +210,8 @@ async fn greet(
     conn: ConnId,
     reader: &mut (impl AsyncRead + Unpin),
     outbox: &Outbox,
-    caller: Caller,
-) -> Option<()> {
+    (peer, revoked): (Peer, &Arc<Notify>),
+) -> Option<(Caller, Option<Origin>)> {
     let silence = context.heartbeat * 3;
     let hello = match timeout(silence, codec::read::<ClientFrame>(reader)).await {
         Ok(Ok(Some(Decoded::Frame(ClientFrame::Hello(hello))))) => hello,
@@ -206,6 +235,33 @@ async fn greet(
         outbox.send(fail(ErrorCode::VersionMismatch, message)).await;
         return None;
     }
+    let identity = context.engine.identity();
+    let (caller, by, paired) = match peer {
+        Peer::Local(caller) => (caller, caller.origin(identity), None),
+        Peer::Tcp { fingerprint } => match context.devices.authenticate(&hello, &fingerprint) {
+            Ok(device) => {
+                context
+                    .devices
+                    .attach(&device.device, conn, Arc::clone(revoked));
+                let (caller, by) = match device.role {
+                    DeviceRole::Operator => (
+                        Caller::Operator,
+                        Some(identity.device_origin(device.device.clone())),
+                    ),
+                    DeviceRole::Observer => (Caller::Observer, None),
+                };
+                tracing::debug!(conn, device = %device.device, "a device authenticated");
+                (caller, by, device.paired)
+            }
+            Err((code, message)) => {
+                // The same wait for every refusal, so a guess learns nothing
+                // from the time it took and costs a second.
+                tokio::time::sleep(REFUSAL_DELAY).await;
+                outbox.send(fail(code, message)).await;
+                return None;
+            }
+        },
+    };
     #[expect(
         clippy::redundant_closure_for_method_calls,
         reason = "naming the reader's type would import the store, which the server may not"
@@ -224,10 +280,10 @@ async fn greet(
             high_water,
             role: caller.role(),
             heartbeat_ms: u64::try_from(context.heartbeat.as_millis()).unwrap_or(u64::MAX),
-            paired: None,
+            paired,
         }))
         .await;
-    Some(())
+    Some((caller, by))
 }
 
 async fn read(
@@ -235,16 +291,13 @@ async fn read(
     conn: ConnId,
     mut reader: impl AsyncRead + Unpin,
     outbox: &Outbox,
-    (caller, by): (Caller, Option<Origin>),
+    peer: (Peer, &Arc<Notify>),
     requests: &mut tokio::task::JoinSet<()>,
 ) {
     let silence = context.heartbeat * 3;
-    if greet(context, conn, &mut reader, outbox, caller)
-        .await
-        .is_none()
-    {
+    let Some((caller, by)) = greet(context, conn, &mut reader, outbox, peer).await else {
         return;
-    }
+    };
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
     let log_turn = Arc::new(tokio::sync::Mutex::new(()));
     loop {
@@ -429,9 +482,19 @@ async fn request(
         body @ (RequestBody::ReportPresence { .. }
         | RequestBody::RegisterNotifier { .. }
         | RequestBody::UnregisterNotifier) => respond(notify(context, conn, outbox, body)),
-        RequestBody::CreatePairingCode { .. }
-        | RequestBody::ListDevices
-        | RequestBody::RevokeDevice { .. } => no_origin(id),
+        RequestBody::CreatePairingCode { role, label } => {
+            match context.devices.create_code(role, label) {
+                Ok(code) => respond(ResponseBody::PairingCode(code)),
+                Err((code, message)) => error(id, code, message),
+            }
+        }
+        RequestBody::ListDevices => respond(ResponseBody::Devices {
+            devices: context.devices.list(),
+        }),
+        RequestBody::RevokeDevice { device } => match context.devices.revoke(&device) {
+            Ok(closed) => respond(ResponseBody::DeviceRevoked { device, closed }),
+            Err((code, message)) => error(id, code, message),
+        },
     }
 }
 

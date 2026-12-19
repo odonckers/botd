@@ -174,6 +174,10 @@ locations! {
         "The folder of each `bot ask` session that runs outside a project.",
         "Yes. The sessions stay in the history, but files an ask left there are gone.";
     ServerTls: "server_tls", Data, "server", "server/", "The server's TLS certificate and private key.", "Every paired device must pair again.";
+    /// The devices paired over TCP, with the SHA-256 of each one's token.
+    Devices: "devices", Data, "server/devices.json", "server/devices.json",
+        "The devices paired over TCP: each one's name, role and the SHA-256 of its token. Readable by you only.",
+        "Every paired device must pair again.";
     ClientCredentials: "client_credentials", Data, "client/credentials.toml", "client/credentials.toml",
         "Device tokens and pinned certificates for the hosts this client paired with.",
         "You must pair with those hosts again.";
