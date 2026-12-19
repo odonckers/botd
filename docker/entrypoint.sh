@@ -4,7 +4,7 @@
 #
 # - makes that account, named BOTD_USER, with its home in /home/botd,
 # - hands it the home folder when another owner has it, /projects when
-#   Docker made it for root, and the runtime folder botd and botmemd share
+#   Docker made it for root, and the runtime folder botd and botd-mem share
 #   their sockets in,
 # - closes ~/.config/botd/keys/ to everyone else, as botd requires of a
 #   key file.

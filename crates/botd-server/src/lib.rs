@@ -134,7 +134,7 @@ pub fn memory_target(paths: &XdgPaths, config: &Config) -> Result<MemoryTarget, 
     use botd_config::value::MemoryServer;
     Ok(match &config.memory.server {
         MemoryServer::Off => return Err("memory.server is `off`".to_owned()),
-        MemoryServer::Botmemd => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
+        MemoryServer::BotdMem => MemoryTarget::Socket(paths.path(Location::MemorySocket)),
         MemoryServer::Socket(path) => {
             let home = std::env::var_os("HOME").map(PathBuf::from);
             MemoryTarget::Socket(path.resolve(home.as_deref()).ok_or_else(|| {

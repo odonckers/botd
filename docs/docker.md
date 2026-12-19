@@ -1,9 +1,9 @@
 ---
 title: Run botd in Docker
-description: Run botd, its database and botmemd with Docker Compose on a NAS or any always-on machine, give its bots a model provider, and reach it from your other machines.
+description: Run botd, its database and botd-mem with Docker Compose on a NAS or any always-on machine, give its bots a model provider, and reach it from your other machines.
 ---
 
-Run botd with Docker Compose on a machine you would rather not install software on, such as a NAS. The stack is two containers made from one image: `botd`, which runs its own PostgreSQL inside it, and `botmemd`, the [memory server](./botmemd.md). Its bots think with a model provider you choose, such as Mistral or any OpenAI-compatible service. Nothing in the image needs Claude Code or a sign-in.
+Run botd with Docker Compose on a machine you would rather not install software on, such as a NAS. The stack is two containers made from one image: `botd`, which runs its own PostgreSQL inside it, and `botd-mem`, the [memory server](https://github.com/odonckers/botd-mem). Its bots think with a model provider you choose, such as Mistral or any OpenAI-compatible service. Nothing in the image needs Claude Code or a sign-in.
 
 ## What you need
 
@@ -65,7 +65,7 @@ docker compose logs
 The logs end with each container serving on its socket:
 
 ```text
-botmemd  | botmemd: serving on /run/botd/botd/memory.sock
+botd-mem  | botd-mem: serving on /run/botd/botd-mem/memory.sock
 botd     | botd: serving on /run/botd/botd/server.sock
 ```
 
@@ -74,7 +74,7 @@ The first start writes [chief](./configuration.md#chief), the default bot. To us
 ```sh
 docker compose exec -u me botd bot             # the TUI
 docker compose exec -u me botd bot ask "hello"
-docker compose exec -u me botd botd status     # botd, its database and botmemd
+docker compose exec -u me botd botd status     # botd, its database and the memory server
 docker compose exec -u me botd man bot-ask     # the manual page of a command
 ```
 
@@ -152,7 +152,7 @@ This compiles botd, which takes many minutes on a NAS's processor. Released imag
 ## What runs
 
 - **botd**, in the `botd` container, which starts PostgreSQL 16 as its own child process, on a Unix socket only. See [`[store]`](./configuration.md#store).
-- **botmemd**, in the `botmemd` container.
+- **botd-mem**, in the `botd-mem` container, built into the image from its own repository.
 - **A shared folder in memory**, `/run/botd`, where the two containers keep their sockets. It is gone when the stack stops.
 - **The entrypoint**, [`docker/entrypoint.sh`](https://github.com/odonckers/botd/blob/main/docker/entrypoint.sh), which runs before each container's command. It makes the `BOTD_USER` account from `PUID` and `PGID`, gives it the data folder when another owner has it and `/projects` when Docker made it for root, closes `keys/`, and runs the command as that account. It leaves nothing running.
 

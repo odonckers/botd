@@ -524,105 +524,124 @@ fn a_command_starts_a_server_when_none_runs_and_a_second_server_is_refused() {
     assert!(killed.success());
 }
 
-#[test]
-fn service_install_writes_a_user_unit_for_botd_and_botmemd() {
-    let home = Home::new();
-    let unit = |name: &str| {
-        if cfg!(target_os = "macos") {
-            home.path()
-                .join(format!("Library/LaunchAgents/sh.botd.{name}.plist"))
-        } else {
-            home.path()
-                .join(format!("config/systemd/user/{name}.service"))
-        }
-    };
-    let installed = home.botd(&["service", "install"]);
-    let (out, err) = text(&installed);
-    assert!(installed.status.success(), "{err}");
-    for (name, exe) in [
-        ("botd", env!("CARGO_BIN_EXE_botd")),
-        ("botmemd", env!("CARGO_BIN_EXE_botmemd")),
-    ] {
-        let text = std::fs::read_to_string(unit(name)).unwrap();
-        assert!(text.contains(exe), "{text}");
-        assert!(out.contains(&unit(name).display().to_string()), "{out}");
-        if !cfg!(target_os = "macos") {
-            // One already running is not a failure to restart from.
-            assert!(text.contains("SuccessExitStatus=4"), "{text}");
-        }
-    }
-    if !cfg!(target_os = "macos") {
-        assert_eq!(out.matches("loginctl enable-linger").count(), 1, "{out}");
-    }
+/// A folder holding a `botd-mem` that records its arguments in `args`.
+fn fake_botd_mem(home: &Home) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bin = home.path().join("fake-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("botd-mem");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho \"$@\" > {}\n",
+            home.path().join("botd-mem-args").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
 
-    // With another memory server, botmemd's unit is left alone.
-    let other = Home::new();
-    let installed = other.botd(&["-c", "memory.server=off", "service", "install"]);
-    assert!(installed.status.success(), "{}", text(&installed).1);
-    let units: Vec<_> = std::fs::read_dir(if cfg!(target_os = "macos") {
-        other.path().join("Library/LaunchAgents")
-    } else {
-        other.path().join("config/systemd/user")
-    })
-    .unwrap()
-    .map(|e| e.unwrap().file_name().into_string().unwrap())
-    .collect();
-    assert_eq!(units.len(), 1, "{units:?}");
-    assert!(units[0].contains("botd"), "{units:?}");
+fn botd_with_path(home: &Home, path: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_botd"))
+        .args(args)
+        .env_clear()
+        .envs(home.vars())
+        .env("PATH", path)
+        .current_dir(home.path())
+        .output()
+        .expect("run botd")
 }
 
 #[test]
-fn botd_status_shows_botmemd_running_on_its_socket() {
+fn service_install_writes_botds_unit_and_runs_botd_mems_install() {
+    let home = Home::new();
+    let unit = if cfg!(target_os = "macos") {
+        home.path().join("Library/LaunchAgents/sh.botd.botd.plist")
+    } else {
+        home.path().join("config/systemd/user/botd.service")
+    };
+    let bin = fake_botd_mem(&home);
+    let installed = botd_with_path(&home, &bin, &["service", "install"]);
+    let (out, err) = text(&installed);
+    assert!(installed.status.success(), "{err}");
+    let written = std::fs::read_to_string(&unit).unwrap();
+    assert!(written.contains(env!("CARGO_BIN_EXE_botd")), "{written}");
+    assert!(out.contains(&unit.display().to_string()), "{out}");
+    if !cfg!(target_os = "macos") {
+        // One already running is not a failure to restart from.
+        assert!(written.contains("SuccessExitStatus=4"), "{written}");
+        assert_eq!(out.matches("loginctl enable-linger").count(), 1, "{out}");
+    }
+    // botd-mem wrote its own unit; botd wrote none for it.
+    let args = std::fs::read_to_string(home.path().join("botd-mem-args")).unwrap();
+    assert_eq!(args.trim(), "service install");
+    assert!(!unit.with_file_name("botd-mem.service").exists());
+
+    // With no botd-mem on PATH the error says so.
+    let none = Home::new();
+    let empty = none.path().join("empty-bin");
+    std::fs::create_dir(&empty).unwrap();
+    let failed = botd_with_path(&none, &empty, &["service", "install"]);
+    let (_, err) = text(&failed);
+    assert_eq!(failed.status.code(), Some(1), "{err}");
+    assert!(err.contains("botd-mem is not on PATH"), "{err}");
+
+    // With another memory server, botd-mem is left alone.
+    let other = Home::new();
+    let bin = fake_botd_mem(&other);
+    let installed = botd_with_path(
+        &other,
+        &bin,
+        &["-c", "memory.server=off", "service", "install"],
+    );
+    assert!(installed.status.success(), "{}", text(&installed).1);
+    assert!(!other.path().join("botd-mem-args").exists());
+}
+
+#[test]
+fn botd_status_shows_which_memory_server_answers() {
     let home = Home::new();
     let paths = home.paths();
     let status = home.botd(&["status"]);
     let (out, err) = text(&status);
     assert!(status.status.success(), "{err}");
     let socket = paths.path(Location::MemorySocket);
-    assert!(
-        out.contains(&format!(
-            "botmemd\n  service  not installed\n  running  no\n  socket   {}\n  data     {}\n  used     yes\n",
-            socket.display(),
-            paths.path(Location::MemoryMinds).display()
-        )),
-        "{out}"
+    let section = format!(
+        "memory\n  server   botd-mem\n  service  not installed\n  answers  no\n  socket   {}\n",
+        socket.display()
     );
+    assert!(out.ends_with(&section), "{out}");
     assert!(
         out.starts_with("botd\n  service  not installed\n  running  no\n"),
         "{out}"
     );
 
-    let mut botmemd = Command::new(env!("CARGO_BIN_EXE_botmemd"))
-        .env_clear()
-        .envs(home.vars())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + PATIENCE;
-    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "botmemd did not start"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let second = home.run(env!("CARGO_BIN_EXE_botmemd"), &[]);
-    assert_eq!(second.status.code(), Some(4), "{}", text(&second).1);
+    // Whatever listens on the socket is a server that answers.
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (out, _) = text(&home.botd(&["status"]));
+    assert!(out.contains("  answers  yes\n"), "{out}");
 
-    let installed = home.run(env!("CARGO_BIN_EXE_botmemd"), &["service", "install"]);
-    assert!(installed.status.success(), "{}", text(&installed).1);
+    // botd-mem's own unit is only looked for.
+    let unit = if cfg!(target_os = "macos") {
+        home.path()
+            .join("Library/LaunchAgents/sh.botd.botd-mem.plist")
+    } else {
+        home.path().join("config/systemd/user/botd-mem.service")
+    };
+    std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
+    std::fs::write(&unit, "").unwrap();
+    let (out, _) = text(&home.botd(&["status"]));
+    assert!(out.contains("  service  installed, "), "{out}");
+
     let (out, _) = text(&home.botd(&["-c", "memory.server=off", "status"]));
-    assert!(out.contains("botmemd\n  service  installed, "), "{out}");
-    assert!(out.contains("  running  yes\n  socket   "), "{out}");
-    assert!(out.ends_with("  used     no: memory is off\n"), "{out}");
+    assert!(out.ends_with("memory\n  server   off\n"), "{out}");
     let (out, _) = text(&home.botd(&["-c", "memory.server=/tmp/other.sock", "status"]));
     assert!(
-        out.ends_with("  used     no: memory.server names another memory server\n"),
+        out.ends_with("  server   your own\n  answers  no\n  socket   /tmp/other.sock\n"),
         "{out}"
     );
-
-    botmemd.kill().unwrap();
-    botmemd.wait().unwrap();
 }
 
 /// The item of the first command in a thread mirror, with its result.

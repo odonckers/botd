@@ -36,7 +36,7 @@ A bot is a named agent that remembers. You declare it in a [bot file](./configur
 | --- | --- | --- |
 | Declaration: instructions, model, permission mode | `$XDG_CONFIG_HOME/botd/bots/<name>.toml` | You. |
 | Soul | `bots/<name>.soul.md` | You. |
-| Memory | The memory server, [botmemd](./botmemd.md) by default | The bot. |
+| Memory | The memory server, [botd-mem](https://github.com/odonckers/botd-mem) by default | The bot. |
 | Home, where its threads run | `$XDG_DATA_HOME/botd/bots/<name>/` | botd. |
 | Standing thread | Made by the server | botd. |
 

@@ -1,5 +1,5 @@
-//! The botd package: the `botd` daemon, the `bot` command and the
-//! `botmemd` memory server's entry point, which share the code here.
+//! The botd package: the `botd` daemon and the `bot` command, which share
+//! the code here.
 
 pub mod agent_session;
 pub mod ask;
@@ -33,7 +33,6 @@ pub mod exit {
     pub const USAGE: u8 = 2;
     /// A configuration file or variable does not match the schema.
     pub const INVALID_CONFIG: u8 = 3;
-    /// `botd` found another server holding the profile lock, or `botmemd`
-    /// another botmemd answering on its socket.
+    /// `botd` found another server holding the profile lock.
     pub const ALREADY_RUNNING: u8 = 4;
 }

@@ -1,16 +1,12 @@
-//! The command lines of `bot`, `botd` and `botmemd`, as clap definitions.
+//! The command lines of `bot` and `botd`, as clap definitions.
 //!
 //! They live here, not in the binaries, so that the tests can render every
 //! command into its manual page from the same definitions the binaries parse.
 
 /// Every command this package installs, each the root of its subcommands.
-pub fn commands() -> [clap::Command; 3] {
+pub fn commands() -> [clap::Command; 2] {
     use clap::CommandFactory;
-    [
-        bot::Cli::command(),
-        botd::Cli::command(),
-        botmemd::Cli::command(),
-    ]
+    [bot::Cli::command(), botd::Cli::command()]
 }
 
 /// `bot`, the command line and terminal client of a botd daemon.
@@ -133,38 +129,9 @@ pub mod botd {
         /// Install the server as a user service.
         #[command(subcommand)]
         Service(service::Service),
-        /// Show whether botd and botmemd are installed and running, where
-        /// their sockets and data are, and each profile's sessions.
+        /// Show whether botd is installed and running, where its socket and
+        /// data are, which memory server it uses and whether that answers,
+        /// and each profile's sessions.
         Status,
-    }
-}
-
-/// `botmemd`, the memory server that ships with botd.
-pub mod botmemd {
-    use clap::{Parser, Subcommand};
-
-    use crate::service;
-
-    #[derive(Parser)]
-    #[command(
-        name = "botmemd",
-        version,
-        about = "The memory server that ships with botd: each memory a Markdown file."
-    )]
-    pub struct Cli {
-        /// Set a configuration key for this run, as `table.key=value`. Repeatable.
-        #[arg(short = 'c', value_name = "KEY=VALUE", global = true)]
-        pub config: Vec<String>,
-
-        /// With no command, run the memory server in the foreground.
-        #[command(subcommand)]
-        pub command: Option<Command>,
-    }
-
-    #[derive(Subcommand)]
-    pub enum Command {
-        /// Install or remove botmemd's user service.
-        #[command(subcommand)]
-        Service(service::MemoryService),
     }
 }

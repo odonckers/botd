@@ -18,7 +18,6 @@ members = [
     "crates/botd-server",
     "crates/botd-client",
     "crates/botd-tui",
-    "crates/botmemd",
     "crates/botd",
 ]
 
@@ -54,7 +53,6 @@ botd-protocol = { path = "crates/botd-protocol", version = "0.2.0" }
 botd-server = { path = "crates/botd-server", version = "0.2.0" }
 botd-client = { path = "crates/botd-client", version = "0.2.0" }
 botd-tui = { path = "crates/botd-tui", version = "0.2.0" }
-botmemd = { path = "crates/botmemd", version = "0.2.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -66,8 +64,8 @@ module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 must_use_candidate = "allow"
 
-# The bundled SQLite that botmemd, and the store's one-time import of an old
-# botd.db, use is C compiled by the build script. Unoptimized it is slow, and
-# it is the part of a debug build that is least worth debugging.
+# The bundled SQLite that the store's one-time import of an old botd.db
+# uses is C compiled by the build script. Unoptimized it is slow, and it is
+# the part of a debug build that is least worth debugging.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3

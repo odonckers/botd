@@ -70,7 +70,6 @@ pub struct Config {
     pub bots: Bots,
     pub ask: Ask,
     pub memory: Memory,
-    pub botmemd: Botmemd,
 }
 
 /// What a project's `.botd.toml` adds beyond overrides.
@@ -395,7 +394,6 @@ pub(crate) fn build_config(entries: &Entries) -> Result<Config, Vec<Diagnostic>>
         bots: fixed(entries, "bots", Bots::build)?,
         ask: fixed(entries, "ask", Ask::build)?,
         memory: fixed(entries, "memory", Memory::build)?,
-        botmemd: fixed(entries, "botmemd", Botmemd::build)?,
     };
     if config.git.commit_style == CommitStyle::Custom
         && config.git.commit_instructions.trim().is_empty()

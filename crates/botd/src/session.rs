@@ -154,25 +154,26 @@ fn options(paths: &XdgPaths, config: &Config) -> Result<ConnectOptions, HostErro
 
 /// How to start the `botd` installed beside this executable in the
 /// background, when one is. When no botd answers on `socket`, the bots
-/// remember with botmemd, and botmemd has no user service to start it, the
-/// botmemd installed beside it is started first, so a first `bot` has
+/// remember with botd-mem, and botd-mem has no user service to start it,
+/// `botd-mem serve` from `PATH` is started first, so a first `bot` has
 /// memory without one.
 pub(crate) fn autostart(paths: &XdgPaths, config: &Config, socket: &Path) -> Option<AutoStart> {
     let botd = beside("botd")?;
     let has_service = std::env::var_os("HOME").is_some_and(|home| {
-        crate::service::Unit::Botmemd
+        crate::service::Unit::BotdMem
             .path(Path::new(&home))
             .exists()
     });
-    if matches!(config.memory.server, MemoryServer::Botmemd)
+    if matches!(config.memory.server, MemoryServer::BotdMem)
         && !has_service
         && !answers(socket)
         && !answers(&paths.path(Location::MemorySocket))
-        && let Some(botmemd) = beside("botmemd")
     {
-        // botd works without memory and says so, so a failed start is
-        // left to `botd status` to show.
-        let _ = in_background(botmemd, paths, "botmemd.log").spawn();
+        // botd works without memory and says so, so a failed start, or no
+        // botd-mem on PATH, is left to `botd status` to show.
+        let mut start = in_background(PathBuf::from("botd-mem"), paths, "botd-mem.log");
+        start.args = vec![OsString::from("serve")];
+        let _ = start.spawn();
     }
     Some(in_background(botd, paths, "server.log"))
 }
@@ -203,8 +204,8 @@ fn answers(socket: &Path) -> bool {
     std::os::unix::net::UnixStream::connect(socket).is_ok()
 }
 
-/// The command `name` installed beside this executable, as `bot`, `botd`
-/// and `botmemd` are installed together.
+/// The command `name` installed beside this executable, as `bot` and `botd`
+/// are installed together.
 fn beside(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let program = exe.with_file_name(name);

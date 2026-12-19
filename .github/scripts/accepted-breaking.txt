@@ -25,3 +25,14 @@ field_changed component.vcs forbids[component.harness_bitloop]
 field_changed invariant.capabilities_are_honest scope
 field_changed invariant.instances_are_isolated scope
 field_changed invariant.secrets_stay_out_of_the_record scope
+drift null.null
+entity_removed component.botmemd
+entity_removed decision.ship_botmemd_beside_botd
+entity_removed invariant.memory_files_are_the_record
+entity_removed operation.botmemd::curate
+entity_removed operation.botmemd::prime
+entity_removed operation.botmemd::remember
+entity_removed operation.botmemd::service
+field_changed component.memory_server_package forbids[component.botmemd]
+field_changed operation.server::manage_members errors
+field_changed operation.server::manage_members post

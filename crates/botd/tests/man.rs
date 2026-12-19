@@ -1,6 +1,6 @@
 //! The manual pages in `man/man1/` are generated from the command
 //! definitions, one page for each command and subcommand, so they cannot
-//! drift from what `bot`, `botd` and `botmemd` parse.
+//! drift from what `bot` and `botd` parse.
 //!
 //! Run with `BOTD_BLESS=1` to write them again.
 
@@ -54,7 +54,6 @@ fn every_command_has_a_page() {
     for name in [
         "bot.1",
         "botd.1",
-        "botmemd.1",
         "bot-config-set.1",
         "botd-service-install.1",
     ] {
@@ -179,16 +178,11 @@ fn exit_status(command: &str) -> String {
             "A configuration file or variable does not match the schema.",
         ),
     ];
-    match command {
-        "botd" => codes.push((
+    if command == "botd" {
+        codes.push((
             exit::ALREADY_RUNNING,
             "Another botd holds the profile's lock.",
-        )),
-        "botmemd" => codes.push((
-            exit::ALREADY_RUNNING,
-            "Another botmemd answers on its socket.",
-        )),
-        _ => {}
+        ));
     }
     let mut section = String::from(".SH \"EXIT STATUS\"\n");
     for (code, meaning) in codes {

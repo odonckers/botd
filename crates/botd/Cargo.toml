@@ -1,6 +1,6 @@
 [package]
 name = "botd"
-description = "A backing daemon for bots that anyone can attach to: the botd daemon, the bot CLI and TUI, and botmemd"
+description = "A backing daemon for bots that anyone can attach to: the botd daemon, and the bot CLI and TUI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -47,7 +47,6 @@ botd-store.workspace = true
 botd-tui.workspace = true
 botd-client.workspace = true
 botd-config.workspace = true
-botmemd.workspace = true
 # `bot memory check`, which speaks the memory protocol to a server itself.
 botd-memory.workspace = true
 tokio = { version = "1.54.1", features = ["io-std", "io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "time"] }

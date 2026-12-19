@@ -17,10 +17,10 @@ Print help
 .SH SUBCOMMANDS
 .TP
 botd\-service\-install(1)
-Register `botd` as a user service: a systemd user unit on Linux, a launchd agent on macOS. botmemd\*(Aqs is registered too, unless `memory.server` names another memory server. Prints how to start them
+Register `botd` as a user service: a systemd user unit on Linux, a launchd agent on macOS. Runs `botd\-mem service install`, found on `PATH`, too, unless `memory.server` names another memory server. Prints how to start them
 .TP
 botd\-service\-restart(1)
-Restart the installed services, botd\*(Aqs and botmemd\*(Aqs, so they run the installed version with the settings that apply only at start
+Restart the installed services, botd\*(Aqs and botd\-mem\*(Aqs, so they run the installed version with the settings that apply only at start
 .SH "SEE ALSO"
 .BR botd (1)
 .PP

@@ -1,9 +1,9 @@
 ---
 title: Commands
-description: "Every command botd installs, for bot, botd and botmemd: what each one does, the options it takes, and an example you can copy and run."
+description: "Every command botd installs, for bot and botd: what each one does, the options it takes, and an example you can copy and run."
 ---
 
-botd installs three programs. `bot` is the one you use: it opens the terminal UI and runs every command on this page against the daemon. `botd` is the daemon, and `botmemd` the memory server beside it; you rarely run either by hand.
+botd installs two programs. `bot` is the one you use: it opens the terminal UI and runs every command on this page against the daemon. `botd` is the daemon; you rarely run it by hand. The memory server, [botd-mem](https://github.com/odonckers/botd-mem), has its own repository and its own commands.
 
 A few rules hold for every command:
 
@@ -24,7 +24,7 @@ Every command and subcommand has a manual page, named as Git names its own: `man
 | 1 | The command failed. It says why on standard error. |
 | 2 | The command line is not one the command takes. |
 | 3 | A configuration file or variable does not match the schema. |
-| 4 | `botd` found another botd holding the profile's lock, or `botmemd` another botmemd on its socket. |
+| 4 | `botd` found another botd holding the profile's lock. |
 
 The pages are generated from the same definitions the commands parse, so they say what `--help` says. They live in [`man/man1`](https://github.com/odonckers/botd/tree/main/man/man1).
 
@@ -238,7 +238,7 @@ bot memory pin scout 01938a6e         # it stands in every priming
 bot memory export scout ./scout-memory
 ```
 
-Sees and fixes what a bot remembers, through the memory server that [`memory.server`](./configuration.md#memory) names, [Bot memory](./botmemd.md) by default. A call the server does not offer is reported, not faked. Add `--person` to any of them to work on your own mind, which every bot reads.
+Sees and fixes what a bot remembers, through the memory server that [`memory.server`](./configuration.md#memory) names, [botd-mem](https://github.com/odonckers/botd-mem) by default. A call the server does not offer is reported, not faked. Add `--person` to any of them to work on your own mind, which every bot reads.
 
 | Command | What it does |
 | --- | --- |
@@ -252,7 +252,7 @@ Sees and fixes what a bot remembers, through the memory server that [`memory.ser
 | `login <bot>` | Store the bot's token for a server reached over TCP, read from standard input, in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`. Tokens never go in `config.toml`. |
 | `check [<server>]` | Check a memory server against the memory protocol and Priming. See below. |
 
-An export or import travels in one message of the [wire protocol](./specs/wire/framing.md), at most 16 MiB; with botmemd, copy the mind's folder for anything larger. The server gets two minutes for an export or import, and ten seconds for any other call. This build reaches a server over TCP only with `http://` on a loopback address.
+An export or import travels in one message of the [wire protocol](./specs/wire/framing.md), at most 16 MiB; with botd-mem, `botd-mem backup` copies its folders for anything larger. The server gets two minutes for an export or import, and ten seconds for any other call. This build reaches a server over TCP only with `http://` on a loopback address.
 
 ### `bot memory check`
 
@@ -430,7 +430,7 @@ bot paths
 bot paths --json
 ```
 
-Prints where botd keeps its files on this machine: the five base directories (`config`, `data`, `state`, `cache` and `runtime`), and then each file or folder of the [directory layout](./configuration.md#directory-layout) by name: `config_file`, `bots`, `presets`, `database`, `attachments`, `logs`, `socket`, `memory_minds` for botmemd's memories, and the rest. Each line has a name and an absolute path, and says when nothing is there yet. When `store.database` is a URL of your own, the `database` line shows that URL and says it is your own server, in place of a folder botd would manage, and its JSON entry has a `url` in place of `path` and `exists`. The paths come from the `XDG_*` variables and `$HOME` of the command, the same way the daemon works them out, so run it as the user the daemon runs as. It reads the configuration for that one key, `store.database`, and still prints every path when the configuration does not load. It needs no running daemon.
+Prints where botd keeps its files on this machine: the five base directories (`config`, `data`, `state`, `cache` and `runtime`), and then each file or folder of the [directory layout](./configuration.md#directory-layout) by name: `config_file`, `bots`, `presets`, `database`, `attachments`, `logs`, `socket`, `memory_socket` for botd-mem's socket, and the rest. Each line has a name and an absolute path, and says when nothing is there yet. When `store.database` is a URL of your own, the `database` line shows that URL and says it is your own server, in place of a folder botd would manage, and its JSON entry has a `url` in place of `path` and `exists`. The paths come from the `XDG_*` variables and `$HOME` of the command, the same way the daemon works them out, so run it as the user the daemon runs as. It reads the configuration for that one key, `store.database`, and still prints every path when the configuration does not load. It needs no running daemon.
 
 | Option | Meaning |
 | --- | --- |
@@ -559,16 +559,7 @@ bot help config set
 ```sh
 botd service install   # a systemd user unit on Linux, a launchd agent on macOS
 botd service restart   # after an upgrade, or a change to a setting read at start
-botd status            # are botd and botmemd installed and running, and where are their sockets and data
+botd status            # is botd installed and running, where are its socket and data, and does the memory server answer
 ```
 
-The daemon. Run with no command, it serves in the foreground. `botd service install` registers it as a user service, and botmemd's too unless `memory.server` names another server, then prints how to start them. `botd service restart` restarts the installed services, so they run the version now installed and take settings that apply only at start, such as `[providers]` and `[profiles]`. Without a service, `bot` starts `botd` in the background when none is running, and botmemd with it when `memory.server` is botmemd and none answers.
-
-## `botmemd`
-
-```sh
-botmemd service install
-botmemd service uninstall   # once another memory server replaces it
-```
-
-The memory server that ships with botd. Run with no command, it serves in the foreground. [Bot memory](./botmemd.md) says where it keeps its files and how it fills a priming.
+The daemon. Run with no command, it serves in the foreground. `botd service install` registers it as a user service, and runs `botd-mem service install` too unless `memory.server` names another server, then prints how to start them. It stops with an error when botd-mem is not on `PATH`. `botd service restart` restarts the installed services, botd-mem's included, so they run the version now installed and take settings that apply only at start, such as `[providers]` and `[profiles]`. Without a service, `bot` starts `botd` in the background when none is running, and `botd-mem serve` from `PATH` with it when `memory.server` is `botd-mem`, botd-mem has no user service and none answers.

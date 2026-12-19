@@ -225,7 +225,6 @@ dependencies = [
  "botd-server",
  "botd-store",
  "botd-tui",
- "botmemd",
  "clap",
  "clap_mangen",
  "qrcode",
@@ -519,22 +518,6 @@ name = "botd-vcs"
 version = "0.2.0"
 dependencies = [
  "botd-domain",
-]
-
-[[package]]
-name = "botmemd"
-version = "0.2.0"
-dependencies = [
- "botd-config",
- "botd-memory-server",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "time",
- "tokio",
- "toml_edit",
- "uuid",
 ]
 
 [[package]]

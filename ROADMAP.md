@@ -16,7 +16,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Notes | Docs |
 | --- | --- | --- |
-| The daemon and its user services | `botd service install` for `botd` and `botmemd`, `botd status`, and `bot` starting the daemon when none runs. | [Install botd](./docs/install.md) |
+| The daemon and its user services | `botd service install` for `botd`, and for `botd-mem` through its own command, `botd status`, and `bot` starting the daemon when none runs. | [Install botd](./docs/install.md) |
 | Sessions | `bot`, `bot new`, `bot attach --session` and `--thread`, and `bot sessions` with `--grep`. | [Install botd](./docs/install.md#start) |
 | Quick questions | `bot ask`, and resuming any session by id. `tools` in a preset is honored by the Claude Code harness only. | [`bot ask`](./docs/commands.md#bot-ask) |
 | Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Architecture](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
@@ -29,7 +29,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Backup | `bot backup` and `bot restore`. | [`bot backup`](./docs/commands.md#bot-backup) |
 | The botd skill in each harness | Claude Code, Bitloop, ACP agents and pi get the botd skill, each the way it takes it and never written into your project. | [Harnesses](./docs/harnesses.md#the-botd-skill) |
 | Agents using `bot` | `bot config set` and `unset` on settings, bot files and presets, and `bot soul show` and `edit`, from a bot's agent, checked against its `[access]` (`configure`, `soul`) with approvals for access changes; the built-in botd skill; and `bot help --agent`. The skill is handed to Claude Code only so far. | [Set up your bots](./docs/setup.md), [Access](./docs/configuration.md#access) |
-| Memory | botmemd, the memory protocol, Priming, `bot memory` to see and fix what a bot remembers, and `bot memory check` to test a memory server. | [`bot memory`](./docs/commands.md#bot-memory) |
+| Memory | botd-mem, the memory protocol, Priming, `bot memory` to see and fix what a bot remembers, and `bot memory check` to test a memory server. | [`bot memory`](./docs/commands.md#bot-memory) |
 | Activity log | Every step in PostgreSQL, read with `bot log`, scoped per bot. | [`bot log`](./docs/commands.md#bot-log) |
 | Harnesses | botd's own agent loop against the Mistral API or any OpenAI-compatible provider, such as Fireworks AI or Ollama, first by default; Claude Code and Agent Client Protocol agents such as Mistral Vibe, wrapped. | [Harnesses](./docs/harnesses.md) |
 | The TUI | The main pane, the task pane, the picker, the command palette, `^x` pane keys and vim in the composer. | [Configuration](./docs/configuration.md#keys) |
@@ -37,7 +37,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
 | External tools | `[tools]` for diff, Git, Markdown, files and a terminal browser, opened with `^x d`, `g`, `m`, `f` and `b`; outside Rex they take the whole screen until they exit. | [Configuration](./docs/configuration.md#tools) |
 | Rex | Tab names, status in the tab, resume after a restart, ctrl-t for a new tab, tools in a split and a capture key. | [Work with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
-| Docker | `docker/compose.yaml` runs botd, its PostgreSQL and botmemd on a NAS or any machine with Docker, reached over a bridge into the container. The image is published from the next release on. | [Run botd in Docker](./docs/docker.md) |
+| Docker | `docker/compose.yaml` runs botd, its PostgreSQL and botd-mem on a NAS or any machine with Docker, reached over a bridge into the container. The image is published from the next release on. | [Run botd in Docker](./docs/docker.md) |
 | Remote attach over a bridge | `bot --host <name>` through a host's bridge route, such as `ssh nas bot bridge`. | [`bot bridge`](./docs/commands.md#bot-bridge) |
 | Remote attach over paired TCP with TLS | `[server] listen`, `bot pair` with a one-time code and a QR code, `bot host add`, `bot devices` and `revoke`. The client pins the daemon's certificate and holds a device token. Pulled forward from milestone 7. | [`bot pair`](./docs/commands.md#bot-pair), [Wire over TCP](./docs/specs/wire/tcp.md) |
 
@@ -74,7 +74,7 @@ Each specification is a draft and can change before botd's first release.
 - **The daemon.** `botd` runs in the background as a user service (launchd or systemd). It owns every bot, task, thread and session, and keeps working when no front end is attached.
 - **Bots.** A bot is a named, long-lived agent with a memory of its own. You chat with it in its standing thread. You hand it tasks. Everyone starts with one, `chief`.
 - **Tasks.** A task is a described chunk of work. The bot it is handed to is its coordinator, and starts as many threads as the task needs. Every thread a bot works in belongs to a task.
-- **Memory.** A bot's memory lives in a memory server, outside botd. botd ships one, `botmemd`, a small daemon that runs next to `botd`, and points bots at it by default. You can point them at any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](docs/specs/priming.md), which is specified here. After each turn, it records what happened.
+- **Memory.** A bot's memory lives in a memory server, outside botd. botd uses one by default, [botd-mem](https://github.com/odonckers/botd-mem), a small daemon that runs next to `botd`, and points bots at it. You can point them at any other server that speaks the same open protocols instead. Before each turn, botd asks for a priming through the [Priming standard](docs/specs/priming.md), which is specified here. After each turn, it records what happened.
 - **Souls.** A bot can have a soul: a Markdown file beside its bot file that says who it is, how it sounds and what it will not do. botd puts it ahead of everything else in each turn. It is part of the bot's declaration, not its memory, so it stays the same whichever memory server you use. See [Souls](docs/souls.md).
 - **Skills.** A bot can have skills: [Agent Skills](https://agentskills.io) folders, the open format Claude Code and Codex both read, that it loads only when a job calls for them. A bot file names its skills, and a bot has no others. See [Skills](docs/skills.md).
 - **A marketplace.** Bots, whole teams of bots and skills come as packages from a marketplace, a Git repository where every package is vetted in a pull request. The official one is `odonckers/botd-marketplace`. See [Marketplace](docs/marketplace.md).
@@ -87,7 +87,7 @@ Each specification is a draft and can change before botd's first release.
 
 - **Your own inference.** botd runs the agent loop itself and calls the provider you configure, with your key. Changing provider is a line of config, and nothing about a bot depends on one vendor's app or sign-in.
 - **Any work, not only code.** Code is the first use, but a bot takes any project: a folder of notes, a trip, a household budget, a book. A project is a directory, and Git is used when the directory has it. Nothing in a task, its artifacts or the archive assumes code, so features that need Git (checkpoints, diffs, worktrees) are offered only where Git is present.
-- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, presets and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botmemd` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
+- **Out in the open.** You can always see where everything is and why it happened. Settings are TOML files you can read and edit, each key documented. Bots, presets and workflows are one file each. Each bot's notes are plain files in its home directory. `botd` and `botd-mem` are user services you can see with `botd status`, and botd starts no process it does not show in `bot` and record in `processes.toml`. `bot paths` prints every directory botd uses. Every prompt, reply, tool call, task, decision and setting change is in the activity log, readable with `bot log`. No hidden state, no background work you did not ask for, no telemetry.
 
 ## chief, from the first start
 
@@ -134,13 +134,13 @@ Tasks are the backbone of the protocol. Everything a bot does is recorded agains
 
 Memory comes first, because a bot is only worth handing work to if it remembers. It is also the part most likely to improve fast, so it sits behind open protocols and can be swapped whole.
 
-- **botmemd, built in.** `botmemd` is a memory daemon that installs with botd and runs as its own user service, beside `botd`. `botd status` shows it. botd is configured to use it out of the box, so memory works with no setup.
-- **Swap it with one setting.** `[memory] server` names the memory server. Set it to the address of any server that speaks the protocols below, and botmemd can be turned off. Nothing in botd depends on botmemd itself.
+- **botd-mem, the default.** `botd-mem` is a memory daemon, in its own repository, that botd installs with `botd service install` and that runs as its own user service, beside `botd`. `botd status` shows it. botd is configured to use it out of the box, so memory works with no setup.
+- **Swap it with one setting.** `[memory] server` names the memory server. Set it to the address of any server that speaks the protocols below, and botd-mem can be turned off. Nothing in botd depends on botd-mem itself.
 - **Open protocols, specified here.** botd speaks [Priming](docs/specs/priming.md) to ask for a priming before each turn of a bot's thread. Priming's specification lives in this repository, beside the bot files and the memory server, so everything behind a bot is in one place. Priming leaves some things open, so we publish the rest here as the [memory protocol](docs/specs/memory.md): the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin and forget memories and to export and import them. `bot memory` and the TUI use those calls, so you can see and fix what a bot remembers, whichever server holds it.
-- **Plain files.** botmemd keeps each memory as a Markdown file with front matter, in one folder per bot under `$XDG_DATA_HOME/botd/memory/`. You can read, edit, grep and back them up. Its search index lives in `$XDG_CACHE_HOME/botd/memory/` and is rebuilt from the files when it is missing.
-- **Simple, stated retrieval.** botmemd fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting.
-- **One person.** botmemd serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it.
-- **Room to grow.** Plain files are enough today. A later botmemd, or another server, can consolidate episodes into lasting facts and let old memories fade, behind the same protocols, with no change to botd or to the bot files.
+- **Plain files.** botd-mem keeps each memory as a Markdown file with front matter, in one folder per bot under `$XDG_DATA_HOME/botd-mem/minds/`. You can read, edit, grep and back them up with `botd-mem backup`. Its search index lives in `$XDG_CACHE_HOME/botd-mem/` and is rebuilt from the files when it is missing.
+- **Simple, stated retrieval.** botd-mem fills Priming's three layers with rules written down in its docs. Standing holds pinned memories and the bot's traits. Cued holds full-text matches for the event, weighted by how often a memory was cited and how recently, and memories about the people named. Recent holds the bot's last two weeks. Every weight is a setting.
+- **One person.** botd-mem serves one person and their bots on one machine, so every reader of a channel is that person. Sharing memory between people is for servers built for it.
+- **Room to grow.** Plain files are enough today. A later botd-mem, or another server, can consolidate episodes into lasting facts and let old memories fade, behind the same protocols, with no change to botd or to the bot files.
 
 ## The activity log
 
@@ -222,7 +222,7 @@ botd is not only one daemon on one laptop. You run one on your own machine for y
 - **A home server is just another daemon.** Today's setup, botd on a Mac and another on a NAS reached over Tailscale, is two daemons with one member, linked to each other. Your front ends attach to either one with remote attach, and your Mac's chief can hand work to a bot on the NAS that never sleeps. Tailscale gives the route and its encryption; botd still pins keys and checks device tokens, so it does not depend on Tailscale being set up right.
 - **The work runs on the daemon that owns the bot.** A bot's turns, memory and activity log stay on its own daemon. Messaging a shared bot never runs your account on someone else's machine, and never runs theirs on yours.
 - **Provider accounts keep their terms.** A Claude or ChatGPT plan login serves only the person who signed in, so a daemon with one member can use one. A daemon that more than one person messages runs its bots on an API key or a cloud account the team holds, and botd refuses to start a shared bot on a plan login.
-- **Memory follows the reader.** botmemd serves one person, so a shared daemon points its bots at a memory server built for many readers. The memory protocol already names who is reading, so a shared bot recalls only what each reader may see.
+- **Memory follows the reader.** botd-mem serves one person, so a shared daemon points its bots at a memory server built for many readers. The memory protocol already names who is reading, so a shared bot recalls only what each reader may see.
 - **Open like the rest.** Addresses, message origins, daemon links and membership are part of the published protocols, so another daemon can join a botd team, and any front end can follow any daemon it is allowed into.
 
 ## A desktop for bots
@@ -272,11 +272,11 @@ You can install botd, run the daemon, start a Claude Code session with `bot new`
 
 ### 2. Memory
 
-botmemd runs beside botd, and any front end can see what a bot remembers.
+botd-mem runs beside botd, and any front end can see what a bot remembers.
 
 - The memory protocol specification: the HTTP routes for `prime` and `remember`, and the calls to list, read, edit, pin, forget, export and import.
-- `botmemd`: plain-file storage, the rebuildable search index, the three layers, `botmemd service install`, and `botd status` showing it.
-- The `botd-memory` client, with `[memory] server` set to botmemd by default and any other server as the documented alternative.
+- `botd-mem`: plain-file storage, the rebuildable search index, the three layers, `botd-mem service install`, and `botd status` showing it.
+- The `botd-memory` client, with `[memory] server` set to botd-mem by default and any other server as the documented alternative.
 - `bot memory` to list, read, edit, pin and forget.
 - An attention item when the memory server cannot be reached.
 
@@ -340,7 +340,7 @@ Anyone can write a front end or a server from the docs alone.
 - The wire protocol and agent tool specifications, with overview, concepts, reference pages and validation cases.
 - The conformance suite, runnable against any server.
 - Remote attach: `bot bridge` over SSH, and paired TCP with TLS. Both built early.
-- Client and memory server packages in Rust, TypeScript, Python and Go, with the TUI and botmemd built on the Rust ones. Started early: [Client packages](./plans/sdks.md).
+- Client and memory server packages in Rust, TypeScript, Python and Go, with the TUI and botd-mem built on the Rust ones. Started early: [Client packages](./plans/sdks.md).
 - A daemon's own key and name, and the address format in the protocol specifications.
 
 ### 8. Breadth

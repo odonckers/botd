@@ -3,7 +3,7 @@ title: Priming
 description: The open standard for what a bot reads before it thinks, which botd asks a memory server for before every turn.
 ---
 
-> **Draft specification.** Priming version `0.6-draft`. It can change in any way before 1.0. The reference server is [botmemd](../botmemd.md), and the reference harness is botd. It travels over HTTP as part of the [memory protocol](./memory.md), and over MCP as the extension `com.textorhq/priming`.
+> **Draft specification.** Priming version `0.6-draft`. It can change in any way before 1.0. The reference server is [botd-mem](https://github.com/odonckers/botd-mem), and the reference harness is botd. It travels over HTTP as part of the [memory protocol](./memory.md), and over MCP as the extension `com.textorhq/priming`.
 
 Priming is a proposed open standard for the memory an agent reads before it thinks. Before every model turn, the harness the agent runs in asks a memory server one question: what should the model know, here, for these people? The server answers with memory in three layers, as text ready for the prompt, and it promises that every memory in the answer is one that every person who will read the reply may already see.
 
@@ -160,7 +160,7 @@ Each item:
 | --- | --- |
 | `id` | The memory's id, a UUID. |
 | `ref` | What the model cites. See [Refs](#refs). |
-| `kind` | What sort of memory it is. A server names its own kinds. botmemd's are `episode`, `fact`, `intent` (a promise or reminder) and `trait`. Only `intent` has a meaning in this standard. |
+| `kind` | What sort of memory it is. A server names its own kinds. botd-mem's are `episode`, `fact`, `intent` (a promise or reminder) and `trait`. Only `intent` has a meaning in this standard. |
 | `content` | The text the model is shown, whole and not escaped. It is the memory's text, or a shorter form the server states, such as a skill shown in standing as `name: description`. |
 | `why` | Why it is in this priming: `trait`, `adaptation`, `narrative`, `skill` or `pinned` in standing; `matches_event`, `about_these_people`, `open_promise`, `associated` or `skill_instructions` in cued; `recent` in recent. |
 | `change` | Optional. Present on a cued item that replaced an older memory. It reads `was "<the old text>"`, then `, because <why>` when the writer said why. The older memory is no longer in any layer, and this is how "what was it before?" is still read. The server builds it when the priming is made, and quotes the old text only when every reader of the channel could see that memory if it were still current. Otherwise, when the old memory was erased, or when it came from outside (trust `t4_untrusted`, such as an import or a page approved from the web), it reads `replaces an earlier memory`. It is new in 0.5. |
@@ -173,15 +173,15 @@ A server MAY add fields to the answer and to items. A harness MUST ignore fields
 
 ### What each layer holds
 
-What goes in each layer is the server's choice, inside the promises. This is what each layer is for, and what botmemd puts there.
+What goes in each layer is the server's choice, inside the promises. This is what each layer is for, and what botd-mem puts there.
 
-| Layer | For | In botmemd |
+| Layer | For | In botd-mem |
 | --- | --- | --- |
 | Standing | Who the agent is and what it must not forget. The same for every event, so a harness can cache it. | Pinned memories, then the agent's traits, each oldest first. Nothing in it depends on the event. |
 | Cued | What the event brings to mind. | Facts, episodes and intents that share a word with the event, ranked by full-text relevance weighted by how often and how lately they were cited, and memories about the people in `subject_ids`, with the intents among them as open promises. The best match and the newest memory about the people come first. |
 | Recent | What the agent did lately and what falls due soon. | The agent's own episodes of the last 14 days, newest first, then intents that fall due within 7 days or are overdue. |
 
-An intent stays in recall after its due date until it is replaced or forgotten, and the priming marks it overdue. [botmemd's page](../botmemd.md#how-a-priming-is-filled) has the rest of its rules, and every weight is a setting.
+An intent stays in recall after its due date until it is replaced or forgotten, and the priming marks it overdue. [botd-mem's README](https://github.com/odonckers/botd-mem) has the rest of its rules, and every weight is a setting.
 
 ## The memory block
 
@@ -269,7 +269,7 @@ Send Alice the seed list.
 ```
 <!-- example:end -->
 
-botmemd's test `the_priming_example_renders_byte_for_byte`, in [`crates/botmemd/tests/block.rs`](https://github.com/odonckers/botd/blob/main/crates/botmemd/tests/block.rs), renders this example and fails if a byte differs.
+botd-mem's test `the_priming_example_renders_byte_for_byte`, in [`tests/block.rs`](https://github.com/odonckers/botd-mem/blob/main/tests/block.rs), renders this example and fails if a byte differs.
 
 ### Refs
 
@@ -411,7 +411,7 @@ Every answer is also checked against the answer schema, and every `ref` against 
 
 ## Status
 
-Draft 0.6. botmemd implements it, and botd is its harness. It may change in any way before 1.0.
+Draft 0.6. botd-mem implements it, and botd is its harness. It may change in any way before 1.0.
 
 Priming was first published by Textor. This page, its diagrams and the two JSON Schemas in [`priming/`](./priming/request.schema.json) are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), so anyone may copy, adapt and implement the standard with credit. botd's code stays under its own licence.
 

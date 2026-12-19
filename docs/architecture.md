@@ -26,7 +26,7 @@ flowchart TB
   subgraph below["What botd drives"]
     providers["providers: model APIs you choose, for the botd harness"]
     agents["wrapped harnesses: Claude Code, Codex, Mistral Vibe, pi"]
-    memory["botmemd, or any memory server"]
+    memory["botd-mem, or any memory server"]
     pg["PostgreSQL"]
     git["Git"]
   end
@@ -87,7 +87,6 @@ The architecture spec in [`.ael/`](https://github.com/odonckers/botd/tree/main/.
 ```mermaid
 flowchart LR
   subgraph botd["botd"]
-    cmp_botmemd["botmemd"]
     cmp_cli["cli"]
     cmp_client["client"]
     cmp_config["config"]
@@ -118,8 +117,6 @@ flowchart LR
     cmp_postgres["postgres"]
     cmp_rex["rex"]
   end
-  cmp_botmemd --> cmp_memory_5f_server_5f_package
-  cmp_cli --> cmp_botmemd
   cmp_cli --> cmp_client
   cmp_cli --> cmp_engine
   cmp_cli --> cmp_harness_5f_acp
@@ -128,6 +125,7 @@ flowchart LR
   cmp_cli --> cmp_harness_5f_codex
   cmp_cli --> cmp_harness_5f_pi
   cmp_cli --> cmp_memory
+  cmp_cli --> cmp_memory_5f_server
   cmp_cli --> cmp_memory_5f_server_5f_package
   cmp_cli --> cmp_server
   cmp_cli --> cmp_store
@@ -162,6 +160,6 @@ flowchart LR
 - **protocol** is the wire protocol's frames and their JSON Schema. **server** speaks it to front ends, and **client** speaks it for `bot`.
 - **engine** runs bots, tasks and turns. It reaches agents only through **harness_api**, the interface that every harness adapter implements: **harness_claude**, **harness_codex**, **harness_acp** and **harness_botd**, the botd harness.
 - **store** keeps the event log, **memory** is the client for the memory server, **vcs** runs Git for checkpoints and worktrees, and **config** reads and checks the TOML files.
-- **cli** builds the `botd` and `bot` binaries and is the one place that wires adapters into the engine. **botmemd** is the memory daemon, a separate binary that shares only the config crate and **memory_server_package**, `botd-memory-server`, the package any Rust memory server can build on.
+- **cli** builds the `botd` and `bot` binaries and is the one place that wires adapters into the engine. **memory_server_package**, `botd-memory-server`, is the package any Rust memory server can build on. [botd-mem](https://github.com/odonckers/botd-mem), the default memory server, is built on it in its own repository and shares no code with botd.
 
 To explore the spec yourself, install [ael](https://github.com/0xff-ai/ael) and run `ael map` for every part and its rules, or `ael inspect --mermaid <component>` for one part and its neighbors.

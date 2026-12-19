@@ -11,6 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use botd_config::value::MemoryServer;
 use botd_config::{Config, Location, XdgPaths};
 use botd_server::{DatabaseSpec, try_server_lock};
 use botd_store::{
@@ -159,11 +160,26 @@ fn make(args: &Backup, paths: &XdgPaths, config: &Config) -> Result<String, Stri
     let (dump_bytes, copied) = (written.dump_bytes, written.copied.clone());
     written.partial.keep(&dest)?;
     Ok(format!(
-        "backup written to {}\n  database     {}\n  attachments  {}",
+        "backup written to {}\n  database     {}\n  attachments  {}\n  memory       {}",
         dest.display(),
         bytes(dump_bytes),
-        files(&copied)
+        files(&copied),
+        memory_note(&config.memory.server)
     ))
+}
+
+/// What a backup says of memories: botd does not copy them, because it
+/// does not know where a memory server keeps them.
+fn memory_note(server: &MemoryServer) -> &'static str {
+    match server {
+        MemoryServer::BotdMem => {
+            "not included; botd-mem keeps them. Back them up with `botd-mem backup <folder>`"
+        }
+        MemoryServer::Off => "memory is off, so there is nothing to back up",
+        MemoryServer::Socket(_) | MemoryServer::Url(_) => {
+            "not included; your own memory server keeps them. Back them up with that server"
+        }
+    }
 }
 
 /// Dumps the managed database. Where a server holds the lock it runs the

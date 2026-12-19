@@ -41,7 +41,7 @@ export default defineConfig({
     sidebar: [
       { label: "Basics", root: "/basics", items: ["/install", "/docker", "/first-task", "/setup", "/working-with-bots", "/backup"] },
       { label: "Architecture", root: "/concepts", items: ["/why", "/household", "/architecture"] },
-      { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses", "/botmemd"] },
+      { label: "Reference", root: "/reference", items: ["/glossary", "/commands", "/configuration", "/souls", "/harnesses"] },
       {
         label: "Protocols",
         root: "/protocols",
@@ -87,7 +87,8 @@ export default defineConfig({
     { from: "/protocol/agent-tools", to: "/specs/agent-tools", status: 301 },
     { from: "/memory/priming", to: "/specs/priming", status: 301 },
     { from: "/memory/protocol", to: "/specs/memory", status: 301 },
-    { from: "/memory/botmemd", to: "/botmemd", status: 301 },
+    { from: "/botmemd", to: "https://github.com/odonckers/botd-mem", status: 301 },
+    { from: "/memory/botmemd", to: "https://github.com/odonckers/botd-mem", status: 301 },
     { from: "/guides", to: "/commands", status: 301 },
     { from: "/build", to: "/protocols", status: 301 },
     { from: "/build/front-end", to: "/protocols/front-end", status: 301 },

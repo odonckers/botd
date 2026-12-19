@@ -184,33 +184,26 @@ locations! {
     MemoryTokens: "memory_tokens", Data, "client/memory-tokens.toml", "client/memory-tokens.toml",
         "Tokens for a memory server reached over TCP, one per bot.",
         "You must run `bot memory login` again.";
-    /// botmemd's minds. A mind's folder is `<this>/<mind>/`.
-    MemoryMinds: "memory_minds", Data, "memory/minds", "memory/minds/<mind>/",
-        "botmemd's memories, one Markdown file each, and `forgotten/` in each mind.",
-        "No. These are the memories.";
-    MemoryLog: "memory_log", State, "memory", "memory/",
-        "botmemd's log of primings, one line each.",
-        "Yes. Citations in later turns no longer match earlier primings.";
     Logs: "logs", State, "log", "log/", "Logs.", "Yes.";
     ProcessLedger: "process_ledger", State, "processes.toml", "processes.toml",
         "The harness processes the server started, so a later start can stop any left behind.",
         "Not while the server runs.";
     TuiState: "tui_state", State, "tui.toml", "tui.toml", "Panel sizes.", "Yes. Panels go back to their default sizes.";
     Cache: "cache", Cache, "", "", "Harness probe results and model catalogs.", "Yes. They are rebuilt.";
-    MemoryIndex: "memory_index", Cache, "memory", "memory/",
-        "botmemd's search index and citation counts.", "Yes. They are rebuilt from the files.";
     Socket: "socket", Runtime, "server.sock", "server.sock",
         "The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.", "Not while the server runs.";
     RuntimeRecord: "runtime_record", Runtime, "server.json", "server.json",
         "The running server's process id, socket path and TCP address.", "Not while the server runs.";
-    MemorySocket: "memory_socket", Runtime, "memory.sock", "memory.sock",
-        "botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.", "Not while botmemd runs.";
+    /// botd-mem's socket, which is not under botd's folders. [`XdgPaths::path`]
+    /// resolves it by botd-mem's own rule.
+    MemorySocket: "memory_socket", Runtime, "", "", "botd-mem's socket.", "Not while botd-mem runs.";
 }
 
 /// The resolved botd directories: `$XDG_*/botd` for each [`Dir`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XdgPaths {
     roots: [PathBuf; 5],
+    memory_socket: PathBuf,
     home: PathBuf,
 }
 
@@ -245,6 +238,17 @@ impl XdgPaths {
         };
         let state = under_home(Dir::State);
         let runtime = base(Dir::Runtime).map_or_else(|| state.join("run"), |p| p.join("botd"));
+        // botd-mem's rule: its own folder under the runtime directory, else
+        // under the state directory.
+        let memory_socket = base(Dir::Runtime)
+            .map_or_else(
+                || {
+                    let state = base(Dir::State).unwrap_or_else(|| home.join(".local/state"));
+                    state.join("botd-mem").join("run")
+                },
+                |p| p.join("botd-mem"),
+            )
+            .join("memory.sock");
         Ok(Self {
             roots: [
                 under_home(Dir::Config),
@@ -253,6 +257,7 @@ impl XdgPaths {
                 under_home(Dir::Cache),
                 runtime,
             ],
+            memory_socket,
             home: home.to_owned(),
         })
     }
@@ -274,6 +279,9 @@ impl XdgPaths {
     }
 
     pub fn path(&self, location: Location) -> PathBuf {
+        if location == Location::MemorySocket {
+            return self.memory_socket.clone();
+        }
         let root = self.dir(location.dir());
         match location.relative() {
             "" => root.to_owned(),

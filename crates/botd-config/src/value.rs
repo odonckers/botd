@@ -63,7 +63,7 @@ pub enum StrRule {
     PathOrEmpty,
     /// An `http://` or `https://` URL with a host.
     HttpUrl,
-    /// `botmemd`, `off`, an absolute path or a path under `~/` to a Unix
+    /// `botd-mem`, `off`, an absolute path or a path under `~/` to a Unix
     /// socket, or an `http://` or `https://` URL.
     MemoryServer,
     /// `managed`, or a `postgres://` or `postgresql://` URL that names a user
@@ -252,7 +252,7 @@ impl StrRule {
             Self::CredentialPath => s.starts_with('/') || s.starts_with("~/"),
             Self::PathOrEmpty => s.is_empty() || Self::CredentialPath.check(s).is_ok(),
             Self::MemoryServer => {
-                matches!(s, "botmemd" | "off")
+                matches!(s, "botd-mem" | "off")
                     || Self::CredentialPath.check(s).is_ok()
                     || ["http://", "https://"]
                         .iter()
@@ -297,7 +297,7 @@ impl StrRule {
             Self::PathOrEmpty => "an absolute path, a path under `~/`, or empty",
             Self::HttpUrl => "an `http://` or `https://` URL",
             Self::MemoryServer => {
-                "`botmemd`, `off`, a socket path, or an `http://` or `https://` URL"
+                "`botd-mem`, `off`, a socket path, or an `http://` or `https://` URL"
             }
             Self::DatabaseUrl => {
                 "`managed`, or a `postgres://user@host/database` URL with no password"
@@ -489,8 +489,8 @@ pub use tables::{KindedTable, TableKey, UsedBy};
 /// Where the memory server is. See `memory.server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryServer {
-    /// botmemd's socket in this machine's runtime directory.
-    Botmemd,
+    /// botd-mem's socket in this machine's runtime directory.
+    BotdMem,
     /// No memory.
     Off,
     /// A Unix socket, as written: absolute or under `~/`.
@@ -504,7 +504,7 @@ impl Scalar for MemoryServer {
     fn parse_str(s: &str) -> Result<Self, String> {
         Self::RULE.check(s)?;
         Ok(match s {
-            "botmemd" => Self::Botmemd,
+            "botd-mem" => Self::BotdMem,
             "off" => Self::Off,
             _ if s.starts_with("http://") || s.starts_with("https://") => Self::Url(s.to_owned()),
             _ => Self::Socket(CredentialPath::parse_str(s)?),

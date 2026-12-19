@@ -15,7 +15,7 @@ Handing a bot your finances is only sane if you hold every part of it. botd is b
 flowchart LR
   subgraph nas["Home server or NAS"]
     botd["botd"]
-    mem[("botmemd: plain files")]
+    mem[("botd-mem: plain files")]
     log[("activity log")]
     chief["chief"]
     ledger["ledger: the budget"]
@@ -36,7 +36,7 @@ flowchart LR
 - **The rules.** Each bot's file says what it may do and whom it may reach, in an [`[access]` table](./configuration.md#access). Nothing is open by default. A bot can never give itself or another bot more access, and any change to access waits for your yes.
 - **The gates.** `ask_before` lists the steps that wait for you, such as starting a session or messaging another bot. Permission modes decide whether a bot asks before every edit or command. `tools` in a [preset](./configuration.md#preset-files) limits the workers a bot starts to the kinds of tool they need: a worker that only reads the bank exports gets `read`, and no `shell` or `web`.
 - **The record.** Every prompt, reply, tool call and decision is a row in the [activity log](./commands.md#bot-log), with a time, scoped to the bot. You can read exactly what `ledger` looked at and what it said, and so can `ledger`, which keeps it honest about what it did.
-- **The memory.** What a bot remembers is plain Markdown in botmemd's folder. You can read it, fix it with [`bot memory`](./commands.md#bot-memory), or make it forget.
+- **The memory.** What a bot remembers is plain Markdown in botd-mem's folder. You can read it, fix it with [`bot memory`](./commands.md#bot-memory), or make it forget.
 
 ## Why not a wrapped agent
 

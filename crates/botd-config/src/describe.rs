@@ -115,7 +115,7 @@ fn string_schema(rule: StrRule) -> Json {
         StrRule::CredentialPath => Some("^(/|~/)"),
         StrRule::PathOrEmpty => Some("^((/|~/).*)?$"),
         StrRule::HttpUrl => Some("^https?://.+$"),
-        StrRule::MemoryServer => Some("^(botmemd|off|/.*|~/.*|https?://.+)$"),
+        StrRule::MemoryServer => Some("^(botd-mem|off|/.*|~/.*|https?://.+)$"),
         StrRule::DatabaseUrl => Some("^(managed|postgres(ql)?://.+)$"),
         StrRule::NameOrEmpty => Some("^[a-z0-9-]*$"),
         StrRule::Name => Some("^[a-z0-9-]+$"),
@@ -460,7 +460,11 @@ fn file_table(keys: Vec<(String, &'static KeyDef)>, extra: Option<Vec<String>>) 
 fn layout_table() -> String {
     let mut seen = BTreeSet::new();
     let mut rows: Vec<Vec<String>> = Vec::new();
-    for &location in Location::ALL {
+    // botd-mem's socket is not under botd's folders.
+    for &location in Location::ALL
+        .iter()
+        .filter(|l| **l != Location::MemorySocket)
+    {
         let dir = location.dir();
         let mut path = code(&format!("${}/botd/{}", dir.var(), location.shown()));
         if let (true, Some(default)) = (seen.insert(dir as usize), dir.default_under_home()) {

@@ -87,7 +87,7 @@ fn bot_paths_lists_every_location_under_the_resolved_directories() {
         "attachments",
         "logs",
         "socket",
-        "memory_minds",
+        "memory_socket",
         "database",
     ] {
         assert!(names.contains(&wanted), "{wanted} in {names:?}");

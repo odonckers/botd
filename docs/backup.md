@@ -56,7 +56,7 @@ A backup holds what only the database and its attachments hold. The rest is plai
 | ---------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | `$XDG_CONFIG_HOME/botd/`                 | `config.toml`, bot files, souls, presets and workflows.                                | Copy the folder, or keep it in git.                             |
 | `$XDG_DATA_HOME/botd/bots/<name>/`       | Each bot's home and its notes.                                                         | Copy the folder.                                                |
-| `$XDG_DATA_HOME/botd/memory/minds/`      | botmemd's memories.                                                                    | Copy the folder, or run `bot memory export BOT DIR`.                    |
+| botd-mem's folders                       | The memories. botd does not copy them: it does not know where a memory server keeps them. | Run `botd-mem backup <folder>`, or `bot memory export BOT DIR`.  |
 | `$XDG_DATA_HOME/botd/server/`, `client/` | The server's certificate and the credentials of paired devices.                        | Copy them if you do not want to pair again.                     |
 | `$XDG_DATA_HOME/botd/postgres.password`  | The password of the managed cluster. A restore makes a new cluster with a new password. | Not needed.                                                     |
 
@@ -109,7 +109,7 @@ Restoring a copy beside the original, as another database on one server of your 
 
 ## See the database
 
-`botd status` shows the database beside the server and botmemd:
+`botd status` shows the database beside the server and the memory server:
 
 ```
 database

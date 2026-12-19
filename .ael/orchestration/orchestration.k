@@ -649,39 +649,9 @@ ael.Config(ref.component("engine"), "archive_after") {
 
 ael.Config(ref.component("memory"), "server") {
     title = "memory.server"
-    statement = "Where the memory server is: `botmemd` (its socket), a Unix socket path, or an HTTP URL. `off` disables memory. Bot tokens for a server reached over TCP are not config: `bot memory login <bot>` stores them in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`, an owner-only file."
+    statement = "Where the memory server is: `botd-mem` (its socket), a Unix socket path, or an HTTP URL. `off` disables memory. Bot tokens for a server reached over TCP are not config: `bot memory login <bot>` stores them in `$XDG_DATA_HOME/botd/client/memory-tokens.toml`, an owner-only file."
     set_at = "boot"
-    default = "botmemd"
-}
-
-ael.Operation(ref.component("botmemd"), "prime") {
-    title = "Prime"
-    statement = "Answers a Priming request for a bot's mind. Standing holds pinned memories, then traits, oldest first. Cued holds memories whose text matches the event, ranked by full-text score times a weight from how often a priming's reply cited the memory and how recently, and memories about the people named. Recent holds the bot's episodes of the last 14 days and intents due within 7 days or overdue. Each layer is filled whole items first, within its budget, and the rest counted as left out."
-    effects = ["io"]
-    post = [
-        "botmemd serves one person, so every channel's only reader is that person and every memory of the bot's mind and the person's mind may be shown."
-        "Every weight and window is a setting in the `[botmemd]` table, and the docs state the formula."
-        "Each priming's decision id and items are appended to the priming log before the answer is sent."
-    ]
-    preserves = [ref.invariant("memory_files_are_the_record")]
-    satisfies = [ref.requirement("bots_remember")]
-}
-
-ael.Operation(ref.component("botmemd"), "remember") {
-    title = "Remember"
-    statement = "Stores a memory as a new file in the bot's mind: `content` is the body, and `kind`, `channel_id`, `subject_ids`, `valid_to` and `payload` go in the front matter. A turn's `payload.prime` names the priming's decision id, and its `payload.cited` refs are resolved against that priming's logged items and counted as citations."
-    effects = ["io", "blocking"]
-    post = ["The file is written atomically and indexed before the call returns."]
-    preserves = [ref.invariant("memory_files_are_the_record")]
-    satisfies = [ref.requirement("bots_remember")]
-}
-
-ael.Operation(ref.component("botmemd"), "curate") {
-    title = "Curate"
-    statement = "Lists, reads, edits, pins, unpins and forgets memories, and exports or imports a mind as a folder of Markdown files. Forgetting moves the file to `forgotten/` in the mind's folder, where the user can restore or delete it."
-    effects = ["io", "blocking"]
-    preserves = [ref.invariant("memory_files_are_the_record")]
-    satisfies = [ref.requirement("see_and_fix_memory")]
+    default = "botd-mem"
 }
 
 ael.Operation(ref.component("engine"), "curate_memory") {
@@ -697,9 +667,9 @@ ael.Operation(ref.component("engine"), "curate_memory") {
     satisfies = [ref.requirement("see_and_fix_memory")]
 }
 
-ael.Operation(ref.component("botmemd"), "service") {
-    title = "botmemd service and status"
-    statement = "`botmemd service install` and `uninstall` register botmemd with launchd or as a systemd user unit, as `botd service install` does for botd, which also installs botmemd's unit unless `memory.server` names another server. `botd status` shows each service, whether it runs, its socket and its data directory. Turning botmemd off is uninstalling its service and setting `memory.server`."
+ael.Operation(ref.component("cli"), "memory_service") {
+    title = "botd-mem service, autostart and status"
+    statement = "`botd service install` runs `botd-mem service install`, found on `PATH`, unless `memory.server` names another server, and fails saying so when botd-mem is not on `PATH`; botd-mem writes its own unit. `botd service restart` restarts botd-mem's unit when it is installed. With no unit, nothing answering and the default server, `bot` starts `botd-mem serve` from `PATH`. `botd status` shows which memory server is in use, its unit when it is botd-mem, its socket or address, and whether it answers."
     effects = ["io"]
     satisfies = [ref.requirement("memory_works_out_of_the_box")]
 }
@@ -775,11 +745,11 @@ ael.Decision("bots_are_harness_agents") {
 ael.Decision("memory_through_priming") {
     title = "Bots remember through Priming"
     statement = "Each bot is its own agent on the memory server, with its own token and grant. Before each turn of a thread the bot owns, the engine asks for a priming with the bot's token, the channel its replies are read in and the turn's prompt as the event, and puts the priming's text ahead of the prompt. After the turn settles, the engine records it with `remember`, citing the priming's decision id and the memory refs the reply named. Plain sessions get no memory."
-    rationale = "A priming reaches the model every turn without the model deciding to look, and the memory server, not botd, decides what each reader may see. botmemd implements it, and Priming is specified in botd's own docs so the whole memory contract lives beside the bots that use it."
+    rationale = "A priming reaches the model every turn without the model deciding to look, and the memory server, not botd, decides what each reader may see. botd-mem implements it, and Priming is specified in botd's own docs so the whole memory contract lives beside the bots that use it."
     rejected_alternatives = {
         memory_as_a_tool_only = "The model must decide to look and guess what to look for, and often answers as if it knew nothing."
         memory_file_in_the_home_directory = "Grows with every memory, cannot tell who will read a reply, and puts everything into every prompt."
-        memory_store_inside_botd = "Would tie every bot to one implementation. botd ships botmemd instead, as a separate server behind the same protocol."
+        memory_store_inside_botd = "Would tie every bot to one implementation. botd installs botd-mem instead, as a separate server behind the same protocol."
     }
     motivated_by = [ref.requirement("bots_remember")]
     governs = [ref.component("engine"), ref.component("memory")]
@@ -1341,7 +1311,7 @@ ael.Operation(ref.component("cli"), "restore") {
 
 ael.Operation(ref.component("cli"), "status") {
     title = "botd status"
-    statement = "Prints whether botd and botmemd are installed as services and running, where their sockets and data are, and the database: whether it is managed by botd or the user's own, whether it answers, its version, its folder and socket (managed) or its URL (a server of the user's), and its size. It prints no password. A database it cannot reach shows `running  no` and the reason."
+    statement = "Prints whether botd is installed as a service and running, where its socket and data are, which memory server it uses and whether that answers, and the database: whether it is managed by botd or the user's own, whether it answers, its version, its folder and socket (managed) or its URL (a server of the user's), and its size. It prints no password. A database it cannot reach shows `running  no` and the reason."
     effects = ["io"]
     satisfies = [ref.requirement("durable_threads")]
 }

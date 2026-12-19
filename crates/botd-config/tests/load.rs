@@ -848,7 +848,7 @@ fn every_duration_key_is_bounded_and_the_schema_says_so() {
         durations += 1;
         assert!(0 < min && min <= max && max <= 3650 * DAY, "{path}");
     }
-    assert_eq!(durations, 9);
+    assert_eq!(durations, 6);
     let probe = schema.find("\"profile_probe_interval\"").unwrap();
     let probe = &schema[probe..schema[probe..].find('}').unwrap() + probe];
     assert!(probe.contains("\"x-botd-minimum\": \"10s\""), "{probe}");
@@ -1282,6 +1282,18 @@ fn a_profile_with_the_old_bitloop_harness_names_botd() {
     let error = load(&paths).unwrap_err().to_string();
     assert!(error.contains("profiles.mistral-api.harness"), "{error}");
     assert!(error.contains("`botd`"), "{error}");
+}
+
+/// The memory server was called `botmemd` for a time. A config that still
+/// says `botmemd` does not load, and the error names `botd-mem`.
+#[test]
+fn a_config_with_the_old_memory_server_names_botd_mem() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "[memory]\nserver = \"botmemd\"\n");
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("memory.server"), "{error}");
+    assert!(error.contains("`botd-mem`"), "{error}");
 }
 
 /// `fetch_allow` names the hosts a `botd` profile's `fetch` may reach

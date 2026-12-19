@@ -35,16 +35,12 @@ botd uses the XDG base directories on Linux and macOS alike. When a variable is 
 | `$XDG_DATA_HOME/botd/server/devices.json`                | The devices paired over TCP: each one's name, role and the SHA-256 of its token. Readable by you only.                               | Every paired device must pair again.                                                                          |
 | `$XDG_DATA_HOME/botd/client/credentials.toml`            | Device tokens and pinned certificates for the hosts this client paired with.                                                         | You must pair with those hosts again.                                                                         |
 | `$XDG_DATA_HOME/botd/client/memory-tokens.toml`          | Tokens for a memory server reached over TCP, one per bot.                                                                            | You must run `bot memory login` again.                                                                        |
-| `$XDG_DATA_HOME/botd/memory/minds/<mind>/`               | botmemd's memories, one Markdown file each, and `forgotten/` in each mind.                                                           | No. These are the memories.                                                                                   |
-| `$XDG_STATE_HOME/botd/memory/` (`~/.local/state`)        | botmemd's log of primings, one line each.                                                                                            | Yes. Citations in later turns no longer match earlier primings.                                               |
-| `$XDG_STATE_HOME/botd/log/`                              | Logs.                                                                                                                                | Yes.                                                                                                          |
+| `$XDG_STATE_HOME/botd/log/` (`~/.local/state`)           | Logs.                                                                                                                                | Yes.                                                                                                          |
 | `$XDG_STATE_HOME/botd/processes.toml`                    | The harness processes the server started, so a later start can stop any left behind.                                                 | Not while the server runs.                                                                                    |
 | `$XDG_STATE_HOME/botd/tui.toml`                          | Panel sizes.                                                                                                                         | Yes. Panels go back to their default sizes.                                                                   |
 | `$XDG_CACHE_HOME/botd/` (`~/.cache`)                     | Harness probe results and model catalogs.                                                                                            | Yes. They are rebuilt.                                                                                        |
-| `$XDG_CACHE_HOME/botd/memory/`                           | botmemd's search index and citation counts.                                                                                          | Yes. They are rebuilt from the files.                                                                         |
 | `$XDG_RUNTIME_DIR/botd/server.sock`                      | The local socket clients connect to. Falls back to `$XDG_STATE_HOME/botd/run/`.                                                      | Not while the server runs.                                                                                    |
 | `$XDG_RUNTIME_DIR/botd/server.json`                      | The running server's process id, socket path and TCP address.                                                                        | Not while the server runs.                                                                                    |
-| `$XDG_RUNTIME_DIR/botd/memory.sock`                      | botmemd's socket. Falls back to `$XDG_STATE_HOME/botd/run/`.                                                                         | Not while botmemd runs.                                                                                       |
 
 <!-- end of generated table -->
 
@@ -692,41 +688,19 @@ tools = ["web", "read"]
 
 ### `[memory]`
 
-Read by the server at start. Which memory server bots use. See [`bot memory`](./commands.md#bot-memory).
+Read by the server at start. Which memory server bots use. The default, [botd-mem](https://github.com/odonckers/botd-mem), reads its own `$XDG_CONFIG_HOME/botd-mem/config.toml`, where its `[priming]` table lives. See [`bot memory`](./commands.md#bot-memory).
 
 <!-- generated from the schema: config.memory -->
 
-| Key      | Type   | Default     | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| -------- | ------ | ----------- | ------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server` | string | `"botmemd"` | boot    | no             | Where the memory server is: `botmemd` (its socket in this machine's runtime directory), the path of a Unix socket, or an `http://` or `https://` URL. `off` turns memory off. Over TCP the address must be HTTPS unless it is loopback. Tokens for a server over TCP are not config: `bot memory login <bot>` stores them in `client/memory-tokens.toml`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server. |
+| Key      | Type   | Default      | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------- | ------ | ------------ | ------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server` | string | `"botd-mem"` | boot    | no             | Where the memory server is: `botd-mem` (its socket in this machine's runtime directory), the path of a Unix socket, or an `http://` or `https://` URL. `off` turns memory off. Over TCP the address must be HTTPS unless it is loopback. Tokens for a server over TCP are not config: `bot memory login <bot>` stores them in `client/memory-tokens.toml`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server. |
 
 <!-- end of generated table -->
 
 ```toml
 [memory]
 server = "http://127.0.0.1:4673"
-```
-
-### `[botmemd]`
-
-Read by botmemd at start. How it fills a priming. The formula these keys feed is on the [botmemd](./botmemd.md#how-a-priming-is-filled) page.
-
-<!-- generated from the schema: config.botmemd -->
-
-| Key                  | Type     | Default | Applies | Project-scoped | Meaning                                                                                                                                                                                              |
-| -------------------- | -------- | ------- | ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `citation_weight`    | integer  | `50`    | boot    | no             | Percent of weight each fresh citation adds to a match in the cued layer. `0` ranks by text alone. An agent's change to it waits for your yes, because it changes what every bot remembers and reads. |
-| `citation_half_life` | duration | `"30d"` | boot    | no             | How long until a citation counts half. From `1d` to `3650d`. An agent's change to it waits for your yes, because it changes what every bot remembers and reads.                                      |
-| `recent_window`      | duration | `"14d"` | boot    | no             | How far back the recent layer reaches for the bot's episodes. From `1h` to `3650d`. An agent's change to it waits for your yes, because it changes what every bot remembers and reads.               |
-| `due_window`         | duration | `"7d"`  | boot    | no             | How soon an intent must fall due to stand in the recent layer. From `1h` to `3650d`. An agent's change to it waits for your yes, because it changes what every bot remembers and reads.              |
-| `search_chars`       | integer  | `1000`  | boot    | no             | How many characters of the event the cued layer searches with. An agent's change to it waits for your yes, because it changes what every bot remembers and reads.                                    |
-
-<!-- end of generated table -->
-
-```toml
-[botmemd]
-citation_weight = 0
-recent_window = "30d"
 ```
 
 ## Bot files
@@ -844,7 +818,7 @@ ask_before = ["hand_off_task"]
 - what starts or redirects work on its own: `bots.default` and `schedule.enabled`;
 - what hides a question or remaps a key in your terminal: `tui.confirm_destructive` and `keys`;
 - a change to the file of another bot, whatever the key, unless that bot reports to the bot that asks or below it, has no more `[access]` than it and runs in no wider permission mode, because what the asker writes into such a bot's instructions or model steers more than the asker may do itself;
-- every table of `config.toml` that can run commands, open the network, name a credential or reach another server: `[profiles]`, `[providers]`, `[server]`, `[store]`, `[hosts]`, `[notifications]`, `[memory]` and `[botmemd]`.
+- every table of `config.toml` that can run commands, open the network, name a credential or reach another server: `[profiles]`, `[providers]`, `[server]`, `[store]`, `[hosts]`, `[notifications]` and `[memory]`.
 
 Each key of the tables below says which of these it is: **free** for an agent with `configure`, **waits** for your yes, or **never** for an agent. The same column is in `bot config schema`.
 

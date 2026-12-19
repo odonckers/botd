@@ -1,6 +1,6 @@
-//! `botd service install|restart` and `botmemd service install|uninstall`: user
-//! services for the daemons, a systemd user unit on Linux and a launchd
-//! agent on macOS.
+//! `botd service install|restart`: a user service for the daemon, a systemd
+//! user unit on Linux and a launchd agent on macOS. botd-mem writes and
+//! removes its own unit; botd runs its command and restarts the unit.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -14,21 +14,23 @@ use crate::exit;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
     Botd,
-    Botmemd,
+    /// botd-mem's unit, which botd-mem writes. botd only looks for it and
+    /// restarts it.
+    BotdMem,
 }
 
 impl Unit {
     pub fn name(self) -> &'static str {
         match self {
             Self::Botd => "botd",
-            Self::Botmemd => "botmemd",
+            Self::BotdMem => "botd-mem",
         }
     }
 
     fn description(self) -> &'static str {
         match self {
             Self::Botd => "botd server",
-            Self::Botmemd => "botmemd memory server",
+            Self::BotdMem => "botd-mem memory server",
         }
     }
 
@@ -58,21 +60,13 @@ impl Unit {
 #[derive(Subcommand)]
 pub enum Service {
     /// Register `botd` as a user service: a systemd user unit on Linux, a
-    /// launchd agent on macOS. botmemd's is registered too, unless
-    /// `memory.server` names another memory server. Prints how to start them.
+    /// launchd agent on macOS. Runs `botd-mem service install`, found on
+    /// `PATH`, too, unless `memory.server` names another memory server.
+    /// Prints how to start them.
     Install,
-    /// Restart the installed services, botd's and botmemd's, so they run
+    /// Restart the installed services, botd's and botd-mem's, so they run
     /// the installed version with the settings that apply only at start.
     Restart,
-}
-
-#[derive(Subcommand)]
-pub enum MemoryService {
-    /// Register `botmemd` as a user service: a systemd user unit on Linux,
-    /// a launchd agent on macOS. Prints how to start it.
-    Install,
-    /// Stop botmemd's user service and remove it.
-    Uninstall,
 }
 
 /// A failure, reported to the user as it is.
@@ -112,16 +106,8 @@ pub fn service(command: &Service, flags: &[String]) -> ExitCode {
         (|| {
             let botd = this_exe()?;
             install(Unit::Botd, &botd)?;
-            if memory_server == MemoryServer::Botmemd {
-                let botmemd = botd.with_file_name("botmemd");
-                if !botmemd.is_file() {
-                    return Err(format!(
-                        "botmemd is not installed beside botd, at {}; reinstall botd, or set \
-                         memory.server to another memory server",
-                        botmemd.display()
-                    ));
-                }
-                install(Unit::Botmemd, &botmemd)?;
+            if memory_server == MemoryServer::BotdMem {
+                install_botd_mem()?;
             }
             linger_hint();
             Ok(())
@@ -129,19 +115,25 @@ pub fn service(command: &Service, flags: &[String]) -> ExitCode {
     )
 }
 
-/// `botmemd service install` and `uninstall`.
-pub fn memory_service(command: &MemoryService) -> ExitCode {
-    report(
-        "botmemd",
-        match command {
-            MemoryService::Install => this_exe().and_then(|exe| {
-                install(Unit::Botmemd, &exe)?;
-                linger_hint();
-                Ok(())
-            }),
-            MemoryService::Uninstall => uninstall(Unit::Botmemd),
-        },
-    )
+/// Runs `botd-mem service install`, which writes botd-mem's own unit.
+fn install_botd_mem() -> Result<(), Failed> {
+    let status = Command::new("botd-mem")
+        .args(["service", "install"])
+        .status()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "botd-mem is not on PATH; install it (https://github.com/odonckers/botd-mem), \
+                 or set memory.server to another memory server"
+                    .to_owned()
+            } else {
+                format!("running botd-mem service install: {e}")
+            }
+        })?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("botd-mem service install failed".to_owned())
+    }
 }
 
 /// Writes each installed unit again for this executable, so an upgrade
@@ -150,7 +142,7 @@ pub fn memory_service(command: &MemoryService) -> ExitCode {
 fn restart() -> Result<(), Failed> {
     let home = home()?;
     let botd = this_exe()?;
-    let installed: Vec<Unit> = [Unit::Botmemd, Unit::Botd]
+    let installed: Vec<Unit> = [Unit::BotdMem, Unit::Botd]
         .into_iter()
         .filter(|unit| unit.path(&home).exists())
         .collect();
@@ -158,11 +150,10 @@ fn restart() -> Result<(), Failed> {
         return Err("no service is installed; run botd service install first".to_owned());
     }
     for unit in installed {
-        let exe = match unit {
-            Unit::Botd => botd.clone(),
-            Unit::Botmemd => botd.with_file_name("botmemd"),
-        };
-        write_unit(unit, &home, &exe)?;
+        // botd-mem's unit is botd-mem's to write.
+        if unit == Unit::Botd {
+            write_unit(unit, &home, &botd)?;
+        }
         let path = unit.path(&home);
         let ok = if cfg!(target_os = "macos") {
             // launchd reads a plist only when it is bootstrapped.
@@ -239,43 +230,6 @@ fn remove_old_launchd(unit: Unit, home: &Path) {
     if std::fs::remove_file(&old).is_ok() {
         println!("removed {}", old.display());
     }
-}
-
-/// Stops the service, if the service manager runs it, and removes the
-/// unit. With no unit installed there is nothing to do.
-fn uninstall(unit: Unit) -> Result<(), Failed> {
-    let home = home()?;
-    if cfg!(target_os = "macos") {
-        remove_old_launchd(unit, &home);
-    }
-    let path = unit.path(&home);
-    if !path.exists() {
-        println!("{}'s service is not installed", unit.name());
-        return Ok(());
-    }
-    // The service manager may be absent or not running, as in a container;
-    // the unit is removed either way.
-    if cfg!(target_os = "macos") {
-        let uid = rustix::process::getuid().as_raw();
-        let _ = Command::new("launchctl")
-            .arg("bootout")
-            .arg(format!("gui/{uid}"))
-            .arg(&path)
-            .status();
-    } else {
-        let _ = Command::new("systemctl")
-            .args(["--user", "disable", "--now"])
-            .arg(format!("{}.service", unit.name()))
-            .status();
-    }
-    std::fs::remove_file(&path).map_err(|e| format!("removing {}: {e}", path.display()))?;
-    if !cfg!(target_os = "macos") {
-        let _ = Command::new("systemctl")
-            .args(["--user", "daemon-reload"])
-            .status();
-    }
-    println!("removed {}", path.display());
-    Ok(())
 }
 
 /// The daemon runs through the user's login shell, so it has the PATH and

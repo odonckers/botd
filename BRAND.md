@@ -21,7 +21,7 @@ Keep the mark black or white, never in a color. Leave space around it at least a
 
 ## The name
 
-The name is always lowercase: botd, bot, botmemd. In the lockup it is set in JetBrains Mono ExtraBold and drawn as outlines, so the files need no font.
+The name is always lowercase: botd, bot, botd-mem. In the lockup it is set in JetBrains Mono ExtraBold and drawn as outlines, so the files need no font.
 
 ## Type
 

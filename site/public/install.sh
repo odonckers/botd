@@ -1,10 +1,10 @@
 #!/bin/sh
-# Installs botd, bot and botmemd from a GitHub release of odonckers/botd.
+# Installs botd and bot from a GitHub release of odonckers/botd.
 #
 #   curl -fsSL https://botd.sh/install.sh | sh
 #
 # It downloads the archive for this machine, checks it against the release's
-# SHA-256, and copies the three commands into $XDG_BIN_HOME, or ~/.local/bin
+# SHA-256, and copies the two commands into $XDG_BIN_HOME, or ~/.local/bin
 # when that is unset, and their manual pages into share/man/man1 beside that
 # folder, where `man` looks for the commands on PATH. It never uses sudo and
 # writes nothing else.
@@ -26,7 +26,7 @@
 set -eu
 
 repo="https://github.com/odonckers/botd"
-commands="bot botd botmemd"
+commands="bot botd"
 
 say() {
   printf 'botd: %s\n' "$*"
@@ -168,6 +168,12 @@ main() {
       printf '\n  export PATH="%s:$PATH"\n\n' "$dir"
       ;;
   esac
+
+  # botd-mem, the memory server, has its own repository and no releases yet.
+  if ! command -v botd-mem > /dev/null 2>&1; then
+    say "botd-mem, the memory server bots remember with, is installed separately until it has releases:"
+    say "  cargo install --locked --git https://github.com/odonckers/botd-mem botd-mem"
+  fi
 
   say "if botd runs as a user service, run 'botd service restart' so it starts this version"
   say "next: run 'bot'. Docs: https://botd.sh"

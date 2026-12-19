@@ -38,14 +38,14 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | bot | A named agent with a soul and a memory, declared in a bot file. |
 | bot file | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`, the file that declares a bot. See [Configuration](./configuration.md#bot-files). |
 | botd harness | The harness botd ships: botd's own agent loop, also a library other programs can link. botd itself holds the conversation, runs the tools and asks you before it acts, and sends the model calls to a provider. Its profiles set `harness = "botd"`. See [The botd harness](./harnesses.md#the-botd-harness). |
-| botmemd | The memory server that ships with botd. See [Bot memory](./botmemd.md). |
+| botd-mem | The memory server botd uses by default, in its own repository. See [botd-mem](https://github.com/odonckers/botd-mem). |
 | capture | A thought you hand a bot with `bot capture`. The bot files it as a note, a subtask or a task. |
 | chief | The bot botd writes on its first start, and the default bot. |
 | daemon | `botd`, the long-lived process that owns all the work. |
 | decision | A question that waits on you, from an agent or a harness, in the decision queue. Answer with `bot decide`. |
 | front end | Any program that attaches to the daemon, such as `bot` or the Raycast extension. |
 | harness | The program that runs an agent: Claude Code, Codex, pi, an ACP agent, or the botd harness. See [Harnesses](./harnesses.md). |
-| memory server | The service a bot remembers through, botmemd unless you name another. See [Bot memory](./botmemd.md). |
+| memory server | The service a bot remembers through, botd-mem unless you name another. See [botd-mem](https://github.com/odonckers/botd-mem). |
 | model | What a harness runs a turn on, named as `profile/model`, such as `claude/opus`. |
 | origin | Who wrote an event or a step (its author's address), how it came in, and whom it acts for. botd fills it in, and a client or an agent cannot set it. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | preset | A named starting point for a worker thread: model, instructions, permission mode and tools. See [Preset files](./configuration.md#preset-files). |
@@ -73,4 +73,5 @@ botd used these words before it had the ones above. Read them as shown when you 
 | `driver` | `harness` |
 | API driver | botd harness |
 | Bitloop | botd harness, or botd-loop for the library |
+| botmemd | botd-mem |
 | profile file | preset file |

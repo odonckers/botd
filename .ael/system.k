@@ -91,7 +91,7 @@ ael.Requirement("any_terminal_rex_first") {
 
 ael.Requirement("bots_remember") {
     title = "Bots remember"
-    statement = "Each bot has a persistent memory that outlives its threads and its harness sessions. botd does not keep that memory itself. It reaches a memory server through the Priming standard and the memory protocol: before each turn of a thread the bot owns it asks for a priming and puts it in front of the turn, and after the turn it records what happened. botmemd, shipped with botd, is the server it uses unless the user names another."
+    statement = "Each bot has a persistent memory that outlives its threads and its harness sessions. botd does not keep that memory itself. It reaches a memory server through the Priming standard and the memory protocol: before each turn of a thread the bot owns it asks for a priming and puts it in front of the turn, and after the turn it records what happened. botd-mem, installed with botd, is the server it uses unless the user names another."
     rationale = "A bot is worth delegating to only if it knows what it learned last week. Memory must work with no setup, and must be replaceable whole, because better memory servers will come."
 }
 
@@ -103,7 +103,7 @@ ael.Requirement("bots_have_souls") {
 
 ael.Requirement("memory_works_out_of_the_box") {
     title = "Memory works out of the box, and can be swapped"
-    statement = "Installing botd installs botmemd, a memory daemon that runs as its own user service beside `botd`, and botd is configured to use it. Setting `memory.server` to any server that speaks Priming and the memory protocol replaces it, and botmemd can then be turned off."
+    statement = "Installing botd installs botd-mem, a memory daemon from its own repository that runs as its own user service beside `botd`, and botd is configured to use it. Setting `memory.server` to any server that speaks Priming and the memory protocol replaces it, and botd-mem can then be turned off."
     rationale = "The user wants something useful from the first run without hiding a backing process, and wants to move to a better memory system without changing botd."
 }
 
@@ -155,7 +155,7 @@ ael.Constraint("harness_protocols") {
 
 ael.Invariant("no_unsolicited_egress") {
     title = "No unsolicited network egress"
-    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `botd` profile's provider the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, the `command` and `webhook` notifiers the user configured under `[notify]`, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
+    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `botd` profile's provider the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, the `command` and `webhook` notifiers the user configured under `[notify]`, daemons an owner linked, and the configured memory server (botd-mem's local socket by default)."
     rationale = "No telemetry, no update pings and no hosted relay. The user can verify this by reading the config."
     category = "security"
     scope = [ref.component("workspace")]
@@ -581,7 +581,7 @@ ael.Component("tui") {
 
 ael.Component("cli") {
     title = "botd binary"
-    statement = "The `botd` and `bot` entry points. It parses arguments, wires adapters into the engine, and runs the server, the bridge, the TUI or a management subcommand. botmemd is a separate entry point with its own component."
+    statement = "The `botd` and `bot` entry points. It parses arguments, wires adapters into the engine, and runs the server, the bridge, the TUI or a management subcommand. botd-mem, the default memory server, is a separate program in its own repository."
     parent = ref.component("workspace")
     runtime = "process_entry_point"
     uses = [
@@ -596,7 +596,7 @@ ael.Component("cli") {
         ael.Use(ref.component("tui")) { purpose = "The default command." }
         ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
         ael.Use(ref.component("config")) { purpose = "`bot config` subcommands and startup." }
-        ael.Use(ref.component("botmemd")) { purpose = "The `botmemd` entry point, its user service, and `botd status` asking whether it answers on its socket." }
+        ael.Use(ref.component("memory_server")) { purpose = "Starts `botd-mem serve` from `PATH` when it is the default and nothing answers, runs `botd-mem service install` and restarts its unit, and `botd status` asks whether it answers on its socket." }
         ael.Use(ref.component("memory")) { purpose = "`bot memory check`, which speaks the memory protocol to a memory server itself to check it." }
         ael.Use(ref.component("memory_server_package")) { purpose = "Only in tests: a small memory server built on the package, for `bot memory check` to check." }
     ]
@@ -604,12 +604,12 @@ ael.Component("cli") {
 
 ael.Component("memory") {
     title = "Bot memory"
-    statement = "A client of Priming and the memory protocol. It asks the configured memory server for a bot's priming before a turn, records the turn after it, and carries curation calls for `bot memory`. It knows the protocols, not any one server, and has no code that is specific to botmemd."
+    statement = "A client of Priming and the memory protocol. It asks the configured memory server for a bot's priming before a turn, records the turn after it, and carries curation calls for `bot memory`. It knows the protocols, not any one server, and has no code that is specific to botd-mem."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     uses = [
         ael.Use(ref.component("domain")) { purpose = "Bot, thread and turn identifiers." }
-        ael.Use(ref.component("memory_server")) { purpose = "The prime and remember calls and the memory protocol's curation calls, over HTTP to the address the user configured: botmemd's socket by default." }
+        ael.Use(ref.component("memory_server")) { purpose = "The prime and remember calls and the memory protocol's curation calls, over HTTP to the address the user configured: botd-mem's socket by default." }
     ]
     satisfies = [ref.requirement("bots_remember"), ref.requirement("see_and_fix_memory")]
     preserves = [ref.invariant("memory_never_blocks_a_turn"), ref.invariant("botd_knows_memory_only_by_protocol")]
@@ -688,7 +688,7 @@ ael.Component("git_cli") {
 
 ael.Component("memory_server") {
     title = "Memory server"
-    statement = "Any memory server that speaks Priming and the memory protocol, run by the user on their machine or on a host they choose: botmemd by default, or another."
+    statement = "Any memory server that speaks Priming and the memory protocol, run by the user on their machine or on a host they choose: botd-mem by default, or another."
     external = True
     runtime = "local_http_service"
     implements = [ref.interface("memory_protocol")]
@@ -701,29 +701,9 @@ ael.Interface("memory_protocol") {
     compatibility = "Calls and fields are only added to. A client ignores fields it does not know."
 }
 
-ael.Component("botmemd") {
-    title = "botmemd"
-    statement = "The memory daemon that ships with botd. One person and their bots on one machine. It keeps each memory as a Markdown file with front matter, one folder per mind, fills Priming's three layers by stated rules, and serves the memory protocol on `$XDG_RUNTIME_DIR/botd/memory.sock`, owner-only like botd's own socket. Its settings are the `[botmemd]` table of botd's `config.toml`, described by the same schema. It accepts any `channel_id` and records it on each memory, but serves one reader, so it keeps no channel membership; its docs list the Priming rules that only matter with more than one reader."
-    parent = ref.component("workspace")
-    runtime = "process_entry_point"
-    implements = [ref.interface("memory_protocol")]
-    uses = [
-        ael.Use(ref.component("config")) { purpose = "Its settings from the `[botmemd]` table and its paths from the XDG layout." }
-        ael.Use(ref.component("memory_server_package")) { purpose = "The protocol's types, Priming's bookkeeping and the socket it serves on. botmemd supplies the layers and keeps the files." }
-    ]
-    satisfies = [ref.requirement("memory_works_out_of_the_box"), ref.requirement("see_and_fix_memory")]
-    preserves = [ref.invariant("memory_files_are_the_record")]
-    forbids = [
-        ael.Forbid(ref.component("engine")) { reason = "botmemd is one memory server among many. It knows botd only through the protocol." }
-        ael.Forbid(ref.component("store")) { reason = "Memories live in botmemd's own files, never in botd's database." }
-        ael.Forbid(ref.component("server")) { reason = "botmemd is one memory server among many. It knows botd only through the protocol." }
-        ael.Forbid(ref.component("memory")) { reason = "The client must not share code with one server, or the protocol stops being the boundary." }
-    ]
-}
-
 ael.Component("memory_server_package") {
     title = "Memory server package"
-    statement = "`botd-memory-server`, the Rust package for writing a memory server, which botmemd is built on. It owns the memory protocol's requests, memory object and errors, and Priming's bookkeeping: the memory block, token estimate, refs, context hash, decision id and answer. It serves the protocol on an owner-only Unix socket: it reads the `Memory-Agent` header, checks each body before a server sees it, keeps an agent to its own mind and the person's, and answers `GET /v1/capabilities` from the curation calls the server says it offers, with `501` for the rest. A server supplies the memories for each layer and stores what it is told; how it chooses them is its own."
+    statement = "`botd-memory-server`, the Rust package for writing a memory server, which botd-mem is built on. It owns the memory protocol's requests, memory object and errors, and Priming's bookkeeping: the memory block, token estimate, refs, context hash, decision id and answer. It serves the protocol on an owner-only Unix socket: it reads the `Memory-Agent` header, checks each body before a server sees it, keeps an agent to its own mind and the person's, and answers `GET /v1/capabilities` from the curation calls the server says it offers, with `501` for the rest. A server supplies the memories for each layer and stores what it is told; how it chooses them is its own."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     implements = [ref.interface("memory_protocol")]
@@ -733,21 +713,12 @@ ael.Component("memory_server_package") {
         ael.Forbid(ref.component("store")) { reason = "A memory server keeps its memories itself, never in botd's database." }
         ael.Forbid(ref.component("server")) { reason = "A memory server knows botd only through the protocol." }
         ael.Forbid(ref.component("memory")) { reason = "The client must not share code with the servers, or the protocol stops being the boundary." }
-        ael.Forbid(ref.component("botmemd")) { reason = "The package is what every server builds on. botmemd's policy stays in botmemd." }
     ]
-}
-
-ael.Invariant("memory_files_are_the_record") {
-    title = "botmemd's files are the record"
-    statement = "Every memory botmemd keeps is a Markdown file under `$XDG_DATA_HOME/botd/memory/minds/<mind>/`, which a person can read, edit and back up. Its log of primings, one line per decision id, is under `$XDG_STATE_HOME/botd/memory/`. Its search index and citation counts under `$XDG_CACHE_HOME/botd/memory/` are derived from the files (citations from the `cited` refs in episodes' front matter), and are rebuilt when missing, out of date, or older than a file. An edit made by hand to a file is what the next priming sees."
-    rationale = "The user wants it open and obvious where everything is. Plain files also make memory portable to another server."
-    category = "consistency"
-    scope = [ref.component("botmemd")]
 }
 
 ael.Invariant("botd_knows_memory_only_by_protocol") {
     title = "botd knows memory only by protocol"
-    statement = "Nothing in botd outside the `memory.server` default names botmemd. Replacing botmemd with another server that speaks the memory protocol needs no change to botd."
+    statement = "Nothing in botd outside the `memory.server` default, the autostart and the service commands names botd-mem. Replacing botd-mem with another server that speaks the memory protocol needs no change to botd."
     rationale = "Swapping memory systems is the point of shipping one behind a protocol."
     category = "consistency"
     scope = [ref.component("memory"), ref.component("engine")]
@@ -762,17 +733,17 @@ ael.Component("rex") {
 
 # ---- Decisions --------------------------------------------------------------
 
-ael.Decision("ship_botmemd_beside_botd") {
-    title = "Ship a memory daemon of our own, beside botd"
-    statement = "botd ships botmemd, a separate process with its own user service, and points `memory.server` at it. It is deliberately simple: plain files, a full-text index, and weights by citation and age. Other servers stay first-class replacements through the same protocols."
-    rationale = "Memory is the first thing a bot needs. Requiring the user to install and run another project first makes memory optional in practice, and a separate process keeps botd itself free of a memory store."
+ael.Decision("install_botd_mem_with_botd") {
+    title = "Install botd-mem with botd, and keep it a separate program"
+    statement = "botd installs and starts botd-mem by default, from its own repository: it is a Homebrew dependency, `botd service install` runs `botd-mem service install`, and botd starts `botd-mem serve` from `PATH` when nothing answers. `memory.server` defaults to its socket. botd learns nothing else about it, so it does not copy its files and does not write its unit. It is deliberately simple: plain files, a full-text index, and weights by citation and age. Other servers stay first-class replacements through the same protocols."
+    rationale = "Memory is the first thing a bot needs. Requiring the user to install and run another project first makes memory optional in practice. A separate repository and process keep botd itself free of a memory store, and show that a memory server is a program anyone can write."
     rejected_alternatives = {
         require_another_server = "Memory would be missing for anyone who has not set another memory server up."
         memory_store_inside_botd = "Ties every bot to one implementation and hides memory inside botd's database."
-        opaque_database_only = "Users could not read or fix what a bot remembers without the server running."
+        ship_the_server_in_botd_repo = "Puts a memory server inside the daemon's repository and lets the daemon reach into its files."
     }
     motivated_by = [ref.requirement("memory_works_out_of_the_box"), ref.requirement("bots_remember")]
-    governs = [ref.component("botmemd"), ref.component("memory")]
+    governs = [ref.component("memory"), ref.component("cli")]
 }
 
 ael.Decision("protocols_first") {
@@ -2016,7 +1987,7 @@ impl.Bind(ref.component("cli").operation("status")) {
     verified_by = [
         impl.symbol("status_shows_the_users_own_database_and_no_password", file = "crates/botd/tests/backup.rs", purpose = "The user's own database shows its URL, version and size, a server that is not there shows running no and a problem, and the password in the environment is printed nowhere.")
         impl.symbol("status_shows_a_managed_database_that_is_not_running", file = "crates/botd/tests/backup.rs", purpose = "A managed database that is not running shows its folder, its socket and its size on disk, and starts nothing.")
-        impl.symbol("botd_status_shows_botmemd_running_on_its_socket", file = "crates/botd/tests/session.rs", purpose = "botd status shows botmemd's unit, socket and data folder, and running only when its socket answers.")
+        impl.symbol("botd_status_shows_which_memory_server_answers", file = "crates/botd/tests/session.rs", purpose = "botd status shows the memory server, botd-mem's unit and socket or the other server's address, and whether it answers.")
     ]
 }
 
@@ -2031,10 +2002,6 @@ impl.Bind(ref.component("cli").operation("log")) {
         impl.symbol("control_characters_never_reach_the_terminal", file = "crates/botd/src/log.rs", purpose = "Escape sequences and other control characters in a summary or a cell print as spaces.")
         impl.symbol("an_agent_reads_only_the_log_of_its_own_session", file = "crates/botd/tests/claude.rs", purpose = "Run from a harness process, bot log reads only that session.")
     ]
-}
-
-impl.Bind(ref.component("botmemd")) {
-    owns = [impl.glob("crates/botmemd/**")]
 }
 
 impl.Bind(ref.component("memory_server_package")) {
@@ -2057,42 +2024,10 @@ impl.Bind(ref.invariant("origins_are_set_by_the_daemon")) {
     ]
 }
 
-impl.Bind(ref.invariant("memory_files_are_the_record")) {
+impl.Bind(ref.component("cli").operation("memory_service")) {
     verified_by = [
-        impl.symbol("remember_writes_a_file_that_is_indexed_before_it_returns", file = "crates/botmemd/tests/daemon.rs", purpose = "A remembered memory is a Markdown file in its mind's folder, owner-only, and the next priming finds it.")
-        impl.symbol("a_hand_edit_is_what_the_next_priming_shows", file = "crates/botmemd/tests/daemon.rs", purpose = "A file edited, added with no id, or removed by hand is what the next priming shows; a file that does not parse is skipped.")
-        impl.symbol("a_deleted_index_is_rebuilt_from_the_files", file = "crates/botmemd/tests/daemon.rs", purpose = "Deleting index.db while botmemd runs, or while it is stopped, loses no memory.")
-        impl.symbol("a_cited_memory_outranks_an_equal_uncited_one", file = "crates/botmemd/tests/daemon.rs", purpose = "Cited refs are resolved against the priming log and written into the episode's front matter as cited_ids, from which the ranking reads.")
-    ]
-}
-
-impl.Bind(ref.component("botmemd").operation("prime")) {
-    verified_by = [
-        impl.symbol("the_priming_example_renders_byte_for_byte", file = "crates/botmemd/tests/block.rs", purpose = "Priming 0.6-draft's example layer renders to its exact bytes.")
-        impl.symbol("budgets_leave_out_whole_memories", file = "crates/botmemd/tests/daemon.rs", purpose = "Standing stops at the first memory that does not fit; cued and recent skip it and try the next; left_out counts the rest.")
-        impl.symbol("standing_is_the_same_whatever_the_event_and_unchanged_when_its_hash_is_sent", file = "crates/botmemd/tests/daemon.rs", purpose = "Standing text and hash do not depend on the event, a current hash gets unchanged alone, context_hash is the hash of the three texts, and the log holds the decision but not the event.")
-        impl.symbol("a_cited_memory_outranks_an_equal_uncited_one", file = "crates/botmemd/tests/daemon.rs", purpose = "A citation raises a match above an equal one.")
-        impl.symbol("the_person_gets_no_priming_and_a_call_needs_a_valid_agent", file = "crates/botmemd/tests/daemon.rs", purpose = "The person's agent gets 403 on prime and remember.")
-    ]
-}
-
-impl.Bind(ref.component("botmemd").operation("remember")) {
-    verified_by = [impl.symbol("remember_writes_a_file_that_is_indexed_before_it_returns", file = "crates/botmemd/tests/daemon.rs", purpose = "The file is written and indexed before the call returns.")]
-}
-
-impl.Bind(ref.component("botmemd").operation("curate")) {
-    verified_by = [
-        impl.symbol("forget_moves_the_file_to_forgotten", file = "crates/botmemd/tests/daemon.rs", purpose = "Forgetting moves the file to forgotten/ and the memory leaves every list and layer.")
-        impl.symbol("edit_and_pin_change_the_file_and_keep_what_they_do_not_touch", file = "crates/botmemd/tests/daemon.rs", purpose = "Edits and pins rewrite the file, keep keys botmemd does not know, and pinning twice changes nothing.")
-        impl.symbol("export_then_import_into_another_mind_is_idempotent", file = "crates/botmemd/tests/daemon.rs", purpose = "An export imported into another mind twice leaves the files as the first import wrote them; two files with one id answer 409 and write nothing.")
-        impl.symbol("list_pages_newest_first_and_searches_best_match_first", file = "crates/botmemd/tests/daemon.rs", purpose = "Listing pages newest first, filters by kind, and searches best match first.")
-    ]
-}
-
-impl.Bind(ref.component("botmemd").operation("service")) {
-    verified_by = [
-        impl.symbol("service_install_writes_a_user_unit_for_botd_and_botmemd", file = "crates/botd/tests/session.rs", purpose = "botd service install writes botmemd's unit too, and not when memory.server names another server.")
-        impl.symbol("botd_status_shows_botmemd_running_on_its_socket", file = "crates/botd/tests/session.rs", purpose = "botd status shows botmemd's unit, socket and data folder, and running only when its socket answers; a second botmemd exits 4.")
+        impl.symbol("service_install_writes_botds_unit_and_runs_botd_mems_install", file = "crates/botd/tests/session.rs", purpose = "botd service install runs botd-mem service install from PATH and writes no unit for it, says so when botd-mem is not on PATH, and leaves it alone when memory.server names another server.")
+        impl.symbol("botd_status_shows_which_memory_server_answers", file = "crates/botd/tests/session.rs", purpose = "botd status shows botd-mem's unit and socket, and whether it answers.")
     ]
 }
 

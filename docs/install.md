@@ -17,7 +17,7 @@ Install botd with one command, Homebrew or Cargo, or build it from source.
 curl -fsSL https://botd.sh/install.sh | sh
 ```
 
-The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd`, `bot` and `botmemd` into `$XDG_BIN_HOME`, or `~/.local/bin` when that is unset. It never uses `sudo`. When that folder is not on your `PATH`, it prints the line to add.
+The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd` and `bot` into `$XDG_BIN_HOME`, or `~/.local/bin` when that is unset. It never uses `sudo`. When that folder is not on your `PATH`, it prints the line to add.
 
 Three environment variables change what it does. Pass them to `sh`, not `curl`:
 
@@ -47,7 +47,7 @@ botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Ar
 brew install odonckers/tap/botd
 ```
 
-The formula installs `botd`, `bot` and `botmemd` with their [manual pages](./commands.md#manual-pages), and PostgreSQL 17 for botd's database. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service restart` after an upgrade, so the services start the new version.
+The formula installs `botd` and `bot` with their [manual pages](./commands.md#manual-pages), [botd-mem](https://github.com/odonckers/botd-mem) as a dependency, and PostgreSQL 17 for botd's database. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service restart` after an upgrade, so the services start the new version.
 
 ## Install with Cargo
 
@@ -63,7 +63,17 @@ Or build it with Rust 1.99 or later:
 cargo install --locked botd
 ```
 
-Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`. Cargo installs no manual pages; the other ways do, and `bot <command> --help` prints the same text.
+Both install `botd` and `bot` into `~/.cargo/bin`. Cargo installs no manual pages; the other ways do, and `bot <command> --help` prints the same text.
+
+## Install the memory server
+
+Bots remember through a memory server. The default is [botd-mem](https://github.com/odonckers/botd-mem), which has its own repository and installs apart from botd. Homebrew installs it with botd. With the install script or Cargo, install it yourself until it has releases:
+
+```sh
+cargo install --locked --git https://github.com/odonckers/botd-mem botd-mem
+```
+
+Without botd-mem on your `PATH`, botd works without memory and `botd status` says the memory server does not answer. To use another server, or none, see [`[memory]`](./configuration.md#memory).
 
 ## Build from source
 
@@ -78,7 +88,7 @@ Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`. Cargo installs no 
 cargo +1.99.1 install --locked --git https://github.com/odonckers/botd botd
 ```
 
-The `botd` package installs three commands: `botd`, the daemon, `bot`, the client, and `botmemd`, the [memory server](./botmemd.md) bots remember with.
+The `botd` package installs two commands: `botd`, the daemon, and `bot`, the client.
 
 When another installed package already has a `bot` command, `cargo install` stops and names it. Remove that package with `cargo uninstall`, or add `--force` to replace its command.
 
@@ -114,8 +124,8 @@ For daily use, run botd as a user service, so it starts when you log in and keep
 botd service install
 ```
 
-This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big. While botd runs, it also shows how many sessions each profile runs out of its `max_sessions`.
+This runs `botd-mem service install` too, unless `memory.server` names another memory server, and stops with an error when botd-mem is not on your `PATH`. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big. While botd runs, it also shows how many sessions each profile runs out of its `max_sessions`.
 
-Without a service, `bot` starts `botd` in the background when none is running, and botmemd with it when your bots remember with botmemd and it is not running either. Both stop when the machine does.
+Without a service, `bot` starts `botd` in the background when none is running, and `botd-mem serve` with it when your bots remember with botd-mem and it is not running either. Both stop when the machine does.
 
 With Claude Code installed and signed in, no config file is needed. To think with an inference provider instead, see [Set up your bots](./setup.md). To change a default, see [Configuration](./configuration.md).
