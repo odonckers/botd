@@ -22,5 +22,6 @@ pub use decision::{
 pub use event::ThreadEvent;
 pub use inbox::{InboxEntry, InboxState};
 pub use state::{
-    Item, NativeBinding, Request, Thread, ThreadStream, Turn, TurnPhase, TurnSettings,
+    Item, LastOutcome, NativeBinding, Request, Thread, ThreadState, ThreadStream, Turn, TurnPhase,
+    TurnSettings,
 };

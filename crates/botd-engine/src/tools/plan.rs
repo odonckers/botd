@@ -134,6 +134,15 @@ fn narrowed(own: PermissionMode, asked: PermissionMode) -> Result<PermissionMode
     Ok(asked)
 }
 
+/// The kinds of tool `tools` holds, as the person reads them.
+pub(super) fn tools_line(tools: &Tools) -> String {
+    let kinds: Vec<String> = tools
+        .iter()
+        .map(|kind| format!("{kind:?}").to_lowercase())
+        .collect();
+    kinds.join(", ")
+}
+
 impl ThreadPlan {
     /// What the person reads of the plan in an approval: the preset, the
     /// profile and model, the mode, the tools, the steps held and the
@@ -154,12 +163,7 @@ impl ThreadPlan {
             let _ = write!(text, " ({})", options.join(", "));
         }
         let _ = writeln!(text, "\nPermission mode: {}", self.permission_mode);
-        let tools: Vec<String> = self
-            .tools
-            .iter()
-            .map(|kind| format!("{kind:?}").to_lowercase())
-            .collect();
-        let _ = writeln!(text, "Tools: {}", tools.join(", "));
+        let _ = writeln!(text, "Tools: {}", tools_line(&self.tools));
         let held: Vec<&str> = self.ask_before.iter().map(|gate| gate.name()).collect();
         let _ = writeln!(
             text,

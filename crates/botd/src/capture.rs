@@ -32,7 +32,7 @@ pub struct Capture {
 
 /// `bot capture`: stores the thought with a bot and prints the capture's id.
 pub fn capture(args: &Capture, flags: &[String]) -> ExitCode {
-    let text = match tasks::prompt(&args.thought) {
+    let text = match crate::session::prompt(&args.thought) {
         Ok(Some(text)) => text,
         Ok(None) => return fail("no thought: give it as words or on standard input").0,
         Err(e) => return fail(format!("reading the thought: {e}")).0,

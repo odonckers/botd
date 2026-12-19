@@ -2,3 +2,5 @@
 # the gate prints them. The owner approves each one. A line for a change the
 # pull request does not make fails the gate, so empty this list in the next
 # pull request.
+field_changed operation.engine::manage_sessions errors
+field_changed operation.engine::manage_sessions post

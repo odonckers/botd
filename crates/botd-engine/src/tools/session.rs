@@ -13,15 +13,19 @@ use std::path::{Component, Path};
 
 use botd_config::value::Sessions;
 use botd_domain::{
-    EngineCommand, FirstTurn, Hops, ItemId, LIST_SESSIONS_LIMIT, OPEN_SESSIONS_LIMIT, ProjectId,
-    ProjectSelector, SessionList, SessionRow, SessionStarted, StartSession, StepKind, TextField,
-    ThreadId, ThreadRole, TurnId, UserMessage, title_of,
+    EngineCommand, FirstTurn, Hops, InboxSource, ItemId, LIST_SESSIONS_LIMIT, MessageAnswer,
+    MessageSession, OPEN_SESSIONS_LIMIT, ProjectId, ProjectSelector, ReadAnswer, ReadSession,
+    SessionList, SessionRead, SessionRow, SessionStarted, StartSession, StepKind, StopAnswer,
+    StopSession, TextField, Thread, ThreadId, ThreadRole, ThreadStream, TurnId, UserMessage,
+    title_of,
 };
+use botd_store::PlainSession;
 use serde_json::json;
 use uuid::Uuid;
 
 use super::gate::Verdict;
-use super::plan::ThreadPlan;
+use super::plan::{ThreadPlan, tools_line};
+use super::step::Delivery;
 use super::{AgentTool, Caller, NAMESPACE, ToolError};
 use crate::tasks::SubmitError;
 use crate::{Engine, effects};
@@ -146,6 +150,199 @@ impl Engine {
             })
             .collect();
         Ok(SessionList { sessions })
+    }
+
+    /// The plain session `id`, if the bot's `sessions` reaches it. With
+    /// `start` that is a session the bot opened, and every other id, a thread
+    /// that is no plain session or one that does not exist is refused in the
+    /// same words, so the bot learns nothing of sessions it may not reach.
+    /// With `manage` an id that is no plain session is refused as one nobody
+    /// has. Every refusal is logged.
+    async fn reach(
+        &self,
+        caller: &Caller,
+        tool: AgentTool,
+        id: ThreadId,
+    ) -> Result<(PlainSession, Thread), ToolError> {
+        self.allowed(caller, tool, Sessions::Start)?;
+        let found = self
+            .read(move |r| {
+                let Some(row) = r.plain_session(id)? else {
+                    return Ok(None);
+                };
+                let stream = r.load::<ThreadStream>(id)?;
+                Ok(stream
+                    .thread()
+                    .filter(|t| t.role().is_session())
+                    .map(|t| (row, t.clone())))
+            })
+            .await?;
+        let bot = caller.bot_id();
+        let manages = caller.decl.access.sessions >= Sessions::Manage;
+        match found {
+            Some((row, thread)) if manages || row.opened_by == Some(bot) => Ok((row, thread)),
+            _ if !manages => self.refuse_logged(
+                caller,
+                tool,
+                ToolError::Refused(format!(
+                    "{id} is not a plain session you opened, and your `sessions` is `start`. Ask \
+                     the person to set `sessions = \"manage\"` in your `[access]` table to reach \
+                     any plain session."
+                )),
+            ),
+            _ => self.refuse_logged(
+                caller,
+                tool,
+                ToolError::Refused(format!(
+                    "No plain session has the id {id}. `bot sessions` lists them."
+                )),
+            ),
+        }
+    }
+
+    pub(super) async fn read_session(
+        &self,
+        caller: &Caller,
+        call: ReadSession,
+    ) -> Result<ReadAnswer, ToolError> {
+        let count = call.count().map_err(ToolError::Invalid)?;
+        let (row, thread) = self
+            .reach(caller, AgentTool::ReadSession, call.session)
+            .await?;
+        let asked = format!(
+            "The bot `{}` asks to read the latest {count} messages of the session {} ({}) in {}.",
+            caller.decl.name, row.id, row.title, row.root
+        );
+        if let Some(held) = self
+            .gated(caller, AgentTool::ReadSession, &call, None, asked)
+            .await?
+        {
+            return Ok(ReadAnswer::Waiting {
+                decision: held.decision,
+            });
+        }
+        let mine = row.opened_by == Some(caller.bot_id());
+        Ok(ReadAnswer::Read(SessionRead::of(
+            &thread, row.root, mine, count,
+        )))
+    }
+
+    pub(super) async fn message_session(
+        &self,
+        caller: &Caller,
+        call: MessageSession,
+    ) -> Result<MessageAnswer, ToolError> {
+        TextField::Message
+            .require(&call.text)
+            .map_err(|rejection| ToolError::Invalid(format!("The {rejection}.")))?;
+        let (row, thread) = self
+            .reach(caller, AgentTool::MessageSession, call.session)
+            .await?;
+        let session = row.id;
+        if thread.is_archived() {
+            return Err(ToolError::Refused(format!(
+                "The session {session} is archived and takes no messages. Ask the person to \
+                 unarchive it."
+            )));
+        }
+        let sender = caller.decl.name.as_str();
+        let mut asked = format!(
+            "The bot `{sender}` asks to send a message into the session {session} ({}) in {}:\n\n{}",
+            row.title, row.root, call.text
+        );
+        // The message makes the session work at the session's authority, so a
+        // session wider than the bot's own thread is the person's to allow.
+        let own = &caller.view;
+        let wider = thread.permission_mode() > own.permission_mode
+            || thread.tools().iter().any(|kind| !own.tools.contains(kind));
+        let verdict = if wider {
+            let why = format!(
+                "The session runs in {} mode with these tools: {}. That is wider than the bot's \
+                 own thread, which runs in {} mode with these tools: {}. The message would make \
+                 it work at that.",
+                thread.permission_mode(),
+                tools_line(thread.tools()),
+                own.permission_mode,
+                tools_line(&own.tools),
+            );
+            asked = format!("{asked}\n\n{why}");
+            Verdict::Waits(why)
+        } else {
+            Verdict::Free
+        };
+        if let Some(held) = self
+            .hold(
+                caller,
+                AgentTool::MessageSession,
+                &call,
+                None,
+                asked,
+                verdict,
+            )
+            .await?
+        {
+            return Ok(MessageAnswer::Waiting {
+                decision: held.decision,
+            });
+        }
+        let heading = format!("Message from bot `{sender}`");
+        let delivery = Delivery {
+            to: &session.to_string(),
+            label: "session_message",
+            source: |from| InboxSource::BotMessage { from },
+            heading,
+            salt: &[],
+            text: &call.text,
+        };
+        self.send(caller, session, delivery, None).await?;
+        Ok(MessageAnswer::Queued)
+    }
+
+    pub(super) async fn stop_session(
+        &self,
+        caller: &Caller,
+        call: StopSession,
+    ) -> Result<StopAnswer, ToolError> {
+        let (row, thread) = self
+            .reach(caller, AgentTool::StopSession, call.session)
+            .await?;
+        let session = row.id;
+        let asked = format!(
+            "The bot `{}` asks to stop the work of the session {session} ({}) in {}: the turn that \
+             runs is interrupted, the turns and messages that wait are dropped and the decisions \
+             it has open are withdrawn.",
+            caller.decl.name, row.title, row.root
+        );
+        if let Some(held) = self
+            .gated(caller, AgentTool::StopSession, &call, None, asked)
+            .await?
+        {
+            return Ok(StopAnswer::Waiting {
+                decision: held.decision,
+            });
+        }
+        let busy = thread.has_work();
+        // New work makes a new stop: the same call repeated with nothing new
+        // to stop is one stop.
+        let work = format!(
+            "{}:{}:{}",
+            thread.turns().len(),
+            thread.inbox().len(),
+            thread.decisions().len()
+        );
+        let source = caller.source(&[
+            b"session_stop",
+            session.as_uuid().as_bytes(),
+            work.as_bytes(),
+        ]);
+        let id = effects::derived("session_stop", session, source);
+        self.thread_fact(caller, session, id, EngineCommand::StopWork)
+            .await?;
+        Ok(if busy {
+            StopAnswer::Stopped
+        } else {
+            StopAnswer::NothingToStop
+        })
     }
 
     /// Whether the bot's `sessions` reaches `needed`, and a step that records

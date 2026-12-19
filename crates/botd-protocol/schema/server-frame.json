@@ -1399,6 +1399,9 @@
           "enum": [
             "start_worker",
             "start_session",
+            "read_session",
+            "message_session",
+            "stop_session",
             "message_bot",
             "hand_off_task",
             "escalate",
