@@ -438,6 +438,10 @@ impl Cluster {
             } else {
                 &[]
             })
+            // On macOS, a postgres with no locale in its environment, as
+            // under launchd, looks one up through a library that starts a
+            // thread, and then refuses to start. The cluster is C anyway.
+            .env("LC_ALL", "C")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::from(log))
