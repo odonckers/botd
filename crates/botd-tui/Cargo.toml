@@ -9,10 +9,12 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+base64 = "0.23.1"
 botd-client.workspace = true
 botd-config.workspace = true
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 serde_json = "1.0.157"
+sha2 = "0.10.9"
 tokio = { version = "1.54.1", features = ["macros", "rt", "signal", "sync", "time"] }
 unicode-width = "0.2"
 # v7 ids for the sessions, turns and items the TUI creates.

@@ -207,6 +207,7 @@ locations! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XdgPaths {
     roots: [PathBuf; 5],
+    home: PathBuf,
 }
 
 /// The file of the preset `name` in the settings folder `config`, which is
@@ -248,6 +249,7 @@ impl XdgPaths {
                 under_home(Dir::Cache),
                 runtime,
             ],
+            home: home.to_owned(),
         })
     }
 
@@ -255,6 +257,11 @@ impl XdgPaths {
     pub fn from_env() -> Result<Self, Error> {
         let home = std::env::var_os("HOME").ok_or(Error::NoHome)?;
         Self::resolve(Path::new(&home), |name| std::env::var_os(name))
+    }
+
+    /// The home directory the layout was resolved from.
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
     }
 
     /// botd's own directory inside an XDG base directory.

@@ -1189,12 +1189,22 @@
           ]
         },
         {
-          "description": "Asks what the server is and what it offers.",
+          "description": "Asks what the server is and what it offers. With `project`, the\ndefaults are the ones a new thread in that project takes.",
           "type": "object",
           "properties": {
             "method": {
               "type": "string",
               "const": "describe_server"
+            },
+            "project": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProjectSelector"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

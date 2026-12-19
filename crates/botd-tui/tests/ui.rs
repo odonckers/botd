@@ -13,7 +13,7 @@ use botd_client::protocol::{
     AgentDecision, Decision, ProjectSummary, Role, ShellSnapshot, ThreadStatus, ThreadSummary,
 };
 use botd_client::{ShellMirror, Status, Streaming, SyncState, ThreadMirror, View};
-use botd_tui::{Command, Data, Effect, Event, Model, Screen};
+use botd_tui::{Command, Data, Effect, Event, Host, Model, Screen};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{
@@ -164,6 +164,16 @@ impl Ui {
 
     fn screen(&self) -> String {
         self.rows().join("\n")
+    }
+
+    /// What the TUI would tell its terminal now.
+    fn wanted(&self) -> botd_tui::Wanted {
+        let data = Data {
+            shell: &self.shell,
+            thread: self.thread.as_ref(),
+            status: &self.status,
+        };
+        botd_tui::wanted(&self.model, &data)
     }
 
     /// Where `text` is first drawn, from the bottom: the options bar wins
@@ -1579,4 +1589,155 @@ fn an_agent_question_is_answered_from_the_composer_by_option_or_words() {
             },
         }
     );
+}
+
+#[test]
+fn a_tool_opens_in_the_threads_folder_only_where_it_can_run() {
+    use botd_tui::{Folder, Launch, Tools};
+    let mut ui = Ui::new(120, 30);
+    let mut events = running("say hi");
+    events.push(ThreadEvent::ItemRecorded {
+        turn: TURN,
+        item: ItemId::from_u128(3),
+        content: HarnessContent::FileChange {
+            files: vec![botd_client::domain::FileChange {
+                path: format!("{HOME}/notes/plan's.md"),
+                change: botd_client::domain::FileChangeKind::Modify,
+            }],
+        },
+        outcome: None,
+    });
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    ui.keys("<c-x>");
+    assert!(!ui.shows("git"), "no tool is set: {}", ui.screen());
+    ui.keys("<esc>");
+
+    ui.model.tools = Tools {
+        diff: Some("git diff {base} | ydiff -s".to_owned()),
+        git: Some("lazygit".to_owned()),
+        markdown: Some("leaf --watch {file}".to_owned()),
+        files: None,
+    };
+    let root = ui.shell.mirror.as_ref().unwrap().shell.projects[0]
+        .root
+        .clone();
+    ui.model.folders.insert(root.clone(), Folder::Plain);
+    ui.keys("<c-x>");
+    assert!(ui.shows("diff"), "{}", ui.screen());
+    assert!(!ui.shows("git "), "git needs a repository: {}", ui.screen());
+    assert!(ui.shows("markdown"), "{}", ui.screen());
+    ui.keys("<esc>");
+
+    ui.model.folders.insert(root.clone(), Folder::Git);
+    ui.keys("<c-x>g");
+    assert_eq!(
+        ui.effects,
+        [Effect::Tool(Launch {
+            command: "lazygit".to_owned(),
+            folder: root.clone(),
+        })]
+    );
+    ui.keys("<c-x>d");
+    assert_eq!(
+        ui.effects[1],
+        Effect::Tool(Launch {
+            command: "git diff HEAD | ydiff -s".to_owned(),
+            folder: root.clone(),
+        })
+    );
+    ui.keys("<c-x>Prepository");
+    assert!(
+        ui.shows("tools.git"),
+        "the palette finds it: {}",
+        ui.screen()
+    );
+    ui.keys("<esc>");
+
+    // A tool that takes {file} asks for one: a changed file or a typed path.
+    ui.keys("<c-x>m");
+    assert!(ui.shows(" Files "), "{}", ui.screen());
+    assert!(ui.shows("notes/plan's.md"), "{}", ui.screen());
+    ui.keys("<enter>");
+    assert_eq!(
+        ui.effects[2],
+        Effect::Tool(Launch {
+            command: r"leaf --watch 'notes/plan'\''s.md'".to_owned(),
+            folder: root.clone(),
+        })
+    );
+    ui.keys("<c-x>mREADME.md<enter>");
+    assert_eq!(
+        ui.effects[3],
+        Effect::Tool(Launch {
+            command: "leaf --watch 'README.md'".to_owned(),
+            folder: root.clone(),
+        })
+    );
+
+    // A folder that is not on this machine has no tools.
+    ui.model.folders.insert(root, Folder::Absent);
+    ui.keys("<c-x>g<c-x>m");
+    assert_eq!(ui.effects.len(), 4, "{:?}", ui.effects);
+    assert_eq!(ui.model.overlay, None);
+}
+
+#[test]
+fn under_rex_the_picker_opens_a_session_in_a_new_tab() {
+    let mut ui = Ui::new(120, 30);
+    ui.with_session(&running("say hi"));
+    ui.model.host = Host::Rex;
+    assert!(ui.shows("new tab"), "{}", ui.screen());
+    ui.keys("<down><c-t>");
+    assert_eq!(
+        ui.effects,
+        [Effect::NewTab(vec![
+            "bot".to_owned(),
+            "attach".to_owned(),
+            "--thread".to_owned(),
+            THREAD.to_string(),
+        ])]
+    );
+    assert_eq!(ui.model.overlay, None);
+    assert_eq!(ui.model.screen, Screen::Empty, "this tab stays as it was");
+
+    // Without Rex the same key opens it here.
+    ui.model.host = Host::Plain;
+    ui.keys("p");
+    assert!(!ui.shows("new tab"), "{}", ui.screen());
+    ui.keys("<down><c-t>");
+    assert_eq!(ui.effects.len(), 1);
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+}
+
+#[test]
+fn the_terminal_hears_the_tab_name_status_and_resume_command() {
+    let mut ui = Ui::new(120, 30);
+    ui.with_session(&running("say hi"));
+    ui.keys("<down><enter>");
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    shell.threads[0].status = ThreadStatus::Waiting;
+    shell.decisions.push(decision(THREAD));
+    let wanted = ui.wanted();
+    assert_eq!(wanted.tab.as_deref(), Some("say hi"));
+    assert_eq!(
+        wanted.resume,
+        Some(vec![
+            "bot".to_owned(),
+            "attach".to_owned(),
+            "--thread".to_owned(),
+            THREAD.to_string(),
+        ])
+    );
+    let title = "c2F5IGhp"; // "say hi"
+    assert_eq!(
+        wanted.status[0],
+        format!("state=blocked:kind=permission:app=bot:title={title}")
+    );
+    let child = format!(
+        "state=blocked:kind=permission:id=decision/{}:app=bot:title={title}:msg=",
+        REQUEST.to_string().replace('-', "")
+    );
+    assert!(wanted.status[1].starts_with(&child), "{}", wanted.status[1]);
+    assert_eq!(wanted.status.len(), 2);
 }

@@ -611,7 +611,7 @@ fn latest_plan(thread: &Thread) -> Option<&str> {
 }
 
 /// Every file the thread changed, once each, by its latest change.
-fn changed_files(thread: &Thread) -> Vec<(String, FileChangeKind)> {
+pub fn changed_files(thread: &Thread) -> Vec<(String, FileChangeKind)> {
     let mut files: Vec<(String, FileChangeKind)> = Vec::new();
     for item in thread.items() {
         if let ItemContent::Harness(HarnessContent::FileChange { files: changed }) = item.content()

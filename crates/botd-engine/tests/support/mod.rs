@@ -59,6 +59,7 @@ pub fn bot(root: &Path, name: &str, id: BotId, soul: Option<&str>) -> BotDecl {
             options: std::collections::BTreeMap::new(),
         },
         permission_mode: PermissionMode::Auto,
+        follows_defaults: false,
         soul: declaration.soul,
         home: root.join("bots").join(name),
         access: botd_config::schema::Access::none(),

@@ -952,7 +952,7 @@
       "signatures": {
         "crates::botd-config::src::schema::CONFIG": {
           "file": "crates/botd-config/src/schema.rs",
-          "signature_hash": "613d378e031932c59f8ea8c0e1bf698e41691f134f3eb032c95561fcd2b27980"
+          "signature_hash": "258405c1d753af2eff1820f729ce8b9ad3df44187f54cd5c9d0aa2d0b3eaf53e"
         }
       }
     },

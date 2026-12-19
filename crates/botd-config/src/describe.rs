@@ -8,7 +8,7 @@ use toml_edit::Value;
 
 use crate::load::FileKind;
 use crate::paths::{Dir, Location};
-use crate::schema::{Access, Applies, BotFile, DefaultValue, KeyDef, Node, PROJECT, Scope};
+use crate::schema::{Access, Applies, BotFile, DefaultValue, FOLDER, KeyDef, Node, PROJECT, Scope};
 use crate::value::{Kind, ROUTE_KEYS, StrRule, format_duration, format_size};
 
 // ---- JSON Schema ------------------------------------------------------------
@@ -269,9 +269,26 @@ pub fn json_schema(kind: FileKind) -> String {
         FileKind::Bot => "botd bot file",
         FileKind::Preset => "botd preset file",
     };
-    let Json::Obj(fields) = node_schema(kind.schema()) else {
+    let Json::Obj(mut fields) = node_schema(kind.schema()) else {
         unreachable!("file schemas are objects")
     };
+    if kind == FileKind::Config {
+        let mut items = node_schema(&FOLDER);
+        // Only the tables that hold project-scoped keys, as `.botd.toml` has.
+        if let Json::Obj(fields) = &mut items
+            && let Some((_, Json::Obj(properties))) =
+                fields.iter_mut().find(|(k, _)| k == "properties")
+        {
+            properties.retain(|(name, _)| {
+                ["path", "threads", "worktrees", "git"].contains(&name.as_str())
+            });
+        }
+        let folders = obj([("type", s("array")), ("items", items)]);
+        if let Some((_, Json::Obj(properties))) = fields.iter_mut().find(|(k, _)| k == "properties")
+        {
+            properties.push(("folders".to_owned(), folders));
+        }
+    }
     let mut all = vec![
         (
             "$schema".to_owned(),

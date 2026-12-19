@@ -32,7 +32,8 @@ use std::time::Duration;
 
 use botd_domain::{
     BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId, MemoryAnswer,
-    MemoryCall, Mind, ProjectCommand, ProjectId, Sequence, ThreadCommand, ThreadId,
+    MemoryCall, Mind, ProjectCommand, ProjectId, ProjectSelector, Sequence, ThreadCommand,
+    ThreadId,
 };
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
@@ -260,7 +261,20 @@ impl Client {
     }
 
     pub async fn describe_server(&self) -> Result<ServerInfo, CommandError> {
-        match self.request(RequestBody::DescribeServer).await? {
+        self.describe_server_for(None).await
+    }
+
+    /// Asks what the server is, with the defaults a new thread in `project`
+    /// takes. A server that does not know the field answers its global
+    /// defaults.
+    pub async fn describe_server_for(
+        &self,
+        project: Option<ProjectSelector>,
+    ) -> Result<ServerInfo, CommandError> {
+        match self
+            .request(RequestBody::DescribeServer { project })
+            .await?
+        {
             ResponseBody::Server(info) => Ok(info),
             other => Err(unexpected(&other)),
         }

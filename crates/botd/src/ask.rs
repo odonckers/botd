@@ -122,12 +122,11 @@ pub fn ask(args: Ask, flags: &[String]) -> ExitCode {
                 Some(_) => PathBuf::new(),
                 None => project_folder(None).map_err(fail)?,
             };
-            let look = botd_tui::Look::from_env(config.tui.border, config.tui.panes);
             return botd_tui::run_on(
                 client,
                 home.to_string_lossy().into_owned(),
                 Some(thread),
-                look,
+                botd_tui::Setup::from_config(&config),
             )
             .await
             .map_err(|e| fail(format!("the terminal failed: {e}")));
@@ -161,13 +160,23 @@ async fn start(
     here: bool,
     question: &str,
 ) -> Result<(ThreadId, Option<String>), Failed> {
-    let info = client.describe_server().await.map_err(fail)?;
-    let mut settings = settings(config, paths, &info).map_err(fail)?;
-    let root = if here || config.ask.run_in == AskIn::Here {
+    let mut info = client.describe_server().await.map_err(fail)?;
+    let in_project = here || config.ask.run_in == AskIn::Here;
+    let root = if in_project {
         project_folder(None).map_err(fail)?
     } else {
         PathBuf::from(&info.asks)
     };
+    if in_project {
+        // A folder's settings may pick the profile an ask in it runs on.
+        info = client
+            .describe_server_for(Some(botd_client::domain::ProjectSelector::Path {
+                path: root.to_string_lossy().into_owned(),
+            }))
+            .await
+            .map_err(fail)?;
+    }
+    let mut settings = settings(config, paths, &info).map_err(fail)?;
     if here {
         settings.tools = settings.tools.with(ToolKind::Read);
     }

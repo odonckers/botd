@@ -408,11 +408,13 @@ dependencies = [
 name = "botd-tui"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "botd-client",
  "botd-config",
  "botd-domain",
  "ratatui",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "unicode-width",
  "uuid",

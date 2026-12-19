@@ -82,8 +82,12 @@ pub enum RequestBody {
     },
     /// Ends a subscription. No frame for it follows the response.
     Unsubscribe { subscription: SubscriptionId },
-    /// Asks what the server is and what it offers.
-    DescribeServer,
+    /// Asks what the server is and what it offers. With `project`, the
+    /// defaults are the ones a new thread in that project takes.
+    DescribeServer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectSelector>,
+    },
     /// Sends a command to a thread. A command id the server has seen
     /// returns the first outcome and changes nothing, so a command whose
     /// outcome is unknown is retried with the same id.

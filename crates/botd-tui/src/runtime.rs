@@ -1,8 +1,10 @@
 //! The runtime: the terminal, the event loop and the effects.
 
+use std::fmt::Write as _;
 use std::io::{self, Stdout};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use botd_client::domain::{
     ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
@@ -24,18 +26,38 @@ use tokio::sync::mpsc;
 
 use crate::model::{Command, Data, Effect, Event, Model};
 use crate::theme::Look;
+use crate::tools::{Folder, Launch, Tools};
 
 /// How often a working task's spinner turns.
-const SPIN: std::time::Duration = std::time::Duration::from_millis(100);
+const SPIN: Duration = Duration::from_millis(100);
 
 /// Whether the terminal took the keyboard protocol that reports
 /// shift-enter, so it is undone on the way out.
 static ENHANCED_KEYS: AtomicBool = AtomicBool::new(false);
 
+/// What the TUI reads from the configuration at start.
+#[derive(Clone, Debug)]
+pub struct Setup {
+    pub look: Look,
+    pub tools: Tools,
+    /// Use Rex where it is found (`tui.rex = "auto"`).
+    pub rex: bool,
+}
+
+impl Setup {
+    pub fn from_config(config: &botd_config::Config) -> Self {
+        Self {
+            look: Look::from_env(config.tui.border, config.tui.panes),
+            tools: Tools::from_config(&config.tools),
+            rex: config.tui.rex == botd_config::value::Rex::Auto,
+        }
+    }
+}
+
 /// Runs the TUI on `client` until the user quits. `home` is the project
 /// folder offered first for a new session.
-pub async fn run(client: Client, home: String, look: Look) -> io::Result<()> {
-    run_on(client, home, None, look).await
+pub async fn run(client: Client, home: String, setup: Setup) -> io::Result<()> {
+    run_on(client, home, None, setup).await
 }
 
 /// Runs the TUI with `thread` on screen, or with the picker open when
@@ -44,7 +66,7 @@ pub async fn run_on(
     client: Client,
     home: String,
     thread: Option<ThreadId>,
-    look: Look,
+    setup: Setup,
 ) -> io::Result<()> {
     let mut terminal = Screen::enter()?;
     let (events, mut inbox) = mpsc::unbounded_channel();
@@ -55,7 +77,12 @@ pub async fn run_on(
     let mut followed: Option<(ThreadId, Subscription<ThreadMirror>)> = None;
     let size = terminal.0.size()?;
     let mut model = Model::new(home, (size.width, size.height));
-    model.look = look;
+    model.look = setup.look;
+    model.tools = setup.tools;
+    let mut terminal_link = Link::detect(setup.rex);
+    if terminal_link.rex {
+        model.host = crate::model::Host::Rex;
+    }
     if let Some(thread) = thread {
         model.screen = crate::Screen::Thread(thread);
         model.overlay = None;
@@ -79,9 +106,14 @@ pub async fn run_on(
                 thread: thread_view.as_deref(),
                 status: &connection,
             };
+            if let Some(folder) = crate::tools::folder(&model, &data) {
+                let found = look_at(&folder);
+                model.folders.insert(folder, found);
+            }
             terminal
                 .0
                 .draw(|frame| crate::view::render(frame, &model, &data))?;
+            terminal_link.sync(crate::rex::wanted(&model, &data));
             crate::view::animating(&model, &data)
         };
         let event = tokio::select! {
@@ -113,23 +145,196 @@ pub async fn run_on(
             (effects, projects)
         };
         for effect in effects {
-            perform(&client, effect, &events, &projects);
+            match effect {
+                Effect::Tool(launch) if terminal_link.rex => {
+                    split(launch, &events);
+                }
+                Effect::Tool(launch) => {
+                    if let Err(reason) = hand_over(&mut terminal, launch).await {
+                        let _ = events.send(Event::Failed(reason));
+                    }
+                    // Leaving the screen cleared the status, and the tool
+                    // may have replaced the resume record: say both again.
+                    terminal_link.forget();
+                }
+                Effect::NewTab(argv) => new_tab(argv, &events),
+                effect => perform(&client, effect, &events, &projects),
+            }
         }
         if model.quit {
+            // The person quit: nothing to bring back after a restart.
+            terminal_link.quit();
             break;
         }
     }
     Ok(())
 }
 
+/// The terminal's tab, status and resume record, kept in step with the
+/// screen. Rex features need Rex; the resume record needs only a terminal
+/// that gave this process an `OSC7577_TOKEN`.
+struct Link {
+    rex: bool,
+    token: Option<String>,
+    sent: crate::rex::Wanted,
+}
+
+impl Link {
+    fn detect(allowed: bool) -> Self {
+        let rex = allowed && std::env::var_os("REX_BLOCK").is_some_and(|v| !v.is_empty());
+        let token = std::env::var(TOKEN).ok().filter(|t| {
+            (22..=64).contains(&t.len())
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        });
+        Self {
+            rex,
+            token,
+            sent: crate::rex::Wanted::default(),
+        }
+    }
+
+    /// Tells the terminal what changed since the last call.
+    fn sync(&mut self, wanted: crate::rex::Wanted) {
+        if self.rex
+            && wanted.tab != self.sent.tab
+            && let Some(tab) = &wanted.tab
+        {
+            rex(&["window", "rename", tab]);
+        }
+        if self.rex && wanted.status != self.sent.status {
+            let mut out = String::from("\x1b]7501;state=clear\x1b\\");
+            for body in &wanted.status {
+                let _ = write!(out, "\x1b]7501;{body}\x1b\\");
+            }
+            write_out(&out);
+            STATUS_SET.store(!wanted.status.is_empty(), Ordering::SeqCst);
+        }
+        if wanted.resume != self.sent.resume
+            && let Some(argv) = &wanted.resume
+        {
+            self.resume(Some(argv));
+        }
+        self.sent = wanted;
+    }
+
+    fn resume(&self, argv: Option<&[String]>) {
+        let Some(token) = &self.token else { return };
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let body = crate::rex::resume_report(std::process::id(), time, argv, token);
+        write_out(&format!("\x1b]7577;{body}\x1b\\"));
+    }
+
+    fn forget(&mut self) {
+        self.sent.resume = None;
+        self.sent.status = Vec::new();
+    }
+
+    fn quit(&self) {
+        self.resume(None);
+    }
+}
+
+/// Opens a tool in a Rex split on the right of this block.
+fn split(launch: Launch, events: &mpsc::UnboundedSender<Event>) {
+    let Launch { command, folder } = launch;
+    run_rex(
+        vec![
+            "split".into(),
+            "--cwd".into(),
+            folder,
+            "--".into(),
+            "sh".into(),
+            "-c".into(),
+            command,
+        ],
+        events.clone(),
+    );
+}
+
+/// Opens `argv` in a new Rex tab.
+fn new_tab(argv: Vec<String>, events: &mpsc::UnboundedSender<Event>) {
+    let mut words: Vec<String> = vec!["run".into(), "--".into()];
+    words.extend(argv);
+    run_rex(words, events.clone());
+}
+
+/// The variable a terminal sets for the Program Resume Protocol.
+const TOKEN: &str = "OSC7577_TOKEN";
+
+/// A status record was set, so leaving clears it.
+static STATUS_SET: AtomicBool = AtomicBool::new(false);
+
+/// Writes escape sequences between frames.
+fn write_out(text: &str) {
+    use std::io::Write as _;
+    let mut out = io::stdout();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+}
+
+/// Runs `rex` with `args` in the background, ignoring its output.
+fn rex(args: &[&str]) {
+    run_rex(args.iter().map(|&a| a.to_owned()).collect(), None);
+}
+
+/// Runs `rex` with `args` in the background, reporting a failure as a
+/// notice when `events` is given.
+fn run_rex(args: Vec<String>, events: impl Into<Option<mpsc::UnboundedSender<Event>>>) {
+    let events = events.into();
+    tokio::task::spawn_blocking(move || {
+        let outcome = std::process::Command::new("rex")
+            .args(&args)
+            .env_remove(TOKEN)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output();
+        let failure = match outcome {
+            Ok(out) if out.status.success() => return,
+            Ok(out) => format!(
+                "`rex {}` failed: {}",
+                args.first().map_or("", String::as_str),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => format!("running rex failed: {e}"),
+        };
+        if let Some(events) = events {
+            let _ = events.send(Event::Failed(failure));
+        }
+    });
+}
+
 fn signal(kind: tokio::signal::unix::SignalKind) -> io::Result<tokio::signal::unix::Signal> {
     tokio::signal::unix::signal(kind)
 }
 
+/// Asks the input thread to stop reading, so a tool gets the keys.
+static PAUSED: AtomicBool = AtomicBool::new(false);
+/// The input thread is not reading.
+static PARKED: AtomicBool = AtomicBool::new(false);
+/// How long the input thread waits for a key before it looks at
+/// [`PAUSED`] again.
+const INPUT_POLL: Duration = Duration::from_millis(50);
+
 /// Reads terminal input on its own thread, which blocks, and forwards it.
+/// It stops reading while a tool has the terminal.
 fn read_input(events: mpsc::UnboundedSender<Event>) {
     std::thread::spawn(move || {
         loop {
+            if PAUSED.load(Ordering::SeqCst) {
+                PARKED.store(true, Ordering::SeqCst);
+                std::thread::sleep(INPUT_POLL);
+                continue;
+            }
+            PARKED.store(false, Ordering::SeqCst);
+            match event::poll(INPUT_POLL) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(_) => return,
+            }
             let event = match event::read() {
                 Ok(event::Event::Key(key)) => Event::Key(key),
                 Ok(event::Event::Mouse(mouse)) => Event::Mouse(mouse),
@@ -145,6 +350,48 @@ fn read_input(events: mpsc::UnboundedSender<Event>) {
     });
 }
 
+/// What is at `folder` on this machine.
+fn look_at(folder: &str) -> Folder {
+    let path = Path::new(folder);
+    if !path.is_dir() {
+        Folder::Absent
+    } else if path.join(".git").exists() {
+        Folder::Git
+    } else {
+        Folder::Plain
+    }
+}
+
+/// Gives the whole terminal to a tool until it exits, then takes it back.
+/// The terminal is restored to the TUI's modes however the tool exits.
+async fn hand_over(terminal: &mut Screen, launch: Launch) -> Result<(), String> {
+    PAUSED.store(true, Ordering::SeqCst);
+    while !PARKED.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    restore();
+    let Launch { command, folder } = launch;
+    let shown = command.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&command)
+            .current_dir(&folder)
+            .env_remove(TOKEN)
+            .status()
+    })
+    .await;
+    let entered = terminal.modes();
+    PAUSED.store(false, Ordering::SeqCst);
+    entered.map_err(|e| format!("taking the terminal back failed: {e}"))?;
+    match status {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) => Err(format!("`{shown}` exited with {status}")),
+        Ok(Err(e)) => Err(format!("`{shown}` could not start: {e}")),
+        Err(e) => Err(format!("`{shown}` failed: {e}")),
+    }
+}
+
 /// The terminal in full-screen raw mode, restored when dropped and on a
 /// panic.
 struct Screen(Terminal<CrosstermBackend<Stdout>>);
@@ -156,6 +403,22 @@ impl Screen {
             restore();
             previous(info);
         }));
+        let mut screen = Self(Terminal::new(CrosstermBackend::new(io::stdout()))?);
+        screen.modes()?;
+        Ok(screen)
+    }
+
+    /// Puts the terminal in the TUI's modes and has the next frame draw
+    /// every cell, as at start and after a tool gives the terminal back.
+    fn modes(&mut self) -> io::Result<()> {
+        if let Err(e) = Self::enter_modes() {
+            restore();
+            return Err(e);
+        }
+        self.0.clear()
+    }
+
+    fn enter_modes() -> io::Result<()> {
         enable_raw_mode()?;
         execute!(io::stdout(), EnterAlternateScreen)?;
         // Optional: without them keys still reach every action.
@@ -173,13 +436,7 @@ impl Screen {
         {
             ENHANCED_KEYS.store(true, Ordering::SeqCst);
         }
-        match Terminal::new(CrosstermBackend::new(io::stdout())) {
-            Ok(terminal) => Ok(Self(terminal)),
-            Err(e) => {
-                restore();
-                Err(e)
-            }
-        }
+        Ok(())
     }
 }
 
@@ -191,6 +448,9 @@ impl Drop for Screen {
 }
 
 fn restore() {
+    if STATUS_SET.swap(false, Ordering::SeqCst) {
+        write_out("\x1b]7501;state=clear\x1b\\");
+    }
     if ENHANCED_KEYS.swap(false, Ordering::SeqCst) {
         let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
     }
@@ -274,6 +534,8 @@ fn perform(
                 let _ = events.send(event);
             });
         }
+        // The event loop hands the terminal over itself.
+        Effect::Tool(_) | Effect::NewTab(_) => {}
     }
 }
 
@@ -297,16 +559,19 @@ async fn start(
     projects: &[ProjectSummary],
 ) -> Result<ThreadId, String> {
     // Asked each time: the defaults are live configuration.
+    let root = resolve(root)?;
+    let root_text = root.to_string_lossy().into_owned();
+    // The folder's settings may pick the profile, so ask for the project's.
     let server = client
-        .describe_server()
+        .describe_server_for(Some(botd_client::domain::ProjectSelector::Path {
+            path: root_text.clone(),
+        }))
         .await
         .map_err(|e| format!("asking the server for its defaults failed: {e}"))?;
     let profile = server
         .defaults
         .profile
         .ok_or("the server has no profile to run a session on")?;
-    let root = resolve(root)?;
-    let root_text = root.to_string_lossy().into_owned();
     let project = if let Some(known) = projects.iter().find(|p| Path::new(&p.root) == root) {
         known.id
     } else {
