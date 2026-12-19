@@ -1,6 +1,6 @@
 ---
 title: Bots for a household
-description: "Where botd is going: a family's bots on a home server, running on inference you chose, with rules you wrote and a record you can read, so you can trust them with real parts of home life."
+description: "Where botd is going: a family's bots on a home server, on inference you chose, with rules you wrote and a record you can read."
 ---
 
 > **Partly built.** One person's bots on a home server, on a provider you chose, with access rules, approvals and the activity log, work today. Family members as people a bot knows, and a phone app to talk from, come later. [What works today](#what-works-today) has the detail.

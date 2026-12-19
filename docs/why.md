@@ -1,6 +1,6 @@
 ---
 title: Why a daemon
-description: "botd runs agents as a service of the operating system, on inference you choose, open to anyone through published protocols, with memory owned by the people whose data it is."
+description: "botd runs agents as a service of the system, on inference you choose, open through published protocols, with memory owned by whoever owns the data."
 ---
 
 We think AI agents will soon be as basic to a computer as files, networks and printers. Today each agent lives inside one app. Its threads, its memory and what it knows about you stay in that app, and other programs cannot reach them. We think agents should be part of the operating system instead: a service any person, program or other agent can reach, through protocols anyone can read and build on.
