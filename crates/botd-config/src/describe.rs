@@ -8,9 +8,7 @@ use toml_edit::Value;
 
 use crate::load::FileKind;
 use crate::paths::{Dir, Location};
-use crate::schema::{
-    Access, Applies, BotFile, DefaultValue, FOLDER, KeyDef, Node, PROJECT, Scope,
-};
+use crate::schema::{Access, Applies, BotFile, DefaultValue, FOLDER, KeyDef, Node, PROJECT, Scope};
 use crate::value::{
     Kind, KindedTable, NOTIFIERS, ROUTES, StrRule, TableKey, format_duration, format_size,
 };

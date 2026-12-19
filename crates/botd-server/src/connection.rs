@@ -421,36 +421,45 @@ async fn request(
             None => no_origin(id),
         },
         RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
-        RequestBody::ReportPresence { presence, viewing } => {
-            let outbox = outbox.clone();
-            let _ = context.hub.send(hub::Msg::Presence {
+        body @ (RequestBody::ReportPresence { .. }
+        | RequestBody::RegisterNotifier { .. }
+        | RequestBody::UnregisterNotifier) => respond(notify(context, conn, outbox, body)),
+    }
+}
+
+/// A front end's presence report or notifier registration, handed to the
+/// hub's router. The router answers nothing, so the reply is immediate.
+fn notify(context: &Context, conn: ConnId, outbox: &Outbox, body: RequestBody) -> ResponseBody {
+    let outbox = outbox.clone();
+    let (msg, answer) = match body {
+        RequestBody::ReportPresence { presence, viewing } => (
+            hub::Msg::Presence {
                 conn,
                 outbox,
                 presence,
                 viewing,
-            });
-            respond(ResponseBody::PresenceReported)
-        }
-        RequestBody::RegisterNotifier { events } => {
-            let outbox = outbox.clone();
-            let events = Some(EventFilter::from(events));
-            let _ = context.hub.send(hub::Msg::Notifier {
+            },
+            ResponseBody::PresenceReported,
+        ),
+        RequestBody::RegisterNotifier { events } => (
+            hub::Msg::Notifier {
                 conn,
                 outbox,
-                events,
-            });
-            respond(ResponseBody::NotifierRegistered)
-        }
-        RequestBody::UnregisterNotifier => {
-            let outbox = outbox.clone();
-            let _ = context.hub.send(hub::Msg::Notifier {
+                events: Some(EventFilter::from(events)),
+            },
+            ResponseBody::NotifierRegistered,
+        ),
+        _ => (
+            hub::Msg::Notifier {
                 conn,
                 outbox,
                 events: None,
-            });
-            respond(ResponseBody::NotifierUnregistered)
-        }
-    }
+            },
+            ResponseBody::NotifierUnregistered,
+        ),
+    };
+    let _ = context.hub.send(msg);
+    answer
 }
 
 /// What a request that changes something does, for `by`, the origin the
