@@ -1,6 +1,6 @@
 ---
 title: Run botd in Docker
-description: Run botd, its database and botd-mem with Docker Compose on a NAS or any always-on machine, give its bots a model provider, and reach it from your other machines.
+description: Run botd, its database and botd-mem in Docker Compose on a NAS or any always-on machine, give its bots a model provider, and reach it from your other machines.
 ---
 
 Run botd with Docker Compose on a machine you would rather not install software on, such as a NAS. The stack is two containers made from one image: `botd`, which runs its own PostgreSQL inside it, and `botd-mem`, the [memory server](https://github.com/odonckers/botd-mem). Its bots think with a model provider you choose, such as Mistral or any OpenAI-compatible service. Nothing in the image needs Claude Code or a sign-in.

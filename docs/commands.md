@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: "Every command botd installs: what each one does, the options it takes, and an example you can copy and run."
+description: "Every command the botd binary takes: what each one does, the options it takes, and an example you can copy and run in your shell."
 ---
 
 botd installs one program. `botd serve` runs the daemon, and every other command on this page is a client of it. The terminal UI is a program of its own, [botui](https://github.com/odonckers/botd-tui), and the memory server, [botd-mem](https://github.com/odonckers/botd-mem), has its own repository and its own commands.
