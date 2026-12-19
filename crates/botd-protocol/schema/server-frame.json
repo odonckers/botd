@@ -1896,6 +1896,23 @@
           ]
         },
         {
+          "description": "A task that others of the bot's tasks come after ended: they may\nstart or finish now, or wait on a task that will never be done.",
+          "type": "object",
+          "properties": {
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "task_order"
+            }
+          },
+          "required": [
+            "type",
+            "task"
+          ]
+        },
+        {
           "description": "A thought the person handed to the bot, which the bot is to file.\n`capture` names it on the bot's stream.",
           "type": "object",
           "properties": {
@@ -2598,6 +2615,21 @@
         }
       ]
     },
+    "OrderKind": {
+      "description": "What a task waits for from a task it comes after. Only a task that is\ndone lets it go.",
+      "oneOf": [
+        {
+          "description": "The task, and every task below it, gets no worker and hands off no\npart of itself until the other task is done.",
+          "type": "string",
+          "const": "start_after"
+        },
+        {
+          "description": "The task is worked on beside the other task, and is reported done\nonly once the other task is done.",
+          "type": "string",
+          "const": "finish_after"
+        }
+      ]
+    },
     "Origin": {
       "description": "Where a fact came from: who wrote it, how it came in, and whom the\nauthor acts for.\n\nOnly the daemon makes one, from what it authenticated, through\n`Identity`. The fields are private and the constructors keep them\nconsistent: the author is never in its own `on_behalf_of`, the daemon is\nnever in it, an address is in it once, and it is never longer than\n`MAX_CHAIN`.",
       "type": "object",
@@ -3203,6 +3235,74 @@
             "type",
             "task",
             "open"
+          ]
+        },
+        {
+          "description": "The task, or a task above it, comes after tasks that are not done.\n`waiting_on` lists them.",
+          "type": "object",
+          "properties": {
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "task_waiting"
+            },
+            "waiting_on": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TaskId"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "waiting_on"
+          ]
+        },
+        {
+          "description": "The link would join a task to itself, its own ancestor or subtask, or\nclose a loop of tasks that wait on each other.",
+          "type": "object",
+          "properties": {
+            "after": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "order_loop"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "after"
+          ]
+        },
+        {
+          "description": "The task already comes after as many tasks as it may.",
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "task": {
+              "$ref": "#/$defs/TaskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "too_many_links"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "limit"
           ]
         },
         {
@@ -4712,6 +4812,13 @@
       "description": "One task in full, as `read_task` answers.",
       "type": "object",
       "properties": {
+        "before": {
+          "description": "The ids of the tasks that come after this one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskId"
+          }
+        },
         "brief": {
           "description": "The prompt the task was filed with.",
           "type": "string"
@@ -4756,6 +4863,22 @@
       "description": "A task: a described chunk of work that one bot owns. It lives on the\nbot's stream.",
       "type": "string",
       "format": "uuid"
+    },
+    "TaskLink": {
+      "description": "A task another one comes after, and what it waits for.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/OrderKind",
+          "default": "start_after"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "required": [
+        "task"
+      ]
     },
     "TaskPhase": {
       "description": "Where a task is in its life.\n\n```text\nqueued --the bot reads it--> working --reported done--> done\nqueued | working --reported failed, or the bot is removed--> failed\nqueued | working --cancelled, or a parent failed or was cancelled--> cancelled\n```",
@@ -4832,6 +4955,13 @@
       "description": "A task as the shell shows it. The server derives it from the bot's\nevents and the events of the task's threads; no command writes it.",
       "type": "object",
       "properties": {
+        "after": {
+          "description": "The tasks this one comes after, and what it waits for from each.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskLink"
+          }
+        },
         "bot": {
           "description": "The bot that owns the task.",
           "$ref": "#/$defs/BotId"
@@ -4897,6 +5027,13 @@
         "updated_at": {
           "description": "The time of the task's latest event or of the latest event of one of\nits threads, to the millisecond. A thread's event that changes nothing\nelse of the summary is not sent as a change.",
           "$ref": "#/$defs/Timestamp"
+        },
+        "waiting_on": {
+          "description": "The links that still hold the task back: its own to tasks that are\nnot done, and the `start_after` links of the tasks above it. Empty\nonce the task has ended.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskLink"
+          }
         }
       },
       "required": [

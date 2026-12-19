@@ -557,12 +557,14 @@ async fn change(context: &Context, id: CallId, by: Origin, body: RequestBody) ->
             bot,
             project,
             title,
+            after,
         } => {
             let draft = tasks::Draft {
                 prompt,
                 bot,
                 project,
                 title,
+                after,
             };
             tasks::submit(context, id, by, command_id, draft).await
         }
@@ -844,6 +846,7 @@ mod tests {
         let task = TaskId::from_u128(1);
         let read = RequestBody::ReadTask { task };
         let submit = RequestBody::SubmitTask {
+            after: Vec::new(),
             command_id: CommandId::from_u128(2),
             prompt: "x".to_owned(),
             bot: None,

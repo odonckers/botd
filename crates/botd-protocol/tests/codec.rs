@@ -280,6 +280,7 @@ fn the_task_requests_read_as_the_frames_page_writes_them() {
             r#"{"type":"request","id":13,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","bot":"chief","project":{"kind":"path","path":"/home/me/botd"},"prompt":"Add a --json flag to bot bots."}}"#
         ),
         RequestBody::SubmitTask {
+            after: Vec::new(),
             command_id: command,
             prompt: "Add a --json flag to bot bots.".to_owned(),
             bot: Some(BotName::new("chief").unwrap()),
@@ -295,6 +296,7 @@ fn the_task_requests_read_as_the_frames_page_writes_them() {
             r#"{"type":"request","id":1,"body":{"method":"submit_task","command_id":"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f","prompt":"x","project":{"kind":"name","name":"botd"},"title":"X"}}"#
         ),
         RequestBody::SubmitTask {
+            after: Vec::new(),
             command_id: command,
             prompt: "x".to_owned(),
             bot: None,

@@ -366,6 +366,7 @@ pub fn submit_as(
     project: Option<botd_protocol::ProjectSelector>,
 ) -> RequestBody {
     RequestBody::SubmitTask {
+        after: Vec::new(),
         command_id,
         prompt: prompt.to_owned(),
         bot: bot.map(|b| botd_domain::BotName::new(b).unwrap()),

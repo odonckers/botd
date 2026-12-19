@@ -153,6 +153,7 @@ fn started_task() -> Log {
         spec: spec(),
     });
     log.bot(&BotEngineCommand::SubmitTask {
+        after: Vec::new(),
         task: TASK,
         title: "Build it".to_owned(),
         brief: "Build the thing.".to_owned(),
@@ -346,6 +347,8 @@ fn a_workers_events_that_only_move_the_time_are_kept_but_not_sent() {
     );
     assert_eq!(
         TaskSummary {
+            after: Vec::new(),
+            waiting_on: Vec::new(),
             updated_at: before.updated_at,
             ..after.clone()
         },

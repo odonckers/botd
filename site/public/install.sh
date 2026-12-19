@@ -157,7 +157,7 @@ main() {
       ;;
   esac
 
-  say "if botd runs as a user service, run 'botd service install' again so it starts this version"
+  say "if botd runs as a user service, run 'botd service restart' so it starts this version"
   say "next: run 'bot'. Docs: https://botd.sh"
 }
 

@@ -4,7 +4,8 @@
 pub use botd_domain::JournalKind;
 use botd_domain::{
     BotId, DecisionId, DecisionKind, ModelSelection, PermissionMode, ProfileId, ProjectId,
-    RequestDetails, RequestId, TaskId, TaskPhase, ThreadId, ThreadOrigin, Timestamp, Tools, TurnId,
+    RequestDetails, RequestId, TaskId, TaskLink, TaskPhase, ThreadId, ThreadOrigin, Timestamp,
+    Tools, TurnId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -75,6 +76,14 @@ pub struct TaskSummary {
     /// has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
+    /// The tasks this one comes after, and what it waits for from each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<TaskLink>,
+    /// The links that still hold the task back: its own to tasks that are
+    /// not done, and the `start_after` links of the tasks above it. Empty
+    /// once the task has ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on: Vec<TaskLink>,
     /// The sum of `open_decisions` over the task's threads.
     pub open_decisions: u32,
     /// Whether anything of the task waits on the user.
@@ -123,6 +132,9 @@ pub struct TaskDetail {
     pub outcome: Option<TaskResult>,
     /// The ids of the task's direct subtasks.
     pub subtasks: Vec<TaskId>,
+    /// The ids of the tasks that come after this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<TaskId>,
 }
 
 /// A thread as the shell shows it, without its transcript.

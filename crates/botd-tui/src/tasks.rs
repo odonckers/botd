@@ -8,7 +8,7 @@
 //! reads the mirrors for that; the pane, the task menu and the details draw
 //! what it returns.
 
-use botd_client::domain::{BotId, TaskId, TaskPhase};
+use botd_client::domain::{BotId, OrderKind, TaskId, TaskPhase};
 use botd_client::domain::{
     FileChangeKind, HarnessContent, Item, ItemContent, ItemId, ItemResult, ItemStatus,
     PermissionMode, Thread, ThreadId,
@@ -244,13 +244,34 @@ fn task_card(shell: &ShellSnapshot, task: &TaskSummary, standing: Option<ThreadI
         id: CardId::Task(task.id),
         title: task.title.clone(),
         state: State::of_task(task),
-        doing: task
-            .doing
-            .clone()
+        doing: waits(shell, task)
+            .or_else(|| task.doing.clone())
             .unwrap_or_else(|| State::of_task(task).label().to_owned()),
         chat: task.threads.first().copied().or(standing),
         roots: task_tree(shell, task),
     }
+}
+
+/// What holds a task back, in a line: the first task it waits on, and
+/// how many more. A task waits to start before it waits to finish.
+fn waits(shell: &ShellSnapshot, task: &TaskSummary) -> Option<String> {
+    let first = task
+        .waiting_on
+        .iter()
+        .find(|l| l.kind == OrderKind::StartAfter)
+        .or_else(|| task.waiting_on.first())?;
+    let what = match first.kind {
+        OrderKind::StartAfter => "waits to start on",
+        OrderKind::FinishAfter => "waits to finish on",
+    };
+    let title = shell
+        .task(first.task)
+        .map_or_else(|| first.task.to_string(), |t| t.title.clone());
+    let more = match task.waiting_on.len() - 1 {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some(format!("{what} {title}{more}"))
 }
 
 const fn open(phase: TaskPhase) -> bool {
@@ -577,6 +598,27 @@ fn task_details(
                 &format!("{} decisions", task.open_decisions),
                 theme::attention(),
             );
+        }
+        if !task.after.is_empty() {
+            out.heading("After");
+            for link in &task.after {
+                let other = shell.and_then(|s| s.task(link.task));
+                let title = other.map_or_else(|| link.task.to_string(), |t| t.title.clone());
+                let (mark, style) = other.map_or(("?", dim()), |t| State::of_task(t).mark(0));
+                let held = task.waiting_on.iter().any(|w| w.task == link.task);
+                let kind = match link.kind {
+                    OrderKind::StartAfter => "start after",
+                    OrderKind::FinishAfter => "finish after",
+                };
+                out.lines.push(Line::from(vec![
+                    Span::styled(format!("{mark} "), style),
+                    Span::styled(
+                        format!("{kind}  "),
+                        if held { theme::attention() } else { dim() },
+                    ),
+                    Span::raw(title),
+                ]));
+            }
         }
     }
     out.heading("Threads");

@@ -101,6 +101,10 @@ pub(crate) enum Kind {
     /// `HandedOffEnded` on a bot: its standing thread reads how the task it
     /// handed over ended.
     HandedReport,
+    /// A task ended on a bot that other open tasks come after: its standing
+    /// thread reads which may start or finish now, or wait on a task that
+    /// will never be done.
+    OrderReport,
 }
 
 impl Kind {
@@ -124,6 +128,7 @@ impl Kind {
             Self::HandOff => "bot.hand_off",
             Self::HandBack => "bot.hand_back",
             Self::HandedReport => "inbox.handed",
+            Self::OrderReport => "inbox.order",
         }
     }
 
@@ -153,6 +158,7 @@ impl Kind {
             Self::HandOff,
             Self::HandBack,
             Self::HandedReport,
+            Self::OrderReport,
         ]
         .into_iter()
         .find(|k| k.name() == name)
@@ -477,6 +483,10 @@ pub(crate) fn bot_owed(
                 }
                 if let Some(thread) = standing {
                     owed.push(acting.effect(thread, Kind::WithdrawTask, Subject::Task(*task)));
+                }
+                let waited_on = before.bot().is_some_and(|b| !b.before(*task).is_empty());
+                if let (Some(thread), true) = (standing, waited_on) {
+                    owed.push(acting.effect(thread, Kind::OrderReport, Subject::Task(*task)));
                 }
                 owed.extend(
                     workers_of(*task).into_iter().map(|worker| {

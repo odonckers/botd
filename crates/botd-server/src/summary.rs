@@ -110,8 +110,14 @@ impl Shell {
                 // A bot's tasks are on its stream, and stay when it is
                 // removed: they end with it, and are history. An event
                 // moves the task it names.
+                // What a task waits on is read through its links, so the
+                // tasks held through it move with it.
                 if let Some(task) = event.task() {
                     self.task(model, *bot, task, Cause::Record, &mut out);
+                    let held = model.bot(*bot).map(|b| b.held_through(task));
+                    for other in held.into_iter().flatten() {
+                        self.task(model, *bot, other, Cause::Record, &mut out);
+                    }
                 }
             }
             Event::Thread { thread, .. } => {
@@ -276,6 +282,7 @@ impl Shell {
                 .filter(|t| t.parent() == Some(id))
                 .map(Task::id)
                 .collect(),
+            before: bot.before(id),
         })
     }
 }
@@ -309,6 +316,12 @@ impl Shell {
             doing: task.doing().map(str::to_owned),
             parent: task.parent(),
             project: task.project(),
+            after: task.after().collect(),
+            waiting_on: if task.phase().is_open() {
+                bot.waiting_on(task.id())
+            } else {
+                Vec::new()
+            },
             open_decisions,
             needs_user: open_decisions > 0,
             threads: threads.iter().map(|t| t.id()).collect(),

@@ -21,6 +21,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Quick questions | `bot ask`, and resuming any session by id. `tools` in a preset is honored by the Claude Code harness only. | [`bot ask`](./docs/commands.md#bot-ask) |
 | Bots | chief written on the first start, bot files, standing threads, souls, and a priming before every turn. | [Architecture](./docs/concepts.md#bots), [Souls](./docs/souls.md) |
 | Tasks | `bot run`, `bot capture`, `bot decide`, `bot tasks` and `bot task`, worker threads, subtasks and decisions an agent raises. | [`bot run`](./docs/commands.md#bot-run) |
+| Task order | `start_after` and `finish_after` links between a bot's tasks, set with `bot run --after`, `bot task --after` or the `order_task` tool, and a message to the bot when a task it waits on ends. | [Task order](./docs/concepts.md#task-order) |
 | Bots working together | `[access]` rules, `max_hops`, `ask_before` approvals answered with `bot decide`, and the agent tools `list_bots`, `message_bot`, `hand_off_task`, `escalate` and `create_bot`. | [Access](./docs/configuration.md#access), [Bots working together](./docs/concepts.md#bots-working-together) |
 | Plain sessions for bots | `sessions` in `[access]`: a bot opens plain sessions with `bot new` (at most three open at a time) and lists the newest hundred with `bot sessions`, in no wider a permission mode than its own. With `sessions = "start"` it reads, messages and stops the sessions it opened with `bot session show`, `send` and `stop`, and with `manage` any plain session. `start_session`, `read_session`, `message_session` and `stop_session` in `ask_before` hold each step. `ask_before` in a preset holds steps in the workers a bot starts from it with `preset` in `start_worker`. | [Access](./docs/configuration.md#access), [Presets](./docs/configuration.md#preset-files) |
 | Notifications | The daemon tells the front end in use when something waits on you, else the system's notifications, a command such as ntfy, or a signed webhook, in `[notify]`. The TUI reports focus and shows what it is sent; any front end can report presence or register as a notifier over the wire. | [Configuration](./docs/configuration.md#notify), [Notifications](./docs/specs/wire/notifications.md) |
@@ -45,7 +46,6 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Feature | Milestone | Docs |
 | --- | --- | --- |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
-| Task order: a task that starts or finishes after another | 5 | [Task order](./plans/task-order.md) |
 | Routines, webhooks and scripts | 6 | |
 | Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
 | Bitloop, botd's agent loop as a library, with Swift bindings | 7, started early | [Bitloop](./plans/bitloop.md) |
@@ -315,7 +315,7 @@ You keep a tab per bot, and your own tools open beside it.
 
 Work stays attached to its task, tasks run in the order they name, and finished tasks stay searchable.
 
-- Task order: `start_after` and `finish_after` links between a bot's tasks, the gates they hold on workers, hand-offs and reports, the message to the bot when a task is free, the `order_task` tool and wire command, and `bot run --after` and `bot task order`. See [Task order](plans/task-order.md).
+- Task order, built first: `start_after` and `finish_after` links between a bot's tasks, the gates they hold on workers, hand-offs and reports, the message to the bot when a task is free, the `order_task` tool and wire command, and `bot run --after` and `bot task --after`. See [Task order](docs/concepts.md#task-order).
 - Artifacts: files, pull and merge requests, branches, commits and links, attached by bots and by `bot task attach`.
 - File links that follow a file when it moves: path, the operating system's file ID, a botd tag in extended attributes and a content fingerprint, folder watching for open tasks, and `bot files`. botd keeps no copies. See [Files a task touched](plans/files.md).
 - Optional forge settings that refresh the state of GitHub and GitLab pull requests.

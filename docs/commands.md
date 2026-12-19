@@ -147,6 +147,8 @@ Hands a bot work. The bot files it as a [task](./concepts.md#tasks-and-threads) 
 | `--bot <name>` | The bot to hand the work to. The default is the bot `[bots] default` names. |
 | `--project <name or path>` | Where the work happens: a project's title, or a folder on the daemon's machine. A value with a `/` in it, or that starts with `.` or `~`, is a path. The default is the folder you ran `bot` in. |
 | `--title <text>` | A line to show for the task. The default is the prompt's first line. |
+| `--after <task>` | The task waits to start until that task is done. Give it more than once to wait on several. |
+| `--finish-after <task>` | The task may start now, but is not done until that task is. Use it for work that stacks, such as a pull request on top of another. |
 | `--wait` | Stay attached, print each status line and each decision the task waits on, then the summary. Exits 0 when the task is done, and 1 when it failed or was cancelled, with the reason on standard error. |
 
 ## `bot capture`
@@ -184,9 +186,12 @@ Lists tasks, oldest first, one a line: the start of its id, its phase, its bot, 
 ```sh
 bot task 0193b0a1
 bot task 0193b0a1 --cancel
+bot task 0193b0a2 --after 0193b0a1          # starts once 0193b0a1 is done
+bot task 0193b0a2 --finish-after 0193b0a1   # works now, finishes after it
+bot task 0193b0a2 --not-after 0193b0a1
 ```
 
-Shows one task in full: its brief, journal, notes, outcome, subtasks, and its threads, each under the thread that started it. `--cancel` cancels the task and the subtasks under it: their worker threads stop, and their open decisions are withdrawn. `--json` prints JSON. The data comes from the [wire protocol](./specs/wire/frames.md#tasks), so a front end of your own can show the same.
+Shows one task in full: its brief, journal, notes, outcome, subtasks, and its threads, each under the thread that started it. `--cancel` cancels the task and the subtasks under it: their worker threads stop, and their open decisions are withdrawn. It also shows what the task waits on, the tasks it comes after, and the open tasks that come after it. `--after` and `--finish-after` link the task to come after another of the same bot's tasks, and `--not-after` drops the link. [Task order](./concepts.md#task-order) says what each link holds back. `--json` prints JSON. The data comes from the [wire protocol](./specs/wire/frames.md#tasks), so a front end of your own can show the same.
 
 ## `bot decide`
 

@@ -21,10 +21,10 @@ use botd_domain::{
     DecisionAnswer, DecisionEnd, DecisionId, DecisionKind, DecodeError, EVENT_SCHEMA_VERSION,
     Event, Feature, FileChange, FileChangeKind, Filed, FirstTurn, Gate, GatedTool, HandOffSpec,
     HandedFrom, HarnessContent, Hops, InboxId, InboxSource, ItemOutcome, ItemResult,
-    NativeThreadRef, PermissionMode, Priming, ProfileId, ProjectEvent, Question, QuestionAnswer,
-    Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution, StreamId, TaskId,
-    TaskOutcome, TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole, ThreadSpec, ToolKind,
-    Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
+    NativeThreadRef, OrderKind, PermissionMode, Priming, ProfileId, ProjectEvent, Question,
+    QuestionAnswer, Rejection, RequestAnswer, RequestDetails, RequestOption, RequestResolution,
+    StreamId, TaskId, TaskOutcome, TaskPhase, TextField, ThreadEvent, ThreadOrigin, ThreadRole,
+    ThreadSpec, ToolKind, Tools, TurnCheckpoint, TurnOutcome, TurnPhase, Usage, UserMessage,
 };
 use serde_json::{Value, json};
 use support::{PROJECT, THREAD, choose, item, message, model, request, turn};
@@ -56,6 +56,8 @@ fn variant(event: &Event) -> &'static str {
             BotEvent::TaskFinished { .. } => "task_finished",
             BotEvent::TaskCancelled { .. } => "task_cancelled",
             BotEvent::SubtaskCreated { .. } => "subtask_created",
+            BotEvent::TaskOrdered { .. } => "task_ordered",
+            BotEvent::TaskUnordered { .. } => "task_unordered",
             BotEvent::WorkerStarted { .. } => "worker_started",
             BotEvent::CaptureStored { .. } => "capture_stored",
             BotEvent::CaptureFiled { .. } => "capture_filed",
@@ -164,6 +166,8 @@ impl Vocab {
                     TaskFinished,
                     TaskCancelled,
                     SubtaskCreated,
+                    TaskOrdered,
+                    TaskUnordered,
                     WorkerStarted,
                     CaptureStored,
                     CaptureFiled,
@@ -204,6 +208,17 @@ impl Vocab {
                 event: BotEvent::TaskFinished { outcome, .. },
                 ..
             } => tag!(self, outcome, TaskOutcome { Done, Failed }),
+            Event::Bot {
+                event: BotEvent::TaskOrdered { kind, .. },
+                ..
+            } => tag!(
+                self,
+                kind,
+                OrderKind {
+                    StartAfter,
+                    FinishAfter
+                }
+            ),
             Event::Bot {
                 event: BotEvent::WorkerStarted { spec, .. },
                 ..
@@ -322,6 +337,7 @@ impl Vocab {
                         BotMessage,
                         Escalation,
                         HandedOff,
+                        TaskOrder,
                         Capture,
                         Answer,
                         Restart
@@ -564,6 +580,9 @@ impl Vocab {
                 TaskNotOpen,
                 OpenSubtasks,
                 HandedOffOpen,
+                TaskWaiting,
+                OrderLoop,
+                TooManyLinks,
                 ControlCharacter,
                 TooLong,
                 TooManyWorkers,
@@ -1234,6 +1253,12 @@ fn samples() -> Vec<Event> {
             hops: Hops::new(1),
         }),
         thread(ThreadEvent::InboxQueued {
+            item: InboxId::from_u128(0x1b8),
+            source: InboxSource::TaskOrder { task: TASK },
+            text: "Task 2 (docs) can start now: task 1 (tidy) is done.".to_owned(),
+            hops: Hops::ZERO,
+        }),
+        thread(ThreadEvent::InboxQueued {
             item: InboxId::from_u128(0x1b3),
             source: InboxSource::Restart,
             text: "You were restarted.".to_owned(),
@@ -1356,6 +1381,20 @@ fn samples() -> Vec<Event> {
             parent: TASK,
             title: "tests".to_owned(),
             brief: "Port the lexer's tests.".to_owned(),
+        }),
+        bot(BotEvent::TaskOrdered {
+            task: TaskId::from_u128(0x7c),
+            after: TASK,
+            kind: OrderKind::StartAfter,
+        }),
+        bot(BotEvent::TaskOrdered {
+            task: TaskId::from_u128(0x7c),
+            after: TASK,
+            kind: OrderKind::FinishAfter,
+        }),
+        bot(BotEvent::TaskUnordered {
+            task: TaskId::from_u128(0x7c),
+            after: TASK,
         }),
         bot(BotEvent::WorkerStarted {
             task: TASK,
@@ -1568,6 +1607,18 @@ fn rejection_samples() -> Vec<Rejection> {
         Rejection::TooManyWorkers {
             task: TASK,
             limit: 32,
+        },
+        Rejection::TaskWaiting {
+            task: TASK,
+            waiting_on: vec![TaskId::from_u128(0x7c)],
+        },
+        Rejection::OrderLoop {
+            task: TASK,
+            after: TaskId::from_u128(0x7c),
+        },
+        Rejection::TooManyLinks {
+            task: TASK,
+            limit: 16,
         },
         Rejection::WorkersTooDeep { limit: 3 },
         Rejection::NoStandingThread,

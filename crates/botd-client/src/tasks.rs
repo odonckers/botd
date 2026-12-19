@@ -1,6 +1,6 @@
 //! What a client sends a bot, and reads of the tasks it files.
 
-use botd_domain::{BotCommand, BotId, BotName, CommandId, InboxId, TaskId};
+use botd_domain::{BotCommand, BotId, BotName, CommandId, InboxId, TaskId, TaskLink};
 use botd_protocol::{CommandOutcome, ProjectSelector, RequestBody, ResponseBody, TaskDetail};
 
 use crate::{Client, CommandError, outcome, unexpected};
@@ -16,6 +16,8 @@ pub struct NewTask {
     pub project: Option<ProjectSelector>,
     /// A line to show for the task. `None` is the prompt's first line.
     pub title: Option<String>,
+    /// The bot's tasks the new one comes after.
+    pub after: Vec<TaskLink>,
 }
 
 /// The thought a client hands a bot with [`Client::capture`].
@@ -60,6 +62,7 @@ impl Client {
             bot: task.bot,
             project: task.project,
             title: task.title,
+            after: task.after,
         };
         match self.request(body).await? {
             ResponseBody::TaskSubmitted { task, bot } => Ok((task, bot)),

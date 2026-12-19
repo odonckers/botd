@@ -1061,6 +1061,19 @@
   },
   {
     "payload": {
+      "item": "00000000-0000-0000-0000-0000000001b8",
+      "source": {
+        "task": "00000000-0000-0000-0000-00000000007a",
+        "type": "task_order"
+      },
+      "text": "Task 2 (docs) can start now: task 1 (tidy) is done.",
+      "type": "inbox_queued"
+    },
+    "schema_version": 4,
+    "stream": "thread:00000000-0000-0000-0000-000000000007"
+  },
+  {
+    "payload": {
       "item": "00000000-0000-0000-0000-0000000001b3",
       "source": {
         "type": "restart"
@@ -1278,6 +1291,35 @@
       "task": "00000000-0000-0000-0000-00000000007c",
       "title": "tests",
       "type": "subtask_created"
+    },
+    "schema_version": 4,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "after": "00000000-0000-0000-0000-00000000007a",
+      "kind": "start_after",
+      "task": "00000000-0000-0000-0000-00000000007c",
+      "type": "task_ordered"
+    },
+    "schema_version": 4,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "after": "00000000-0000-0000-0000-00000000007a",
+      "kind": "finish_after",
+      "task": "00000000-0000-0000-0000-00000000007c",
+      "type": "task_ordered"
+    },
+    "schema_version": 4,
+    "stream": "bot:00000000-0000-0000-0000-0000000000b0"
+  },
+  {
+    "payload": {
+      "after": "00000000-0000-0000-0000-00000000007a",
+      "task": "00000000-0000-0000-0000-00000000007c",
+      "type": "task_unordered"
     },
     "schema_version": 4,
     "stream": "bot:00000000-0000-0000-0000-0000000000b0"

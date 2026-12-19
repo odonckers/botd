@@ -69,7 +69,7 @@ Without a `preset`, the worker runs on the caller's profile, with the caller's m
 
 When the worker's turn ends, botd tells the thread that started it, in a message of its own: what the worker said last, or why it did not finish. The caller does not poll for it.
 
-A task has at most 32 worker threads in all, and a worker is at most 3 levels below the bot's standing thread: a worker the standing thread starts is at level 1, one that worker starts is at level 2. It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, when the task already has 32 workers or the new worker would be a fourth level down, when `permission_mode` is wider than the caller's, and when `preset` names no preset or one that would give the worker more than the caller has. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says.
+A task has at most 32 worker threads in all, and a worker is at most 3 levels below the bot's standing thread: a worker the standing thread starts is at level 1, one that worker starts is at level 2. It refuses when the task is not one of the bot's, is finished, or the caller is a worker naming another task, when the task or a task above it [waits to start](#task-order) on a task that is not done, and names those tasks, when the task already has 32 workers or the new worker would be a fourth level down, when `permission_mode` is wider than the caller's, and when `preset` names no preset or one that would give the worker more than the caller has. A step that `ask_before` gates answers `waiting: true` and the `decision`, as [Steps that wait for the person](#steps-that-wait-for-the-person) says.
 
 #### Starting from a preset
 
@@ -146,8 +146,43 @@ Files a part of a task as a task of its own.
 | `parent` | The id of the task this one is a part of. It must be open. |
 | `title` | A line to show for the subtask. |
 | `brief` | What the subtask is. |
+| `after` | The tasks the subtask comes after, as a list of `{"task": id, "kind": "start_after" \| "finish_after"}`. `kind` defaults to `start_after`. Optional. See [Task order](#task-order). |
 
-It answers with `task`, the subtask's id. A subtask starts in the `working` phase, in the parent's project. A task is done only when every subtask is. Only a bot's standing thread may call it, and only on its own bot's tasks.
+It answers with `task`, the subtask's id. A subtask starts in the `working` phase, in the parent's project. A task is done only when every subtask is. Only a bot's standing thread may call it, and only on its own bot's tasks. It refuses a link as `order_task` does, and a link to the parent or a task above it.
+
+### order_task
+
+Makes a task come after another task of the same bot, changes what it waits for, or takes the link away.
+
+| Argument | Meaning |
+| --- | --- |
+| `task` | The id of the task that comes after. It must be open. |
+| `after` | The id of the task it comes after. |
+| `kind` | `start_after` (the default) or `finish_after`. Optional. |
+| `remove` | True to take the link away. Optional. |
+
+It answers with `after`, the links the task holds, and `waiting_on`, the links that still hold it back, as the [shell](./wire/frames.md#the-shell) shows them. Adding a link that holds already, or taking away one that is not there, records nothing. Adding a link that holds with the other `kind` changes its kind. Only a bot's standing thread may call it, and only on its own bot's tasks.
+
+It refuses when either task is not one of the bot's, when `task` has ended, when `after` failed or was cancelled, since it will never be done, with `order_loop` when the link would join a task to itself, to a task above or below it, or close a loop of tasks that wait on each other, and with `too_many_links` when the task already comes after 16 tasks.
+
+#### Task order
+
+A link says what a task waits for from the task it comes after. Only a task that is done lets it go.
+
+| `kind` | The task |
+| --- | --- |
+| `start_after` | gets no worker, and hands off no part of itself, until the other task is done. The same holds for every task below it. |
+| `finish_after` | takes workers at once, and is reported done only once the other task is done. The tasks below it are not held. |
+
+`start_worker` and `hand_off_task` refuse a task that waits to start, and `report_task` refuses `done` for a task that waits at all, each with `task_waiting` and the tasks it waits on. A status line, `failed` and cancelling always go through. `create_subtask` and `order_task` go through, so a bot can plan a task while it waits.
+
+When a task ends that open tasks come after, the bot's standing thread reads what it means for them, one line for each, as an item of its inbox whose `source` is `{"type":"task_order","task":id}`:
+
+- `Task <id> (<title>) can start now: task <id> (<title>) is done.` for a task that came `start_after` it and waits to start on nothing else.
+- `Task <id> (<title>) no longer waits to finish: task <id> (<title>) is done.` for a task that came `finish_after` it and waits on nothing else.
+- `Task <id> (<title>) waits on task <id> (<title>), which failed: <reason>` or `which was cancelled.` for each open task that came after a task that will never be done. botd ends, frees and starts nothing by itself: the bot decides whether to take the link away, order the task after a new one, or end it.
+
+A task that still waits on another task after one ends gets no line. When no task gets a line, no item is queued.
 
 ### report_task
 
@@ -159,7 +194,7 @@ Reports a task's progress or end.
 | `report` | `status` for a line of progress, `done` when the work is complete or `failed` when it cannot be. |
 | `text` | The status line, the summary of what was done, or the reason it failed. |
 
-A `status` report is kept in the task's journal, and the latest one is the `doing` line the shell shows. A `done` report refuses while a subtask is open, and its message lists them. A report on a finished task refuses. Failing a task cancels every open subtask under it. Only a bot's standing thread may call it, and only on its own bot's tasks. It answers with the task's `phase` after the report.
+A `status` report is kept in the task's journal, and the latest one is the `doing` line the shell shows. A `done` report refuses while a subtask is open, and its message lists them, and while the task [waits on a task](#task-order) that is not done, with `task_waiting`. A report on a finished task refuses. Failing a task cancels every open subtask under it. Only a bot's standing thread may call it, and only on its own bot's tasks. It answers with the task's `phase` after the report.
 
 ### list_bots
 
@@ -199,7 +234,7 @@ The new task is the receiving bot's, in the `queued` phase, with no project, and
 
 When the new task is done, failed or cancelled, the bot that handed it off reads what came of it in its inbox, as `The task you handed to bot <name> (<title>) ended, done: <summary>`, `failed: <reason>` or `cancelled`. A task that `task` names cannot be reported done while a task handed off from it is open. Failing or cancelling a task does not end the tasks it handed off: they go on, and the person or the receiving bot ends them as it ends any task. A task cannot be handed to a bot that any open task of the caller came through, so a task never goes round in a loop, and not to the caller itself. That check goes by the bots' ids on the chain the task carries, which is authoritative for loops. It is not the `on_behalf_of` of an [origin](./wire/frames.md#origins), which names whom work acts for by address and is for readers.
 
-It refuses when `delegate_to` does not include the receiver, and says so, when `task` is not one of the caller's open tasks, when the receiver is a bot an open task of the caller came through, when no bot the caller can reach has that name or the bot has no standing thread yet, and when the step would pass `max_hops`. A hand-off that the receiving bot cannot take, because the bot was removed before it took the task or its stream refuses it, ends there: the task the caller handed off is closed, and the caller reads the outcome as `failed: the bot it was handed to no longer exists` or `failed: the bot it was handed to could not take it: <why>`, so its own task is not left waiting for ever. A step that `ask_before` gates answers `waiting: true` and the `decision`.
+It refuses when `delegate_to` does not include the receiver, and says so, when `task` is not one of the caller's open tasks or [waits to start](#task-order), when the receiver is a bot an open task of the caller came through, when no bot the caller can reach has that name or the bot has no standing thread yet, and when the step would pass `max_hops`. A hand-off that the receiving bot cannot take, because the bot was removed before it took the task or its stream refuses it, ends there: the task the caller handed off is closed, and the caller reads the outcome as `failed: the bot it was handed to no longer exists` or `failed: the bot it was handed to could not take it: <why>`, so its own task is not left waiting for ever. A step that `ask_before` gates answers `waiting: true` and the `decision`.
 
 ### escalate
 

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
 
-use botd_client::domain::{BotCommand, BotName, TaskId, ThreadId};
+use botd_client::domain::{BotCommand, BotName, OrderKind, TaskId, TaskLink, ThreadId};
 use botd_client::protocol::{
     JournalKind, ProjectSelector, ShellSnapshot, TaskDetail, TaskResult, TaskSummary, ThreadSummary,
 };
@@ -35,6 +35,14 @@ pub struct Run {
     /// outcome. The exit status is 0 when the task is done.
     #[arg(long)]
     wait: bool,
+    /// A task of the same bot this one starts after: it gets no worker until
+    /// that task is done. Give it more than once for more tasks.
+    #[arg(long, value_name = "TASK")]
+    after: Vec<String>,
+    /// A task of the same bot this one finishes after: it is worked on at
+    /// once, and reported done only once that task is done.
+    #[arg(long, value_name = "TASK")]
+    finish_after: Vec<String>,
     /// The work, in your own words. `-`, or nothing on a command line whose
     /// input is not a terminal, reads it from standard input.
     prompt: Vec<String>,
@@ -58,10 +66,19 @@ pub struct Task {
     /// The task: its id, or a unique prefix of it.
     id: String,
     /// Cancel the task, and the subtasks under it.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["after", "finish_after", "not_after"])]
     cancel: bool,
+    /// Make the task start after this task of the same bot.
+    #[arg(long, value_name = "TASK", conflicts_with_all = ["finish_after", "not_after"])]
+    after: Option<String>,
+    /// Make the task finish after this task of the same bot.
+    #[arg(long, value_name = "TASK", conflicts_with = "not_after")]
+    finish_after: Option<String>,
+    /// Take away the link that makes the task come after this one.
+    #[arg(long, value_name = "TASK")]
+    not_after: Option<String>,
     /// Print JSON, for scripts.
-    #[arg(long, conflicts_with = "cancel")]
+    #[arg(long, conflicts_with_all = ["cancel", "after", "finish_after", "not_after"])]
     json: bool,
 }
 
@@ -81,7 +98,22 @@ pub fn hand_over(args: Run, flags: &[String]) -> ExitCode {
         Err(e) => return fail(e).0,
     };
     run(flags, async move |client| {
+        let mut after = Vec::new();
+        if !args.after.is_empty() || !args.finish_after.is_empty() {
+            let shell = shell(&client).await?;
+            for (named, kind) in args.after.iter().map(|n| (n, OrderKind::StartAfter)).chain(
+                args.finish_after
+                    .iter()
+                    .map(|n| (n, OrderKind::FinishAfter)),
+            ) {
+                after.push(TaskLink {
+                    task: find(&shell, named)?.id,
+                    kind,
+                });
+            }
+        }
         let new = NewTask {
+            after,
             prompt,
             bot,
             project: Some(project),
@@ -353,6 +385,30 @@ pub fn show(args: Task, flags: &[String]) -> ExitCode {
             eprintln!("cancelled {}", task_id(&shell, task.id));
             return Ok(());
         }
+        let link = match (&args.after, &args.finish_after, &args.not_after) {
+            (Some(other), _, _) => Some((other, OrderKind::StartAfter, false)),
+            (_, Some(other), _) => Some((other, OrderKind::FinishAfter, false)),
+            (_, _, Some(other)) => Some((other, OrderKind::StartAfter, true)),
+            _ => None,
+        };
+        if let Some((other, kind, remove)) = link {
+            let after = find(&shell, other)?.id;
+            let command = BotCommand::OrderTask {
+                task: task.id,
+                after,
+                kind,
+                remove,
+            };
+            let outcome = client.bot_command(task.bot, command_id(), command).await;
+            accepted("ordering the task", outcome)?;
+            let (one, two) = (task_id(&shell, task.id), task_id(&shell, after));
+            if remove {
+                eprintln!("{one} no longer comes after {two}");
+            } else {
+                eprintln!("{one} {} {two}", kind_words(kind));
+            }
+            return Ok(());
+        }
         let detail = client.read_task(task.id).await.map_err(fail)?;
         if args.json {
             let json = serde_json::to_string_pretty(&detail)
@@ -413,6 +469,16 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
     if task.needs_user {
         lines.push("waiting on you".to_owned());
     }
+    for link in &task.waiting_on {
+        lines.push(format!(
+            "waits    to {} on {}",
+            match link.kind {
+                OrderKind::StartAfter => "start",
+                OrderKind::FinishAfter => "finish",
+            },
+            task_line(shell, link.task)
+        ));
+    }
     section(&mut lines, "brief", detail.brief.lines().map(plain));
     section(
         &mut lines,
@@ -433,15 +499,19 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
     section(
         &mut lines,
         "subtasks",
-        detail.subtasks.iter().map(|id| match shell.task(*id) {
-            Some(t) => format!(
-                "{}  {:<9}  {}",
-                task_id(shell, t.id),
-                t.phase.name(),
-                plain(&t.title)
-            ),
-            None => task_id(shell, *id),
-        }),
+        detail.subtasks.iter().map(|id| task_line(shell, *id)),
+    );
+    section(
+        &mut lines,
+        "after",
+        task.after
+            .iter()
+            .map(|link| format!("{:<12}  {}", link.kind.name(), task_line(shell, link.task))),
+    );
+    section(
+        &mut lines,
+        "before",
+        detail.before.iter().map(|id| task_line(shell, *id)),
     );
     let workers: Vec<&ThreadSummary> = task
         .threads
@@ -454,6 +524,27 @@ fn describe(shell: &ShellSnapshot, detail: &TaskDetail) -> Vec<String> {
         thread_lines(shell, &workers).into_iter(),
     );
     lines
+}
+
+/// What `kind` makes a task do, as `bot task` says it.
+const fn kind_words(kind: OrderKind) -> &'static str {
+    match kind {
+        OrderKind::StartAfter => "starts after",
+        OrderKind::FinishAfter => "finishes after",
+    }
+}
+
+/// A task as one line: its id, its phase and its title.
+fn task_line(shell: &ShellSnapshot, id: TaskId) -> String {
+    match shell.task(id) {
+        Some(t) => format!(
+            "{}  {:<9}  {}",
+            task_id(shell, t.id),
+            t.phase.name(),
+            plain(&t.title)
+        ),
+        None => task_id(shell, id),
+    }
 }
 
 /// A heading and its lines indented under it, after a blank line, when
@@ -540,6 +631,8 @@ mod tests {
 
     fn summary(id: u128, title: &str) -> TaskSummary {
         TaskSummary {
+            after: Vec::new(),
+            waiting_on: Vec::new(),
             id: TaskId::from_u128(id),
             bot: botd_client::domain::BotId::from_u128(1),
             title: title.to_owned(),
@@ -600,6 +693,7 @@ mod tests {
                 reason: hostile.to_owned(),
             }),
             subtasks: Vec::new(),
+            before: Vec::new(),
         };
         lines.extend(describe(&shell, &detail));
         assert!(lines.len() > 8, "{lines:?}");

@@ -60,6 +60,7 @@ fn declared(bots: &[&BotDecl]) -> BotsConfig {
 
 fn request(prompt: &str) -> TaskRequest {
     TaskRequest {
+        after: Vec::new(),
         bot: botd_domain::BotName::new("chief").unwrap(),
         prompt: prompt.to_owned(),
         title: None,
@@ -647,7 +648,7 @@ async fn messages_go_between_the_threads_of_one_bot_only() {
 
     // Each reads who sent it, so that no one is taken for the person.
     let from = |sender: ThreadId, text: String| {
-        move |s: &botd_domain::ThreadStream| {
+        move |s: &botd_domain::ThreadStream| -> bool {
             s.thread().is_some_and(|t| {
                 t.inbox().iter().any(|e| {
                     matches!(e.source(), InboxSource::Message { from, .. } if from == sender)
@@ -819,6 +820,7 @@ async fn a_task_names_its_project_by_title_or_path() {
 
     // A path that is a folder opens a project for it, once.
     let by_path = |n, path: &Path| TaskRequest {
+        after: Vec::new(),
         project: Some(ProjectSelector::Path {
             path: path.to_string_lossy().into_owned(),
         }),
@@ -850,6 +852,7 @@ async fn a_task_names_its_project_by_title_or_path() {
 
     // The title finds it.
     let named = TaskRequest {
+        after: Vec::new(),
         project: Some(ProjectSelector::Name {
             name: "work-here".to_owned(),
         }),
@@ -894,6 +897,7 @@ async fn a_task_that_names_no_project_or_bot_files_nothing() {
                 command(9),
                 origin(),
                 TaskRequest {
+                    after: Vec::new(),
                     project: Some(project),
                     ..request("No.")
                 },
@@ -909,6 +913,7 @@ async fn a_task_that_names_no_project_or_bot_files_nothing() {
             command(10),
             origin(),
             TaskRequest {
+                after: Vec::new(),
                 bot: botd_domain::BotName::new("nobody").unwrap(),
                 ..request("No.")
             },
@@ -1242,6 +1247,7 @@ async fn text_an_agent_writes_is_bounded() {
     // A title a client names is refused over its limit, and one made from a
     // prompt is cut to it.
     let long_title = TaskRequest {
+        after: Vec::new(),
         title: Some("t".repeat(121)),
         ..request("Go.")
     };
@@ -1324,6 +1330,7 @@ async fn a_folder_whose_project_was_removed_gets_a_new_one() {
     let work = dir.path().join("work-here");
     std::fs::create_dir_all(&work).unwrap();
     let by_path = |path: String| TaskRequest {
+        after: Vec::new(),
         project: Some(ProjectSelector::Path { path }),
         ..request("Work.")
     };
@@ -1418,6 +1425,7 @@ async fn worker_model_in(follows: bool, profile: &str, folder: &str) -> String {
             command(1),
             origin(),
             TaskRequest {
+                after: Vec::new(),
                 project: Some(ProjectSelector::Path {
                     path: project.to_string_lossy().into_owned(),
                 }),
@@ -1466,4 +1474,123 @@ async fn a_worker_takes_the_model_its_projects_folder_gives_it() {
         worker_model_in(true, "elsewhere", "work/shop").await,
         "fake-model"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one story from start gate to finish gate"
+)]
+async fn tasks_in_order_start_and_finish_after_the_tasks_they_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::new(dir.path());
+    let (engine, bot, standing) = started(&env, HANGS, dir.path()).await;
+    let whole = engine
+        .submit_task(command(1), origin(), request("Ship the stack."))
+        .await
+        .unwrap()
+        .task;
+    wait_task(&engine, bot.id, whole, "the task to be taken", |t| {
+        t.phase() == TaskPhase::Working
+    })
+    .await;
+    let part = |title: &str, after: Value| json!({"parent": whole, "title": title, "brief": title, "after": after});
+    let first = tool(
+        &engine,
+        standing,
+        AgentTool::CreateSubtask,
+        part("First PR", json!([])),
+    )
+    .await
+    .unwrap();
+    let first: TaskId = id_in(&first, "task");
+    let second = tool(
+        &engine,
+        standing,
+        AgentTool::CreateSubtask,
+        part(
+            "Second PR",
+            json!([{"task": first, "kind": "finish_after"}]),
+        ),
+    )
+    .await
+    .unwrap();
+    let second: TaskId = id_in(&second, "task");
+    let docs = tool(
+        &engine,
+        standing,
+        AgentTool::CreateSubtask,
+        part("Docs", json!([])),
+    )
+    .await
+    .unwrap();
+    let docs: TaskId = id_in(&docs, "task");
+    let ordered = tool(
+        &engine,
+        standing,
+        AgentTool::OrderTask,
+        json!({"task": docs, "after": second}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ordered["waiting_on"],
+        json!([{"task": second, "kind": "start_after"}])
+    );
+
+    // The docs get no worker yet, and the refusal names the task they wait on.
+    let early = start_worker(&engine, standing, json!({"task": docs, "prompt": "Write."})).await;
+    assert!(
+        matches!(&early, Err(ToolError::Refused(w)) if w.contains(&second.to_string())),
+        "{early:?}"
+    );
+    // The second PR is worked on beside the first, and lands after it.
+    start_worker(
+        &engine,
+        standing,
+        json!({"task": second, "prompt": "Stack it."}),
+    )
+    .await
+    .unwrap();
+    let early = report(&engine, standing, second, "done", "Merged.").await;
+    assert!(
+        matches!(&early, Err(ToolError::Refused(w)) if w.contains(&first.to_string())),
+        "{early:?}"
+    );
+
+    // When the first is done, the bot reads that the second may finish.
+    report(&engine, standing, first, "done", "Merged.")
+        .await
+        .unwrap();
+    let told = |freed: TaskId, words: &'static str| {
+        move |s: &botd_domain::ThreadStream| -> bool {
+            s.thread().is_some_and(|t| {
+                t.inbox().iter().any(|e| {
+                    matches!(e.source(), InboxSource::TaskOrder { task } if task == freed)
+                        && e.text().contains(words)
+                })
+            })
+        }
+    };
+    wait_until_on(
+        &engine,
+        standing,
+        "the bot to read that the second PR may finish",
+        told(first, "no longer waits to finish"),
+    )
+    .await;
+    report(&engine, standing, second, "done", "Merged.")
+        .await
+        .unwrap();
+    wait_until_on(
+        &engine,
+        standing,
+        "the bot to read that the docs may start",
+        told(second, "can start now"),
+    )
+    .await;
+    start_worker(&engine, standing, json!({"task": docs, "prompt": "Write."}))
+        .await
+        .unwrap();
+    engine.shutdown().await;
 }

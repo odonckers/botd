@@ -1223,6 +1223,7 @@ async fn a_bot_reports_on_its_task_and_starts_a_worker_through_its_tools() {
             "raise_decision",
             "withdraw_decision",
             "create_subtask",
+            "order_task",
             "report_task",
             "file_capture",
             "list_bots",
