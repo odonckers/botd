@@ -129,12 +129,16 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
             model.notice = None;
             key_event(model, key, data)
         }
+        Event::Notified(notification) => {
+            model.notice = Some(crate::notify::line(&notification));
+            Vec::new()
+        }
         Event::Tick => {
             model.spin = model.spin.wrapping_add(1);
             Vec::new()
         }
         // A mirror change needs only `settle`, below.
-        Event::Changed | Event::Key(_) => Vec::new(),
+        Event::Changed | Event::Key(_) | Event::Focus(_) => Vec::new(),
         Event::Mouse(mouse) => pointer(model, mouse, data),
     };
     settle(model, data);

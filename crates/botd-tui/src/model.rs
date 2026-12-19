@@ -244,6 +244,10 @@ pub enum Event {
     Mouse(MouseEvent),
     Paste(String),
     Resize(u16, u16),
+    /// The terminal gained (`true`) or lost focus.
+    Focus(bool),
+    /// The server told this front end about something.
+    Notified(botd_client::protocol::Notification),
     /// A mirror or the connection status changed.
     Changed,
     /// The next spinner frame is due. The runtime sends it only while a

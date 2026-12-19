@@ -1741,3 +1741,21 @@ fn the_terminal_hears_the_tab_name_status_and_resume_command() {
     assert!(wanted.status[1].starts_with(&child), "{}", wanted.status[1]);
     assert_eq!(wanted.status.len(), 2);
 }
+
+#[test]
+fn a_notification_from_the_server_shows_in_the_options_bar_until_a_key() {
+    let mut ui = Ui::new(120, 30);
+    ui.with_session(&running("say hi"));
+    let notification = serde_json::from_str(
+        r#"{"event":"decision","at":1780308001123,"title":"scout needs your answer","bot":"scout"}"#,
+    )
+    .expect("a notification");
+    ui.send(Event::Notified(notification));
+    assert!(
+        ui.shows("scout: scout needs your answer"),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("<esc>");
+    assert!(!ui.shows("scout needs your answer"), "{}", ui.screen());
+}

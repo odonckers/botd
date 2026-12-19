@@ -6,6 +6,7 @@
 # $BOTD_DATA/.config/botd/keys/mistral.
 [providers.mistral]
 key_file = "~/.config/botd/keys/mistral"
+model = "mistral-medium-latest"
 
 [profiles.mistral-api]
 harness = "bitloop"
@@ -17,14 +18,8 @@ provider = "mistral"
 # api = "openai"
 # base_url = "https://api.fireworks.ai/inference/v1"
 # key_file = "~/.config/botd/keys/fireworks"
+# model = "accounts/fireworks/models/<model>"
 #
 # [profiles.fireworks]
 # harness = "bitloop"
 # provider = "fireworks"
-
-[threads]
-# profile/model. Bitloop has no model picker yet, so name it here.
-default_model = "mistral-api/mistral-medium-latest"
-# Bitloop has no `auto` mode: agents edit files, and ask before a
-# command.
-permission_mode = "auto_accept_edits"

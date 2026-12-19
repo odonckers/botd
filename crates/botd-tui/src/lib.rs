@@ -9,6 +9,7 @@
 mod action;
 mod edit;
 mod model;
+mod notify;
 mod rex;
 mod runtime;
 mod side;
@@ -25,6 +26,7 @@ pub use model::{
     Command, Data, Draft, DraftKey, Effect, Event, Focus, Host, List, Mode, Model, Overlay, Picker,
     Register, Screen,
 };
+pub use notify::Notices;
 pub use rex::{Wanted, wanted};
 pub use runtime::{Setup, run, run_on};
 pub use tasks::{CardId, Target};

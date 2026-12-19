@@ -30,6 +30,9 @@ class Botd < Formula
   version "$version"
   license "MIT"
 
+  # botd runs its own PostgreSQL cluster with these programs.
+  depends_on "postgresql@17"
+
   on_macos do
     on_arm do
 $(target darwin-arm64)
@@ -57,7 +60,8 @@ $(target linux-x64)
       bot starts botd in the background when none is running.
       To run botd and botmemd as user services instead:
         botd service install
-      Run it again after brew upgrade botd, so the services start the new version.
+      After brew upgrade botd, restart them so they run the new version:
+        botd service restart
     EOS
   end
 

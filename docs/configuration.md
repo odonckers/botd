@@ -561,7 +561,7 @@ files = "yazi"
 
 ### `[notifications]`
 
-Read by the client. The TUI notifies you about events from every thread and bot on the hosts it is connected to, while it runs.
+Read by the client. While the TUI runs, it tells the server whether you are using it: focused when the terminal gains focus or you type or click, in the background when the terminal loses focus. The server then sends it what you should hear about, from every thread and bot on that host, and the TUI shows each one in the options bar until your next key, rings the bell and shows a desktop notification as these keys say. The server sends only the events its [`[notify] events`](#notify) names, and `events` here picks from those. A terminal that sends no focus events counts as focused while you type.
 
 <!-- generated from the schema: config.notifications -->
 
@@ -584,7 +584,7 @@ desktop = true
 
 ### `[notify]`
 
-Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in the background or idle; the TUI does so once it reports presence, from terminal focus events and your input. A front end that has not reported is never in use, and you are told through the notifiers. When no front end is in use, the server tries the front ends that registered as notifiers, and then the notifiers below in order until one succeeds. `[notifications]` still decides how a front end in use shows what it is sent. The [wire notifications](./specs/wire/notifications.md) page has the rules.
+Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in the background or idle; the TUI reports it from terminal focus events and your input. A front end that has not reported is never in use, and you are told through the notifiers. When no front end is in use, the server tries the front ends that registered as notifiers, and then the notifiers below in order until one succeeds. `[notifications]` still decides how a front end in use shows what it is sent. The [wire notifications](./specs/wire/notifications.md) page has the rules.
 
 <!-- generated from the schema: config.notify -->
 
