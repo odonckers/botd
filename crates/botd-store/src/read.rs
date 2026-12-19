@@ -356,11 +356,11 @@ impl Reader<'_> {
     ) -> Result<Vec<PlainSession>, StoreError> {
         let (at, id) = activity_cursor(before);
         let rows = self.tx.query(
-            "SELECT t.thread_id, t.title, p.root, t.last_activity_at, t.opened_by
-             FROM rm_threads t JOIN rm_projects p ON p.project_id = t.project_id
-             WHERE t.bot_id IS NULL AND NOT t.archived
-                 AND (t.last_activity_at, t.thread_id) < ($1, $2)
-             ORDER BY t.last_activity_at DESC, t.thread_id DESC LIMIT $3",
+            &format!(
+                "{PLAIN_SESSION_SELECT} AND NOT t.archived
+                     AND (t.last_activity_at, t.thread_id) < ($1, $2)
+                 ORDER BY t.last_activity_at DESC, t.thread_id DESC LIMIT $3"
+            ),
             params![at, id, self::limit(limit)],
         )?;
         collect(&rows, plain_row)
@@ -370,9 +370,7 @@ impl Reader<'_> {
     /// `None` for an id that is no thread or the thread of a bot.
     pub fn plain_session(&mut self, id: ThreadId) -> Result<Option<PlainSession>, StoreError> {
         let rows = self.tx.query(
-            "SELECT t.thread_id, t.title, p.root, t.last_activity_at, t.opened_by
-             FROM rm_threads t JOIN rm_projects p ON p.project_id = t.project_id
-             WHERE t.bot_id IS NULL AND t.thread_id = $1",
+            &format!("{PLAIN_SESSION_SELECT} AND t.thread_id = $1"),
             params![id.to_string()],
         )?;
         Ok(collect(&rows, plain_row)?.pop())
@@ -508,8 +506,14 @@ const THREAD_COLUMNS: &str = "thread_id, project_id, title, profile, model, perm
     archived, created_at, last_activity_at, turn_count, queued_turns, item_count, active_turn,
     active_phase, tools, origin, bot_id, opened_by";
 
-/// The SQL values of an activity cursor. `None` sorts after every thread:
-/// ids are lowercase hex, which sorts before `~`.
+/// What reads a plain session with the root of its project: a thread of no
+/// bot. What follows adds to its `WHERE`.
+const PLAIN_SESSION_SELECT: &str =
+    "SELECT t.thread_id, t.title, p.root, t.last_activity_at, t.opened_by
+     FROM rm_threads t JOIN rm_projects p ON p.project_id = t.project_id
+     WHERE t.bot_id IS NULL";
+
+/// A plain session from a row of [`PLAIN_SESSION_SELECT`].
 fn plain_row(row: &postgres::Row) -> Result<PlainSession, StoreError> {
     Ok(PlainSession {
         id: parse(row, 0)?,
@@ -523,6 +527,8 @@ fn plain_row(row: &postgres::Row) -> Result<PlainSession, StoreError> {
     })
 }
 
+/// The SQL values of an activity cursor. `None` sorts after every thread:
+/// ids are lowercase hex, which sorts before `~`.
 fn activity_cursor(before: Option<(Timestamp, ThreadId)>) -> (i64, String) {
     before.map_or((i64::MAX, "~".to_owned()), |(at, id)| {
         (at.0, id.to_string())

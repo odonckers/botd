@@ -11,7 +11,6 @@ use std::time::Duration;
 use botd_client::domain::{
     CommandId, ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
-use botd_client::domain::{START_SESSION, SessionStarted, StartSession};
 use botd_client::protocol::{CommandOutcome, Role, ShellSnapshot, ThreadSummary};
 use botd_client::{
     AutoStart, Client, CommandError, ConnectOptions, Host, HostError, LOCAL, SyncState, command_id,
@@ -253,7 +252,7 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
     };
     run(flags, async move |client| {
         if client.role() == Role::Agent {
-            return agent_new(&client, &root, args.title, prompt).await;
+            return crate::agent_session::new(&client, &root, args.title, prompt).await;
         }
         let info = client.describe_server().await.map_err(fail)?;
         let profile = info
@@ -303,40 +302,6 @@ pub fn new(args: New, flags: &[String]) -> ExitCode {
         eprintln!("started a session in {root_text}");
         Ok(())
     })
-}
-
-/// `bot new` from a bot's agent: the server opens the session as the bot,
-/// if the bot's `sessions` allows it and the person says yes where its
-/// `ask_before` says so. The session runs in no wider a mode than the bot.
-async fn agent_new(
-    client: &Client,
-    root: &Path,
-    title: Option<String>,
-    prompt: Option<String>,
-) -> Result<(), Failed> {
-    let prompt = prompt
-        .ok_or_else(|| fail("give the session its first message, as words or on standard input"))?;
-    let call = StartSession {
-        project: root.to_string_lossy().into_owned(),
-        title,
-        prompt,
-    };
-    match client.command(START_SESSION, &call).await {
-        Ok(SessionStarted::Started { thread }) => {
-            println!("{thread}");
-            eprintln!("started a session in {}", root.display());
-            Ok(())
-        }
-        Ok(SessionStarted::Waiting { decision }) => {
-            println!(
-                "waiting: the session needs the person's yes first, and is decision {decision} \
-                 in their queue. Go on with other work: you are told what came of it."
-            );
-            Ok(())
-        }
-        Err(CommandError::Server { message, .. }) => Err(fail(message)),
-        Err(e) => Err(fail(e)),
-    }
 }
 
 /// The project rooted at `root`, registered first if the server lacks it.
@@ -515,10 +480,15 @@ pub fn tui(flags: &[String]) -> ExitCode {
     })
 }
 
-/// The prompt from the arguments, or from standard input when it is not a
-/// terminal. `None` when there is none.
+/// The prompt from the arguments, or from standard input for `-` and, when
+/// it is not a terminal, for no words. `None` when there is none.
 pub(crate) fn prompt(words: &[String]) -> std::io::Result<Option<String>> {
-    let text = if words.is_empty() && !std::io::stdin().is_terminal() {
+    let from_input = match words {
+        [] => !std::io::stdin().is_terminal(),
+        [dash] => dash == "-",
+        _ => false,
+    };
+    let text = if from_input {
         let mut text = String::new();
         std::io::stdin().read_to_string(&mut text)?;
         text

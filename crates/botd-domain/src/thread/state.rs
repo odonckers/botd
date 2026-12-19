@@ -11,7 +11,7 @@ use crate::id::{
 };
 use crate::rejection::Rejection;
 
-use super::{Decision, GatedTool, InboxEntry};
+use super::{Decision, GatedTool, InboxEntry, InboxState};
 use crate::vocab::{
     ItemContent, ItemOutcome, ItemResult, ItemStatus, ModelSelection, PermissionMode, Priming,
     RequestDetails, RequestResolution, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnCheckpoint,
@@ -35,10 +35,75 @@ pub enum TurnPhase {
     Cancelled,
 }
 
+/// What a thread is doing, as one word.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadState {
+    /// A turn has started and has not ended.
+    Running,
+    /// A turn has started and waits for the person.
+    Waiting,
+    /// No turn runs, and a turn or a message waits for one.
+    Queued,
+    Idle,
+}
+
+impl ThreadState {
+    /// The word the wire writes.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Queued => "queued",
+            Self::Idle => "idle",
+        }
+    }
+}
+
+/// How the last turn that ended, ended.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LastOutcome {
+    Completed,
+    Failed,
+    Interrupted,
+    /// A client cancelled the turn before it started.
+    Cancelled,
+}
+
+impl LastOutcome {
+    /// The word the wire writes.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
 impl TurnPhase {
     /// Started and then ended. A cancelled turn never started, so it is not settled.
     pub const fn is_settled(self) -> bool {
         matches!(self, Self::Completed | Self::Interrupted | Self::Failed)
+    }
+
+    /// How a turn that ended in this phase ended. `None` while it has not.
+    pub const fn ended_as(self) -> Option<LastOutcome> {
+        match self {
+            Self::Completed => Some(LastOutcome::Completed),
+            Self::Failed => Some(LastOutcome::Failed),
+            Self::Interrupted => Some(LastOutcome::Interrupted),
+            Self::Cancelled => Some(LastOutcome::Cancelled),
+            Self::Queued
+            | Self::Starting
+            | Self::Running
+            | Self::WaitingOnUser
+            | Self::Finishing => None,
+        }
     }
 
     /// Nothing more happens to the turn: it settled or was cancelled.
@@ -588,6 +653,35 @@ impl Thread {
     pub fn in_flight_turn(&self) -> Option<&Turn> {
         let last_started = self.last_started?;
         Some(&self.turns()[last_started]).filter(|t| t.phase().is_in_flight())
+    }
+
+    /// What the thread is doing: a turn runs or waits for the person, a
+    /// turn or a message waits for a turn to run, or nothing does.
+    pub fn state(&self) -> ThreadState {
+        if let Some(turn) = self.in_flight_turn() {
+            return if turn.phase() == TurnPhase::WaitingOnUser {
+                ThreadState::Waiting
+            } else {
+                ThreadState::Running
+            };
+        }
+        let queued = self
+            .next_queued_turn()
+            .is_some_and(|t| t.phase() == TurnPhase::Queued);
+        let pending = self
+            .inbox()
+            .iter()
+            .any(|e| self.inbox_state(e) == InboxState::Pending);
+        if queued || pending {
+            ThreadState::Queued
+        } else {
+            ThreadState::Idle
+        }
+    }
+
+    /// How the last turn that ended, ended.
+    pub fn last_outcome(&self) -> Option<LastOutcome> {
+        self.turns().iter().rev().find_map(|t| t.phase().ended_as())
     }
 
     /// The oldest queued turn, which is the next to start. A cancelled turn

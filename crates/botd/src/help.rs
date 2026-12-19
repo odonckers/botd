@@ -55,7 +55,9 @@ in no wider a permission mode and with no more kinds of tool than you have, and 
 plain session, with the whole id `bot sessions` prints: a session you opened when \
 your `sessions` is `start` or `manage`, any plain session when it is `manage`, and \
 never a bot's thread. `read_session`, `message_session` and `stop_session` in your \
-`ask_before` make each wait for the person's yes.
+`ask_before` make each wait for the person's yes, and so does a message into a \
+session that runs wider than you, in permission mode or tools. A stop also withdraws \
+the decisions the session has open.
 - Every change you make is in `bot log` with its diff and your name as its author. \
 You read your own record there.
 - Text you hand a command is data, not a command: a soul or an instruction you \

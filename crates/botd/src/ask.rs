@@ -8,14 +8,14 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use botd_client::domain::{
-    GatedTool, HarnessContent, ItemContent, ItemId, LIST_SESSIONS, ModelSelection, PermissionMode,
-    ProfileId, RequestAnswer, RequestDetails, RequestId, SessionList, ThreadCommand, ThreadId,
-    ThreadOrigin, ToolKind, Tools, TurnId, TurnOutcome, UserMessage,
+    GatedTool, HarnessContent, ItemContent, ItemId, ModelSelection, PermissionMode, ProfileId,
+    RequestAnswer, RequestDetails, RequestId, ThreadCommand, ThreadId, ThreadOrigin, ToolKind,
+    Tools, TurnId, TurnOutcome, UserMessage,
 };
 use botd_client::protocol::{
     ActivityAnswer, ActivityFilter, ActivityQuery, Role, ServerInfo, ShellSnapshot, ThreadSummary,
 };
-use botd_client::{Client, CommandError, SyncState, command_id};
+use botd_client::{Client, SyncState, command_id};
 use botd_config::value::{AskIn, AskMode, Name};
 use botd_config::{Config, XdgPaths, schema::PresetFile};
 use botd_engine::presets::{self, Said};
@@ -566,43 +566,15 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
     })
 }
 
-/// `bot sessions` from a bot's agent: the server lists the plain sessions
-/// the bot's `sessions` lets it see, which are all of them or none. A filter
-/// is the person's: the server filters nothing.
+/// `bot sessions` from a bot's agent, which lists every session it may see:
+/// a filter is the person's, and the server filters nothing.
 async fn agent_sessions(client: &Client, args: &Sessions) -> Result<(), Failed> {
     if args.asks || args.project.is_some() || args.grep.is_some() || args.archived {
         return Err(fail(
             "an agent lists every session it may see, and takes only `--json` of the options",
         ));
     }
-    let SessionList { sessions } = match client.command(LIST_SESSIONS, &serde_json::json!({})).await
-    {
-        Ok(list) => list,
-        Err(CommandError::Server { message, .. }) => return Err(fail(message)),
-        Err(e) => return Err(fail(e)),
-    };
-    if args.json {
-        let json = serde_json::to_string_pretty(&sessions)
-            .map_err(|e| fail(format!("writing JSON: {e}")))?;
-        println!("{json}");
-        return Ok(());
-    }
-    if sessions.is_empty() {
-        eprintln!("no sessions");
-    }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    for s in sessions {
-        println!(
-            "{}  {:>4}  {}  {}",
-            s.id,
-            crate::time::age(now - s.last_activity_at.0),
-            plain(&s.project),
-            plain(&s.title)
-        );
-    }
-    Ok(())
+    crate::agent_session::list(client, args.json).await
 }
 
 /// The sessions with a prompt or a reply in the activity log whose summary

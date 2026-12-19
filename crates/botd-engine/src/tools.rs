@@ -139,6 +139,14 @@ impl AgentTool {
                 held_as,
             }
         }
+        /// A tool reached through `bot` and the wire protocol, which checks
+        /// the same access, so the endpoint does not mirror it.
+        const fn command(name: &'static str, held_as: Option<(AskStep, GatedTool)>) -> Facts {
+            Facts {
+                reach: Reach::Command,
+                ..facts(name, true, held_as)
+            }
+        }
         match self {
             Self::StartWorker => facts(
                 "start_worker",
@@ -174,52 +182,27 @@ impl AgentTool {
                 true,
                 Some((AskStep::CreateBot, GatedTool::CreateBot)),
             ),
-            // Reached through `bot` and the wire protocol, which checks the
-            // same access, so the endpoint does not mirror it.
-            Self::Configure => Facts {
-                reach: Reach::Command,
-                ..facts(
-                    botd_domain::CONFIGURE,
-                    true,
-                    Some((AskStep::Configure, GatedTool::Configure)),
-                )
-            },
-            Self::StartSession => Facts {
-                reach: Reach::Command,
-                ..facts(
-                    botd_domain::START_SESSION,
-                    true,
-                    Some((AskStep::StartSession, GatedTool::StartSession)),
-                )
-            },
-            Self::ListSessions => Facts {
-                reach: Reach::Command,
-                ..facts(botd_domain::LIST_SESSIONS, true, None)
-            },
-            Self::ReadSession => Facts {
-                reach: Reach::Command,
-                ..facts(
-                    botd_domain::READ_SESSION,
-                    true,
-                    Some((AskStep::ReadSession, GatedTool::ReadSession)),
-                )
-            },
-            Self::MessageSession => Facts {
-                reach: Reach::Command,
-                ..facts(
-                    botd_domain::MESSAGE_SESSION,
-                    true,
-                    Some((AskStep::MessageSession, GatedTool::MessageSession)),
-                )
-            },
-            Self::StopSession => Facts {
-                reach: Reach::Command,
-                ..facts(
-                    botd_domain::STOP_SESSION,
-                    true,
-                    Some((AskStep::StopSession, GatedTool::StopSession)),
-                )
-            },
+            Self::Configure => command(
+                botd_domain::CONFIGURE,
+                Some((AskStep::Configure, GatedTool::Configure)),
+            ),
+            Self::StartSession => command(
+                botd_domain::START_SESSION,
+                Some((AskStep::StartSession, GatedTool::StartSession)),
+            ),
+            Self::ListSessions => command(botd_domain::LIST_SESSIONS, None),
+            Self::ReadSession => command(
+                botd_domain::READ_SESSION,
+                Some((AskStep::ReadSession, GatedTool::ReadSession)),
+            ),
+            Self::MessageSession => command(
+                botd_domain::MESSAGE_SESSION,
+                Some((AskStep::MessageSession, GatedTool::MessageSession)),
+            ),
+            Self::StopSession => command(
+                botd_domain::STOP_SESSION,
+                Some((AskStep::StopSession, GatedTool::StopSession)),
+            ),
         }
     }
 
@@ -651,9 +634,18 @@ impl Engine {
                 let list = self.list_sessions(caller).await?;
                 serde_json::to_value(list).map_err(|_| ToolError::Unavailable)
             }
-            AgentTool::ReadSession => self.read_session(caller, read(tool, arguments)?).await,
-            AgentTool::MessageSession => self.message_session(caller, read(tool, arguments)?).await,
-            AgentTool::StopSession => self.stop_session(caller, read(tool, arguments)?).await,
+            AgentTool::ReadSession => {
+                let answer = self.read_session(caller, read(tool, arguments)?).await?;
+                serde_json::to_value(answer).map_err(|_| ToolError::Unavailable)
+            }
+            AgentTool::MessageSession => {
+                let answer = self.message_session(caller, read(tool, arguments)?).await?;
+                serde_json::to_value(answer).map_err(|_| ToolError::Unavailable)
+            }
+            AgentTool::StopSession => {
+                let answer = self.stop_session(caller, read(tool, arguments)?).await?;
+                serde_json::to_value(answer).map_err(|_| ToolError::Unavailable)
+            }
             AgentTool::StartWorker => self.start_worker(caller, read(tool, arguments)?).await,
             AgentTool::MessageThread => self.message_thread(caller, read(tool, arguments)?).await,
             AgentTool::CreateSubtask => self.create_subtask(caller, read(tool, arguments)?).await,

@@ -318,6 +318,32 @@ async fn a_session_started_from_the_command_line_runs_and_takes_a_decision() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_person_who_runs_bot_session_with_a_server_up_is_pointed_to_attach_and_ask() {
+    let home = Home::new();
+    let (stop, task) = serve(&home).await;
+    let id = "4f2a9c1e-7b3d-4e58-9a06-1c2d3e4f5a6b";
+    for args in [
+        ["session", "show", id],
+        ["session", "send", id],
+        ["session", "stop", id],
+    ] {
+        let mut args = args.to_vec();
+        if args[1] == "send" {
+            args.push("hello");
+        }
+        let out = home.bot(&args);
+        let (stdout, stderr) = text(&out);
+        assert!(!out.status.success(), "{args:?}: {stdout}");
+        assert!(
+            stderr.contains("for a bot's agent") && stderr.contains("bot attach --session"),
+            "{args:?}: {stderr}"
+        );
+    }
+    stop.send(()).unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_idle_client_stays_connected() {
     let home = Home::new();
     let heartbeat = Duration::from_millis(100);

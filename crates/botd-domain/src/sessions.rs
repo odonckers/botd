@@ -2,18 +2,18 @@
 //! of it.
 //!
 //! One tool per verb: `start_session` opens a session, `list_sessions` lists
-//! them, and `read_session`, `message_session` and `stop_session` reach one. The engine checks a call against the
-//! `sessions` key of the bot the agent runs for before it does anything. A
-//! call carries no author: who asks is what the server knows of the
-//! connection.
+//! them, and `read_session`, `message_session` and `stop_session` reach one.
+//! The engine checks a call against the `sessions` key of the bot the agent
+//! runs for before it does anything. A call carries no author: who asks is
+//! what the server knows of the connection.
 
 use serde::{Deserialize, Serialize};
 
 use crate::id::{DecisionId, ThreadId, Timestamp};
 use crate::rejection::Rejection;
 use crate::text::TextField;
-use crate::thread::{Thread, TurnPhase};
-use crate::{HarnessContent, ItemContent, TurnOutcome};
+use crate::thread::{LastOutcome, Thread, ThreadState};
+use crate::{HarnessContent, ItemContent};
 
 /// The name of the tool that opens a session.
 pub const START_SESSION: &str = "start_session";
@@ -149,18 +149,6 @@ pub struct StopSession {
     pub session: ThreadId,
 }
 
-/// What a session is doing.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum SessionState {
-    /// A turn has started and has not ended.
-    Running,
-    /// No turn runs, and one waits.
-    Queued,
-    Idle,
-}
-
 /// Who said a message.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -168,6 +156,16 @@ pub enum SessionState {
 pub enum SessionRole {
     User,
     Assistant,
+}
+
+impl SessionRole {
+    /// The word the wire writes.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
 }
 
 /// One message of a session's transcript.
@@ -192,10 +190,10 @@ pub struct SessionHeader {
     pub archived: bool,
     /// Whether the bot that asks opened the session.
     pub opened_by_you: bool,
-    pub state: SessionState,
+    pub state: ThreadState,
     /// How the last turn that ended ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_outcome: Option<String>,
+    pub last_outcome: Option<LastOutcome>,
 }
 
 /// What `read_session` answers: the session and its latest messages.
@@ -213,13 +211,7 @@ impl SessionRead {
     /// The session `thread` holds, as `read_session` shows it to a bot with
     /// `count` messages at most. `project` is the root of the session's
     /// project.
-    pub fn of(
-        thread: &Thread,
-        id: ThreadId,
-        project: String,
-        opened_by_you: bool,
-        count: usize,
-    ) -> Self {
+    pub fn of(thread: &Thread, project: String, opened_by_you: bool, count: usize) -> Self {
         let said: Vec<(SessionRole, &str)> = thread
             .items()
             .iter()
@@ -249,39 +241,15 @@ impl SessionRead {
         }
         let omitted = said.len() - kept.len();
         kept.reverse();
-        let state = if thread.in_flight_turn().is_some() {
-            SessionState::Running
-        } else if thread
-            .next_queued_turn()
-            .is_some_and(|t| t.phase() == TurnPhase::Queued)
-        {
-            SessionState::Queued
-        } else {
-            SessionState::Idle
-        };
-        let last_outcome = thread
-            .turns()
-            .iter()
-            .rev()
-            .find(|t| t.phase().is_terminal())
-            .map(|t| {
-                match t.outcome() {
-                    Some(TurnOutcome::Completed) => "completed",
-                    Some(TurnOutcome::Failed { .. }) => "failed",
-                    Some(TurnOutcome::Interrupted) => "interrupted",
-                    None => "cancelled",
-                }
-                .to_owned()
-            });
         Self {
             session: SessionHeader {
-                id,
+                id: thread.id(),
                 title: thread.title().to_owned(),
                 project,
                 archived: thread.is_archived(),
                 opened_by_you,
-                state,
-                last_outcome,
+                state: thread.state(),
+                last_outcome: thread.last_outcome(),
             },
             messages: kept,
             omitted,
@@ -289,17 +257,39 @@ impl SessionRead {
     }
 }
 
-/// What `message_session` answers.
+/// What `read_session` did.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct SessionMessaged {
-    pub queued: bool,
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum ReadAnswer {
+    /// The session and its latest messages.
+    Read(SessionRead),
+    /// The call waits for the person's yes in the decision queue, which holds
+    /// the whole step.
+    Waiting { decision: DecisionId },
 }
 
-/// What `stop_session` answers.
+/// What `message_session` did.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct SessionStopped {
-    /// Whether anything ran or waited.
-    pub stopped: bool,
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum MessageAnswer {
+    /// The message is queued in the session. The same text from the same
+    /// turn is one message.
+    Queued,
+    /// The call waits for the person's yes in the decision queue.
+    Waiting { decision: DecisionId },
+}
+
+/// What `stop_session` did.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum StopAnswer {
+    /// Something ran, waited or was open, and no longer does.
+    Stopped,
+    /// Nothing ran, waited or was open. Nothing changed.
+    NothingToStop,
+    /// The call waits for the person's yes in the decision queue.
+    Waiting { decision: DecisionId },
 }

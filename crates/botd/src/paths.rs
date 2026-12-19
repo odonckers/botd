@@ -1,9 +1,9 @@
 //! `bot paths`: where botd's files are on this machine.
 
 use std::fmt::Write as _;
-use std::path::Path;
 use std::process::ExitCode;
 
+use botd_config::value::StoreDatabase;
 use botd_config::{Dir, Location, XdgPaths};
 use clap::Args;
 use serde_json::{Map, Value, json};
@@ -17,101 +17,78 @@ pub struct Paths {
     json: bool,
 }
 
-/// The name a location goes by: its variant in snake case.
-fn name(location: Location) -> String {
-    let mut out = String::new();
-    for (i, c) in format!("{location:?}").chars().enumerate() {
-        if c.is_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.extend(c.to_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn dir_name(dir: Dir) -> &'static str {
-    match dir {
-        Dir::Config => "config",
-        Dir::Data => "data",
-        Dir::State => "state",
-        Dir::Cache => "cache",
-        Dir::Runtime => "runtime",
+/// The URL of the user's own database, when `store.database` names one. A
+/// configuration that does not load leaves the managed folder as the answer:
+/// this command is how a person finds the files that hold it.
+fn own_database(paths: &XdgPaths, flags: &[String]) -> Option<String> {
+    let loaded = crate::config::load(paths, flags).ok()?;
+    match loaded.config.store.database {
+        StoreDatabase::Url(url) => Some(url),
+        StoreDatabase::Managed => None,
     }
 }
 
-fn shown(path: &Path) -> String {
-    path.display().to_string()
-}
-
-pub fn paths(args: &Paths) -> ExitCode {
+pub fn paths(args: &Paths, flags: &[String]) -> ExitCode {
     let paths = match XdgPaths::from_env() {
         Ok(paths) => paths,
         Err(e) => return fail(e).0,
     };
+    let database = own_database(&paths, flags);
     if args.json {
-        println!("{:#}", as_json(&paths));
+        println!("{:#}", as_json(&paths, database.as_deref()));
     } else {
-        print!("{}", as_text(&paths));
+        print!("{}", as_text(&paths, database.as_deref()));
     }
     ExitCode::SUCCESS
 }
 
-fn as_json(paths: &XdgPaths) -> Value {
+fn as_json(paths: &XdgPaths, database: Option<&str>) -> Value {
     let directories: Map<String, Value> = Dir::ALL
         .iter()
-        .map(|d| (dir_name(*d).to_owned(), json!(shown(paths.dir(*d)))))
+        .map(|d| {
+            (
+                d.name().to_owned(),
+                json!(paths.dir(*d).display().to_string()),
+            )
+        })
         .collect();
     let all: Vec<Value> = Location::ALL
         .iter()
-        .map(|l| {
-            let path = paths.path(*l);
-            json!({"name": name(*l), "path": shown(&path), "exists": path.exists()})
+        .map(|&location| {
+            if let (Location::Database, Some(url)) = (location, database) {
+                return json!({"name": location.name(), "url": url});
+            }
+            let path = paths.path(location);
+            json!({
+                "name": location.name(),
+                "path": path.display().to_string(),
+                "exists": path.exists(),
+            })
         })
         .collect();
     json!({"directories": directories, "paths": all})
 }
 
-fn as_text(paths: &XdgPaths) -> String {
-    let mut out = String::new();
+fn as_text(paths: &XdgPaths, database: Option<&str>) -> String {
     let width = Location::ALL
         .iter()
-        .map(|l| name(*l).len())
+        .map(|l| l.name().len())
+        .chain(Dir::ALL.iter().map(|d| d.name().len()))
         .max()
-        .unwrap_or(0)
-        .max("runtime".len());
+        .unwrap_or(0);
+    let mut out = String::new();
     for dir in Dir::ALL {
-        let _ = writeln!(out, "{:<width$}  {}", dir_name(dir), shown(paths.dir(dir)));
+        let _ = writeln!(out, "{:<width$}  {}", dir.name(), paths.dir(dir).display());
     }
     out.push('\n');
-    for location in Location::ALL {
-        let path = paths.path(*location);
-        let missing = if path.exists() {
-            ""
-        } else {
-            "  (not there yet)"
+    for &location in Location::ALL {
+        let path = paths.path(location);
+        let line = match (location, database) {
+            (Location::Database, Some(url)) => format!("{url}  (your own server)"),
+            _ if path.exists() => path.display().to_string(),
+            _ => format!("{}  (not there yet)", path.display()),
         };
-        let _ = writeln!(
-            out,
-            "{:<width$}  {}{missing}",
-            name(*location),
-            shown(&path)
-        );
+        let _ = writeln!(out, "{:<width$}  {line}", location.name());
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn locations_go_by_snake_case_names() {
-        assert_eq!(name(Location::ConfigFile), "config_file");
-        assert_eq!(name(Location::Bots), "bots");
-        assert_eq!(name(Location::MemoryMinds), "memory_minds");
-    }
 }
