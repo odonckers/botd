@@ -44,6 +44,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Feature | Milestone | Docs |
 | --- | --- | --- |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
+| Task order: a task that starts or finishes after another | 5 | [Task order](./plans/task-order.md) |
 | Routines, webhooks and scripts | 6 | |
 | Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |
 | Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
@@ -311,8 +312,9 @@ You keep a tab per bot, and your own tools open beside it.
 
 ### 5. Artifacts and the archive
 
-Work stays attached to its task, and finished tasks stay searchable.
+Work stays attached to its task, tasks run in the order they name, and finished tasks stay searchable.
 
+- Task order: `start_after` and `finish_after` links between a bot's tasks, the gates they hold on workers, hand-offs and reports, the message to the bot when a task is free, the `order_task` tool and wire command, and `bot run --after` and `bot task order`. See [Task order](plans/task-order.md).
 - Artifacts: files, pull and merge requests, branches, commits and links, attached by bots and by `bot task attach`.
 - File links that follow a file when it moves: path, the operating system's file ID, a botd tag in extended attributes and a content fingerprint, folder watching for open tasks, and `bot files`. botd keeps no copies. See [Files a task touched](plans/files.md).
 - Optional forge settings that refresh the state of GitHub and GitLab pull requests.

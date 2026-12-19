@@ -107,6 +107,8 @@ stateDiagram-v2
 3. **Worked.** The bot starts worker threads with `start_worker`, splits the task with `create_subtask`, asks you with `raise_decision`, and reports with `report_task`, all through [the agent tool endpoint](./specs/agent-tools.md). A worker thread is a plain agent thread of the task's project, with no soul and no memory, that takes its instructions from its prompt.
 4. **Reported.** When a worker's turn ends, the bot is told what it said. The bot decides what comes next, and reports the task `done` or `failed`. A task is done only when every subtask is.
 
+Tasks can also come in order. A task can start only after another task of its bot is done, or run beside it and finish only after it, as a stack of pull requests does. See [Task order](https://github.com/odonckers/botd/blob/main/plans/task-order.md), planned for milestone 5.
+
 A task that fails or is cancelled cancels its subtasks and stops its worker threads, and its open decisions are withdrawn. A task has at most 32 worker threads, a worker is at most 3 levels below the bot's thread, and each text an agent writes is capped, so a runaway agent cannot fill the log.
 
 A bot may also hand a task to another bot, if its [access](./configuration.md#access) says so. The other bot coordinates it like any task, under a hand-off that records the bot and the task it came from, and the bot that handed it off reads the outcome when it ends. A task cannot be reported done while a task handed off from it is open. Failing or cancelling a task does not end the tasks it handed off, which go on until their own bot or you end them. See [bots working together](#bots-working-together).

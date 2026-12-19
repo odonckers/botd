@@ -2,24 +2,3 @@
 # the gate prints them. The owner approves each one. A line for a change the
 # pull request does not make fails the gate, so empty this list in the next
 # pull request.
-config_changed null.null kcl.mod [ael].ignore
-entity_removed component.harness_botd
-entity_removed operation.harness_botd::run_api_loop
-field_changed component.client forbids[component.harness_botd]
-field_changed component.config forbids[component.harness_botd]
-field_changed component.domain forbids[component.harness_botd]
-field_changed component.engine forbids[component.harness_botd]
-field_changed component.harness_acp forbids[component.harness_botd]
-field_changed component.harness_api forbids[component.harness_botd]
-field_changed component.harness_claude forbids[component.harness_botd]
-field_changed component.harness_codex forbids[component.harness_botd]
-field_changed component.harness_pi forbids[component.harness_botd]
-field_changed component.memory forbids[component.harness_botd]
-field_changed component.protocol forbids[component.harness_botd]
-field_changed component.server forbids[component.harness_botd]
-field_changed component.store forbids[component.harness_botd]
-field_changed component.tui forbids[component.harness_botd]
-field_changed component.vcs forbids[component.harness_botd]
-field_changed invariant.capabilities_are_honest scope
-field_changed invariant.instances_are_isolated scope
-field_changed invariant.secrets_stay_out_of_the_record scope
