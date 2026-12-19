@@ -124,7 +124,10 @@ fn an_empty_or_missing_file_gives_the_documented_defaults() {
     let empty = load(&paths).unwrap();
     assert_eq!(missing.config, empty.config);
     let config = empty.config;
-    assert_eq!(config.threads.permission_mode, PermissionMode::Auto);
+    assert_eq!(
+        config.threads.permission_mode,
+        PermissionMode::AutoAcceptEdits
+    );
     assert_eq!(
         config.store.durability,
         botd_config::value::Durability::Full

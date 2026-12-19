@@ -212,6 +212,16 @@ struct Rig {
 }
 
 fn rig_with(api: Api, base_url: String, key: Option<&str>, search: Option<PathBuf>) -> Rig {
+    rig_from(api, base_url, key, search, None)
+}
+
+fn rig_from(
+    api: Api,
+    base_url: String,
+    key: Option<&str>,
+    search: Option<PathBuf>,
+    default_model: Option<&str>,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("project");
     std::fs::create_dir(&cwd).unwrap();
@@ -232,6 +242,7 @@ fn rig_with(api: Api, base_url: String, key: Option<&str>, search: Option<PathBu
             protected_files: vec![],
             secrets: vec![],
             data_dir: dir.path().join("data"),
+            default_model: default_model.map(str::to_owned),
         },
         ledger,
     )
@@ -459,6 +470,74 @@ async fn a_turn_that_answers_text_streams_it_records_usage_and_settles() {
     assert_eq!(chats[0].body["model"], "small");
     assert_eq!(chats[0].body["stream"], true);
     assert_eq!(roles(&chats[0]), ["system", "user"]);
+}
+
+/// Opens `THREAD` and runs one turn, both asking for the model `default`,
+/// as a thread that names no model does.
+async fn a_turn_on_the_default_model(rig: &Rig) -> Vec<HarnessEvent> {
+    let default = || ModelSelection {
+        model: ModelId(botd_harness_botd::DEFAULT_MODEL.to_owned()),
+        options: BTreeMap::new(),
+    };
+    let mut session = rig.open().await;
+    session
+        .runtime
+        .ensure_thread(EnsureThread {
+            thread: THREAD,
+            model: default(),
+            permission_mode: PermissionMode::FullAccess,
+            tools: Tools::all(),
+            resume: None,
+        })
+        .await
+        .expect("ensures");
+    session
+        .runtime
+        .start_turn(TurnInput {
+            thread: THREAD,
+            turn: TurnId::from_u128(1),
+            message: UserMessage {
+                text: "hi".to_owned(),
+                attachments: vec![],
+            },
+            model: default(),
+            permission_mode: PermissionMode::FullAccess,
+        })
+        .await
+        .expect("starts");
+    until_end(&mut session.events).await
+}
+
+#[tokio::test]
+async fn a_thread_that_names_no_model_runs_on_the_provider_s_model() {
+    let fake = Fake::start(scripted(vec![say("Hello")])).await;
+    let rig = rig_from(
+        Api::Mistral,
+        fake.url(),
+        Some("k"),
+        None,
+        Some("small-latest"),
+    );
+    let events = a_turn_on_the_default_model(&rig).await;
+
+    assert_eq!(outcome(&events), TurnOutcome::Completed);
+    assert_eq!(fake.chats()[0].body["model"], "small-latest");
+}
+
+#[tokio::test]
+async fn a_thread_that_names_no_model_fails_when_the_provider_names_none() {
+    let fake = Fake::start(scripted(vec![say("Hello")])).await;
+    let rig = rig(&fake);
+    let events = a_turn_on_the_default_model(&rig).await;
+
+    let TurnOutcome::Failed { message } = outcome(&events) else {
+        panic!("the turn should fail");
+    };
+    assert!(
+        message.contains("set `model` in the profile's provider"),
+        "{message}"
+    );
+    assert!(fake.chats().is_empty(), "nothing is sent to the provider");
 }
 
 #[tokio::test]
@@ -1303,6 +1382,7 @@ fn settings_for(api: Api, fake: &Fake, key: Option<&str>, data: &Path) -> Settin
         protected_files: vec![],
         secrets: vec![],
         data_dir: data.to_owned(),
+        default_model: None,
     }
 }
 
@@ -1418,6 +1498,7 @@ async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() 
             protected_files: vec![],
             secrets: vec![],
             data_dir: dir.path().join("data"),
+            default_model: None,
         },
         ledger_in(&dir),
     )
