@@ -67,7 +67,7 @@ impl Guard {
             || std::fs::metadata(&real).is_ok_and(|m| self.is_closed_file(&m));
         if closed {
             return Err(format!(
-                "{}: botd keeps this out of reach: it holds credentials, or it is the memory of botd's own process",
+                "{}: this is kept out of reach: it holds credentials, or it is the memory of the running process",
                 path.display()
             ));
         }
