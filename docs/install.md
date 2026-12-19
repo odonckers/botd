@@ -5,9 +5,13 @@ description: Install botd with one command, Homebrew or Cargo, or build it from 
 
 Install botd with one command, Homebrew or Cargo, or build it from source.
 
-## Install with the script
+## What you need
 
-On macOS or Linux, on Intel or Arm. You also need [Claude Code](https://code.claude.com), installed and signed in.
+- **macOS or Linux**, on Intel or Arm.
+- **PostgreSQL 16 or newer.** botd keeps its history in a PostgreSQL database it runs itself, in its own data folder, so it needs the programs and not a running server. Homebrew installs them with botd. Elsewhere install them yourself: `sudo apt install postgresql` on Debian and Ubuntu, `sudo dnf install postgresql-server` on Fedora. botd looks in the usual places and in Homebrew's `postgresql@*/bin`. To use another folder, or your own server, see [`[store]`](./configuration.md#store).
+- **A model to think with.** Either an API key for an inference provider, such as Mistral, Fireworks or any OpenAI-compatible server, or a local server such as Ollama, which needs no key. Or a harness you already use, such as [Claude Code](https://code.claude.com), installed and signed in. [Harnesses](./harnesses.md) compares them, and [Set up your bots](./setup.md) connects the first one.
+
+## Install with the script
 
 ```sh
 curl -fsSL https://botd.sh/install.sh | sh
@@ -30,13 +34,13 @@ Run it again to upgrade. To uninstall, delete the three commands. Read the scrip
 
 ## Install with Homebrew
 
-botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm. You also need [Claude Code](https://code.claude.com), installed and signed in. [Harnesses](./harnesses.md#claude) says how botd uses your sign-in.
+botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Arm.
 
 ```sh
 brew install odonckers/tap/botd
 ```
 
-The formula installs `botd`, `bot` and `botmemd`. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service install` again after an upgrade, so the services start the new version.
+The formula installs `botd`, `bot` and `botmemd`, and PostgreSQL 17 for botd's database. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service restart` after an upgrade, so the services start the new version.
 
 ## Install with Cargo
 
@@ -58,9 +62,8 @@ Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`.
 
 ### Requirements
 
-- macOS or Linux.
+- What [every install needs](#what-you-need).
 - [rustup](https://rustup.rs), with Rust 1.99.1.
-- [Claude Code](https://code.claude.com), installed and signed in.
 
 ### Install from Git
 
@@ -98,7 +101,7 @@ Before botd runs an agent with a project's own settings, hooks and MCP servers, 
 
 ## Run the daemon
 
-`bot` starts `botd` in the background when none is running. To run the daemon as a user service instead:
+For daily use, run botd as a user service, so it starts when you log in and keeps working when no terminal is open:
 
 ```sh
 botd service install
@@ -106,4 +109,6 @@ botd service install
 
 This installs botmemd's service too, unless `memory.server` names another memory server. `botd status` shows whether each service is installed and running, and where its socket and data are, and shows the [database](./backup.md#see-the-database): managed or yours, its version, where it is and how big. While botd runs, it also shows how many sessions each profile runs out of its `max_sessions`.
 
-With Claude Code installed and signed in, no config file is needed. To change a default, see [Configuration](./configuration.md).
+Without a service, `bot` starts `botd` in the background when none is running, and botmemd with it when your bots remember with botmemd and it is not running either. Both stop when the machine does.
+
+With Claude Code installed and signed in, no config file is needed. To think with an inference provider instead, see [Set up your bots](./setup.md). To change a default, see [Configuration](./configuration.md).
