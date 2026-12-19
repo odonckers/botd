@@ -9,7 +9,7 @@ packs = { path = ".gen/packs" }
 
 
 [ael]
-# The crates' folders before they were renamed to botd-harness*. ael binds the
-# base revision's files with this revision's globs, so the deleted files would
-# read as unowned. Remove this table in the next pull request.
-ignore = ["crates/botd-provider/**", "crates/botd-provider-*/**"]
+# The crate's folder before it was renamed to botd-harness-bitloop. ael binds
+# the base revision's files with this revision's globs, so the deleted files
+# would read as unowned. Remove this table in the next pull request.
+ignore = ["crates/botd-harness-botd/**"]

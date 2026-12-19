@@ -155,7 +155,7 @@ ael.Constraint("harness_protocols") {
 
 ael.Invariant("no_unsolicited_egress") {
     title = "No unsolicited network egress"
-    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `botd` profile's harness the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
+    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `bitloop` profile's provider the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
     rationale = "No telemetry, no update pings and no hosted relay. The user can verify this by reading the config."
     category = "security"
     scope = [ref.component("workspace")]
@@ -212,7 +212,7 @@ ael.Component("domain") {
         ael.Forbid(ref.component("harness_codex")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.decision("pure_domain_core")] }
         ael.Forbid(ref.component("harness_pi")) { per = [ref.decision("pure_domain_core")] }
-        ael.Forbid(ref.component("harness_botd")) { per = [ref.decision("pure_domain_core")] }
+        ael.Forbid(ref.component("harness_bitloop")) { per = [ref.decision("pure_domain_core")] }
     ]
 }
 
@@ -234,7 +234,7 @@ ael.Component("config") {
         ael.Forbid(ref.component("harness_codex")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("harness_pi")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
-        ael.Forbid(ref.component("harness_botd")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "Config is a leaf that both the server and the client load. It must not pull in server code." }
         ael.Forbid(ref.component("protocol")) { reason = "Config is a leaf below the protocol and the client runtime." }
         ael.Forbid(ref.component("client")) { reason = "Config is a leaf below the protocol and the client runtime." }
     ]
@@ -263,7 +263,7 @@ ael.Component("store") {
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("engine_is_harness_blind")] }
-        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_bitloop")) { per = [ref.invariant("engine_is_harness_blind")] }
     ]
 }
 
@@ -287,7 +287,7 @@ ael.Component("harness_api") {
         ael.Forbid(ref.component("harness_codex")) { reason = "The interface is below every adapter." }
         ael.Forbid(ref.component("harness_acp")) { reason = "The interface is below every adapter." }
         ael.Forbid(ref.component("harness_pi")) { reason = "The interface is below every adapter." }
-        ael.Forbid(ref.component("harness_botd")) { reason = "The interface is below every adapter." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "The interface is below every adapter." }
     ]
 }
 
@@ -304,7 +304,7 @@ ael.Component("harness_claude") {
         ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_pi")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
-        ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
@@ -328,7 +328,7 @@ ael.Component("harness_codex") {
         ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_pi")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
-        ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("engine")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("store")) { reason = "Adapters emit events. Only the engine decides what is persisted." }
         ael.Forbid(ref.component("server")) { reason = "Adapters have no knowledge of clients." }
@@ -349,7 +349,7 @@ ael.Component("harness_acp") {
         ael.Use(ref.component("acp_agent")) { purpose = "Spawns the agent and speaks ACP on its stdio." }
     ]
     forbids = [
-        ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_pi")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
@@ -373,7 +373,7 @@ ael.Component("harness_pi") {
         ael.Use(ref.component("pi_cli")) { purpose = "Spawns pi in its RPC mode and speaks JSON lines on its stdio." }
     ]
     forbids = [
-        ael.Forbid(ref.component("harness_botd")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
         ael.Forbid(ref.component("harness_codex")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
@@ -387,14 +387,16 @@ ael.Component("harness_pi") {
     ]
 }
 
-ael.Component("harness_botd") {
-    title = "API adapter"
-    statement = "Runs the agent loop itself against a model API, Mistral's or any OpenAI-compatible server, with the user's API key. It keeps each conversation as a JSONL file in botd's data folder, sends it to the API, runs the tools the model calls and loops until the model answers without a tool call. Only `bash` and `search` start child processes."
+ael.Component("harness_bitloop") {
+    title = "Bitloop adapter"
+    statement = "Runs Bitloop, botd's own agent loop, as a harness against a model API, Mistral's or any OpenAI-compatible server, with the user's API key. It ties the loop to botd: the harness driver and session, the tools and their kinds, the system prompt and skills, botd's tool endpoint, approvals as harness requests, and `bash` and `search` as child processes in the process ledger. It keeps each conversation as a Bitloop conversation file in botd's data folder. Only `bash` and `search` start child processes."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
     uses = [
         ael.Use(ref.component("harness_api")) { via = [ref.interface("harness_adapter")] }
-        ael.Use(ref.component("model_api")) { purpose = "Sends the conversation and reads the streamed reply, with the provider's key." }
+        ael.Use(ref.component("bitloop")) { purpose = "The loop, the provider and the conversation file." }
+        ael.Use(ref.component("bitloop_tools")) { purpose = "The file tools, `fetch`, and their guards." }
+        ael.Use(ref.component("model_api")) { purpose = "Builds the provider's HTTP client with the profile's proxy, and lists its models." }
     ]
     forbids = [
         ael.Forbid(ref.component("harness_claude")) { reason = "Adapters are independent. Shared code belongs in harness_api." }
@@ -408,6 +410,61 @@ ael.Component("harness_botd") {
         ael.Forbid(ref.component("protocol")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "Adapters have no knowledge of clients." }
         ael.Forbid(ref.component("tui")) { reason = "Adapters have no knowledge of clients." }
+    ]
+}
+
+ael.Component("bitloop") {
+    title = "Bitloop"
+    statement = "botd's agent loop as a library any program can link: the chat completions wire formats, a provider with its key, the conversation as an append-only JSONL file, and the loop, which sends the conversation, streams the reply, has its caller run each tool call, and loops until the model answers without a tool call or the turn is interrupted. The caller implements a host trait for the model, mid-turn messages, events and tool calls. It starts no process and sends requests only to the provider's `base_url`."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("model_api")) { purpose = "Sends the conversation and reads the streamed reply, with the provider's key." }
+    ]
+    forbids = [
+        ael.Forbid(ref.component("domain")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("config")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("store")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("engine")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("server")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("protocol")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("client")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("tui")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("harness_api")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("vcs")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("memory")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "Bitloop is a library other programs link. It knows nothing of botd." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "The adapter uses Bitloop, never the reverse." }
+        ael.Forbid(ref.component("bitloop_tools")) { reason = "The loop knows no tool. The caller offers its own." }
+    ]
+}
+
+ael.Component("bitloop_tools") {
+    title = "Bitloop workspace tools"
+    statement = "The file tools `read`, `grep`, `find`, `ls`, `edit` and `write`, `fetch`, and what the model is told of a command, with their guards: credential files the file tools refuse by any path, secrets stripped from what a tool brings back, and a `fetch` kept off the local network. It starts no process."
+    parent = ref.component("workspace")
+    runtime = "in_process_rust_crate"
+    forbids = [
+        ael.Forbid(ref.component("domain")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("config")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("store")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("engine")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("server")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("protocol")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("client")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("tui")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("harness_api")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("vcs")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("memory")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("harness_claude")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("harness_codex")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("harness_acp")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("harness_pi")) { reason = "Bitloop's tools are a library other programs link. They know nothing of botd." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "The adapter uses the tools, never the reverse." }
+        ael.Forbid(ref.component("bitloop")) { reason = "The tools need no loop, so a program can take them alone." }
     ]
 }
 
@@ -430,7 +487,7 @@ ael.Component("vcs") {
         ael.Forbid(ref.component("harness_codex")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_acp")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_pi")) { reason = "vcs runs git and knows nothing about harnesses." }
-        ael.Forbid(ref.component("harness_botd")) { reason = "vcs runs git and knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "vcs runs git and knows nothing about harnesses." }
         ael.Forbid(ref.component("protocol")) { reason = "vcs has no knowledge of clients." }
         ael.Forbid(ref.component("client")) { reason = "vcs has no knowledge of clients." }
         ael.Forbid(ref.component("tui")) { reason = "vcs has no knowledge of clients." }
@@ -461,7 +518,7 @@ ael.Component("engine") {
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("engine_is_harness_blind")] }
-        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_bitloop")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("protocol")) { per = [ref.decision("engine_is_a_library")] }
         ael.Forbid(ref.component("server")) { per = [ref.decision("engine_is_a_library")] }
         ael.Forbid(ref.component("client")) { per = [ref.decision("engine_is_a_library")] }
@@ -489,7 +546,7 @@ ael.Component("protocol") {
         ael.Forbid(ref.component("harness_codex")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("harness_acp")) { reason = "The protocol crate is linked into clients, which must not link server code." }
         ael.Forbid(ref.component("harness_pi")) { reason = "The protocol crate is linked into clients, which must not link server code." }
-        ael.Forbid(ref.component("harness_botd")) { reason = "The protocol crate is linked into clients, which must not link server code." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "The protocol crate is linked into clients, which must not link server code." }
     ]
 }
 
@@ -512,7 +569,7 @@ ael.Component("server") {
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("engine_is_harness_blind")] }
-        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("engine_is_harness_blind")] }
+        ael.Forbid(ref.component("harness_bitloop")) { per = [ref.invariant("engine_is_harness_blind")] }
         ael.Forbid(ref.component("client")) { reason = "The two ends share only the protocol crate." }
         ael.Forbid(ref.component("tui")) { reason = "The two ends share only the protocol crate." }
     ]
@@ -541,7 +598,7 @@ ael.Component("client") {
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_bitloop")) { per = [ref.invariant("clients_see_only_the_wire")] }
     ]
 }
 
@@ -572,7 +629,7 @@ ael.Component("tui") {
         ael.Forbid(ref.component("harness_codex")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_acp")) { per = [ref.invariant("clients_see_only_the_wire")] }
         ael.Forbid(ref.component("harness_pi")) { per = [ref.invariant("clients_see_only_the_wire")] }
-        ael.Forbid(ref.component("harness_botd")) { per = [ref.invariant("clients_see_only_the_wire")] }
+        ael.Forbid(ref.component("harness_bitloop")) { per = [ref.invariant("clients_see_only_the_wire")] }
     ]
 }
 
@@ -588,7 +645,7 @@ ael.Component("cli") {
         ael.Use(ref.component("harness_codex")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("harness_acp")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("harness_pi")) { purpose = "The only place adapters are named and registered." }
-        ael.Use(ref.component("harness_botd")) { purpose = "The only place adapters are named and registered." }
+        ael.Use(ref.component("harness_bitloop")) { purpose = "The only place adapters are named and registered." }
         ael.Use(ref.component("store")) { purpose = "Opens the database for the server and for offline maintenance subcommands: `bot backup` and `bot restore` dump and load it, and `botd status` asks it for its version and size." }
         ael.Use(ref.component("tui")) { purpose = "The default command." }
         ael.Use(ref.component("client")) { purpose = "`bot bridge` and scripted subcommands." }
@@ -622,7 +679,7 @@ ael.Component("memory") {
         ael.Forbid(ref.component("harness_codex")) { reason = "Memory knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_acp")) { reason = "Memory knows nothing about harnesses." }
         ael.Forbid(ref.component("harness_pi")) { reason = "Memory knows nothing about harnesses." }
-        ael.Forbid(ref.component("harness_botd")) { reason = "Memory knows nothing about harnesses." }
+        ael.Forbid(ref.component("harness_bitloop")) { reason = "Memory knows nothing about harnesses." }
     ]
 }
 
@@ -664,7 +721,7 @@ ael.Component("pi_cli") {
 
 ael.Component("model_api") {
     title = "Model API"
-    statement = "A chat completions API the user configured as a `botd` profile's harness: Mistral's at `https://api.mistral.ai/v1`, or an OpenAI-compatible server such as Ollama, LM Studio or vLLM. It takes the user's API key, or none for a local server."
+    statement = "A chat completions API the user configured as a `bitloop` profile's provider: Mistral's at `https://api.mistral.ai/v1`, or an OpenAI-compatible server such as Ollama, LM Studio or vLLM. It takes the user's API key, or none for a local server."
     external = True
     runtime = "local_http_service"
 }
@@ -1157,8 +1214,16 @@ impl.Bind(ref.component("harness_pi")) {
     owns = [impl.glob("crates/botd-harness-pi/**")]
 }
 
-impl.Bind(ref.component("harness_botd")) {
-    owns = [impl.glob("crates/botd-harness-botd/**")]
+impl.Bind(ref.component("harness_bitloop")) {
+    owns = [impl.glob("crates/botd-harness-bitloop/**")]
+}
+
+impl.Bind(ref.component("bitloop")) {
+    owns = [impl.glob("crates/bitloop/**")]
+}
+
+impl.Bind(ref.component("bitloop_tools")) {
+    owns = [impl.glob("crates/bitloop-tools/**")]
 }
 
 impl.Bind(ref.component("vcs")) {
@@ -2076,7 +2141,7 @@ impl.Bind(ref.requirement("agents_use_bot")) {
     verified_by = [
         impl.symbol("help_agent_names_every_command_the_program_has", file = "crates/botd/tests/cli.rs", purpose = "bot help --agent has a section for every command the program lists."),
         impl.symbol("a_skill_is_written_as_a_plugin_and_nothing_else", file = "crates/botd-harness-claude/src/skills.rs", purpose = "A skill is written as a plugin folder with its manifest and SKILL.md."),
-        impl.symbol("skills_are_in_the_system_prompt_as_blocks_before_the_date", file = "crates/botd-harness-botd/src/catalog.rs", purpose = "The botd harness puts each skill in its system prompt as a named block."),
+        impl.symbol("skills_are_in_the_system_prompt_as_blocks_before_the_date", file = "crates/botd-harness-bitloop/src/catalog.rs", purpose = "Bitloop's harness adapter puts each skill in its system prompt as a named block."),
         impl.symbol("a_new_session_gets_the_skills_in_its_first_prompt_only", file = "crates/botd-harness-acp/tests/skills.rs", purpose = "An ACP agent gets the skills as the first block of the first prompt of a new session, and none after."),
         impl.symbol("a_resumed_session_is_not_given_the_skills_again", file = "crates/botd-harness-acp/tests/skills.rs", purpose = "A resumed ACP session is not given the skills again."),
         impl.symbol("a_new_session_gets_the_skills_ahead_of_its_first_prompt_only", file = "crates/botd-harness-pi/tests/skills.rs", purpose = "pi gets the skills ahead of the first prompt of a new session, and none after."),

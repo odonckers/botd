@@ -1,13 +1,13 @@
 ---
 title: Harnesses
-description: The agent programs botd attaches bots to, each with its own profiles, and the botd harness, which calls a provider with your API key.
+description: The agent programs botd attaches bots to, each with its own profiles, and Bitloop, which calls a provider with your API key.
 ---
 
-> **Partly built.** The Claude Code and ACP harnesses (Mistral Vibe among them) and the botd harness work today. The `codex` harness comes in milestone 8, and `pi` in milestone 13. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Partly built.** The Claude Code and ACP harnesses (Mistral Vibe among them) and Bitloop work today. The `codex` harness comes in milestone 8, and `pi` in milestone 13. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
-botd does not run models itself, and it does not replace the agent you already use. It attaches a bot to a **harness**, the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. Claude Code is a harness, and so are Codex, pi and Mistral Vibe. botd also ships one of its own, the **botd harness**.
+botd does not run models itself, and it does not replace the agent you already use. It attaches a bot to a **harness**, the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. Claude Code is a harness, and so are Codex, pi and Mistral Vibe. botd also ships one of its own, **Bitloop**, its own agent loop.
 
-A **profile** is one setup of one harness, with its own sign-in and settings, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Claude Code at work and on Mistral at home. The botd harness has no sign-in of its own, so its profiles name a **provider**: an inference service and your API key for it. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three.
+A **profile** is one setup of one harness, with its own sign-in and settings, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Claude Code at work and on Mistral at home. Bitloop has no sign-in of its own, so its profiles name a **provider**: an inference service and your API key for it. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three.
 
 Every harness sits behind the same [harness interface](./architecture.md). The engine, the TUI and every front end see the same threads, turns, approvals and events, whichever harness a thread runs in.
 
@@ -18,7 +18,7 @@ flowchart LR
   iface --> codex[codex: codex app-server]
   iface --> pi[pi: pi --mode rpc]
   iface --> acp[acp: any ACP agent]
-  iface --> botdh[botd: botd's own harness]
+  iface --> botdh[bitloop: Bitloop, botd's own loop]
   acp --> vibe[vibe-acp]
   acp --> others[other ACP agents]
   botdh --> tools[botd tools: read, edit, shell, web]
@@ -39,7 +39,7 @@ flowchart LR
 | `acp` | Any [Agent Client Protocol](https://agentclientprotocol.com) agent | The agent's own sign-in, or an API key | Mistral Vibe |
 | `botd` | Nothing: botd is the harness | A [provider](#providers), with your API key or none for a local server | Mistral, then any OpenAI-compatible server |
 
-Profiles named `claude`, `codex`, `pi` and `mistral` need no `harness`: botd knows them. `claude` and `codex` exist without a table. The others exist once their table has at least one key. Any other name needs a `harness`, an `acp` profile needs a `binary` too, and a `botd` profile needs a `provider`.
+Profiles named `claude`, `codex`, `pi` and `mistral` need no `harness`: botd knows them. `claude` and `codex` exist without a table. The others exist once their table has at least one key. Any other name needs a `harness`, an `acp` profile needs a `binary` too, and a `bitloop` profile needs a `provider`.
 
 ### The botd skill
 
@@ -202,14 +202,14 @@ botd checks three things Vibe could otherwise get past it:
 
 Vibe's approval options reach you unchanged, as with every harness. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot runs on an API key.
 
-### The Mistral API, with the botd harness
+### The Mistral API, with Bitloop
 
 ```toml
 [providers.mistral]
 key_file = "~/.config/botd/keys/mistral"
 
 [profiles.mistral-api]
-harness = "botd"
+harness = "bitloop"
 provider = "mistral"
 ```
 
@@ -254,7 +254,7 @@ botd treats pi as signed in when `get_available_models` lists at least one model
 
 pi can sign in to some vendors' consumer plans. A plan's terms decide whether a third-party agent may use it, and Anthropic's do not allow it for a Claude plan, so give a pi profile API keys, or sign-ins whose terms allow it. botd cannot see which pi uses.
 
-pi asks before nothing: its tools run with the permissions of its process. So a pi profile offers only `full_access`, and botd says so. For approvals, use the botd harness, which works the same way with botd asking first.
+pi asks before nothing: its tools run with the permissions of its process. So a pi profile offers only `full_access`, and botd says so. For approvals, use Bitloop, which works the same way with botd asking first.
 
 ## ACP agents
 
@@ -273,11 +273,11 @@ An agent with no session modes gets `approval_required`, because ACP agents ask 
 
 For agents botd knows, such as Mistral Vibe, a small table in the adapter maps botd's permission modes, tool kinds and telemetry setting to the agent's own. An agent botd does not know gets only what plain ACP gives.
 
-## The botd harness
+## Bitloop
 
-With `harness = "botd"`, botd is the harness. It keeps the conversation, sends it to the model, runs the tools the model calls, and loops until the model answers without a tool call or the turn is interrupted.
+With `harness = "bitloop"`, botd runs Bitloop, its own agent loop, as the harness. It keeps the conversation, sends it to the model, runs the tools the model calls, and loops until the model answers without a tool call or the turn is interrupted.
 
-The loop is modeled on pi's: one small loop, a handful of tools, a short system prompt, and nothing hidden. It is written in Rust inside botd, not run as pi, and it runs as tasks in the server, not as a child process. Only the commands it runs are processes.
+The loop is modeled on pi's: one small loop, a handful of tools, a short system prompt, and nothing hidden. It is written in Rust, not run as pi, as a library other programs can link too (see the [Bitloop plan](https://github.com/odonckers/botd/blob/main/plans/bitloop.md)). In botd it runs as tasks in the server, not as a child process. Only the commands it runs are processes.
 
 ### Where the conversation lives
 
@@ -291,7 +291,7 @@ Every thread operation is real, not emulated:
 - **Fork** copies the entries up to a turn into a file of its own for the new thread.
 - **Compact** asks the model for a summary and appends it. The next request starts from the summary.
 
-The botd harness takes no attachments yet: a message with one fails its turn and says so.
+Bitloop takes no attachments yet: a message with one fails its turn and says so.
 
 ### Tools
 
@@ -330,9 +330,9 @@ The permission modes work as they do for every harness. botd asks you through th
 
 The ask is a request with two options, allow once and deny. It names the file an edit or write would really touch, with symlinks resolved, and shows the lines an edit removes and adds or the start of what a write puts in the file, cut short. For a command it shows the command, and for `fetch` the URL. A denied call is not run, and the model is told the user denied it. An interrupt withdraws a request that is open. There is no "always" option yet.
 
-`auto` is not offered: it means the harness's own judgement of what to ask, and the botd harness has none. botd does not invent one.
+`auto` is not offered: it means the harness's own judgement of what to ask, and Bitloop has none. botd does not invent one.
 
-### What a `botd` profile declares
+### What a `bitloop` profile declares
 
 `approval_required`, `auto_accept_edits` and `full_access`; resume, rollback, fork and compact; interrupt; a model change that applies at once; command approval; MCP tools; and steering with text. It declares no plan mode, no subagents and no structured questions, because the loop has none. A change of permission mode applies from the next turn.
 
@@ -342,7 +342,7 @@ The system prompt is short, as pi's is: what the agent is, the tools it has with
 
 ### Providers
 
-A provider is an inference service and your API key for it, as a `[providers.<provider>]` table. A `botd` profile names one in its `provider` key, and several profiles may name the same one. Its `api` names the wire format, and `base_url` says where to send it. `mistral` and `openai` need neither. [Configuration](./configuration.md#providersprovider) lists every key.
+A provider is an inference service and your API key for it, as a `[providers.<provider>]` table. A `bitloop` profile names one in its `provider` key, and several profiles may name the same one. Its `api` names the wire format, and `base_url` says where to send it. `mistral` and `openai` need neither. [Configuration](./configuration.md#providersprovider) lists every key.
 
 | `api` | For | First |
 | --- | --- | --- |
@@ -359,16 +359,16 @@ api = "openai"
 base_url = "http://127.0.0.1:11434/v1"   # Ollama
 
 [profiles.local]
-harness = "botd"
+harness = "bitloop"
 provider = "local"
 ```
 
 ## Accounts and terms
 
-- **Plan logins stay in their harness.** A Claude, ChatGPT or Mistral plan is signed in to through the vendor's own CLI, by the one person who runs the server. botd drives that harness unmodified and never touches the plan's tokens. The botd harness never uses a plan login.
-- **API keys are yours to use directly.** The botd harness sends a provider's key only to that provider's `base_url`, read from its `key_file`. It never appears on a command line or in `bot log`.
+- **Plan logins stay in their harness.** A Claude, ChatGPT or Mistral plan is signed in to through the vendor's own CLI, by the one person who runs the server. botd drives that harness unmodified and never touches the plan's tokens. Bitloop never uses a plan login.
+- **API keys are yours to use directly.** Bitloop sends a provider's key only to that provider's `base_url`, read from its `key_file`. It never appears on a command line or in `bot log`.
 - **Shared bots run on keys.** A daemon with more than one member runs its bots on API keys or cloud accounts its owners hold, through any harness.
-- **Nothing else leaves the machine.** The botd harness sends requests only to the configured `base_url`, to the pages a thread you gave `web` fetches, and, for `search`, through your search script. The key goes only to `base_url`, and botd's own tool endpoint, which is on this machine, is reached without any proxy so its token never passes through one. It reports nothing to anyone.
+- **Nothing else leaves the machine.** Bitloop sends requests only to the configured `base_url`, to the pages a thread you gave `web` fetches, and, for `search`, through your search script. The key goes only to `base_url`, and botd's own tool endpoint, which is on this machine, is reached without any proxy so its token never passes through one. It reports nothing to anyone.
 
 ## Usage
 

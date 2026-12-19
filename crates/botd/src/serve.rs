@@ -72,7 +72,7 @@ pub fn register(
                 HarnessKind::Codex => Err("this build has no codex adapter".to_owned()),
                 HarnessKind::Pi => pi(name, profile, ledger, data_dir),
                 HarnessKind::Acp => acp(name, profile, ledger),
-                HarnessKind::Botd => botd(name, profile, ledger, data_dir, &credentials),
+                HarnessKind::Bitloop => bitloop(name, profile, ledger, data_dir, &credentials),
             };
             driver
                 .inspect_err(|why| {
@@ -176,10 +176,10 @@ fn acp(
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(driver))
 }
 
-/// The driver of a `botd` profile, which keeps its conversations under
+/// The driver of a `bitloop` profile, which keeps its conversations under
 /// `data_dir`. It reads its provider's key now and sends nothing until a
 /// turn runs.
-fn botd(
+fn bitloop(
     name: &str,
     profile: &Profile,
     ledger: &Arc<ProcessLedger>,
@@ -210,10 +210,10 @@ fn botd(
                 .ok_or_else(|| format!("{}: HOME is not set", path.as_str()))
         })
         .transpose()?;
-    let settings = botd_harness_botd::Settings {
+    let settings = botd_harness_bitloop::Settings {
         api: match provider.api {
-            Api::Mistral => botd_harness_botd::Api::Mistral,
-            Api::Openai => botd_harness_botd::Api::Openai,
+            Api::Mistral => botd_harness_bitloop::Api::Mistral,
+            Api::Openai => botd_harness_bitloop::Api::Openai,
         },
         base_url: provider.base_url.clone(),
         key,
@@ -224,10 +224,10 @@ fn botd(
         secrets: credentials.secrets.clone(),
         data_dir: data_dir.to_owned(),
     };
-    botd_harness_botd::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger))
+    botd_harness_bitloop::driver(ProfileId(name.to_owned()), settings, Arc::clone(ledger))
 }
 
-/// What every `botd` profile keeps from its model: the credential files of
+/// What every `bitloop` profile keeps from its model: the credential files of
 /// all configured profiles and providers, enabled or not, and the secret
 /// values in them. A page the model reads must not be able to send it to
 /// another profile's key, so its file tools refuse the files, and whatever a tool

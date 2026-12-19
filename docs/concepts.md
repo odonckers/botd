@@ -125,7 +125,7 @@ botd does not run models, and it does not replace the agent you already use. It 
 flowchart LR
   bot[bot or session] --> profile[profile]
   profile --> harness[harness: Claude Code, Codex, Mistral Vibe, pi]
-  profile --> botdh[botd harness]
+  profile --> botdh[Bitloop]
   botdh --> provider[provider: an API and your key]
 ```
 

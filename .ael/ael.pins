@@ -12,8 +12,8 @@
           "signature_hash": "b343cff4a0766ab72a75754ab6a89f76d116dd2b57c9732d5e95fca9465d7324",
           "body_hash": "801b699166cec011d647933cec4384a14229806dd65533214c03400bf33dd582"
         },
-        "crates::botd-harness-botd::src::catalog::tests::skills_are_in_the_system_prompt_as_blocks_before_the_date": {
-          "file": "crates/botd-harness-botd/src/catalog.rs",
+        "crates::botd-harness-bitloop::src::catalog::tests::skills_are_in_the_system_prompt_as_blocks_before_the_date": {
+          "file": "crates/botd-harness-bitloop/src/catalog.rs",
           "signature_hash": "5cdcfd845ed8aebd3dfaa3ebb1df9b4961fb8ff4fccc2d7273af30350b2d6140",
           "body_hash": "f47b45b954f3ddb6ca36b614b2eeb5b69fb40d7cea4f8e49a26f37017e2877ea"
         },

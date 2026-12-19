@@ -1,42 +1,29 @@
-//! One turn of the loop: ask the model, run the tools it calls, ask again,
-//! until it answers without a tool call or the turn is interrupted.
+//! One turn, as botd runs it: Bitloop's loop, with botd's tools, items,
+//! approvals and harness events on its callbacks.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use bitloop::{Event, Host, Message, Stop, ToolCall, ToolDef};
+use bitloop_tools::{command, files};
 use botd_harness::domain::{
     ApprovalAction, ClosedStatus, Delta, DeltaChannel, FileChange, FileChangeKind, HarnessContent,
     ItemOutcome, ItemResult, PermissionMode, RequestDetails, RequestOption, ThreadId, ToolKind,
     TurnId, TurnOutcome, Usage,
 };
 use botd_harness::{HarnessEvent, SessionStatus, ThreadDisposition, ids};
-use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::catalog;
-use crate::conversation::{Body, Message, ToolCall};
 use crate::driver::Config;
-use crate::files;
 use crate::mcp::{self, McpTool};
-use crate::run::{self, Runner};
+use crate::run::Runner;
 use crate::session::{Active, Inner, ThreadState, lock};
-use crate::wire::{self, Accumulator, Piece, Reply, ToolDef};
 
 /// The ids of the two options of an approval.
 pub const ALLOW: &str = "allow";
 pub const DENY: &str = "deny";
-
-/// The most model calls one turn makes, so a loop that never settles stops.
-const MAX_STEPS: usize = 200;
-/// How many times a call is repeated when the server is busy.
-const RETRIES: u32 = 2;
-
-/// Why a step ended the turn early.
-enum Stop {
-    Interrupted,
-    Failed(String),
-}
 
 pub struct TurnCtx {
     inner: Arc<Inner>,
@@ -69,10 +56,6 @@ impl TurnCtx {
         &self.inner.config
     }
 
-    fn cancelled(&self) -> bool {
-        self.active.cancel.is_cancelled()
-    }
-
     /// Sends an event, waiting for room. A receiver that is gone means the
     /// engine dropped the session, so the turn stops.
     async fn emit(&self, event: HarnessEvent) {
@@ -94,34 +77,6 @@ impl TurnCtx {
 
     fn item_id(&self, native: &str) -> botd_harness::domain::ItemId {
         ids::item(self.thread_id, self.turn, native)
-    }
-
-    fn append(&self, body: Body) -> Result<(), Stop> {
-        lock(&self.thread.conversation)
-            .append(body)
-            .map(drop)
-            .map_err(|e| Stop::Failed(format!("the conversation file could not be written: {e}")))
-    }
-
-    fn append_message(&self, message: Message) -> Result<(), Stop> {
-        self.append(Body::Message { message })
-    }
-
-    /// Takes the messages sent mid-turn into the conversation. With `close`
-    /// set, and none waiting, the loop takes no more: a message that comes
-    /// later is declined and waits for the next turn.
-    fn take_steered(&self, close: bool) -> Result<bool, Stop> {
-        let mut steer = lock(&self.active.steer);
-        let queue = std::mem::take(&mut steer.queue);
-        if queue.is_empty() && close {
-            steer.open = false;
-        }
-        drop(steer);
-        let any = !queue.is_empty();
-        for text in queue {
-            self.append_message(Message::User { text })?;
-        }
-        Ok(any)
     }
 
     async fn tool_defs(&self) -> Result<(Vec<ToolDef>, Vec<McpTool>), Stop> {
@@ -161,227 +116,50 @@ impl TurnCtx {
             &self.inner.launch.skills,
             &catalog::today(),
         );
-        lock(&self.thread.conversation)
-            .begin_turn(self.turn)
-            .map_err(|e| {
-                Stop::Failed(format!("the conversation file could not be written: {e}"))
-            })?;
-        self.append_message(Message::User { text: prompt })?;
-        let mut usage = Usage::default();
-        for step in 1..=MAX_STEPS {
-            if self.cancelled() {
-                return Err(Stop::Interrupted);
-            }
-            let history = lock(&self.thread.conversation).context();
-            let model = lock(&self.thread.settings).model.clone();
-            let reply = self.ask(step, &model, &system, &history, &defs).await?;
-            if let Some(used) = reply.usage {
-                usage.input_tokens += used.input_tokens;
-                usage.cache_read_tokens += used.cache_read_tokens;
-                usage.output_tokens += used.output_tokens;
-                self.emit(HarnessEvent::Usage {
-                    thread: self.thread_id,
-                    turn: self.turn,
-                    usage,
-                })
-                .await;
-            }
-            self.append_message(Message::Assistant {
-                text: reply.text.clone(),
-                reasoning: reply.reasoning.clone(),
-                tool_calls: reply.tool_calls.clone(),
-            })?;
-            self.report_reply(step, &reply).await;
-            if reply.tool_calls.is_empty() {
-                if self.take_steered(true)? {
-                    continue;
-                }
-                return Ok(());
-            }
-            let mut calls = reply.tool_calls.iter().enumerate();
-            while let Some((n, call)) = calls.next() {
-                let outcome = if self.cancelled() {
-                    Err(Stop::Interrupted)
-                } else {
-                    self.call_tool(step, n, call, &remote).await
-                };
-                match outcome {
-                    Ok((content, is_error)) => self.append_message(Message::Tool {
-                        call_id: call.id.clone(),
-                        name: call.name.clone(),
-                        content,
-                        is_error,
-                    })?,
-                    Err(stop) => {
-                        // Every call the model made gets an answer, so the
-                        // conversation stays valid for the next turn.
-                        for call in std::iter::once(call).chain(calls.map(|(_, c)| c)) {
-                            self.append_message(Message::Tool {
-                                call_id: call.id.clone(),
-                                name: call.name.clone(),
-                                content: "The turn was interrupted before this call ran."
-                                    .to_owned(),
-                                is_error: true,
-                            })?;
-                        }
-                        return Err(stop);
-                    }
-                }
-            }
-            self.take_steered(false)?;
-        }
-        Err(Stop::Failed(format!(
-            "stopped after {MAX_STEPS} model calls in one turn"
-        )))
+        // The loop has the conversation to itself while the turn runs, and
+        // gives it back before the turn's end is reported.
+        let Some(mut conversation) = lock(&self.thread.conversation).take() else {
+            return Err(Stop::Failed("the conversation is in use".to_owned()));
+        };
+        let ran = bitloop::run_turn(
+            &self.config().provider,
+            &TurnHost { ctx: self, remote },
+            &mut conversation,
+            &system,
+            &defs,
+            prompt,
+            &self.turn.to_string(),
+            &self.active.cancel,
+        )
+        .await;
+        *lock(&self.thread.conversation) = Some(conversation);
+        ran
     }
 
-    async fn report_reply(&self, step: usize, reply: &Reply) {
+    async fn report_reply(&self, step: usize, text: String, reasoning: String) {
         let done = Some(ItemOutcome {
             status: ClosedStatus::Completed,
             result: None,
         });
-        if !reply.reasoning.is_empty() {
+        if !reasoning.is_empty() {
             self.emit(HarnessEvent::Item {
                 thread: self.thread_id,
                 turn: self.turn,
                 item: self.item_id(&format!("r{step}")),
-                content: HarnessContent::Reasoning {
-                    text: reply.reasoning.clone(),
-                },
+                content: HarnessContent::Reasoning { text: reasoning },
                 outcome: done.clone(),
             })
             .await;
         }
-        if !reply.text.is_empty() {
+        if !text.is_empty() {
             self.emit(HarnessEvent::Item {
                 thread: self.thread_id,
                 turn: self.turn,
                 item: self.item_id(&format!("a{step}")),
-                content: HarnessContent::AssistantMessage {
-                    text: reply.text.clone(),
-                },
+                content: HarnessContent::AssistantMessage { text },
                 outcome: done,
             })
             .await;
-        }
-    }
-
-    /// One model call, streamed. Pieces of the reply go out as deltas.
-    async fn ask(
-        &self,
-        step: usize,
-        model: &str,
-        system: &str,
-        history: &[Message],
-        defs: &[ToolDef],
-    ) -> Result<Reply, Stop> {
-        let config = self.config();
-        let body = wire::request_body(config.api, model, system, history, defs, true);
-        let response = self.send(&body).await?;
-        let mut stream = response.bytes_stream();
-        let mut acc = Accumulator::default();
-        let (text_item, thinking_item) = (
-            self.item_id(&format!("a{step}")),
-            self.item_id(&format!("r{step}")),
-        );
-        loop {
-            let next = tokio::select! {
-                biased;
-                () = self.active.cancel.cancelled() => return Err(Stop::Interrupted),
-                next = stream.next() => next,
-            };
-            match next {
-                None => {
-                    self.deltas(acc.end(), text_item, thinking_item).await;
-                    break;
-                }
-                Some(Err(e)) => {
-                    return Err(Stop::Failed(format!(
-                        "the connection to the model broke: {}",
-                        e.without_url()
-                    )));
-                }
-                Some(Ok(bytes)) => {
-                    self.deltas(acc.feed(&bytes), text_item, thinking_item)
-                        .await;
-                }
-            }
-        }
-        let complete = acc.is_complete();
-        let reply = acc.finish();
-        if let Some(error) = &reply.error {
-            return Err(Stop::Failed(format!("the model's API reported: {error}")));
-        }
-        if !complete {
-            // Taking a cut stream as the whole answer would run half a
-            // tool call, or end the turn on half a sentence.
-            return Err(Stop::Failed(
-                "the server closed the stream before the model finished its answer".to_owned(),
-            ));
-        }
-        Ok(reply)
-    }
-
-    async fn deltas(
-        &self,
-        pieces: Vec<Piece>,
-        text_item: botd_harness::domain::ItemId,
-        thinking_item: botd_harness::domain::ItemId,
-    ) {
-        for piece in pieces {
-            match piece {
-                Piece::Text(t) => self.delta(text_item, DeltaChannel::AssistantText, t).await,
-                Piece::Reasoning(t) => {
-                    self.delta(thinking_item, DeltaChannel::Reasoning, t).await;
-                }
-            }
-        }
-    }
-
-    /// Sends the request, repeating it a couple of times when the server is
-    /// busy. Gives the server's own words when it refuses.
-    async fn send(&self, body: &Value) -> Result<reqwest::Response, Stop> {
-        let config = self.config();
-        let mut attempt = 0;
-        loop {
-            let request = config
-                .post("chat/completions")
-                .map_err(Stop::Failed)?
-                .json(body);
-            let sent = tokio::select! {
-                biased;
-                () = self.active.cancel.cancelled() => return Err(Stop::Interrupted),
-                sent = request.send() => sent,
-            };
-            let retry = match sent {
-                Ok(response) if response.status().is_success() => return Ok(response),
-                Ok(response) => {
-                    let status = response.status();
-                    if matches!(status.as_u16(), 429 | 502 | 503 | 504) && attempt < RETRIES {
-                        true
-                    } else {
-                        return Err(Stop::Failed(refusal(
-                            status,
-                            &response.text().await.unwrap_or_default(),
-                        )));
-                    }
-                }
-                Err(e) if attempt < RETRIES && (e.is_connect() || e.is_timeout()) => true,
-                Err(e) => {
-                    return Err(Stop::Failed(format!(
-                        "the model's API at {} did not answer: {}",
-                        config.base_url,
-                        e.without_url()
-                    )));
-                }
-            };
-            debug_assert!(retry);
-            attempt += 1;
-            tokio::select! {
-                biased;
-                () = self.active.cancel.cancelled() => return Err(Stop::Interrupted),
-                () = tokio::time::sleep(Duration::from_secs(u64::from(attempt) * 2)) => {}
-            }
         }
     }
 
@@ -681,7 +459,7 @@ impl TurnCtx {
                     .await
                 {
                     Ok(ran) => {
-                        let (text, is_error) = run::describe(&ran);
+                        let (text, is_error) = command::describe(&ran);
                         (text, is_error, ran.exit_code, ran.interrupted)
                     }
                     Err(why) => plain(Err(why)),
@@ -717,7 +495,7 @@ impl TurnCtx {
                     .await;
                 match ran {
                     Ok(ran) => {
-                        let (text, is_error) = run::describe(&ran);
+                        let (text, is_error) = command::describe(&ran);
                         (text, is_error, ran.exit_code, ran.interrupted)
                     }
                     Err(why) => plain(Err(why)),
@@ -749,28 +527,6 @@ pub fn needs_approval(mode: PermissionMode, tool: &str) -> bool {
             Some(ToolKind::Edit | ToolKind::Shell)
         ) | (PermissionMode::AutoAcceptEdits, Some(ToolKind::Shell))
     ) || (mode == PermissionMode::ApprovalRequired && tool == "fetch")
-}
-
-/// The server's own words for a refusal, or the status when it gave none.
-fn refusal(status: reqwest::StatusCode, body: &str) -> String {
-    let message = serde_json::from_str::<Value>(body).ok().and_then(|v| {
-        let error = v.get("error").unwrap_or(&v);
-        error
-            .get("message")
-            .or_else(|| v.get("message"))
-            .or_else(|| v.get("detail"))
-            .map(|m| m.as_str().map_or_else(|| m.to_string(), str::to_owned))
-    });
-    let message = message.unwrap_or_else(|| body.chars().take(300).collect());
-    let hint = if matches!(status.as_u16(), 401 | 403) {
-        ". Check the profile's API key"
-    } else {
-        ""
-    };
-    format!(
-        "the model's API answered {status}: {}{hint}",
-        message.trim()
-    )
 }
 
 /// Runs a turn to its end and reports it. Whatever stops the loop, the turn
@@ -819,31 +575,79 @@ pub async fn summarize(
         text: "Summarize the conversation above so that you can carry on from the summary alone. Keep the user's goals, decisions made, the files and commands that matter, what is done and what is left. Write the summary and nothing else.".to_owned(),
     });
     let system = catalog::system_prompt(&[], &inner.launch.cwd, false, &[], &catalog::today());
-    let body = wire::request_body(inner.config.api, model, &system, &messages, &[], false);
-    let response = inner
+    let summary = inner
         .config
-        .post("chat/completions")?
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| {
-            format!(
-                "the model's API at {} did not answer: {}",
-                inner.config.base_url,
-                e.without_url()
-            )
-        })?;
-    let status = response.status();
-    let text = response
-        .text()
-        .await
-        .map_err(|e| e.without_url().to_string())?;
-    if !status.is_success() {
-        return Err(refusal(status, &text));
+        .provider
+        .complete(model, &system, &messages)
+        .await?;
+    if summary.trim().is_empty() {
+        return Err("the model gave no summary".to_owned());
     }
-    let parsed: Value =
-        serde_json::from_str(&text).map_err(|e| format!("unreadable reply: {e}"))?;
-    wire::text_of_completion(&parsed)
-        .filter(|t| !t.trim().is_empty())
-        .ok_or_else(|| "the model gave no summary".to_owned())
+    Ok(summary)
+}
+
+/// The loop's callbacks, for one turn.
+struct TurnHost<'a> {
+    ctx: &'a TurnCtx,
+    /// The tools of botd's tool endpoint offered this turn.
+    remote: Vec<McpTool>,
+}
+
+impl Host for TurnHost<'_> {
+    fn model(&self) -> String {
+        lock(&self.ctx.thread.settings).model.clone()
+    }
+
+    /// Takes the messages sent mid-turn. With `close` set, and none
+    /// waiting, the loop takes no more: a message that comes later is
+    /// declined and waits for the next turn.
+    fn steered(&self, close: bool) -> Vec<String> {
+        let mut steer = lock(&self.ctx.active.steer);
+        let queue = std::mem::take(&mut steer.queue);
+        if queue.is_empty() && close {
+            steer.open = false;
+        }
+        queue
+    }
+
+    async fn event(&self, event: Event) {
+        let ctx = self.ctx;
+        match event {
+            Event::Text { step, text } => {
+                let item = ctx.item_id(&format!("a{step}"));
+                ctx.delta(item, DeltaChannel::AssistantText, text).await;
+            }
+            Event::Reasoning { step, text } => {
+                let item = ctx.item_id(&format!("r{step}"));
+                ctx.delta(item, DeltaChannel::Reasoning, text).await;
+            }
+            Event::Usage(used) => {
+                ctx.emit(HarnessEvent::Usage {
+                    thread: ctx.thread_id,
+                    turn: ctx.turn,
+                    usage: Usage {
+                        input_tokens: used.input_tokens,
+                        cache_read_tokens: used.cache_read_tokens,
+                        cache_write_tokens: 0,
+                        output_tokens: used.output_tokens,
+                    },
+                })
+                .await;
+            }
+            Event::Reply {
+                step,
+                text,
+                reasoning,
+            } => ctx.report_reply(step, text, reasoning).await,
+        }
+    }
+
+    async fn call_tool(
+        &self,
+        step: usize,
+        n: usize,
+        call: &ToolCall,
+    ) -> Result<(String, bool), Stop> {
+        self.ctx.call_tool(step, n, call, &self.remote).await
+    }
 }

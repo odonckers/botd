@@ -5,7 +5,7 @@ description: "Three ways to set botd up: talk to chief, its default bot; have yo
 
 > **Partly built.** chief and your own agent can change settings, bots and souls with `bot`. Routines, scripts and skills come in later milestones, so ask for those only once they are built. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
-botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Mistral Vibe, and model APIs through botd's own harness, local models included, work too; see [Harnesses](./harnesses.md). Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
+botd needs one thing before it is useful: Claude Code or Codex, installed and signed in. Mistral Vibe, and model APIs through Bitloop, botd's own harness, local models included, work too; see [Harnesses](./harnesses.md). Everything else has a default, and you change it in whichever of three ways suits you. All three write the same TOML files, and every change shows in `bot log`.
 
 ## Talk to chief
 

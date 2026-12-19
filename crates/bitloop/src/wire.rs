@@ -1,8 +1,7 @@
 //! The chat completions wire format, as Mistral and OpenAI-compatible
-//! servers speak it: the request botd sends, and the streamed reply read
+//! servers speak it: the request the loop sends, and the streamed reply read
 //! back into one [`Reply`].
 
-use botd_harness::domain::Usage;
 use serde_json::{Value, json};
 
 use crate::Api;
@@ -82,6 +81,24 @@ pub fn request_body(
         body["stream_options"] = json!({"include_usage": true});
     }
     body
+}
+
+/// Token counts of one model call, or a running total of a turn's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Usage {
+    /// Every input token the model read, cached or not.
+    pub input_tokens: u64,
+    /// The part of `input_tokens` read from the provider's prompt cache.
+    pub cache_read_tokens: u64,
+    pub output_tokens: u64,
+}
+
+impl std::ops::AddAssign for Usage {
+    fn add_assign(&mut self, other: Self) {
+        self.input_tokens += other.input_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.output_tokens += other.output_tokens;
+    }
 }
 
 /// A piece of the reply as it arrives, to show while the model writes.
@@ -320,7 +337,7 @@ fn thinking_of(content: Option<&Value>) -> Option<String> {
 }
 
 /// Token counts as the reply reports them. Cached tokens are part of the
-/// input, as `botd_harness::domain::Usage` has them.
+/// input.
 pub fn usage_of(usage: &Value) -> Usage {
     let n = |v: Option<&Value>| v.and_then(Value::as_u64).unwrap_or(0);
     Usage {
@@ -328,7 +345,6 @@ pub fn usage_of(usage: &Value) -> Usage {
         cache_read_tokens: n(usage
             .get("prompt_tokens_details")
             .and_then(|d| d.get("cached_tokens"))),
-        cache_write_tokens: 0,
         output_tokens: n(usage.get("completion_tokens")),
     }
 }

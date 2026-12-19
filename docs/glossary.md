@@ -15,16 +15,16 @@ flowchart LR
   profile -->|"runs"| harness["harness: Claude Code"]
   harness --> vendor[("the vendor's models, through your sign-in")]
   bot2["bot or session"] -->|"names profile/model"| profile2["profile: mistral-api"]
-  profile2 -->|"runs"| botdh["harness: botd's own"]
+  profile2 -->|"runs"| botdh["harness: Bitloop, botd's own"]
   botdh -->|"sends model calls to"| provider["provider: mistral"]
   provider --> api[("Mistral's API, with your key")]
 ```
 
 - A **harness** is the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. Claude Code, Codex, pi and Mistral Vibe are harnesses. botd does not replace them. It attaches a bot to one and drives it.
 - A **profile** is one setup of one harness, with its own sign-in and settings. `claude-work` and `claude-home` can be two profiles of Claude Code, each signed in to a different account. A bot names a model as `profile/model`, such as `claude-work/opus`.
-- botd ships one harness of its own, the **botd harness**. It has no sign-in of its own, so a profile that runs it names a **provider**: an inference service and your API key for it, such as Mistral's API or a model server on your machine.
+- botd ships one harness of its own, **Bitloop**, its own agent loop. It has no sign-in of its own, so a profile that runs it names a **provider**: an inference service and your API key for it, such as Mistral's API or a model server on your machine.
 
-Only the botd harness uses a provider. Every other harness reaches its vendor's models through its own sign-in. [Harnesses](./harnesses.md) lists each one, and [Configuration](./configuration.md#profilesprofile) has the keys.
+Only Bitloop uses a provider. Every other harness reaches its vendor's models through its own sign-in. [Harnesses](./harnesses.md) lists each one, and [Configuration](./configuration.md#profilesprofile) has the keys.
 
 ## Terms
 
@@ -35,16 +35,16 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | address | The name of a person or a bot, as `name@daemon`, such as `chief@home-mac`. Every message, event and step names its author by one. See [Who wrote a step](./commands.md#who-wrote-a-step). |
 | agent | A model at work inside a harness: what reads a message, calls tools and answers. A thread's agent runs in the thread's harness. |
 | agent tool endpoint | How an agent in a bot's thread calls back into botd. See [Agent tool endpoint](./specs/agent-tools.md). |
+| Bitloop | The harness botd ships: botd's own agent loop, also a library other programs can link. botd itself holds the conversation, runs the tools and asks you before it acts, and sends the model calls to a provider. Its profiles set `harness = "bitloop"`. See [Bitloop](./harnesses.md#bitloop). |
 | bot | A named agent with a soul and a memory, declared in a bot file. |
 | bot file | `$XDG_CONFIG_HOME/botd/bots/<name>.toml`, the file that declares a bot. See [Configuration](./configuration.md#bot-files). |
-| botd harness | The harness botd ships. botd itself holds the conversation, runs the tools and asks you before it acts, and sends the model calls to a provider. Its profiles set `harness = "botd"`. See [The botd harness](./harnesses.md#the-botd-harness). |
 | botmemd | The memory server that ships with botd. See [Bot memory](./botmemd.md). |
 | capture | A thought you hand a bot with `bot capture`. The bot files it as a note, a subtask or a task. |
 | chief | The bot botd writes on its first start, and the default bot. |
 | daemon | `botd`, the long-lived process that owns all the work. |
 | decision | A question that waits on you, from an agent or a harness, in the decision queue. Answer with `bot decide`. |
 | front end | Any program that attaches to the daemon, such as `bot` or the Raycast extension. |
-| harness | The program that runs an agent: Claude Code, Codex, pi, an ACP agent, or the botd harness. See [Harnesses](./harnesses.md). |
+| harness | The program that runs an agent: Claude Code, Codex, pi, an ACP agent, or Bitloop. See [Harnesses](./harnesses.md). |
 | memory server | The service a bot remembers through, botmemd unless you name another. See [Bot memory](./botmemd.md). |
 | model | What a harness runs a turn on, named as `profile/model`, such as `claude/opus`. |
 | origin | Who wrote an event or a step (its author's address), how it came in, and whom it acts for. botd fills it in, and a client or an agent cannot set it. See [Who wrote a step](./commands.md#who-wrote-a-step). |
@@ -52,7 +52,7 @@ Only the botd harness uses a provider. Every other harness reaches its vendor's 
 | priming | What a bot reads from its memory before each turn. See [Priming](./specs/priming.md). |
 | profile | One setup of one harness, with its own sign-in and settings, set as `[profiles.<profile>]`. Two profiles share no sign-in, session or environment. See [Configuration](./configuration.md#profilesprofile). |
 | project | A folder where work happens: a repository, a folder of notes, anything. |
-| provider | An inference service and your API key for it, set as `[providers.<provider>]`. Only the botd harness uses one. See [Providers](./harnesses.md#providers). |
+| provider | An inference service and your API key for it, set as `[providers.<provider>]`. Only Bitloop uses one. See [Providers](./harnesses.md#providers). |
 | session | One agent on one project, with no bot, task or memory. |
 | soul | A bot's voice, values and limits, in a Markdown file beside its bot file. See [Souls](./souls.md). |
 | standing thread | The one thread where you talk to a bot. It keeps its history across restarts. |
@@ -71,5 +71,6 @@ botd used these words before it had the ones above. Read them as shown when you 
 | provider instance | profile |
 | `[providers.<instance>]` | `[profiles.<profile>]` |
 | `driver` | `harness` |
-| API driver | botd harness |
+| API driver | Bitloop |
+| botd harness | Bitloop |
 | profile file | preset file |

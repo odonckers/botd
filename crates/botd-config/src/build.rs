@@ -19,9 +19,9 @@ use crate::value::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub harness: HarnessKind,
-    /// The program to run. Empty for the `botd` harness, which runs none.
+    /// The program to run. Empty for Bitloop, which runs none.
     pub binary: String,
-    /// The provider a `botd` profile sends its model calls to, resolved.
+    /// The provider a `bitloop` profile sends its model calls to, resolved.
     /// `None` for every other harness.
     pub provider: Option<Provider>,
     pub settings: ProfileTable,
@@ -262,12 +262,12 @@ fn build_profiles(
             }
         }
         let provider = match (harness, settings.provider.as_str()) {
-            (HarnessKind::Botd, "") => {
-                let message = "is required for a `botd` profile: it names the `[providers.<provider>]` table the profile's model calls go to";
+            (HarnessKind::Bitloop, "") => {
+                let message = "is required for a `bitloop` profile: it names the `[providers.<provider>]` table the profile's model calls go to";
                 c.report(&prefix, "provider", message.into());
                 continue;
             }
-            (HarnessKind::Botd, wanted) => {
+            (HarnessKind::Bitloop, wanted) => {
                 if let Some(provider) = providers.get(wanted) {
                     Some(provider.clone())
                 } else {
@@ -280,7 +280,7 @@ fn build_profiles(
             (_, "") => None,
             (_, _) => {
                 let message =
-                    "is only for a `botd` profile: every other harness reaches its own models";
+                    "is only for a `bitloop` profile: every other harness reaches its own models";
                 c.report(&prefix, "provider", message.into());
                 continue;
             }
@@ -292,7 +292,7 @@ fn build_profiles(
             continue;
         }
         let binary = settings.binary.clone().unwrap_or_else(|| {
-            if harness == HarnessKind::Botd {
+            if harness == HarnessKind::Bitloop {
                 return String::new();
             }
             default_binary

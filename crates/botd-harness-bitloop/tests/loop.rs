@@ -17,7 +17,7 @@ use botd_harness::{
     EnsureThread, Environment, ForkThread, HarnessDriver, HarnessError, HarnessEvent, OpenSession,
     Probe, ProcessLedger, RollbackTarget, ServerInstanceId, Session, ToolEndpoint, TurnInput,
 };
-use botd_harness_botd::{Api, Settings};
+use botd_harness_bitloop::{Api, Settings};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -217,7 +217,7 @@ fn rig_with(api: Api, base_url: String, key: Option<&str>, search: Option<PathBu
     std::fs::create_dir(&cwd).unwrap();
     let ledger =
         ProcessLedger::open(&dir.path().join("ledger"), ServerInstanceId::random()).unwrap();
-    let driver = botd_harness_botd::driver(
+    let driver = botd_harness_bitloop::driver(
         ProfileId("api".to_owned()),
         Settings {
             api,
@@ -751,7 +751,7 @@ async fn an_allowed_command_runs_in_the_threads_folder_without_the_api_key() {
 
 #[tokio::test]
 async fn modes_ask_exactly_where_the_spec_says() {
-    use botd_harness_botd::asks_before;
+    use botd_harness_bitloop::asks_before;
     assert!(asks_before(PermissionMode::ApprovalRequired, "edit"));
     assert!(asks_before(PermissionMode::ApprovalRequired, "write"));
     assert!(asks_before(PermissionMode::ApprovalRequired, "bash"));
@@ -1259,7 +1259,7 @@ async fn the_models_list_keeps_tool_calling_mistral_models_and_every_openai_one(
         Reply::Json(listing.clone())
     })
     .await;
-    let mistral = botd_harness_botd::BotdDriver::new(
+    let mistral = botd_harness_bitloop::BitloopDriver::new(
         ProfileId("m".into()),
         settings_for(Api::Mistral, &fake, Some("sk-test-key"), Path::new("/tmp")),
         ledger_in(&tempfile::tempdir().unwrap()),
@@ -1278,7 +1278,7 @@ async fn the_models_list_keeps_tool_calling_mistral_models_and_every_openai_one(
         Some("Bearer sk-test-key")
     );
 
-    let local = botd_harness_botd::BotdDriver::new(
+    let local = botd_harness_bitloop::BitloopDriver::new(
         ProfileId("l".into()),
         settings_for(Api::Openai, &fake, None, Path::new("/tmp")),
         ledger_in(&tempfile::tempdir().unwrap()),
@@ -1400,7 +1400,7 @@ async fn the_tool_endpoint_and_its_token_never_go_through_the_instances_proxy() 
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("project");
     std::fs::create_dir(&cwd).unwrap();
-    let driver = botd_harness_botd::driver(
+    let driver = botd_harness_bitloop::driver(
         ProfileId("api".to_owned()),
         Settings {
             api: Api::Openai,
@@ -1718,7 +1718,8 @@ async fn fetched(
     settings.base_url = format!("http://localhost:{}/v1", fake.addr.port());
     settings.fetch_allow = fetch_allow.iter().map(|h| (*h).to_owned()).collect();
     let driver =
-        botd_harness_botd::driver(ProfileId("api".to_owned()), settings, ledger_in(&dir)).unwrap();
+        botd_harness_bitloop::driver(ProfileId("api".to_owned()), settings, ledger_in(&dir))
+            .unwrap();
     let mut session = driver
         .open_session(OpenSession {
             cwd,
@@ -1768,7 +1769,7 @@ async fn one_call(
     let mut settings = settings_for(Api::Openai, &fake, None, &rig_dir.path().join("data"));
     settings.protected_files = protected;
     let driver =
-        botd_harness_botd::driver(ProfileId("api".to_owned()), settings, ledger_in(rig_dir))
+        botd_harness_bitloop::driver(ProfileId("api".to_owned()), settings, ledger_in(rig_dir))
             .unwrap();
     let mut session = driver
         .open_session(OpenSession {
@@ -1887,7 +1888,8 @@ async fn no_key_or_token_reaches_the_model_through_a_tool_result() {
     );
     settings.secrets = vec!["sk-other-profile-key".to_owned()];
     let driver =
-        botd_harness_botd::driver(ProfileId("api".to_owned()), settings, ledger_in(&dir)).unwrap();
+        botd_harness_bitloop::driver(ProfileId("api".to_owned()), settings, ledger_in(&dir))
+            .unwrap();
     let mut session = driver
         .open_session(OpenSession {
             cwd,

@@ -4,15 +4,13 @@
 //! leaf back to the root, so a rollback is one more line that points back
 //! at an earlier entry, and nothing is ever rewritten.
 //!
-//! The file is botd's own record of the conversation: the adapter may not
-//! reach botd's store, so the conversation lives here, under botd's data
-//! folder, as plain text a person can read.
+//! The file is the whole record of the conversation, as plain text a
+//! person can read. botd keeps one per thread under its data folder.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use botd_harness::domain::{NativeThreadRef, ThreadId, TurnId};
 use serde::{Deserialize, Serialize};
 
 /// The file format's version, written in the header.
@@ -31,13 +29,14 @@ pub struct Line {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Body {
-    /// The first line: which conversation, and which botd thread it serves.
+    /// The first line: which conversation, and which thread of the
+    /// program that keeps it, such as a botd thread, it serves.
     Header {
         version: u32,
         conversation: String,
         thread: String,
     },
-    /// Where one of botd's turns starts. Its entries follow, up to the next
+    /// Where one of the program's turns starts. Its entries follow, up to the next
     /// marker.
     Turn {
         turn: String,
@@ -135,10 +134,10 @@ pub struct Conversation {
 #[derive(Debug)]
 pub enum Error {
     Io(io::Error),
-    /// The file is not a conversation botd wrote.
+    /// The file is not a conversation file.
     Corrupt(String),
     /// A turn the caller named is not on the conversation's current path.
-    NoSuchTurn(TurnId),
+    NoSuchTurn(String),
 }
 
 impl std::fmt::Display for Error {
@@ -157,25 +156,6 @@ impl From<io::Error> for Error {
     }
 }
 
-/// The file of conversation `id` of `profile`, under botd's data folder.
-/// The profile name is written as a folder name, so no name can climb out.
-pub fn file_of(data_dir: &Path, profile: &str, id: &str) -> PathBuf {
-    let safe: String = profile
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    data_dir
-        .join("conversations")
-        .join(safe.trim_start_matches('.'))
-        .join(format!("{id}.jsonl"))
-}
-
 /// Whether `id` can only name a file in the conversations folder.
 pub fn is_plain_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
@@ -183,7 +163,7 @@ pub fn is_plain_id(id: &str) -> bool {
 
 impl Conversation {
     /// Starts a conversation for `thread`, writing its header.
-    pub fn create(path: PathBuf, id: &str, thread: ThreadId) -> Result<Self, Error> {
+    pub fn create(path: PathBuf, id: &str, thread: &str) -> Result<Self, Error> {
         if !is_plain_id(id) {
             return Err(Error::Corrupt(format!("`{id}` is not a conversation id")));
         }
@@ -196,7 +176,7 @@ impl Conversation {
             body: Body::Header {
                 version: VERSION,
                 conversation: id.to_owned(),
-                thread: thread.to_string(),
+                thread: thread.to_owned(),
             },
         };
         let mut file = OpenOptions::new()
@@ -293,16 +273,16 @@ impl Conversation {
         ))
     }
 
-    /// The reference botd records for the thread: the conversation's id.
-    pub fn native_ref(&self) -> NativeThreadRef {
-        NativeThreadRef(self.id.clone())
+    /// The conversation's id, as its header names it.
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// The botd thread the header names.
+    /// The thread the header names.
     pub fn thread(&self) -> Option<&str> {
         match &self.lines.first()?.body {
             Body::Header { thread, .. } => Some(thread),
@@ -368,21 +348,20 @@ impl Conversation {
         answer_every_call(messages)
     }
 
-    /// Marks where a botd turn starts.
-    pub fn begin_turn(&mut self, turn: TurnId) -> Result<u64, Error> {
+    /// Marks where a turn starts.
+    pub fn begin_turn(&mut self, turn: &str) -> Result<u64, Error> {
         self.append(Body::Turn {
-            turn: turn.to_string(),
+            turn: turn.to_owned(),
         })
     }
 
     /// The last entry of `turn` on the current path: the entry before the
     /// next turn's marker, or the leaf for the newest turn.
-    fn end_of(&self, turn: TurnId) -> Option<u64> {
+    fn end_of(&self, name: &str) -> Option<u64> {
         let path = self.path_to_leaf();
-        let name = turn.to_string();
         let start = path
             .iter()
-            .position(|l| matches!(&l.body, Body::Turn { turn } if *turn == name))?;
+            .position(|l| matches!(&l.body, Body::Turn { turn } if turn == name))?;
         let end = path[start + 1..]
             .iter()
             .position(|l| matches!(l.body, Body::Turn { .. }))
@@ -392,9 +371,11 @@ impl Conversation {
 
     /// Cuts the conversation back to the end of `turn`, or to its start,
     /// with one new line. The entries after it stay in the file.
-    pub fn rollback(&mut self, target: Option<TurnId>) -> Result<(), Error> {
+    pub fn rollback(&mut self, target: Option<&str>) -> Result<(), Error> {
         let to = match target {
-            Some(turn) => self.end_of(turn).ok_or(Error::NoSuchTurn(turn))?,
+            Some(turn) => self
+                .end_of(turn)
+                .ok_or_else(|| Error::NoSuchTurn(turn.to_owned()))?,
             None => 0,
         };
         self.append_after(to, Body::Rollback {})?;
@@ -407,11 +388,13 @@ impl Conversation {
         &self,
         path: PathBuf,
         id: &str,
-        thread: ThreadId,
-        up_to: Option<TurnId>,
+        thread: &str,
+        up_to: Option<&str>,
     ) -> Result<Self, Error> {
         let end = match up_to {
-            Some(turn) => self.end_of(turn).ok_or(Error::NoSuchTurn(turn))?,
+            Some(turn) => self
+                .end_of(turn)
+                .ok_or_else(|| Error::NoSuchTurn(turn.to_owned()))?,
             None => self.leaf,
         };
         let mut fork = Self::create(path, id, thread)?;
@@ -456,21 +439,6 @@ fn ends_with_newline(path: &Path) -> io::Result<bool> {
     Ok(last[0] == b'\n')
 }
 
-/// Every conversation file of a profile, to find the one that serves a
-/// thread.
-pub fn find_by_thread(data_dir: &Path, profile: &str, thread: ThreadId) -> Option<Conversation> {
-    let dir = file_of(data_dir, profile, "x").parent()?.to_owned();
-    let wanted = thread.to_string();
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .filter_map(|p| Conversation::open(p).ok())
-        .filter(|c| c.thread() == Some(wanted.as_str()))
-        .max_by_key(|c| std::fs::metadata(c.path()).and_then(|m| m.modified()).ok())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,7 +462,7 @@ mod tests {
     }
 
     fn started(dir: &Path) -> Conversation {
-        Conversation::create(dir.join("c1.jsonl"), "c1", ThreadId::from_u128(1)).unwrap()
+        Conversation::create(dir.join("c1.jsonl"), "c1", "thread-1").unwrap()
     }
 
     #[test]
@@ -502,12 +470,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut c = started(dir.path());
         for (n, text) in ["one", "two", "three"].into_iter().enumerate() {
-            c.begin_turn(TurnId::from_u128(n as u128 + 1)).unwrap();
+            c.begin_turn(&(n + 1).to_string()).unwrap();
             c.append(user(text)).unwrap();
         }
-        c.rollback(Some(TurnId::from_u128(1))).unwrap();
+        c.rollback(Some("1")).unwrap();
         assert_eq!(texts(&c), ["one"]);
-        c.begin_turn(TurnId::from_u128(4)).unwrap();
+        c.begin_turn("4").unwrap();
         c.append(user("four")).unwrap();
         assert_eq!(texts(&c), ["one", "four"]);
         // Nothing was rewritten: the file still holds every line.
@@ -523,11 +491,8 @@ mod tests {
     fn a_turn_that_is_not_on_the_path_cannot_be_rolled_back_to() {
         let dir = tempfile::tempdir().unwrap();
         let mut c = started(dir.path());
-        c.begin_turn(TurnId::from_u128(1)).unwrap();
-        assert!(matches!(
-            c.rollback(Some(TurnId::from_u128(9))),
-            Err(Error::NoSuchTurn(_))
-        ));
+        c.begin_turn("1").unwrap();
+        assert!(matches!(c.rollback(Some("9")), Err(Error::NoSuchTurn(_))));
     }
 
     #[test]
@@ -535,37 +500,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut c = started(dir.path());
         for (n, text) in ["one", "two"].into_iter().enumerate() {
-            c.begin_turn(TurnId::from_u128(n as u128 + 1)).unwrap();
+            c.begin_turn(&(n + 1).to_string()).unwrap();
             c.append(user(text)).unwrap();
         }
         let mut fork = c
-            .fork(
-                dir.path().join("c2.jsonl"),
-                "c2",
-                ThreadId::from_u128(2),
-                Some(TurnId::from_u128(1)),
-            )
+            .fork(dir.path().join("c2.jsonl"), "c2", "thread-2", Some("1"))
             .unwrap();
         assert_eq!(texts(&fork), ["one"]);
-        assert_eq!(fork.native_ref().0, "c2");
+        assert_eq!(fork.id(), "c2");
         fork.append(user("branch")).unwrap();
         assert_eq!(texts(&c), ["one", "two"]);
         let reopened = Conversation::open(dir.path().join("c2.jsonl")).unwrap();
         assert_eq!(texts(&reopened), ["one", "branch"]);
-        assert_eq!(
-            reopened.thread(),
-            Some(ThreadId::from_u128(2).to_string().as_str())
-        );
+        assert_eq!(reopened.thread(), Some("thread-2"));
     }
 
     #[test]
     fn a_summary_replaces_everything_before_it_in_the_next_request() {
         let dir = tempfile::tempdir().unwrap();
         let mut c = started(dir.path());
-        c.begin_turn(TurnId::from_u128(1)).unwrap();
+        c.begin_turn("1").unwrap();
         c.append(user("one")).unwrap();
         c.summarize("they said one".to_owned()).unwrap();
-        c.begin_turn(TurnId::from_u128(2)).unwrap();
+        c.begin_turn("2").unwrap();
         c.append(user("two")).unwrap();
         let context = texts(&c);
         assert_eq!(context.len(), 2);
@@ -658,12 +615,12 @@ mod tests {
     fn a_call_with_no_reply_is_answered_in_the_next_request() {
         let dir = tempfile::tempdir().unwrap();
         let mut c = started(dir.path());
-        c.begin_turn(TurnId::from_u128(1)).unwrap();
+        c.begin_turn("1").unwrap();
         c.append(user("go")).unwrap();
         c.append(assistant_calling(&["a", "b", "c"])).unwrap();
         c.append(reply("b")).unwrap();
         // The turn never ended: the next one starts here.
-        c.begin_turn(TurnId::from_u128(2)).unwrap();
+        c.begin_turn("2").unwrap();
         c.append(user("again")).unwrap();
         let shape: Vec<String> = c
             .context()
@@ -696,11 +653,5 @@ mod tests {
         c.append(assistant_calling(&["x"])).unwrap();
         let context = c.context();
         assert!(matches!(&context[1], Message::Tool { call_id, .. } if call_id == "x"));
-    }
-
-    #[test]
-    fn an_instance_name_cannot_climb_out_of_the_conversations_folder() {
-        let path = file_of(Path::new("/data/botd"), "../../etc", "c1");
-        assert_eq!(path, Path::new("/data/botd/conversations/_.._etc/c1.jsonl"));
     }
 }

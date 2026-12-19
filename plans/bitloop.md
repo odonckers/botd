@@ -3,9 +3,9 @@ title: Bitloop
 description: "botd's own agent loop, named Bitloop and packaged as a library, so an iPhone app or any other program can chat with a model directly and still reach your daemons."
 ---
 
-> **Planned.** The loop works today inside botd as `harness = "botd"`. This page describes it as its own library. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
+> **Partly built.** The `bitloop` and `bitloop-tools` crates exist in botd's workspace, and botd runs them as `harness = "bitloop"`. The conversation format spec, the Swift package and paired TCP are still planned, from step 3 of [In what order](#in-what-order). [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
 
-botd ships one harness of its own: a small agent loop, modeled on pi's, that keeps the conversation, calls a model through a provider with your API key, runs the tools the model calls, and asks you before it acts. Today that loop lives inside the server and has no name but "the botd harness".
+botd ships one harness of its own: a small agent loop, modeled on pi's, that keeps the conversation, calls a model through a provider with your API key, runs the tools the model calls, and asks you before it acts. That loop lived inside the server, with no name but "the botd harness", until it was split out.
 
 Bitloop is that loop with a name, cut free of the server. Any program can link it: botd, a phone app, a script, another daemon. A bit is the part of a harness that steers; the loop is the agent loop.
 

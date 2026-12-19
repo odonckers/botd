@@ -16,7 +16,6 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, ClientBuilder, Url};
 
 use crate::files::head;
-use crate::run::html_text;
 
 /// How much of a body is read. The rest is never fetched.
 const MAX_BODY: usize = 2 * 1024 * 1024;
@@ -253,11 +252,67 @@ fn chain(e: reqwest::Error) -> String {
     text
 }
 
+/// The text of an HTML page: tags dropped, scripts and styles removed.
+pub fn html_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            rest = "";
+            break;
+        };
+        let tag = rest[open + 1..open + close].to_ascii_lowercase();
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        rest = &rest[open + close + 1..];
+        if matches!(name.as_str(), "script" | "style") && !tag.starts_with('/') {
+            // Everything up to the closing tag is code, whatever it holds.
+            let end = format!("</{name}");
+            rest = match rest.to_ascii_lowercase().find(&end) {
+                Some(at) => rest[at..].find('>').map_or("", |g| &rest[at + g + 1..]),
+                None => "",
+            };
+        } else if matches!(
+            name.as_str(),
+            "p" | "br" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+        ) {
+            out.push('\n');
+        }
+    }
+    out.push_str(rest);
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    let mut lines: Vec<&str> = Vec::new();
+    for line in decoded.lines().map(str::trim) {
+        if !(line.is_empty() && lines.last().is_none_or(|l| l.is_empty())) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n").trim().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn a_page_is_reduced_to_its_text() {
+        let text = html_text(
+            "<html><head><style>p{}</style><script>var x = 1 < 2;</script></head><body><h1>Title</h1><p>One &amp; two</p></body></html>",
+        );
+        assert_eq!(text, "Title\n\nOne & two");
+    }
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()

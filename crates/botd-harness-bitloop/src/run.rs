@@ -1,8 +1,7 @@
-//! Commands and the web: `bash` and `search` run as child processes owned
-//! by the server's process ledger, and `fetch` is one HTTP request.
+//! Commands: `bash` and `search` run as child processes owned by the
+//! server's process ledger.
 
 use std::ffi::OsString;
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,24 +11,14 @@ use botd_harness::{BoxFuture, ProcessLedger, ProgramSpec, Stderr};
 use tokio::io::AsyncReadExt as _;
 use tokio_util::sync::CancellationToken;
 
-use crate::files::tail;
+use bitloop_tools::command::Ran;
 
 /// How much of a command's output is kept to answer with. The model gets
-/// the last [`crate::files::MAX_BYTES`] of it.
+/// the last [`bitloop_tools::files::MAX_BYTES`] of it.
 const KEPT: usize = 1024 * 1024;
 /// How long the pipe may stay open after the command itself has exited, as
 /// when it left a helper holding it.
 const AFTER_EXIT: Duration = Duration::from_millis(300);
-
-/// What the model's command did.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Ran {
-    pub output: String,
-    /// `None` when the command was killed.
-    pub exit_code: Option<i32>,
-    pub timed_out: Option<Duration>,
-    pub interrupted: bool,
-}
 
 /// Where and how a command runs: in the thread's folder, with the
 /// profile's environment, in a process group the ledger owns.
@@ -150,94 +139,9 @@ impl Runner {
     }
 }
 
-/// What the model is told a command did.
-pub fn describe(ran: &Ran) -> (String, bool) {
-    let (mut text, cut) = tail(&ran.output);
-    if cut {
-        text.insert_str(0, "[Output truncated to its last lines]\n");
-    }
-    let mut is_error = false;
-    if let Some(after) = ran.timed_out {
-        let _ = write!(
-            text,
-            "
-
-Command timed out after {} seconds",
-            after.as_secs()
-        );
-        is_error = true;
-    } else if ran.interrupted {
-        text.push_str("\n\nCommand interrupted");
-        is_error = true;
-    } else if let Some(code) = ran.exit_code.filter(|c| *c != 0) {
-        let _ = write!(text, "\n\nCommand exited with code {code}");
-        is_error = true;
-    }
-    if text.is_empty() {
-        text.push_str("(no output)");
-    }
-    (text, is_error)
-}
-
-/// The text of an HTML page: tags dropped, scripts and styles removed.
-pub fn html_text(html: &str) -> String {
-    let mut out = String::new();
-    let mut rest = html;
-    while let Some(open) = rest.find('<') {
-        out.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('>') else {
-            rest = "";
-            break;
-        };
-        let tag = rest[open + 1..open + close].to_ascii_lowercase();
-        let name: String = tag
-            .trim_start_matches('/')
-            .chars()
-            .take_while(char::is_ascii_alphanumeric)
-            .collect();
-        rest = &rest[open + close + 1..];
-        if matches!(name.as_str(), "script" | "style") && !tag.starts_with('/') {
-            // Everything up to the closing tag is code, whatever it holds.
-            let end = format!("</{name}");
-            rest = match rest.to_ascii_lowercase().find(&end) {
-                Some(at) => rest[at..].find('>').map_or("", |g| &rest[at + g + 1..]),
-                None => "",
-            };
-        } else if matches!(
-            name.as_str(),
-            "p" | "br" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-        ) {
-            out.push('\n');
-        }
-    }
-    out.push_str(rest);
-    let decoded = out
-        .replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&");
-    let mut lines: Vec<&str> = Vec::new();
-    for line in decoded.lines().map(str::trim) {
-        if !(line.is_empty() && lines.last().is_none_or(|l| l.is_empty())) {
-            lines.push(line);
-        }
-    }
-    lines.join("\n").trim().to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_page_is_reduced_to_its_text() {
-        let text = html_text(
-            "<html><head><style>p{}</style><script>var x = 1 < 2;</script></head><body><h1>Title</h1><p>One &amp; two</p></body></html>",
-        );
-        assert_eq!(text, "Title\n\nOne & two");
-    }
 
     use botd_harness::ServerInstanceId;
 

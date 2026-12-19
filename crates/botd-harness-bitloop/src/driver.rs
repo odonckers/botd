@@ -2,11 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bitloop::{Api, Key, Model, Provider};
+use bitloop_tools::fetch::{self, Allow, Fetcher};
+use bitloop_tools::guard::Guard;
+use bitloop_tools::redact::Redactor;
 use botd_harness::domain::{
     Enforcement, Feature, HarnessCapabilities, PermissionMode, ProfileId, Steering,
     ThreadsPerSession,
@@ -15,45 +18,17 @@ use botd_harness::{
     BoxFuture, HarnessDriver, HarnessError, OpenSession, Probe, ProcessLedger,
     SESSION_EVENT_BUFFER, Session,
 };
-use reqwest::header::{AUTHORIZATION, HeaderValue};
 use tokio::sync::mpsc;
 
-use crate::fetch::{self, Allow, Fetcher};
-use crate::guard::Guard;
-use crate::models::{self, Model};
-use crate::redact::Redactor;
-use crate::session::BotdSession;
-use crate::{Api, Settings};
-
-/// The API key. It prints as nothing, so no log line can carry it.
-#[derive(Clone)]
-pub struct Key(String);
-
-impl fmt::Debug for Key {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Key(<redacted>)")
-    }
-}
-
-impl Key {
-    /// The header value, marked sensitive so the HTTP stack keeps it out of
-    /// its own logs too.
-    pub fn header(&self) -> Result<HeaderValue, String> {
-        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.0))
-            .map_err(|_| "the API key is not a valid header value".to_owned())?;
-        value.set_sensitive(true);
-        Ok(value)
-    }
-}
+use crate::Settings;
+use crate::session::BitloopSession;
 
 /// Everything a session of the profile shares.
 pub struct Config {
     pub profile: String,
-    pub api: Api,
-    pub base_url: String,
-    pub key: Option<Key>,
-    /// The key goes only on requests to the model's API, never on a fetch.
-    pub client: reqwest::Client,
+    /// The model's API. Its key goes only on requests to it, never on a
+    /// fetch.
+    pub provider: Provider,
     /// For botd's own tool endpoint, which is on this machine and gets the
     /// thread's bearer token. It never goes through the profile's proxy,
     /// which would see the token.
@@ -72,22 +47,7 @@ pub struct Config {
     pub ledger: Arc<ProcessLedger>,
 }
 
-impl Config {
-    pub fn url(&self, route: &str) -> String {
-        format!("{}/{route}", self.base_url.trim_end_matches('/'))
-    }
-
-    /// A POST to the model's API, with the key.
-    pub fn post(&self, route: &str) -> Result<reqwest::RequestBuilder, String> {
-        let mut request = self.client.post(self.url(route));
-        if let Some(key) = &self.key {
-            request = request.header(AUTHORIZATION, key.header()?);
-        }
-        Ok(request)
-    }
-}
-
-pub struct BotdDriver {
+pub struct BitloopDriver {
     profile: ProfileId,
     capabilities: HarnessCapabilities,
     config: Arc<Config>,
@@ -119,20 +79,20 @@ pub fn capabilities() -> HarnessCapabilities {
     }
 }
 
-impl BotdDriver {
+impl BitloopDriver {
     pub fn new(
         profile: ProfileId,
         settings: Settings,
         ledger: Arc<ProcessLedger>,
     ) -> Result<Self, String> {
         let env = settings.env.child_env();
-        let key = settings.key.filter(|k| !k.is_empty()).map(Key);
+        let key = settings.key.and_then(Key::new);
         // A key the profile's environment also holds is still kept from tools.
         let tool_env = env
             .iter()
             .filter(|(_, value)| {
                 key.as_ref()
-                    .is_none_or(|k| value.to_str() != Some(k.0.as_str()))
+                    .is_none_or(|k| value.to_str() != Some(k.secret()))
             })
             .cloned()
             .collect();
@@ -188,16 +148,13 @@ impl BotdDriver {
                 .secrets
                 .iter()
                 .map(String::as_str)
-                .chain(key.iter().map(|k| k.0.as_str())),
+                .chain(key.iter().map(Key::secret)),
         );
         Ok(Self {
             capabilities: capabilities(),
             config: Arc::new(Config {
                 profile: profile.0.clone(),
-                api: settings.api,
-                base_url: settings.base_url,
-                key,
-                client,
+                provider: Provider::new(settings.api, settings.base_url, key, client),
                 fetcher,
                 guard: Guard::new(&settings.protected_files),
                 redactor,
@@ -214,33 +171,15 @@ impl BotdDriver {
     /// The models the API lists, less `hidden`. The driver interface has no
     /// call for a model list yet, so nothing in botd asks for this.
     pub async fn models(&self, hidden: &[String]) -> Result<Vec<Model>, String> {
-        let mut request = self.config.client.get(self.config.url("models"));
-        if let Some(key) = &self.config.key {
-            request = request.header(AUTHORIZATION, key.header()?);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| format!("listing models: {}", e.without_url()))?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "listing models: the server answered {}",
-                response.status()
-            ));
-        }
-        let body: serde_json::Value = response
-            .json()
-            .await
-            .map_err(|e| format!("listing models: {}", e.without_url()))?;
-        Ok(models::from_reply(self.config.api, &body, hidden))
+        self.config.provider.models(hidden).await
     }
 
     fn needs_key(&self) -> bool {
-        self.config.api == Api::Mistral && self.config.key.is_none()
+        self.config.provider.api() == Api::Mistral && self.config.provider.key().is_none()
     }
 }
 
-impl HarnessDriver for BotdDriver {
+impl HarnessDriver for BitloopDriver {
     fn profile(&self) -> &ProfileId {
         &self.profile
     }
@@ -253,7 +192,7 @@ impl HarnessDriver for BotdDriver {
     /// down shows when a turn runs.
     fn probe(&self) -> BoxFuture<'_, Probe> {
         Box::pin(async move {
-            let version = self.config.api.name().to_owned();
+            let version = self.config.provider.api().name().to_owned();
             if self.needs_key() {
                 Probe::SignInRequired { version }
             } else {
@@ -269,7 +208,7 @@ impl HarnessDriver for BotdDriver {
             }
             let (tx, rx) = mpsc::channel(SESSION_EVENT_BUFFER);
             Ok(Session {
-                runtime: Box::new(BotdSession::new(Arc::clone(&self.config), request, tx)),
+                runtime: Box::new(BitloopSession::new(Arc::clone(&self.config), request, tx)),
                 events: rx,
             })
         })
