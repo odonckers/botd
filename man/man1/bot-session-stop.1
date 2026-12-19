@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-session-stop 1 "" botd "botd manual"
+.SH NAME
+bot\-session\-stop \- Stop a session\*(Aqs work. For a bot\*(Aqs agent
+.SH SYNOPSIS
+\fBbot session stop\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fISESSION\fR> 
+.SH DESCRIPTION
+Stop a session\*(Aqs work. For a bot\*(Aqs agent
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fISESSION\fR>
+The session\*(Aqs id, whole, as `bot sessions` prints it
+.SH "SEE ALSO"
+.BR bot\-session (1)
+.PP
+The documentation at https://botd.sh.

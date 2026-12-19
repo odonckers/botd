@@ -19,18 +19,21 @@ curl -fsSL https://botd.sh/install.sh | sh
 
 The script downloads the latest release for your machine, checks it against the release's SHA-256, and copies `botd`, `bot` and `botmemd` into `$XDG_BIN_HOME`, or `~/.local/bin` when that is unset. It never uses `sudo`. When that folder is not on your `PATH`, it prints the line to add.
 
-Two environment variables change what it does. Pass them to `sh`, not `curl`:
+Three environment variables change what it does. Pass them to `sh`, not `curl`:
 
 | Variable | Effect |
 | --- | --- |
 | `BOTD_VERSION` | Installs that release, such as `0.1.0`, instead of the latest. |
 | `BOTD_INSTALL_DIR` | Installs into that folder. Wins over `XDG_BIN_HOME`. |
+| `BOTD_MAN_DIR` | Puts the manual pages in that folder's `man1`, instead of the `share/man` folder beside the commands. |
 
 ```sh
 curl -fsSL https://botd.sh/install.sh | BOTD_VERSION=0.1.0 sh
 ```
 
-Run it again to upgrade. To uninstall, delete the three commands. Read the script before you run it: it is [`site/public/install.sh`](https://github.com/odonckers/botd/blob/main/site/public/install.sh). The Linux builds need glibc; on Alpine and other musl systems, build from source.
+It installs the [manual pages](./commands.md#manual-pages) too, in the `share/man` folder beside the commands, where `man` finds them.
+
+Run it again to upgrade. To uninstall, delete the three commands and their pages, `bot*.1` in `share/man/man1`. Read the script before you run it: it is [`site/public/install.sh`](https://github.com/odonckers/botd/blob/main/site/public/install.sh). The Linux builds need glibc; on Alpine and other musl systems, build from source.
 
 ## Run it in Docker
 
@@ -44,7 +47,7 @@ botd is in the `odonckers/tap` Homebrew tap, for macOS and Linux on Intel and Ar
 brew install odonckers/tap/botd
 ```
 
-The formula installs `botd`, `bot` and `botmemd`, and PostgreSQL 17 for botd's database. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service restart` after an upgrade, so the services start the new version.
+The formula installs `botd`, `bot` and `botmemd` with their [manual pages](./commands.md#manual-pages), and PostgreSQL 17 for botd's database. `brew upgrade botd` moves to a new release. When you run botd as a user service, run `botd service restart` after an upgrade, so the services start the new version.
 
 ## Install with Cargo
 
@@ -60,7 +63,7 @@ Or build it with Rust 1.99 or later:
 cargo install --locked botd
 ```
 
-Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`.
+Both install `botd`, `bot` and `botmemd` into `~/.cargo/bin`. Cargo installs no manual pages; the other ways do, and `bot <command> --help` prints the same text.
 
 ## Build from source
 

@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-backup 1 "" botd "botd manual"
+.SH NAME
+bot\-backup \- Copy the database and its attachments into a new folder
+.SH SYNOPSIS
+\fBbot backup\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH\fR] 
+.SH DESCRIPTION
+Copy the database and its attachments into a new folder
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fIPATH\fR]
+The folder to create, which must not exist. Defaults to `backups/botd\-<time>` in the data directory
+.SH "SEE ALSO"
+.BR bot (1)
+.PP
+The documentation at https://botd.sh.

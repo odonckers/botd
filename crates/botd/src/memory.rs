@@ -36,6 +36,7 @@ pub struct MemoryArgs {
 enum Command {
     /// List memories, newest first.
     List {
+        /// The bot whose mind it is.
         bot: BotName,
         /// Only memories of this kind: episode, fact, intent or trait. Repeatable.
         #[arg(long)]
@@ -49,7 +50,9 @@ enum Command {
     },
     /// List the memories that match the words, best match first.
     Search {
+        /// The bot whose mind it is.
         bot: BotName,
+        /// The words to look for.
         #[arg(required = true)]
         words: Vec<String>,
     },
@@ -64,13 +67,26 @@ enum Command {
     /// Forget a memory.
     Forget(One),
     /// Write the mind to a folder as Markdown files.
-    Export { bot: BotName, dir: PathBuf },
+    Export {
+        /// The bot whose mind it is.
+        bot: BotName,
+        /// The folder to write the files into.
+        dir: PathBuf,
+    },
     /// Add a folder of Markdown files to the mind. A file whose id the mind
     /// holds replaces that memory.
-    Import { bot: BotName, dir: PathBuf },
+    Import {
+        /// The bot whose mind it is.
+        bot: BotName,
+        /// The folder of Markdown files to read.
+        dir: PathBuf,
+    },
     /// Store the bot's token for a memory server reached over TCP, read
     /// from standard input.
-    Login { bot: BotName },
+    Login {
+        /// The bot the token is for.
+        bot: BotName,
+    },
     /// Check that a memory server keeps the memory protocol and Priming.
     /// It acts as the agent `botd-check`, and forgets what it wrote when
     /// the server offers forget.
@@ -87,6 +103,7 @@ enum Command {
 /// A bot and one memory of its mind.
 #[derive(Args)]
 struct One {
+    /// The bot whose mind it is.
     bot: BotName,
     /// The memory's id, or a start of it that no other memory's id has.
     id: String,

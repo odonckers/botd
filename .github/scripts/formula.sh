@@ -53,6 +53,7 @@ $(target linux-x64)
 
   def install
     bin.install "bot", "botd", "botmemd"
+    man1.install Dir["man/man1/*.1"]
   end
 
   def caveats

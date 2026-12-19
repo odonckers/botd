@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-log-show 1 "" botd "botd manual"
+.SH NAME
+bot\-log\-show \- Show one step, or one span, in full, with its body
+.SH SYNOPSIS
+\fBbot log show\fR [\fB\-c \fR] [\fB\-\-json\fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIID\fR> 
+.SH DESCRIPTION
+Show one step, or one span, in full, with its body
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-json\fR
+Print the row as JSON
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIID\fR>
+The row\*(Aqs id, or the last eight or more hex digits of it, which the listing prints
+.SH "SEE ALSO"
+.BR bot\-log (1)
+.PP
+The documentation at https://botd.sh.
