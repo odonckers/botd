@@ -7,7 +7,7 @@ Install botd with one command, Homebrew or Cargo, or build it from source.
 
 ## What you need
 
-- **macOS or Linux**, on Intel or Arm.
+- **macOS or Linux**, on Intel or Arm. To run botd in a container, as on a NAS, see [Run botd with Docker](./docker.md).
 - **PostgreSQL 16 or newer.** botd keeps its history in a PostgreSQL database it runs itself, in its own data folder, so it needs the programs and not a running server. Homebrew installs them with botd. Elsewhere install them yourself: `sudo apt install postgresql` on Debian and Ubuntu, `sudo dnf install postgresql-server` on Fedora. botd looks in the usual places and in Homebrew's `postgresql@*/bin`. To use another folder, or your own server, see [`[store]`](./configuration.md#store).
 - **A model to think with.** Either an API key for an inference provider, such as Mistral, Fireworks or any OpenAI-compatible server, or a local server such as Ollama, which needs no key. Or a harness you already use, such as [Claude Code](https://code.claude.com), installed and signed in. [Harnesses](./harnesses.md) compares them, and [Set up your bots](./setup.md) connects the first one.
 
