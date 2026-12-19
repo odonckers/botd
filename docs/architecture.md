@@ -24,8 +24,8 @@ flowchart TB
   end
 
   subgraph below["What botd drives"]
-    agents["harnesses: Claude Code, Codex, Mistral Vibe"]
-    providers["providers: model APIs, for botd's own harness"]
+    providers["providers: model APIs you choose, for botd's own harness"]
+    agents["wrapped harnesses: Claude Code, Codex, Mistral Vibe, pi"]
     memory["botmemd, or any memory server"]
     pg["PostgreSQL"]
     git["Git"]
