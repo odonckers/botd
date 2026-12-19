@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use botd_domain::{
-    CommandId, ItemId, Origin, ProjectCommand, ProjectId, ProjectSelector, ThreadId,
+    CommandId, EventFilter, ItemId, Origin, ProjectCommand, ProjectId, ProjectSelector, ThreadId,
 };
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
@@ -131,6 +131,9 @@ fn allowed(role: Role, request: &RequestBody) -> bool {
         | RequestBody::Capture { .. }
         | RequestBody::CurateMemory { .. }
         | RequestBody::Configure { .. }
+        | RequestBody::ReportPresence { .. }
+        | RequestBody::RegisterNotifier { .. }
+        | RequestBody::UnregisterNotifier
         | RequestBody::PruneActivity { .. } => role == Role::Operator,
     }
 }
@@ -418,7 +421,45 @@ async fn request(
             None => no_origin(id),
         },
         RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
+        body @ (RequestBody::ReportPresence { .. }
+        | RequestBody::RegisterNotifier { .. }
+        | RequestBody::UnregisterNotifier) => respond(notify(context, conn, outbox, body)),
     }
+}
+
+/// A front end's presence report or notifier registration, handed to the
+/// hub's router. The router answers nothing, so the reply is immediate.
+fn notify(context: &Context, conn: ConnId, outbox: &Outbox, body: RequestBody) -> ResponseBody {
+    let outbox = outbox.clone();
+    let (msg, answer) = match body {
+        RequestBody::ReportPresence { presence, viewing } => (
+            hub::Msg::Presence {
+                conn,
+                outbox,
+                presence,
+                viewing,
+            },
+            ResponseBody::PresenceReported,
+        ),
+        RequestBody::RegisterNotifier { events } => (
+            hub::Msg::Notifier {
+                conn,
+                outbox,
+                events: Some(EventFilter::from(events)),
+            },
+            ResponseBody::NotifierRegistered,
+        ),
+        _ => (
+            hub::Msg::Notifier {
+                conn,
+                outbox,
+                events: None,
+            },
+            ResponseBody::NotifierUnregistered,
+        ),
+    };
+    let _ = context.hub.send(msg);
+    answer
 }
 
 /// What a request that changes something does, for `by`, the origin the

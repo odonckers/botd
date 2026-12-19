@@ -51,6 +51,7 @@ export default defineConfig({
           "/specs/wire",
           "/specs/wire/framing",
           "/specs/wire/frames",
+          "/specs/wire/notifications",
           "/specs/agent-tools",
           "/specs/priming",
           "/specs/memory",

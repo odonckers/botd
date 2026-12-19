@@ -238,7 +238,7 @@ fn refusal(status: reqwest::StatusCode, body: &str) -> String {
     });
     let message = message.unwrap_or_else(|| body.chars().take(300).collect());
     let hint = if matches!(status.as_u16(), 401 | 403) {
-        ". Check the profile's API key"
+        ". Check the API key"
     } else {
         ""
     };

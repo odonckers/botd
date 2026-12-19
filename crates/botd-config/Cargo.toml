@@ -12,6 +12,7 @@ homepage.workspace = true
 workspace = true
 
 [dependencies]
+botd-domain.workspace = true
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v5"] }
 

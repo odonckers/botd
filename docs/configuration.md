@@ -583,23 +583,41 @@ desktop = true
 
 ### `[notify]`
 
-> **Not yet available.** The server does not route notifications yet. Until it does, the TUI notifies with the keys above.
+Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in the background or idle; the TUI does so once it reports presence, from terminal focus events and your input. A front end that has not reported is never in use, and you are told through the notifiers. When no front end is in use, the server tries the front ends that registered as notifiers, and then the notifiers below in order until one succeeds. `[notifications]` still decides how a front end in use shows what it is sent. The [wire notifications](./specs/wire/notifications.md) page has the rules.
 
-Read by the server. When something waits on you, the server tells the front ends you are using now. A front end reports whether it is in use, in a background tab or idle; the TUI learns this from terminal focus events and your input, and from Rex's tab. When no front end is in use, the server tries these notifiers in order until one succeeds. `[notifications]` still decides how a front end in use shows what it is sent.
+<!-- generated from the schema: config.notify -->
 
-| Key          | Type             | Default                                        | Meaning                                                                                                                                                  |
-| ------------ | ---------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `events`     | array of strings | `["decision", "task_finished", "task_failed"]` | What to notify about, as in `[notifications]`.                                                                                                           |
-| `idle_after` | duration         | `"5m"`                                         | How long a focused front end may go without input before it counts as idle.                                                                             |
-| `notifiers`  | array of tables  | `[{ kind = "system" }]`                        | Each has `kind` and an optional `events`. `system` uses the operating system's notifications. `command` runs `command` with the notification as JSON on standard input. `webhook` posts the JSON to `url`, signed with `secret` (a file path or environment variable name). |
+| Key          | Type             | Default                                        | Applies | Project-scoped | Meaning                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------ | ---------------- | ---------------------------------------------- | ------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `events`     | array of strings | `["decision", "task_finished", "task_failed"]` | live    | no             | What to notify about, as in `[notifications]`: `decision`, `task_finished`, `task_failed`, `turn_finished`, `turn_failed`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                                                                                                                         |
+| `idle_after` | duration         | `"5m"`                                         | live    | no             | How long a focused front end may go without input before it counts as idle. From `1s` to `1d`. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server.                                                                                                                                                     |
+| `notifiers`  | array of tables  | `[{ kind = "system" }]`                        | live    | no             | Where to send what waits on you when no front end is in use, tried in order until one succeeds. See the notifier keys below. Its values are secret: botd shows the names and redacts every value, in `bot config` output, in logs and on the wire. An agent's change to it waits for your yes, because it can run commands, open the network, name a credential or reach another server. |
 
-A notification carries the question, its choices and the decision's id, never a token, so a notifier can show an ask but cannot answer it. Nothing leaves the machine unless you add a `command` or `webhook` notifier. Any front end can also register as a notifier over the wire protocol.
+<!-- end of generated table -->
 
-```text
+Notifier keys:
+
+<!-- generated from the schema: config.notify.notifiers -->
+
+| Key       | Type             | Used by   | Meaning                                                                                                                                                                                                                                                    |
+| --------- | ---------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`    | string           | all       | `system`, `command` or `webhook`.                                                                                                                                                                                                                          |
+| `events`  | array of strings | all       | The events this notifier takes, from the `events` of `[notify]`. Absent means all of them.                                                                                                                                                                 |
+| `command` | array of strings | `command` | The program and its arguments, run with no shell, in the server's environment and in your home folder. The notification is JSON on its standard input, and it must exit 0 within 10 seconds. A first item that starts with `~/` is under your home folder. |
+| `url`     | string           | `webhook` | Where to `POST` the JSON. `https://`, or `http://` for a loopback address.                                                                                                                                                                                 |
+| `secret`  | string           | `webhook` | Signs the body with HMAC-SHA256 in the `X-Botd-Signature` header: an absolute path or one under `~/` to a file that holds the secret, or the name of an environment variable of the server. Never the secret itself.                                       |
+
+<!-- end of generated table -->
+
+A notification carries the question, its choices and the decision's id, never a token, so a notifier can show an ask but cannot answer it. Nothing leaves the machine unless you add a `command` or `webhook` notifier. With `notifiers = []` only the front ends in use and the registered notifiers are told, and nothing is recorded when there is none. A `command` notifier runs in the server's own environment, so a script finds `PATH` and `HOME` and also any secret the server's environment holds, in your home folder and in a process group the server kills when the script runs past 10 seconds. It gets the notification as JSON on standard input, and a `webhook` notifier gets it as the body of a `POST`, signed in `X-Botd-Signature` when it has a `secret`. The text is what the agent wrote, so a script that forwards it sends it wherever the script sends it. A webhook's URL can carry a token, so botd treats the whole `notifiers` value as secret: it shows the names and redacts every value, in `bot config` output, in logs, in the diff of a change and on the wire. Every notification sent and every notifier that failed is a `notify.sent` or `notify.failed` step in the [activity log](./commands.md#bot-log).
+
+```toml
 [notify]
+idle_after = "10m"
 notifiers = [
   { kind = "system" },
   { kind = "command", events = ["decision"], command = ["~/.config/botd/scripts/ntfy-push"] },
+  { kind = "webhook", events = ["task_failed"], url = "https://hooks.example.com/botd", secret = "~/.config/botd/webhook-secret" },
 ]
 ```
 

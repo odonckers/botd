@@ -155,7 +155,7 @@ ael.Constraint("harness_protocols") {
 
 ael.Invariant("no_unsolicited_egress") {
     title = "No unsolicited network egress"
-    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `bitloop` profile's provider the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
+    statement = "botd opens no outbound network connection of its own. Network traffic comes only from harness and git child processes, the model API at the `base_url` of a `bitloop` profile's provider the user configured (with the pages a thread's `web` tool fetches, for a thread the user allowed `web`), listeners the user configured (the webhook listener among them), bridges the user configured, the `command` and `webhook` notifiers the user configured under `[notify]`, daemons an owner linked, and the configured memory server (botmemd's local socket by default)."
     rationale = "No telemetry, no update pings and no hosted relay. The user can verify this by reading the config."
     category = "security"
     scope = [ref.component("workspace")]
@@ -221,6 +221,9 @@ ael.Component("config") {
     statement = "Resolves XDG paths and loads, validates, edits and documents the typed configuration schema."
     parent = ref.component("workspace")
     runtime = "in_process_rust_crate"
+    uses = [
+        ael.Use(ref.component("domain")) { purpose = "The events a notifier takes and the loopback host check, which the wire, the config and the server share." }
+    ]
     implements = [ref.interface("config_file"), ref.interface("xdg_layout")]
     satisfies = [ref.requirement("xdg_config_and_storage")]
     forbids = [
@@ -1902,6 +1905,51 @@ impl.Bind(ref.component("server").operation("serve_requests")) {
     code = [
         impl.symbol("viewer", file = "crates/botd-server/src/activity.rs", purpose = "Reads the log as the admin for an operator, as the session of the thread the ledger names for an agent, and as nothing for anyone else.")
         impl.symbol("classify", file = "crates/botd-server/src/lib.rs", purpose = "Tells an agent from an operator by the harness process group, and gives the agent the thread the ledger names for that process.")
+    ]
+}
+
+impl.Bind(ref.component("server").operation("report_presence")) {
+    code = [
+        impl.symbol("route", file = "crates/botd-server/src/notify/route.rs", purpose = "Holds presence per connection, in memory, and turns a focus older than `idle_after` into idle.")
+        impl.symbol("Router", file = "crates/botd-server/src/notify/mod.rs", purpose = "Holds what each connection reported, and drops it when the connection ends.")
+    ]
+    verified_by = [
+        impl.symbol("focus_lapses_into_idle_after_idle_after", file = "crates/botd-server/tests/notify.rs", purpose = "A focus that sends nothing for `idle_after` is not a front end in use, so the configured notifier is told.")
+        impl.symbol("an_agent_has_no_presence_tool_and_an_unknown_presence_is_malformed", file = "crates/botd-server/tests/notify.rs", purpose = "An agent has no tool to report presence, and a presence value the protocol does not name is refused.")
+    ]
+}
+
+impl.Bind(ref.component("server").operation("notify")) {
+    code = [
+        impl.symbol("Router::notify", file = "crates/botd-server/src/notify/mod.rs", purpose = "Offers a notification to the connections in use, else to registered notifiers, else runs the configured notifiers in order off the engine's path, and records each send and failure as a step.")
+        impl.symbol("deliver", file = "crates/botd-server/src/notify/deliver.rs", purpose = "Delivers through `system`, `command` and `webhook`, each with a deadline, a command in a process group that is killed after it.")
+        impl.symbol("notices", file = "crates/botd-server/src/notify/source.rs", purpose = "Derives notifications from what an event did to the shell, and the hub asks for none while it reads history at start.")
+    ]
+    verified_by = [
+        impl.symbol("a_front_end_in_use_is_told_and_no_notifier_runs", file = "crates/botd-server/tests/notify.rs", purpose = "A front end in use gets the frame, one in the background gets nothing, and no notifier runs.")
+        impl.symbol("without_a_front_end_in_use_the_command_notifier_gets_json_and_no_token", file = "crates/botd-server/tests/notify.rs", purpose = "With no front end in use a command notifier gets the notification as JSON on standard input.")
+        impl.symbol("notifiers_are_tried_in_order_and_each_takes_only_its_events", file = "crates/botd-server/tests/notify.rs", purpose = "A notifier that lists other events is skipped, a failing one is followed by the next, and each outcome is a step.")
+        impl.symbol("a_registered_notifier_takes_it_before_the_configured_ones", file = "crates/botd-server/tests/notify.rs", purpose = "A connection registered as a notifier is sent the notification before the configured notifiers run.")
+        impl.symbol("a_signed_webhook_can_be_verified", file = "crates/botd-server/tests/notify.rs", purpose = "A local server receives the POST and recomputes the HMAC signature over the body.")
+        impl.symbol("what_a_failing_notifier_said_is_not_in_the_activity_log", file = "crates/botd-server/tests/notify.rs", purpose = "A `notify.failed` step names the kind of notifier and not what the program printed.")
+        impl.symbol("with_no_notifiers_only_front_ends_are_told_and_nothing_is_recorded", file = "crates/botd-server/tests/notify.rs", purpose = "With `notifiers = []` no step is recorded for a notification no front end took.")
+        impl.symbol("a_front_end_that_shows_the_thread_is_not_told_and_nothing_is_chased", file = "crates/botd-server/tests/notify.rs", purpose = "A front end in use that shows the thread gets nothing, and no notifier runs.")
+        impl.symbol("a_decision_from_before_a_start_is_not_notified_again", file = "crates/botd-server/tests/notify.rs", purpose = "What the hub folds from the log at start notifies nobody.")
+    ]
+}
+
+impl.Bind(ref.component("server").config("notify")) {
+    code = [impl.symbol("Notifiers", file = "crates/botd-config/src/value/notifiers.rs", purpose = "Checks the notifier list by kind: a webhook is https, or http to loopback, and a secret is a file or a variable name. The whole list is a secret value, shown redacted.")]
+    verified_by = [
+        impl.symbol("notifiers_are_checked_by_kind_and_never_quote_a_url_or_secret", file = "crates/botd-config/tests/load.rs", purpose = "A notifier is checked by its kind, and an error never quotes a URL or a secret.")
+        impl.symbol("a_webhook_url_is_not_shown_in_the_setting_or_in_the_diff_of_a_change", file = "crates/botd-config/tests/load.rs", purpose = "A webhook URL is in neither the setting `bot config` shows nor the diff a change logs.")
+    ]
+}
+
+impl.Bind(ref.invariant("notifications_never_answer")) {
+    verified_by = [
+        impl.symbol("without_a_front_end_in_use_the_command_notifier_gets_json_and_no_token", file = "crates/botd-server/tests/notify.rs", purpose = "The payload and the log rows hold no token.")
+        impl.symbol("a_signed_webhook_can_be_verified", file = "crates/botd-server/tests/notify.rs", purpose = "The webhook body holds no token and no secret.")
     ]
 }
 
