@@ -23,8 +23,8 @@ pub enum Kind {
     Map(StrRule),
     /// A table of model options: strings, booleans or numbers by option id.
     Options,
-    /// An array of route tables. See [`ROUTE_KEYS`].
-    Routes,
+    /// An array of tables that each name their `kind`: routes or notifiers.
+    Table(&'static KindedTable),
     /// A key binding: one key sequence or an array of them.
     Binding,
 }
@@ -92,17 +92,20 @@ impl Kind {
             Self::Map(StrRule::Secret) => "table of secret strings",
             Self::Map(_) => "table of strings",
             Self::Options => "table",
-            Self::Routes => "array of tables",
+            Self::Table(_) => "array of tables",
             Self::Binding => "string or array of strings",
         }
     }
 
     /// Whether a value of this kind is a secret, shown only as [`REDACTED`].
     pub fn holds_secrets(self) -> bool {
-        matches!(
-            self,
-            Self::Str(StrRule::Secret) | Self::List(StrRule::Secret) | Self::Map(StrRule::Secret)
-        )
+        match self {
+            Self::Str(StrRule::Secret)
+            | Self::List(StrRule::Secret)
+            | Self::Map(StrRule::Secret) => true,
+            Self::Table(table) => table.secret,
+            _ => false,
+        }
     }
 
     /// Whether an error about a value of this kind leaves the value out. True
@@ -111,6 +114,8 @@ impl Kind {
     pub fn hides_rejected_values(self) -> bool {
         match self {
             Self::Str(rule) | Self::List(rule) | Self::Map(rule) => rule.hides_rejected_values(),
+            // The table's parser leaves out the value of each private key.
+            Self::Table(table) => table.secret,
             _ => false,
         }
     }
@@ -152,7 +157,7 @@ impl Kind {
                     _ => Err(format!("`{k}` must be a string, number or boolean")),
                 })
             }
-            Self::Routes => Route::parse_all(value).map(drop),
+            Self::Table(table) => table.check(value),
             Self::Binding => match value {
                 Value::String(_) => Ok(()),
                 Value::Array(a) => a.iter().try_for_each(|v| str_of(v).map(drop)),
@@ -473,8 +478,13 @@ impl ConfigValue for u16 {
 
 mod access;
 mod bounded;
+mod notifiers;
+mod tables;
 pub use access::{ConfigureTarget, Group, ReportsTo, Target};
 pub use bounded::{MaxHops, MaxSessions, Percent};
+pub use notifiers::{NOTIFIERS, Notifier, NotifierKind, Notifiers, SecretSource, WebhookUrl};
+pub(crate) use tables::Entry;
+pub use tables::{KindedTable, TableKey, UsedBy};
 
 /// Where the memory server is. See `memory.server`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -793,6 +803,13 @@ macro_rules! choice {
     )*};
 }
 
+impl Scalar for botd_domain::NotifiedEvent {
+    const RULE: StrRule = StrRule::OneOf(Self::NAMES);
+    fn parse_str(s: &str) -> Result<Self, String> {
+        Self::from_name(s).ok_or_else(|| format!("`{s}` is not one of {}", list(Self::NAMES)))
+    }
+}
+
 choice! {
     DeviceRole { Operator = "operator", Observer = "observer" }
     LogLevel { Error = "error", Warn = "warn", Info = "info", Debug = "debug", Trace = "trace" }
@@ -825,13 +842,6 @@ choice! {
     DiffLayout { Unified = "unified", Split = "split" }
     TimeFormat { H24 = "24h", H12 = "12h" }
     ThreadSort { Updated = "updated", Created = "created" }
-    NotificationEvent {
-        Decision = "decision",
-        TaskFinished = "task_finished",
-        TaskFailed = "task_failed",
-        TurnFinished = "turn_finished",
-        TurnFailed = "turn_failed",
-    }
     MissedFire { RunOnce = "run_once", Skip = "skip" }
     ToolClass { Web = "web", Read = "read", Edit = "edit", Shell = "shell" }
     AskMode { Once = "once", Continue = "continue", Tui = "tui" }
@@ -917,84 +927,63 @@ pub enum Route {
     Tcp { address: HostPort },
 }
 
-/// The keys of one route table: name, type, the kinds that use it, meaning.
-pub const ROUTE_KEYS: &[(&str, Kind, &str, &str)] = &[
-    (
-        "kind",
-        Kind::Str(StrRule::OneOf(&["socket", "bridge", "tcp"])),
-        "all",
-        "`socket`, `bridge` or `tcp`.",
-    ),
-    (
-        "path",
-        Kind::Str(StrRule::Any),
-        "`socket`",
-        "Socket path. Empty means this machine's default socket.",
-    ),
-    (
-        "command",
-        Kind::List(StrRule::Any),
-        "`bridge`",
-        "A command whose standard input and output become the connection. `bot host add --ssh <host>` writes `[\"ssh\", \"<host>\", \"bot\", \"bridge\"]`.",
-    ),
-    (
-        "address",
-        Kind::Str(StrRule::HostPort),
-        "`tcp`",
-        "`host:port` of a server's TCP listener. Needs pairing first, which milestone 7 brings; until then `bot` passes over a `tcp` route.",
-    ),
-];
+/// The keys of one route table.
+pub const ROUTES: KindedTable = KindedTable::new(
+    "route",
+    &[
+        TableKey::new(
+            "kind",
+            Kind::Str(StrRule::OneOf(&["socket", "bridge", "tcp"])),
+            UsedBy::All,
+            "`socket`, `bridge` or `tcp`.",
+        ),
+        TableKey::new(
+            "path",
+            Kind::Str(StrRule::Any),
+            UsedBy::Kind("socket"),
+            "Socket path. Empty means this machine's default socket.",
+        ),
+        TableKey::new(
+            "command",
+            Kind::List(StrRule::Any),
+            UsedBy::Kind("bridge"),
+            "A command whose standard input and output become the connection. `bot host add --ssh <host>` writes `[\"ssh\", \"<host>\", \"bot\", \"bridge\"]`.",
+        ),
+        TableKey::new(
+            "address",
+            Kind::Str(StrRule::HostPort),
+            UsedBy::Kind("tcp"),
+            "`host:port` of a server's TCP listener. Needs pairing first, which milestone 7 brings; until then `bot` passes over a `tcp` route.",
+        ),
+    ],
+    false,
+    r#"[{ kind = "bridge", command = ["ssh", "box", "bot", "bridge"] }]"#,
+    |value| Route::parse_all(value).map(drop),
+);
 
 impl Route {
     fn parse_all(value: &Value) -> Result<Vec<Self>, String> {
-        let array = value
-            .as_array()
-            .ok_or_else(|| expected("an array of route tables"))?;
-        array
-            .iter()
-            .enumerate()
-            .map(|(i, v)| Self::parse_one(v).map_err(|e| format!("route {}: {e}", i + 1)))
-            .collect()
+        ROUTES.parse(value, Self::parse)
     }
 
-    fn parse_one(value: &Value) -> Result<Self, String> {
-        let table = value
-            .as_inline_table()
-            .ok_or_else(|| expected("a route table"))?;
-        let field = |name: &str| table.get(name);
-        let kind = field("kind").ok_or("`kind` is required")?;
-        let (_, kind_kind, ..) = ROUTE_KEYS[0];
-        kind_kind.check(kind).map_err(|e| format!("`kind`: {e}"))?;
-        let kind = kind.as_str().unwrap_or_default();
-        for (key, v) in table {
-            let Some((_, k, used_by, _)) = ROUTE_KEYS.iter().find(|(name, ..)| *name == key) else {
-                return Err(format!("unknown route key `{key}`"));
-            };
-            if *used_by != "all" && *used_by != format!("`{kind}`") {
-                return Err(format!("`{key}` does not apply to a `{kind}` route"));
-            }
-            k.check(v).map_err(|e| format!("`{key}`: {e}"))?;
-        }
-        let string = |name| field(name).and_then(Value::as_str).map(str::to_owned);
-        Ok(match kind {
+    fn parse(entry: &Entry<'_>) -> Result<Self, String> {
+        Ok(match entry.kind {
             "socket" => Self::Socket {
-                path: string("path").filter(|p| !p.is_empty()),
+                path: entry
+                    .str("path")
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_owned),
             },
             "bridge" => {
-                let command =
-                    field("command").ok_or("`command` is required for a `bridge` route")?;
-                let command: Vec<String> = Vec::parse(command)?;
+                let command: Vec<String> = Vec::parse(entry.need("command")?)?;
                 if command.is_empty() {
                     return Err("`command` must not be empty".into());
                 }
                 Self::Bridge { command }
             }
-            _ => {
-                let address = field("address").ok_or("`address` is required for a `tcp` route")?;
-                Self::Tcp {
-                    address: HostPort::parse(address)?,
-                }
-            }
+            _ => Self::Tcp {
+                address: HostPort::parse(entry.need("address")?)?,
+            },
         })
     }
 }
@@ -1004,7 +993,7 @@ impl Route {
 pub struct Routes(pub Vec<Route>);
 
 impl ConfigValue for Routes {
-    const KIND: Kind = Kind::Routes;
+    const KIND: Kind = Kind::Table(&ROUTES);
     fn parse(value: &Value) -> Result<Self, String> {
         Route::parse_all(value).map(Self)
     }

@@ -22,6 +22,7 @@ mod agent;
 mod autostart;
 mod host;
 mod mirror;
+mod notify;
 mod route;
 mod tasks;
 
@@ -35,6 +36,7 @@ use botd_domain::{
     MemoryCall, Mind, ProjectCommand, ProjectId, ProjectSelector, Sequence, ThreadCommand,
     ThreadId,
 };
+use botd_protocol::Notification;
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     ActivityAnswer, ActivityBound, ActivityQuery, CallId, ClientFrame, ClientHello, CommandOutcome,
@@ -42,7 +44,7 @@ use botd_protocol::{
     RequestBody, RequestFrame, ResponseBody, Role, ServerFrame, ServerHello, ServerInfo,
     SnapshotBody, SnapshotFrame, SubscriptionId, Target,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout};
 
 pub use autostart::AutoStart;
@@ -145,6 +147,7 @@ pub struct Client {
     commands: mpsc::UnboundedSender<Cmd>,
     status: watch::Receiver<Status>,
     role: Role,
+    notices: broadcast::Sender<Notification>,
 }
 
 /// A live subscription. Its view updates as events arrive; dropping it
@@ -212,11 +215,20 @@ impl Client {
         let (status_tx, status) = watch::channel(Status::Connecting);
         let (commands, inbox) = mpsc::unbounded_channel();
         let role = hello.role;
-        tokio::spawn(run(options, stream, hello, status_tx, inbox));
+        let (notices, _) = broadcast::channel(notify::BACKLOG);
+        tokio::spawn(run(
+            options,
+            stream,
+            hello,
+            status_tx,
+            inbox,
+            notices.clone(),
+        ));
         Ok(Self {
             commands,
             status,
             role,
+            notices,
         })
     }
 
@@ -418,6 +430,8 @@ enum Cmd {
         views: Views,
     },
     Unsubscribe(u64),
+    /// Something the front end says about itself.
+    Tell(notify::Tell),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -573,6 +587,10 @@ struct Conn {
     next_call: u64,
     next_wire: u64,
     log_id: Option<LogId>,
+    /// What the front end last said about itself, said again on a new
+    /// connection.
+    told: notify::Told,
+    notices: broadcast::Sender<Notification>,
 }
 
 enum Pending {
@@ -587,6 +605,7 @@ async fn run(
     hello: ServerHello,
     status: watch::Sender<Status>,
     mut inbox: mpsc::UnboundedReceiver<Cmd>,
+    notices: broadcast::Sender<Notification>,
 ) {
     let mut conn = Conn {
         subs: HashMap::new(),
@@ -594,6 +613,8 @@ async fn run(
         next_call: 0,
         next_wire: 0,
         log_id: None,
+        told: notify::Told::default(),
+        notices,
     };
     let mut next = Some((stream, hello));
     let mut failures: u32 = 0;
@@ -689,6 +710,9 @@ impl Conn {
             Cmd::Unsubscribe(key) => {
                 self.subs.remove(&key);
             }
+            Cmd::Tell(tell) => {
+                self.told.note(tell, Instant::now());
+            }
         }
     }
 
@@ -747,6 +771,9 @@ impl Conn {
         let keys: Vec<u64> = self.subs.keys().copied().collect();
         for key in keys {
             self.send_subscribe(key, &mut out);
+        }
+        for body in self.told.replay(Instant::now()) {
+            self.say(body, &mut out);
         }
         let mut last_sent = Instant::now();
         let ended = loop {
@@ -811,7 +838,19 @@ impl Conn {
                     }));
                 }
             }
+            Cmd::Tell(tell) => {
+                if let Some(body) = self.told.note(tell, Instant::now()) {
+                    self.say(body, out);
+                }
+            }
         }
+    }
+
+    /// Sends a request whose answer nobody waits for.
+    fn say(&mut self, body: RequestBody, out: &mut Vec<ClientFrame>) {
+        let id = self.call();
+        self.pending.insert(id, Pending::Ignore);
+        out.push(ClientFrame::Request(RequestFrame { id, body }));
     }
 
     /// Subscribes `key` under a new wire id, resuming a thread mirror from
@@ -1001,6 +1040,10 @@ impl Conn {
             ServerFrame::Snapshot(snapshot) => self.snapshot(&snapshot, out),
             ServerFrame::Event(event) => self.event(&event, out),
             ServerFrame::Delta(delta) => self.delta(&delta, out),
+            ServerFrame::Notification(frame) => {
+                // Nobody listening is not an error.
+                let _ = self.notices.send(frame.notification);
+            }
             ServerFrame::Resync(resync) => {
                 if let Some(key) = self.key_of(resync.subscription) {
                     // The server already ended it; subscribe afresh.
@@ -1019,6 +1062,9 @@ impl Conn {
 
 #[cfg(test)]
 mod tests {
+    use botd_domain::{EventFilter, NotifiedEvent};
+    use botd_protocol::Presence;
+
     use super::*;
 
     #[test]
@@ -1026,6 +1072,51 @@ mod tests {
         assert!(backoff(1) <= Duration::from_millis(200));
         assert!(backoff(20) <= MAX_BACKOFF);
         assert!(backoff(20) >= MAX_BACKOFF / 2);
+    }
+
+    #[test]
+    fn a_notification_frame_reaches_the_receivers_and_a_report_goes_out() {
+        let (notices, mut heard) = broadcast::channel(4);
+        let mut conn = Conn {
+            subs: HashMap::new(),
+            pending: HashMap::new(),
+            next_call: 0,
+            next_wire: 0,
+            log_id: None,
+            told: notify::Told::default(),
+            notices,
+        };
+        let notification = Notification {
+            event: NotifiedEvent::TaskFailed,
+            at: botd_domain::Timestamp(1),
+            title: "Failed".to_owned(),
+            detail: None,
+            bot: None,
+            thread: None,
+            task: None,
+            ask: None,
+        };
+        let mut out = Vec::new();
+        conn.receive(
+            ServerFrame::Notification(botd_protocol::NotificationFrame {
+                notification: notification.clone(),
+            }),
+            &mut out,
+        );
+        assert_eq!(heard.try_recv().unwrap(), notification);
+
+        conn.command(
+            Cmd::Tell(notify::Tell::Presence {
+                presence: Presence::Focused,
+                viewing: None,
+            }),
+            &mut out,
+        );
+        conn.command(
+            Cmd::Tell(notify::Tell::Register(EventFilter::All)),
+            &mut out,
+        );
+        assert_eq!(out.len(), 2);
     }
 
     #[test]

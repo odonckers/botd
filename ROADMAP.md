@@ -47,6 +47,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Routines, webhooks and scripts | 6 | |
 | Remote attach over paired TCP with TLS | 7 | [Working across machines](./plans/machines.md) |
 | Client and memory server packages in Rust, TypeScript, Python and Go | 7, started early | [Client packages](./plans/sdks.md) |
+| Bitloop, botd's agent loop as a library, with Swift bindings | 7, started early | [Bitloop](./plans/bitloop.md) |
 | The Codex harness, with the botd skill handed to it, Git checkpoints and worktrees, presets and workflows | 8 | [Harnesses](./docs/harnesses.md) |
 | Linked daemons and shared bots | 10 | [Working across machines](./plans/machines.md) |
 | A Linux desktop for bots | 11 | |
@@ -240,7 +241,7 @@ A bot thinks through a harness: the agent loop that runs its model and its tools
 
 - **An agent CLI, driven as its vendor ships it.** Claude Code and Codex through their own protocols, and any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com) through the `acp` harness. Mistral Vibe is the first ACP agent. Plan logins stay in their CLI.
 - **pi, wrapped like the others.** `harness = "pi"` drives [pi](https://github.com/badlogic/pi-mono) through its RPC mode, for its many inference providers.
-- **The botd harness, botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. With `harness = "botd"`, botd keeps the conversation in its store, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Ollama and other local models.
+- **The botd harness, botd's own agent loop.** Modeled on pi's small loop and toolset, and written in Rust. It becomes a library named [Bitloop](./plans/bitloop.md), so other programs, such as a phone app, can run the same loop. With `harness = "botd"`, botd keeps the conversation in its store, calls the model through a provider with your API key, and runs its own `read`, `edit`, `shell` and `web` tools. Tool limits hold because a tool the thread may not use is never offered. Resume, steer, rollback, fork and compact work on every model, because the conversation is botd's. The Mistral API comes first, then any OpenAI-compatible server, which covers Ollama and other local models.
 - **Mistral both ways.** The `mistral` profile drives `vibe-acp`. A profile with `harness = "botd"` and `provider = "mistral"` calls the Mistral API with the key file in `[providers.mistral]`.
 
 ## Milestones

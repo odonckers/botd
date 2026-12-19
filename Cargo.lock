@@ -204,6 +204,7 @@ dependencies = [
 name = "botd-config"
 version = "0.1.0"
 dependencies = [
+ "botd-domain",
  "libc",
  "proptest",
  "tempfile",
@@ -374,12 +375,15 @@ dependencies = [
  "botd-engine",
  "botd-protocol",
  "bytes",
+ "hmac",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "reqwest",
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "tracing",

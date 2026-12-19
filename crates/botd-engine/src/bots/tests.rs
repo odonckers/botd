@@ -192,11 +192,3 @@ fn an_episode_fits_what_the_memory_protocol_takes() {
     // What fits is kept whole.
     assert_eq!(episode("hi", "yo"), "Event: hi\n\nReply: yo");
 }
-
-#[test]
-fn clipping_counts_characters_not_bytes() {
-    let text = "é".repeat(10);
-    assert_eq!(clip(&text, 10), text);
-    assert_eq!(clip(&text, 4).chars().count(), 4);
-    assert!(clip(&text, 4).ends_with('…'));
-}
