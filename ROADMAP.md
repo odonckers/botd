@@ -295,7 +295,7 @@ You start with chief, set up more bots by talking to it, and hand them work from
 - Approval gates with `ask_before`, in bot files, presets and `[threads]`.
 - Addresses and origins from the start: every event, step, message, decision and artifact names its author by address, how it came in, and whom it acts for, so shared bots later need no change to the store.
 
-### 4. Living in the terminal
+### Done: 4. Living in the terminal
 
 You keep a tab per bot, and your own tools open beside it.
 
