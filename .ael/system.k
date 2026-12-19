@@ -1633,6 +1633,12 @@ impl.Bind(ref.component("engine").operation("manage_sessions")) {
     code = [
         impl.symbol("Engine::start_session", file = "crates/botd-engine/src/tools/session.rs", purpose = "Checks the bot's sessions key, resolves the project, plans the session within the bot's own access, refuses a fourth open session, holds the step for the person when start_session is in ask_before with the whole plan in the question, and otherwise opens a plain session that records the bot that opened it, as one fact on the bot's origin that the same call in the same turn repeats.")
         impl.symbol("Engine::list_sessions", file = "crates/botd-engine/src/tools/session.rs", purpose = "Lists the newest 100 plain sessions that are not archived, for a bot whose sessions is manage, and is never held by start_session.")
+        impl.symbol("Engine::reach", file = "crates/botd-engine/src/tools/session.rs", purpose = "Finds the plain session a call names and refuses it unless the bot's sessions reaches it: start its own, manage any, with one sentence for a session that is not its own, one that does not exist and a thread that is not a session.")
+        impl.symbol("Engine::read_session", file = "crates/botd-engine/src/tools/session.rs", purpose = "Reads a plain session's latest messages for a bot that reaches it, held by read_session in ask_before.")
+        impl.symbol("Engine::message_session", file = "crates/botd-engine/src/tools/session.rs", purpose = "Queues a message framed with the bot's name in a plain session's inbox, with the bot's origin, once, and refuses an archived session.")
+        impl.symbol("Engine::stop_session", file = "crates/botd-engine/src/tools/session.rs", purpose = "Stops a plain session's work with StopWork, and says whether anything ran or waited.")
+        impl.symbol("SessionRead::of", file = "crates/botd-domain/src/sessions.rs", purpose = "Shapes a session's latest messages, cut and budgeted, with its state and last outcome.")
+        impl.symbol("Reader::plain_session", file = "crates/botd-store/src/read.rs", purpose = "One plain session with its project's root, archived or not.")
         impl.symbol("answer", file = "crates/botd-server/src/agent_command.rs", purpose = "Answers an agent_command request only for an agent that the server ties to a thread, through Engine::call_tool, with a wire code for each refusal.")
         impl.symbol("Reader::plain_sessions", file = "crates/botd-store/src/read.rs", purpose = "Lists plain sessions with their project's root, newest first, paged, in one query.")
         impl.symbol("Reader::open_sessions_of", file = "crates/botd-store/src/read.rs", purpose = "Counts the open sessions a bot opened.")
@@ -1682,6 +1688,12 @@ impl.Bind(ref.invariant("bot_chains_are_bounded")) {
         impl.symbol("a_chain_that_goes_through_a_worker_still_ends_at_max_hops", file = "crates/botd-engine/tests/access_chain.rs", purpose = "A task handed to a bot, a worker it starts and the answer that reads the worker's result all carry the same count, so the step past max_hops is refused, and one more step is allowed when the limit is one higher.")
         impl.symbol("a_restarted_thread_reads_the_work_under_way_at_the_hops_that_led_to_it", file = "crates/botd-engine/src/bots/tests.rs", purpose = "A thread that replaced the standing thread reads its open work at the counts of that work.")
         impl.symbol("a_call_from_a_thread_with_no_turn_follows_from_nothing_and_is_refused", file = "crates/botd-engine/tests/access_gates.rs", purpose = "A call with no turn in progress has no count to follow from and is refused.")
+        impl.symbol("start_reaches_the_sessions_a_bot_opened_and_manage_reaches_every_one", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Start reads its own session and is refused another's naming manage, manage reads any, none is refused naming sessions.")
+        impl.symbol("a_thread_that_is_not_a_plain_session_is_never_reached", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "A bot's standing thread and a worker thread are refused as no plain session, and a worker runs none of the three.")
+        impl.symbol("a_message_reaches_the_session_framed_as_from_the_bot_and_once", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "A message is framed with the bot's name, queued once, and recorded with the bot's origin by a tool.")
+        impl.symbol("a_stopped_session_has_nothing_running_and_a_stop_with_nothing_to_stop_is_no_error", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Stopping interrupts the turn, leaves the session idle, and a second stop answers stopped false.")
+        impl.symbol("each_of_the_three_waits_for_the_person_and_is_done_when_approved", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "Read, message and stop each wait in the decision queue and are done when approved, the read answering the thread.")
+        impl.symbol("an_approved_message_is_refused_when_the_session_was_archived_meanwhile", file = "crates/botd-engine/tests/access_session_reach.rs", purpose = "An approved message is checked again and refused for a session archived since.")
     ]
 }
 
@@ -1909,6 +1921,19 @@ impl.Bind(ref.component("cli").operation("restore")) {
         impl.symbol("a_restore_that_fails_leaves_the_database_empty", file = "crates/botd-store/tests/backup.rs", purpose = "A dump that is cut short loads nothing.")
     ]
     unverified = [impl.Gap { reason = "A backup whose attachment file does not match its name is refused after the files before it were copied, so a retry copies them again; and the restore does not check that the dump's schema is one this build opens. botd refuses a newer database when it starts." }]
+}
+
+impl.Bind(ref.component("cli").operation("session")) {
+    code = [impl.symbol("session", file = "crates/botd/src/manage.rs", purpose = "Runs show, send or stop for an agent through one agent_command request, prints a held call as waiting, and points a person to attach and ask.")]
+    verified_by = [
+        impl.symbol("the_agent_reference_says_how_to_read_message_and_stop_a_session", file = "crates/botd/tests/agent_sessions.rs", purpose = "The agent reference names the three commands and the steps that hold them.")
+        impl.symbol("a_person_is_pointed_to_the_ways_they_have_to_reach_a_session", file = "crates/botd/tests/agent_sessions.rs", purpose = "bot session run by a person fails.")
+    ]
+}
+
+impl.Bind(ref.component("cli").operation("paths")) {
+    code = [impl.symbol("paths", file = "crates/botd/src/paths.rs", purpose = "Prints the five base directories and every location of the layout from XdgPaths, as text or JSON.")]
+    verified_by = [impl.symbol("bot_paths_lists_every_location_under_the_resolved_directories", file = "crates/botd/tests/agent_sessions.rs", purpose = "bot paths --json lists the directories and the named locations from the environment, and text marks what is not there yet.")]
 }
 
 impl.Bind(ref.component("cli").operation("status")) {
