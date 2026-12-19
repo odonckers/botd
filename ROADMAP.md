@@ -43,7 +43,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 
 | Feature | Milestone | Docs |
 | --- | --- | --- |
-| The TUI as `botui` in its own repo, botd-tui, botmemd as botd-mem, Bitloop as botd-harness, each in its own repo, and `bot` folded into `botd` | After 0.2.0 | [The split](./plans/split.md) |
+| The TUI as `botui` in its own repo, botd-tui, botmemd as botd-mem, Bitloop as botd-loop, each in its own repo, and `bot` folded into `botd` | After 0.2.0 | [The split](./plans/split.md) |
 | File links and the task archive | 5 | [Files a task touched](./plans/files.md) |
 | Task order: a task that starts or finishes after another | 5 | [Task order](./plans/task-order.md) |
 | Routines, webhooks and scripts | 6 | |

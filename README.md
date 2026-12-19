@@ -37,8 +37,8 @@ botd is split across repositories by layer. Each one builds only on the publishe
 
 | Repository | Layer | Job | Builds on | Status |
 | --- | --- | --- | --- | --- |
-| [botd](https://github.com/odonckers/botd) | Daemon | The `botd` daemon and its command line, the open protocols and their specs, harness adapters, and the Rust packages for clients (`botd-client`) and memory servers (`botd-memory-server`). | botd-harness, and any memory server by protocol | Here today, with `bot`, botmemd and Bitloop still inside |
-| [botd-harness](https://github.com/odonckers/botd-harness) | Agent loop | botd's own agent loop as a library, in Rust and Swift: model providers, tools and conversation files. It knows nothing about botd, so an app can use it with no daemon. | Nothing of botd's | Planned; Bitloop in botd today |
+| [botd](https://github.com/odonckers/botd) | Daemon | The `botd` daemon and its command line, the open protocols and their specs, harness adapters, and the Rust packages for clients (`botd-client`) and memory servers (`botd-memory-server`). | botd-loop, and any memory server by protocol | Here today, with `bot`, botmemd and Bitloop still inside |
+| [botd-loop](https://github.com/odonckers/botd-loop) | Agent loop | botd's own agent loop as a library, in Rust and Swift: model providers, tools and conversation files. It knows nothing about botd, so an app can use it with no daemon. | Nothing of botd's | Planned; Bitloop in botd today |
 | [botd-mem](https://github.com/odonckers/botd-mem) | Memory server | `botd-mem`, the memory server botd uses by default, and the example of a memory server. | `botd-memory-server` | Planned; botmemd in botd today |
 | [botd-tui](https://github.com/odonckers/botd-tui) | Front end | `botui`, the terminal client, and the example of a front end. | `botd-client` | Planned; `bot` in botd today |
 | [botd-raycast](https://github.com/odonckers/botd-raycast) | Front end | The Raycast extension. | The wire protocol, moving to the TypeScript client | Here |
@@ -58,13 +58,13 @@ flowchart TB
     daemon["botd daemon"]
     mempkg["botd-memory-server"]
   end
-  harness["botd-harness"]
+  agentloop["botd-loop"]
   mem["botd-mem"]
   tui --> client
   raycast --> sdk
   client -- "wire protocol" --> daemon
   sdk -- "wire protocol" --> daemon
-  daemon --> harness
+  daemon --> agentloop
   daemon -- "memory protocol" --> mem
   mem --> mempkg
 ```

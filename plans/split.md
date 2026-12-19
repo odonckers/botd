@@ -1,5 +1,5 @@
 ---
-title: botd-tui, botd-mem, botd-harness and one botd command
+title: botd-tui, botd-mem, botd-loop and one botd command
 description: "The plan to move the TUI, the memory server and botd's own agent loop into their own repos, each built only on a published botd package, to fold the bot command into botd, and to give each repo its own docs site at <project>.botd.sh."
 ---
 
@@ -10,7 +10,7 @@ botd ships its own agent loop, Bitloop, as crates in its workspace, and three bi
 - **botd** is the daemon and its whole command line. `botd serve` runs the daemon. Every other subcommand is a thin client over `botd-client`, as `bot` is today.
 - **botui** is the terminal client, in its own repo, `odonckers/botd-tui`, and its command is `botui`. Every botd repo and crate starts with `botd-`; the command gets the short name you type. It is built only on `botd-client`, the Rust client package, with no other way into botd. That makes it a front end you use and the worked example of how to write one.
 - **botd-mem** is the memory server botd uses by default, today's botmemd, renamed. It moves to its own repo, `odonckers/botd-mem`, built only on `botd-memory-server`, the memory protocol package. It runs on its own, for botd or for any program that speaks the memory protocol, and it is the worked example of a memory server.
-- **botd-harness** is botd's own agent loop, today's Bitloop, under the name of its repo, `odonckers/botd-harness`. The Bitloop name goes away. botd runs every bot on it as a package from crates.io, through a thin adapter, and a phone app uses the same package with no daemon.
+- **botd-loop** is botd's own agent loop, today's Bitloop, under the name of its repo, `odonckers/botd-loop`. The Bitloop name goes away. botd runs every bot on it as a package from crates.io, through a thin adapter, and a phone app uses the same package with no daemon.
 
 The `bot` command goes away. The memory protocol, Priming, the `botd-memory-server` package and `botd memory check` stay in botd, because they define what any memory server must do.
 
@@ -19,7 +19,7 @@ The `bot` command goes away. The memory protocol, Priming, the `botd-memory-serv
 - **The daemon ships no front end.** botd's repo holds the daemon, its protocols, its packages and its command line. Every front end, the one we write included, lives outside it and gets no more than any other front end gets.
 - **The SDK proves itself.** If botui needs something `botd-client` lacks, the gap is in the package and gets fixed there, in the open, for every front end. Today the TUI shares a workspace with the server and could lean on it without anyone seeing.
 - **Memory that stands alone.** A memory server is a separate program behind an open protocol. Shipping the default one from its own repo shows that, lets it run without botd, and keeps botd from reaching into its files.
-- **botd eats its own loop.** botd uses botd-harness exactly as any other program would, from the published crate. A change the loop needs is a change anyone gets.
+- **botd eats its own loop.** botd uses botd-loop exactly as any other program would, from the published crate. A change the loop needs is a change anyone gets.
 - **A real example.** Someone writing a front end gets pointed at botui, and someone writing a memory server at botd-mem: a full program, on the published crate, that keeps up with the protocol.
 - **One name for the daemon's tools.** Scripts, routines and bots call `botd <command>`. There is no second binary to explain.
 
@@ -35,12 +35,12 @@ flowchart LR
     client["botd-client"]
     mempkg["botd-memory-server"]
   end
-  subgraph harness_repo["odonckers/botd-harness"]
-    loop["botd-harness"]
-    swift["BotdHarness (Swift)"]
+  subgraph loop_repo["odonckers/botd-loop"]
+    agentloop["botd-loop"]
+    swift["BotdLoop (Swift)"]
   end
-  daemon --> loop
-  swift --> loop
+  daemon --> agentloop
+  swift --> agentloop
   subgraph mem_repo["odonckers/botd-mem"]
     mem["botd-mem"]
   end
@@ -122,24 +122,23 @@ botd still installs and starts it by default, so memory works with no setup:
 - `botd status` reports the memory server by asking it over the memory protocol, the same way for botd-mem or any other server.
 - `botd backup` no longer copies memory files, because botd no longer knows where a memory server keeps them. It prints which memory server is in use and, for botd-mem, the `botd-mem backup` command.
 
-## botd-harness
+## botd-loop
 
 Bitloop is already split from botd: the `bitloop` and `bitloop-tools` crates know nothing about botd, and `botd-harness-bitloop` adapts them to botd's harness interface. This step moves the two library crates out and renames everything that says Bitloop.
 
 | Today | After |
 | --- | --- |
-| `bitloop` crate, in botd | `botd-harness` crate, in `odonckers/botd-harness` |
-| `bitloop-tools` crate, in botd | `botd-harness-tools`, in `odonckers/botd-harness` |
-| `botd-harness` crate (the interface every adapter implements) | `botd-harness-api`, which frees the name and matches its `.ael/` component, `harness_api` |
+| `bitloop` crate, in botd | `botd-loop` crate, in `odonckers/botd-loop` |
+| `bitloop-tools` crate, in botd | `botd-loop-tools`, in `odonckers/botd-loop` |
 | `botd-harness-bitloop` adapter, in botd | `botd-harness-botd`, in botd |
 | `harness = "bitloop"` | `harness = "botd"`. A config with `"bitloop"` fails to load with a message that names the new value. |
-| `bitloop/` and the `Bitloop` Swift package, in botd-sdk | `botd-harness-ffi` and the `BotdHarness` Swift package, at the root of `odonckers/botd-harness` |
-| `docs/specs/conversation.md`, in botd | The conversation format moves with the loop that writes it, to botd-harness's docs. botd's page on harnesses links to it. |
-| `plans/bitloop.md` | Moves to botd-harness. |
+| `bitloop/` and the `Bitloop` Swift package, in botd-sdk | `botd-loop-ffi` and the `BotdLoop` Swift package, at the root of `odonckers/botd-loop` |
+| `docs/specs/conversation.md`, in botd | The conversation format moves with the loop that writes it, to botd-loop's docs. botd's page on harnesses links to it. |
+| `plans/bitloop.md` | Moves to botd-loop. |
 
-`botd-harness` takes over a crate name that botd already published, for the interface. The interface's last release under that name is 0.2.0, and the loop's first is 0.3.0, so no version means two things. Nothing outside botd depends on the interface.
+The `botd-harness` crate, the interface every adapter implements, keeps its name and stays in botd.
 
-botd depends on `botd-harness` and `botd-harness-tools` by version from crates.io. Work that spans both repos uses a `[patch.crates-io]` entry pointing at a local checkout, which is never committed. botd-harness's CI runs the loop's own tests and, on a pinned botd commit, botd's adapter tests against the branch, so a loop change that breaks botd shows before it is released.
+botd depends on `botd-loop` and `botd-loop-tools` by version from crates.io. Work that spans both repos uses a `[patch.crates-io]` entry pointing at a local checkout, which is never committed. botd-loop's CI runs the loop's own tests and, on a pinned botd commit, botd's adapter tests against the branch, so a loop change that breaks botd shows before it is released.
 
 What stays where it is:
 
@@ -156,7 +155,7 @@ Every repo in the family gets its own docs site, built and deployed on its own, 
 | botd | botd.sh |
 | botd-tui | tui.botd.sh |
 | botd-mem | mem.botd.sh |
-| botd-harness | harness.botd.sh |
+| botd-loop | loop.botd.sh |
 | botd-sdk | sdk.botd.sh |
 | botd-raycast | raycast.botd.sh |
 
@@ -187,7 +186,7 @@ Each new site needs, through infra: a Pages entry in `services/github/repos/page
 | Docker | The image ships `botd` and `botd-mem`, the latter taken from botd-mem's release at a pinned version, and the entrypoint runs `botd-mem serve` and `botd serve`. Compose still brings the memory server with botd. Bridge routes in the docs become `ssh nas botd bridge`. |
 | Install script | `install.sh` installs `botd` and, from botd-mem's latest release, `botd-mem`, and removes a `bot` or `botmemd` it finds in the same folder. botd-tui gets its own `install.sh` in its repo. The Windows `install.ps1` and winget work follow the same split. |
 | Homebrew | `Formula/botd.rb` installs `botd` and `depends_on "odonckers/tap/botd-mem"`, so `brew install odonckers/tap/botd` still brings memory. A new `Formula/botd-mem.rb` installs `botd-mem`. A new `Formula/botd-tui.rb` installs `botui` and does not require botd, so a laptop can attach to a NAS without a local daemon. Install docs show `brew install odonckers/tap/botd odonckers/tap/botd-tui`. |
-| crates.io, harness | `botd-harness` and `botd-harness-tools` publish from botd-harness, and `bitloop` and `bitloop-tools` get one last release whose README points there. botd publishes `botd-harness-api` and `botd-harness-botd` in place of `botd-harness` and `botd-harness-bitloop`. The Swift package releases from botd-harness with an XCFramework attached. |
+| crates.io, loop | `botd-loop` and `botd-loop-tools` publish from botd-loop, and `bitloop` and `bitloop-tools` get one last release whose README points there. botd publishes `botd-harness-botd` in place of `botd-harness-bitloop`. The Swift package releases from botd-loop with an XCFramework attached. |
 | crates.io | The `botd-tui` crate keeps its name and moves to the new repo, now with the `botui` binary, so `cargo install botd-tui` installs `botui`. botd stops publishing it. botd-mem publishes as `botd-mem` (the name is free). `botmemd` gets one last release whose README points to botd-mem. |
 | Release flow | botd-tui and botd-mem each get the same release workflow as botd: `chore: version X.Y.Z` on main, archives for four targets, the tap formula, the crate. The infra side is [odonckers/infra#47](https://github.com/odonckers/infra/pull/47). |
 | Rex | botui's new-tab key runs `rex run -- botui attach ...`, and resume records `botui` argv. The capture key in a Rex `init.lua` calls `botd capture`. Tabs resumed from an old record fail once and are reopened by hand. |
@@ -196,24 +195,24 @@ Each new site needs, through infra: a Pages entry in `services/github/repos/page
 | `.ael/` | The `tui` and `botmemd` components leave the spec, `bitloop` and `bitloop_tools` leave it as outside crates, `harness_bitloop` becomes `harness_botd`, `memory_server_package` stays, and the `cli` component describes the `botd` subcommands and `serve`. The crate map in `docs/architecture.md` is redrawn. This needs the maintainer's approval. |
 | Docs | `docs/commands.md` becomes the `botd` reference. TUI keys, panes and Rex move to botd-tui's docs, and `docs/botmemd.md` moves to botd-mem's. botd.sh keeps one page on each that links there. `docs/specs/memory.md` and `docs/specs/priming.md` stay and name botd-mem as the default server. Every `bot ...`, `botmemd` and Bitloop in `docs/`, the README, ROADMAP and the site changes to `botd ...` or `botui ...`. |
 | Docs sites | `odonckers/botd-docs` and `@botd/docs`. botd's `site/` drops what moves into the package. botd-sdk and botd-raycast each gain `docs/` and `site/`. Infra adds a Pages entry and a DNS record per site, and a release publisher with `npm` for botd-docs. |
-| odonckers/dev | botd-tui, botd-mem and botd-harness are listed so its work is written up on odonckers.dev. |
+| odonckers/dev | botd-tui, botd-mem and botd-loop are listed so its work is written up on odonckers.dev. |
 
 ## Order of work
 
 Each step ends in a state that builds, passes CI and can ship.
 
-1. **Infra.** Create `odonckers/botd-tui` and `odonckers/botd-mem` and make each a release publisher ([infra#47](https://github.com/odonckers/infra/pull/47), merged). `odonckers/botd-harness` follows the same way, a publisher with `cargo` and no Homebrew, since it is a library.
+1. **Infra.** Create `odonckers/botd-tui` and `odonckers/botd-mem` and make each a release publisher ([infra#47](https://github.com/odonckers/infra/pull/47), merged). `odonckers/botd-loop` follows the same way ([infra#48](https://github.com/odonckers/infra/pull/48)), a publisher with `cargo` and no Homebrew, since it is a library.
 2. **botui on the published client.** Copy `crates/botd-tui` with its history into the new repo, add the binary, its config and CI, and build against `botd-client` from crates.io. Every gap this finds becomes a `botd-client` change in botd first. botd still ships its own TUI at this point, so nothing breaks.
 3. **botd-mem on the published package.** The same for botmemd: copy it with its history, rename it, give it its own config and paths with the one-time move, and pass `botd memory check` in CI. botd still ships botmemd, so nothing breaks.
-4. **botd-harness on its own.** Copy `crates/bitloop` and `crates/bitloop-tools` with their history, and botd-sdk's `bitloop/` with its history and the `Bitloop` part of its `Package.swift`, into the new repo, under the new names. Publish `botd-harness` 0.3.0 and `botd-harness-tools` 0.3.0. botd still builds its own copies until step 5, so nothing breaks.
+4. **botd-loop on its own.** Copy `crates/bitloop` and `crates/bitloop-tools` with their history, and botd-sdk's `bitloop/` with its history and the `Bitloop` part of its `Package.swift`, into the new repo, under the new names. Publish `botd-loop` and `botd-loop-tools` 0.3.0, in step with botd's next version. botd still builds its own copies until step 5, so nothing breaks.
 5. **One botd command.** In botd: `botd serve`, the `bot` subcommands under `botd`, the TUI and botmemd crates and their tables removed, botd-mem as the default memory server, the loop taken from crates.io with the renames above and `harness = "botd"`, services, Docker, install script, agent skill, `.ael/` and docs. This is the breaking change.
-6. **Release together.** botd 0.3.0, botd-tui 0.1.0 and botd-mem 0.1.0, with the tap formulas and the crates. botd-harness 0.3.0 is already out from step 4. botd-mem goes first, since the botd formula depends on it. The changelog's upgrade note says: run `botd service install` again, move `[tui]`, `[keys]`, `[tools]` and `[notifications]` to botui's config and `[botmemd]` to botd-mem's, change `bot` to `botd` or `botui` in scripts, bridge routes and Rex, and change `harness = "bitloop"` to `harness = "botd"`.
+6. **Release together.** botd 0.3.0, botd-tui 0.1.0 and botd-mem 0.1.0, with the tap formulas and the crates. botd-loop 0.3.0 is already out from step 4. botd-mem goes first, since the botd formula depends on it. The changelog's upgrade note says: run `botd service install` again, move `[tui]`, `[keys]`, `[tools]` and `[notifications]` to botui's config and `[botmemd]` to botd-mem's, change `bot` to `botd` or `botui` in scripts, bridge routes and Rex, and change `harness = "bitloop"` to `harness = "botd"`.
 7. **Follow-ups.** botd-sdk drops `bitloop/` and the `Bitloop` product from its `Package.swift`, keeping its Swift botd client, and botd-sdk and botd-raycast drop `BOT_BIN` and name `botd bridge`. The Windows installer and winget follow.
 
 The docs sites run beside these steps and need not wait for 0.2.0, since none of them changes how botd runs:
 
 - **Shared look.** Create `odonckers/botd-docs` through infra, move botd's theme into `@botd/docs`, and switch botd.sh to it. botd.sh must look the same before and after, checked with screenshots of the same pages.
-- **One site per repo.** raycast.botd.sh and sdk.botd.sh from their repos' docs, each with its infra PR for Pages and DNS. tui.botd.sh, mem.botd.sh and harness.botd.sh come with steps 2 to 4, once those repos hold code.
+- **One site per repo.** raycast.botd.sh and sdk.botd.sh from their repos' docs, each with its infra PR for Pages and DNS. tui.botd.sh, mem.botd.sh and loop.botd.sh come with steps 2 to 4, once those repos hold code.
 
 Steps 2 to 7 wait until 0.2.0 has shipped and is in daily use.
 
@@ -238,6 +237,5 @@ Each can be undone before step 5 merges.
 - **Each site is a subdomain of botd.sh on GitHub Pages**, like botd.sh. To undo: put the sites under paths of botd.sh, built together, which brings back one deploy for all.
 - **`botd backup` leaves memory to the memory server.** To undo: have `botd backup` run `botd-mem backup` into the same folder when botd-mem is the server in use.
 - **Agents change botd-mem's settings by editing its file**, since `botd config` no longer covers `[botmemd]`, and the yes those changes needed goes with it. To undo: give botd-mem a `configure` call in the memory protocol, checked by botd's `[access]`.
-- **The loop's crate is `botd-harness`, and the adapter interface becomes `botd-harness-api`.** It gives the name to the thing people use. To undo: keep `botd-harness` for the interface and name the loop `botd-harness-core`.
 - **The conversation format spec moves with the loop.** The loop writes the files, so its repo defines them. To undo: keep `docs/specs/conversation.md` in botd as a spec of what botd stores.
-- **The Swift package is `BotdHarness`.** To undo: pick another product name before its first release; no Swift release has gone out yet.
+- **The Swift package is `BotdLoop`.** To undo: pick another product name before its first release; no Swift release has gone out yet.
