@@ -480,10 +480,11 @@ bot help config set
 
 ```sh
 botd service install   # a systemd user unit on Linux, a launchd agent on macOS
+botd service restart   # after an upgrade, or a change to a setting read at start
 botd status            # are botd and botmemd installed and running, and where are their sockets and data
 ```
 
-The daemon. Run with no command, it serves in the foreground. `botd service install` registers it as a user service, and botmemd's too unless `memory.server` names another server, then prints how to start them. Without a service, `bot` starts `botd` in the background when none is running.
+The daemon. Run with no command, it serves in the foreground. `botd service install` registers it as a user service, and botmemd's too unless `memory.server` names another server, then prints how to start them. `botd service restart` restarts the installed services, so they run the version now installed and take settings that apply only at start, such as `[providers]` and `[profiles]`. Without a service, `bot` starts `botd` in the background when none is running, and botmemd with it when `memory.server` is botmemd and none answers.
 
 ## `botmemd`
 

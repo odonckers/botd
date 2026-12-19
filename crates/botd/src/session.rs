@@ -14,9 +14,11 @@ use botd_client::domain::{
 };
 use botd_client::protocol::{CommandOutcome, Role, ShellSnapshot, ThreadSummary};
 use botd_client::{
-    AutoStart, Client, CommandError, ConnectOptions, Host, HostError, LOCAL, SyncState, command_id,
+    AutoStart, Client, CommandError, ConnectOptions, Host, HostError, LOCAL, Route, SyncState,
+    command_id,
 };
-use botd_config::{Config, Dir, XdgPaths};
+use botd_config::value::MemoryServer;
+use botd_config::{Config, Dir, Location, XdgPaths};
 use clap::Args;
 
 use crate::exit;
@@ -132,17 +134,52 @@ pub fn this_machine_only(command: &str) -> Result<(), ExitCode> {
 /// route when none runs.
 fn options(paths: &XdgPaths, config: &Config) -> Result<ConnectOptions, HostError> {
     let host = Host::pick(config, paths, HOST.get().map(String::as_str))?;
+    let socket = host
+        .routes
+        .iter()
+        .find_map(|route| match route {
+            Route::Socket(path) => Some(path.clone()),
+            Route::Bridge(_) => None,
+        })
+        .unwrap_or_else(|| paths.path(Location::Socket));
     Ok(ConnectOptions {
-        autostart: host.autostart.then(|| autostart(paths)).flatten(),
+        autostart: host
+            .autostart
+            .then(|| autostart(paths, config, &socket))
+            .flatten(),
         routes: host.routes,
         name: format!("bot {}", env!("CARGO_PKG_VERSION")),
     })
 }
 
 /// How to start the `botd` installed beside this executable in the
-/// background, when one is.
-pub(crate) fn autostart(paths: &XdgPaths) -> Option<AutoStart> {
-    daemon().map(|program| AutoStart {
+/// background, when one is. When no botd answers on `socket`, the bots
+/// remember with botmemd, and botmemd has no user service to start it, the
+/// botmemd installed beside it is started first, so a first `bot` has
+/// memory without one.
+pub(crate) fn autostart(paths: &XdgPaths, config: &Config, socket: &Path) -> Option<AutoStart> {
+    let botd = beside("botd")?;
+    let has_service = std::env::var_os("HOME").is_some_and(|home| {
+        crate::service::Unit::Botmemd
+            .path(Path::new(&home))
+            .exists()
+    });
+    if matches!(config.memory.server, MemoryServer::Botmemd)
+        && !has_service
+        && !answers(socket)
+        && !answers(&paths.path(Location::MemorySocket))
+        && let Some(botmemd) = beside("botmemd")
+    {
+        // botd works without memory and says so, so a failed start is
+        // left to `botd status` to show.
+        let _ = in_background(botmemd, paths, "botmemd.log").spawn();
+    }
+    Some(in_background(botd, paths, "server.log"))
+}
+
+/// Starts `program` detached, logging to `log` in botd's log folder.
+fn in_background(program: PathBuf, paths: &XdgPaths, log: &str) -> AutoStart {
+    AutoStart {
         program,
         args: Vec::new(),
         // The directories that place the socket, and nothing else of
@@ -157,16 +194,21 @@ pub(crate) fn autostart(paths: &XdgPaths) -> Option<AutoStart> {
         .iter()
         .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
         .collect(),
-        log: Some(paths.dir(Dir::State).join("log/server.log")),
-    })
+        log: Some(paths.dir(Dir::State).join("log").join(log)),
+    }
 }
 
-/// The `botd` installed beside this executable, as both are installed
-/// together.
-fn daemon() -> Option<PathBuf> {
+/// Whether a daemon takes a connection on `socket`.
+fn answers(socket: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(socket).is_ok()
+}
+
+/// The command `name` installed beside this executable, as `bot`, `botd`
+/// and `botmemd` are installed together.
+fn beside(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let botd = exe.with_file_name("botd");
-    botd.is_file().then_some(botd)
+    let program = exe.with_file_name(name);
+    program.is_file().then_some(program)
 }
 
 /// The shell, once its first snapshot arrived.

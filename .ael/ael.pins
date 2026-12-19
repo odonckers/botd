@@ -1284,7 +1284,7 @@
         "crates::botd::tests::session::service_install_writes_a_user_unit_for_botd_and_botmemd": {
           "file": "crates/botd/tests/session.rs",
           "signature_hash": "64e98c1908067a173e68f4c3d1c9d13825c0a5875f7abd10c360d222b5e88290",
-          "body_hash": "7091e38a9a55d2c2935ad6d98d4d83c5146e46336d5586e37be353ac38c3bacb"
+          "body_hash": "72b1f104bbc16c52e6cc4e38985fc781b2f9093d73bbeb765dfa08c104673a95"
         }
       }
     },
