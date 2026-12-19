@@ -1193,9 +1193,9 @@ fn the_inline_limit_is_a_size_with_a_unit() {
 }
 
 /// A provider exists only when its table is written. `mistral` and `openai`
-/// are known by name and need nothing else; a `botd` profile names one.
+/// are known by name and need nothing else; a `bitloop` profile names one.
 #[test]
-fn a_botd_profile_sends_its_model_calls_to_the_provider_it_names() {
+fn a_bitloop_profile_sends_its_model_calls_to_the_provider_it_names() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
     write_config(&paths, "");
@@ -1205,11 +1205,11 @@ fn a_botd_profile_sends_its_model_calls_to_the_provider_it_names() {
     write_config(
         &paths,
         "[providers.mistral]\nkey_file = \"~/.config/botd/keys/mistral\"\n\n\
-         [profiles.mistral-api]\nharness = \"botd\"\nprovider = \"mistral\"\n",
+         [profiles.mistral-api]\nharness = \"bitloop\"\nprovider = \"mistral\"\n",
     );
     let config = load(&paths).unwrap().config;
     let profile = &config.profiles["mistral-api"];
-    assert_eq!(profile.harness, botd_config::value::HarnessKind::Botd);
+    assert_eq!(profile.harness, botd_config::value::HarnessKind::Bitloop);
     assert_eq!(profile.binary, "");
     let provider = profile.provider.as_ref().unwrap();
     assert_eq!(provider.name, "mistral");
@@ -1219,7 +1219,7 @@ fn a_botd_profile_sends_its_model_calls_to_the_provider_it_names() {
 }
 
 /// Any other provider names its wire format, and a local server names its
-/// address. A `botd` profile needs a provider that exists, and no other
+/// address. A `bitloop` profile needs a provider that exists, and no other
 /// harness takes one.
 #[test]
 fn a_provider_names_its_format_unless_botd_knows_it() {
@@ -1251,11 +1251,11 @@ fn a_provider_names_its_format_unless_botd_knows_it() {
 
     for (table, key) in [
         (
-            "[profiles.local]\nharness = \"botd\"\n",
+            "[profiles.local]\nharness = \"bitloop\"\n",
             "profiles.local.provider",
         ),
         (
-            "[profiles.local]\nharness = \"botd\"\nprovider = \"nowhere\"\n",
+            "[profiles.local]\nharness = \"bitloop\"\nprovider = \"nowhere\"\n",
             "profiles.local.provider",
         ),
         (
@@ -1269,7 +1269,22 @@ fn a_provider_names_its_format_unless_botd_knows_it() {
     }
 }
 
-/// `fetch_allow` names the hosts a `botd` profile's `fetch` may reach
+/// The harness was called `botd` before it was named Bitloop. A profile
+/// that still says `botd` does not load, and the error names `bitloop`.
+#[test]
+fn a_profile_with_the_old_botd_harness_names_bitloop() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(
+        &paths,
+        "[providers.mistral]\n\n[profiles.mistral-api]\nharness = \"botd\"\nprovider = \"mistral\"\n",
+    );
+    let error = load(&paths).unwrap_err().to_string();
+    assert!(error.contains("profiles.mistral-api.harness"), "{error}");
+    assert!(error.contains("`bitloop`"), "{error}");
+}
+
+/// `fetch_allow` names the hosts a `bitloop` profile's `fetch` may reach
 /// although they are on this machine's network, and is empty by default.
 #[test]
 fn fetch_allow_lists_hosts_and_is_empty_by_default() {
@@ -1277,7 +1292,7 @@ fn fetch_allow_lists_hosts_and_is_empty_by_default() {
     let paths = paths_in(home.path());
     write_config(
         &paths,
-        "[providers.local]\napi = \"openai\"\n[profiles.local]\nharness = \"botd\"\nprovider = \"local\"\n",
+        "[providers.local]\napi = \"openai\"\n[profiles.local]\nharness = \"bitloop\"\nprovider = \"local\"\n",
     );
     let config = load(&paths).unwrap().config;
     assert_eq!(
@@ -1287,7 +1302,7 @@ fn fetch_allow_lists_hosts_and_is_empty_by_default() {
 
     write_config(
         &paths,
-        "[providers.local]\napi = \"openai\"\n[profiles.local]\nharness = \"botd\"\nprovider = \"local\"\nfetch_allow = [\"docs.internal\", \"10.0.0.7\"]\n",
+        "[providers.local]\napi = \"openai\"\n[profiles.local]\nharness = \"bitloop\"\nprovider = \"local\"\nfetch_allow = [\"docs.internal\", \"10.0.0.7\"]\n",
     );
     let config = load(&paths).unwrap().config;
     assert_eq!(

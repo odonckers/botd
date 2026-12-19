@@ -54,7 +54,7 @@ key_file = "~/.config/botd/keys/fireworks"
 model = "accounts/fireworks/models/<model>"
 
 [profiles.home]
-harness = "botd"
+harness = "bitloop"
 provider = "fireworks"
 ```
 

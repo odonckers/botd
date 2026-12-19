@@ -4,7 +4,7 @@ Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the
 
 botd is a backing daemon for bots that anyone, a person or an agent, can attach to: a Rust daemon that runs bots, tasks and sessions on its own agent loop with the inference provider each owner chooses, or on wrapped agent CLIs such as Claude Code and Codex, and a ratatui terminal client that attaches to it. It is defined by open protocols that other daemons and front ends can implement. See `ROADMAP.md` for the plan.
 
-The framing behind it: agents should be a part of the operating system, not shut inside one app, and people should be able to run their own system on inference they choose. The end goal to design for is a household's bots on a home server, such as one that keeps the family budget and that the kids can ask, safe because the owner holds the machine, the inference, the rules and the log (`docs/household.md`). botd's own harness and providers are primary. Wrapped CLIs are secondary, for one person on their own machine. botd runs them as a service anyone can reach through open protocols and endpoints, and their memory belongs to the person or organization that owns the data. `docs/why.md` makes the case; keep the docs and the design true to it.
+The framing behind it: agents should be a part of the operating system, not shut inside one app, and people should be able to run their own system on inference they choose. The end goal to design for is a household's bots on a home server, such as one that keeps the family budget and that the kids can ask, safe because the owner holds the machine, the inference, the rules and the log (`docs/household.md`). Bitloop and providers are primary. Wrapped CLIs are secondary, for one person on their own machine. botd runs them as a service anyone can reach through open protocols and endpoints, and their memory belongs to the person or organization that owns the data. `docs/why.md` makes the case; keep the docs and the design true to it.
 
 ## Shape
 
@@ -22,7 +22,7 @@ The framing behind it: agents should be a part of the operating system, not shut
 - No telemetry. Nothing leaves the machine unless the user configures it.
 - The TUI has no colors of its own. It draws with the terminal's palette.
 - The TUI is focused: one bot or session in the main pane, its tasks on the right, and a picker that floats over the middle to switch. No sidebar on the left. It keeps a context options bar, `?` for keys, mouse and tap everywhere, and is usable at phone width. Navigation uses vim motions.
-- Harness adapters share one interface designed for every harness. botd's own harness comes first; adapters that wrap an agent CLI come after it, in docs and in the default order.
+- Harness adapters share one interface designed for every harness. Bitloop comes first; adapters that wrap an agent CLI come after it, in docs and in the default order.
 - Commit messages and pull request titles follow Conventional Commits. See `CONTRIBUTING.md`.
 
 ## Reference
