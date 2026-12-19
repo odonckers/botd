@@ -382,7 +382,7 @@ table! {
 table! {
     /// `[tui]`. Read by the client.
     Tui {
-        /// Rex integration: `auto` detects Rex from its environment variables and a status query.
+        /// Rex integration: `auto` uses Rex when `REX_BLOCK` is set.
         /// `off` never uses it.
         rex: Rex = r#""auto""#, Boot, Machine, Free;
         /// Capture mouse clicks and scrolling. Turn it off to let the terminal select text.
@@ -427,6 +427,24 @@ pub const BINDING: KeyDef = KeyDef {
     agent: Held("a binding can hide or remap the keys you rely on"),
     doc: "The keys bound to an action in a context. An empty array unbinds the action.",
 };
+
+table! {
+    /// `[tools]`. Read by the client. The command line the TUI runs for each kind of tool, in the
+    /// folder of the thread on screen: in a split beside it under Rex, and elsewhere in the whole
+    /// terminal until the tool exits. `{file}` is a file you pick from the ones the thread
+    /// changed, or any path you type, and `{base}` the revision its changes start from. A tool that is not set has no action. The
+    /// editor is `$VISUAL` or `$EDITOR`.
+    Tools {
+        /// A diff viewer for the thread's changes, such as `git diff {base} | ydiff -s`.
+        diff: String = (? "not set"), Live, Machine, OUTSIDE;
+        /// A Git client, such as `lazygit`. Offered only in a Git repository.
+        git: String = (? "not set"), Live, Machine, OUTSIDE;
+        /// A Markdown reader, such as `leaf --watch {file}`.
+        markdown: String = (? "not set"), Live, Machine, OUTSIDE;
+        /// A file manager, such as `yazi`.
+        files: String = (? "not set"), Live, Machine, OUTSIDE;
+    }
+}
 
 table! {
     /// `[notifications]`. Read by the client.
@@ -773,6 +791,7 @@ pub const CONFIG: Node = Node::Table {
                 },
             },
         ),
+        ("tools", keys(Tools::KEYS)),
         ("notifications", keys(Notifications::KEYS)),
         ("notify", keys(Notify::KEYS)),
         ("schedule", keys(Schedule::KEYS)),
@@ -799,6 +818,27 @@ pub const PROJECT: Node = Node::Table {
         ),
         ("worktree", keys(WorktreeSetup::KEYS)),
     ],
+    extends: Some(&CONFIG),
+};
+
+/// The path of a `[[folders]]` entry.
+const FOLDER_PATH: KeyDef = KeyDef {
+    name: "path",
+    kind: Kind::Str(StrRule::Any),
+    default: DefaultValue::Required,
+    applies: Applies::Live,
+    scope: Scope::Project,
+    names_credential: false,
+    agent: Held("it chooses which projects the entry's keys apply to"),
+    doc: "The folder: an absolute path, or one starting with `~/`. The entry applies to every project under it.",
+};
+
+/// One `[[folders]]` entry of `config.toml`: a folder, and the project-scoped
+/// keys of every `config.toml` table that apply to the projects under it.
+/// Unlike a project file it has no scripts and no worktree setup.
+pub(crate) const FOLDER: Node = Node::Table {
+    keys: &[FOLDER_PATH],
+    tables: &[],
     extends: Some(&CONFIG),
 };
 

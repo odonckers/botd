@@ -102,6 +102,50 @@ env_files = { ANTHROPIC_API_KEY = "~/.config/botd/secrets/anthropic" }
 
 `home` gives the profile its own Claude Code config directory, so it does not pick up your plan sign-in. Choose the profile in the model picker. [Configuration](./configuration.md#profilesprofile) lists every key.
 
+### Two sign-ins, picked by folder
+
+If you have two Claude logins of your own, such as work and personal, give each its own profile and let the folder a project sits in choose which one it uses.
+
+Make one profile for each login. Each needs its own `home`, the config directory botd passes to Claude Code as `CLAUDE_CONFIG_DIR`:
+
+```toml
+[profiles.claude-work]
+harness = "claude"
+display_name = "Claude (work)"
+home = "~/.config/claude-work"
+
+[profiles.claude-personal]
+harness = "claude"
+display_name = "Claude (personal)"
+home = "~/.config/claude-personal"
+```
+
+Sign in to each one yourself, with `claude` and the same directory, before botd starts a session on it:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.config/claude-work claude
+CLAUDE_CONFIG_DIR=~/.config/claude-personal claude
+```
+
+Then set the default model by folder. The model is `profile/model`, so naming the profile picks the sign-in:
+
+```toml
+[threads]
+default_model = "claude-personal/opus"
+
+[[folders]]
+path = "~/work"
+
+[folders.threads]
+default_model = "claude-work/opus"
+```
+
+A new session in a project under `~/work` now takes `claude-work/opus`, and so the work login. A session anywhere else takes the personal one. This holds for a session you start with `bot new` or from the TUI, for a `bot ask` that runs in a project (`--here`, or `[ask] run_in = "here"`) when `[ask]` and its preset name no model, and for a worker a bot starts on a task in the project when the bot's file names no model or model options. The server asks for the project's settings when the thread starts, so an edit to `config.toml` or to a project's `.botd.toml` applies to the next thread.
+
+A thread already running keeps its profile, and you can pick another model in the model picker. A project can choose a model in its own `.botd.toml`, which wins over the folder. A bot whose file names a model keeps it everywhere, and a bot's own standing thread takes `[threads] default_model`, as it has no project. See [Settings by folder](./configuration.md#settings-by-folder-folders) for the rules.
+
+Both logins are yours, so this stays within [one person per plan](#one-person-per-plan).
+
 ### Projects you have not trusted
 
 Without `--bare`, `claude -p` runs a project's hooks and starts the MCP servers in its `.mcp.json`, with no trust prompt. botd runs Claude Code in a project you have not trusted without that project's own Claude Code settings, and every project starts untrusted. Read the project's settings, then run `bot project trust` in its folder. [`bot project`](./commands.md#bot-project) lists what is skipped until you do.

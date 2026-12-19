@@ -443,6 +443,8 @@ impl Server {
                     info: booted.info.clone(),
                     next: AtomicU64::new(0),
                     heartbeat: HEARTBEAT,
+                    paths: paths.clone(),
+                    flags: Vec::new(),
                 },
                 hub: booted.hub_task,
                 notify: booted.notify,
@@ -528,6 +530,11 @@ impl Server {
         })
         .await
         .map_err(ServeError::Engine)?;
+        engine.set_project_models(info::project_models(
+            paths.clone(),
+            Vec::new(),
+            info.clone(),
+        ));
         // The engine has set the bots up, and reported the ones it could
         // not, before the hub folds the log, so a front end's first
         // snapshot has the bots and their standing threads.
@@ -586,6 +593,19 @@ impl Server {
     #[must_use]
     pub fn heartbeat(mut self, every: Duration) -> Self {
         self.context.heartbeat = every;
+        self
+    }
+
+    /// Sets the flags the server was started with, which stay in force over
+    /// the configuration `describe_server` loads for a project.
+    #[must_use]
+    pub fn flags(mut self, flags: Vec<String>) -> Self {
+        self.engine.set_project_models(info::project_models(
+            self.context.paths.clone(),
+            flags.clone(),
+            self.info.clone(),
+        ));
+        self.context.flags = flags;
         self
     }
 

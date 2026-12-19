@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use botd_domain::{
-    BotEngineCommand, EngineCommand, FirstTurn, InboxSource, ItemId, PermissionMode, ReportKind,
-    TaskId, TaskReport, TextField, ThreadId, TurnId, UserMessage, title_of,
+    BotEngineCommand, EngineCommand, FirstTurn, InboxSource, ItemId, PermissionMode, ProjectId,
+    ReportKind, TaskId, TaskReport, TextField, ThreadId, TurnId, UserMessage, title_of,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::gate::Verdict;
+use super::plan::ThreadPlan;
 use super::{AgentTool, Audience, Caller, ToolError, open_tasks, refuse};
 use crate::presets;
 use crate::{Engine, effects};
@@ -66,6 +67,26 @@ pub(super) struct ReportTask {
 }
 
 impl Engine {
+    /// `plan` for a worker with no preset, of a bot whose file names no
+    /// model, on the model the folder of its task's `project` gives it, as a
+    /// session there would take. A task with no project runs in the bot's
+    /// home, which no folder entry is meant for.
+    async fn follow_folder(
+        &self,
+        caller: &Caller,
+        mut plan: ThreadPlan,
+        project: Option<ProjectId>,
+    ) -> ThreadPlan {
+        if plan.preset.is_none()
+            && let Some(project) = project
+            && let Some((profile, model)) = self.project_model(&caller.decl, project).await
+        {
+            plan.profile = profile;
+            plan.model = model;
+        }
+        plan
+    }
+
     /// Starts a worker thread as `caller`, for a task of its bot.
     pub(super) async fn start_worker(
         &self,
@@ -151,6 +172,7 @@ impl Engine {
             .title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| title_of(&call.prompt));
+        let plan = self.follow_folder(caller, plan, found.project()).await;
         let spec = plan.spec(found.project().unwrap_or(caller.view.project), title, None);
         let first = FirstTurn {
             turn: TurnId::from_uuid(caller.mint("turn")),

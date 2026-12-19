@@ -9,10 +9,12 @@
 mod action;
 mod edit;
 mod model;
+mod rex;
 mod runtime;
 mod side;
 mod tasks;
 mod theme;
+mod tools;
 mod transcript;
 mod update;
 mod view;
@@ -20,11 +22,13 @@ mod vim;
 
 pub use action::{ACTIONS, Action, Context, Keys, Motion, Operator, key_label};
 pub use model::{
-    Command, Data, Draft, DraftKey, Effect, Event, Focus, Mode, Model, Overlay, Picker, Register,
-    Screen,
+    Command, Data, Draft, DraftKey, Effect, Event, Focus, Host, List, Mode, Model, Overlay, Picker,
+    Register, Screen,
 };
-pub use runtime::{run, run_on};
+pub use rex::{Wanted, wanted};
+pub use runtime::{Setup, run, run_on};
 pub use tasks::{CardId, Target};
 pub use theme::Look;
+pub use tools::{Folder, Launch, ToolKind, Tools};
 pub use update::{title_from, update};
 pub use view::render;
