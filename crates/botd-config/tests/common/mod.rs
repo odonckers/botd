@@ -77,6 +77,7 @@ pub fn sample(def: &KeyDef) -> String {
         Kind::Routes => {
             r#"[{ kind = "bridge", command = ["ssh", "box", "bot", "bridge"] }]"#.into()
         }
+        Kind::Notifiers => r#"[{ kind = "command", command = ["notify-me"] }]"#.into(),
         Kind::Binding => r#"["ctrl+k", "g g"]"#.into(),
     }
 }

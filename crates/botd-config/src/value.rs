@@ -25,6 +25,8 @@ pub enum Kind {
     Options,
     /// An array of route tables. See [`ROUTE_KEYS`].
     Routes,
+    /// An array of notifier tables. See [`NOTIFIER_KEYS`].
+    Notifiers,
     /// A key binding: one key sequence or an array of them.
     Binding,
 }
@@ -92,7 +94,7 @@ impl Kind {
             Self::Map(StrRule::Secret) => "table of secret strings",
             Self::Map(_) => "table of strings",
             Self::Options => "table",
-            Self::Routes => "array of tables",
+            Self::Routes | Self::Notifiers => "array of tables",
             Self::Binding => "string or array of strings",
         }
     }
@@ -153,6 +155,7 @@ impl Kind {
                 })
             }
             Self::Routes => Route::parse_all(value).map(drop),
+            Self::Notifiers => Notifiers::parse_all(value).map(drop),
             Self::Binding => match value {
                 Value::String(_) => Ok(()),
                 Value::Array(a) => a.iter().try_for_each(|v| str_of(v).map(drop)),
@@ -473,8 +476,10 @@ impl ConfigValue for u16 {
 
 mod access;
 mod bounded;
+mod notifiers;
 pub use access::{ConfigureTarget, Group, ReportsTo, Target};
 pub use bounded::{MaxHops, MaxSessions, Percent};
+pub use notifiers::{NOTIFIER_KEYS, Notifier, NotifierKind, Notifiers, SecretSource};
 
 /// Where the memory server is. See `memory.server`.
 #[derive(Debug, Clone, PartialEq, Eq)]

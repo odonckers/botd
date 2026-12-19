@@ -9,7 +9,7 @@ use toml_edit::Value;
 use crate::load::FileKind;
 use crate::paths::{Dir, Location};
 use crate::schema::{Access, Applies, BotFile, DefaultValue, KeyDef, Node, PROJECT, Scope};
-use crate::value::{Kind, ROUTE_KEYS, StrRule, format_duration, format_size};
+use crate::value::{Kind, NOTIFIER_KEYS, ROUTE_KEYS, StrRule, format_duration, format_size};
 
 // ---- JSON Schema ------------------------------------------------------------
 
@@ -164,8 +164,13 @@ fn kind_schema(kind: Kind) -> Json {
                 )]),
             ),
         ]),
-        Kind::Routes => {
-            let properties = ROUTE_KEYS.iter().map(|(name, kind, _, doc)| {
+        Kind::Routes | Kind::Notifiers => {
+            let keys = if kind == Kind::Routes {
+                ROUTE_KEYS
+            } else {
+                NOTIFIER_KEYS
+            };
+            let properties = keys.iter().map(|(name, kind, _, doc)| {
                 let mut field = kind_schema(*kind);
                 if let Json::Obj(f) = &mut field {
                     f.push(("description".into(), s(doc)));
@@ -470,7 +475,15 @@ fn xdg_table() -> String {
 }
 
 fn routes_table() -> String {
-    let rows: Vec<Vec<String>> = ROUTE_KEYS
+    keys_table(ROUTE_KEYS)
+}
+
+fn notifiers_table() -> String {
+    keys_table(NOTIFIER_KEYS)
+}
+
+fn keys_table(keys: &[(&str, Kind, &str, &str)]) -> String {
+    let rows: Vec<Vec<String>> = keys
         .iter()
         .map(|(name, kind, used_by, doc)| {
             vec![
@@ -498,6 +511,7 @@ pub fn reference_tables() -> Vec<(String, String)> {
         );
     }
     out.push(("config.hosts.routes".into(), routes_table()));
+    out.push(("config.notify.notifiers".into(), notifiers_table()));
     let keys_of = |keys: &'static [KeyDef]| {
         keys.iter()
             .map(|def| (def.name.to_owned(), def))

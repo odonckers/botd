@@ -444,6 +444,20 @@ table! {
 }
 
 table! {
+    /// `[notify]`. Read by the server.
+    Notify {
+        /// What to notify about, as in `[notifications]`: `decision`, `task_finished`,
+        /// `task_failed`, `turn_finished`, `turn_failed`.
+        events: Vec<NotificationEvent> = r#"["decision", "task_finished", "task_failed"]"#, Live, Machine, OUTSIDE;
+        /// How long a focused front end may go without input before it counts as idle.
+        idle_after: Duration<1, DAY> = r#""5m""#, Live, Machine, OUTSIDE;
+        /// Where to send what waits on you when no front end is in use, tried in order until one
+        /// succeeds. See the notifier keys below.
+        notifiers: Notifiers = r#"[{ kind = "system" }]"#, Live, Machine, OUTSIDE;
+    }
+}
+
+table! {
     /// `[schedule]`. Read by the server.
     Schedule {
         /// Off, no scheduled task fires. Tasks are kept.
@@ -759,6 +773,7 @@ pub const CONFIG: Node = Node::Table {
             },
         ),
         ("notifications", keys(Notifications::KEYS)),
+        ("notify", keys(Notify::KEYS)),
         ("schedule", keys(Schedule::KEYS)),
         ("bots", keys(Bots::KEYS)),
         ("ask", keys(Ask::KEYS)),
