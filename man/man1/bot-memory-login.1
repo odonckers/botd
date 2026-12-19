@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-memory-login 1 "" botd "botd manual"
+.SH NAME
+bot\-memory\-login \- Store the bot\*(Aqs token for a memory server reached over TCP, read from standard input
+.SH SYNOPSIS
+\fBbot memory login\fR [\fB\-c \fR] [\fB\-\-person\fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIBOT\fR> 
+.SH DESCRIPTION
+Store the bot\*(Aqs token for a memory server reached over TCP, read from standard input
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-person\fR
+Work on your own mind, which every bot reads, instead of the bot\*(Aqs
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIBOT\fR>
+The bot the token is for
+.SH "SEE ALSO"
+.BR bot\-memory (1)
+.PP
+The documentation at https://botd.sh.

@@ -10,7 +10,8 @@
 #
 # The rest runs from that tag:
 #
-# 3. Builds bot, botd and botmemd for macOS and Linux, on Intel and Arm.
+# 3. Builds bot, botd and botmemd for macOS and Linux, on Intel and Arm, and
+#    packs each build with the manual pages in man/.
 # 4. Creates the GitHub release with the archives and notes from git-cliff.
 # 5. Waits for a second approval of the `release` environment.
 # 6. Pushes Formula/botd.rb to the Homebrew tap, odonckers/homebrew-tap.
@@ -110,7 +111,9 @@ jobs:
           for bin in bot botd botmemd; do
             ./"$bin" --version | grep -F "$VERSION"
           done
-          tar -czf "$GITHUB_WORKSPACE/botd-$TARGET.tar.gz" bot botd botmemd
+          # The manual pages, generated from the commands and checked by
+          # crates/botd/tests/man.rs, go in as man/man1/.
+          tar -czf "$GITHUB_WORKSPACE/botd-$TARGET.tar.gz" bot botd botmemd -C "$GITHUB_WORKSPACE" man
           cd "$GITHUB_WORKSPACE"
           shasum -a 256 "botd-$TARGET.tar.gz" > "botd-$TARGET.tar.gz.sha256"
       - uses: actions/upload-artifact@v7

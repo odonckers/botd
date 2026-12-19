@@ -7,6 +7,7 @@ pub mod backup;
 pub mod bots;
 pub mod bridge;
 pub mod capture;
+pub mod cli;
 pub mod config;
 pub(crate) mod configure;
 pub mod decisions;

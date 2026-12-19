@@ -7,7 +7,7 @@ description: "Where botd is going: a family's bots on a home server, on inferenc
 
 botd's goal is a system you can trust with real parts of your life, not only with code. This page shows the setup we build toward: a family's bots on the home NAS.
 
-One bot, `ledger`, keeps the household budget. It reads the bank exports you drop in a folder, sorts each charge, and watches the bills. You ask it what changed this month. Your kids ask it how much is left for the trip, and it answers, but it shows them only the totals you chose. Another bot plans meals, and a third keeps the family calendar. chief coordinates them, as it does on your laptop.
+One bot, `ledger`, keeps the household budget. It reads the bank exports you drop in a folder, sorts each charge, and watches the bills. You ask it what changed this month. Your kids ask it how much is left for the trip, and it answers, but it shows them only the totals you chose. The family can also ask it together, in one group chat where everyone sees the answer. Another bot plans meals, and a third keeps the family calendar. chief coordinates them, as it does on your laptop.
 
 Handing a bot your finances is only sane if you hold every part of it. botd is built so that you do.
 
@@ -89,5 +89,6 @@ And a soul in `bots/ledger.soul.md` that says how it talks: plainly, without jud
 | Routines that read a folder or a bank export on a schedule | Planned for milestone 6. Until then, ask the bot. |
 | Phones and launchers reaching the NAS over your tailnet | Works, with [paired TCP](./commands.md#bot-pair). Each device pairs with a one-time code and can be revoked. |
 | Family members as people a bot knows, each with what they may ask | Planned for milestone 10, with [members on a shared daemon](https://github.com/odonckers/botd/blob/main/plans/machines.md#bots-a-team-shares). Until then, the daemon has one person: its owner. |
+| Each person talking to a bot alone, and the family in one group chat with it, each seeing only what you chose | Planned for milestone 10, with [chats with a bot](https://github.com/odonckers/botd/blob/main/plans/chats.md). |
 
 Today the household setup is the owner's: you run the bots and talk to them. Letting the rest of the family in safely needs botd to know who is asking, and that is the part still to build.

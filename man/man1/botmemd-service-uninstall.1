@@ -1,0 +1,20 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botmemd-service-uninstall 1 "" botd "botd manual"
+.SH NAME
+botmemd\-service\-uninstall \- Stop botmemd\*(Aqs user service and remove it
+.SH SYNOPSIS
+\fBbotmemd service uninstall\fR [\fB\-c \fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Stop botmemd\*(Aqs user service and remove it
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH "SEE ALSO"
+.BR botmemd\-service (1)
+.PP
+The documentation at https://botd.sh.

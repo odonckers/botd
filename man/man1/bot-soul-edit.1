@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-soul-edit 1 "" botd "botd manual"
+.SH NAME
+bot\-soul\-edit \- Change a bot\*(Aqs soul: in `$EDITOR`, or from standard input when it is not a terminal
+.SH SYNOPSIS
+\fBbot soul edit\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIBOT\fR> 
+.SH DESCRIPTION
+Change a bot\*(Aqs soul: in `$EDITOR`, or from standard input when it is not a terminal
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIBOT\fR>
+The bot
+.SH "SEE ALSO"
+.BR bot\-soul (1)
+.PP
+The documentation at https://botd.sh.

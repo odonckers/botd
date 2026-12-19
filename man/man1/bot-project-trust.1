@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot-project-trust 1 "" botd "botd manual"
+.SH NAME
+bot\-project\-trust \- Let sessions in the project load its own agent configuration: its Claude Code settings, their hooks and its `.mcp.json` servers
+.SH SYNOPSIS
+\fBbot project trust\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH\fR] 
+.SH DESCRIPTION
+Let sessions in the project load its own agent configuration: its Claude Code settings, their hooks and its `.mcp.json` servers
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fIPATH\fR]
+The project folder. Defaults to the git repository around the current directory, or the directory itself
+.SH "SEE ALSO"
+.BR bot\-project (1)
+.PP
+The documentation at https://botd.sh.

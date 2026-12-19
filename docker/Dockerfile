@@ -37,10 +37,16 @@ RUN mkdir -p /etc/postgresql-common \
     && echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates curl git less openssh-client postgresql-16 procps ripgrep tzdata \
+        bash ca-certificates curl git less man-db openssh-client postgresql-16 procps ripgrep tzdata \
     && rm -rf /var/lib/apt/lists/* \
-    && userdel --remove ubuntu
+    && userdel --remove ubuntu \
+    && if [ "$(dpkg-divert --truename /usr/bin/man)" = /usr/bin/man.REAL ]; then \
+        rm /usr/bin/man && dpkg-divert --quiet --remove --rename /usr/bin/man; \
+    fi
 COPY --from=binaries /out/ /usr/local/bin/
+# The manual pages, for `docker exec botd man bot`. The base image is
+# minimized: its own pages are gone and `man` was a stub until the lines above.
+COPY man/man1/ /usr/local/share/man/man1/
 COPY docker/entrypoint.sh /usr/local/bin/botd-entrypoint
 ENV HOME=/home/botd \
     XDG_RUNTIME_DIR=/run/botd

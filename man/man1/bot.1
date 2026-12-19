@@ -1,0 +1,113 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH bot 1 "" botd "botd manual"
+.SH NAME
+bot \- Attach to a botd daemon and work with its bots and sessions.
+.SH SYNOPSIS
+\fBbot\fR [\fB\-c \fR] [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIsubcommands\fR]
+.SH DESCRIPTION
+Attach to a botd daemon and work with its bots and sessions.
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+Connect to this host from `[hosts]` in config.toml instead of the default one
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+bot\-config(1)
+Read, change and check configuration
+.TP
+bot\-new(1)
+Start a session on a project and print its id
+.TP
+bot\-attach(1)
+Open the TUI on a bot, a session or a thread
+.TP
+bot\-ask(1)
+Ask a quick question, as a session of its own
+.TP
+bot\-sessions(1)
+List sessions, newest first
+.TP
+bot\-session(1)
+Read, message and stop a plain session. For a bot\*(Aqs agent
+.TP
+bot\-bots(1)
+List the bots and what each is doing
+.TP
+bot\-run(1)
+Hand a bot work. It files the work as a task and starts threads for it
+.TP
+bot\-capture(1)
+Hand a bot a thought. It files the thought as a note, a subtask or a task
+.TP
+bot\-tasks(1)
+List the tasks, as a tree
+.TP
+bot\-task(1)
+Read one task in full, or cancel it
+.TP
+bot\-decide(1)
+List the decisions waiting on you, or answer one
+.TP
+bot\-memory(1)
+See and fix what a bot remembers
+.TP
+bot\-log(1)
+Read what botd did, step by step: prompts, replies, tool calls, waits for the model, decisions and refusals
+.TP
+bot\-backup(1)
+Copy the database and its attachments into a new folder
+.TP
+bot\-restore(1)
+Restore a backup into an empty database
+.TP
+bot\-paths(1)
+Show where botd\*(Aqs files are on this machine
+.TP
+bot\-project(1)
+Trust a project, or take trust back
+.TP
+bot\-soul(1)
+Read or change a bot\*(Aqs soul
+.TP
+bot\-bridge(1)
+Copy standard input and output to this machine\*(Aqs daemon. A client on another machine runs it over SSH, as a host\*(Aqs bridge route
+.TP
+bot\-pair(1)
+Make a one\-time code that pairs a device with the daemon over TCP, and print it with a QR code
+.TP
+bot\-host(1)
+Pair this machine with a daemon over TCP and add it to `[hosts]`
+.TP
+bot\-devices(1)
+List the devices paired over TCP, or revoke one
+.TP
+bot\-help(1)
+Explain a command. `\-\-agent` prints the reference an agent reads
+.SH "EXIT STATUS"
+.TP
+0
+Success.
+.TP
+1
+The command failed. It says why on standard error.
+.TP
+2
+The command line is not one the command takes.
+.TP
+3
+A configuration file or variable does not match the schema.
+.SH "SEE ALSO"
+.BR botd (1),
+.BR botmemd (1)
+.PP
+The documentation at https://botd.sh.

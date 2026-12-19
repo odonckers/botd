@@ -52,6 +52,7 @@ enum Command {
     /// Run one read-only SQL statement against the `activity` and `spans`
     /// views, and the `events` and `steps` tables.
     Sql {
+        /// The statement, which may only read.
         statement: String,
         /// At most this many rows, 1 to 1000. Default 1000.
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..=1000))]

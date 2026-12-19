@@ -75,6 +75,7 @@ The first start writes [chief](./configuration.md#chief), the default bot. To us
 docker compose exec -u me botd bot             # the TUI
 docker compose exec -u me botd bot ask "hello"
 docker compose exec -u me botd botd status     # botd, its database and botmemd
+docker compose exec -u me botd man bot-ask     # the manual page of a command
 ```
 
 ## Reach it from your other machines

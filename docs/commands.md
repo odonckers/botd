@@ -14,6 +14,20 @@ A few rules hold for every command:
 - `--json` prints JSON for scripts, where a command has it.
 - Text a bot or an agent wrote prints with its control characters as spaces, so it cannot move your cursor or retitle your window.
 
+## Manual pages
+
+Every command and subcommand has a manual page, named as Git names its own: `man bot`, `man bot-run`, `man bot-config-set`, `man botd-service-install`. The install script, the Homebrew formula, the release archives and the container image install them. Each page lists its subcommands and options, and the exit status of the three programs:
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Success. |
+| 1 | The command failed. It says why on standard error. |
+| 2 | The command line is not one the command takes. |
+| 3 | A configuration file or variable does not match the schema. |
+| 4 | `botd` found another botd holding the profile's lock, or `botmemd` another botmemd on its socket. |
+
+The pages are generated from the same definitions the commands parse, so they say what `--help` says. They live in [`man/man1`](https://github.com/odonckers/botd/tree/main/man/man1).
+
 ## `bot`
 
 ```sh

@@ -1,0 +1,20 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-service-install 1 "" botd "botd manual"
+.SH NAME
+botd\-service\-install \- Register `botd` as a user service: a systemd user unit on Linux, a launchd agent on macOS. botmemd\*(Aqs is registered too, unless `memory.server` names another memory server. Prints how to start them
+.SH SYNOPSIS
+\fBbotd service install\fR [\fB\-c \fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Register `botd` as a user service: a systemd user unit on Linux, a launchd agent on macOS. botmemd\*(Aqs is registered too, unless `memory.server` names another memory server. Prints how to start them
+.SH OPTIONS
+.TP
+\fB\-c\fR \fI<KEY=VALUE>\fR
+Set a configuration key for this run, as `table.key=value`. Repeatable
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH "SEE ALSO"
+.BR botd\-service (1)
+.PP
+The documentation at https://botd.sh.
