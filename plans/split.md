@@ -1,6 +1,6 @@
 ---
 title: botd-tui, botd-mem and one botd command
-description: "The plan to move the TUI and the memory server into their own repos, each built only on a published botd package, and to fold the bot command into botd."
+description: "The plan to move the TUI and the memory server into their own repos, each built only on a published botd package, to fold the bot command into botd, and to give each repo its own docs site at <project>.botd.sh."
 ---
 
 > **Planned.** This page describes a change that starts after the 0.2.0 release. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) says what works today.
@@ -114,6 +114,30 @@ botd still installs and starts it by default, so memory works with no setup:
 - `botd status` reports the memory server by asking it over the memory protocol, the same way for botd-mem or any other server.
 - `botd backup` no longer copies memory files, because botd no longer knows where a memory server keeps them. It prints which memory server is in use and, for botd-mem, the `botd-mem backup` command.
 
+## Docs sites
+
+Every repo in the family gets its own docs site, built and deployed on its own, in the same look as botd.sh, and every site links to the others:
+
+| Repo | Site |
+| --- | --- |
+| botd | botd.sh |
+| botd-tui | tui.botd.sh |
+| botd-mem | mem.botd.sh |
+| botd-sdk | sdk.botd.sh |
+| botd-raycast | raycast.botd.sh |
+
+Each repo keeps its pages in `docs/` as Markdown that reads the same on GitHub, and a `site/` folder that builds them with Blume, as botd does today. A repo deploys only its own site, from its own workflow, when its own `docs/` changes. A broken build in one repo never takes down another site.
+
+The shared look lives in one place: a new repo, `odonckers/botd-docs`, that publishes an npm package, `@botd/docs`. It holds what `site/` in botd holds today and every site needs: `theme.css`, the ANSI themes, the fonts, the logo, the Mermaid component, and the Blume settings they share. It also holds the list of sites, which every site draws as links in its header, so the sites link to each other from one list. A site's own `blume.config.ts` names only its title, its description, its repo and its sidebar, and takes the rest from the package. A change to the look is one release of `@botd/docs` and a version bump in each repo, which Dependabot or Renovate can open.
+
+Until the npm `@botd` scope exists, the sites take the package straight from Git at a tag (`github:odonckers/botd-docs#v0.1.0`). Nothing else changes when it moves to npm.
+
+Each install script is served by its own site: `botd.sh/install.sh` installs botd and botd-mem, and `tui.botd.sh/install.sh` installs botui.
+
+botd.sh keeps one short page for each other project that says what it is and links to its site. Pages that move, such as `docs/botmemd.md` and the TUI keys, leave redirects in botd's Blume config to their new home, so old links still work.
+
+Each new site needs, through infra: a Pages entry in `services/github/repos/pages.tf` with its `cname`, and a `CNAME` record to `odonckers.github.io` in `services/cloudflare/dns/site_botd.tf`, DNS-only, as for botd.sh. botd.sh is already verified with GitHub, which covers its subdomains. Each one lands with its site's first deploy, not before, so no name ever points at an empty site.
+
 ## What it touches
 
 | Area | Change |
@@ -136,6 +160,7 @@ botd still installs and starts it by default, so memory works with no setup:
 | botd-raycast | CI and tests drop `BOT_BIN`. The extension already speaks the wire protocol and calls no binary. |
 | `.ael/` | The `tui` and `botmemd` components leave the spec, `memory_server_package` stays, and the `cli` component describes the `botd` subcommands and `serve`. The crate map in `docs/architecture.md` is redrawn. This needs the maintainer's approval. |
 | Docs | `docs/commands.md` becomes the `botd` reference. TUI keys, panes and Rex move to botd-tui's docs, and `docs/botmemd.md` moves to botd-mem's. botd.sh keeps one page on each that links there. `docs/specs/memory.md` and `docs/specs/priming.md` stay and name botd-mem as the default server. Every `bot ...` and `botmemd` in `docs/`, the README, ROADMAP and the site changes to `botd ...` or `botui ...`. |
+| Docs sites | `odonckers/botd-docs` and `@botd/docs`. botd's `site/` drops what moves into the package. botd-sdk and botd-raycast each gain `docs/` and `site/`. Infra adds a Pages entry and a DNS record per site, and a release publisher with `npm` for botd-docs. |
 | odonckers/dev | botd-tui and botd-mem are listed so its work is written up on odonckers.dev. |
 
 ## Order of work
@@ -148,6 +173,11 @@ Each step ends in a state that builds, passes CI and can ship.
 4. **One botd command.** In botd: `botd serve`, the `bot` subcommands under `botd`, the TUI and botmemd crates and their tables removed, botd-mem as the default memory server, services, Docker, install script, agent skill, `.ael/` and docs. This is the breaking change.
 5. **Release together.** botd 0.3.0, botd-tui 0.1.0 and botd-mem 0.1.0, with the tap formulas and the crates. botd-mem goes first, since the botd formula depends on it. The changelog's upgrade note says: run `botd service install` again, move `[tui]`, `[keys]`, `[tools]` and `[notifications]` to botui's config and `[botmemd]` to botd-mem's, and change `bot` to `botd` or `botui` in scripts, bridge routes and Rex.
 6. **Follow-ups.** botd-sdk and botd-raycast drop `BOT_BIN` and name `botd bridge`. The Windows installer and winget follow.
+
+The docs sites run beside these steps and need not wait for 0.2.0, since none of them changes how botd runs:
+
+- **Shared look.** Create `odonckers/botd-docs` through infra, move botd's theme into `@botd/docs`, and switch botd.sh to it. botd.sh must look the same before and after, checked with screenshots of the same pages.
+- **One site per repo.** raycast.botd.sh and sdk.botd.sh from their repos' docs, each with its infra PR for Pages and DNS. tui.botd.sh and mem.botd.sh come with steps 2 and 3, once those repos hold code.
 
 Steps 2 to 6 wait until 0.2.0 has shipped and is in daily use.
 
@@ -168,5 +198,7 @@ Each can be undone before step 4 merges.
 - **The interactive part of `bot ask` moves to `botui ask`.** `botd ask` stays one-shot and prints the thread to resume. To undo: have `botd ask` run `botui` when it is on `PATH`.
 - **The binary is `botd-mem`, like the repo.** It is a daemon you rarely type, so the full name costs little and says what it is. To undo: name the binary `botmem` and keep the repo and crate `botd-mem`.
 - **botd-mem keeps its files under its own name** and moves botmemd's once. To undo: keep reading botmemd's folders under `botd`.
+- **The shared look is a package in its own repo, `odonckers/botd-docs`.** One place to change the look, and botd's repo holds only botd's docs. To undo: keep the theme in botd's `site/` and have the other sites take it from botd by Git tag.
+- **Each site is a subdomain of botd.sh on GitHub Pages**, like botd.sh. To undo: put the sites under paths of botd.sh, built together, which brings back one deploy for all.
 - **`botd backup` leaves memory to the memory server.** To undo: have `botd backup` run `botd-mem backup` into the same folder when botd-mem is the server in use.
 - **Agents change botd-mem's settings by editing its file**, since `botd config` no longer covers `[botmemd]`, and the yes those changes needed goes with it. To undo: give botd-mem a `configure` call in the memory protocol, checked by botd's `[access]`.
