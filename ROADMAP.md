@@ -33,6 +33,7 @@ botd is early and moving fast. This is the one place the docs say what works. Do
 | Configuration | TOML files, layering and live reload, and `bot config`. | [Configuration](./docs/configuration.md) |
 | External tools | `[tools]` for diff, Git, Markdown and files, opened with `^x d`, `g`, `m` and `f`; outside Rex they take the whole screen until they exit. | [Configuration](./docs/configuration.md#tools) |
 | Rex | Tab names, status in the tab, resume after a restart, ctrl-t for a new tab and tools in a split. | [Work with bots](./docs/working-with-bots.md#in-rex-or-any-terminal) |
+| Docker | `docker/compose.yaml` runs botd, its PostgreSQL and botmemd on a NAS or any machine with Docker, reached over a bridge into the container. The image is published from the next release on. | [Run botd in Docker](./docs/docker.md) |
 | Remote attach over a bridge | `bot --host <name>` through a host's bridge route, such as `ssh nas bot bridge`. | [`bot bridge`](./docs/commands.md#bot-bridge) |
 
 ### Planned
