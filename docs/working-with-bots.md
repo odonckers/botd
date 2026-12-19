@@ -5,7 +5,7 @@ description: "How a day with botd goes: a terminal tab per bot, thoughts capture
 
 botd is built for one way of working. You keep a few bots running, talk to them when you have something to say, and they do the work in the background and come back when they need you. Nothing about that asks you to change terminals, editors or Git tools. This page shows how it fits together, in Rex or any other terminal.
 
-> **Partly built.** Bots, tasks, captures, decisions, the `[tools]` settings, Rex tab names, status, resume and tool splits work today. The Rex capture key comes later in milestone 4, and the task archive in milestone 5. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Partly built.** Bots, tasks, captures, decisions, the `[tools]` settings, Rex tab names, status, resume and tool splits work today. The task archive comes in milestone 5. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ## The shape of a day
 
@@ -104,6 +104,34 @@ bot capture "draft the release notes for 0.2"  # hands a bot a thought and exits
 ```
 
 [Commands](./commands.md) lists both, and every other command.
+
+### A capture key in Rex
+
+A Rex action puts `bot capture` behind one key. Add it to Rex's [`init.lua`](https://www.superlogical.com/rex/docs/customize/config), then run `rex config reload`:
+
+```lua
+rex.action{
+  name     = "bot_capture",
+  title    = "botd: Capture a Thought…",
+  keywords = { "bot", "botd", "capture" },
+  run      = function(ctx, args)
+    local thought = rex.ui.input{
+      title       = "Capture a thought",
+      placeholder = "In your own words",
+      confirm     = "Send to the bot",
+    }
+    if thought == nil or thought:match("^%s*$") then return end
+    -- The thought goes in on standard input, so no word of it is read as an option.
+    local r, err = rex.exec({ "bot", "capture", "-" }, { stdin = thought, timeout = 30 })
+    if r == nil then error(err, 0) end
+    if not r.ok then error(r.stderr, 0) end
+  end,
+}
+
+rex.bind("alt+cmd+c", "bot_capture")
+```
+
+The key opens a text field in Rex's command palette. Press return, and the thought goes to your default bot. To send it to another bot, add `"--bot", "writer"` before `"-"`. If Rex cannot find `bot`, write its full path, which `command -v bot` prints.
 
 ## Your own tools
 
