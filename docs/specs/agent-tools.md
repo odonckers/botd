@@ -161,7 +161,7 @@ Makes a task come after another task of the same bot, changes what it waits for,
 | `kind` | `start_after` (the default) or `finish_after`. Optional. |
 | `remove` | True to take the link away. Optional. |
 
-It answers with `after`, the links the task holds, and `waiting_on`, the links that still hold it back, as the [shell](./wire/frames.md#subscriptions) shows them. Adding a link that holds already, or taking away one that is not there, records nothing. Adding a link that holds with the other `kind` changes its kind. Only a bot's standing thread may call it, and only on its own bot's tasks.
+It answers with `after`, the links the task holds, and `waiting_on`, the links that still hold it back, as the [shell](./wire/frames.md#the-shell) shows them. Adding a link that holds already, or taking away one that is not there, records nothing. Adding a link that holds with the other `kind` changes its kind. Only a bot's standing thread may call it, and only on its own bot's tasks.
 
 It refuses when either task is not one of the bot's, when `task` has ended, when `after` failed or was cancelled, since it will never be done, with `order_loop` when the link would join a task to itself, to a task above or below it, or close a loop of tasks that wait on each other, and with `too_many_links` when the task already comes after 16 tasks.
 
