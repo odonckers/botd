@@ -454,6 +454,79 @@ fn routes_are_checked_by_kind() {
 }
 
 #[test]
+fn notifiers_are_checked_by_kind_and_never_quote_a_url_or_secret() {
+    use botd_config::value::{NotifierKind, SecretSource};
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    for bad in [
+        "notifiers = [{ kind = \"command\" }]",
+        "notifiers = [{ kind = \"command\", command = [] }]",
+        "notifiers = [{ kind = \"system\", url = \"https://a.example\" }]",
+        "notifiers = [{ kind = \"webhook\" }]",
+        "notifiers = [{ kind = \"webhook\", url = \"http://hooks.example/SECRETTOKEN\" }]",
+        "notifiers = [{ kind = \"webhook\", url = \"https://u@hooks.example/x\" }]",
+        "notifiers = [{ kind = \"webhook\", url = \"https://a.example\", secret = \"not a name!SECRETVALUE\" }]",
+        "notifiers = [{ kind = \"system\", events = [\"nonsense\"] }]",
+        "idle_after = \"0s\"",
+    ] {
+        write_config(&paths, &format!("[notify]\n{bad}\n"));
+        let diagnostics = invalid(load(&paths));
+        assert!(
+            diagnostics[0]
+                .key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("notify.")),
+            "{bad}"
+        );
+        assert!(!format!("{diagnostics:?}").contains("SECRET"), "{bad}");
+    }
+    write_config(
+        &paths,
+        "[notify]\nnotifiers = [\n  { kind = \"webhook\", url = \"http://127.0.0.1:9/x\", secret = \"HOOK_SECRET\", events = [\"decision\"] },\n  { kind = \"webhook\", url = \"https://a.example/x\", secret = \"/run/secrets/hook\" },\n]\n",
+    );
+    let e = load(&paths).unwrap();
+    let list = &e.config.notify.notifiers.0;
+    assert_eq!(list.len(), 2);
+    assert!(matches!(
+        &list[0].kind,
+        NotifierKind::Webhook {
+            secret: Some(SecretSource::Env(_)),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &list[1].kind,
+        NotifierKind::Webhook {
+            secret: Some(SecretSource::File(_)),
+            ..
+        }
+    ));
+    write_config(&paths, "");
+    let e = load(&paths).unwrap();
+    assert_eq!(e.config.notify.notifiers.0.len(), 1);
+    assert_eq!(e.config.notify.idle_after.get().as_secs(), 300);
+}
+
+#[test]
+fn a_webhook_url_is_not_shown_in_the_setting_or_in_the_diff_of_a_change() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    let file = write_config(&paths, "[notify]\nidle_after = \"10m\"\n");
+    let change = botd_config::Change::Set {
+        key: "notify.notifiers".to_owned(),
+        value: r#"[{ kind = "webhook", url = "https://hooks.example/TOKEN123" }]"#.to_owned(),
+    };
+    let applied = botd_config::apply(FileKind::Config, &file, &change, None, || {}).unwrap();
+    assert!(!applied.diff.contains("TOKEN123"), "{}", applied.diff);
+    let setting = load(&paths).unwrap().get("notify.notifiers").unwrap();
+    let Shown::Redacted(text) = setting.value else {
+        panic!("the notifiers are shown");
+    };
+    assert!(!text.contains("TOKEN123"), "{text}");
+    assert!(text.contains("url"), "{text}");
+}
+
+#[test]
 fn credential_keys_hold_references_not_secrets() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
@@ -775,7 +848,7 @@ fn every_duration_key_is_bounded_and_the_schema_says_so() {
         durations += 1;
         assert!(0 < min && min <= max && max <= 3650 * DAY, "{path}");
     }
-    assert_eq!(durations, 8);
+    assert_eq!(durations, 9);
     let probe = schema.find("\"profile_probe_interval\"").unwrap();
     let probe = &schema[probe..schema[probe..].find('}').unwrap() + probe];
     assert!(probe.contains("\"x-botd-minimum\": \"10s\""), "{probe}");
