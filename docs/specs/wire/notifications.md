@@ -1,6 +1,6 @@
 ---
 title: Wire notifications
-description: How a botd server learns whether a front end is in use, tells the front end the person is using, falls back to registered front ends and configured notifiers, and what a notification carries.
+description: How a front end reports presence, and how the server routes a notification to the front end in use, a registered notifier or a configured one.
 ---
 
 When something waits on the person, the server decides where to tell them. A front end says whether it is in use ([Presence](#presence)), and the server tells the front ends in use. When none is, it tries the front ends that registered as notifiers, then the notifiers in the server's `[notify]` table ([Routing](#routing)). A notification never carries a way to answer ([What a notification carries](#what-a-notification-carries)).
