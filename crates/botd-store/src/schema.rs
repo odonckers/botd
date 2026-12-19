@@ -14,7 +14,7 @@ pub const SCHEMA_VERSION: u32 = 4;
 /// Version of the read-model tables. When a build changes their shape it
 /// bumps this and edits [`READ_MODEL_TABLES`]; opening an older database then
 /// drops every `rm_` table and rebuilds them from the log.
-pub const READ_MODEL_VERSION: u32 = 5;
+pub const READ_MODEL_VERSION: u32 = 6;
 
 /// The table every write transaction locks, in `EXCLUSIVE` mode, before it
 /// reads anything: `LOCK TABLE botd_write_lock IN EXCLUSIVE MODE`. It makes
@@ -604,7 +604,8 @@ CREATE TABLE rm_threads (
     active_phase text,
     tools text NOT NULL,
     origin text NOT NULL,
-    bot_id text
+    bot_id text,
+    opened_by text
 );
 
 CREATE TABLE rm_bots (
@@ -621,6 +622,7 @@ CREATE TABLE rm_bots (
 CREATE INDEX rm_threads_activity ON rm_threads (last_activity_at, thread_id);
 CREATE INDEX rm_threads_project ON rm_threads (project_id, last_activity_at, thread_id);
 CREATE INDEX rm_threads_active ON rm_threads (thread_id) WHERE active_turn IS NOT NULL;
+CREATE INDEX rm_threads_opened ON rm_threads (opened_by) WHERE opened_by IS NOT NULL;
 
 CREATE TABLE rm_turns (
     thread_id text NOT NULL,

@@ -90,6 +90,8 @@ Starts a plain [session](./concepts.md#sessions) on a project and prints its id.
 | `--project <dir>` | The project folder. The default is the Git repository around the current directory, or the directory itself. |
 | `--title <text>` | The session's title. The default is the start of the prompt. |
 
+**From a bot's agent.** An agent in a bot's own thread can run it too, when the bot's `sessions` is `start` or `manage`, as `bot new [--project <folder>] <prompt>`. The prompt is then required. The project folder, which is the one `--project` names or the default above, must exist: botd resolves its links, refuses a `..` part and runs the session in the resolved folder. The session runs on the bot's profile and model with no wider a permission mode than the thread that ran the command, and starts with a first message that says which bot opened it. A bot has at most 3 sessions it opened open at once. `bot` prints the new session's id. With `start_session` in `ask_before` it prints that the session waits for your yes, and the decision shows the bot, the resolved project, the profile and model, the mode, the tools and the prompt. A worker thread and a bot whose `sessions` is `none` are refused, and the refusal names the key. See [`sessions`](./configuration.md#access).
+
 ## `bot sessions`
 
 ```sh
@@ -107,6 +109,8 @@ Lists sessions, newest first. A bot's standing thread is not a session; `bot bot
 | `--grep <text>` | Only sessions where this text was said, in a prompt or a reply, ignoring case. Searches the activity log. |
 | `--archived` | Include archived sessions. |
 | `--json` | Print JSON. |
+
+**From a bot's agent.** Only a bot whose `sessions` is `manage` may run it, and it lists the newest 100 plain sessions that are not archived, with `--json` only. The options above that filter are for you.
 
 ## `bot run`
 

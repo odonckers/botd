@@ -294,6 +294,7 @@ impl HarnessDriver for AcpDriver {
                 agent: self.agent,
                 cwd: request.cwd,
                 tools: request.tools,
+                skills: request.skills,
             }))
         })
     }

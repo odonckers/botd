@@ -28,6 +28,7 @@ botd-engine.workspace = true
 botd-protocol.workspace = true
 
 [dev-dependencies]
+botd-domain = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 botd-engine = { workspace = true, features = ["fake", "testing"] }

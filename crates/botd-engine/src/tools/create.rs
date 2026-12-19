@@ -17,7 +17,7 @@ use botd_config::bots::bot_id;
 use botd_config::schema::{Access, BotFile};
 use botd_config::value::{
     AskStep, ConfigureTarget, CreateBots, ModelRef, Name, Oversee, PermissionMode as FileMode,
-    ReportsTo, Target,
+    ReportsTo, Sessions, Target,
 };
 use botd_domain::{BotId, BotName, PermissionMode, TEXT_LIMIT};
 use schemars::JsonSchema;
@@ -256,6 +256,8 @@ fn file_of(
             escalate: asked
                 .and_then(|a| a.escalate)
                 .unwrap_or(maker.access.escalate),
+            // A bot made by a bot opens no session.
+            sessions: Sessions::None,
             oversee: asked
                 .and_then(|a| a.oversee.as_ref())
                 .map_or(Oversee::None, |o| *o.get()),

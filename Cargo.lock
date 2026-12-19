@@ -194,6 +194,8 @@ dependencies = [
  "botd-config",
  "botd-domain",
  "botd-protocol",
+ "serde",
+ "serde_json",
  "tokio",
  "uuid",
 ]
@@ -213,6 +215,7 @@ dependencies = [
 name = "botd-domain"
 version = "0.1.0"
 dependencies = [
+ "botd-domain",
  "proptest",
  "schemars",
  "serde",
@@ -407,6 +410,7 @@ version = "0.1.0"
 dependencies = [
  "botd-client",
  "botd-config",
+ "botd-domain",
  "ratatui",
  "serde_json",
  "tokio",

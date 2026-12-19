@@ -16,9 +16,9 @@ use botd_harness::domain::{
     TurnOutcome,
 };
 use botd_harness::{
-    BoxFuture, EnsureThread, ForkThread, HarnessError, HarnessEvent, HarnessSession, OwnedProcess,
-    RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus, Stderr, SteerInput,
-    ThreadDisposition, ToolEndpoint, TurnInput,
+    BoxFuture, EnsureThread, FirstPromptIntro, ForkThread, HarnessError, HarnessEvent,
+    HarnessSession, OwnedProcess, RollbackTarget, SESSION_EVENT_BUFFER, Session, SessionStatus,
+    Skill, Stderr, SteerInput, ThreadDisposition, ToolEndpoint, TurnInput,
 };
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
@@ -47,6 +47,8 @@ pub struct Launch {
     pub session_dir: PathBuf,
     /// Credentials that are in pi's environment, and so in its commands'.
     pub secrets: Vec<String>,
+    /// The skills botd hands pi, in the first prompt of a new session.
+    pub skills: Vec<Skill>,
 }
 
 /// The thread the process hosts.
@@ -78,6 +80,9 @@ struct Inner {
     /// Set by `close`, so the turn it ends is interrupted, not failed.
     closing: AtomicBool,
     exit_stderr: Mutex<String>,
+    /// The skills, as text, until the first prompt of a new session carries
+    /// them.
+    intro: FirstPromptIntro,
     events: Mutex<Option<mpsc::Sender<HarnessEvent>>>,
     stopped: watch::Sender<bool>,
 }
@@ -140,6 +145,7 @@ impl PiSession {
             reading: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             exit_stderr: Mutex::new(String::new()),
+            intro: FirstPromptIntro::default(),
             events: Mutex::new(Some(tx)),
             stopped: watch::channel(false).0,
         });
@@ -403,6 +409,16 @@ impl PiSession {
                 )));
             }
         }
+        // A session pi opened new has not seen the skills, whether botd asked
+        // for a new one or the file of the one it asked to resume is gone and
+        // pi started another.
+        if request
+            .resume
+            .as_ref()
+            .is_none_or(|NativeThreadRef(id)| state.session_id != *id)
+        {
+            inner.intro.set(&launch.skills);
+        }
         *lock(&inner.hosted) = Some(Hosted {
             thread: request.thread,
             native: state.session_id.clone(),
@@ -561,7 +577,12 @@ impl HarnessSession for PiSession {
             self.inner
                 .emit(HarnessEvent::Status(SessionStatus::Running))
                 .await;
-            let answer = match transport.call(wire::prompt(&input.message.text)).await {
+            let intro = self.inner.intro.pending();
+            let text = match intro {
+                Some(intro) => format!("{intro}\n\n{}", input.message.text),
+                None => input.message.text.clone(),
+            };
+            let answer = match transport.call(wire::prompt(&text)).await {
                 Ok(answer) => answer,
                 Err(e) => {
                     self.inner.map(Mapper::abandon);
@@ -569,6 +590,8 @@ impl HarnessSession for PiSession {
                     return Err(failed(&self.inner.redactor, &e));
                 }
             };
+            // The agent has the prompt, and the intro with it.
+            self.inner.intro.sent();
             // An extension command can consume the prompt, so no run starts
             // and no `agent_settled` will come.
             if answer.get("disposition").and_then(Value::as_str) == Some("handled") {

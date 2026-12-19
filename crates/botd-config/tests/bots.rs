@@ -480,6 +480,8 @@ fn keys_nothing_enforces_yet_are_refused_rather_than_read_and_ignored() {
     let paths = paths_in(home.path());
     for (name, table) in [
         ("sessions", "sessions = \"start\"\n"),
+        ("manages", "sessions = \"manage\"\n"),
+        ("starts", "ask_before = [\"start_session\"]\n"),
         ("configure", "configure = [\"self\"]\n"),
         ("soul", "soul = \"locked\"\n"),
         ("skills", "skills = \"locked\"\n"),
@@ -499,8 +501,19 @@ fn keys_nothing_enforces_yet_are_refused_rather_than_read_and_ignored() {
     );
     let loaded = bots::load(&paths).unwrap();
     let usable: Vec<_> = loaded.bots.iter().map(|b| b.name.as_str()).collect();
-    assert_eq!(usable, ["configure", "profiled", "soul"], "{loaded:?}");
-    assert_eq!(loaded.problems.len(), 4, "{loaded:?}");
+    assert_eq!(
+        usable,
+        [
+            "configure",
+            "manages",
+            "profiled",
+            "sessions",
+            "soul",
+            "starts"
+        ],
+        "{loaded:?}"
+    );
+    assert_eq!(loaded.problems.len(), 3, "{loaded:?}");
 }
 
 #[test]

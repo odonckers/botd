@@ -47,6 +47,7 @@ fn bot(id: BotId, name: &str) -> BotStream {
                 permission_mode: PermissionMode::Auto,
                 tools: Tools::all(),
                 origin: ThreadOrigin::Session,
+                ..ThreadSpec::for_test()
             },
         },
     )

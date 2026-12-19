@@ -10,7 +10,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use botd_client::domain::{ConfigChange, ConfigOutcome};
+use botd_client::domain::{CONFIGURE, ConfigChange, ConfigOutcome};
+use botd_client::protocol::Role;
 use botd_client::{Client, CommandError, ConnectOptions, Route};
 use botd_config::{Location, XdgPaths, bots};
 use botd_engine::{AGENT_MARKER, ConfigError, Folder, runs_under_agent};
@@ -152,7 +153,13 @@ fn via_server(
             name: format!("bot {}", env!("CARGO_PKG_VERSION")),
         };
         let client = Client::connect(options).await.ok()?;
-        Some(client.configure(change.clone()).await)
+        // A bot's agent runs the command, which the server checks against the
+        // bot's access; the person's change is made as asked.
+        Some(if client.role() == Role::Agent {
+            client.command(CONFIGURE, change).await
+        } else {
+            client.configure(change.clone()).await
+        })
     })
 }
 

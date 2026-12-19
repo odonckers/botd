@@ -12,6 +12,7 @@
 //! server cannot identify is an observer; any other peer is an operator.
 
 mod activity;
+mod agent_command;
 mod agent_tools;
 mod bots;
 mod captures;

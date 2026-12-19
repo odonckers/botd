@@ -8,15 +8,15 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ItemId, ProfileId, ProjectId, StreamVersion, ThreadId, Timestamp};
+use crate::id::{BotId, ItemId, ProfileId, ProjectId, StreamVersion, ThreadId, Timestamp};
 use crate::vocab::{
     ItemResult, ModelSelection, PermissionMode, ThreadOrigin, ThreadRole, Tools, TurnCheckpoint,
     TurnOutcome,
 };
 
-use super::Decision;
 use super::inbox::InboxEntry;
 use super::state::{Indexed, Item, NativeBinding, Request, Thread, ThreadStream, Turn, TurnState};
+use super::{Decision, GatedTool};
 
 /// A turn's state on the wire, tagged by `phase`. A running turn with an
 /// open request reads as `running`; its open request says it waits.
@@ -85,6 +85,10 @@ pub(super) struct ThreadForm {
     tools: Tools,
     #[serde(default)]
     origin: ThreadOrigin,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ask_before: Vec<GatedTool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opened_by: Option<BotId>,
     #[serde(default, skip_serializing_if = "ThreadRole::is_session")]
     role: ThreadRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +124,8 @@ impl From<Thread> for ThreadForm {
             permission_mode: thread.permission_mode,
             tools: thread.tools,
             origin: thread.origin,
+            ask_before: thread.ask_before,
+            opened_by: thread.opened_by,
             role: thread.role,
             native: thread.native,
             archived: thread.archived,
@@ -169,6 +175,8 @@ impl ThreadForm {
             permission_mode: self.permission_mode,
             tools: self.tools,
             origin: self.origin,
+            ask_before: self.ask_before,
+            opened_by: self.opened_by,
             role: self.role,
             native: self.native,
             archived: self.archived,
@@ -317,6 +325,8 @@ impl Thread {
             permission_mode: self.permission_mode,
             tools: self.tools.clone(),
             origin: self.origin,
+            ask_before: self.ask_before.clone(),
+            opened_by: self.opened_by,
             role: self.role,
             native: self.native.clone(),
             archived: self.archived,

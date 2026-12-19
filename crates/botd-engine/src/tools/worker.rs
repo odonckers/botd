@@ -1,17 +1,20 @@
 //! The tools that work a bot's tasks: starting a worker, messaging another
 //! thread of the bot, filing a subtask and reporting a task.
 
+use std::fmt::Write as _;
+
 use botd_domain::{
     BotEngineCommand, EngineCommand, FirstTurn, InboxSource, ItemId, PermissionMode, ReportKind,
-    TaskId, TaskReport, TextField, ThreadId, ThreadOrigin, ThreadSpec, TurnId, UserMessage,
-    title_of,
+    TaskId, TaskReport, TextField, ThreadId, TurnId, UserMessage, title_of,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::gate::Verdict;
 use super::{AgentTool, Audience, Caller, ToolError, open_tasks, refuse};
+use crate::presets;
 use crate::{Engine, effects};
 
 /// What `start_worker` is asked.
@@ -25,6 +28,10 @@ pub(super) struct StartWorker {
     pub(super) title: Option<String>,
     /// The worker's permission mode. It may not be wider than yours.
     pub(super) permission_mode: Option<PermissionMode>,
+    /// A preset to start the worker from, by name: its model, permission
+    /// mode, kinds of tool and instructions, and the steps it holds for
+    /// approval. It gives the worker no more than you have.
+    pub(super) preset: Option<String>,
 }
 
 /// What `message_thread` is asked.
@@ -101,20 +108,38 @@ impl Engine {
         if let Err(rejection) = TextField::Prompt.require(&call.prompt) {
             return refuse(format!("The {rejection}."));
         }
-        let mode = call.permission_mode.unwrap_or(caller.view.permission_mode);
-        if mode > caller.view.permission_mode {
-            return refuse(format!(
-                "This thread runs in {} mode and cannot start a worker in the wider {mode} mode.",
-                caller.view.permission_mode,
-            ));
+        let plan = caller
+            .plan(call.preset.as_deref(), call.permission_mode)
+            .await?;
+        let prompt = presets::with_instructions(&plan.instructions, &call.prompt);
+        if let Err(rejection) = TextField::Prompt.require(&prompt) {
+            return refuse(format!("The {rejection}, with the preset's instructions."));
         }
-        let asked = format!(
-            "Start a worker thread for task {task} ({}):\n\n{}",
-            found.title(),
-            call.prompt
+        let mut asked = format!(
+            "Start a worker thread for task {task} ({}):\n\n",
+            found.title()
         );
+        let verdict = match plan.elsewhere(caller) {
+            Some(why) if plan.preset.is_some() => Verdict::Waits(why),
+            _ => Verdict::Free,
+        };
+        if plan.preset.is_some() {
+            asked.push_str(&plan.shown());
+            asked.push_str("\nPrompt:\n");
+        }
+        asked.push_str(&call.prompt);
+        if let Verdict::Waits(why) = &verdict {
+            let _ = write!(asked, "\n\nThis waits for your yes because {why}.");
+        }
         if let Some(held) = self
-            .gated(caller, AgentTool::StartWorker, &call, Some(task), asked)
+            .hold(
+                caller,
+                AgentTool::StartWorker,
+                &call,
+                Some(task),
+                asked,
+                verdict,
+            )
             .await?
         {
             return Ok(held.reply());
@@ -122,23 +147,16 @@ impl Engine {
         // A worker the person approved is the same worker each time the step
         // is tried, so a try after one that died halfway starts no second.
         let thread = ThreadId::from_uuid(caller.mint("worker"));
-        let spec = ThreadSpec {
-            project: found.project().unwrap_or(caller.view.project),
-            title: call
-                .title
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| title_of(&call.prompt)),
-            profile: caller.view.profile.clone(),
-            model: caller.view.model.clone(),
-            permission_mode: mode,
-            tools: caller.view.tools.clone(),
-            origin: ThreadOrigin::Session,
-        };
+        let title = call
+            .title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| title_of(&call.prompt));
+        let spec = plan.spec(found.project().unwrap_or(caller.view.project), title, None);
         let first = FirstTurn {
             turn: TurnId::from_uuid(caller.mint("turn")),
             item: ItemId::from_uuid(caller.mint("prompt")),
             message: UserMessage {
-                text: call.prompt,
+                text: prompt,
                 attachments: Vec::new(),
             },
             // The worker's first turn follows from the steps that led to the

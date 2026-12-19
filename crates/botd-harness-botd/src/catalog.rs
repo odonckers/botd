@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use botd_harness::Skill;
 use botd_harness::domain::{ToolKind, Tools};
 use serde_json::json;
 
@@ -138,9 +139,16 @@ pub fn kind_of(name: &str) -> Option<ToolKind> {
 /// no more than this much of them.
 const INSTRUCTIONS_BYTES: usize = 32 * 1024;
 
-/// The system prompt: a short preamble, the tools in use, a few rules,
-/// the project's own instructions, the date and the folder.
-pub fn system_prompt(tools: &[ToolDef], cwd: &Path, trusted: bool, today: &str) -> String {
+/// The system prompt: a short preamble, the tools in use, a few rules, the
+/// skills botd hands the agent, the project's own instructions, the date and
+/// the folder.
+pub fn system_prompt(
+    tools: &[ToolDef],
+    cwd: &Path,
+    trusted: bool,
+    skills: &[Skill],
+    today: &str,
+) -> String {
     let mut prompt = String::from(
         "You are a coding agent running inside botd. Help the user inspect files, run commands and change code, using the tools you are given.\n",
     );
@@ -155,6 +163,9 @@ pub fn system_prompt(tools: &[ToolDef], cwd: &Path, trusted: bool, today: &str) 
         prompt.push_str(
             "\nRules:\n- Use read to look at files, not cat or sed.\n- Use edit for precise changes and write for whole files.\n- Be concise. Show file paths clearly when you speak of files.\n",
         );
+    }
+    if let Some(text) = botd_harness::skills_text(skills) {
+        let _ = write!(prompt, "\n{text}\n");
     }
     if trusted && let Some(text) = instructions(cwd) {
         prompt.push_str("\n<project_instructions>\n");
@@ -219,11 +230,26 @@ mod tests {
     fn project_instructions_are_read_only_from_a_trusted_project() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("AGENTS.md"), "Use tabs.").unwrap();
-        let trusted = system_prompt(&[], dir.path(), true, "2026-01-02");
-        let untrusted = system_prompt(&[], dir.path(), false, "2026-01-02");
+        let trusted = system_prompt(&[], dir.path(), true, &[], "2026-01-02");
+        let untrusted = system_prompt(&[], dir.path(), false, &[], "2026-01-02");
         assert!(trusted.contains("Use tabs."));
         assert!(!untrusted.contains("Use tabs."));
         assert!(trusted.contains("Current date: 2026-01-02"));
+    }
+
+    #[test]
+    fn skills_are_in_the_system_prompt_as_blocks_before_the_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill = Skill {
+            name: "botd".to_owned(),
+            description: "What botd is.".to_owned(),
+            body: "You run under botd.\n".to_owned(),
+        };
+        let with = system_prompt(&[], dir.path(), false, &[skill], "2026-01-02");
+        let block = "<skill name=\"botd\">\nYou run under botd.\n</skill>";
+        assert!(with.contains(block), "{with}");
+        assert!(with.find(block) < with.find("Current date"));
+        assert!(!system_prompt(&[], dir.path(), false, &[], "2026-01-02").contains("<skill"));
     }
 
     #[test]

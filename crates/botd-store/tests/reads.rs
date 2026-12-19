@@ -4,11 +4,11 @@
 mod support;
 
 use botd_domain::{
-    CommandId, EngineCommand, ItemId, PermissionMode, ProfileId, ProjectId, ThreadCommand,
-    ThreadId, ThreadStream, Timestamp, TurnId,
+    BotId, CommandId, EngineCommand, ItemId, PermissionMode, ProfileId, ProjectId, ProjectStream,
+    ThreadCommand, ThreadId, ThreadStream, Timestamp, TurnId,
 };
 use botd_store::{Store, ThreadView};
-use support::{TestDatabase, batch, commit, message, model, open, thread_id};
+use support::{TestDatabase, batch, commit, create_project, message, model, open, thread_id};
 
 const P1: ProjectId = ProjectId::from_u128(0x91);
 const P2: ProjectId = ProjectId::from_u128(0x92);
@@ -16,6 +16,18 @@ const P2: ProjectId = ProjectId::from_u128(0x92);
 /// Creates thread `n` in `project` at time `at`, and queues and starts a
 /// turn on it when `start` is set.
 fn thread(store: &mut Store, n: u8, project: ProjectId, at: i64, start: bool) {
+    thread_as(store, n, project, at, start, None);
+}
+
+/// [`thread`] for a session that bot `opener` opened.
+fn thread_as(
+    store: &mut Store,
+    n: u8,
+    project: ProjectId,
+    at: i64,
+    start: bool,
+    opener: Option<BotId>,
+) {
     let t = thread_id(n);
     let id = |k: u128| CommandId::from_u128(u128::from(n) << 8 | k);
     let create = ThreadStream::new(t).decide(&ThreadCommand::Create {
@@ -27,6 +39,8 @@ fn thread(store: &mut Store, n: u8, project: ProjectId, at: i64, start: bool) {
             permission_mode: PermissionMode::Auto,
             tools: botd_domain::Tools::all(),
             origin: botd_domain::ThreadOrigin::Session,
+            opened_by: opener,
+            ..botd_domain::ThreadSpec::for_test()
         },
     });
     let (state, _) = commit(store, ThreadStream::new(t), batch(id(1), at, create));
@@ -179,6 +193,7 @@ fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
         permission_mode: PermissionMode::Auto,
         tools: botd_domain::Tools::all(),
         origin: botd_domain::ThreadOrigin::Session,
+        ..ThreadSpec::for_test()
     };
     let declare = BotStream::new(bot).decide(&BotEngineCommand::Declare {
         name: "chief".parse().unwrap(),
@@ -213,4 +228,39 @@ fn a_bot_and_its_standing_thread_are_listed_and_survive_a_rebuild() {
     assert_eq!(owned, [(standing, bot)]);
 
     support::assert_rebuild_equal(&db);
+}
+
+#[test]
+fn plain_sessions_are_listed_with_their_project_root_and_the_bot_that_opened_them() {
+    let db = TestDatabase::new();
+    let mut store = open(&db);
+    let created = ProjectStream::new(P1).decide(&create_project());
+    commit(
+        &mut store,
+        ProjectStream::new(P1),
+        batch(CommandId::from_u128(0x7001), 1, created),
+    );
+    let bot = BotId::from_u128(0xb1);
+    thread_as(&mut store, 1, P1, 10, true, Some(bot));
+    thread_as(&mut store, 2, P1, 20, true, None);
+    thread_as(&mut store, 3, P1, 30, true, Some(bot));
+    // A session of no project the store knows is not listed.
+    thread_as(&mut store, 4, P2, 40, true, None);
+
+    let (listed, paged, open) = store
+        .read(|r| {
+            let listed = r.plain_sessions(None, 10)?;
+            let paged = r.plain_sessions(Some((listed[0].last_activity_at, listed[0].id)), 1)?;
+            Ok((listed, paged, r.open_sessions_of(bot)?))
+        })
+        .unwrap();
+    let order: Vec<ThreadId> = listed.iter().map(|s| s.id).collect();
+    assert_eq!(order, [thread_id(3), thread_id(2), thread_id(1)]);
+    assert_eq!(listed[0].opened_by, Some(bot));
+    assert_eq!(listed[1].opened_by, None);
+    assert_eq!(listed[0].root, "/src/botd");
+    assert_eq!(paged.len(), 1);
+    assert_eq!(paged[0].id, thread_id(2));
+    // Two threads of the bot have a turn running.
+    assert_eq!(open, 2);
 }

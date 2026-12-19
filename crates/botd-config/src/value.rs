@@ -836,13 +836,15 @@ choice! {
     ToolClass { Web = "web", Read = "read", Edit = "edit", Shell = "shell" }
     AskMode { Once = "once", Continue = "continue", Tui = "tui" }
     AskIn { Scratch = "scratch", Here = "here" }
-    // The two below run from the narrowest to the widest, so `>` says one is wider than another.
+    // The three below run from the narrowest to the widest, so `>` says one is wider than another.
     Oversee { None = "none", Reports = "reports", Team = "team" }
     CreateBots { No = "no", Ask = "ask", Yes = "yes" }
+    Sessions { None = "none", Start = "start", Manage = "manage" }
     AskStep {
         MessageBot = "message_bot",
         HandOffTask = "hand_off_task",
         StartWorker = "start_worker",
+        StartSession = "start_session",
         CreateBot = "create_bot",
         Configure = "configure",
     }

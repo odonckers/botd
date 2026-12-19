@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 
 use botd_config::schema::Access;
+use botd_config::value::Sessions;
 use botd_harness::Skill;
 
 use crate::bots::BotDecl;
@@ -88,6 +89,16 @@ fn reach(access: &Access) -> String {
             "A soul you may change is `{}` for the bot whose soul it is.",
             access.soul.as_str()
         ));
+    }
+    match access.sessions {
+        Sessions::None => {
+            lines.push("You may not open sessions (`sessions` is `none`).".to_owned());
+        }
+        Sessions::Start => lines.push("You may open plain sessions with `bot new`.".to_owned()),
+        Sessions::Manage => lines.push(
+            "You may open plain sessions with `bot new` and list them all with `bot sessions`."
+                .to_owned(),
+        ),
     }
     if !access.ask_before.is_empty() {
         let steps = access

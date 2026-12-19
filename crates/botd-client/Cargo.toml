@@ -13,8 +13,13 @@ tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "process",
 botd-config.workspace = true
 botd-domain.workspace = true
 botd-protocol.workspace = true
+serde = "1.0.230"
+serde_json = "1.0.157"
 # v7: command ids clients mint, ordered by time and never the server's v5.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+botd-domain = { workspace = true, features = ["testing"] }

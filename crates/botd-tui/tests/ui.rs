@@ -245,6 +245,7 @@ fn created() -> ThreadEvent {
             permission_mode: PermissionMode::ApprovalRequired,
             tools: botd_client::domain::Tools::all(),
             origin: botd_client::domain::ThreadOrigin::Session,
+            ..botd_client::domain::ThreadSpec::for_test()
         },
         role: botd_client::domain::ThreadRole::Session,
     }

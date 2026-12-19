@@ -18,6 +18,7 @@
 //! dropped before its answer is [`CommandError::OutcomeUnknown`] and is
 //! retried with the same command id.
 
+mod agent;
 mod autostart;
 mod host;
 mod mirror;
@@ -142,6 +143,7 @@ pub enum Status {
 pub struct Client {
     commands: mpsc::UnboundedSender<Cmd>,
     status: watch::Receiver<Status>,
+    role: Role,
 }
 
 /// A live subscription. Its view updates as events arrive; dropping it
@@ -208,10 +210,22 @@ impl Client {
         let (stream, hello) = open(&options, true).await?;
         let (status_tx, status) = watch::channel(Status::Connecting);
         let (commands, inbox) = mpsc::unbounded_channel();
+        let role = hello.role;
         tokio::spawn(run(options, stream, hello, status_tx, inbox));
-        Ok(Self { commands, status })
+        Ok(Self {
+            commands,
+            status,
+            role,
+        })
     }
 
+    /// Who the server took this connection for when it connected: the user, an
+    /// agent botd runs, or a peer it could not identify.
+    pub const fn role(&self) -> Role {
+        self.role
+    }
+
+    /// What the connection's state is, as it changes.
     pub fn status(&self) -> watch::Receiver<Status> {
         self.status.clone()
     }
@@ -341,11 +355,10 @@ impl Client {
         }
     }
 
-    /// Changes a setting, a key of a bot's or preset's file, or a bot's soul.
-    /// An operator's change is made as it asks. An agent's is checked against
-    /// its bot's `configure` and may wait in the decision queue for the
-    /// person, which the outcome says. A refusal is an error whose message
-    /// says why.
+    /// Changes a setting, a key of a bot's or preset's file, or a bot's soul,
+    /// as the person asks. Only an operator may; an agent runs the
+    /// `configure` command with [`Client::command`]. A refusal is an error
+    /// whose message says why.
     pub async fn configure(&self, change: ConfigChange) -> Result<ConfigOutcome, CommandError> {
         match self.request(RequestBody::Configure { change }).await? {
             ResponseBody::Configured { outcome } => Ok(outcome),
@@ -353,7 +366,7 @@ impl Client {
         }
     }
 
-    async fn request(&self, body: RequestBody) -> Result<ResponseBody, CommandError> {
+    pub(crate) async fn request(&self, body: RequestBody) -> Result<ResponseBody, CommandError> {
         let (reply, rx) = oneshot::channel();
         self.commands
             .send(Cmd::Request { body, reply })

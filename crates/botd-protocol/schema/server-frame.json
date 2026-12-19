@@ -1398,6 +1398,7 @@
           "type": "string",
           "enum": [
             "start_worker",
+            "start_session",
             "message_bot",
             "hand_off_task",
             "escalate",
@@ -2876,6 +2877,23 @@
           ]
         },
         {
+          "description": "A text that is shown on one line holds a control character, such as a\nline break.",
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/TextField"
+            },
+            "type": {
+              "type": "string",
+              "const": "control_character"
+            }
+          },
+          "required": [
+            "type",
+            "field"
+          ]
+        },
+        {
           "description": "A text is longer than its field allows.",
           "type": "object",
           "properties": {
@@ -3524,6 +3542,21 @@
           "required": [
             "kind",
             "outcome"
+          ]
+        },
+        {
+          "description": "What an `agent_command` request did: what the tool answered.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command_result"
+            },
+            "result": true
+          },
+          "required": [
+            "kind",
+            "result"
           ]
         },
         {
@@ -4513,6 +4546,11 @@
           "const": "setting_key"
         },
         {
+          "description": "A folder an agent names, as an absolute path.",
+          "type": "string",
+          "const": "path"
+        },
+        {
           "description": "The value a setting is changed to.",
           "type": "string",
           "const": "setting"
@@ -4530,6 +4568,12 @@
       "properties": {
         "archived": {
           "type": "boolean"
+        },
+        "ask_before": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GatedTool"
+          }
         },
         "created_at": {
           "$ref": "#/$defs/Timestamp"
@@ -4568,6 +4612,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/NativeBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opened_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
             },
             {
               "type": "null"
@@ -4666,8 +4720,26 @@
           "description": "What a thread is made of: where it runs, which agent runs it, and how.\nFixed at creation, apart from the model and the permission mode, which\nlater commands change.",
           "type": "object",
           "properties": {
+            "ask_before": {
+              "description": "The steps held for the person's yes in this thread on top of its\nbot's: what the preset the thread started from holds, and what the\nthread that started it held. Empty for a thread that started from no\npreset and no parent that held any, and for every thread recorded\nbefore presets held steps.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GatedTool"
+              }
+            },
             "model": {
               "$ref": "#/$defs/ModelSelection"
+            },
+            "opened_by": {
+              "description": "The bot that opened the thread, for a plain session a bot's agent\nopened. Absent for a session a person opened, and for every thread\nrecorded before bots opened sessions.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BotId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "origin": {
               "$ref": "#/$defs/ThreadOrigin",

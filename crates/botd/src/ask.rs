@@ -8,16 +8,17 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use botd_client::domain::{
-    HarnessContent, ItemContent, ItemId, ModelId, ModelSelection, PermissionMode, ProfileId,
-    RequestAnswer, RequestDetails, RequestId, ThreadCommand, ThreadId, ThreadOrigin, ToolKind,
-    Tools, TurnId, TurnOutcome, UserMessage,
+    GatedTool, HarnessContent, ItemContent, ItemId, LIST_SESSIONS, ModelSelection, PermissionMode,
+    ProfileId, RequestAnswer, RequestDetails, RequestId, SessionList, ThreadCommand, ThreadId,
+    ThreadOrigin, ToolKind, Tools, TurnId, TurnOutcome, UserMessage,
 };
 use botd_client::protocol::{
-    ActivityAnswer, ActivityFilter, ActivityQuery, ServerInfo, ShellSnapshot, ThreadSummary,
+    ActivityAnswer, ActivityFilter, ActivityQuery, Role, ServerInfo, ShellSnapshot, ThreadSummary,
 };
-use botd_client::{Client, SyncState, command_id};
-use botd_config::value::{self as cv, AskIn, AskMode, Name, ToolClass};
+use botd_client::{Client, CommandError, SyncState, command_id};
+use botd_config::value::{AskIn, AskMode, Name};
 use botd_config::{Config, XdgPaths, schema::PresetFile};
+use botd_engine::presets::{self, Said};
 use clap::{Args, ValueEnum};
 
 use crate::decisions::answer;
@@ -80,6 +81,8 @@ struct Settings {
     permission_mode: PermissionMode,
     tools: Tools,
     instructions: String,
+    /// The steps the preset holds, which a thread from it keeps.
+    ask_before: Vec<GatedTool>,
 }
 
 pub fn ask(args: Ask, flags: &[String]) -> ExitCode {
@@ -179,97 +182,42 @@ async fn start(
             permission_mode: settings.permission_mode,
             tools: settings.tools,
             origin: ThreadOrigin::Ask,
+            ask_before: settings.ask_before,
+            opened_by: None,
         },
     };
     accepted(
         "starting the session",
         client.thread_command(thread, command_id(), create).await,
     )?;
-    let first = if settings.instructions.trim().is_empty() {
-        question.to_owned()
-    } else {
-        format!("{}\n\n{question}", settings.instructions.trim())
-    };
+    let first = presets::with_instructions(&settings.instructions, question);
     Ok((thread, Some(first)))
 }
 
 fn settings(config: &Config, paths: &XdgPaths, info: &ServerInfo) -> Result<Settings, String> {
     let ask = &config.ask;
-    let preset = match ask.preset.as_str() {
-        "" => None,
-        name => {
-            let name = Name::new(name)?;
-            let path = paths.preset_file(&name);
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("reading the preset {}: {e}", path.display()))?;
-            let preset = PresetFile::parse(&path, &text).map_err(|problems| {
-                let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
-                problems.join("\n")
-            })?;
-            Some(preset)
-        }
-    };
-    let (model_ref, options, tools, instructions) = match &preset {
-        Some(p) => (&p.model, &p.model_options, &p.tools, &p.instructions),
-        None => (
-            &ask.model,
-            &ask.model_options,
+    let said = match ask.preset.as_str() {
+        "" => Said::from_keys(
+            ask.model.as_ref(),
+            ask.model_options.as_ref(),
             &ask.tools,
             &ask.instructions,
         ),
+        name => Said::of(&PresetFile::read(&paths.preset_file(&Name::new(name)?))?),
     };
-    let (profile, model) = match model_ref.as_ref().and_then(cv::ModelRef::parts) {
-        Some((instance, model)) => (ProfileId(instance.to_owned()), ModelId(model.to_owned())),
-        None => (
-            info.defaults
-                .profile
-                .clone()
-                .ok_or("the server has no profile to run a session on")?,
-            info.defaults.model.model.clone(),
-        ),
-    };
-    let options = options.as_ref().map_or_else(
-        || info.defaults.model.options.clone(),
-        |o| o.0.iter().map(|(k, v)| (k.clone(), option(v))).collect(),
-    );
-    let permission_mode = preset
-        .as_ref()
-        .and_then(|p| p.permission_mode)
-        .map_or(info.defaults.permission_mode, permission_mode);
+    let (profile, model) = said
+        .model_or(info.defaults.profile.as_ref(), &info.defaults.model)
+        .ok_or("the server has no profile to run a session on")?;
     Ok(Settings {
         profile,
-        model: ModelSelection { model, options },
-        permission_mode,
-        tools: tools.iter().map(|t| tool_kind(*t)).collect(),
-        instructions: instructions.clone(),
+        model,
+        permission_mode: said
+            .permission_mode
+            .unwrap_or(info.defaults.permission_mode),
+        tools: said.tools,
+        instructions: said.instructions,
+        ask_before: said.ask_before,
     })
-}
-
-fn option(value: &cv::OptionValue) -> String {
-    match value {
-        cv::OptionValue::Str(s) => s.clone(),
-        cv::OptionValue::Bool(b) => b.to_string(),
-        cv::OptionValue::Int(n) => n.to_string(),
-        cv::OptionValue::Float(x) => x.to_string(),
-    }
-}
-
-const fn permission_mode(mode: cv::PermissionMode) -> PermissionMode {
-    match mode {
-        cv::PermissionMode::ApprovalRequired => PermissionMode::ApprovalRequired,
-        cv::PermissionMode::AutoAcceptEdits => PermissionMode::AutoAcceptEdits,
-        cv::PermissionMode::Auto => PermissionMode::Auto,
-        cv::PermissionMode::FullAccess => PermissionMode::FullAccess,
-    }
-}
-
-const fn tool_kind(class: ToolClass) -> ToolKind {
-    match class {
-        ToolClass::Web => ToolKind::Web,
-        ToolClass::Read => ToolKind::Read,
-        ToolClass::Edit => ToolKind::Edit,
-        ToolClass::Shell => ToolKind::Shell,
-    }
 }
 
 fn newest_ask(shell: &ShellSnapshot) -> Result<ThreadId, Failed> {
@@ -553,12 +501,16 @@ pub struct Sessions {
 }
 
 pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
-    let project = match args.project.as_deref().map(|p| project_folder(Some(p))) {
-        None => None,
-        Some(Ok(root)) => Some(root),
-        Some(Err(e)) => return fail(e).0,
-    };
     run_configured(flags, async move |client, _, _| {
+        if client.role() == Role::Agent {
+            return agent_sessions(&client, args).await;
+        }
+        let project = args
+            .project
+            .as_deref()
+            .map(|p| project_folder(Some(p)))
+            .transpose()
+            .map_err(fail)?;
         let shell = shell(&client).await?;
         let project = match &project {
             None => None,
@@ -612,6 +564,45 @@ pub fn sessions(args: &Sessions, flags: &[String]) -> ExitCode {
         }
         Ok(())
     })
+}
+
+/// `bot sessions` from a bot's agent: the server lists the plain sessions
+/// the bot's `sessions` lets it see, which are all of them or none. A filter
+/// is the person's: the server filters nothing.
+async fn agent_sessions(client: &Client, args: &Sessions) -> Result<(), Failed> {
+    if args.asks || args.project.is_some() || args.grep.is_some() || args.archived {
+        return Err(fail(
+            "an agent lists every session it may see, and takes only `--json` of the options",
+        ));
+    }
+    let SessionList { sessions } = match client.command(LIST_SESSIONS, &serde_json::json!({})).await
+    {
+        Ok(list) => list,
+        Err(CommandError::Server { message, .. }) => return Err(fail(message)),
+        Err(e) => return Err(fail(e)),
+    };
+    if args.json {
+        let json = serde_json::to_string_pretty(&sessions)
+            .map_err(|e| fail(format!("writing JSON: {e}")))?;
+        println!("{json}");
+        return Ok(());
+    }
+    if sessions.is_empty() {
+        eprintln!("no sessions");
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    for s in sessions {
+        println!(
+            "{}  {:>4}  {}  {}",
+            s.id,
+            crate::time::age(now - s.last_activity_at.0),
+            plain(&s.project),
+            plain(&s.title)
+        );
+    }
+    Ok(())
 }
 
 /// The sessions with a prompt or a reply in the activity log whose summary
