@@ -5,7 +5,7 @@ description: "How a day with botd goes: a terminal tab per bot, thoughts capture
 
 botd is built for one way of working. You keep a few bots running, talk to them when you have something to say, and they do the work in the background and come back when they need you. Nothing about that asks you to change terminals, editors or Git tools. This page shows how it fits together, in Rex or any other terminal.
 
-> **Partly built.** Bots, tasks, captures, decisions and the `[tools]` settings work today. Rex tabs and tool splits come in milestone 4, and the task archive in milestone 5. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
+> **Partly built.** Bots, tasks, captures, decisions, the `[tools]` settings, Rex tab names, status, resume and tool splits work today. The Rex capture key comes later in milestone 4, and the task archive in milestone 5. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 ## The shape of a day
 
@@ -80,9 +80,9 @@ A decision goes to the front end you are using now, so a question from writer re
 
 | In Rex | In any other terminal |
 | --- | --- |
-| Each tab takes its bot's name and comes back after a restart. | You open tabs or tmux windows yourself and run `bot attach` in each. |
+| Each tab takes its bot's name, or its thread's title, and comes back after a restart. Ctrl-t in the picker opens a bot or session in a new tab. | You open tabs or tmux windows yourself and run `bot attach` in each. |
 | Tools open in a split beside the conversation. | `bot` hands the screen to the tool and takes it back when the tool exits, as `git commit` does with your editor. |
-| Each tab's status shows whether its bot is working or waiting on you. | The picker and the options bar show it inside `bot`, with system notifications. |
+| Each tab's status shows whether its bot is working, idle or waiting on you, with one line per decision. | The picker and the options bar show it inside `bot`, with system notifications. |
 | Links open on the device you view from, even over SSH. | Links open with the system's opener on the machine `bot` runs on. |
 | A key in Rex sends a capture. | Bind `bot capture` in your shell, launcher or window manager. |
 

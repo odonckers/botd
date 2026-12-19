@@ -14,7 +14,7 @@ use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 use crate::action::{self, ACTIONS, Action, Context};
-use crate::model::{Data, Focus, List, Mode, Model, Overlay, Screen};
+use crate::model::{Data, Focus, Host, List, Mode, Model, Overlay, Screen};
 use crate::theme::{self, Badge, Look, bold, dim, reversed};
 use crate::tools::ToolKind;
 use crate::transcript;
@@ -268,6 +268,7 @@ pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
                 || (spec.action == Action::Interrupt && !turn_in_flight(model, data))
                 || (spec.action == Action::ToggleSide && model.screen == Screen::Empty)
                 || (spec.action == Action::Compose && model.draft_key().is_none())
+                || (spec.action == Action::NewTab && model.host != Host::Rex)
                 || matches!(spec.action, Action::Tool(kind) if !crate::tools::available(model, data, kind))
             {
                 continue;

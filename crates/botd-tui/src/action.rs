@@ -133,6 +133,8 @@ pub enum Operator {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Opens the selected bot or session in a new Rex tab.
+    NewTab,
     /// Opens the `[tools]` command of a kind for the thread on screen.
     Tool(ToolKind),
     OpenPicker,
@@ -428,6 +430,7 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Picker, A::Down, "down", Any(&[code(KeyCode::Down), ctrl('n'), ctrl('j')]), None, "Select the next row."),
     spec(C::Picker, A::Up, "up", Any(&[code(KeyCode::Up), ctrl('p'), ctrl('k')]), None, "Select the previous row."),
     spec(C::Picker, A::Choose, "choose", Any(&[code(ENTER)]), Some("open"), "Open the selected row, or run the selected command."),
+    spec(C::Picker, A::NewTab, "new_tab", Any(&[ctrl('t')]), Some("new tab"), "Open the selected bot or session in a new Rex tab. Without Rex, open it here."),
     spec(C::Picker, A::Close, "close", Any(&[code(ESC)]), Some("close"), "Close the picker."),
     spec(C::Help, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down."),
     spec(C::Help, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up."),
