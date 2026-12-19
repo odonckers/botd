@@ -119,7 +119,7 @@ The Swift client reaches a daemon by a paired TLS route, because a phone has no 
 
 1. This plan.
 2. Split the crate in botd: `bitloop`, `bitloop-tools` and the adapter, with the spec change and the `harness = "bitloop"` rename. The loop's behavior does not change.
-3. Specify the conversation file format in `docs/specs/`.
+3. Specify the conversation file format: [Conversation files](../docs/specs/conversation.md).
 4. `bitloop-ffi` and the Swift package in `botd-sdk`, with a test app that chats with a local OpenAI-compatible server in CI.
 5. Paired TCP with TLS in botd, pulled forward from milestone 7, and the Swift client on it.
 6. Publish the crates and the Swift package with botd's next release.

@@ -252,14 +252,23 @@ impl Conversation {
             }
         }
         let Some(Line {
-            body: Body::Header {
-                conversation: id, ..
-            },
+            body:
+                Body::Header {
+                    conversation: id,
+                    version,
+                    ..
+                },
             ..
         }) = lines.first().cloned()
         else {
             return Err(Error::Corrupt(format!("{} has no header", path.display())));
         };
+        if version != VERSION {
+            return Err(Error::Corrupt(format!(
+                "{} is conversation file version {version}, and this reads only version {VERSION}",
+                path.display()
+            )));
+        }
         let leaf = lines.last().map_or(0, |l| l.id);
         Ok((
             Self {
@@ -653,5 +662,20 @@ mod tests {
         c.append(assistant_calling(&["x"])).unwrap();
         let context = c.context();
         assert!(matches!(&context[1], Message::Tool { call_id, .. } if call_id == "x"));
+    }
+
+    #[test]
+    fn a_file_of_another_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.jsonl");
+        std::fs::write(
+            &path,
+            "{\"id\":0,\"parent\":null,\"type\":\"header\",\"version\":2,\"conversation\":\"c\",\"thread\":\"t\"}\n",
+        )
+        .unwrap();
+        let Err(Error::Corrupt(why)) = Conversation::open(path) else {
+            panic!("a version 2 file must not open");
+        };
+        assert!(why.contains("version 2"), "{why}");
     }
 }

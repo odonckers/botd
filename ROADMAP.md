@@ -64,6 +64,7 @@ Each specification is a draft and can change before botd's first release.
 | [Agent tool endpoint](./docs/specs/agent-tools.md) | draft |
 | [Priming](./docs/specs/priming.md) | 0.6-draft |
 | [Memory protocol](./docs/specs/memory.md) | 0.1, draft |
+| [Conversation files](./docs/specs/conversation.md) | 1, draft |
 
 ## The shape
 
