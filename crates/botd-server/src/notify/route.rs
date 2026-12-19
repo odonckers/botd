@@ -2,11 +2,11 @@
 //! ends registered as notifiers. Pure, so the rules can be tested with a
 //! clock the test sets.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use botd_domain::ThreadId;
-use botd_protocol::{Notification, NotifiedEvent, Presence};
+use botd_domain::{EventFilter, NotifiedEvent, ThreadId};
+use botd_protocol::{Notification, Presence};
 
 use crate::hub::ConnId;
 
@@ -18,43 +18,48 @@ pub(crate) struct Front<T> {
     /// The thread it shows.
     pub(crate) viewing: Option<ThreadId>,
     /// What it registered to take, if it registered.
-    pub(crate) registered: Registered,
+    pub(crate) registered: Option<EventFilter>,
     /// How frames reach it.
     pub(crate) outbox: T,
 }
 
-/// Whether a connection is registered as a notifier, and for which events.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub(crate) enum Registered {
-    #[default]
-    No,
-    /// Every event the server notifies about.
-    All,
-    Only(BTreeSet<NotifiedEvent>),
-}
-
 impl<T> Front<T> {
+    /// A front end that has reported nothing, which counts as idle.
+    pub(crate) fn new(outbox: T) -> Self {
+        Self {
+            presence: Presence::Idle,
+            since: Instant::now(),
+            viewing: None,
+            registered: None,
+            outbox,
+        }
+    }
+
     /// A front end whose last report is `focused` and arrived within
     /// `idle_after` is in use. Anything else is not.
     fn in_use(&self, now: Instant, idle_after: Duration) -> bool {
         self.presence == Presence::Focused && now.duration_since(self.since) < idle_after
     }
 
-    fn takes(&self, event: NotifiedEvent) -> bool {
-        match &self.registered {
-            Registered::No => false,
-            Registered::All => true,
-            Registered::Only(events) => events.contains(&event),
-        }
+    /// Whether the front end shows `thread`, so the person sees what is
+    /// about it.
+    fn shows(&self, thread: Option<ThreadId>) -> bool {
+        thread.is_some() && self.viewing == thread
+    }
+
+    fn registered_for(&self, event: NotifiedEvent) -> bool {
+        self.registered.as_ref().is_some_and(|f| f.takes(event))
     }
 }
 
 /// Which of the first two stops took the notification.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Routed {
-    /// Front ends in use took it, or the only one in use shows the thread.
-    /// The connections it was sent to.
+    /// Front ends in use took it. The connections it was sent to.
     InUse(Vec<ConnId>),
+    /// The only front ends in use show the notification's thread. Nothing
+    /// was sent, and nothing is chased.
+    Watched,
     /// Registered notifiers took it.
     Registered(Vec<ConnId>),
     /// Neither did. The configured notifiers are next.
@@ -70,26 +75,23 @@ pub(crate) fn route<T>(
     idle_after: Duration,
     mut offer: impl FnMut(ConnId, &T) -> bool,
 ) -> Routed {
-    let in_use: Vec<_> = fronts
+    let (watching, others): (Vec<_>, Vec<_>) = fronts
         .iter()
         .filter(|(_, f)| f.in_use(now, idle_after))
+        .partition(|(_, f)| f.shows(notification.thread));
+    let told: Vec<ConnId> = others
+        .iter()
+        .filter_map(|(id, f)| offer(**id, &f.outbox).then_some(**id))
         .collect();
-    if !in_use.is_empty() {
-        let told: Vec<ConnId> = in_use
-            .iter()
-            .filter(|(_, f)| notification.thread.is_none() || f.viewing != notification.thread)
-            .filter_map(|(id, f)| offer(**id, &f.outbox).then_some(**id))
-            .collect();
-        let watching = in_use
-            .iter()
-            .any(|(_, f)| notification.thread.is_some() && f.viewing == notification.thread);
-        if !told.is_empty() || watching {
-            return Routed::InUse(told);
-        }
+    if !told.is_empty() {
+        return Routed::InUse(told);
+    }
+    if !watching.is_empty() {
+        return Routed::Watched;
     }
     let told: Vec<ConnId> = fronts
         .iter()
-        .filter(|(_, f)| f.takes(notification.event))
+        .filter(|(_, f)| f.registered_for(notification.event))
         .filter_map(|(id, f)| offer(*id, &f.outbox).then_some(*id))
         .collect();
     if told.is_empty() {
@@ -101,6 +103,8 @@ pub(crate) fn route<T>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use botd_domain::Timestamp;
 
     use super::*;
@@ -124,9 +128,7 @@ mod tests {
         Front {
             presence,
             since,
-            viewing: None,
-            registered: Registered::No,
-            outbox: (),
+            ..Front::new(())
         }
     }
 
@@ -145,7 +147,7 @@ mod tests {
         let mut fronts = BTreeMap::new();
         fronts.insert(1, front(Presence::Focused, t0));
         let mut phone = front(Presence::Background, t0);
-        phone.registered = Registered::All;
+        phone.registered = Some(EventFilter::All);
         fronts.insert(2, phone);
         fronts.insert(3, front(Presence::Background, t0));
         let n = note(NotifiedEvent::Decision, None);
@@ -178,10 +180,10 @@ mod tests {
         let t0 = Instant::now();
         let mut fronts = BTreeMap::new();
         let mut a = front(Presence::Idle, t0);
-        a.registered = Registered::Only(BTreeSet::from([NotifiedEvent::Decision]));
+        a.registered = Some(EventFilter::Only(BTreeSet::from([NotifiedEvent::Decision])));
         fronts.insert(1, a);
         let mut b = front(Presence::Background, t0);
-        b.registered = Registered::All;
+        b.registered = Some(EventFilter::All);
         fronts.insert(2, b);
         let decision = note(NotifiedEvent::Decision, None);
         let failed = note(NotifiedEvent::TaskFailed, None);
@@ -200,10 +202,10 @@ mod tests {
         watching.viewing = Some(ThreadId::from_u128(9));
         fronts.insert(1, watching);
         let mut phone = front(Presence::Idle, t0);
-        phone.registered = Registered::All;
+        phone.registered = Some(EventFilter::All);
         fronts.insert(2, phone);
         let here = note(NotifiedEvent::Decision, Some(9));
-        assert_eq!(run(&fronts, &here, t0, &[]), Routed::InUse(vec![]));
+        assert_eq!(run(&fronts, &here, t0, &[]), Routed::Watched);
         let elsewhere = note(NotifiedEvent::Decision, Some(8));
         assert_eq!(run(&fronts, &elsewhere, t0, &[]), Routed::InUse(vec![1]));
     }
@@ -214,7 +216,7 @@ mod tests {
         let mut fronts = BTreeMap::new();
         fronts.insert(1, front(Presence::Focused, t0));
         let mut phone = front(Presence::Idle, t0);
-        phone.registered = Registered::All;
+        phone.registered = Some(EventFilter::All);
         fronts.insert(2, phone);
         let n = note(NotifiedEvent::Decision, None);
         assert_eq!(run(&fronts, &n, t0, &[1]), Routed::Registered(vec![2]));

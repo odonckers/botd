@@ -204,6 +204,7 @@ dependencies = [
 name = "botd-config"
 version = "0.1.0"
 dependencies = [
+ "botd-domain",
  "libc",
  "proptest",
  "tempfile",

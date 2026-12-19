@@ -25,7 +25,7 @@ use botd_domain::{
     InboxSource, ItemContent, MemoryRefusal, ModelSelection, PermissionMode, Priming, ProfileId,
     ProjectCommand, ProjectId, ProjectStream, StepKind, TEXT_LIMIT, Task, TaskPhase, Thread,
     ThreadCommand, ThreadId, ThreadOrigin, ThreadRole, ThreadSpec, Tools, TurnId, TurnOutcome,
-    UserMessage,
+    UserMessage, clip,
 };
 use botd_harness::TurnInput;
 use botd_memory::{Budget, EventKind, PrimeAnswer, PrimeEvent, PrimeRequest, Remember};
@@ -783,17 +783,6 @@ async fn gather(
         }
     };
     (soul, memory)
-}
-
-/// At most `limit` characters of `text`, ending in an ellipsis where it was
-/// cut.
-pub(crate) fn clip(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_owned();
-    }
-    let mut clipped: String = text.chars().take(limit.saturating_sub(1)).collect();
-    clipped.push('…');
-    clipped
 }
 
 fn refs_of(answer: &PrimeAnswer) -> Vec<String> {

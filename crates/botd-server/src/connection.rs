@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use botd_domain::{CommandId, ItemId, Origin, ProjectCommand, ProjectId, ThreadId};
+use botd_domain::{CommandId, EventFilter, ItemId, Origin, ProjectCommand, ProjectId, ThreadId};
 use botd_engine::{Engine, EngineError, MemoryError, Outcome};
 use botd_protocol::codec::{self, Decoded, FrameError};
 use botd_protocol::{
@@ -22,7 +22,6 @@ use crate::agent_command;
 use crate::captures;
 use crate::configure;
 use crate::hub::{self, Answer, ConnId, Inbox, Outbox};
-use crate::notify;
 use crate::tasks;
 
 /// How long a quiet side waits before it sends a heartbeat, unless
@@ -66,7 +65,6 @@ impl Caller {
 pub(crate) struct Context {
     pub(crate) engine: Engine,
     pub(crate) hub: mpsc::UnboundedSender<hub::Msg>,
-    pub(crate) notify: notify::Handle,
     pub(crate) info: crate::info::Info,
     pub(crate) next: AtomicU64,
     pub(crate) heartbeat: Duration,
@@ -151,7 +149,6 @@ pub(crate) async fn serve(
         // A client that closed its side still gets the answers in flight.
         while requests.join_next().await.is_some() {}
         let _ = context.hub.send(hub::Msg::Disconnect { conn });
-        context.notify.send(notify::Msg::Disconnect { conn });
         drop(outbox);
     };
     tokio::join!(reading, write(&context, conn, writer, inbox));
@@ -389,7 +386,7 @@ async fn request(
         RequestBody::ReadTask { task } => tasks::read(context, id, task).await,
         RequestBody::ReportPresence { presence, viewing } => {
             let outbox = outbox.clone();
-            context.notify.send(notify::Msg::Report {
+            let _ = context.hub.send(hub::Msg::Presence {
                 conn,
                 outbox,
                 presence,
@@ -399,7 +396,8 @@ async fn request(
         }
         RequestBody::RegisterNotifier { events } => {
             let outbox = outbox.clone();
-            context.notify.send(notify::Msg::Register {
+            let events = Some(EventFilter::from(events));
+            let _ = context.hub.send(hub::Msg::Notifier {
                 conn,
                 outbox,
                 events,
@@ -407,7 +405,12 @@ async fn request(
             respond(ResponseBody::NotifierRegistered)
         }
         RequestBody::UnregisterNotifier => {
-            context.notify.send(notify::Msg::Unregister { conn });
+            let outbox = outbox.clone();
+            let _ = context.hub.send(hub::Msg::Notifier {
+                conn,
+                outbox,
+                events: None,
+            });
             respond(ResponseBody::NotifierUnregistered)
         }
     }

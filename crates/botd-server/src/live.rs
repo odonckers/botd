@@ -10,6 +10,7 @@ use botd_engine::{ActivityConfig, Engine};
 
 use crate::bots::BotFiles;
 use crate::info::Info;
+use crate::notify::Settings;
 
 /// How the activity log is kept: where a large body goes, how large is
 /// large, and the secret values that never reach a step or an event.
@@ -96,15 +97,15 @@ pub struct LiveKeys {
     engine: Engine,
     info: Info,
     bots: Arc<BotFiles>,
-    notify: crate::notify::Handle,
+    notify: tokio::sync::watch::Sender<Settings>,
 }
 
 impl LiveKeys {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         engine: Engine,
         info: Info,
         bots: Arc<BotFiles>,
-        notify: crate::notify::Handle,
+        notify: tokio::sync::watch::Sender<Settings>,
     ) -> Self {
         Self {
             engine,
@@ -121,10 +122,7 @@ impl LiveKeys {
         self.engine.set_inline_limit(inline_limit(config));
         self.info.reload(config);
         self.bots.reload(config).await;
-        self.notify
-            .send(crate::notify::Msg::Reload(crate::notify::Settings::of(
-                config,
-            )));
+        self.notify.send_replace(Settings::of(config));
     }
 }
 

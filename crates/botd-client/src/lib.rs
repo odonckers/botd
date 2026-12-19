@@ -35,6 +35,7 @@ use botd_domain::{
     BotName, CommandId, ConfigChange, ConfigOutcome, ItemId, ItemResult, LogId, MemoryAnswer,
     MemoryCall, Mind, ProjectCommand, ProjectId, Sequence, ThreadCommand, ThreadId,
 };
+use botd_protocol::Notification;
 use botd_protocol::codec::{self, Decoded};
 use botd_protocol::{
     ActivityAnswer, ActivityBound, ActivityQuery, CallId, ClientFrame, ClientHello, CommandOutcome,
@@ -42,7 +43,6 @@ use botd_protocol::{
     RequestBody, RequestFrame, ResponseBody, Role, ServerFrame, ServerHello, ServerInfo,
     SnapshotBody, SnapshotFrame, SubscriptionId, Target,
 };
-use botd_protocol::{Notification, NotifiedEvent, Presence};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout};
 
@@ -147,7 +147,6 @@ pub struct Client {
     status: watch::Receiver<Status>,
     role: Role,
     notices: broadcast::Sender<Notification>,
-    reported: std::sync::Arc<notify::Reported>,
 }
 
 /// A live subscription. Its view updates as events arrive; dropping it
@@ -229,7 +228,6 @@ impl Client {
             status,
             role,
             notices,
-            reported: std::sync::Arc::default(),
         })
     }
 
@@ -418,12 +416,8 @@ enum Cmd {
         views: Views,
     },
     Unsubscribe(u64),
-    Presence {
-        presence: Presence,
-        viewing: Option<ThreadId>,
-    },
-    Register(Option<Vec<NotifiedEvent>>),
-    Unregister,
+    /// Something the front end says about itself.
+    Tell(notify::Tell),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -581,8 +575,7 @@ struct Conn {
     log_id: Option<LogId>,
     /// What the front end last said about itself, said again on a new
     /// connection.
-    presence: Option<(Presence, Option<ThreadId>)>,
-    registered: Option<notify::Registration>,
+    told: notify::Told,
     notices: broadcast::Sender<Notification>,
 }
 
@@ -606,8 +599,7 @@ async fn run(
         next_call: 0,
         next_wire: 0,
         log_id: None,
-        presence: None,
-        registered: None,
+        told: notify::Told::default(),
         notices,
     };
     let mut next = Some((stream, hello));
@@ -704,9 +696,9 @@ impl Conn {
             Cmd::Unsubscribe(key) => {
                 self.subs.remove(&key);
             }
-            Cmd::Presence { presence, viewing } => self.presence = Some((presence, viewing)),
-            Cmd::Register(events) => self.registered = Some(notify::Registration(events)),
-            Cmd::Unregister => self.registered = None,
+            Cmd::Tell(tell) => {
+                self.told.note(tell, Instant::now());
+            }
         }
     }
 
@@ -766,11 +758,8 @@ impl Conn {
         for key in keys {
             self.send_subscribe(key, &mut out);
         }
-        if let Some((presence, viewing)) = self.presence {
-            self.say(RequestBody::ReportPresence { presence, viewing }, &mut out);
-        }
-        if let Some(notify::Registration(events)) = self.registered.clone() {
-            self.say(RequestBody::RegisterNotifier { events }, &mut out);
+        for body in self.told.replay(Instant::now()) {
+            self.say(body, &mut out);
         }
         let mut last_sent = Instant::now();
         let ended = loop {
@@ -835,17 +824,10 @@ impl Conn {
                     }));
                 }
             }
-            Cmd::Presence { presence, viewing } => {
-                self.presence = Some((presence, viewing));
-                self.say(RequestBody::ReportPresence { presence, viewing }, out);
-            }
-            Cmd::Register(events) => {
-                self.registered = Some(notify::Registration(events.clone()));
-                self.say(RequestBody::RegisterNotifier { events }, out);
-            }
-            Cmd::Unregister => {
-                self.registered = None;
-                self.say(RequestBody::UnregisterNotifier, out);
+            Cmd::Tell(tell) => {
+                if let Some(body) = self.told.note(tell, Instant::now()) {
+                    self.say(body, out);
+                }
             }
         }
     }
@@ -1066,6 +1048,9 @@ impl Conn {
 
 #[cfg(test)]
 mod tests {
+    use botd_domain::{EventFilter, NotifiedEvent};
+    use botd_protocol::Presence;
+
     use super::*;
 
     #[test]
@@ -1076,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn a_notification_frame_reaches_the_receivers_and_a_report_is_replayed() {
+    fn a_notification_frame_reaches_the_receivers_and_a_report_goes_out() {
         let (notices, mut heard) = broadcast::channel(4);
         let mut conn = Conn {
             subs: HashMap::new(),
@@ -1084,8 +1069,7 @@ mod tests {
             next_call: 0,
             next_wire: 0,
             log_id: None,
-            presence: None,
-            registered: None,
+            told: notify::Told::default(),
             notices,
         };
         let notification = Notification {
@@ -1108,16 +1092,17 @@ mod tests {
         assert_eq!(heard.try_recv().unwrap(), notification);
 
         conn.command(
-            Cmd::Presence {
+            Cmd::Tell(notify::Tell::Presence {
                 presence: Presence::Focused,
                 viewing: None,
-            },
+            }),
             &mut out,
         );
-        conn.command(Cmd::Register(None), &mut out);
+        conn.command(
+            Cmd::Tell(notify::Tell::Register(EventFilter::All)),
+            &mut out,
+        );
         assert_eq!(out.len(), 2);
-        assert_eq!(conn.presence, Some((Presence::Focused, None)));
-        assert_eq!(conn.registered, Some(notify::Registration(None)));
     }
 
     #[test]

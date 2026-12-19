@@ -74,10 +74,7 @@ pub fn sample(def: &KeyDef) -> String {
         Kind::List(rule) => format!("[{}]", string_sample(rule, None)),
         Kind::Map(rule) => format!("{{ SAMPLE = {} }}", string_sample(rule, None)),
         Kind::Options => r#"{ effort = "high" }"#.into(),
-        Kind::Routes => {
-            r#"[{ kind = "bridge", command = ["ssh", "box", "bot", "bridge"] }]"#.into()
-        }
-        Kind::Notifiers => r#"[{ kind = "command", command = ["notify-me"] }]"#.into(),
+        Kind::Table(table) => table.sample.into(),
         Kind::Binding => r#"["ctrl+k", "g g"]"#.into(),
     }
 }

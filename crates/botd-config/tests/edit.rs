@@ -33,12 +33,11 @@ fn set_then_get_round_trips_every_key() {
         common::set(&file, &key, &value, || {})
             .unwrap_or_else(|e| panic!("set {key} = {value}: {e}"));
         let setting = load(&paths).unwrap().get(&key).unwrap();
-        let shown = if def.kind.holds_secrets() {
-            Shown::Redacted("{ SAMPLE = <redacted> }".into())
+        if def.kind.holds_secrets() {
+            assert!(matches!(setting.value, Shown::Redacted(_)), "{key}");
         } else {
-            Shown::Toml(value.clone())
-        };
-        assert_eq!(setting.value, shown, "{key}");
+            assert_eq!(setting.value, Shown::Toml(value.clone()), "{key}");
+        }
         assert!(matches!(setting.origin, Origin::ConfigFile(_)), "{key}");
     }
     for (path, _) in &keys {
