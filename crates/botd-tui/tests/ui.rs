@@ -1751,7 +1751,11 @@ fn a_notification_from_the_server_shows_in_the_options_bar_until_a_key() {
     )
     .expect("a notification");
     ui.send(Event::Notified(notification));
-    assert!(ui.shows("scout: scout needs your answer"), "{}", ui.screen());
+    assert!(
+        ui.shows("scout: scout needs your answer"),
+        "{}",
+        ui.screen()
+    );
     ui.keys("<esc>");
     assert!(!ui.shows("scout needs your answer"), "{}", ui.screen());
 }
