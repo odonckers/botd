@@ -3,7 +3,7 @@ title: Install botd
 description: Install botd with one command, Homebrew or Cargo, or build it from source, start the daemon, and open your first session from botui or the command line.
 ---
 
-Install botd with one command, Homebrew or Cargo, or build it from source.
+Install botd with one command, Homebrew or Cargo, or build it from source. Coming from botd 0.2? Follow [Upgrade to 0.3.0](./upgrading.md) after you install.
 
 ## What you need
 
