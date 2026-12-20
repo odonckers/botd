@@ -21,12 +21,12 @@ botd reads `[hosts]` and `[memory]` as before. `[keys]` is gone.
 
 ## Upgrade
 
-1. Install the new release. With Homebrew, `brew upgrade botd` also installs botd-mem. For the TUI, run `brew install odonckers/tap/botd-tui`.
+1. Install botd 0.3.0. If you use Homebrew, wait for the botd-mem formula before running `brew upgrade botd`, which installs botd-mem too. For the TUI, run `brew install odonckers/tap/botd-tui` once its formula is available.
 2. Move `[tui]`, `[tools]` and `[notifications]` from `~/.config/botd/config.toml` to `~/.config/botui/config.toml`, and delete `[keys]`. botd refuses to start while those tables are in its file, and its error names each one.
 3. Move the keys of `[botmemd]` to `[priming]` in `~/.config/botd-mem/config.toml`. On its first start, botd-mem moves botmemd's memories and priming log into its own folders and says so.
 4. Change `harness = "bitloop"` to `harness = "botd"` in every bot and profile that names it.
 5. Change `bot` to `botd` or `botui` in your scripts, bridge routes, Rex settings and launcher shortcuts. A bridge route is now `ssh nas botd bridge`.
-6. If you run botd as a user service, run `botd service install` again. It writes units that run `botd serve` and `botd-mem serve`, and removes the botmemd unit.
+6. If you run botd as a user service, run `botd service install` again so the service starts `botd serve`. If you use the default memory server, this also runs `botd-mem service install`. Make sure `botd-mem` is on your `PATH` first.
 7. Run `botd status` to check that the daemon and the memory server answer.
 
 Your bots, tasks, sessions and their history stay where they were. Only the memory server's folders move, and only once.

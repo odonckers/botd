@@ -83,29 +83,29 @@ pub(crate) fn parse_key(key: &str) -> Result<KeyPath, Diagnostic> {
         })
 }
 
-/// The tables the TUI read, which went to botui's own config when the TUI
-/// left botd.
-fn moved_to_botui(table: &str) -> bool {
-    ["tui", "keys", "tools", "notifications"].contains(&table)
-}
-
 /// Whether `root` is the schema of `config.toml`. `CONFIG` is a const, so
 /// two references to it need not share an address: compare what it holds.
 fn is_config(root: &Node) -> bool {
     root.child_names() == CONFIG.child_names()
 }
 
-fn moved_problem() -> Problem {
-    Problem::Invalid(
-        "moved to botui's config at `~/.config/botui/config.toml`; botd no longer reads it"
-            .to_owned(),
-    )
+fn legacy_tui_problem(table: &str) -> Option<Problem> {
+    let message = match table {
+        "keys" => "[keys] was removed in 0.3.0",
+        "tui" | "tools" | "notifications" => {
+            "moved to botui's config at `~/.config/botui/config.toml`; botd no longer reads it"
+        }
+        _ => return None,
+    };
+    Some(Problem::Invalid(message.to_owned()))
 }
 
 /// Finds the definition of a leaf key in a schema.
 pub(crate) fn resolve(root: &'static Node, path: &[String]) -> Result<&'static KeyDef, Problem> {
-    if path.first().is_some_and(|table| moved_to_botui(table)) && is_config(root) {
-        return Err(moved_problem());
+    if let Some(problem) = path.first().and_then(|table| legacy_tui_problem(table))
+        && is_config(root)
+    {
+        return Err(problem);
     }
     let unknown = |node: &Node, at: usize| {
         let prefix = &path[..at];
@@ -268,8 +268,8 @@ impl Walk<'_> {
     fn table(&mut self, table: &dyn TableLike, node: &'static Node, path: &mut KeyPath, at: usize) {
         for (name, item) in table.iter() {
             let key_at = table.key(name).and_then(Key::span).map(|s| s.start);
-            if self.kind == FileKind::Config && !self.folder && path.is_empty() && name == "folders"
-            {
+            let top_level = self.kind == FileKind::Config && !self.folder && path.is_empty();
+            if top_level && name == "folders" {
                 self.folders(item, key_at);
                 continue;
             }
@@ -277,16 +277,18 @@ impl Walk<'_> {
             match node.child(name) {
                 Some(Child::Leaf(def)) => self.leaf(def, item, path, key_at),
                 Some(Child::Node(child)) => self.node(child, item, path, key_at),
-                None if self.kind == FileKind::Config && !self.folder && moved_to_botui(name) => {
-                    self.report(key_at, path, moved_problem());
-                }
                 None => {
-                    let suggestion = nearest(name, &node.child_names()).map(|s| {
-                        let mut full = path[..path.len() - 1].to_vec();
-                        full.push(s.to_owned());
-                        dotted(&full)
-                    });
-                    self.report(key_at, path, Problem::UnknownKey { suggestion });
+                    let problem = if top_level && let Some(problem) = legacy_tui_problem(name) {
+                        problem
+                    } else {
+                        let suggestion = nearest(name, &node.child_names()).map(|s| {
+                            let mut full = path[..path.len() - 1].to_vec();
+                            full.push(s.to_owned());
+                            dotted(&full)
+                        });
+                        Problem::UnknownKey { suggestion }
+                    };
+                    self.report(key_at, path, problem);
                 }
             }
             path.pop();
