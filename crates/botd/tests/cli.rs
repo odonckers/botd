@@ -482,22 +482,33 @@ fn a_live_server_record_without_an_answer_refuses_the_file_fallback() {
     assert!(!home.join("config/botd/config.toml").exists());
 }
 
-/// An agent that takes the marker off one command, and points the runtime
-/// folder somewhere else, is still known by the shell above that command.
+/// A marked agent stays above the shell because macOS hides the environment
+/// of /bin/sh. The shell waits for the command so both ancestors stay alive.
 #[test]
 fn an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent() {
+    if std::env::var_os("BOTD_TEST_AGENT_PARENT").is_some() {
+        let status = Command::new("sh")
+            .args([
+                "-c",
+                r#"env -u BOTD_AGENT XDG_RUNTIME_DIR="$HOME/elsewhere" "$0" config set schedule.missed skip; exit $?"#,
+                env!("CARGO_BIN_EXE_botd"),
+            ])
+            .status()
+            .unwrap();
+        std::process::exit(status.code().unwrap_or(1));
+    }
+
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let run = Command::new("sh")
-        .arg("-c")
-        .arg(format!(
-            "env -u BOTD_AGENT XDG_RUNTIME_DIR={} {} config set schedule.missed skip",
-            home.join("elsewhere").display(),
-            env!("CARGO_BIN_EXE_botd")
-        ))
+    let run = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent",
+        ])
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("BOTD_TEST_AGENT_PARENT", "1")
         .env("BOTD_AGENT", "1")
         .current_dir(home)
         .output()
