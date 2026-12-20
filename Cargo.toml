@@ -38,10 +38,8 @@ botd-harness = { path = "crates/botd-harness", version = "0.2.0" }
 botd-harness-claude = { path = "crates/botd-harness-claude", version = "0.2.0" }
 botd-harness-acp = { path = "crates/botd-harness-acp", version = "0.2.0" }
 botd-harness-pi = { path = "crates/botd-harness-pi", version = "0.2.0" }
-# botd's agent loop, from its own repository. Pinned to a botd-loop commit
-# until botd-loop is on crates.io.
-botd-loop = { git = "https://github.com/odonckers/botd-loop", rev = "8ea39e8fdf3ef4175d687e922580e99703096c7e" }
-botd-loop-tools = { git = "https://github.com/odonckers/botd-loop", rev = "8ea39e8fdf3ef4175d687e922580e99703096c7e" }
+botd-loop = "=0.3.0"
+botd-loop-tools = "=0.3.0"
 botd-harness-botd = { path = "crates/botd-harness-botd", version = "0.2.0" }
 botd-harness-codex = { path = "crates/botd-harness-codex", version = "0.2.0" }
 botd-vcs = { path = "crates/botd-vcs", version = "0.2.0" }
