@@ -1,32 +1,47 @@
 ---
 title: Harnesses
-description: "botd's own agent loop, which calls the inference provider you choose with your API key, and the agent programs botd can also wrap, each with its own profiles."
+description: "The two ways botd runs a model, its own loop on a provider's API and any Agent Client Protocol agent, and Claude Code and Codex as fallbacks."
 ---
 
 > **Partly built.** The botd harness, on Mistral or any OpenAI-compatible provider, works today, and so do the Claude Code and ACP harnesses (Mistral Vibe among them). The `codex` harness comes in milestone 8, and `pi` in milestone 13. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
 botd attaches a bot to a **harness**, the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts.
 
-The botd harness is the main one. With it, botd runs the agent loop itself and calls an inference **provider** you choose, with your own API key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. Nothing sits between you and the model but botd, which you can read, configure and log. Its loop is a library of its own, [botd-loop](https://github.com/odonckers/botd-loop), so other programs can run the same loop.
+botd runs a model two ways, and we suggest both:
 
-botd can also wrap agent programs that bring their own loop and sign-in: Claude Code, Codex, pi, and any [Agent Client Protocol](https://agentclientprotocol.com) agent such as Mistral Vibe. Those suit one person on their own machine. See [Wrapped agents](#wrapped-agents).
+- **Directly, through an API.** The botd harness runs the agent loop itself, [botd-loop](https://github.com/odonckers/botd-loop), and calls an inference **provider** you choose with your own API key: Mistral, Fireworks AI, a model server on your own network, or any OpenAI-compatible API. Nothing sits between you and the model but botd, which you can read, configure and log. See [The botd harness](#the-botd-harness).
+- **Through ACP.** The `acp` harness drives any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), an open standard that editors such as Zed and JetBrains IDEs use too. Mistral Vibe, OpenCode, Gemini CLI and Goose speak it, and Claude Code and Codex can through adapters. botd talks to the agent only through the protocol, so any ACP agent is a full peer of botd's own loop. See [ACP agents](#acp-agents).
+
+When neither fits, botd falls back to Claude Code and Codex. Neither speaks ACP itself today, so botd drives each through its own protocol, on its vendor's sign-in, which suits one person on their own machine. pi is a fallback too. See [Fallbacks](#fallbacks).
 
 A **profile** is one setup of one harness, configured as a `[profiles.<profile>]` table in `config.toml`. A bot or a preset names a model as `profile/model`, so the same bot can run on Mistral at home and on another provider at work. When nothing names a model, a thread takes the first profile on the botd harness, then an ACP agent, pi, Claude Code and Codex, in that order. The [glossary](./glossary.md#where-a-bots-thinking-comes-from) has a picture of the three words.
+
+Whichever harness runs the turn, it reaches botd's data and tools the same way: through MCP. botd serves its [agent tool endpoint](./specs/agent-tools.md) to each harness as an MCP server named `botd` (pi, which loads no MCP, gets the same tools through a small extension), so a bot on OpenCode or Vibe hands off tasks, reads its memory and reports to you exactly as a bot on the botd harness does.
+
+### Why botd keeps its own loop
+
+botd could leave every turn to an outside harness and only serve data to it. We keep a loop of our own because three things need botd to own the turn:
+
+- **Apps that run the loop themselves.** A phone app needs a loop it can link and run inside the app, for a quick chat when your daemons are out of reach. botd-loop is a library that can. An outside harness such as OpenCode or pi runs as its own process and cannot go inside an iPhone app.
+- **Approvals on every tool call.** A household can trust a bot only if botd sees each edit, command and fetch before it runs, and asks when the rules say so. On its own loop, botd gates every call the same way. Outside harnesses each gate a little differently, and pi does not ask at all, so botd can run it only with full access.
+- **A complete record.** botd logs every prompt, reply and tool call when it runs the loop. Through another harness it sees only what that harness reports.
+
+So botd-loop stays a plain loop: a conversation, a few tools, a short system prompt, and no extras. Features belong in botd, outside the loop, where every harness gets them. ACP agents are full peers of the loop, not a second tier.
 
 Every harness sits behind the same [harness interface](./architecture.md). The engine and every front end see the same threads, turns, approvals and events, whichever harness a thread runs in.
 
 ```mermaid
 flowchart LR
   engine[botd engine] --> iface{{harness interface}}
-  iface --> botdh[botd: botd's own loop]
-  botdh --> tools[botd tools: read, edit, shell, web]
+  iface --> botdh[botd: botd-loop, direct to an API]
   botdh --> provider{{provider, with your key}}
   provider --> hosted[(Mistral, Fireworks AI, any OpenAI-compatible API)]
   provider --> local[(a model on your own network: Ollama, vLLM, LM Studio)]
-  iface -. wrapped .-> acp[acp: any ACP agent, such as Mistral Vibe]
-  iface -. wrapped .-> pi[pi: pi --mode rpc]
-  iface -. wrapped .-> claude[claude: Claude Code]
-  iface -. wrapped .-> codex[codex: codex app-server]
+  iface --> acp[acp: any ACP agent]
+  acp --> agents[Mistral Vibe, Gemini CLI, Goose, OpenCode]
+  iface -. fallback .-> claude[claude: Claude Code]
+  iface -. fallback .-> codex[codex: codex app-server]
+  iface -. fallback .-> pi[pi: pi --mode rpc]
 ```
 
 ## The harnesses
@@ -147,11 +162,81 @@ harness = "botd"
 provider = "local"
 ```
 
-## Wrapped agents
+## ACP agents
 
-The other harnesses wrap an agent program that brings its own loop, its own tools and its own sign-in. botd drives it unmodified and maps it to the same threads, approvals and events.
+The `acp` harness speaks the [Agent Client Protocol](https://agentclientprotocol.com), an open standard for talking to coding agents, and is the second of botd's two main paths. botd reaches the agent only through the protocol, asks you before it acts, and records every step, as with the botd harness. Mistral Vibe is the first agent botd configures for you, below. Gemini CLI, Goose, OpenCode and other agents speak ACP too, and a profile for one is a few lines:
 
-We suggest them for one person on their own machine. A plan login serves only the person who signed in, and the vendor's own program decides what the agent sends and where. That is fine for your own work on your own laptop. A daemon that runs all the time, or that others use, runs on botd's own loop and an API key you hold. [Accounts and terms](#accounts-and-terms) has the rules.
+```toml
+[profiles.goose]
+harness = "acp"
+binary = "goose"
+args = ["acp"]
+```
+
+botd learns what the agent can do when the server starts. It runs the agent once, reads its `initialize` reply, opens one session in an empty folder with no MCP server, and offers nothing the two do not show. So an agent that is not installed or not signed in then offers no permission modes until the server restarts.
+
+An agent with no session modes gets `approval_required`, because ACP agents ask before they act and botd passes every request to you. An agent with modes botd cannot name gets no permission mode, because botd cannot tell what they allow. One that cannot load or resume a session cannot resume a thread in a new process, and botd says so on the thread. An agent whose tools botd cannot limit runs only where `tools` lists every kind. botd advertises no client capability, so the agent reads files and runs commands itself. botd's own tools reach the agent as an HTTP MCP server named `botd`, sent inside `session/new`, so the token is on no command line. A thread that needs them, such as a task's worker, does not start on an agent without HTTP MCP.
+
+For agents botd knows, such as Mistral Vibe, a small table in the adapter maps botd's permission modes, tool kinds and telemetry setting to the agent's own. An agent botd does not know gets only what plain ACP gives.
+
+## Mistral
+
+Mistral comes both of botd's main ways: its own agent, Vibe, through ACP, and its API with the botd harness, under [Providers](#providers). Configure either, or both.
+
+### Mistral Vibe, through ACP
+
+[Mistral Vibe](https://docs.mistral.ai/vibe/) is Mistral's coding agent. It ships `vibe-acp`, an ACP server that editors such as Zed, JetBrains IDEs and Xcode already use. botd drives it the same way.
+
+```toml
+[profiles.mistral]
+# harness = "acp" and binary = "vibe-acp" are the defaults for this name.
+home = "~/.vibe"   # passed as VIBE_HOME
+```
+
+Sign in once with `vibe --setup` in a terminal, or put `MISTRAL_API_KEY` in a key file named in `env_files`. botd never offers a sign-in of its own and never reads Vibe's stored key.
+
+What botd maps, and how:
+
+| botd | Mistral Vibe |
+| --- | --- |
+| `approval_required` | the `ask` mode |
+| `auto_accept_edits` | the `accept-edits` mode |
+| `auto` | the `smart-approve` mode, which Vibe may hide; botd offers it only when the session lists it |
+| `full_access` | the `auto-approve` mode |
+| Model | the session's `model` config option, set before each turn |
+| A `thinking` model option | the session's `thought_level` config option, where the model has levels |
+| Interrupt | `session/cancel` |
+| Resume a thread | `session/resume` where Vibe offers it, else `session/load`, with the recorded session id |
+| Fork | not yet: `session/fork` copies the whole session, and a botd fork may cut at a turn |
+| `tools` | `enabled_tools`, set with `VIBE_ENABLED_TOOLS` for the process, which beats Vibe's user and project config files (agent files are checked below): `web` is `web_fetch` and `web_search`, `read` is `read_file` and `grep`, `edit` is `edit` and `write_file`, `shell` is `bash` |
+| No telemetry | `VIBE_ENABLE_TELEMETRY=false`, always |
+
+botd checks three things Vibe could otherwise get past it:
+
+- **Tool limits.** A Vibe agent file can set its own tools, and Vibe lets it win. So when `tools` leaves out a kind, botd refuses the thread if any file in `$VIBE_HOME/agents/` or the project's `.vibe/agents/` sets `enabled_tools` or `disabled_tools`, and names the file.
+- **Project trust.** Vibe keeps its own list of trusted folders. When botd does not trust a project and Vibe does, botd refuses to open the session and says which entry to change.
+- **Sign-in at start.** botd learns Vibe's modes when the server starts, waiting 10 seconds at most. A Vibe that is signed out or silent then is logged as degraded and offers no permission mode until botd restarts.
+
+Vibe's approval options reach you unchanged, as with every harness. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot is run on an API key.
+
+For the Mistral API itself, with no CLI, use the botd harness: see [Providers](#providers).
+
+## Fallbacks
+
+Claude Code, Codex and pi bring their own loop, their own tools and their own sign-in. botd drives each one unmodified, through the protocol it ships, and maps it to the same threads, approvals and events.
+
+Neither Claude Code nor Codex speaks ACP itself today. Adapters do exist: [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp), built on the Claude Agent SDK, and [codex-acp](https://github.com/agentclientprotocol/codex-acp), built on the Codex App Server. Both began at Zed and now live in the Agent Client Protocol project. The `acp` harness runs either one as a full ACP agent, like any other:
+
+```toml
+[profiles.claude-acp]
+harness = "acp"
+binary = "claude-agent-acp"
+env_files = { ANTHROPIC_API_KEY = "~/.config/botd/keys/anthropic" }
+```
+
+botd's own checks have not covered these adapters yet. Give an adapter an API key. For a Claude plan login, use the `claude` harness below, which runs the unmodified `claude` command you signed in to.
+
+We suggest the fallbacks for one person on their own machine. A plan login serves only the person who signed in, and the vendor's own program decides what the agent sends and where. A daemon that runs all the time, or that others use, runs on the botd harness or an ACP agent, with an API key you hold. [Accounts and terms](#accounts-and-terms) has the rules.
 
 ## Claude
 
@@ -260,48 +345,6 @@ botd supports the Claude Code versions it was checked against and refuses newer 
 
 > **Planned for milestone 8.** The `codex` harness, which runs `codex app-server`, is not built yet. [Status](https://github.com/odonckers/botd/blob/main/ROADMAP.md#status) has the rest.
 
-## Mistral
-
-Mistral comes both ways: its own agent, Vibe, wrapped through ACP, and its API with the botd harness, under [Providers](#providers). Configure either, or both.
-
-### Mistral Vibe, through ACP
-
-[Mistral Vibe](https://docs.mistral.ai/vibe/) is Mistral's coding agent. It ships `vibe-acp`, an ACP server that editors such as Zed, JetBrains IDEs and Xcode already use. botd drives it the same way.
-
-```toml
-[profiles.mistral]
-# harness = "acp" and binary = "vibe-acp" are the defaults for this name.
-home = "~/.vibe"   # passed as VIBE_HOME
-```
-
-Sign in once with `vibe --setup` in a terminal, or put `MISTRAL_API_KEY` in a key file named in `env_files`. botd never offers a sign-in of its own and never reads Vibe's stored key.
-
-What botd maps, and how:
-
-| botd | Mistral Vibe |
-| --- | --- |
-| `approval_required` | the `ask` mode |
-| `auto_accept_edits` | the `accept-edits` mode |
-| `auto` | the `smart-approve` mode, which Vibe may hide; botd offers it only when the session lists it |
-| `full_access` | the `auto-approve` mode |
-| Model | the session's `model` config option, set before each turn |
-| A `thinking` model option | the session's `thought_level` config option, where the model has levels |
-| Interrupt | `session/cancel` |
-| Resume a thread | `session/resume` where Vibe offers it, else `session/load`, with the recorded session id |
-| Fork | not yet: `session/fork` copies the whole session, and a botd fork may cut at a turn |
-| `tools` | `enabled_tools`, set with `VIBE_ENABLED_TOOLS` for the process, which beats Vibe's user and project config files (agent files are checked below): `web` is `web_fetch` and `web_search`, `read` is `read_file` and `grep`, `edit` is `edit` and `write_file`, `shell` is `bash` |
-| No telemetry | `VIBE_ENABLE_TELEMETRY=false`, always |
-
-botd checks three things Vibe could otherwise get past it:
-
-- **Tool limits.** A Vibe agent file can set its own tools, and Vibe lets it win. So when `tools` leaves out a kind, botd refuses the thread if any file in `$VIBE_HOME/agents/` or the project's `.vibe/agents/` sets `enabled_tools` or `disabled_tools`, and names the file.
-- **Project trust.** Vibe keeps its own list of trusted folders. When botd does not trust a project and Vibe does, botd refuses to open the session and says which entry to change.
-- **Sign-in at start.** botd learns Vibe's modes when the server starts, waiting 10 seconds at most. A Vibe that is signed out or silent then is logged as degraded and offers no permission mode until botd restarts.
-
-Vibe's approval options reach you unchanged, as with every harness. A Mistral plan you signed in to through Vibe serves only you, like a Claude or ChatGPT plan. A shared bot is run on an API key.
-
-For the Mistral API itself, with no CLI, use the botd harness: see [Providers](#providers).
-
 ## pi
 
 [pi](https://github.com/badlogic/pi-mono) is a small, open coding harness with many providers and models. botd drives it through its RPC mode, as it drives Claude Code, for anyone who already uses pi or wants a model only pi reaches.
@@ -340,23 +383,6 @@ botd treats pi as signed in when `get_available_models` lists at least one model
 pi can sign in to some vendors' consumer plans. A plan's terms decide whether a third-party agent may use it, and Anthropic's do not allow it for a Claude plan, so give a pi profile API keys, or sign-ins whose terms allow it. botd cannot see which pi uses.
 
 pi asks before nothing: its tools run with the permissions of its process. So a pi profile offers only `full_access`, and botd says so. For approvals, use the botd harness, which works the same way with botd asking first.
-
-## ACP agents
-
-The `acp` harness speaks the [Agent Client Protocol](https://agentclientprotocol.com), an open standard for talking to coding agents. Mistral Vibe is the first agent botd configures for you. Gemini CLI, Goose, OpenCode and other agents speak ACP too, and a profile for one is a few lines:
-
-```toml
-[profiles.goose]
-harness = "acp"
-binary = "goose"
-args = ["acp"]
-```
-
-botd learns what the agent can do when the server starts. It runs the agent once, reads its `initialize` reply, opens one session in an empty folder with no MCP server, and offers nothing the two do not show. So an agent that is not installed or not signed in then offers no permission modes until the server restarts.
-
-An agent with no session modes gets `approval_required`, because ACP agents ask before they act and botd passes every request to you. An agent with modes botd cannot name gets no permission mode, because botd cannot tell what they allow. One that cannot load or resume a session cannot resume a thread in a new process, and botd says so on the thread. An agent whose tools botd cannot limit runs only where `tools` lists every kind. botd advertises no client capability, so the agent reads files and runs commands itself. botd's own tools reach the agent as an HTTP MCP server named `botd`, sent inside `session/new`, so the token is on no command line. A thread that needs them, such as a task's worker, does not start on an agent without HTTP MCP.
-
-For agents botd knows, such as Mistral Vibe, a small table in the adapter maps botd's permission modes, tool kinds and telemetry setting to the agent's own. An agent botd does not know gets only what plain ACP gives.
 
 ## Accounts and terms
 

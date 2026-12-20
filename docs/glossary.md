@@ -16,11 +16,11 @@ flowchart LR
   botdh -->|"sends model calls to"| provider["provider: fireworks"]
   provider --> api[("the provider's API, with your key")]
   bot2["bot or session"] -->|"names profile/model"| profile2["profile: claude-work"]
-  profile2 -->|"runs"| harness["harness: Claude Code, wrapped"]
+  profile2 -->|"runs"| harness["harness: Claude Code, a fallback"]
   harness --> vendor[("the vendor's models, through your sign-in")]
 ```
 
-- A **harness** is the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. botd ships its own, and can also wrap Claude Code, Codex, pi and Mistral Vibe.
+- A **harness** is the program that runs an agent: it holds the conversation, offers the model its tools, runs them, and asks you before it acts. botd ships its own, drives any ACP agent such as Mistral Vibe, and falls back to Claude Code, Codex and pi.
 - A **profile** is one setup of one harness, with its own sign-in and settings. `claude-work` and `claude-home` can be two profiles of Claude Code, each signed in to a different account. A bot names a model as `profile/model`, such as `claude-work/opus`.
 - botd's own harness, the **botd harness**, is the main one. It has no sign-in of its own, so a profile that runs it names a **provider**: an inference service and your API key for it, such as Mistral, Fireworks AI or a model server on your own network.
 

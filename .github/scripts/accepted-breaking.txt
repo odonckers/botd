@@ -32,7 +32,6 @@ entity_removed operation.botmemd::prime
 entity_removed operation.botmemd::remember
 entity_removed operation.botmemd::service
 field_changed component.memory_server_package forbids[component.botmemd]
-field_changed operation.server::manage_members errors
 field_changed operation.server::manage_members post
 entity_removed assumption.rex_status_sequence_is_stable
 entity_removed component.rex

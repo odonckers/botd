@@ -18,7 +18,7 @@ botd runs in the background on your laptop, a home server or a NAS. It runs the 
 
 The goal is a system you can trust with real parts of your life. Picture a family's bots on the home NAS: one keeps the budget, and the kids can ask it how much is left for the month, because you set what each person may ask, and you can read everything each bot did. [Bots for a household](./household.md) shows that setup.
 
-botd can drive Claude Code, Codex and other agents too, on their own sign-in. Those suit one person on their own machine. See [Harnesses](./harnesses.md).
+botd can also drive any agent that speaks the open Agent Client Protocol, such as Mistral Vibe or Goose. When neither path fits, it falls back to Claude Code or Codex on their own sign-in, which suits one person on their own machine. See [Harnesses](./harnesses.md).
 
 ## Where to start
 
