@@ -1330,7 +1330,7 @@ fn a_table_that_moved_to_botui_names_its_new_config() {
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
     let paths = paths_in(home.path());
-    for table in ["tui", "keys", "tools", "notifications"] {
+    for table in ["tui", "tools", "notifications"] {
         write_config(&paths, &format!("[{table}]\nx = true\n"));
         let diagnostics = invalid(load(&paths));
         assert_eq!(diagnostics.len(), 1, "{table}: {diagnostics:?}");
@@ -1354,8 +1354,26 @@ fn a_table_that_moved_to_botui_names_its_new_config() {
     let diagnostics = invalid(load(&paths));
     assert_eq!(diagnostics[0].key.as_deref(), Some("ask.mode"));
     assert!(
-        diagnostics[0].to_string().contains("`botui ask`"),
+        diagnostics[0]
+            .to_string()
+            .contains("`botui --session <id>`"),
         "{}",
         diagnostics[0]
     );
+}
+
+#[test]
+fn removed_keys_table_has_no_migration_target_in_files_or_flags() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let paths = paths_in(home.path());
+    write_config(&paths, "[keys]\nquit = 'q'\n");
+    let file = invalid(load(&paths));
+    write_config(&paths, "");
+    let flag = invalid(load_with(&paths, repo.path(), &[], &["keys.quit=q"]));
+    for diagnostics in [file, flag] {
+        let message = diagnostics[0].to_string();
+        assert!(message.contains("[keys] was removed"), "{message}");
+        assert!(!message.contains("botui"), "{message}");
+    }
 }
