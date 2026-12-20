@@ -7,7 +7,7 @@ use botd_domain::{
 };
 use botd_engine::{EngineError, Outcome};
 use botd_store::testing::origin;
-use support::{Env, PROJECT, THREAD, create_thread, send, turn, wait_phase};
+use support::{Env, PROJECT, create_thread, send, turn, wait_phase};
 
 #[test]
 fn fake_harness() {
