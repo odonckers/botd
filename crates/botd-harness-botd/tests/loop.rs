@@ -885,13 +885,20 @@ async fn modes_ask_exactly_where_the_spec_says() {
 }
 
 fn alive(pid: i32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|s| {
-            s.rsplit_once(')')
-                .map(|(_, rest)| rest.trim_start().starts_with(|c| c != 'Z'))
-        })
-        .unwrap_or(false)
+    let output = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps reads the helper's process state");
+    if !output.status.success() {
+        assert!(
+            output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty(),
+            "ps failed: {output:?}"
+        );
+        return false;
+    }
+    let state = std::str::from_utf8(&output.stdout).unwrap().trim();
+    assert!(!state.is_empty(), "ps returned no process state");
+    !state.starts_with('Z')
 }
 
 #[tokio::test]

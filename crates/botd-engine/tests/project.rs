@@ -7,7 +7,7 @@ use botd_domain::{
 };
 use botd_engine::{EngineError, Outcome};
 use botd_store::testing::origin;
-use support::{Env, PROJECT, THREAD, create_thread, send, turn, wait_phase};
+use support::{Env, PROJECT, create_thread, send, turn, wait_phase};
 
 #[test]
 fn fake_harness() {
@@ -182,7 +182,7 @@ async fn a_thread_of_the_asks_project_runs_untrusted_in_a_folder_of_its_own() {
 
     let pid = *env.logged_pids().first().expect("the fake logged its pid");
     let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
-    let own = asks.join(THREAD.to_string());
+    let own = asks.join(support::THREAD.to_string());
     assert_eq!(cwd, own.canonicalize().unwrap());
     assert_eq!(opened(&env, 1).await, ["untrusted"]);
     engine.shutdown().await;
