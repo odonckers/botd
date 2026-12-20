@@ -89,6 +89,12 @@ fn moved_to_botui(table: &str) -> bool {
     ["tui", "keys", "tools", "notifications"].contains(&table)
 }
 
+/// Whether `root` is the schema of `config.toml`. `CONFIG` is a const, so
+/// two references to it need not share an address: compare what it holds.
+fn is_config(root: &Node) -> bool {
+    root.child_names() == CONFIG.child_names()
+}
+
 fn moved_problem() -> Problem {
     Problem::Invalid(
         "moved to botui's config at `~/.config/botui/config.toml`; botd no longer reads it"
@@ -98,7 +104,7 @@ fn moved_problem() -> Problem {
 
 /// Finds the definition of a leaf key in a schema.
 pub(crate) fn resolve(root: &'static Node, path: &[String]) -> Result<&'static KeyDef, Problem> {
-    if path.first().is_some_and(|table| moved_to_botui(table)) && std::ptr::eq(root, &CONFIG) {
+    if path.first().is_some_and(|table| moved_to_botui(table)) && is_config(root) {
         return Err(moved_problem());
     }
     let unknown = |node: &Node, at: usize| {
