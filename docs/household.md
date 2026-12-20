@@ -38,9 +38,9 @@ flowchart LR
 - **The record.** Every prompt, reply, tool call and decision is a row in the [activity log](./commands.md#botd-log), with a time, scoped to the bot. You can read exactly what `ledger` looked at and what it said, and so can `ledger`, which keeps it honest about what it did.
 - **The memory.** What a bot remembers is plain Markdown in botd-mem's folder. You can read it, fix it with [`botd memory`](./commands.md#botd-memory), or make it forget.
 
-## Why not a wrapped agent
+## Why not Claude Code or Codex
 
-botd can also drive Claude Code, Codex and other agents on their vendor's sign-in. A plan login serves only the person who signed in, and the agent runs its own loop under its vendor's rules. That fits one person working on their own machine. It does not fit bots a family shares. Household bots run on botd's own loop and an API key the household holds. [Harnesses](./harnesses.md#wrapped-agents) says more.
+botd can fall back to Claude Code and Codex on their vendor's sign-in. A plan login serves only the person who signed in, and the agent runs its own loop under its vendor's rules. That fits one person working on their own machine. It does not fit bots a family shares. Household bots run on botd's own loop, or an ACP agent, with an API key the household holds. [Harnesses](./harnesses.md#fallbacks) says more.
 
 ## A household bot, in files
 
@@ -58,7 +58,7 @@ harness = "botd"
 provider = "fireworks"
 ```
 
-With no `default_model` set, every bot and session runs on `home`, because a profile on botd's own loop comes before any wrapped agent.
+With no `default_model` set, every bot and session runs on `home`, because a profile on botd's own loop comes before an ACP agent or a fallback.
 
 The bot, in `bots/ledger.toml`:
 
