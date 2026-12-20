@@ -41,7 +41,9 @@ fn pages() -> Vec<PathBuf> {
             }
         }
     }
-    pages.retain(|p| !p.ends_with("docs/glossary.md"));
+    // The glossary defines the retired words, and the upgrade page names the
+    // old ones so people can find what to change.
+    pages.retain(|p| !p.ends_with("docs/glossary.md") && !p.ends_with("docs/upgrading.md"));
     pages.sort();
     pages
 }
