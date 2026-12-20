@@ -113,7 +113,7 @@ fn what_moved_to_botui_fails_check_and_names_it() {
     assert_eq!(check.status.code(), Some(3));
     let err = stderr(&check);
     assert!(err.contains("ask.mode"), "{err}");
-    assert!(err.contains("`botui ask`"), "{err}");
+    assert!(err.contains("`botui --session <id>`"), "{err}");
 }
 
 #[test]

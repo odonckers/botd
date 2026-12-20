@@ -765,7 +765,7 @@ impl Scalar for ModelRef {
 /// where the interactive ask went.
 fn not_one_of(s: &str, allowed: &[&str]) -> String {
     let moved = if s == "tui" && allowed == AskMode::ALL {
-        "; the TUI is botui now, and `botui ask` opens a session in it"
+        "; the TUI is botui now, and `botui --session <id>` opens an ask's session in it"
     } else {
         ""
     };

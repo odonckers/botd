@@ -1354,7 +1354,7 @@ fn a_table_that_moved_to_botui_names_its_new_config() {
     let diagnostics = invalid(load(&paths));
     assert_eq!(diagnostics[0].key.as_deref(), Some("ask.mode"));
     assert!(
-        diagnostics[0].to_string().contains("`botui ask`"),
+        diagnostics[0].to_string().contains("`botui --session <id>`"),
         "{}",
         diagnostics[0]
     );

@@ -361,7 +361,7 @@ autostart = false
 
 ### Tables that moved to botui
 
-The terminal client is [botui](https://github.com/odonckers/botd-tui), and it reads its own file, `~/.config/botui/config.toml`. The tables it read from `config.toml` moved there: `[tui]`, `[keys]`, `[tools]` and `[notifications]`. botd reports each one it finds in `config.toml`, or in a `-c` flag, as an error that names the new file, and `ask.mode = "tui"` is an error too, since `botui ask` opens a session in the TUI. The keys are documented in botui's own configuration reference.
+The terminal client is [botui](https://github.com/odonckers/botd-tui), and it reads its own file, `~/.config/botui/config.toml`. The tables it read from `config.toml` moved there: `[tui]`, `[tools]` and `[notifications]`, while `[keys]` is gone. botd reports each of the four it finds in `config.toml`, or in a `-c` flag, as an error that names the new file, and `ask.mode = "tui"` is an error too: `botui --session <id>` opens an ask's session in the TUI. The keys are documented in botui's own configuration reference.
 
 ### `[notify]`
 
