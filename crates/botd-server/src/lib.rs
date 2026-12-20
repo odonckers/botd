@@ -817,13 +817,10 @@ impl Peer {
 /// cannot identify, or a ledger it cannot read, makes an observer, never an
 /// operator.
 ///
-/// A process that leaves its harness's group with `setsid` is still known
-/// by its ancestors, or by the marker in the environment of one of them
-/// (`/proc/<pid>/environ`), which `env -u` on one command does not reach.
-/// One that is reparented by a double fork and has no marker of its own is
-/// not recognized; nor, where there is no `/proc`, is one that only leaves
-/// the group. An agent in full-access mode can act as the user in other ways
-/// anyway.
+/// On Linux and macOS, a process that leaves its harness's group with
+/// `setsid` can still be identified by its ancestors or by the marker in
+/// their environment. A process that also loses its marked ancestors and
+/// has no marker of its own goes unrecognized.
 ///
 /// An agent's thread is the one of the harness process it runs in, or else
 /// of the nearest of its ancestors that is one. An entry that names no

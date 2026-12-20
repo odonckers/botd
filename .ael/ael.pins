@@ -1984,7 +1984,7 @@
         "crates::botd::tests::cli::an_agent_that_unsets_its_marker_for_one_command_is_still_an_agent": {
           "file": "crates/botd/tests/cli.rs",
           "signature_hash": "a4216ae45686293293ba7f4d37536f2484015a0cffe4e2faca30035b8321288d",
-          "body_hash": "c81321d632e6de6fa04cfab261868aa298c12f8c794239b702a7a6db7a58e421"
+          "body_hash": "1e95929f698f34024a2bc225a46b579f3bef61a83efaa69c8a292ce14ddfab35"
         }
       }
     },

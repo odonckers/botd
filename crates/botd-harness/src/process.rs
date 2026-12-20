@@ -70,9 +70,8 @@ const UNREADABLE_KEPT: usize = 16;
 pub const AGENT_MARKER: &str = "BOTD_AGENT";
 
 /// Whether the process `pid`, or a process above it, was started with
-/// [`AGENT_MARKER`] in its environment, as `/proc` reads it: an agent that
-/// removes the variable from its own `botd` command still has the shell it
-/// ran in above it. Where there is no `/proc`, it is `false`.
+/// [`AGENT_MARKER`] in its environment. A marked shell that stays alive
+/// while its command runs still identifies the agent after `env -u`.
 pub fn runs_under_agent(pid: i32) -> bool {
     let mut at = pid;
     // A bound, in case a chain read while processes exit loops.
@@ -80,10 +79,11 @@ pub fn runs_under_agent(pid: i32) -> bool {
         if at <= 1 {
             return false;
         }
-        if environ_has_marker(at) {
+        let (marked, parent) = agent_and_parent(at);
+        if marked {
             return true;
         }
-        match parent_of(at) {
+        match parent {
             Some(up) => at = up,
             None => return false,
         }
@@ -91,6 +91,50 @@ pub fn runs_under_agent(pid: i32) -> bool {
     false
 }
 
+#[cfg(target_os = "macos")]
+fn agent_and_parent(pid: i32) -> (bool, Option<i32>) {
+    mac_process(pid, sysinfo::UpdateKind::Always)
+}
+
+#[cfg(target_os = "macos")]
+fn mac_process(pid: i32, environ: sysinfo::UpdateKind) -> (bool, Option<i32>) {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let pid = sysinfo::Pid::from_u32(pid.cast_unsigned());
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        false,
+        ProcessRefreshKind::nothing().with_environ(environ),
+    );
+    let Some(process) = system.process(pid) else {
+        return (false, None);
+    };
+    let marker = format!("{AGENT_MARKER}=1");
+    let has_marker = process
+        .environ()
+        .iter()
+        .any(|entry| entry == marker.as_str());
+    let parent = process.parent().map(|pid| pid.as_u32().cast_signed());
+    (has_marker, parent)
+}
+
+/// A process's parent, when the system reports one.
+#[cfg(target_os = "macos")]
+pub fn parent_of(pid: i32) -> Option<i32> {
+    mac_process(pid, sysinfo::UpdateKind::Never).1
+}
+
+#[cfg(not(target_os = "macos"))]
+fn agent_and_parent(pid: i32) -> (bool, Option<i32>) {
+    if environ_has_marker(pid) {
+        (true, None)
+    } else {
+        (false, parent_of(pid))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 fn environ_has_marker(pid: i32) -> bool {
     let Ok(environ) = fs::read(format!("/proc/{pid}/environ")) else {
         return false;
@@ -102,6 +146,7 @@ fn environ_has_marker(pid: i32) -> bool {
 }
 
 /// A process's parent, where `/proc` says.
+#[cfg(not(target_os = "macos"))]
 pub fn parent_of(pid: i32) -> Option<i32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The command name is in parentheses and may hold anything; the fields
@@ -807,6 +852,37 @@ fn sync_dir(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn only_an_exact_environment_entry_marks_a_process() {
+        use std::os::unix::process::CommandExt as _;
+
+        if std::env::args_os().next().unwrap() == "BOTD_AGENT=1" {
+            io::stdin().read_line(&mut String::new()).unwrap();
+            return;
+        }
+        for (value, expected) in [("1", true), ("10", false)] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg0("BOTD_AGENT=1")
+                .args([
+                    "--exact",
+                    "process::tests::only_an_exact_environment_entry_marks_a_process",
+                ])
+                .env(AGENT_MARKER, value)
+                .env("OTHER", "text BOTD_AGENT=1")
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let pid = child.id().cast_signed();
+            let marked = agent_and_parent(pid).0;
+            let parent = parent_of(pid);
+            assert!(child.wait().unwrap().success());
+            let own_pid = Some(std::process::id().cast_signed());
+            assert_eq!(marked, expected);
+            assert_eq!(parent, own_pid);
+        }
+    }
 
     /// A spec's `Debug` names its variables and leaves their values out.
     #[test]
