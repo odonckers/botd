@@ -26,7 +26,8 @@ Why a daemon? We think AI agents should be a part of the operating system, not s
 - **Safe to share.** Each bot's file says exactly whom it may reach and what it may do, and changes to that wait for your yes. That is what lets a family or a team share bots.
 - **Memory you own.** Memory comes from [botd-mem](https://github.com/odonckers/botd-mem), a small memory server botd uses by default, as plain files you can read, move and back up. Any server that speaks the open [Priming](docs/specs/priming.md) standard can replace it.
 - **Open protocols.** The protocols between the daemon, its front ends and its agents are published specifications. Anyone can write another front end, or another daemon.
-- **Wrapped agents too.** botd can also drive Claude Code, Codex, pi and Agent Client Protocol agents such as Mistral Vibe. They run on their vendor's sign-in, so we suggest them only for one person on their own machine.
+- **Two main paths.** botd runs a model directly through a provider's API, on its own loop, or through any agent that speaks the open [Agent Client Protocol](https://agentclientprotocol.com), such as Mistral Vibe, Gemini CLI or Goose.
+- **Fallbacks.** Claude Code and Codex do not speak ACP, so botd drives them through their own protocols, on their vendor's sign-in. We suggest them only for one person on their own machine.
 - **Terminal first.** A focused TUI, [botui](https://github.com/odonckers/botd-tui), with vim motions, mouse and tap everywhere. No browser, no Electron, no Node.
 - **Nothing phones home.** No telemetry.
 - **Standard locations.** Config, data and state live in XDG directories under `botd`.

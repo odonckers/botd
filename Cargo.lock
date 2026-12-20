@@ -359,8 +359,9 @@ dependencies = [
 
 [[package]]
 name = "botd-loop"
-version = "0.1.0"
-source = "git+https://github.com/odonckers/botd-loop?rev=8ea39e8fdf3ef4175d687e922580e99703096c7e#8ea39e8fdf3ef4175d687e922580e99703096c7e"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fff0400cd907794cb9d6f01f14b8e805cc797d6c523dd67d85beed4890473eea"
 dependencies = [
  "futures-util",
  "reqwest",
@@ -373,8 +374,9 @@ dependencies = [
 
 [[package]]
 name = "botd-loop-tools"
-version = "0.1.0"
-source = "git+https://github.com/odonckers/botd-loop?rev=8ea39e8fdf3ef4175d687e922580e99703096c7e#8ea39e8fdf3ef4175d687e922580e99703096c7e"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "30db5a1c00e5a4aa5f33f6451ae10a4c747196255e3e9deee57172d639372a5f"
 dependencies = [
  "globset",
  "ignore",

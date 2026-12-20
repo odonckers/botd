@@ -2,9 +2,9 @@
 
 Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the rules every odonckers repository shares. This file adds only this project's own.
 
-botd is a backing daemon for bots that anyone, a person or an agent, can attach to: a Rust daemon that runs bots, tasks and sessions on its own agent loop with the inference provider each owner chooses, or on wrapped agent CLIs such as Claude Code and Codex, and a ratatui terminal client that attaches to it. It is defined by open protocols that other daemons and front ends can implement. See `ROADMAP.md` for the plan.
+botd is a backing daemon for bots that anyone, a person or an agent, can attach to: a Rust daemon that runs bots, tasks and sessions on its own agent loop with the inference provider each owner chooses, on any Agent Client Protocol agent, or, as fallbacks, on Claude Code and Codex, and a ratatui terminal client that attaches to it. It is defined by open protocols that other daemons and front ends can implement. See `ROADMAP.md` for the plan.
 
-The framing behind it: agents should be a part of the operating system, not shut inside one app, and people should be able to run their own system on inference they choose. The end goal to design for is a household's bots on a home server, such as one that keeps the family budget and that the kids can ask, safe because the owner holds the machine, the inference, the rules and the log (`docs/household.md`). The botd harness and providers are primary. Wrapped CLIs are secondary, for one person on their own machine. botd runs them as a service anyone can reach through open protocols and endpoints, and their memory belongs to the person or organization that owns the data. `docs/why.md` makes the case; keep the docs and the design true to it.
+The framing behind it: agents should be a part of the operating system, not shut inside one app, and people should be able to run their own system on inference they choose. The end goal to design for is a household's bots on a home server, such as one that keeps the family budget and that the kids can ask, safe because the owner holds the machine, the inference, the rules and the log (`docs/household.md`). The two promoted paths are the botd harness direct to a provider's API, and ACP agents. Claude Code and Codex, which do not speak ACP, are fallbacks for one person on their own machine. botd runs them as a service anyone can reach through open protocols and endpoints, and their memory belongs to the person or organization that owns the data. `docs/why.md` makes the case; keep the docs and the design true to it.
 
 ## Shape
 
@@ -21,7 +21,7 @@ The framing behind it: agents should be a part of the operating system, not shut
 - Rust only. No Node, no Electron, no web or mobile front ends in this repository. Other front ends belong outside it, built on the published protocols.
 - The docs site in `site/` is the one exception: a Blume build (Astro underneath) that renders `docs/` for botd.sh; its config is `site/blume.config.ts` and its colors are in `site/theme.css`. Node builds it and never ships with botd.
 - No telemetry. Nothing leaves the machine unless the user configures it.
-- Harness adapters share one interface designed for every harness. The botd harness comes first; adapters that wrap an agent CLI come after it, in docs and in the default order.
+- Harness adapters share one interface designed for every harness. The botd harness comes first, then ACP agents; the fallbacks (pi, Claude Code, Codex) come after them, in docs and in the default order. ACP agents are full peers of the botd harness. Keep botd-loop a plain loop with no extras: features go in botd, where every harness reaches them through the agent tool endpoint (MCP). botd keeps its own loop for in-app use (the iOS app), approvals on every tool call, and a complete event log.
 - Commit messages and pull request titles follow Conventional Commits. See `CONTRIBUTING.md`.
 
 ## Reference

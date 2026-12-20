@@ -25,15 +25,18 @@ flowchart TB
 
   subgraph below["What botd drives"]
     providers["providers: model APIs you choose, for the botd harness"]
-    agents["wrapped harnesses: Claude Code, Codex, Mistral Vibe, pi"]
+    acpagents["ACP agents: Mistral Vibe, Goose, Gemini CLI"]
+    agents["fallback harnesses: Claude Code, Codex, pi"]
     memory["botd-mem, or any memory server"]
     pg["PostgreSQL"]
     git["Git"]
   end
 
   front -- "wire protocol" --> server
+  engine -- "the botd harness" --> providers
+  engine -- "ACP" --> acpagents
   engine -- "harness adapters" --> agents
-  engine -- "The botd harness" --> providers
+  acpagents -- "agent tool endpoint" --> engine
   agents -- "agent tool endpoint" --> engine
   engine -- "Priming and the memory protocol" --> memory
   store --> pg

@@ -97,8 +97,9 @@ pub fn register(
 
 /// Where a harness's profiles come in the order profiles are registered,
 /// which makes the first one the default for a thread that names none.
-/// The botd harness, on an inference provider you chose, comes first.
-/// Programs that wrap a vendor's own agent and sign-in come after it.
+/// The two main paths come first: the botd harness, on an inference
+/// provider you chose, then any ACP agent. The fallbacks, programs that
+/// bring a vendor's own agent and sign-in, come after them.
 /// Within a harness, profiles keep the order of their names.
 const fn preference(harness: HarnessKind) -> u8 {
     match harness {

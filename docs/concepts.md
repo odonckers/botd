@@ -130,14 +130,15 @@ A session is one agent on one project, with no bot, task or memory. Use one for 
 
 ## Harnesses, profiles and providers
 
-Each bot or session runs on a harness, the program that runs an agent. The botd harness is the main one: botd runs the agent loop itself and sends model calls to a provider you choose, with your API key, so any model that can call tools works, hosted or on your own network. botd can also wrap agent programs that bring their own loop and sign-in, such as Claude Code, Codex, Mistral Vibe and pi, for one person on their own machine. A profile is one setup of a harness, so a bot can run on one provider and another bot on a second.
+Each bot or session runs on a harness, the program that runs an agent. The botd harness is the main one: botd runs the agent loop itself and sends model calls to a provider you choose, with your API key, so any model that can call tools works, hosted or on your own network. It can also drive any agent that speaks the open Agent Client Protocol, such as Mistral Vibe. Claude Code, Codex and pi, which bring their own loop and sign-in, are fallbacks for one person on their own machine. A profile is one setup of a harness, so a bot can run on one provider and another bot on a second.
 
 ```mermaid
 flowchart LR
   bot[bot or session] --> profile[profile]
   profile --> botdh[The botd harness]
   botdh --> provider[provider: an API and your key]
-  profile -.-> harness[wrapped: Claude Code, Codex, Mistral Vibe, pi]
+  profile --> acp[ACP agent: Mistral Vibe, Goose, Gemini CLI]
+  profile -.-> harness[fallback: Claude Code, Codex, pi]
 ```
 
 [Harnesses](./harnesses.md) lists every harness, and the [glossary](./glossary.md) defines every word botd uses.
